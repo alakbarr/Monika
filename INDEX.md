@@ -10509,7 +10509,7 @@
 #### `_workspace_chart_renderer.py` - *Multi-panel workspace candlestick, SMC, volume profile, and TimesFM cone renderer.*
 - **Path**: [`src/monika/application/analytics/_workspace_chart_renderer.py`](src/monika/application/analytics/_workspace_chart_renderer.py)
 - **Top-Level Functions**:
-  - `generate_configured_workspace_chart(ohlcv_rows: list[dict] | pd.DataFrame, symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Renders dark-theme multi-panel chart configured by canonical workspace presets.
+  - `generate_configured_workspace_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Renders dark-theme multi-panel chart configured by canonical workspace presets.
   - `async generate_configured_workspace_chart_async(ohlcv_rows: list[dict] | pd.DataFrame, symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Async wrapper non-blocking running workspace chart generation in a worker thread.
 
 #### `adversarial_outcome_tracker.py`
@@ -10551,7 +10551,7 @@
 #### `chart_generator.py` - *Generator Grafik Candlestick Headless (PNG) menggunakan mplfinance.*
 - **Path**: [`src/monika/application/analytics/chart_generator.py`](src/monika/application/analytics/chart_generator.py)
 - **Top-Level Functions**:
-  - `generate_candlestick_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> io.BytesIO`: Menghasilkan gambar PNG candlestick dari daftar baris data OHLCV.
+  - `generate_candlestick_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str, ...) -> io.BytesIO`: Menghasilkan gambar PNG candlestick dari daftar baris data OHLCV.
   - `async generate_candlestick_chart_async(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> io.BytesIO`: Async wrapper non-blocking untuk eksekusi render grafik di thread terpisah.
   - `generate_smc_candlestick_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, str | None]`: Renders dark-theme candlestick chart with SMC overlays:
   - `generate_equity_curve_chart(records: list[dict], title: str, save_to_disk: bool) -> tuple[io.BytesIO, str | None]`: Renders a dark-themed portfolio equity curve with drawdown fill band.

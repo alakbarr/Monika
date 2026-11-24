@@ -3066,13 +3066,18 @@ Monika/
 │   │   │   │   └── test_tool_presentation.py
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analysis_tracker.py
+│   │   │   │   ├── test_analytics_paper_and_charts_full_coverage.py
 │   │   │   │   ├── test_analytics_trackers.py
+│   │   │   │   ├── test_analytics_trackers_full_coverage.py
 │   │   │   │   ├── test_cds_outcome_tracker.py
 │   │   │   │   ├── test_chart_generator.py
 │   │   │   │   ├── test_edge_tracker.py
 │   │   │   │   └── test_strategy_edge_tracker.py
 │   │   │   ├── backtest/
 │   │   │   │   ├── test_alpha_validation.py
+│   │   │   │   ├── test_backtest_isolated_harness_full_coverage.py
+│   │   │   │   ├── test_backtest_metrics_stats_eval_full_coverage.py
+│   │   │   │   ├── test_backtest_pit_and_reports_full_coverage.py
 │   │   │   │   ├── test_benchmark_tracker.py
 │   │   │   │   ├── test_canonical_price_loader.py
 │   │   │   │   ├── test_core_remediation_invariants.py
@@ -3217,6 +3222,10 @@ Monika/
 │   │   │   │   ├── test_order_flow_engine.py
 │   │   │   │   ├── test_performance_and_vectorization.py
 │   │   │   │   ├── test_portfolio_service.py
+│   │   │   │   ├── test_services_dashboard_and_queries_full_coverage.py
+│   │   │   │   ├── test_services_market_and_indicators_full_coverage.py
+│   │   │   │   ├── test_services_operator_and_runtime_full_coverage.py
+│   │   │   │   ├── test_services_trading_and_pattern_full_coverage.py
 │   │   │   │   ├── test_system_status_service.py
 │   │   │   │   ├── test_technical.py
 │   │   │   │   ├── test_trading_service.py
@@ -3952,4 +3961,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 434 | **Total Tracked Files**: 3487
+**Total Tracked Directories**: 434 | **Total Tracked Files**: 3496
