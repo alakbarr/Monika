@@ -3541,3 +3541,124 @@ async def test_execution_remaining_11_microgaps_100pct(bound_db: Any) -> None:
         ),
     )
     assert r_prop_rej.risk_approved is False
+
+
+@pytest.mark.asyncio
+async def test_emergency_kill_helpers_and_lock_fallback_100(bound_db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover _emergency_kill_helpers.py and emergency_manager.py Phase 1.5 lock/timeout branches."""
+    import logging as _log
+    from contextlib import nullcontext
+
+    from monika.application.execution.service import _emergency_kill_helpers as ekh
+
+    assert ekh.is_db_lock_or_timeout(TimeoutError("timed out")) is True
+    assert ekh.is_db_lock_or_timeout(RuntimeError("database is locked")) is True
+    assert ekh.is_db_lock_or_timeout(ValueError("unrelated")) is False
+
+    class _TimeoutSessionCtx:
+        async def __aenter__(self) -> Any:
+            raise TimeoutError("db lock timeout")
+
+        async def __aexit__(self, *_a: Any) -> bool:
+            return False
+
+    class _ValueErrSessionCtx:
+        async def __aenter__(self) -> Any:
+            raise ValueError("fatal non-lock")
+
+        async def __aexit__(self, *_a: Any) -> bool:
+            return False
+
+    cnt, locked = await ekh.cleanup_orphaned_paper_trades_on_kill(
+        get_session_fn=lambda: _TimeoutSessionCtx(),
+        lock_ctx_fn=nullcontext,
+        sync_store=SimpleNamespace(),
+        order_store=SimpleNamespace(),
+        settings={},
+        closed_paper_record_ids=set(),
+        closed_paper_analysis_ids=set(),
+        paper_closed_count=0,
+        compute_holding_hours_fn=lambda _a, _b: 0.0,
+        logger=_log.getLogger("test.ekh"),
+    )
+    assert cnt == 0 and locked is True
+
+    # sync_kill_switch_db_audit: lock/timeout skipped cleanly; non-lock error re-raised
+    await ekh.sync_kill_switch_db_audit(
+        get_session_fn=lambda: _TimeoutSessionCtx(),
+        safe_commit_fn=AsyncMock(),
+        lock_ctx_fn=nullcontext,
+        sync_store=SimpleNamespace(),
+        order_store=SimpleNamespace(),
+        reason="lock_skip",
+        result={},
+        total_closed=0,
+        live_closed_count=0,
+        paper_closed_count=0,
+        failed_cnt=0,
+        total_cnt=0,
+        logger=_log.getLogger("test.ekh"),
+    )
+    with pytest.raises(ValueError, match="fatal non-lock"):
+        await ekh.sync_kill_switch_db_audit(
+            get_session_fn=lambda: _ValueErrSessionCtx(),
+            safe_commit_fn=AsyncMock(),
+            lock_ctx_fn=nullcontext,
+            sync_store=SimpleNamespace(),
+            order_store=SimpleNamespace(),
+            reason="fatal",
+            result={},
+            total_closed=0,
+            live_closed_count=0,
+            paper_closed_count=0,
+            failed_cnt=0,
+            total_cnt=0,
+            logger=_log.getLogger("test.ekh"),
+        )
+
+    # emergency_manager.py:538-546 (db lock skip & non-lock re-raise) + :601 (failed > 0 sleep)
+    async def _noop_sleep(_s: float) -> None:
+        return None
+
+    monkeypatch.setattr(em_mod.asyncio, "sleep", _noop_sleep)
+
+    class _Step2FailSessionCtx:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+            self._calls = 0
+
+        def __call__(self) -> Any:
+            self._calls += 1
+            call_idx = self._calls
+            exc = self._exc
+
+            class _Ctx:
+                async def __aenter__(self) -> Any:
+                    if call_idx >= 2:
+                        raise exc
+                    return bound_db
+
+                async def __aexit__(self, *_a: Any) -> bool:
+                    return False
+
+            return _Ctx()
+
+    svc = ExecutionService(
+        settings={"trading": {"paper_trading": {"enabled": True}}},
+        broker_adapter=SimpleNamespace(
+            cancel_all_pending_orders=AsyncMock(return_value={"cancelled": 0}),
+            close_all_positions=AsyncMock(return_value={"closed": 0, "failed": 1, "total": 1}),
+            get_open_positions=AsyncMock(return_value=[]),
+        ),
+        dry_run=True,
+    )
+    try:
+        monkeypatch.setattr(em_mod, "get_session", _Step2FailSessionCtx(TimeoutError("step2 db lock")))
+        res_locked = await svc.kill_switch(reason="db_locked_retry")
+        assert res_locked["failed"] == 1
+
+        monkeypatch.setattr(em_mod, "get_session", _Step2FailSessionCtx(ValueError("step2 fatal")))
+        with pytest.raises(ValueError, match="step2 fatal"):
+            await svc.kill_switch(reason="db_fatal")
+    finally:
+        disarm_estop()
