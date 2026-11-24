@@ -4,16 +4,19 @@
 # ==============================================================================
 
 import asyncio
+import math
 import os
 import sys
 import time
-import math
-from datetime import date, datetime, timezone, timedelta
-from typing import Dict, Any, List
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List
 
 import numpy as np
 import pandas as pd
-from pathlib import Path
+import pytest
+
+pytestmark = pytest.mark.live
 
 # Ensure project root in sys.path
 sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())))

@@ -79,6 +79,8 @@ dev = [
     "pytest-cov>=6.0.0",
     "pytest-xdist>=3.5.0",
     "pytest-timeout>=2.3.0",
+    "coverage[toml]>=7.12.0",
+    "mutmut>=3.2.0",
     "hypothesis>=6.100.0",
     "import-linter>=2.1.0",
     "ruff",
@@ -170,3 +172,17 @@ select = [
 
 [tool.ruff.format]
 exclude = ["*.md"]
+
+[tool.coverage.run]
+branch = true
+parallel = true
+sigterm = true
+core = "sysmon"
+source = ["src/monika"]
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@abstractmethod",
+    "^\\s*\\.\\.\\.\\s*$",
+]

@@ -20,6 +20,13 @@ from monika.domain.ports.analysis_repository import get_analysis_data_port
 logger = logging.getLogger("TradingAgent.StrategyRegistry")
 
 
+class _LazyRuntimeStrategiesDir:
+    """Resolve runtime strategies directory lazily without creating directories at import time."""
+
+    def __get__(self, instance: Any, owner: Any = None) -> Path:
+        return get_runtime_strategies_dir()
+
+
 class StrategyRegistry:
     _registry: dict[str, Type[EdgeStrategy]] = {}
     _dynamic_params: dict[str, dict] = {}
@@ -29,7 +36,7 @@ class StrategyRegistry:
     _last_load_time: float = 0.0
     _load_interval: float = 60.0
     MAX_SYNTHESIZED_PER_SYMBOL: int = 5
-    SYNTHESIZED_DIR: Path = get_runtime_strategies_dir()
+    SYNTHESIZED_DIR: Any = _LazyRuntimeStrategiesDir()
     _tier_cache: dict[str | tuple[str, Optional[str]], tuple[float, StrategyTier]] = {}
     _tier_cache_ttl: float = 60.0
     _instance_cache: dict[Any, Any] = {}
@@ -87,8 +94,17 @@ class StrategyRegistry:
         return strategy_cls
 
     @classmethod
+    def _ensure_loaded(cls) -> None:
+        if not cls._registry:
+            from monika.application.analysis.strategies import is_loading_strategies, load_all_strategies
+
+            if not is_loading_strategies():
+                load_all_strategies()
+
+    @classmethod
     def get_strategy_counts(cls) -> tuple[int, dict[str, int]]:
         """Returns total registered count and count per instrument."""
+        cls._ensure_loaded()
         counts: dict[str, int] = {}
         for strat_cls in cls._registry.values():
             symbols = getattr(strat_cls, "applicable_symbols", set())
@@ -110,6 +126,7 @@ class StrategyRegistry:
     @classmethod
     def log_summary(cls) -> None:
         """Logs concise summary of registered strategies: total and per instrument."""
+        cls._ensure_loaded()
         total, counts = cls.get_strategy_counts()
         if total == 0:
             logger.info("[StrategyRegistry] Registered strategies: 0")
@@ -119,15 +136,23 @@ class StrategyRegistry:
 
     @classmethod
     def get_strategy(cls, strategy_id: str) -> Optional[Type[EdgeStrategy]]:
+        cls._ensure_loaded()
         return cls._registry.get(strategy_id)
 
     @classmethod
     def get(cls, strategy_id: str) -> Optional[Type[EdgeStrategy]]:
+        cls._ensure_loaded()
         return cls._registry.get(strategy_id)
 
     @classmethod
     def list_strategies(cls) -> list[str]:
+        cls._ensure_loaded()
         return list(cls._registry.keys())
+
+    @classmethod
+    def list_all(cls) -> list[str]:
+        """Return all registered strategy IDs, lazily loading built-in strategies when empty."""
+        return cls.list_strategies()
 
     @classmethod
     def _validate_dynamic_params(cls, parameters: dict) -> dict:
@@ -459,6 +484,7 @@ class StrategyRegistry:
                 except Exception as e:
                     logger.debug(f"[StrategyRegistry] dynamic param check during evaluate_all non-fatal: {e}")
 
+        cls._ensure_loaded()
         out = []
         for strat_cls in list(cls._registry.values()):
             strat_name = getattr(strat_cls, "strategy_id", getattr(strat_cls, "__name__", "unknown"))
@@ -709,4 +735,4 @@ PROMOTED_EMPIRICAL_STRATEGIES: set[str] = set()
 
 from monika.application.governance.run_manifest import register_strategy_names_provider
 
-register_strategy_names_provider(lambda: sorted(list(StrategyRegistry._registry.keys())))
+register_strategy_names_provider(lambda: sorted(StrategyRegistry.list_strategies()))

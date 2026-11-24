@@ -501,7 +501,14 @@ def validate_literal_task_roles_in_src(src_root: Optional[Path | str] = None) ->
     violations: List[Tuple[str, int, str, str]] = []
     for py_file in sorted(root.rglob("*.py")):
         try:
-            tree = ast.parse(py_file.read_text(encoding="utf-8-sig"))
+            src_text = py_file.read_text(encoding="utf-8-sig")
+            if (
+                "task_role" not in src_text
+                and "get_client_for_task" not in src_text
+                and "get_role_capability_profile" not in src_text
+            ):
+                continue
+            tree = ast.parse(src_text)
         except Exception:
             continue
         rel_path = py_file.as_posix()

@@ -23,10 +23,10 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
 
-    import monika.application.analysis.strategies as _strategies_pkg
-
-    _ = _strategies_pkg
+    from monika.application.analysis.strategies import load_all_strategies
     from monika.application.analysis.strategies.registry import StrategyRegistry
+
+    load_all_strategies()
     from monika.application.services.telegram_command_service import TelegramCommandService
     from monika.core.config.settings import load_settings
 

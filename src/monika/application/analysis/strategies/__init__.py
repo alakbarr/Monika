@@ -1,145 +1,252 @@
+"""Analysis strategies package with explicit lazy registry loading."""
+
+from __future__ import annotations
+
 import logging
+import threading
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger("TradingAgent.StrategiesInit")
 
-try:
-    import monika.application.analysis.strategies.gap_fade
-except Exception as e:
-    logger.debug(f"gap_fade not loaded: {e}")
+_LOAD_LOCK = threading.RLock()
+_STRATEGIES_LOADED = False
+_LOADING_STRATEGIES = False
+_BUILTIN_STRATEGY_CLASSES: list[Any] = []
 
-try:
-    import monika.application.analysis.strategies.tsm_momentum
-except Exception as e:
-    logger.debug(f"tsm_momentum not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.liquidity_sweep_edge
-except Exception as e:
-    logger.debug(f"liquidity_sweep_edge not loaded: {e}")
+def is_loading_strategies() -> bool:
+    """Return True while built-in strategy modules are actively being imported."""
+    return _LOADING_STRATEGIES
 
-try:
-    import monika.application.analysis.strategies.xau_trend_engine
-except Exception as e:
-    logger.debug(f"xau_trend_engine not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.btc_donchian_breakout
-except Exception as e:
-    logger.debug(f"btc_donchian_breakout not loaded: {e}")
+def _import_strategy_module(name: str, loader: Callable[[], object]) -> None:
+    try:
+        loader()
+    except Exception as exc:
+        logger.debug(f"{name} not loaded: {exc}")
 
-try:
-    import monika.application.analysis.strategies.xti_pairs_readiness
-except Exception as e:
-    logger.debug(f"xti_pairs_readiness not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.tri_convergent_alpha
-except Exception as e:
-    logger.debug(f"tri_convergent_alpha not loaded: {e}")
+def _load_gap_fade() -> None:
+    import monika.application.analysis.strategies.gap_fade as _m
 
-try:
-    import monika.application.analysis.strategies.smc_fvg
-except Exception as e:
-    logger.debug(f"smc_fvg not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.bb_volume_profile
-except Exception as e:
-    logger.debug(f"bb_volume_profile not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.asian_range_fade
-except Exception as e:
-    logger.debug(f"asian_range_fade not loaded: {e}")
+def _load_tsm_momentum() -> None:
+    import monika.application.analysis.strategies.tsm_momentum as _m
 
-try:
-    import monika.application.analysis.strategies.smt_divergence
-except Exception as e:
-    logger.debug(f"smt_divergence not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.tokyo_sweep
-except Exception as e:
-    logger.debug(f"tokyo_sweep not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.vwap_reversion
-except Exception as e:
-    logger.debug(f"vwap_reversion not loaded: {e}")
+def _load_liquidity_sweep_edge() -> None:
+    import monika.application.analysis.strategies.liquidity_sweep_edge as _m
 
-try:
-    import monika.application.analysis.strategies.bollinger_reversion
-except Exception as e:
-    logger.debug(f"bollinger_reversion not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.usdjpy_atr_exhaustion
-except Exception as e:
-    logger.debug(f"usdjpy_atr_exhaustion not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.xtiusd_atr_exhaustion
-except Exception as e:
-    logger.debug(f"xtiusd_atr_exhaustion not loaded: {e}")
+def _load_xau_trend_engine() -> None:
+    import monika.application.analysis.strategies.xau_trend_engine as _m
 
-try:
-    import monika.application.analysis.strategies.xauusd_atr_exhaustion
-except Exception as e:
-    logger.debug(f"xauusd_atr_exhaustion not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.btcusd_dynamic_donchian
-except Exception as e:
-    logger.debug(f"btcusd_dynamic_donchian not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.gbpusd_trend_breakout
-except Exception as e:
-    logger.debug(f"gbpusd_trend_breakout not loaded: {e}")
+def _load_btc_donchian_breakout() -> None:
+    import monika.application.analysis.strategies.btc_donchian_breakout as _m
 
-try:
-    import monika.application.analysis.strategies.london_trend_breakout
-except Exception as e:
-    logger.debug(f"london_trend_breakout not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.london_gold_breakout
-except Exception as e:
-    logger.debug(f"london_gold_breakout not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.crude_london_breakout
-except Exception as e:
-    logger.debug(f"crude_london_breakout not loaded: {e}")
+def _load_xti_pairs_readiness() -> None:
+    import monika.application.analysis.strategies.xti_pairs_readiness as _m
 
-try:
-    import monika.application.analysis.strategies.btc_us_momentum
-except Exception as e:
-    logger.debug(f"btc_us_momentum not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.tokyo_range_fade
-except Exception as e:
-    logger.debug(f"tokyo_range_fade not loaded: {e}")
 
-try:
-    import monika.application.analysis.strategies.connors_rsi2_equity
-except Exception as e:
-    logger.debug(f"connors_rsi2_equity not loaded: {e}")
+def _load_tri_convergent_alpha() -> None:
+    import monika.application.analysis.strategies.tri_convergent_alpha as _m
 
-try:
-    import monika.application.analysis.strategies.asia_brk_metals
-except Exception as e:
-    logger.debug(f"asia_brk_metals not loaded: {e}")
+    _ = _m
 
-try:
-    import monika.application.analysis.strategies.metals_donchian_trend
-except Exception as e:
-    logger.debug(f"metals_donchian_trend not loaded: {e}")
 
-try:
+def _load_smc_fvg() -> None:
+    import monika.application.analysis.strategies.smc_fvg as _m
+
+    _ = _m
+
+
+def _load_bb_volume_profile() -> None:
+    import monika.application.analysis.strategies.bb_volume_profile as _m
+
+    _ = _m
+
+
+def _load_asian_range_fade() -> None:
+    import monika.application.analysis.strategies.asian_range_fade as _m
+
+    _ = _m
+
+
+def _load_smt_divergence() -> None:
+    import monika.application.analysis.strategies.smt_divergence as _m
+
+    _ = _m
+
+
+def _load_tokyo_sweep() -> None:
+    import monika.application.analysis.strategies.tokyo_sweep as _m
+
+    _ = _m
+
+
+def _load_vwap_reversion() -> None:
+    import monika.application.analysis.strategies.vwap_reversion as _m
+
+    _ = _m
+
+
+def _load_bollinger_reversion() -> None:
+    import monika.application.analysis.strategies.bollinger_reversion as _m
+
+    _ = _m
+
+
+def _load_usdjpy_atr_exhaustion() -> None:
+    import monika.application.analysis.strategies.usdjpy_atr_exhaustion as _m
+
+    _ = _m
+
+
+def _load_xtiusd_atr_exhaustion() -> None:
+    import monika.application.analysis.strategies.xtiusd_atr_exhaustion as _m
+
+    _ = _m
+
+
+def _load_xauusd_atr_exhaustion() -> None:
+    import monika.application.analysis.strategies.xauusd_atr_exhaustion as _m
+
+    _ = _m
+
+
+def _load_btcusd_dynamic_donchian() -> None:
+    import monika.application.analysis.strategies.btcusd_dynamic_donchian as _m
+
+    _ = _m
+
+
+def _load_gbpusd_trend_breakout() -> None:
+    import monika.application.analysis.strategies.gbpusd_trend_breakout as _m
+
+    _ = _m
+
+
+def _load_london_trend_breakout() -> None:
+    import monika.application.analysis.strategies.london_trend_breakout as _m
+
+    _ = _m
+
+
+def _load_london_gold_breakout() -> None:
+    import monika.application.analysis.strategies.london_gold_breakout as _m
+
+    _ = _m
+
+
+def _load_crude_london_breakout() -> None:
+    import monika.application.analysis.strategies.crude_london_breakout as _m
+
+    _ = _m
+
+
+def _load_btc_us_momentum() -> None:
+    import monika.application.analysis.strategies.btc_us_momentum as _m
+
+    _ = _m
+
+
+def _load_tokyo_range_fade() -> None:
+    import monika.application.analysis.strategies.tokyo_range_fade as _m
+
+    _ = _m
+
+
+def _load_connors_rsi2_equity() -> None:
+    import monika.application.analysis.strategies.connors_rsi2_equity as _m
+
+    _ = _m
+
+
+def _load_asia_brk_metals() -> None:
+    import monika.application.analysis.strategies.asia_brk_metals as _m
+
+    _ = _m
+
+
+def _load_metals_donchian_trend() -> None:
+    import monika.application.analysis.strategies.metals_donchian_trend as _m
+
+    _ = _m
+
+
+_BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
+    ("gap_fade", _load_gap_fade),
+    ("tsm_momentum", _load_tsm_momentum),
+    ("liquidity_sweep_edge", _load_liquidity_sweep_edge),
+    ("xau_trend_engine", _load_xau_trend_engine),
+    ("btc_donchian_breakout", _load_btc_donchian_breakout),
+    ("xti_pairs_readiness", _load_xti_pairs_readiness),
+    ("tri_convergent_alpha", _load_tri_convergent_alpha),
+    ("smc_fvg", _load_smc_fvg),
+    ("bb_volume_profile", _load_bb_volume_profile),
+    ("asian_range_fade", _load_asian_range_fade),
+    ("smt_divergence", _load_smt_divergence),
+    ("tokyo_sweep", _load_tokyo_sweep),
+    ("vwap_reversion", _load_vwap_reversion),
+    ("bollinger_reversion", _load_bollinger_reversion),
+    ("usdjpy_atr_exhaustion", _load_usdjpy_atr_exhaustion),
+    ("xtiusd_atr_exhaustion", _load_xtiusd_atr_exhaustion),
+    ("xauusd_atr_exhaustion", _load_xauusd_atr_exhaustion),
+    ("btcusd_dynamic_donchian", _load_btcusd_dynamic_donchian),
+    ("gbpusd_trend_breakout", _load_gbpusd_trend_breakout),
+    ("london_trend_breakout", _load_london_trend_breakout),
+    ("london_gold_breakout", _load_london_gold_breakout),
+    ("crude_london_breakout", _load_crude_london_breakout),
+    ("btc_us_momentum", _load_btc_us_momentum),
+    ("tokyo_range_fade", _load_tokyo_range_fade),
+    ("connors_rsi2_equity", _load_connors_rsi2_equity),
+    ("asia_brk_metals", _load_asia_brk_metals),
+    ("metals_donchian_trend", _load_metals_donchian_trend),
+)
+
+
+def load_all_strategies(*, force: bool = False) -> None:
+    """Eagerly import and register all built-in quantitative strategies once per process."""
+    global _STRATEGIES_LOADED, _LOADING_STRATEGIES
+
     from monika.application.analysis.strategies.registry import StrategyRegistry
 
-    StrategyRegistry.log_summary()
-except Exception as e:
-    logger.debug(f"StrategyRegistry summary not logged: {e}")
+    with _LOAD_LOCK:
+        if _LOADING_STRATEGIES:
+            return
+        if _STRATEGIES_LOADED and not force:
+            if not StrategyRegistry._registry and _BUILTIN_STRATEGY_CLASSES:
+                for strat_cls in _BUILTIN_STRATEGY_CLASSES:
+                    StrategyRegistry.register(strat_cls, overwrite=True)
+            return
+
+        _LOADING_STRATEGIES = True
+        try:
+            for name, loader in _BUILTIN_LOADERS:
+                _import_strategy_module(name, loader)
+            _BUILTIN_STRATEGY_CLASSES[:] = list(StrategyRegistry._registry.values())
+            _STRATEGIES_LOADED = True
+            try:
+                StrategyRegistry.log_summary()
+            except Exception as exc:
+                logger.debug(f"StrategyRegistry summary not logged: {exc}")
+        finally:
+            _LOADING_STRATEGIES = False
+
+
+__all__ = ["is_loading_strategies", "load_all_strategies"]

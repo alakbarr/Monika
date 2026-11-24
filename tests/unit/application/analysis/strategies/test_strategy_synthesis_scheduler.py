@@ -9,8 +9,16 @@ from monika.application.scheduler.strategy_synthesis_scheduler import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_synthesized_dir(tmp_path, monkeypatch):
+    """Isolate StrategySynthesisScheduler and StrategyRegistry runtime paths per xdist worker/test."""
+    monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(StrategyRegistry, "SYNTHESIZED_DIR", tmp_path)
+
+
 @pytest.fixture
-def scheduler(tmp_path):
+def scheduler(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
     sched = StrategySynthesisScheduler(
         settings={"trading": {"asset_universe": ["EURUSD"]}},
         min_sharpe=1.5,

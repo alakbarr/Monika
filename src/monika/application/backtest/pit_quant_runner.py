@@ -235,9 +235,11 @@ def _pit_quant_runner__build_quant_checkpoints(
 
 
 async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBacktestEngine", decision_mode: str) -> None:
-    import monika.application.analysis.strategies  # noqa: F401 - populate StrategyRegistry
+    from monika.application.analysis.strategies import load_all_strategies
     from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS
     from monika.application.analysis.strategies.registry import StrategyRegistry
+
+    load_all_strategies()
     from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
     eff_settings = self._effective_quant_settings()

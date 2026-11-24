@@ -1,13 +1,14 @@
 import asyncio
 import atexit
+import contextlib
+import itertools
 import logging
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
-import faulthandler
-import _thread
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -20,23 +21,102 @@ _src_dir = _repo_root / "src"
 if str(_src_dir) not in sys.path:
     sys.path.insert(0, str(_src_dir))
 
-import monika
-import monika.infrastructure.database.models
-import monika.application.services.technical_indicator_service
 
-_PRELOADED_TEST_MODULES = (
-    monika,
-    monika.infrastructure.database.models,
-    monika.application.services.technical_indicator_service,
+def _configure_suppressed_logger_lightweight() -> None:
+    suppressed = logging.getLogger("monika.suppressed")
+    suppressed.propagate = False
+    if not suppressed.handlers:
+        suppressed.addHandler(logging.NullHandler())
+    suppressed.setLevel(logging.DEBUG if os.environ.get("MONIKA_TRACE_SUPPRESSED") == "1" else logging.CRITICAL)
+
+
+_configure_suppressed_logger_lightweight()
+
+_worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
+os.environ.setdefault("PTB_TIMEDELTA", "1")
+
+_test_rt_dir = os.path.join(tempfile.gettempdir(), f"monika_test_runtime_data_{_worker_id}")
+os.makedirs(_test_rt_dir, exist_ok=True)
+if _worker_id != "master" and os.environ.get("MONIKA_RUNTIME_DATA_DIR", "").endswith("_master"):
+    os.environ["MONIKA_RUNTIME_DATA_DIR"] = _test_rt_dir
+else:
+    os.environ.setdefault("MONIKA_RUNTIME_DATA_DIR", _test_rt_dir)
+
+_cache_dir = os.path.join(tempfile.gettempdir(), f"monika_test_cache_{_worker_id}", "matplotlib")
+os.makedirs(_cache_dir, exist_ok=True)
+if _worker_id != "master" and "_master" in os.environ.get("MPLCONFIGDIR", ""):
+    os.environ["MPLCONFIGDIR"] = _cache_dir
+else:
+    os.environ.setdefault("MPLCONFIGDIR", _cache_dir)
+
+_isolated_cfg_root = Path(tempfile.mkdtemp(prefix=f"monika_test_cfg_{_worker_id}_"))
+_isolated_example_cfg = _repo_root / "config" / "settings.example.yaml"
+if _isolated_example_cfg.is_file():
+    shutil.copy2(_isolated_example_cfg, _isolated_cfg_root / "settings.yaml")
+if _worker_id != "master" and "monika_test_cfg_master_" in os.environ.get("MONIKA_CONFIG_DIR", ""):
+    os.environ["MONIKA_CONFIG_DIR"] = str(_isolated_cfg_root)
+else:
+    os.environ.setdefault("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
+atexit.register(shutil.rmtree, _isolated_cfg_root, ignore_errors=True)
+
+_worker_iso_root = Path(tempfile.gettempdir()) / f"monika_iso_{_worker_id}_{os.getpid()}"
+_iso_counter = itertools.count(1)
+atexit.register(shutil.rmtree, _worker_iso_root, ignore_errors=True)
+
+hypothesis_settings.register_profile(
+    "ci",
+    max_examples=50,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
 )
-from monika.application.bootstrap import ensure_infra_ports_registered
-from monika.core.telemetry.activity_logger import configure_suppressed_logger
-from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
-from monika.domain.market.playbook_screener import PlaybookRegistry
-from monika.infrastructure.adapters.auth_mcp_adapter import FileAlphaCatalogAdapter
-from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
+hypothesis_settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "ci"))
 
-configure_suppressed_logger()
+_INFRA_PORTS_REGISTERED_ONCE = False
+
+# Explicit transitional allowlist of legacy tests that call get_sessionmaker() implicitly
+# without requesting db_session / setup_sqlite_concurrency_db / wal_db_engine.
+# New tests and tests/e2e/ ALWAYS fail closed with RuntimeError.
+_LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "tests/integration/application/analysis/stages/test_sota_harness_integration.py",
+        "tests/integration/application/execution/service/test_execution_recovery_invariants.py",
+        "tests/integration/application/graph/test_graph_workflow.py",
+        "tests/integration/application/services/test_financial_safety_interfaces.py",
+        "tests/integration/application/services/test_safety_and_graduation_ssot.py",
+        "tests/integration/core/telemetry/test_dashboard_api.py",
+        "tests/integration/core/telemetry/test_dashboard_observability_endpoints.py",
+        "tests/integration/infrastructure/brokers/test_order_kill_ea_safety.py",
+        "tests/integration/infrastructure/llm/test_market_data_and_broker_invariants.py",
+        "tests/integration/interfaces/dashboard/test_dashboard_action_endpoints.py",
+        "tests/integration/interfaces/dashboard/test_dashboard_memory_routes.py",
+        "tests/integration/interfaces/dashboard/test_dashboard_observability.py",
+        "tests/integration/interfaces/dashboard/test_dashboard_security_invariants.py",
+        "tests/integration/interfaces/dashboard/test_intelligence_routes.py",
+        "tests/integration/interfaces/dashboard/test_modular_routes.py",
+        "tests/integration/interfaces/runtime_wiring/test_security_hardening.py",
+        "tests/integration/interfaces/telegram/test_outbound_queue_and_sync.py",
+        "tests/unit/application/analysis/calculators/test_universal_macro_and_capability_remediation.py",
+        "tests/unit/application/analysis/stages/test_fundamental_stage.py",
+        "tests/unit/application/execution/service/test_application_execution_full_coverage.py",
+        "tests/unit/application/execution/service/test_idempotency_guard.py",
+        "tests/unit/application/execution/service/test_paired_execution.py",
+        "tests/unit/application/graph/test_data_node_recovery.py",
+        "tests/unit/application/plugins/test_pipeline_plugins.py",
+        "tests/unit/application/scheduler/test_emergency_kill_switch_remediation.py",
+        "tests/unit/application/scheduler/test_risk_gate_live_equity.py",
+        "tests/unit/application/scheduler/test_scheduler_demo_gate.py",
+        "tests/unit/core/paths/test_position_guardian_kill_switch_latch.py",
+        "tests/unit/domain/risk/test_fortress_defaults.py",
+        "tests/unit/domain/risk/test_risk_gate_35_fail_closed.py",
+        "tests/unit/infrastructure/brokers/test_execution_invariants.py",
+        "tests/unit/infrastructure/database/test_db.py",
+        "tests/unit/infrastructure/database/test_main.py",
+        "tests/unit/infrastructure/llm/test_providers.py",
+        "tests/unit/infrastructure/providers/test_provider_run_tool_agent_and_error_contracts.py",
+        "tests/unit/interfaces/cli/test_cli.py",
+        "tests/unit/interfaces/telegram/test_telegram_streaming_tools.py",
+    }
+)
 
 
 def _test_notifier_factory():
@@ -46,10 +126,11 @@ def _test_notifier_factory():
 
 
 def _register_test_ports() -> None:
-    """Register baseline infra/repo test ports without overriding per-test regime/threshold mocks."""
-    from monika.application.analysis.strategies.evidence_store import EvidenceStore
-    from monika.application.analytics.paper_tracker import PaperTracker
-    from monika.application.validation.data_validator import validate_data_freshness
+    """Register baseline infra/repo test ports lazily without eager startup overhead."""
+    global _INFRA_PORTS_REGISTERED_ONCE
+    from monika.application.bootstrap import ensure_infra_ports_registered, register_canonical_ports_in_container
+    from monika.core.container import get_container
+    from monika.domain.market.playbook_screener import PlaybookRegistry
     from monika.domain.ports import (
         register_data_freshness_validator,
         register_event_publisher,
@@ -61,89 +142,168 @@ def _register_test_ports() -> None:
         register_session_factory,
         register_suspended_symbols_provider,
     )
-    from monika.infrastructure.database.db import get_session
-    from monika.infrastructure.database.event_store import TradingEventStore
-    from monika.infrastructure.database.repositories.pattern_similarity_repository import (
-        SqlAlchemyPatternSimilarityRepository,
-    )
-    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 
-    ensure_infra_ports_registered()
-    register_evidence_store_factory(lambda: EvidenceStore())
+    if not _INFRA_PORTS_REGISTERED_ONCE:
+        ensure_infra_ports_registered()
+        _INFRA_PORTS_REGISTERED_ONCE = True
+    else:
+        register_canonical_ports_in_container(get_container())
+
+    def _evidence_store_factory():
+        from monika.application.analysis.strategies.evidence_store import EvidenceStore
+
+        return EvidenceStore()
+
+    def _event_publisher_proxy(*args, **kwargs):
+        from monika.infrastructure.database.event_store import TradingEventStore
+
+        return TradingEventStore(*args, **kwargs)
+
+    def _session_factory(*args, **kwargs):
+        from monika.infrastructure.database.db import get_session
+
+        return get_session(*args, **kwargs)
+
+    def _risk_provider_factory(session=None, settings=None):
+        from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+
+        return SqlAlchemyRiskRepository(session=session, settings=settings)
+
+    def _pattern_similarity_factory(session=None, settings=None):
+        from monika.infrastructure.database.repositories.pattern_similarity_repository import (
+            SqlAlchemyPatternSimilarityRepository,
+        )
+
+        return SqlAlchemyPatternSimilarityRepository(session=session, settings=settings)
+
+    def _freshness_validator(*args, **kwargs):
+        from monika.application.validation.data_validator import validate_data_freshness
+
+        return validate_data_freshness(*args, **kwargs)
+
+    def _suspended_provider(settings=None):
+        from monika.application.analytics.paper_tracker import PaperTracker
+
+        return PaperTracker(settings)
+
+    def _playbook_repo_factory():
+        from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
+
+        return PlaybookCatalogRepository()
+
+    register_evidence_store_factory(_evidence_store_factory)
     register_notifier(_test_notifier_factory)
-    register_event_publisher(TradingEventStore)
-    register_session_factory(get_session)
-    register_risk_data_provider_factory(
-        lambda session=None, settings=None: SqlAlchemyRiskRepository(session=session, settings=settings)
-    )
-    register_pattern_similarity_repository(
-        lambda session=None, settings=None: SqlAlchemyPatternSimilarityRepository(session=session, settings=settings)
-    )
-    register_data_freshness_validator(validate_data_freshness)
-    register_suspended_symbols_provider(lambda settings=None: PaperTracker(settings))
-    pb_repo = PlaybookCatalogRepository()
-    PlaybookRegistry.set_repository(pb_repo)
-    register_playbook_catalog_repository(pb_repo)
+    register_event_publisher(_event_publisher_proxy)
+    register_session_factory(_session_factory)
+    register_risk_data_provider_factory(_risk_provider_factory)
+    register_pattern_similarity_repository(_pattern_similarity_factory)
+    register_data_freshness_validator(_freshness_validator)
+    register_suspended_symbols_provider(_suspended_provider)
+    PlaybookRegistry.register_default_repository_factory(_playbook_repo_factory)
+    register_playbook_catalog_repository(_playbook_repo_factory)
 
 
-os.environ.setdefault("PTB_TIMEDELTA", "1")
-_test_rt_dir = os.path.join(tempfile.gettempdir(), "monika_test_runtime_data")
-os.makedirs(_test_rt_dir, exist_ok=True)
-os.environ.setdefault("MONIKA_RUNTIME_DATA_DIR", _test_rt_dir)
-_cache_dir = os.path.join(tempfile.gettempdir(), "monika_test_cache", "matplotlib")
-os.makedirs(_cache_dir, exist_ok=True)
-os.environ.setdefault("MPLCONFIGDIR", _cache_dir)
+def _ensure_lazy_test_ports() -> None:
+    """Wire FactorRegistry, PlaybookRegistry, and baseline domain ports only for modules already loaded."""
+    if "monika.domain.indicators.alpha_zoo.registry" in sys.modules:
+        from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
-_isolated_cfg_root = Path(tempfile.mkdtemp(prefix="monika_test_cfg_"))
-_isolated_example_cfg = _repo_root / "config" / "settings.example.yaml"
-if _isolated_example_cfg.is_file():
-    shutil.copy2(_isolated_example_cfg, _isolated_cfg_root / "settings.yaml")
-os.environ.setdefault("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
-atexit.register(shutil.rmtree, _isolated_cfg_root, ignore_errors=True)
+        if FactorRegistry._CATALOG_PORT is None:
+            from monika.infrastructure.adapters.auth_mcp_adapter import FileAlphaCatalogAdapter
 
-FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
-_register_test_ports()
+            FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
 
-hypothesis_settings.register_profile(
-    "ci",
-    max_examples=50,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
-hypothesis_settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "ci"))
+    if "monika.domain.market._playbook_models" in sys.modules:
+        from monika.domain.market._playbook_models import PlaybookRegistry
+
+        if PlaybookRegistry._repository is None:
+            from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
+
+            PlaybookRegistry.set_repository(PlaybookCatalogRepository())
+
+    if (
+        "monika.domain.ports.risk_ports" in sys.modules
+        or "monika.domain.ports" in sys.modules
+        or "monika.application.bootstrap" in sys.modules
+    ):
+        _register_test_ports()
 
 
-@pytest.fixture(autouse=True)
-def per_test_timeout_watchdog(request):
-    """Ensure no test hangs indefinitely; interrupts after 30s (60s CI) with traceback."""
-    interrupted = threading.Event()
-    test_node = request.node.nodeid
-
-    def on_timeout():
-        interrupted.set()
-        sys.stderr.write(f"\n[WATCHDOG TIMEOUT] Test exceeded limit: {test_node}\n")
-        try:
-            faulthandler.dump_traceback(file=sys.stderr)
-        except OSError:
-            pass
-        _thread.interrupt_main()
-
-    timeout_secs = 60.0 if os.environ.get("CI") else 30.0
-    timer = threading.Timer(timeout_secs, on_timeout)
-    timer.daemon = True
-    timer.start()
+def _reset_singletons() -> None:
+    """Reset only singletons whose modules are already loaded in sys.modules (zero eager imports/log spam)."""
+    container_logger = logging.getLogger("TradingAgent.Container")
+    prev_container_level = container_logger.level
+    container_logger.setLevel(logging.WARNING)
     try:
-        yield
-    except KeyboardInterrupt:
-        if interrupted.is_set():
-            pytest.fail(f"Test exceeded {timeout_secs:.0f}s execution limit (stuck/hanging detected): {test_node}")
-        raise
+        if "monika.core.container" in sys.modules:
+            from monika.core.container import ServiceContainer
+
+            ServiceContainer.reset()
+
+        if "monika.domain.ports.risk_ports" in sys.modules:
+            from monika.domain.ports.risk_ports import RiskPortRegistry
+
+            RiskPortRegistry.reset()
+
+        _ensure_lazy_test_ports()
+
+        if "monika.application.analytics.paper_position_book" in sys.modules:
+            from monika.application.analytics.paper_position_book import PaperPositionBook
+
+            PaperPositionBook.clear_all_sl_watermarks()
+
+        if "monika.infrastructure.llm.rate_limiting.claude_rate_limiter" in sys.modules:
+            from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
+
+            ClaudeRateLimiter.reset()
+
+        if "monika.infrastructure.database.telemetry_sinks" in sys.modules:
+            from monika.infrastructure.database import telemetry_sinks
+
+            if telemetry_sinks._GLOBAL_BATCHED_SINK is not None:
+                sink = telemetry_sinks._GLOBAL_BATCHED_SINK
+                if sink._flusher_task and not sink._flusher_task.done():
+                    sink._flusher_task.cancel()
+                telemetry_sinks._GLOBAL_BATCHED_SINK = None
+
+        if "monika.core.telemetry.sinks" in sys.modules:
+            from monika.core.telemetry.sinks import set_telemetry_sink
+
+            set_telemetry_sink(None)
+
+        if "monika.domain.market.market_data_bus" in sys.modules:
+            from monika.domain.market.market_data_bus import MarketDataBus
+
+            MarketDataBus.reset()
+
+        if "monika.domain.market.candle_ring_buffer" in sys.modules:
+            from monika.domain.market.candle_ring_buffer import RingBufferHub
+
+            RingBufferHub.reset()
+
+        if "monika.infrastructure.database.cost_tracker" in sys.modules:
+            from monika.infrastructure.database.cost_tracker import CostTracker
+
+            CostTracker.invalidate_cache()
+
+        if "monika.application.analysis.strategies.decay_monitor" in sys.modules:
+            from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
+
+            StrategyDecayMonitor.reset()
+
+        if "monika.application.analysis.prompt.prompt_section_registry" in sys.modules:
+            from monika.application.analysis.prompt.prompt_section_registry import PromptSectionRegistry
+
+            if PromptSectionRegistry._instance is not None:
+                PromptSectionRegistry._instance._static_sections.clear()
+                PromptSectionRegistry._instance._dynamic_contexts.clear()
+                PromptSectionRegistry._instance._sections.clear()
     finally:
-        timer.cancel()
+        container_logger.setLevel(prev_container_level)
 
 
 @pytest.fixture(autouse=True)
-def isolate_runtime_environment_and_state(monkeypatch, tmp_path, tmp_path_factory, request):
+def isolate_runtime_environment_and_state(monkeypatch, request):
     """Hermetic isolation for env vars, settings.yaml, DATA_DIR/ESTOP, vault, container, logs, and caches."""
     orig_env = dict(os.environ)
     monkeypatch.setenv("DASHBOARD_API_KEY", "")
@@ -153,15 +313,15 @@ def isolate_runtime_environment_and_state(monkeypatch, tmp_path, tmp_path_factor
     if "test_paths.py" not in nodeid and not os.environ.get("MONIKA_CONFIG_DIR"):
         monkeypatch.setenv("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
 
-    clean_data_dir = None
+    clean_data_dir: Path | None = None
     initial_home = os.environ.get("MONIKA_HOME", "").strip()
     if "test_paths.py" not in nodeid:
-        import monika.application.agent.estop as estop_mod
-        import monika.core.paths as core_paths
-        import monika.core.security.estop as core_estop_mod
+        clean_data_dir = _worker_iso_root / f"t{next(_iso_counter)}"
 
-        clean_data_dir = tmp_path_factory.mktemp("isolated_data")
-        monkeypatch.setattr(core_paths, "DATA_DIR", clean_data_dir)
+        if "monika.core.paths" in sys.modules:
+            import monika.core.paths as core_paths
+
+            monkeypatch.setattr(core_paths, "DATA_DIR", clean_data_dir)
 
         def _isolated_estop() -> Path:
             cur_home = os.environ.get("MONIKA_HOME", "").strip()
@@ -169,82 +329,88 @@ def isolate_runtime_environment_and_state(monkeypatch, tmp_path, tmp_path_factor
                 return Path(cur_home) / "ESTOP"
             return clean_data_dir / "ESTOP"
 
-        monkeypatch.setattr(core_estop_mod, "get_estop_file_path", _isolated_estop)
-        monkeypatch.setattr(estop_mod, "get_estop_file_path", _isolated_estop)
-        if "test_trading_safety_and_estop_invariants" not in nodeid:
-            monkeypatch.setattr(core_estop_mod, "get_estop_candidate_paths", lambda: [_isolated_estop()])
-            monkeypatch.setattr(estop_mod, "get_estop_candidate_paths", lambda: [_isolated_estop()])
+        if "monika.core.security.estop" in sys.modules:
+            import monika.core.security.estop as core_estop_mod
+
+            monkeypatch.setattr(core_estop_mod, "get_estop_file_path", _isolated_estop)
+            if "test_trading_safety_and_estop_invariants" not in nodeid:
+                monkeypatch.setattr(core_estop_mod, "get_estop_candidate_paths", lambda: [_isolated_estop()])
+
+        if "monika.application.agent.estop" in sys.modules:
+            import monika.application.agent.estop as estop_mod
+
+            monkeypatch.setattr(estop_mod, "get_estop_file_path", _isolated_estop)
+            if "test_trading_safety_and_estop_invariants" not in nodeid:
+                monkeypatch.setattr(estop_mod, "get_estop_candidate_paths", lambda: [_isolated_estop()])
+
+    if "monika.core.security.credential_vault" in sys.modules:
+        from monika.core.security.credential_vault import reset_redaction_state_for_testing, vault
+
+        vault_base = clean_data_dir if clean_data_dir is not None else (_worker_iso_root / f"v{next(_iso_counter)}")
+        isolated_vault_dir = vault_base / "_isolated_vault"
+        monkeypatch.setattr(vault._win_mgr, "available", False, raising=False)
+        monkeypatch.setattr(vault._file_vault, "_explicit_vault_path", isolated_vault_dir / "vault.enc", raising=False)
+        monkeypatch.setattr(vault._file_vault, "_explicit_key_path", isolated_vault_dir / "vault.key", raising=False)
+        monkeypatch.setattr(vault._file_vault, "_initialized", False, raising=False)
+        monkeypatch.setattr(vault._file_vault, "_initialized_path", None, raising=False)
+        reset_redaction_state_for_testing()
+
+    _reset_singletons()
 
     ta_logger = logging.getLogger("TradingAgent")
     monika_logger = logging.getLogger("monika")
     prev_ta = (ta_logger.propagate, ta_logger.level)
     prev_m = (monika_logger.propagate, monika_logger.level)
     ta_logger.propagate = True
-    ta_logger.setLevel(logging.DEBUG)
     monika_logger.propagate = True
-    monika_logger.setLevel(logging.DEBUG)
+    if "caplog" in request.fixturenames:
+        ta_logger.setLevel(logging.DEBUG)
+        monika_logger.setLevel(logging.DEBUG)
 
-    from monika.core.security.credential_vault import reset_redaction_state_for_testing, vault
-    from monika.core.telemetry.activity_logger import shutdown_logging
-
-    isolated_vault_dir = tmp_path / "_isolated_vault"
-    monkeypatch.setattr(vault._win_mgr, "available", False, raising=False)
-    monkeypatch.setattr(vault._file_vault, "_explicit_vault_path", isolated_vault_dir / "vault.enc", raising=False)
-    monkeypatch.setattr(vault._file_vault, "_explicit_key_path", isolated_vault_dir / "vault.key", raising=False)
-    monkeypatch.setattr(vault._file_vault, "_initialized", False, raising=False)
-    monkeypatch.setattr(vault._file_vault, "_initialized_path", None, raising=False)
-    reset_redaction_state_for_testing()
-
-    def _reset_singletons() -> None:
-        from monika.core.container import ServiceContainer
-        from monika.core.telemetry.sinks import set_telemetry_sink
-        from monika.domain.ports import RiskPortRegistry
-        from monika.infrastructure.database import telemetry_sinks
-        from monika.domain.market.candle_ring_buffer import RingBufferHub
-        from monika.domain.market.market_data_bus import MarketDataBus
-        from monika.application.analysis.prompt.prompt_section_registry import PromptSectionRegistry
-        from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
-        from monika.infrastructure.database.cost_tracker import CostTracker
-
-        from monika.application.analytics.paper_position_book import PaperPositionBook
-        from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
-
-        ServiceContainer.reset()
-        RiskPortRegistry.reset()
-        _register_test_ports()
-        PaperPositionBook.clear_all_sl_watermarks()
-        ClaudeRateLimiter.reset()
-        if telemetry_sinks._GLOBAL_BATCHED_SINK is not None:
-            sink = telemetry_sinks._GLOBAL_BATCHED_SINK
-            if sink._flusher_task and not sink._flusher_task.done():
-                sink._flusher_task.cancel()
-            telemetry_sinks._GLOBAL_BATCHED_SINK = None
-        set_telemetry_sink(None)
-        MarketDataBus.reset()
-        RingBufferHub.reset()
-        CostTracker.invalidate_cache()
-        StrategyDecayMonitor.reset()
-        if PromptSectionRegistry._instance is not None:
-            PromptSectionRegistry._instance._static_sections.clear()
-            PromptSectionRegistry._instance._dynamic_contexts.clear()
-            PromptSectionRegistry._instance._sections.clear()
-
-    _reset_singletons()
     try:
         yield
     finally:
-        _reset_singletons()
-        reset_redaction_state_for_testing()
-        shutdown_logging()
         ta_logger.propagate, ta_logger.level = prev_ta
         monika_logger.propagate, monika_logger.level = prev_m
-        if clean_data_dir is not None:
-            (clean_data_dir / "ESTOP").unlink(missing_ok=True)
-            cur_home = os.environ.get("MONIKA_HOME", "").strip()
-            if cur_home and cur_home != initial_home:
+        _reset_singletons()
+        if "monika.core.security.credential_vault" in sys.modules:
+            from monika.core.security.credential_vault import reset_redaction_state_for_testing
+
+            reset_redaction_state_for_testing()
+        if "monika.core.telemetry.activity_logger" in sys.modules:
+            from monika.core.telemetry.activity_logger import shutdown_logging
+
+            shutdown_logging()
+        if clean_data_dir is not None and clean_data_dir.exists():
+            shutil.rmtree(clean_data_dir, ignore_errors=True)
+        cur_home = os.environ.get("MONIKA_HOME", "").strip()
+        if cur_home and cur_home != initial_home:
+            with contextlib.suppress(OSError):
                 (Path(cur_home) / "ESTOP").unlink(missing_ok=True)
-        os.environ.clear()
-        os.environ.update(orig_env)
+        for k in list(os.environ.keys()):
+            if k not in orig_env:
+                os.environ.pop(k, None)
+        for k, orig_val in orig_env.items():
+            if os.environ.get(k) != orig_val:
+                os.environ[k] = orig_val
+
+
+def _clear_provider_pools() -> None:
+    if "monika.infrastructure.providers.openrouter_provider" in sys.modules:
+        from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+
+        OpenRouterProvider._client_pool.clear()
+    if "monika.infrastructure.providers.llm_factory" in sys.modules:
+        from monika.infrastructure.providers.llm_factory import (
+            EndpointBlackhole,
+            FallbackClientWrapper,
+            ProviderCircuitBreaker,
+        )
+
+        FallbackClientWrapper._shared_role_slot_cooldowns.clear()
+        FallbackClientWrapper._shared_role_backoff.clear()
+        ProviderCircuitBreaker.reset()
+        EndpointBlackhole.reset()
 
 
 @pytest.fixture(autouse=True)
@@ -255,18 +421,7 @@ def protect_external_boundaries(monkeypatch, request):
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
         monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "")
 
-    from monika.infrastructure.providers.llm_factory import (
-        EndpointBlackhole,
-        FallbackClientWrapper,
-        ProviderCircuitBreaker,
-    )
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
-
-    OpenRouterProvider._client_pool.clear()
-    FallbackClientWrapper._shared_role_slot_cooldowns.clear()
-    FallbackClientWrapper._shared_role_backoff.clear()
-    ProviderCircuitBreaker.reset()
-    EndpointBlackhole.reset()
+    _clear_provider_pools()
 
     def _make_mock_async_openai(*args, **kwargs):
         inst = MagicMock()
@@ -276,36 +431,46 @@ def protect_external_boundaries(monkeypatch, request):
         inst.close = AsyncMock()
         return inst
 
-    monkeypatch.setattr("openai.AsyncOpenAI", MagicMock(side_effect=_make_mock_async_openai))
+    if "openai" in sys.modules:
+        monkeypatch.setattr("openai.AsyncOpenAI", MagicMock(side_effect=_make_mock_async_openai))
 
     if request.node.get_closest_marker("live") is None and request.node.get_closest_marker("network") is None:
-        import monika.infrastructure.providers.gemini_provider as gem_mod
+        if "monika.infrastructure.providers.gemini_provider" in sys.modules:
+            import monika.infrastructure.providers.gemini_provider as gem_mod
 
-        monkeypatch.setattr(
-            gem_mod,
-            "streaming_request",
-            AsyncMock(side_effect=RuntimeError("Offline test environment: live Gemini streaming blocked")),
-        )
-        monkeypatch.setattr(gem_mod, "fetch_with_retry", AsyncMock(return_value=None))
+            monkeypatch.setattr(
+                gem_mod,
+                "streaming_request",
+                AsyncMock(side_effect=RuntimeError("Offline test environment: live Gemini streaming blocked")),
+            )
+            monkeypatch.setattr(gem_mod, "fetch_with_retry", AsyncMock(return_value=None))
 
-    if "db_session" not in request.fixturenames and "setup_sqlite_concurrency_db" not in request.fixturenames:
+    rel_test_path = nodeid.split("::", 1)[0].replace("\\", "/")
+    is_e2e_test = rel_test_path.startswith("tests/e2e/")
+    if (
+        "db_session" not in request.fixturenames
+        and "setup_sqlite_concurrency_db" not in request.fixturenames
+        and "wal_db_engine" not in request.fixturenames
+        and (is_e2e_test or "monika.infrastructure.database.db" in sys.modules)
+    ):
         import monika.infrastructure.database.db as database_db
 
         def safe_get_sessionmaker():
             sm = getattr(database_db, "AsyncSessionLocal", None)
             if sm is not None and not isinstance(sm, database_db._AsyncSessionLocalProxy):
                 return sm
+            if rel_test_path.startswith("tests/e2e/") or rel_test_path not in _LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST:
+                raise RuntimeError(
+                    f"Implicit DB sessionmaker access blocked (fail-closed) in '{nodeid}'. "
+                    "Request the `db_session` fixture or mock `AsyncSessionLocal` explicitly."
+                )
             return lambda *a, **kw: create_mock_async_session()
 
         monkeypatch.setattr(database_db, "get_sessionmaker", safe_get_sessionmaker)
 
     yield
 
-    OpenRouterProvider._client_pool.clear()
-    FallbackClientWrapper._shared_role_slot_cooldowns.clear()
-    FallbackClientWrapper._shared_role_backoff.clear()
-    ProviderCircuitBreaker.reset()
-    EndpointBlackhole.reset()
+    _clear_provider_pools()
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -320,20 +485,89 @@ def protect_external_boundaries(monkeypatch, request):
                         t.cancel()
                     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
         except RuntimeError:
-            pass
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+
+_SCHEMA_TEMPLATE_LOCK = threading.Lock()
+_SCHEMA_TEMPLATE_CONN: sqlite3.Connection | None = None
+
+
+def _get_worker_schema_template_conn() -> sqlite3.Connection:
+    """Create schema ONCE per worker into an in-memory SQLite template connection."""
+    global _SCHEMA_TEMPLATE_CONN
+    with _SCHEMA_TEMPLATE_LOCK:
+        if _SCHEMA_TEMPLATE_CONN is None:
+            from sqlalchemy import create_engine
+            from sqlalchemy.pool import StaticPool
+
+            from monika.infrastructure.database.models import Base
+
+            tpl_conn = sqlite3.connect(":memory:", check_same_thread=False)
+            sync_eng = create_engine(
+                "sqlite://",
+                creator=lambda: tpl_conn,
+                poolclass=StaticPool,
+            )
+            Base.metadata.create_all(sync_eng)
+            _SCHEMA_TEMPLATE_CONN = tpl_conn
+            atexit.register(tpl_conn.close)
+        return _SCHEMA_TEMPLATE_CONN
+
+
+def _configure_sqlite_sync_engine(sync_engine, *, wal_mode: bool = False) -> None:
+    """Attach SQLite pragmas and BEGIN IMMEDIATE / DEFERRED transaction hooks matching db.py."""
+    from sqlalchemy import event
+
+    @event.listens_for(sync_engine, "connect")
+    def _on_connect(dbapi_connection, _connection_record):
+        with contextlib.suppress(AttributeError, ValueError):
+            dbapi_connection.isolation_level = None
+        cursor = dbapi_connection.cursor()
+        if wal_mode:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=60000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA cache_size=-4000")
+        cursor.close()
+
+    @event.listens_for(sync_engine, "begin")
+    def _on_begin(conn):
+        opts = conn.get_execution_options()
+        if opts.get("immediate_write", False):
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            conn.exec_driver_sql("BEGIN DEFERRED")
 
 
 @pytest_asyncio.fixture
 async def db_session():
-    """Async database session fixture using in-memory SQLite."""
+    """Fast async in-memory SQLite session seeded via worker-template sqlite3.Connection.backup()."""
+    from sqlalchemy import event
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import StaticPool
+
     from monika.core.telemetry.sinks import get_telemetry_sink, set_telemetry_sink
-    from monika.infrastructure.database.models import Base
     from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    tpl_conn = _get_worker_schema_template_conn()
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        echo=False,
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _seed_from_template(dbapi_connection, _connection_record):
+        raw_conn = getattr(getattr(dbapi_connection, "_connection", None), "_conn", None)
+        if raw_conn is None:
+            raw_conn = getattr(getattr(dbapi_connection, "driver_connection", None), "_conn", None)
+        if raw_conn is not None:
+            with _SCHEMA_TEMPLATE_LOCK:
+                tpl_conn.backup(raw_conn)
+
+    _configure_sqlite_sync_engine(engine.sync_engine, wal_mode=False)
 
     prev_sink = get_telemetry_sink()
     if prev_sink is None:
@@ -345,6 +579,36 @@ async def db_session():
             yield session
     finally:
         set_telemetry_sink(prev_sink)
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def wal_db_engine(tmp_path: Path):
+    """File-backed WAL-mode SQLite AsyncEngine for multi-connection concurrency tests."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    db_file = tmp_path / "wal_concurrency.db"
+    tpl_conn = _get_worker_schema_template_conn()
+    dst_conn = sqlite3.connect(db_file)
+    try:
+        with _SCHEMA_TEMPLATE_LOCK:
+            tpl_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        echo=False,
+        pool_size=5,
+        max_overflow=5,
+        pool_timeout=15.0,
+        pool_pre_ping=True,
+        connect_args={"timeout": 60.0},
+    )
+    _configure_sqlite_sync_engine(engine.sync_engine, wal_mode=True)
+    try:
+        yield engine
+    finally:
         await engine.dispose()
 
 

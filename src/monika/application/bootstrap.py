@@ -605,6 +605,12 @@ def bootstrap_application(
     """Unified one-shot application composition root."""
     bootstrap_runtime()
     try:
+        from monika.application.analysis.strategies import load_all_strategies
+
+        load_all_strategies()
+    except Exception as e:
+        logger.debug(f"[Bootstrap] Notice loading strategies: {e}")
+    try:
         from monika.infrastructure.database.telemetry_sinks import enable_batched_telemetry
 
         enable_batched_telemetry(flush_interval_seconds=2.0)

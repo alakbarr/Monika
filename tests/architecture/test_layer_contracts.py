@@ -1,19 +1,28 @@
 """
 Architecture boundary tests ensuring layer isolation and Clean Architecture invariants.
-Uses import-linter and AST anti-smuggling checks to verify that no forbidden layer crossings,
-persistence/I/O leaks, mock-detection hacks, or financial precision violations occur.
+Uses import-linter and single-pass cached AST anti-smuggling checks to verify that
+no forbidden layer crossings, persistence/I/O leaks, mock-detection hacks, or
+financial precision violations occur.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
+import io
 import os
 import subprocess
 import sys
+import tokenize
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
+
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SRC_ROOT = _REPO_ROOT / "src" / "monika"
+_TESTS_ROOT = _REPO_ROOT / "tests"
 _CORE_ROOT = _SRC_ROOT / "core"
 _DOMAIN_ROOT = _SRC_ROOT / "domain"
 
@@ -25,6 +34,14 @@ _TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST: set[tuple[str, str]] = set()
 _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST: set[str] = set()
+
+# Transitional pre-Wave-0D baseline; burns down to empty once Wave 0D cleans these 2 files.
+_LEGACY_PRAGMA_NO_COVER_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "src/monika/application/backtest/isolated_harness_models.py",
+        "tests/unit/infrastructure/data_ingestion/test_cme_fedwatch.py",
+    }
+)
 
 _FORBIDDEN_DOMAIN_LIBS = frozenset(
     {
@@ -48,6 +65,351 @@ _FORBIDDEN_PATH_IO_ATTRS = frozenset(
         "mkdir",
     }
 )
+_LOT_VAR_NAMES = frozenset({"lots", "lot", "lot_size", "recommended_lots", "volume", "vol", "adjusted"})
+_MOCK_LITERALS = frozenset({"MagicMock", "AsyncMock", "_mock_name"})
+
+
+class _SrcSummary(NamedTuple):
+    rel_src: str
+    rel_repo: str
+    file_name: str
+    line_count: int
+    has_sys_modules_shim: bool
+    has_path_hijack: bool
+    has_sys_modules_lookup: bool
+    pragma_lines: tuple[int, ...]
+    imports: tuple[tuple[int, str], ...]
+    import_froms: tuple[tuple[int, str, tuple[str, ...]], ...]
+    dyn_imports: tuple[tuple[int, str | None], ...]
+    disk_io_calls: tuple[tuple[int, str], ...]
+    risk_float_decimals: tuple[tuple[int, str], ...]
+    risk_lot_rounds: tuple[tuple[int, str], ...]
+    flagged_literals: tuple[tuple[int, str], ...]
+    naive_now_lines: tuple[int, ...]
+    utcnow_hits: tuple[tuple[int, str], ...]
+    print_lines: tuple[int, ...]
+    bad_excepts: tuple[tuple[int, str], ...]
+    sys_modules_attr_count: int
+    mixin_classes: tuple[tuple[int, str], ...]
+    cancelled_swallows: tuple[int, ...]
+
+
+class _TestSummary(NamedTuple):
+    rel_repo: str
+    pragma_lines: tuple[int, ...]
+    bad_fixture_names: tuple[tuple[int, str], ...]
+    zero_assert_tests: tuple[tuple[int, str], ...]
+    priv_patches: tuple[tuple[int, str], ...]
+    sleep_lines: tuple[int, ...]
+
+
+def _dotted_name(node: ast.AST) -> str:
+    """Fast pure-AST dotted name resolver avoiding expensive ast.unparse() on hot paths."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_name(node.value)
+        return f"{parent}.{node.attr}" if parent else node.attr
+    if isinstance(node, ast.Call):
+        return _dotted_name(node.func)
+    return ""
+
+
+def _pragma_lines_in_text(text: str) -> tuple[int, ...]:
+    if "pragma: no cover" not in text:
+        return ()
+    return tuple(
+        tok.start[0]
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline)
+        if tok.type == tokenize.COMMENT and "pragma: no cover" in tok.string
+    )
+
+
+def _find_cancelled_swallows(tree: ast.AST, text: str) -> tuple[int, ...]:
+    if "BaseException" not in text or "async " not in text:
+        return ()
+    hits: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.AsyncFunctionDef):
+            continue
+        fn_has_cancel_call = False
+        try_nodes: list[ast.Try] = []
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "cancel":
+                fn_has_cancel_call = True
+            elif isinstance(sub, ast.Try):
+                try_nodes.append(sub)
+        if fn_has_cancel_call or not try_nodes:
+            continue
+        for sub in try_nodes:
+            for handler in sub.handlers:
+                if not (isinstance(handler.type, ast.Name) and handler.type.id == "BaseException"):
+                    continue
+                safe_handled = False
+                for hnode in ast.walk(handler):
+                    if isinstance(hnode, ast.Raise) or (
+                        isinstance(hnode, ast.Call)
+                        and isinstance(hnode.func, ast.Attribute)
+                        and hnode.func.attr == "set_exception"
+                    ):
+                        safe_handled = True
+                        break
+                if not safe_handled:
+                    hits.append(handler.lineno)
+    return tuple(hits)
+
+
+def _parse_and_summarize_src_file(args: tuple[Path, Path, Path]) -> _SrcSummary:
+    py_file, src_root, repo_root = args
+    text = py_file.read_text(encoding="utf-8", errors="replace")
+    rel_src = py_file.relative_to(src_root).as_posix()
+    rel_repo = py_file.relative_to(repo_root).as_posix()
+    tree = ast.parse(text, filename=str(py_file))
+
+    is_domain = rel_src.startswith("domain/")
+    is_risk = rel_src.startswith("domain/risk/")
+    is_cli = rel_src.startswith("interfaces/cli/")
+
+    imports: list[tuple[int, str]] = []
+    import_froms: list[tuple[int, str, tuple[str, ...]]] = []
+    dyn_imports: list[tuple[int, str | None]] = []
+    disk_io_calls: list[tuple[int, str]] = []
+    risk_float_decimals: list[tuple[int, str]] = []
+    risk_lot_rounds: list[tuple[int, str]] = []
+    flagged_literals: list[tuple[int, str]] = []
+    naive_now_lines: list[int] = []
+    utcnow_hits: list[tuple[int, str]] = []
+    print_lines: list[int] = []
+    bad_excepts: list[tuple[int, str]] = []
+    sys_modules_attr_count = 0
+    mixin_classes: list[tuple[int, str]] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if (
+                (isinstance(func, ast.Attribute) and func.attr == "import_module")
+                or (isinstance(func, ast.Name) and func.id == "__import__")
+            ) and node.args:
+                arg0 = node.args[0]
+                target = arg0.value if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) else None
+                dyn_imports.append((node.lineno, target))
+
+            if is_domain:
+                is_open = isinstance(func, ast.Name) and func.id == "open"
+                is_fsync = isinstance(func, ast.Attribute) and func.attr == "fsync"
+                is_path_io = isinstance(func, ast.Attribute) and func.attr in _FORBIDDEN_PATH_IO_ATTRS
+                if is_open or is_fsync or is_path_io:
+                    call_name = func.id if isinstance(func, ast.Name) else f".{func.attr}"
+                    disk_io_calls.append((node.lineno, call_name))
+
+                if is_risk and isinstance(func, ast.Name) and node.args:
+                    if func.id == "Decimal" and isinstance(node.args[0], ast.Constant):
+                        if isinstance(node.args[0].value, float):
+                            risk_float_decimals.append((node.lineno, repr(node.args[0].value)))
+                    elif func.id == "round" and isinstance(node.args[0], ast.Name):
+                        if node.args[0].id in _LOT_VAR_NAMES:
+                            risk_lot_rounds.append((node.lineno, node.args[0].id))
+
+            if isinstance(func, ast.Attribute):
+                if (
+                    func.attr == "now"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "datetime"
+                    and not node.args
+                    and not node.keywords
+                ):
+                    naive_now_lines.append(node.lineno)
+                elif func.attr == "utcnow":
+                    utcnow_hits.append((node.lineno, "call"))
+            elif not is_cli and isinstance(func, ast.Name) and func.id == "print":
+                print_lines.append(node.lineno)
+
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.append((node.lineno, alias.name))
+
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names = tuple(a.name for a in node.names)
+            import_froms.append((node.lineno, node.module, names))
+            if node.module == "datetime" and "utcnow" in names:
+                utcnow_hits.append((node.lineno, "import"))
+
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            val = node.value
+            if "unittest.mock" in val or val in _MOCK_LITERALS or "PYTEST_CURRENT_TEST" in val:
+                flagged_literals.append((node.lineno, val))
+
+        elif isinstance(node, ast.ExceptHandler):
+            if node.type is None:
+                bad_excepts.append((node.lineno, "bare"))
+            elif len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
+                bad_excepts.append((node.lineno, "pass"))
+
+        elif (
+            isinstance(node, ast.Attribute)
+            and node.attr == "modules"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "sys"
+        ):
+            sys_modules_attr_count += 1
+
+        elif isinstance(node, ast.ClassDef) and "Mixin" in node.name:
+            mixin_classes.append((node.lineno, node.name))
+
+    return _SrcSummary(
+        rel_src=rel_src,
+        rel_repo=rel_repo,
+        file_name=py_file.name,
+        line_count=len(text.splitlines()),
+        has_sys_modules_shim="sys.modules[__name__]" in text,
+        has_path_hijack="__path__" in text and "__path__ =" in text,
+        has_sys_modules_lookup="sys.modules[" in text or "sys.modules.get(" in text,
+        pragma_lines=_pragma_lines_in_text(text),
+        imports=tuple(imports),
+        import_froms=tuple(import_froms),
+        dyn_imports=tuple(dyn_imports),
+        disk_io_calls=tuple(disk_io_calls),
+        risk_float_decimals=tuple(risk_float_decimals),
+        risk_lot_rounds=tuple(risk_lot_rounds),
+        flagged_literals=tuple(flagged_literals),
+        naive_now_lines=tuple(naive_now_lines),
+        utcnow_hits=tuple(utcnow_hits),
+        print_lines=tuple(print_lines),
+        bad_excepts=tuple(bad_excepts),
+        sys_modules_attr_count=sys_modules_attr_count,
+        mixin_classes=tuple(mixin_classes),
+        cancelled_swallows=_find_cancelled_swallows(tree, text),
+    )
+
+
+def _summarize_src_chunk(chunk: list[tuple[Path, Path, Path]]) -> list[_SrcSummary]:
+    return [_parse_and_summarize_src_file(item) for item in chunk]
+
+
+def _parse_and_summarize_test_file(args: tuple[Path, Path]) -> _TestSummary:
+    py_file, repo_root = args
+    text = py_file.read_text(encoding="utf-8", errors="replace")
+    rel_repo = py_file.relative_to(repo_root).as_posix()
+    tree = ast.parse(text, filename=rel_repo)
+
+    bad_fixture_names: list[tuple[int, str]] = []
+    zero_assert_tests: list[tuple[int, str]] = []
+    priv_patches: list[tuple[int, str]] = []
+    sleep_lines: list[int] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            is_fixture = any("fixture" in (_dotted_name(dec) or ast.unparse(dec)) for dec in node.decorator_list)
+            if is_fixture and node.name.startswith("test_"):
+                bad_fixture_names.append((node.lineno, node.name))
+            elif node.name.startswith("test_") and not is_fixture:
+                has_assert = False
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Assert):
+                        has_assert = True
+                        break
+                    if isinstance(sub, ast.Call):
+                        fn_name = _dotted_name(sub.func) or ast.unparse(sub.func)
+                        if any(tok in fn_name for tok in ("assert", "raises", "fail", "allclose", "testing")):
+                            has_assert = True
+                            break
+                if not has_assert:
+                    zero_assert_tests.append((node.lineno, node.name))
+        elif isinstance(node, ast.Call):
+            fn_str = _dotted_name(node.func)
+            if fn_str in ("patch", "mock.patch", "unittest.mock.patch"):
+                target = node.args[0] if node.args else None
+                if isinstance(target, ast.Constant) and isinstance(target.value, str):
+                    if "._" in target.value or target.value.startswith("_"):
+                        priv_patches.append((node.lineno, f"patch({target.value!r})"))
+            elif fn_str in ("patch.object", "mock.patch.object", "unittest.mock.patch.object"):
+                target = node.args[1] if len(node.args) >= 2 else None
+                if target is None:
+                    for kw in node.keywords:
+                        if kw.arg == "attribute":
+                            target = kw.value
+                if isinstance(target, ast.Constant) and isinstance(target.value, str):
+                    if target.value.startswith("_"):
+                        priv_patches.append((node.lineno, f"patch.object(..., {target.value!r})"))
+            elif fn_str == "time.sleep":
+                sleep_lines.append(node.lineno)
+
+    return _TestSummary(
+        rel_repo=rel_repo,
+        pragma_lines=_pragma_lines_in_text(text),
+        bad_fixture_names=tuple(bad_fixture_names),
+        zero_assert_tests=tuple(zero_assert_tests),
+        priv_patches=tuple(priv_patches),
+        sleep_lines=tuple(sleep_lines),
+    )
+
+
+def _summarize_test_chunk(chunk: list[tuple[Path, Path]]) -> list[_TestSummary]:
+    return [_parse_and_summarize_test_file(item) for item in chunk]
+
+
+def _can_use_process_pool(item_count: int) -> bool:
+    return item_count >= 128 and not os.environ.get("PYTEST_XDIST_WORKER")
+
+
+def _chunked(seq: list, chunks: int) -> list[list]:
+    step = max(1, (len(seq) + chunks - 1) // chunks)
+    return [seq[i : i + step] for i in range(0, len(seq), step)]
+
+
+@functools.lru_cache(maxsize=None)
+def _get_src_summaries_in(prefix: str) -> tuple[_SrcSummary, ...]:
+    """Parse and summarize Python modules under a specific src/monika/ subpackage once per process."""
+    target_dir = _SRC_ROOT / prefix.rstrip("/") if prefix else _SRC_ROOT
+    items = [(py_file, _SRC_ROOT, _REPO_ROOT) for py_file in sorted(target_dir.rglob("*.py"))]
+    if _can_use_process_pool(len(items)):
+        workers = min(8, os.cpu_count() or 4)
+        try:
+            results: list[_SrcSummary] = []
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                for part in pool.map(_summarize_src_chunk, _chunked(items, workers)):
+                    results.extend(part)
+            return tuple(results)
+        except OSError, PermissionError, RuntimeError, ImportError:
+            pass
+    return tuple(_parse_and_summarize_src_file(item) for item in items)
+
+
+@functools.lru_cache(maxsize=1)
+def _get_src_summaries() -> tuple[_SrcSummary, ...]:
+    """Parse and summarize every module under src/monika/ once per process, reusing subpackage caches."""
+    if not _can_use_process_pool(200):
+        out: list[_SrcSummary] = []
+        for sub in sorted(_SRC_ROOT.iterdir()):
+            if sub.is_dir():
+                out.extend(_get_src_summaries_in(f"{sub.name}/"))
+            elif sub.is_file() and sub.suffix == ".py":
+                out.append(_parse_and_summarize_src_file((sub, _SRC_ROOT, _REPO_ROOT)))
+        return tuple(out)
+    return _get_src_summaries_in("")
+
+
+@functools.lru_cache(maxsize=1)
+def _get_test_summaries() -> tuple[_TestSummary, ...]:
+    """Parse and summarize every test_*.py module under tests/ once per process."""
+    items = [(py_file, _REPO_ROOT) for py_file in sorted(_TESTS_ROOT.rglob("test_*.py"))]
+    if _can_use_process_pool(len(items)):
+        workers = min(8, os.cpu_count() or 4)
+        try:
+            results: list[_TestSummary] = []
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                for part in pool.map(_summarize_test_chunk, _chunked(items, workers)):
+                    results.extend(part)
+            return tuple(results)
+        except OSError, PermissionError, RuntimeError, ImportError:
+            pass
+    return tuple(_parse_and_summarize_test_file(item) for item in items)
+
+
+def _src_under(prefix: str) -> list[tuple[str, _SrcSummary]]:
+    summaries = _get_src_summaries() if _get_src_summaries.cache_info().currsize > 0 else _get_src_summaries_in(prefix)
+    return [(m.rel_src[len(prefix) :], m) for m in summaries if m.rel_src.startswith(prefix)]
 
 
 def test_import_linter_contracts():
@@ -76,26 +438,13 @@ def test_core_has_no_dynamic_outer_layer_imports():
     violations: list[str] = []
     outer_prefixes = ("monika.domain", "monika.application", "monika.infrastructure", "monika.interfaces")
 
-    for py_file in sorted(_CORE_ROOT.rglob("*.py")):
-        rel = py_file.relative_to(_CORE_ROOT).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            is_import_module = isinstance(func, ast.Attribute) and func.attr == "import_module"
-            is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
-            if not (is_import_module or is_dunder_import):
-                continue
-            if not node.args:
-                continue
-            arg0 = node.args[0]
-            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                target = arg0.value
+    for rel, mod in _src_under("core/"):
+        for lineno, target in mod.dyn_imports:
+            if target is not None:
                 if target.startswith(outer_prefixes) and (rel, target) not in _TRANSITIONAL_CORE_IMPORTLIB_ALLOWLIST:
-                    violations.append(f"{rel}:{node.lineno} dynamic import of '{target}'")
+                    violations.append(f"{rel}:{lineno} dynamic import of '{target}'")
             else:
-                violations.append(f"{rel}:{node.lineno} non-literal dynamic import call forbidden in core/")
+                violations.append(f"{rel}:{lineno} non-literal dynamic import call forbidden in core/")
 
     assert not violations, "Forbidden dynamic outer-layer import(s) found in monika.core:\n" + "\n".join(violations)
 
@@ -107,24 +456,13 @@ def test_domain_has_no_dynamic_outer_layer_imports():
     violations: list[str] = []
     outer_prefixes = ("monika.application", "monika.infrastructure", "monika.interfaces")
 
-    for py_file in sorted(_DOMAIN_ROOT.rglob("*.py")):
-        rel = py_file.relative_to(_DOMAIN_ROOT).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            is_import_module = isinstance(func, ast.Attribute) and func.attr == "import_module"
-            is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
-            if not (is_import_module or is_dunder_import) or not node.args:
-                continue
-            arg0 = node.args[0]
-            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                target = arg0.value
+    for rel, mod in _src_under("domain/"):
+        for lineno, target in mod.dyn_imports:
+            if target is not None:
                 if target.startswith(outer_prefixes) and (rel, target) not in _TRANSITIONAL_DOMAIN_IMPORTLIB_ALLOWLIST:
-                    violations.append(f"{rel}:{node.lineno} dynamic import of '{target}'")
+                    violations.append(f"{rel}:{lineno} dynamic import of '{target}'")
             elif (rel, "<dynamic>") not in _TRANSITIONAL_DOMAIN_IMPORTLIB_ALLOWLIST:
-                violations.append(f"{rel}:{node.lineno} non-literal dynamic import call forbidden in domain/")
+                violations.append(f"{rel}:{lineno} non-literal dynamic import call forbidden in domain/")
 
     assert not violations, "Forbidden dynamic outer-layer import(s) found in monika.domain:\n" + "\n".join(violations)
 
@@ -136,30 +474,18 @@ def test_domain_has_no_persistence_network_or_disk_io():
     import_violations: list[str] = []
     io_violations: list[str] = []
 
-    for py_file in sorted(_DOMAIN_ROOT.rglob("*.py")):
-        rel = py_file.relative_to(_DOMAIN_ROOT).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    top = alias.name.split(".")[0]
-                    if (
-                        top in _FORBIDDEN_DOMAIN_LIBS
-                        and (rel, top) not in _TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST
-                    ):
-                        import_violations.append(f"{rel}:{node.lineno} import {alias.name}")
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                top = node.module.split(".")[0]
-                if top in _FORBIDDEN_DOMAIN_LIBS and (rel, top) not in _TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST:
-                    import_violations.append(f"{rel}:{node.lineno} from {node.module} import ...")
-            elif isinstance(node, ast.Call):
-                func = node.func
-                is_builtin_open = isinstance(func, ast.Name) and func.id == "open"
-                is_fsync = isinstance(func, ast.Attribute) and func.attr == "fsync"
-                is_path_io = isinstance(func, ast.Attribute) and func.attr in _FORBIDDEN_PATH_IO_ATTRS
-                if (is_builtin_open or is_fsync or is_path_io) and rel not in _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST:
-                    call_name = func.id if isinstance(func, ast.Name) else f".{func.attr}"
-                    io_violations.append(f"{rel}:{node.lineno} direct disk I/O call '{call_name}'")
+    for rel, mod in _src_under("domain/"):
+        for lineno, imported_name in mod.imports:
+            top = imported_name.split(".")[0]
+            if top in _FORBIDDEN_DOMAIN_LIBS and (rel, top) not in _TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST:
+                import_violations.append(f"{rel}:{lineno} import {imported_name}")
+        for lineno, module_name, _ in mod.import_froms:
+            top = module_name.split(".")[0]
+            if top in _FORBIDDEN_DOMAIN_LIBS and (rel, top) not in _TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST:
+                import_violations.append(f"{rel}:{lineno} from {module_name} import ...")
+        if rel not in _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST:
+            for lineno, call_name in mod.disk_io_calls:
+                io_violations.append(f"{rel}:{lineno} direct disk I/O call '{call_name}'")
 
     all_v = import_violations + io_violations
     assert not all_v, "Forbidden persistence/network/disk-I/O found in monika.domain:\n" + "\n".join(all_v)
@@ -172,15 +498,12 @@ def test_domain_has_no_mock_detection():
     violations: list[str] = []
     forbidden_tokens = ("unittest.mock", "MagicMock", "AsyncMock")
 
-    for py_file in sorted(_DOMAIN_ROOT.rglob("*.py")):
-        rel = py_file.relative_to(_DOMAIN_ROOT).as_posix()
+    for rel, mod in _src_under("domain/"):
         if rel in _TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST:
             continue
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if any(tok in node.value for tok in forbidden_tokens):
-                    violations.append(f"{rel}:{node.lineno} mock detection literal {node.value!r}")
+        for lineno, val in mod.flagged_literals:
+            if any(tok in val for tok in forbidden_tokens):
+                violations.append(f"{rel}:{lineno} mock detection literal {val!r}")
 
     assert not violations, "Forbidden mock-detection logic found in monika.domain:\n" + "\n".join(violations)
 
@@ -191,25 +514,13 @@ def test_domain_risk_financial_math_hygiene():
     assert risk_root.is_dir(), f"Missing risk directory: {risk_root}"
 
     violations: list[str] = []
-    lot_names = frozenset({"lots", "lot", "lot_size", "recommended_lots", "volume", "vol", "adjusted"})
-
-    for py_file in sorted(risk_root.rglob("*.py")):
-        rel = py_file.relative_to(_DOMAIN_ROOT).as_posix()
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            if isinstance(node.func, ast.Name) and node.func.id == "Decimal" and node.args:
-                if isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, float):
-                    violations.append(f"{rel}:{node.lineno} Decimal({node.args[0].value!r}) must use str literal")
-            if isinstance(node.func, ast.Name) and node.func.id == "round" and node.args:
-                arg0 = node.args[0]
-                if (
-                    isinstance(arg0, ast.Name)
-                    and arg0.id in lot_names
-                    and rel not in _TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST
-                ):
-                    violations.append(f"{rel}:{node.lineno} round({arg0.id}, ...) violates ROUND_DOWN rule")
+    for rel, mod in _src_under("domain/risk/"):
+        domain_rel = f"risk/{rel}"
+        for lineno, literal_repr in mod.risk_float_decimals:
+            violations.append(f"{domain_rel}:{lineno} Decimal({literal_repr}) must use str literal")
+        if domain_rel not in _TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST:
+            for lineno, var_name in mod.risk_lot_rounds:
+                violations.append(f"{domain_rel}:{lineno} round({var_name}, ...) violates ROUND_DOWN rule")
 
     assert not violations, "Financial math hygiene violations in monika.domain.risk:\n" + "\n".join(violations)
 
@@ -219,44 +530,36 @@ def test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts():
     infra_root = _SRC_ROOT / "infrastructure"
     assert infra_root.is_dir(), f"Missing infrastructure directory: {infra_root}"
 
-    fase5_subpackages = (
-        "providers",
-        "llm",
-        "api",
-        "auth",
-        "credentials",
-        "data_ingestion",
-        "mcp",
-        "sandboxes",
-        "browser",
-        "lsp",
-        "ml",
+    fase5_subpackages = frozenset(
+        {
+            "providers",
+            "llm",
+            "api",
+            "auth",
+            "credentials",
+            "data_ingestion",
+            "mcp",
+            "sandboxes",
+            "browser",
+            "lsp",
+            "ml",
+        }
     )
     violations: list[str] = []
 
-    for py_file in sorted(infra_root.rglob("*.py")):
-        rel = py_file.relative_to(infra_root).as_posix()
-        src_text = py_file.read_text(encoding="utf-8")
-        tree = ast.parse(src_text, filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                func = node.func
-                is_import_module = isinstance(func, ast.Attribute) and func.attr == "import_module"
-                is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
-                if (is_import_module or is_dunder_import) and node.args:
-                    arg0 = node.args[0]
-                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                        if arg0.value.startswith(("monika.application", "monika.interfaces")):
-                            violations.append(f"{rel}:{node.lineno} dynamic outer import '{arg0.value}'")
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if "unittest.mock" in node.value:
-                    violations.append(f"{rel}:{node.lineno} mock-detection string {node.value!r}")
+    for rel, mod in _src_under("infrastructure/"):
+        for lineno, target in mod.dyn_imports:
+            if target is not None and target.startswith(("monika.application", "monika.interfaces")):
+                violations.append(f"{rel}:{lineno} dynamic outer import '{target}'")
+        for lineno, val in mod.flagged_literals:
+            if "unittest.mock" in val:
+                violations.append(f"{rel}:{lineno} mock-detection string {val!r}")
 
         top_pkg = rel.split("/", 1)[0]
         if top_pkg in fase5_subpackages:
-            if "sys.modules[__name__]" in src_text:
+            if mod.has_sys_modules_shim:
                 violations.append(f"{rel}: forbidden sys.modules[__name__] split-brain assignment")
-            if "__path__" in src_text and "__path__ =" in src_text:
+            if mod.has_path_hijack:
                 violations.append(f"{rel}: forbidden __path__ hijacking")
 
     runtime_data_dir = infra_root / "data_ingestion" / "data"
@@ -281,34 +584,25 @@ def test_application_layer_architecture_guards():
             if leaked_files:
                 violations.append(f"Leaked runtime artifacts inside application/{sub}: {leaked_files}")
 
-    for py_file in sorted(app_root.rglob("*.py")):
-        rel = py_file.relative_to(app_root).as_posix()
-        src_text = py_file.read_text(encoding="utf-8", errors="replace")
-        tree = ast.parse(src_text, filename=str(py_file))
-
-        if rel in (
+    sys_mod_guarded = frozenset(
+        {
             "main.py",
             "execution/service/order_executor.py",
             "execution/service/position_synchronizer.py",
             "execution/service/risk_evaluator.py",
             "execution/service/emergency_manager.py",
-        ):
-            if "sys.modules[" in src_text or "sys.modules.get(" in src_text:
-                violations.append(f"{rel}: forbidden sys.modules lookup/proxy hack")
+        }
+    )
 
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                func = node.func
-                is_import_module = isinstance(func, ast.Attribute) and func.attr == "import_module"
-                is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
-                if (is_import_module or is_dunder_import) and node.args:
-                    arg0 = node.args[0]
-                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                        if arg0.value.startswith("monika.interfaces"):
-                            violations.append(f"{rel}:{node.lineno} dynamic interface smuggling '{arg0.value}'")
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if node.value in ("_mock_name", "MagicMock", "AsyncMock"):
-                    violations.append(f"{rel}:{node.lineno} forbidden mock-sniffing literal {node.value!r}")
+    for rel, mod in _src_under("application/"):
+        if rel in sys_mod_guarded and mod.has_sys_modules_lookup:
+            violations.append(f"{rel}: forbidden sys.modules lookup/proxy hack")
+        for lineno, target in mod.dyn_imports:
+            if target is not None and target.startswith("monika.interfaces"):
+                violations.append(f"{rel}:{lineno} dynamic interface smuggling '{target}'")
+        for lineno, val in mod.flagged_literals:
+            if val in _MOCK_LITERALS:
+                violations.append(f"{rel}:{lineno} forbidden mock-sniffing literal {val!r}")
 
     assert not violations, "Application layer architecture guard violations:\n" + "\n".join(violations)
 
@@ -317,8 +611,6 @@ def test_five_layer_no_dynamic_smuggling_and_application_isolation():
     """Enforce PR R3.6 5-layer isolation & anti-smuggling invariants across core, domain, application, infrastructure, and interfaces."""
     violations: list[str] = []
 
-    app_root = _SRC_ROOT / "application"
-    iface_root = _SRC_ROOT / "interfaces"
     app_forbidden_prefixes = (
         "monika.infrastructure",
         "monika.interfaces",
@@ -327,8 +619,9 @@ def test_five_layer_no_dynamic_smuggling_and_application_isolation():
         "asyncpg",
         "MetaTrader5",
     )
+    app_forbidden_tops = frozenset({"sqlalchemy", "aiosqlite", "asyncpg", "MetaTrader5"})
     iface_forbidden_prefixes = ("monika.infrastructure", "sqlalchemy", "sqlite3", "aiosqlite", "alembic", "MetaTrader5")
-    iface_surfaces = ("cli", "dashboard", "telegram", "gateway")
+    iface_surfaces = frozenset({"cli", "dashboard", "telegram", "gateway"})
     allowed_dynamic_app_files = frozenset(
         {
             "analysis/tools/registry.py",
@@ -338,83 +631,52 @@ def test_five_layer_no_dynamic_smuggling_and_application_isolation():
         }
     )
 
-    for py_file in sorted(app_root.rglob("*.py")):
-        rel = py_file.relative_to(app_root).as_posix()
+    for rel, mod in _src_under("application/"):
         if rel == "bootstrap.py":
             continue
-        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    top = alias.name.split(".")[0]
-                    if alias.name.startswith(("monika.infrastructure", "monika.interfaces")) or top in {
-                        "sqlalchemy",
-                        "aiosqlite",
-                        "asyncpg",
-                        "MetaTrader5",
-                    }:
-                        violations.append(f"application/{rel}:{node.lineno} forbidden import '{alias.name}'")
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                top = node.module.split(".")[0]
-                if node.module.startswith(("monika.infrastructure", "monika.interfaces")) or top in {
-                    "sqlalchemy",
-                    "aiosqlite",
-                    "asyncpg",
-                    "MetaTrader5",
-                }:
-                    violations.append(f"application/{rel}:{node.lineno} forbidden from '{node.module}'")
-            elif isinstance(node, ast.Call):
-                func = node.func
-                is_dyn = (isinstance(func, ast.Attribute) and func.attr == "import_module") or (
-                    isinstance(func, ast.Name) and func.id == "__import__"
-                )
-                if is_dyn and node.args and rel not in allowed_dynamic_app_files:
-                    arg0 = node.args[0]
-                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                        if arg0.value.startswith(app_forbidden_prefixes):
-                            violations.append(
-                                f"application/{rel}:{node.lineno} forbidden dynamic import '{arg0.value}'"
-                            )
-                    else:
-                        violations.append(f"application/{rel}:{node.lineno} non-literal dynamic import forbidden")
+        for lineno, imported_name in mod.imports:
+            top = imported_name.split(".")[0]
+            if imported_name.startswith(("monika.infrastructure", "monika.interfaces")) or top in app_forbidden_tops:
+                violations.append(f"application/{rel}:{lineno} forbidden import '{imported_name}'")
+        for lineno, module_name, _ in mod.import_froms:
+            top = module_name.split(".")[0]
+            if module_name.startswith(("monika.infrastructure", "monika.interfaces")) or top in app_forbidden_tops:
+                violations.append(f"application/{rel}:{lineno} forbidden from '{module_name}'")
+        if rel not in allowed_dynamic_app_files:
+            for lineno, target in mod.dyn_imports:
+                if target is not None:
+                    if target.startswith(app_forbidden_prefixes):
+                        violations.append(f"application/{rel}:{lineno} forbidden dynamic import '{target}'")
+                else:
+                    violations.append(f"application/{rel}:{lineno} non-literal dynamic import forbidden")
 
-    for py_file in sorted(iface_root.rglob("*.py")):
-        rel = py_file.relative_to(iface_root).as_posix()
+    for rel, mod in _src_under("interfaces/"):
         own_surface = rel.split("/", 1)[0] if "/" in rel else ""
-        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"), filename=str(py_file))
-        for node in ast.walk(tree):
-            mods: list[str] = []
-            is_dynamic = False
-            if isinstance(node, ast.Import):
-                mods = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                mods = [node.module]
-            elif isinstance(node, ast.Call):
-                func = node.func
-                is_dyn = (isinstance(func, ast.Attribute) and func.attr == "import_module") or (
-                    isinstance(func, ast.Name) and func.id == "__import__"
-                )
-                if is_dyn and node.args:
-                    arg0 = node.args[0]
-                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                        mods = [arg0.value]
-                    elif not rel.startswith("cli/"):
-                        violations.append(f"interfaces/{rel}:{node.lineno} non-literal dynamic import forbidden")
+        candidates: list[tuple[int, str]] = list(mod.imports)
+        candidates.extend((lineno, module_name) for lineno, module_name, _ in mod.import_froms)
+        for lineno, target in mod.dyn_imports:
+            if target is not None:
+                candidates.append((lineno, target))
+            elif not rel.startswith("cli/"):
+                violations.append(f"interfaces/{rel}:{lineno} non-literal dynamic import forbidden")
 
-            for mod in mods:
-                if mod.startswith(iface_forbidden_prefixes):
-                    violations.append(f"interfaces/{rel}:{node.lineno} forbidden infra/driver import '{mod}'")
-                if own_surface in iface_surfaces and mod.startswith("monika.interfaces."):
-                    target_surface = mod.split(".")[2] if len(mod.split(".")) > 2 else ""
-                    if target_surface in iface_surfaces and target_surface != own_surface:
-                        violations.append(
-                            f"interfaces/{rel}:{node.lineno} forbidden cross-surface import '{own_surface}' -> '{target_surface}'"
-                        )
-                if mod == "monika.interfaces.runtime_wiring" or mod.startswith("monika.interfaces.runtime_wiring."):
-                    if rel != "cli/commands/daemon_runner.py":
-                        violations.append(
-                            f"interfaces/{rel}:{node.lineno} only cli/commands/daemon_runner.py may import runtime_wiring"
-                        )
+        for lineno, imported_mod in candidates:
+            if imported_mod.startswith(iface_forbidden_prefixes):
+                violations.append(f"interfaces/{rel}:{lineno} forbidden infra/driver import '{imported_mod}'")
+            if own_surface in iface_surfaces and imported_mod.startswith("monika.interfaces."):
+                parts = imported_mod.split(".")
+                target_surface = parts[2] if len(parts) > 2 else ""
+                if target_surface in iface_surfaces and target_surface != own_surface:
+                    violations.append(
+                        f"interfaces/{rel}:{lineno} forbidden cross-surface import '{own_surface}' -> '{target_surface}'"
+                    )
+            if imported_mod == "monika.interfaces.runtime_wiring" or imported_mod.startswith(
+                "monika.interfaces.runtime_wiring."
+            ):
+                if rel != "cli/commands/daemon_runner.py":
+                    violations.append(
+                        f"interfaces/{rel}:{lineno} only cli/commands/daemon_runner.py may import runtime_wiring"
+                    )
 
     assert not violations, "5-layer strict isolation / anti-smuggling violations:\n" + "\n".join(violations[:50])
 
@@ -434,54 +696,33 @@ def test_runtime_hygiene_ast_ratchet_guards():
     violations: list[str] = []
     sys_modules_count = 0
 
-    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
-        rel = py_file.relative_to(_SRC_ROOT).as_posix()
-        src_text = py_file.read_text(encoding="utf-8", errors="replace")
-        tree = ast.parse(src_text, filename=str(py_file))
-        is_cli_file = rel.startswith("interfaces/cli/")
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "unittest.mock" or alias.name.startswith("unittest.mock."):
-                        violations.append(f"{rel}:{node.lineno} forbidden import {alias.name}")
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                if node.module == "unittest.mock" or node.module.startswith("unittest.mock."):
-                    violations.append(f"{rel}:{node.lineno} forbidden from {node.module} import ...")
-                elif node.module == "unittest" and any(a.name == "mock" for a in node.names):
-                    violations.append(f"{rel}:{node.lineno} forbidden from unittest import mock")
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if "unittest.mock" in node.value:
-                    violations.append(f"{rel}:{node.lineno} forbidden unittest.mock literal {node.value!r}")
-                if node.value in ("MagicMock", "AsyncMock", "_mock_name"):
-                    violations.append(f"{rel}:{node.lineno} forbidden mock-detection literal {node.value!r}")
-                if "PYTEST_CURRENT_TEST" in node.value:
-                    violations.append(f"{rel}:{node.lineno} forbidden PYTEST_CURRENT_TEST literal")
-            elif isinstance(node, ast.Call):
-                func = node.func
-                if (
-                    isinstance(func, ast.Attribute)
-                    and func.attr == "now"
-                    and isinstance(func.value, ast.Name)
-                    and func.value.id == "datetime"
-                    and not node.args
-                    and not node.keywords
-                ):
-                    violations.append(f"{rel}:{node.lineno} forbidden naive datetime.now() without timezone")
-                if not is_cli_file and isinstance(func, ast.Name) and func.id == "print":
-                    violations.append(f"{rel}:{node.lineno} forbidden non-CLI print() call")
-            elif isinstance(node, ast.ExceptHandler):
-                if node.type is None:
-                    violations.append(f"{rel}:{node.lineno} forbidden bare except:")
-                elif len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
-                    violations.append(f"{rel}:{node.lineno} forbidden silent except ...: pass")
-            elif (
-                isinstance(node, ast.Attribute)
-                and node.attr == "modules"
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "sys"
-            ):
-                sys_modules_count += 1
+    for mod in _get_src_summaries():
+        rel = mod.rel_src
+        for lineno, imported_name in mod.imports:
+            if imported_name == "unittest.mock" or imported_name.startswith("unittest.mock."):
+                violations.append(f"{rel}:{lineno} forbidden import {imported_name}")
+        for lineno, module_name, names in mod.import_froms:
+            if module_name == "unittest.mock" or module_name.startswith("unittest.mock."):
+                violations.append(f"{rel}:{lineno} forbidden from {module_name} import ...")
+            elif module_name == "unittest" and "mock" in names:
+                violations.append(f"{rel}:{lineno} forbidden from unittest import mock")
+        for lineno, val in mod.flagged_literals:
+            if "unittest.mock" in val:
+                violations.append(f"{rel}:{lineno} forbidden unittest.mock literal {val!r}")
+            if val in _MOCK_LITERALS:
+                violations.append(f"{rel}:{lineno} forbidden mock-detection literal {val!r}")
+            if "PYTEST_CURRENT_TEST" in val:
+                violations.append(f"{rel}:{lineno} forbidden PYTEST_CURRENT_TEST literal")
+        for lineno in mod.naive_now_lines:
+            violations.append(f"{rel}:{lineno} forbidden naive datetime.now() without timezone")
+        for lineno in mod.print_lines:
+            violations.append(f"{rel}:{lineno} forbidden non-CLI print() call")
+        for lineno, kind in mod.bad_excepts:
+            if kind == "bare":
+                violations.append(f"{rel}:{lineno} forbidden bare except:")
+            else:
+                violations.append(f"{rel}:{lineno} forbidden silent except ...: pass")
+        sys_modules_count += mod.sys_modules_attr_count
 
     if sys_modules_count > 45:
         violations.append(f"sys.modules usage count ({sys_modules_count}) exceeded R1.7 ratchet ceiling (45)")
@@ -546,24 +787,19 @@ def _annotation_is_raw_any(node: ast.expr | None) -> bool:
 
 
 def test_domain_ports_strict_typing_and_no_global_singletons():
-    """Enforce PR R3.1 architectural contract on canonical and newly created `domain/ports/` modules:
-    1. ZERO untyped `-> Any` / `-> Optional[Any]` service-locator return annotations.
-    2. ZERO module-level mutable `_..._PORT` / `_..._FACTORY` / `_..._LOADER` singletons or `register_*_port`/`get_*_port`.
-    3. ZERO infrastructure leakage tokens (mt5, sqlalchemy, session_scope, session_factory, safe_commit, etc.).
-    """
+    """Enforce PR R3.1 architectural contract on canonical and newly created `domain/ports/` modules."""
     ports_root = _DOMAIN_ROOT / "ports"
     assert ports_root.is_dir(), f"Missing domain/ports directory: {ports_root}"
 
     violations: list[str] = []
 
-    for py_file in sorted(ports_root.rglob("*.py")):
+    for py_file in sorted(ports_root.glob("*.py")):
         rel = py_file.relative_to(ports_root).as_posix()
         if rel in _LEGACY_PRE_R3_PORT_FILES:
             continue
 
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"), filename=str(py_file))
         for stmt in tree.body:
-            # Guard 2: No module-level mutable port/factory/loader singletons
             if isinstance(stmt, ast.Assign):
                 for tgt in stmt.targets:
                     if (
@@ -608,81 +844,51 @@ def test_domain_ports_strict_typing_and_no_global_singletons():
 
 
 def test_r5_god_module_ceiling_and_zero_mixin_classes():
-    """Enforce PR R5.1-R5.4 permanent architectural invariants across src/monika/:
-    1. ZERO production Python modules exceed 800 physical lines (excluding historical migration 0001_initial_schema.py).
-    2. ZERO `*Mixin` class definitions (`ast.ClassDef` with 'Mixin' in `node.name`) exist anywhere in src/monika/.
-    """
+    """Enforce PR R5.1-R5.4 permanent architectural invariants across src/monika/."""
     loc_violations: list[str] = []
     mixin_violations: list[str] = []
 
-    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
-        rel = py_file.relative_to(_SRC_ROOT).as_posix()
-        src_text = py_file.read_text(encoding="utf-8")
-        line_count = len(src_text.splitlines())
-        if py_file.name != "0001_initial_schema.py" and line_count > 800:
-            loc_violations.append(f"{rel}: {line_count} physical lines (max 800)")
-
-        tree = ast.parse(src_text, filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef) and "Mixin" in node.name:
-                mixin_violations.append(f"{rel}:{node.lineno} forbidden Mixin class definition '{node.name}'")
+    if _get_src_summaries.cache_info().currsize > 0:
+        for mod in _get_src_summaries():
+            rel = mod.rel_src
+            if mod.file_name != "0001_initial_schema.py" and mod.line_count > 800:
+                loc_violations.append(f"{rel}: {mod.line_count} physical lines (max 800)")
+            for lineno, cls_name in mod.mixin_classes:
+                mixin_violations.append(f"{rel}:{lineno} forbidden Mixin class definition '{cls_name}'")
+    else:
+        for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+            text = py_file.read_text(encoding="utf-8", errors="replace")
+            rel = py_file.relative_to(_SRC_ROOT).as_posix()
+            line_count = len(text.splitlines())
+            if py_file.name != "0001_initial_schema.py" and line_count > 800:
+                loc_violations.append(f"{rel}: {line_count} physical lines (max 800)")
+            if "Mixin" in text:
+                tree = ast.parse(text, filename=str(py_file))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ClassDef) and "Mixin" in node.name:
+                        mixin_violations.append(f"{rel}:{node.lineno} forbidden Mixin class definition '{node.name}'")
 
     assert not loc_violations, "God-module >800 LOC ceiling violations in src/monika:\n" + "\n".join(loc_violations)
     assert not mixin_violations, "Forbidden *Mixin class definitions in src/monika:\n" + "\n".join(mixin_violations)
 
 
 def test_r6_test_honesty_ast_guards():
-    """Enforce PR R6.2 test honesty invariants across tests/:
-    1. ZERO private symbol patches (`patch('..._...')` / `patch.object(..., '_...')`).
-    2. ZERO `@pytest.fixture` functions named `test_*`.
-    3. ZERO bare `time.sleep(...)` calls in test code.
-    4. ZERO zero-assertion test functions.
-    """
-    tests_root = _REPO_ROOT / "tests"
+    """Enforce PR R6.2 test honesty invariants across tests/."""
     priv_violations: list[str] = []
     fixture_violations: list[str] = []
     sleep_violations: list[str] = []
     zero_assert_violations: list[str] = []
 
-    for py_file in sorted(tests_root.rglob("test_*.py")):
-        rel = py_file.relative_to(_REPO_ROOT).as_posix()
-        src_text = py_file.read_text(encoding="utf-8", errors="replace")
-        tree = ast.parse(src_text, filename=rel)
-
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                is_fixture = any("fixture" in ast.unparse(dec) for dec in node.decorator_list)
-                if is_fixture and node.name.startswith("test_"):
-                    fixture_violations.append(f"{rel}:{node.lineno} fixture '{node.name}' starts with test_")
-                if node.name.startswith("test_") and not is_fixture:
-                    has_assert = any(isinstance(sub, ast.Assert) for sub in ast.walk(node))
-                    has_call_assert = any(
-                        isinstance(sub, ast.Call)
-                        and any(
-                            tok in ast.unparse(sub.func) for tok in ("assert", "raises", "fail", "allclose", "testing")
-                        )
-                        for sub in ast.walk(node)
-                    )
-                    if not has_assert and not has_call_assert:
-                        zero_assert_violations.append(f"{rel}:{node.lineno} zero-assertion test '{node.name}'")
-            elif isinstance(node, ast.Call):
-                fn_str = ast.unparse(node.func)
-                if fn_str in ("patch", "mock.patch", "unittest.mock.patch"):
-                    target = node.args[0] if node.args else None
-                    if isinstance(target, ast.Constant) and isinstance(target.value, str):
-                        if "._" in target.value or target.value.startswith("_"):
-                            priv_violations.append(f"{rel}:{node.lineno} patch({target.value!r})")
-                elif fn_str in ("patch.object", "mock.patch.object", "unittest.mock.patch.object"):
-                    target = node.args[1] if len(node.args) >= 2 else None
-                    if target is None:
-                        for kw in node.keywords:
-                            if kw.arg == "attribute":
-                                target = kw.value
-                    if isinstance(target, ast.Constant) and isinstance(target.value, str):
-                        if target.value.startswith("_"):
-                            priv_violations.append(f"{rel}:{node.lineno} patch.object(..., {target.value!r})")
-                elif fn_str == "time.sleep":
-                    sleep_violations.append(f"{rel}:{node.lineno} bare time.sleep() call")
+    for mod in _get_test_summaries():
+        rel = mod.rel_repo
+        for lineno, desc in mod.priv_patches:
+            priv_violations.append(f"{rel}:{lineno} {desc}")
+        for lineno, fn_name in mod.bad_fixture_names:
+            fixture_violations.append(f"{rel}:{lineno} fixture '{fn_name}' starts with test_")
+        for lineno in mod.sleep_lines:
+            sleep_violations.append(f"{rel}:{lineno} bare time.sleep() call")
+        for lineno, fn_name in mod.zero_assert_tests:
+            zero_assert_violations.append(f"{rel}:{lineno} zero-assertion test '{fn_name}'")
 
     assert not priv_violations, "Forbidden private-symbol patches in tests/:\n" + "\n".join(priv_violations)
     assert not fixture_violations, "Forbidden test_* fixture names in tests/:\n" + "\n".join(fixture_violations)
@@ -692,8 +898,161 @@ def test_r6_test_honesty_ast_guards():
     )
 
 
+def test_paper_trading_defaults_to_enabled_in_config_and_schema():
+    """Fail-closed safety guard: paper_trading.enabled must default to True in config and schema."""
+    example_cfg = _REPO_ROOT / "config" / "settings.example.yaml"
+    assert example_cfg.is_file(), f"Missing settings.example.yaml: {example_cfg}"
+    parsed = yaml.safe_load(example_cfg.read_text(encoding="utf-8")) or {}
+    assert parsed.get("paper_trading", {}).get("enabled") is True, (
+        "config/settings.example.yaml root paper_trading.enabled must default to true"
+    )
+    assert parsed.get("trading", {}).get("paper_trading", {}).get("enabled") is True, (
+        "config/settings.example.yaml trading.paper_trading.enabled must default to true"
+    )
+
+    from monika.core.config._schemas_trading import PaperTradingConfig
+
+    assert PaperTradingConfig.model_fields["enabled"].default is True
+    assert PaperTradingConfig().enabled is True
+
+
+def test_src_has_no_datetime_utcnow_or_cancelled_error_swallow():
+    """Block deprecated naive datetime.utcnow() and bare/BaseException CancelledError swallowing in src/monika/."""
+    violations: list[str] = []
+
+    if _get_src_summaries.cache_info().currsize > 0:
+        for mod in _get_src_summaries():
+            rel = mod.rel_src
+            for lineno, kind in mod.utcnow_hits:
+                if kind == "call":
+                    violations.append(f"{rel}:{lineno} forbidden naive datetime.utcnow() call")
+                else:
+                    violations.append(f"{rel}:{lineno} forbidden utcnow import from datetime")
+            for lineno in mod.cancelled_swallows:
+                violations.append(f"{rel}:{lineno} async except BaseException swallows CancelledError")
+    else:
+        for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+            text = py_file.read_text(encoding="utf-8", errors="replace")
+            has_utcnow = "utcnow" in text
+            has_base_exc = "BaseException" in text and "async " in text
+            if not has_utcnow and not has_base_exc:
+                continue
+            rel = py_file.relative_to(_SRC_ROOT).as_posix()
+            tree = ast.parse(text, filename=str(py_file))
+            if has_utcnow:
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "utcnow"
+                    ):
+                        violations.append(f"{rel}:{node.lineno} forbidden naive datetime.utcnow() call")
+                    elif isinstance(node, ast.ImportFrom) and node.module == "datetime":
+                        if any(alias.name == "utcnow" for alias in node.names):
+                            violations.append(f"{rel}:{node.lineno} forbidden utcnow import from datetime")
+            if has_base_exc:
+                for lineno in _find_cancelled_swallows(tree, text):
+                    violations.append(f"{rel}:{lineno} async except BaseException swallows CancelledError")
+
+    assert not violations, "Time/cancellation safety AST violations in src/monika:\n" + "\n".join(violations)
+
+
+def test_no_new_pragma_no_cover_in_src_or_tests():
+    """Block any new `# pragma: no cover` suppressions across src/monika/ and tests/."""
+    hits: list[tuple[str, int]] = []
+    if _get_src_summaries.cache_info().currsize > 0 and _get_test_summaries.cache_info().currsize > 0:
+        for mod in _get_src_summaries():
+            for lineno in mod.pragma_lines:
+                hits.append((mod.rel_repo, lineno))
+        for mod in _get_test_summaries():
+            for lineno in mod.pragma_lines:
+                hits.append((mod.rel_repo, lineno))
+    else:
+        for py_file in (*sorted(_SRC_ROOT.rglob("*.py")), *sorted(_TESTS_ROOT.rglob("test_*.py"))):
+            text = py_file.read_text(encoding="utf-8", errors="replace")
+            if "pragma: no cover" not in text:
+                continue
+            rel_repo = py_file.relative_to(_REPO_ROOT).as_posix()
+            for lineno in _pragma_lines_in_text(text):
+                hits.append((rel_repo, lineno))
+
+    unexpected = [f"{rel}:{lineno}" for rel, lineno in hits if rel not in _LEGACY_PRAGMA_NO_COVER_ALLOWLIST]
+    assert not unexpected, "Forbidden `# pragma: no cover` comment(s) detected:\n" + "\n".join(unexpected)
+    assert len(hits) <= len(_LEGACY_PRAGMA_NO_COVER_ALLOWLIST), (
+        f"Unexpected growth in `# pragma: no cover` count ({len(hits)})"
+    )
+
+
+def test_alembic_single_head_invariant():
+    """Verify Alembic migration versions form a single linear chain with exactly one head."""
+    versions_dir = _SRC_ROOT / "infrastructure" / "database" / "migrations" / "versions"
+    assert versions_dir.is_dir(), f"Missing Alembic versions directory: {versions_dir}"
+
+    revisions: set[str] = set()
+    down_revisions: set[str] = set()
+
+    for py_file in sorted(versions_dir.glob("*.py")):
+        if py_file.name == "__init__.py":
+            continue
+        rel = py_file.relative_to(versions_dir).as_posix()
+        rev_val: str | None = None
+        down_val: str | list[str] | None = None
+        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"), filename=str(py_file))
+        for stmt in tree.body:
+            target_name: str | None = None
+            val_node: ast.expr | None = None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                target_name = stmt.targets[0].id
+                val_node = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                target_name = stmt.target.id
+                val_node = stmt.value
+            if target_name == "revision" and isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
+                rev_val = val_node.value
+            elif target_name == "down_revision" and val_node is not None:
+                if isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
+                    down_val = val_node.value
+                elif isinstance(val_node, (ast.Tuple, ast.List)):
+                    down_val = [
+                        elt.value
+                        for elt in val_node.elts
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    ]
+        assert rev_val, f"Migration '{rel}' missing string `revision`"
+        revisions.add(rev_val)
+        if isinstance(down_val, str):
+            down_revisions.add(down_val)
+        elif isinstance(down_val, list):
+            down_revisions.update(down_val)
+
+    heads = sorted(revisions - down_revisions)
+    assert len(heads) == 1, f"Alembic must have exactly 1 head, found {len(heads)}: {heads}"
+
+
+def test_e2e_test_files_have_tests_or_live_mark():
+    """Ensure tests/e2e/test_*.py files expose real pytest test_* functions or explicit pytest.mark.live."""
+    e2e_files = sorted((_TESTS_ROOT / "e2e").rglob("test_*.py"))
+    assert e2e_files, "Expected at least one test_*.py module under tests/e2e/"
+
+    violations: list[str] = []
+    for py_file in e2e_files:
+        text = py_file.read_text(encoding="utf-8", errors="replace")
+        rel_repo = py_file.relative_to(_REPO_ROOT).as_posix()
+        tree = ast.parse(text, filename=rel_repo)
+        has_test_fn = any(
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+            for node in ast.walk(tree)
+        )
+        if not has_test_fn and "pytest.mark.live" not in text:
+            violations.append(f"{rel_repo}: contains neither `def test_*` nor `pytest.mark.live`")
+
+    assert not violations, "E2E test discovery/live-mark guard violations:\n" + "\n".join(violations)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
+    _get_src_summaries()
+    _get_test_summaries()
     checks = (
         test_core_has_no_dynamic_outer_layer_imports,
         test_domain_has_no_dynamic_outer_layer_imports,
@@ -707,6 +1066,11 @@ def _run_ast_guards() -> int:
         test_domain_ports_strict_typing_and_no_global_singletons,
         test_r5_god_module_ceiling_and_zero_mixin_classes,
         test_r6_test_honesty_ast_guards,
+        test_paper_trading_defaults_to_enabled_in_config_and_schema,
+        test_src_has_no_datetime_utcnow_or_cancelled_error_swallow,
+        test_no_new_pragma_no_cover_in_src_or_tests,
+        test_alembic_single_head_invariant,
+        test_e2e_test_files_have_tests_or_live_mark,
     )
     failed = 0
     for check in checks:

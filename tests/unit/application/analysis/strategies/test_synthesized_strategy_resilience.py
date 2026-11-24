@@ -11,6 +11,13 @@ from monika.application.analysis.strategies.synthesized.alpha_eurusd_6d622a impo
 from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
 
 
+@pytest.fixture(autouse=True)
+def _isolate_synthesized_dir(tmp_path, monkeypatch):
+    """Isolate StrategySynthesisScheduler and StrategyRegistry runtime paths per xdist worker/test."""
+    monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(StrategyRegistry, "SYNTHESIZED_DIR", tmp_path)
+
+
 @pytest.mark.asyncio
 async def test_alpha_eurusd_6d622a_evaluates_without_nan_casting_error():
     """Verify alpha_eurusd_6d622a executes cleanly without IntCastingNaNError even on low/zero volumes."""
