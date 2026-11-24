@@ -2775,6 +2775,11 @@ Monika/
 │   │   │   │   │   ├── test_unified_agent_loop.py
 │   │   │   │   │   ├── test_unified_agent_loop_nextgen.py
 │   │   │   │   │   ├── test_user_approval_service.py
+│   │   │   │   │   ├── test_wave3c2a_group1_guards_and_policies.py
+│   │   │   │   │   ├── test_wave3c2a_group2_state_and_budgets.py
+│   │   │   │   │   ├── test_wave3c2a_group3_tools_and_scheduler.py
+│   │   │   │   │   ├── test_wave3c2a_group4_context_and_compaction.py
+│   │   │   │   │   ├── test_wave3c2a_group5_pipeline_and_loop.py
 │   │   │   │   │   └── test_windows_shell_and_multimodal_vision.py
 │   │   │   │   ├── moa_alternation/
 │   │   │   │   │   └── test_moa_loop.py
@@ -3814,8 +3819,15 @@ Monika/
 │   │   │       ├── test_telegram_pairing.py
 │   │   │       ├── test_telegram_streaming_tools.py
 │   │   │       └── test_voice_handler.py
-│   │   └── perf/
-│   │       └── test_microstructure_perf.py
+│   │   ├── perf/
+│   │   │   └── test_microstructure_perf.py
+│   │   └── scripts/
+│   │       ├── test_phase4d_db_repair_and_calendar.py
+│   │       ├── test_phase4d_entrypoints_and_audits.py
+│   │       ├── test_phase4d_evidence_and_funnel.py
+│   │       ├── test_phase4d_generators.py
+│   │       ├── test_phase4d_migrations_and_ops.py
+│   │       └── test_phase4d_openapi_types.py
 │   ├── __init__.py
 │   └── conftest.py
 │   ├── ab_testing/
@@ -4048,4 +4060,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3578
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3589
