@@ -127,6 +127,11 @@ def register_analytics_subparsers(subparsers: Any) -> None:
     ereplay_p = eval_sub.add_parser("replay", help="Replay stored historical analyses deterministically")
     ereplay_p.add_argument("--analysis-ids", nargs="+", type=int, required=True, help="AssetAnalysis IDs to replay")
     ereplay_p.add_argument("--model", default=None, help="Candidate model name for replay")
+    ereplay_p.add_argument(
+        "--contexts",
+        default=None,
+        help="Optional JSON file of extracted historical replay transcripts keyed by analysis_id",
+    )
 
     stress_parser = subparsers.add_parser(
         "stress-test",

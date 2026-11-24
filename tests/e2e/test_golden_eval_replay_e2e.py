@@ -220,11 +220,12 @@ async def test_monika_eval_replay_cli_and_sqlite_zero_lookahead_e2e(
             db_record = await load_replay_record_via_port(sess, analysis_id)
         assert db_record is not None
         assert int(db_record["id"]) == analysis_id
+        assert int(db_record["analysis_id"]) == analysis_id
         assert db_record["symbol"] == "EURUSD"
+        assert db_record["priced_in_score"] == 2
 
         replay_record: dict[str, Any] = {
             **db_record,
-            "analysis_id": analysis_id,
             "messages": stored_transcript,
         }
         direct_provider = _OfflineDeterministicReplayProvider(historical_submit)
@@ -240,17 +241,17 @@ async def test_monika_eval_replay_cli_and_sqlite_zero_lookahead_e2e(
         turn2_msgs = direct_provider.calls[1]
         assert any(REPLAY_UNAVAILABLE in json.dumps(m) for m in turn2_msgs)
 
-        # 2. Full `monika eval replay` CLI command end-to-end against real SQLite
+        # 2. Full `monika eval replay` CLI command end-to-end against real SQLite (NO load_replay_record_via_port mock)
         @asynccontextmanager
         async def _cli_session() -> AsyncIterator[AsyncSession]:
             async with session_factory() as s:
                 yield s
 
-        async def _load_hydrated_replay_record(sess: Any, aid: int) -> dict[str, Any] | None:
-            loaded = await load_replay_record_via_port(sess, aid)
-            if loaded is None:
-                return None
-            return {**loaded, "analysis_id": aid, "messages": stored_transcript}
+        contexts_file = tmp_path / "replay_contexts.json"
+        contexts_file.write_text(
+            json.dumps([{"analysis_id": analysis_id, "messages": stored_transcript}]),
+            encoding="utf-8",
+        )
 
         cli_provider = _OfflineDeterministicReplayProvider(historical_submit)
         monkeypatch.setattr(cli_main, "silence_cli_console_logs", lambda: None)
@@ -258,10 +259,6 @@ async def test_monika_eval_replay_cli_and_sqlite_zero_lookahead_e2e(
         monkeypatch.setattr(cli_main, "init_db", AsyncMock(return_value=None))
         monkeypatch.setattr(cli_main, "load_all_config", lambda: {"paper_trading": {"enabled": True}})
         monkeypatch.setattr(cli_main, "get_session", _cli_session)
-        monkeypatch.setattr(
-            "monika.interfaces.cli.commands.eval_ctrl.load_replay_record_via_port",
-            _load_hydrated_replay_record,
-        )
         monkeypatch.setattr(
             "monika.domain.ports.runtime_ports.create_llm_client",
             lambda _model, _settings, _role_cfg: cli_provider,
@@ -275,10 +272,26 @@ async def test_monika_eval_replay_cli_and_sqlite_zero_lookahead_e2e(
         rc_empty = await _cmd_eval(SimpleNamespace(eval_action="replay", analysis_ids=[], model="gemini-3-flash"))
         assert rc_empty == 1
 
-        # Valid `monika eval replay --analysis-id <id> --analysis-id 999999` succeeds cleanly
+        # Real DB row without --contexts fails closed with SKIP (no crash on missing messages)
+        printed_lines.clear()
+        rc_no_ctx = await _cmd_eval(
+            SimpleNamespace(eval_action="replay", analysis_ids=[analysis_id], model="gemini-3-flash")
+        )
+        assert rc_no_ctx == 0
+        no_ctx_out = "\n".join(printed_lines)
+        assert "SKIP" in no_ctx_out
+        assert "replay unavailable" in no_ctx_out
+        assert '"total": 0' in no_ctx_out
+
+        # Valid `monika eval replay --analysis-ids <id> 999999 --contexts <file>` succeeds end-to-end
         printed_lines.clear()
         rc_ok = await _cmd_eval(
-            SimpleNamespace(eval_action="replay", analysis_ids=[analysis_id, 999999], model="gemini-3-flash")
+            SimpleNamespace(
+                eval_action="replay",
+                analysis_ids=[analysis_id, 999999],
+                model="gemini-3-flash",
+                contexts=str(contexts_file),
+            )
         )
         assert rc_ok == 0
         combined_out = "\n".join(printed_lines)

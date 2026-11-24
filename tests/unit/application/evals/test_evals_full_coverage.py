@@ -360,10 +360,20 @@ async def test_llm_replay_and_audit_and_eval_runners_full_coverage(
     assert await llm_replay.load_replay_record_via_port(object(), 1) is None
 
     class _FakeAnalysisPort:
-        async def get_analysis_by_id(self, aid: int) -> dict[str, Any]:
+        async def get_analysis_by_id(self, aid: int) -> dict[str, Any] | None:
+            if aid == 0:
+                return None
+            if aid == 7:
+                return {"id": 7, "symbol": "EURUSD"}
             return {"analysis_id": aid}
 
     monkeypatch.setattr("monika.application.evals.llm_replay.get_analysis_data_port", lambda s: _FakeAnalysisPort())
+    assert await llm_replay.load_replay_record_via_port(object(), 0) is None
+    assert await llm_replay.load_replay_record_via_port(object(), 7) == {
+        "id": 7,
+        "analysis_id": 7,
+        "symbol": "EURUSD",
+    }
     assert await llm_replay.load_replay_record_via_port(object(), 42) == {"analysis_id": 42}
 
     # 2. audit_e2e_core None-port cleanup branch (212->214, 214->216) without dropping risk_data_provider

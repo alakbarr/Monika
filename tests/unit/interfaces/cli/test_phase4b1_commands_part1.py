@@ -103,7 +103,9 @@ def test_commands_init_and_parser_all_branches(
     assert parser_mod.parse_args([]).command == "status"
 
 
-async def test_eval_ctrl_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_eval_ctrl_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    parsed_replay = parser_mod.parse_args(["eval", "replay", "--analysis-ids", "1", "--contexts", "ctx.json"])
+    assert parsed_replay.contexts == "ctx.json"
     rec_console = Console(width=100, record=True)
     monkeypatch.setattr(cli_main, "get_console", lambda: rec_console, raising=False)
     monkeypatch.setattr(cli_main, "silence_cli_console_logs", lambda: None, raising=False)
@@ -142,6 +144,58 @@ async def test_eval_ctrl_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert await eval_mod._cmd_eval(SimpleNamespace(eval_action="replay", analysis_ids=[1, 2], model="m1")) == 0
     assert "REPLAY" in rec_console.export_text()
+
+    # --contexts error paths: non-list JSON and missing file fail closed with exit 1
+    bad_ctx = tmp_path / "bad_ctx.json"
+    bad_ctx.write_text('{"not": "a list"}', encoding="utf-8")
+    assert (
+        await eval_mod._cmd_eval(
+            SimpleNamespace(eval_action="replay", analysis_ids=[1], model="m1", contexts=str(bad_ctx))
+        )
+        == 1
+    )
+    assert (
+        await eval_mod._cmd_eval(
+            SimpleNamespace(eval_action="replay", analysis_ids=[1], model="m1", contexts=str(tmp_path / "missing.json"))
+        )
+        == 1
+    )
+
+    # --contexts hydration + ValueError fail-closed skip
+    good_ctx = tmp_path / "good_ctx.json"
+    good_ctx.write_text(
+        json.dumps(
+            [
+                "ignore-non-dict",
+                {"no_id": True},
+                {"id": 1, "messages": [{"role": "user", "content": "hi"}]},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    seen_records: list[dict[str, object]] = []
+
+    async def fake_replay_check(**kw: object) -> dict[str, object]:
+        rec = kw["record"]
+        assert isinstance(rec, dict)
+        seen_records.append(rec)
+        if "messages" not in rec:
+            raise ValueError("record['messages'] must be a list")
+        return {"ok": True}
+
+    async def fake_load_both(sess: object, aid: int) -> object | None:
+        return {"id": aid, "analysis_id": aid}
+
+    monkeypatch.setattr(eval_mod, "load_replay_record_via_port", fake_load_both)
+    monkeypatch.setattr(eval_mod, "run_decision_replay", fake_replay_check)
+    assert (
+        await eval_mod._cmd_eval(
+            SimpleNamespace(eval_action="replay", analysis_ids=[1, 3], model="m1", contexts=str(good_ctx))
+        )
+        == 0
+    )
+    assert any(r.get("id") == 1 and isinstance(r.get("messages"), list) for r in seen_records)
+    assert "replay unavailable" in rec_console.export_text()
 
 
 async def test_analysis_ctrl_all_branches(

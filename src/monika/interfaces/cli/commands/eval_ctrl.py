@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from monika.application.evals.llm_replay import (
@@ -11,6 +12,22 @@ from monika.application.evals.llm_replay import (
     summarize_results,
 )
 from monika.interfaces.cli.theme import stamp_err, stamp_info, stamp_ok
+
+
+def _load_replay_contexts(contexts_path: str) -> dict[int, dict[str, Any]]:
+    """Load extracted historical replay transcript records keyed by analysis_id."""
+    raw = json.loads(Path(contexts_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("contexts JSON must be a list of replay records")
+    indexed: dict[int, dict[str, Any]] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        raw_id = item.get("analysis_id") if item.get("analysis_id") is not None else item.get("id")
+        if raw_id is None:
+            continue
+        indexed[int(raw_id)] = item
+    return indexed
 
 
 async def _cmd_eval(args: Any) -> int:
@@ -38,6 +55,15 @@ async def _cmd_eval_replay(args: Any) -> int:
         console.print(f"{stamp_err('ERR')} Provide at least one --analysis-id.")
         return 1
 
+    contexts_by_id: dict[int, dict[str, Any]] = {}
+    contexts_path = getattr(args, "contexts", None)
+    if contexts_path:
+        try:
+            contexts_by_id = _load_replay_contexts(str(contexts_path))
+        except (OSError, ValueError, TypeError) as exc:
+            console.print(f"{stamp_err('ERR')} Failed to load --contexts file {contexts_path!r}: {exc}")
+            return 1
+
     model_name = getattr(args, "model", None) or "gemini-3-flash"
     from monika.domain.ports.runtime_ports import create_llm_client, make_role_config
 
@@ -49,7 +75,14 @@ async def _cmd_eval_replay(args: Any) -> int:
             if record is None:
                 console.print(f"{stamp_info('SKIP')} Analysis #{aid} not found.")
                 continue
-            res = await run_decision_replay(record=record, provider=provider, tools=[], system_prompt="")
+            ctx = contexts_by_id.get(aid)
+            if ctx is not None:
+                record = {**ctx, **record}
+            try:
+                res = await run_decision_replay(record=record, provider=provider, tools=[], system_prompt="")
+            except ValueError as exc:
+                console.print(f"{stamp_info('SKIP')} Analysis #{aid} skipped (replay unavailable): {exc}")
+                continue
             results.append(res)
 
     summary = summarize_results(results)

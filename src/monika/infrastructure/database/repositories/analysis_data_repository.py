@@ -130,6 +130,7 @@ class SqlAlchemyAnalysisDataRepository:
             return None
         return {
             "id": row.id,
+            "analysis_id": row.id,
             "symbol": row.symbol,
             "decision": row.decision,
             "entry_price": getattr(row, "entry_price", None),
@@ -141,6 +142,7 @@ class SqlAlchemyAnalysisDataRepository:
             "confluence_factors_json": getattr(row, "confluence_factors_json", None),
             "confidence": getattr(row, "confidence", None),
             "confluence_score": getattr(row, "confluence_score", None),
+            "priced_in_score": getattr(row, "priced_in_score", None),
             "rationale": getattr(row, "rationale", None),
             "decision_source": getattr(row, "decision_source", None),
             "source_strategy_id": getattr(row, "source_strategy_id", None),

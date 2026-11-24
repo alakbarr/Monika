@@ -990,6 +990,8 @@
   - `jev_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis: transforms a dictionary of TypeSafe Jev Questions (Choice, Score, Noul)
   - `list_to_jev_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]`: Convert a list of question specifications into a dictionary of Jev Questions.
   - `parse_jev_response_to_dict(response: SystemOneResponse, schema: dict | None, default_confidence_threshold: float) -> dict[str, Any]`: Transforms a Jev SystemOneResponse into the standard dict expected by classify_json callers.
+  - `normalize_decisions_questions(questions: Mapping[str, Any]) -> dict[str, dict[str, Any]]`: Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
+  - `parse_decisions_json_response(data: Mapping[str, Any]) -> SystemOneResponse`: Parse Google / OpenRouter Decisions API JSON into a canonical SystemOneResponse.
   - `is_high_confidence(result: dict[str, Any], min_confidence: float) -> bool`: Helper to check if a Jev result satisfies a confidence threshold.
 
 #### `prompt_primitives.py`

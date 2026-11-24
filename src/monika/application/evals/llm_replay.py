@@ -623,4 +623,10 @@ async def load_replay_record_via_port(session: Any, analysis_id: int) -> JsonDic
     port = get_analysis_data_port(session)
     if port is None:
         return None
-    return await port.get_analysis_by_id(analysis_id)
+    raw = await port.get_analysis_by_id(analysis_id)
+    if raw is None:
+        return None
+    record: JsonDict = dict(raw)
+    if record.get("analysis_id") is None:
+        record["analysis_id"] = record.get("id", analysis_id)
+    return record
