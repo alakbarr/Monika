@@ -701,6 +701,7 @@ Monika/
 │       │   │   │   │   ├── proposal_executor.py
 │       │   │   │   │   └── tranche_executor.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _emergency_kill_helpers.py
 │       │   │   │   ├── _position_breakeven_reconciler.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── emergency_manager.py
@@ -2504,6 +2505,8 @@ Monika/
 │   │   ├── test_unified_risk_contract_and_gates.py
 │   │   └── test_wiring_audit_probes.py
 │   ├── e2e/
+│   │   ├── test_crash_recovery_and_chaos_e2e.py
+│   │   ├── test_full_trading_lifecycle_e2e.py
 │   │   └── test_real_functional_verification.py
 │   ├── fixtures/
 │   │   ├── benchmark/
@@ -3875,4 +3878,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 429 | **Total Tracked Files**: 3415
+**Total Tracked Directories**: 429 | **Total Tracked Files**: 3418

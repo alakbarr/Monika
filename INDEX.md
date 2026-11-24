@@ -11392,6 +11392,13 @@
 #### `__init__.py` - *Execution service orchestration mixins.*
 - **Path**: [`src/monika/application/execution/service/__init__.py`](src/monika/application/execution/service/__init__.py)
 
+#### `_emergency_kill_helpers.py` - *Extracted kill-switch DB synchronization helpers (keeps EmergencyManager modular <=800 LOC).*
+- **Path**: [`src/monika/application/execution/service/_emergency_kill_helpers.py`](src/monika/application/execution/service/_emergency_kill_helpers.py)
+- **Top-Level Functions**:
+  - `is_db_lock_or_timeout(exc: BaseException) -> bool`: Return True when DB persistence failed due to lock contention or timeout.
+  - `async cleanup_orphaned_paper_trades_on_kill() -> tuple[int, bool]`: Close any remaining orphaned PaperTradeRecord rows best-effort during kill switch.
+  - `async sync_kill_switch_db_audit() -> None`: Persist kill switch completion audit log and lockout SystemConfig flags.
+
 #### `_position_breakeven_reconciler.py` - *Immediate breakeven protection and crash-recovery in-flight order reconciliation helpers.*
 - **Path**: [`src/monika/application/execution/service/_position_breakeven_reconciler.py`](src/monika/application/execution/service/_position_breakeven_reconciler.py)
 - **Top-Level Functions**:
@@ -14966,6 +14973,7 @@
 #### `db.py`
 - **Path**: [`src/monika/infrastructure/database/db.py`](src/monika/infrastructure/database/db.py)
 - **Top-Level Functions**:
+  - `sqlite_fast_busy_timeout(timeout_ms: int) -> Iterator[None]`: Temporarily clamp SQLite busy_timeout for emergency fail-fast writes.
   - `get_database_url() -> str`: Retrieve configured database connection URL lazily.
   - `is_running_under_test_suite() -> bool`: Check if process or active root logger is attached to a test runner.
   - `verify_safe_database_url(url: str) -> None`: Ensure test runner doesn't accidentally connect to production database.
@@ -15602,6 +15610,7 @@
 - **Classes**:
   - `class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort)`: Concrete SQLAlchemy repository backing ExecutionOrderStorePort.
     - `open_transaction() -> AsyncContextManager[object]`
+    - `emergency_lock_scope(busy_timeout_ms: int) -> Iterator[None]` - *Clamp SQLite lock wait timeout during emergency kill-switch persistence.*
     - `acquire_advisory_lock(key: str) -> AsyncContextManager[bool]`
     - `add_record(record: object) -> None`
     - `async flush_tx() -> None`
