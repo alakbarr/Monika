@@ -172,17 +172,14 @@ async def cmd_tearsheet(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
                 t_time = getattr(t, "closed_at", getattr(t, "opened_at", None))
                 pnl_val = float(getattr(t, "pnl", getattr(t, "realized_pnl", 0.0)) or 0.0)
                 trade_records.append({"time": t_time, "pnl": pnl_val})
-            if trade_records:
-                chart_buf, _ = await asyncio.to_thread(
-                    generate_equity_curve_chart,
-                    trade_records,
-                    title=f"Portfolio Performance & Drawdown ({days}D)",
-                    save_to_disk=False,
-                )
-                chart_buf.seek(0)
-                await update.message.reply_photo(
-                    photo=chart_buf, caption=f"📈 Equity Curve & Drawdown Profile ({days}D)"
-                )
+            chart_buf, _ = await asyncio.to_thread(
+                generate_equity_curve_chart,
+                trade_records,
+                title=f"Portfolio Performance & Drawdown ({days}D)",
+                save_to_disk=False,
+            )
+            chart_buf.seek(0)
+            await update.message.reply_photo(photo=chart_buf, caption=f"📈 Equity Curve & Drawdown Profile ({days}D)")
         except Exception as chart_err:
             logger.debug(f"Equity chart generation omitted: {chart_err}")
     except Exception as e:

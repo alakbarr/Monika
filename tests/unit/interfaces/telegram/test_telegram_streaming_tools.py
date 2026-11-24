@@ -27,7 +27,8 @@ def test_telegram_bot_chunk_text_html():
 
 
 @pytest.mark.asyncio
-async def test_chat_agent_streaming_routes_tools():
+@patch("monika.application.agent.chat_agent.get_client_for_task")
+async def test_chat_agent_streaming_routes_tools(_mock_get_client):
     settings = {
         "trading": {"symbols": ["XAUUSD", "EURUSD"]},
         "llm": {"provider": "gemini"},
@@ -35,6 +36,7 @@ async def test_chat_agent_streaming_routes_tools():
     }
 
     agent = ChatAgent(settings=settings, user_id=12345, is_admin=True)
+    agent._resolve_tier_with_sticky = AsyncMock(return_value="tier_lite")
 
     # Mock _handle_internal to verify it gets called when query needs tools
     mock_pending = MagicMock()

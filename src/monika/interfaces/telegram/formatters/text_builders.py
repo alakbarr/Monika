@@ -314,10 +314,8 @@ class TelegramFormatter(_TelegramBotBase):
             if not is_close:
                 stack.append(tag_name)
             elif tag_name in stack:
-                for idx in range(len(stack) - 1, -1, -1):
-                    if stack[idx] == tag_name:
-                        stack.pop(idx)
-                        break
+                idx = len(stack) - 1 - stack[::-1].index(tag_name)
+                stack.pop(idx)
         if not stack:
             return chunk, ""
         return chunk + "".join(f"</{t}>" for t in reversed(stack)), "".join(f"<{t}>" for t in stack)

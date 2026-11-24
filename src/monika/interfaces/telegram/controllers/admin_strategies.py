@@ -53,15 +53,14 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
         ]
         core_ids = ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
         all_ids = list(core_ids) + [s for s in StrategyRegistry.list_strategies() if s not in core_ids]
-        if all_ids:
-            lines.append("<b>Core &amp; Registered Edge Strategies:</b>")
-            for sid in all_ids[:12]:
-                scfg = strats_cfg.get(sid, {}) if isinstance(strats_cfg, dict) else {}
-                enabled = bool(scfg.get("enabled", decision_mode != "ai_only")) if isinstance(scfg, dict) else False
-                tier = StrategyRegistry.get_tier(sid).value
-                badge = "ON" if enabled else "OFF"
-                lines.append(f"• <code>{html.escape(sid)}</code> [<b>{badge}</b>] ({html.escape(tier)})")
-            lines.append("")
+        lines.append("<b>Core &amp; Registered Edge Strategies:</b>")
+        for sid in all_ids[:12]:
+            scfg = strats_cfg.get(sid, {}) if isinstance(strats_cfg, dict) else {}
+            enabled = bool(scfg.get("enabled", decision_mode != "ai_only")) if isinstance(scfg, dict) else False
+            tier = StrategyRegistry.get_tier(sid).value
+            badge = "ON" if enabled else "OFF"
+            lines.append(f"• <code>{html.escape(sid)}</code> [<b>{badge}</b>] ({html.escape(tier)})")
+        lines.append("")
 
         rules = await TelegramCommandService.get_playbook_attributions(limit=10)
         if rules:

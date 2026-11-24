@@ -189,18 +189,28 @@ class TestStreamingMessageEdit:
         assert "".join(fb_chunks) == "Fallback Gemini"
 
     @pytest.mark.asyncio
+    @patch("monika.application.agent.chat_agent.get_client_for_task")
+    @patch("monika.interfaces.telegram.chat_agent.get_session")
     @patch("monika.infrastructure.database.db.get_session")
-    async def test_handle_with_stream_flag(self, mock_get_session):
+    async def test_handle_with_stream_flag(self, mock_get_session, mock_ca_get_session, _mock_get_client):
         """Verify calling handle(..., stream=True, update=...) delegates to _stream_response."""
         mock_session = create_mock_async_session()
         mock_ctx = AsyncMock()
         mock_ctx.__aenter__.return_value = mock_session
         mock_get_session.return_value = mock_ctx
+        mock_ca_get_session.return_value = mock_ctx
+
+        async def _fake_stream(*_a, **_kw):
+            yield "Streamed output selesai."
+
+        _mock_get_client.return_value.generate_content_stream = _fake_stream
 
         agent = ChatAgent(settings={}, user_id=123)
         agent._load_history = AsyncMock(return_value=[])
         agent._save_message = AsyncMock()
         agent._build_system_prompt = AsyncMock(return_value="sys prompt")
+        agent._resolve_tier_with_sticky = AsyncMock(return_value="tier_lite")
+        agent._tool_router.route_tools_for_query = MagicMock(return_value=[])
         agent._stream_response = AsyncMock(return_value="Streamed output selesai.")
 
         mock_update = MagicMock()

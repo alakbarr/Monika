@@ -250,6 +250,8 @@ class WebhookIngressRouter(metaclass=ContainerSingletonMeta):
                 payload = payload_transformer(raw_body)
             else:
                 payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+        except PermissionError:
+            raise
         except Exception as exc:
             return WebhookIngressResult(
                 status=WebhookIngressStatus.INVALID_PAYLOAD, message=f"Payload is not valid: {exc}"

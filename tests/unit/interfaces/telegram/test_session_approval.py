@@ -31,7 +31,8 @@ def test_command_router_3_tier_buttons():
 
 
 @pytest.mark.asyncio
-async def test_chat_agent_session_approval_grant_and_check():
+@patch("monika.application.agent.chat_agent.get_client_for_task")
+async def test_chat_agent_session_approval_grant_and_check(_mock_get_client):
     agent = ChatAgent(settings={}, user_id=123)
 
     assert agent.is_symbol_session_approved("XAUUSD") is False
@@ -49,7 +50,8 @@ async def test_chat_agent_session_approval_grant_and_check():
 
 
 @pytest.mark.asyncio
-async def test_chat_agent_session_approval_expiry():
+@patch("monika.application.agent.chat_agent.get_client_for_task")
+async def test_chat_agent_session_approval_expiry(_mock_get_client):
     agent = ChatAgent(settings={}, user_id=123)
     # Set expired approval in the past
     agent._session_approvals["EURUSD"] = datetime.now(timezone.utc) - timedelta(minutes=1)
@@ -59,8 +61,9 @@ async def test_chat_agent_session_approval_expiry():
 
 
 @pytest.mark.asyncio
+@patch("monika.application.agent.chat_agent.get_client_for_task")
 @patch("monika.application.agent.chat_agent.get_session")
-async def test_chat_agent_approve_for_session(mock_get_session):
+async def test_chat_agent_approve_for_session(mock_get_session, _mock_get_client):
     mock_session = create_mock_async_session()
     mock_session.add = MagicMock()
     mock_ctx = AsyncMock()

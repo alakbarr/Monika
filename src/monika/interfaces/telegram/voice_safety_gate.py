@@ -128,10 +128,9 @@ class VoiceSafetyGate:
         if lot_match:
             try:
                 val_str = lot_match.group(1) or lot_match.group(2)
-                if val_str:
-                    parsed = float(val_str.replace(",", "."))
-                    if 0.01 <= parsed <= 100.0:
-                        lots = parsed
+                parsed = float(val_str.replace(",", "."))
+                if 0.01 <= parsed <= 100.0:
+                    lots = parsed
             except ValueError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
