@@ -14692,7 +14692,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/fxssi_sentiment.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/fxssi_sentiment.py)
 - **Classes**:
   - `class FXSSISentimentFetcher`
-    - `__init__(session: AsyncSession, headless)`
+    - `__init__(session: Optional[AsyncSession], headless)`
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 
@@ -14700,7 +14700,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/myfxbook_sentiment.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/myfxbook_sentiment.py)
 - **Classes**:
   - `class MyFxBookSentimentFetcher`
-    - `__init__(session: AsyncSession, headless)`
+    - `__init__(session: Optional[AsyncSession], headless)`
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 

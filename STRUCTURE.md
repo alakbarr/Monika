@@ -3490,6 +3490,11 @@ Monika/
 │   │   │   │   ├── test_calendar_forexfactory.py
 │   │   │   │   ├── test_calendar_investing.py
 │   │   │   │   ├── test_cftc_cot.py
+│   │   │   │   ├── test_chunk1_news_sentiment_social_coverage.py
+│   │   │   │   ├── test_chunk2_base_calendar_coverage.py
+│   │   │   │   ├── test_chunk3_macro_coverage.py
+│   │   │   │   ├── test_chunk4_sources_macro_bonds_coverage.py
+│   │   │   │   ├── test_chunk5_sources_market_web_coverage.py
 │   │   │   │   ├── test_circuit_breaker.py
 │   │   │   │   ├── test_cme_fedwatch.py
 │   │   │   │   ├── test_dxy_yfinance.py
@@ -3961,4 +3966,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 434 | **Total Tracked Files**: 3496
+**Total Tracked Directories**: 434 | **Total Tracked Files**: 3501
