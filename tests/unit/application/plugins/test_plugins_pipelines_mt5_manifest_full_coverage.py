@@ -113,10 +113,10 @@ async def test_technical_scalping_and_macro_pipelines_full_coverage(monkeypatch:
     p0.scheduler = None
     await p0.on_register(SimpleNamespace(get=lambda _k: None), SimpleNamespace())
 
-    monkeypatch.setitem(sys.modules, "monika.application.graph.workflow", None)
-    ok_fail, errs = await p0.on_preflight(SimpleNamespace())
-    assert ok_fail is False and errs
-    monkeypatch.delitem(sys.modules, "monika.application.graph.workflow", raising=False)
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "monika.application.graph.workflow", None)
+        ok_fail, errs = await p0.on_preflight(SimpleNamespace())
+        assert ok_fail is False and errs
 
     # _extract_proposals variants
     tp1 = TradeProposal(

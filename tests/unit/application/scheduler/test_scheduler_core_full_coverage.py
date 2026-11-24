@@ -1644,9 +1644,9 @@ async def test_graph_cycle_scheduler_helpers_and_maintenance(core_ports, monkeyp
 
     sched._checkpointer_ready = False
     sched.graph.checkpointer = cp_ex
-    monkeypatch.setitem(sys.modules, "langgraph.checkpoint.memory", None)
-    await _graph_cycle_helpers.ensure_checkpointer_setup(sched)
-    monkeypatch.delitem(sys.modules, "langgraph.checkpoint.memory", raising=False)
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "langgraph.checkpoint.memory", None)
+        await _graph_cycle_helpers.ensure_checkpointer_setup(sched)
     core_ports.llm_rt.checkpoint_error = None
 
     # update_adaptive_thresholds_realtime (2 batches so limit=30 sees all S0 trades)

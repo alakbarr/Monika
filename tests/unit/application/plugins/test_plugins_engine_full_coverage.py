@@ -209,10 +209,10 @@ async def test_hooks_module_full_coverage(monkeypatch: pytest.MonkeyPatch) -> No
     disp.register_tool("ut_orphan", "custom", SimpleNamespace(__doc__="doc"), sync_tool)
     disp._registered_tools.remove("ut_orphan")
     assert disp.unregister_tool("ut_orphan") is True
-    monkeypatch.setitem(sys.modules, "monika.application.analysis.tools.unified_registry", None)
-    with pytest.raises(KeyError):
-        await disp.execute_tool("missing_after_import_err")
-    monkeypatch.delitem(sys.modules, "monika.application.analysis.tools.unified_registry", raising=False)
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "monika.application.analysis.tools.unified_registry", None)
+        with pytest.raises(KeyError):
+            await disp.execute_tool("missing_after_import_err")
 
     monkeypatch.setattr("inspect.iscoroutinefunction", lambda _fn: (_ for _ in ()).throw(RuntimeError("inspect fail")))
     with pytest.raises(RuntimeError):
@@ -244,9 +244,9 @@ async def test_hooks_module_full_coverage(monkeypatch: pytest.MonkeyPatch) -> No
         reg._handlers = orig_handlers
         monkeypatch.setattr(unified_tool_registry, "_tools", dict(unified_tool_registry._tools))
 
-    monkeypatch.setitem(sys.modules, "monika.application.analysis.tools.unified_registry", None)
-    assert disp.unregister_tool("x") is False
-    monkeypatch.delitem(sys.modules, "monika.application.analysis.tools.unified_registry", raising=False)
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "monika.application.analysis.tools.unified_registry", None)
+        assert disp.unregister_tool("x") is False
     disp.register_tool("ut_clear", "custom", SimpleNamespace(__doc__="d"), sync_tool)
     disp.clear()
     assert disp.registered_tools == []
@@ -463,20 +463,14 @@ async def test_engine_async_discovery_and_lifecycle_full_coverage(
         reg._handlers = orig_handlers
 
     # Error branches in _dispatch_domain_registration
-    monkeypatch.setitem(sys.modules, "monika.application.execution.broker_registry", None)
-    monkeypatch.setattr(bootstrap_mod, "resolve_port", lambda *_a: (_ for _ in ()).throw(RuntimeError("port err")))
-    monkeypatch.setitem(sys.modules, "monika.application.analysis.strategies.registry", None)
-    monkeypatch.setitem(sys.modules, "monika.domain.risk.risk_rule_plugin", None)
-    monkeypatch.setitem(sys.modules, "monika.application.analysis.tools.registry", None)
-    for dp in (_DummyBroker(), _DummyLLM(), _DummyStratPlugin(), _DummyRiskRule(), _DummyToolPlugin()):
-        discovery._dispatch_domain_registration(eng, dp)
-    for m_name in (
-        "monika.application.execution.broker_registry",
-        "monika.application.analysis.strategies.registry",
-        "monika.domain.risk.risk_rule_plugin",
-        "monika.application.analysis.tools.registry",
-    ):
-        monkeypatch.delitem(sys.modules, m_name, raising=False)
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "monika.application.execution.broker_registry", None)
+        mp.setattr(bootstrap_mod, "resolve_port", lambda *_a: (_ for _ in ()).throw(RuntimeError("port err")))
+        mp.setitem(sys.modules, "monika.application.analysis.strategies.registry", None)
+        mp.setitem(sys.modules, "monika.domain.risk.risk_rule_plugin", None)
+        mp.setitem(sys.modules, "monika.application.analysis.tools.registry", None)
+        for dp in (_DummyBroker(), _DummyLLM(), _DummyStratPlugin(), _DummyRiskRule(), _DummyToolPlugin()):
+            discovery._dispatch_domain_registration(eng, dp)
     monkeypatch.undo()
 
     # Re-apply kill_cat after undo
@@ -496,17 +490,16 @@ async def test_engine_async_discovery_and_lifecycle_full_coverage(
     monkeypatch.setattr(importlib.metadata, "entry_points", lambda **_kw: eps)
     assert len(eng.discover_entrypoints()) == 2
 
-    monkeypatch.setattr(sys, "version_info", (3, 9, 0))
-    monkeypatch.setitem(sys.modules, "pkg_resources", SimpleNamespace(iter_entry_points=lambda _grp: []))
-    assert eng.discover_entrypoints() == []
-    monkeypatch.setitem(
-        sys.modules,
-        "pkg_resources",
-        SimpleNamespace(iter_entry_points=lambda _grp: (_ for _ in ()).throw(RuntimeError("pr boom"))),
-    )
-    assert eng.discover_entrypoints() == []
-    monkeypatch.delitem(sys.modules, "pkg_resources", raising=False)
-    monkeypatch.setattr(sys, "version_info", (3, 14, 0))
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "version_info", (3, 9, 0))
+        mp.setitem(sys.modules, "pkg_resources", SimpleNamespace(iter_entry_points=lambda _grp: []))
+        assert eng.discover_entrypoints() == []
+        mp.setitem(
+            sys.modules,
+            "pkg_resources",
+            SimpleNamespace(iter_entry_points=lambda _grp: (_ for _ in ()).throw(RuntimeError("pr boom"))),
+        )
+        assert eng.discover_entrypoints() == []
 
     # discover_directory_plugins comprehensive cases
     assert eng.discover_directory_plugins(str(tmp_path / "no_such_dir")) == []

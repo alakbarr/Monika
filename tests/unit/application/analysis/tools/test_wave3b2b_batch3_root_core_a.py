@@ -339,9 +339,17 @@ async def test_registry_full(tmp_path):
         for tn in ("dec_cls_t", "dec_async_fn", "dec_sync_fn"):
             reg_orig.unregister(tn)
 
-    # get_instance / reset_instance roundtrip
-    registry.ToolRegistry.reset_instance()
-    assert isinstance(registry.ToolRegistry.get_instance(), registry.ToolRegistry)
+    # get_instance / reset_instance roundtrip (restore catalog singleton so default_tool_registry stays bound)
+    from monika.core.container import set_container_singleton
+
+    orig_singleton = registry.ToolRegistry.get_instance()
+    try:
+        registry.ToolRegistry.reset_instance()
+        fresh = registry.ToolRegistry.get_instance()
+        assert isinstance(fresh, registry.ToolRegistry)
+        assert fresh is not orig_singleton
+    finally:
+        set_container_singleton(registry.ToolRegistry._singleton_key, orig_singleton, catalog=True)
 
 
 # ---------------------------------------------------------------------------
