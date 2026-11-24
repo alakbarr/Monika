@@ -544,3 +544,6 @@ def test_skills_hub_nonlist_tags_and_loader_full_coverage(tmp_path: Path, monkey
         lambda sym: (_ for _ in ()).throw(RuntimeError("c err")),
     )
     loader_mod.get_dynamic_micro_skills("GBPUSD")
+    loader_mod.invalidate_cache()
+    loader_mod._load_skills_lock_manifest.cache_clear()
+    UnifiedSkillsRuntime.reset()

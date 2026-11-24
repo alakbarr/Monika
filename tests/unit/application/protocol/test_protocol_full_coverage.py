@@ -434,9 +434,25 @@ async def test_enhanced_cds_all_remaining_branches() -> None:
     store.decisions = [ProtocolAnalysisDecision("buy", t0 - timedelta(hours=1))] * 3
     assert await compute_task_cds(None, "EURUSD", "buy", store=store) == 0.0
 
-    # Composite CDS with brief_data empty vs reversal keyword
+    store.errors["h4"] = RuntimeError("h4 fail")
+    assert await compute_spatial_cds(None, "EURUSD", {}, store=store) == 1.0
+    del store.errors["h4"]
+
+    store.h4_bars = [ProtocolBarSample(t0, 1.10)] * 2
+    assert await compute_spatial_cds(None, "EURUSD", {}, store=store) == 1.0
+
+    store.errors["temporal"] = RuntimeError("temp fail")
+    assert await compute_temporal_cds(None, "EURUSD", store=store) == 1.0
+    del store.errors["temporal"]
+
+    store.errors["decisions"] = RuntimeError("dec fail")
+    assert await compute_task_cds(None, "EURUSD", "buy", store=store) == 1.0
+    del store.errors["decisions"]
+
+    # Composite CDS with brief_data empty, non-reversal summary, vs reversal keyword
     store.h4_bars = [ProtocolBarSample(t0, 1.10)] * 6
     await compute_composite_cds(None, "EURUSD", {}, store=store)
+    await compute_composite_cds(None, "EURUSD", {"summary": "Steady consolidation"}, store=store)
     await compute_composite_cds(None, "EURUSD", {"summary": "Bottoming reversal"}, store=store)
 
     # get_cds_thresholds_async partial override + error
@@ -560,12 +576,13 @@ async def test_brief_contamination_guard_and_ssvp_coordinator(monkeypatch: pytes
     monkeypatch.setattr(
         ecds_mod,
         "compute_composite_cds",
-        AsyncMock(side_effect=[(0.40, {}), (0.55, {}), (0.70, {}), (0.85, {}), RuntimeError("sym boom")]),
+        AsyncMock(side_effect=[(0.10, {}), (0.40, {}), (0.55, {}), (0.70, {}), (0.85, {}), RuntimeError("sym boom")]),
     )
     safety_map = await BriefContaminationGuard.compute_per_symbol_safety(
-        None, {}, ["S1", "S2", "S3", "S4", "S5"], store=store
+        None, {}, ["S0", "S1", "S2", "S3", "S4", "S5"], store=store
     )
-    assert [safety_map[k]["safety_level"] for k in ["S1", "S2", "S3", "S4", "S5"]] == [
+    assert [safety_map[k]["safety_level"] for k in ["S0", "S1", "S2", "S3", "S4", "S5"]] == [
+        "safe",
         "warning",
         "sync_required",
         "block_buysell",

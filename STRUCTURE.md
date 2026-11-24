@@ -3170,13 +3170,16 @@ Monika/
 │   │   │   │   ├── test_plugin_lifecycle.py
 │   │   │   │   ├── test_plugin_manifest_and_loader.py
 │   │   │   │   ├── test_plugins.py
+│   │   │   │   ├── test_plugins_engine_full_coverage.py
 │   │   │   │   ├── test_plugins_extended.py
+│   │   │   │   ├── test_plugins_pipelines_mt5_manifest_full_coverage.py
 │   │   │   │   └── test_unified_plugin_engine.py
 │   │   │   ├── protocol/
 │   │   │   │   ├── test_brief_contamination_guard.py
 │   │   │   │   ├── test_context_coherence.py
 │   │   │   │   ├── test_cross_agent_sync.py
 │   │   │   │   ├── test_enhanced_cds.py
+│   │   │   │   ├── test_protocol_full_coverage.py
 │   │   │   │   ├── test_ssvp.py
 │   │   │   │   └── test_ssvp_coordinator.py
 │   │   │   ├── scheduler/
@@ -3232,6 +3235,8 @@ Monika/
 │   │   │   │   ├── test_skill_curator.py
 │   │   │   │   ├── test_skill_engine.py
 │   │   │   │   ├── test_skills_and_continuous_learning.py
+│   │   │   │   ├── test_skills_core_full_coverage.py
+│   │   │   │   ├── test_skills_hub_loader_runtime_full_coverage.py
 │   │   │   │   ├── test_trading_skill_linter.py
 │   │   │   │   ├── test_trading_skills_format.py
 │   │   │   │   └── test_unified_skills.py
@@ -3947,4 +3952,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 434 | **Total Tracked Files**: 3482
+**Total Tracked Directories**: 434 | **Total Tracked Files**: 3487
