@@ -3754,7 +3754,11 @@ async def test_alpha_discovery_and_synthesis_suite_full_coverage(ops_ports, monk
     )
     assert _strategy_sandbox.compile_strategy_class_detailed(sss, "x = 1", "Bad")[0] is None
     monkeypatch.setattr(
-        _strategy_sandbox.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stderr="sub err", stdout="")
+        _strategy_sandbox.subprocess,
+        "run",
+        lambda args, *a, **k: SimpleNamespace(
+            returncode=0 if "ruff" in str(args[0]).lower() else 1, stderr="sub err", stdout=""
+        ),
     )
     assert _strategy_sandbox.compile_strategy_class_detailed(sss, "x = 1", "Bad")[0] is None
     monkeypatch.setattr(
