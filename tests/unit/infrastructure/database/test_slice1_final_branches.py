@@ -666,7 +666,7 @@ async def test_db_wal_telemetry_env_final_gaps(
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{(tmp_path / 'adv.db').as_posix()}")
     await db_mod.init_db()
     async with db_mod.get_session(read_only=False) as real_s:
-        with patch("monika.core.primitives.file_lock.FileLockGuard.__enter__", side_effect=OSError("locked out")):
+        with patch("monika.core.primitives.file_lock.FileLockGuard", side_effect=OSError("locked out")):
             async with db_mod.transactional_advisory_lock(real_s, "EURUSD") as acq:
                 assert acq is False
     await db_mod.close_db()
@@ -796,13 +796,10 @@ async def test_db_wal_telemetry_env_final_gaps(
         with pytest.raises(RuntimeError, match="conn boom"):
             pool_w._create_connection()
 
-    with patch.object(pool_w, "_create_connection", side_effect=RuntimeError("limit")), pytest.raises(TimeoutError):
+    monkeypatch.setattr(wal_mod, "_PROCESS_ACTIVE_READERS", wal_mod._READ_POOL_PROCESS_MAX)
+    with pytest.raises(TimeoutError):
         with pool_w.acquire_reader(timeout=0.01):
             pass
-
-    monkeypatch.setattr(wal_mod, "_PROCESS_ACTIVE_READERS", wal_mod._READ_POOL_PROCESS_MAX)
-    with pytest.raises(RuntimeError, match="ceiling"):
-        pool_w._create_connection()
     monkeypatch.setattr(wal_mod, "_PROCESS_ACTIVE_READERS", 0)
 
     # Full pool on exit (148-149), untracked _close_conn (158), closed pool on exit (150-151), bad close on pool.close (163-164, 176-179)

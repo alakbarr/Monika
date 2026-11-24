@@ -1528,6 +1528,7 @@ async def test_tool_trade_intel_repository_query_and_ops(sqlite_env: dict[str, A
             columns=["api_secret", "created_day"],
         )
         assert ser == {"api_secret": "********", "created_day": "2026-11-24"}
+        assert repo.serialize_table_row(row=object()) == {}
 
         assert repo.inspect_database_schema(table_filter="missing_tbl")["status"] == "error"
         assert repo.inspect_database_schema(table_filter="paper_trade_records")["status"] == "success"

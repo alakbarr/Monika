@@ -801,6 +801,22 @@ async def test_risk_market_context_full_coverage(db_session: AsyncSession) -> No
 
     db_session.add(
         TimesFMForecast(
+            symbol="USDCHF",
+            timeframe="H1",
+            generated_at=now,
+            horizon_steps=24,
+            quantiles_json='{"p50": 0.90}',
+            expected_range=0.01,
+            quantile_skew=0.0,
+            volatility_expansion_ratio=1.0,
+            is_fallback=True,
+        )
+    )
+    await db_session.flush()
+    assert await repo.get_latest_timesfm_forecast("USDCHF", timeframe="H1", as_of=now, session=db_session) is None
+
+    db_session.add(
+        TimesFMForecast(
             symbol="GBPUSD",
             timeframe="H1",
             generated_at=now,

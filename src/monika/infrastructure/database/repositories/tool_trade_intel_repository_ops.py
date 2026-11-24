@@ -11,6 +11,7 @@ from datetime import date, datetime
 from typing import Any, AsyncContextManager, AsyncIterator, Mapping, Optional, Sequence
 
 from sqlalchemy import inspect, select, text
+from sqlalchemy.orm import Mapper
 
 from monika.domain.entities.order_status import OrderStatus
 from monika.infrastructure.database import backup as backup_mod
@@ -275,7 +276,9 @@ class _ToolTradeIntelOpsComponent:
         columns: Optional[Sequence[str]] = None,
     ) -> dict[str, object]:
         result: dict[str, object] = {}
-        mapper: Any = inspect(row.__class__)
+        mapper = inspect(row.__class__, raiseerr=False)
+        if not isinstance(mapper, Mapper):
+            return result
         for col in mapper.columns:
             col_name = col.name
             if columns and col_name not in columns:
