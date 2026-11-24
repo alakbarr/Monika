@@ -58,12 +58,11 @@ def test_specific_model_pricing_accuracy():
 
 
 def test_all_settings_yaml_models_covered():
-    """Memverifikasi bahwa 100% model di settings.yaml:model_catalog memiliki harga valid."""
-    settings_path = (
-        next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-        / "config"
-        / "settings.yaml"
-    )
+    """Memverifikasi bahwa 100% model di settings.yaml (or settings.example.yaml in CI/worktree):model_catalog memiliki harga valid."""
+    repo_root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
+    settings_path = repo_root / "config" / "settings.yaml"
+    if not settings_path.is_file():
+        settings_path = repo_root / "config" / "settings.example.yaml"
     with open(settings_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
