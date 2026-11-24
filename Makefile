@@ -1,4 +1,4 @@
-.PHONY: install run run-windows test smoke lint format lint-imports typecheck frontend cargo docs-check clean
+.PHONY: install run run-windows test test-coverage e2e smoke lint format lint-imports typecheck frontend cargo cargo-cov docs-check clean
 
 ifeq ($(OS),Windows_NT)
 PYTHON ?= venv\Scripts\python.exe
@@ -24,7 +24,14 @@ run-windows:
 	start_monika.bat
 
 test:
-	$(PYTHON) -m pytest tests -q -m "not live and not network"
+	$(PYTHON) -m pytest tests -n auto --dist worksteal -q -m "not live and not network"
+
+test-coverage:
+	$(PYTHON) -m pytest tests -n auto --dist worksteal -q -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=100
+
+e2e:
+	$(PYTHON) -m pytest tests/e2e -n 0 -q -m "not live and not network"
+	cd frontend && npm run test:e2e
 
 smoke:
 	$(PYTHON) -m monika.interfaces.cli.main doctor --offline
@@ -42,11 +49,14 @@ typecheck:
 	npx pyright
 
 frontend:
-	cd frontend && npm run lint && npm test && npm run build
+	cd frontend && npm run lint && npm run test:coverage && npm run build && npm run test:e2e
 
 cargo:
 	cd src/monika/core/native/monika_core_rs && cargo check --tests && cargo build --release
 	$(PYTHON) -m pytest tests/unit/core/native/test_rust_native_bridge.py tests/architecture/test_rust_kernels_parity.py tests/architecture/test_rust_risk_parity.py tests/architecture/test_rust_simulation_parity.py tests/architecture/test_factor_primitives_rust_parity.py -q
+
+cargo-cov:
+	cd src/monika/core/native/monika_core_rs && cargo llvm-cov --fail-under-lines 100 --fail-under-regions 100
 
 docs-check:
 	$(PYTHON) scripts/generate_ast_docs.py --check

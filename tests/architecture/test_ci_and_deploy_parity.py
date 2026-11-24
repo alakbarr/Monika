@@ -111,10 +111,27 @@ def test_ci_and_makefile_hardening_invariants() -> None:
     pg_service = jobs["python-test"]["services"]["postgres"]
     assert pg_service["image"] == "pgvector/pgvector:pg16"
     assert pg_service["env"]["POSTGRES_DB"] == "monika_trading"
+    assert "TEST_DATABASE_URL" in ci_text
+    assert "COVERAGE_PROCESS_START" in ci_text
+    assert "-n auto --dist worksteal" in ci_text
+    assert "windows-os-coverage-shard" in jobs
+    assert "coverage-gate-100" in jobs
+    assert "--fail-under=100" in ci_text
+    assert "cargo llvm-cov --fail-under-lines 100 --fail-under-regions 100" in ci_text
+    assert "rust-nightly-branch-coverage" in jobs
+    assert "tier0-mutation-gate" in jobs
+    assert "mutmut" in ci_text
+    assert "npm run test:coverage" in ci_text
+    assert "npm run test:e2e" in ci_text
     assert "generate_design_tokens.py --check" in ci_text
     assert "docker-build-smoke" in jobs
     assert "test_rust_risk_parity.py" in ci_text
     assert "test_rust_simulation_parity.py" in ci_text
+
+    pyproject_data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject_data["tool"]["coverage"]["run"]["branch"] is True
+    assert "paths" in pyproject_data["tool"]["coverage"]
+    assert "mutmut" in pyproject_data["tool"]
 
     harness_text = (REPO_ROOT / ".github" / "workflows" / "harness-audit.yml").read_text(encoding="utf-8")
     assert "tests/evals " not in harness_text and "tests/benchmark " not in harness_text
@@ -127,6 +144,12 @@ def test_ci_and_makefile_hardening_invariants() -> None:
         "lint-imports:",
         "frontend:",
         "cargo:",
+        "cargo-cov:",
+        "test-coverage:",
+        "e2e:",
         "docs-check:",
+        "-n auto --dist worksteal",
+        "npm run test:coverage",
+        "npm run test:e2e",
     ):
         assert required in makefile_text, f"Makefile missing required target/setting: {required}"

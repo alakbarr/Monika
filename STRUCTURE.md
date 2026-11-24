@@ -3479,6 +3479,7 @@ Monika/
 │   │   │       ├── test_risk_gate_35_fail_closed.py
 │   │   │       ├── test_risk_gate_macro_regime.py
 │   │   │       ├── test_risk_rule_pipeline.py
+│   │   │       ├── test_risk_sizing_throughput_regression.py
 │   │   │       ├── test_safety_audit_invariants.py
 │   │   │       ├── test_single_risk_gate_di.py
 │   │   │       ├── test_six_pillars_verification.py
@@ -4068,4 +4069,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3597
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3598
