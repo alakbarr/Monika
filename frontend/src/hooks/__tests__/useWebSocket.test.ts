@@ -100,6 +100,7 @@ describe('useWebSocket', () => {
     ws1.onmessage?.({ data: JSON.stringify({ type: 'cycle_triggered' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'position_closed' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'order_state_change' }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'manual_order_submitted' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'risk_override_updated' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'config_updated' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'kill_switch_activated', payload: { desc: 'kill' } }) });
@@ -116,7 +117,7 @@ describe('useWebSocket', () => {
 
     expect(updateTickPriceMock).toHaveBeenCalledTimes(1);
     expect(updateTickPriceMock).toHaveBeenCalledWith({ symbol: 'EURUSD', bid: 1.09 });
-    expect(fetchQuickMock).toHaveBeenCalledTimes(12);
+    expect(fetchQuickMock).toHaveBeenCalledTimes(13);
     expect(fetchAllMock).toHaveBeenCalledTimes(5);
     expect(addActivityMock).toHaveBeenCalledTimes(6);
 

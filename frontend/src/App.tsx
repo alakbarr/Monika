@@ -163,7 +163,7 @@ const App: React.FC = () => {
       <BootSequence />
       <CommandPalette isOpen={cmdPaletteOpen} onClose={() => setCmdPaletteOpen(false)} />
       <KeyboardShortcutsPanel isOpen={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <ManualOrderDrawer isOpen={manualOrderOpen} onClose={() => setManualOrderOpen(false)} />
+      <ManualOrderDrawer isOpen={manualOrderOpen} onClose={() => setManualOrderOpen(false)} onOrderSuccess={fetchAll} />
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => {

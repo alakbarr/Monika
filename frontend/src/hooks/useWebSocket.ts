@@ -109,6 +109,7 @@ export const useWebSocket = () => {
             case 'cycle_triggered':
             case 'position_closed':
             case 'order_state_change':
+            case 'manual_order_submitted':
               state.fetchQuick();
               break;
             case 'risk_override_updated':

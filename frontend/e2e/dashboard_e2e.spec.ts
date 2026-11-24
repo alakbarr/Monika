@@ -1,0 +1,221 @@
+import { expect, test, type ConsoleMessage } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function readLocalAdminToken(): string {
+  const e2eHome = process.env.MONIKA_E2E_HOME;
+  if (!e2eHome) {
+    throw new Error('MONIKA_E2E_HOME environment variable is required for E2E token lookup');
+  }
+  const tokenPath = path.join(e2eHome, 'data', 'runtime_admin_token');
+  return fs.readFileSync(tokenPath, 'utf-8').trim();
+}
+
+test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', () => {
+  test('Journey 1: Dashboard loads cleanly with zero console/page errors and real FastAPI telemetry', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/');
+
+    const header = page.locator('header.liquid-glass-chrome');
+    await expect(header).toBeVisible();
+    await expect(header.getByText('PAPER')).toBeVisible();
+    await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
+    await expect(header.getByText('STREAM')).toBeVisible({ timeout: 10_000 });
+    await expect(header.getByRole('button', { name: 'NEW ORDER', exact: true })).toBeVisible();
+    await expect(page.locator('#emergency-halt-btn')).toBeVisible();
+    await expect(page.getByText('POSITION LEDGER', { exact: true })).toBeVisible();
+    await expect(page.getByText(/LEDGER CLEAR/i)).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Journey 2: Navigates across key editorial tabs without runtime errors', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: 'Chapter Navigation' });
+    await expect(nav).toBeVisible();
+
+    await nav.getByRole('button', { name: 'Signals & Triggers' }).click();
+    await expect(page.getByRole('main')).toContainText(/signal|trigger/i);
+
+    await nav.getByRole('button', { name: 'Macro & Watchlist' }).click();
+    await expect(page.getByRole('main')).toContainText(/market|macro|EURUSD/i);
+
+    await nav.getByRole('button', { name: /II\. Journal/i }).click();
+    await nav.getByRole('button', { name: 'Pipeline DAG & Steering' }).click();
+    await expect(page.getByRole('main')).toContainText(/pipeline|graph|steer/i);
+
+    await nav.getByRole('button', { name: /III\. Risk/i }).click();
+    await expect(page.getByRole('main')).toContainText(/mechanical fortress|risk|drawdown/i);
+
+    await nav.getByRole('button', { name: 'Graduation & Attribution' }).click();
+    await expect(page.getByRole('main')).toContainText(/performance|graduation|equity|paper/i);
+
+    await nav.getByRole('button', { name: /V\. Atelier/i }).click();
+    await expect(page.getByRole('main')).toContainText(/configuration|paper_trading|risk/i);
+
+    await nav.getByRole('button', { name: 'Traces & SHA-256 Lineage' }).click();
+    await expect(page.getByRole('main')).toContainText(/trace|observability|lineage|activity/i);
+
+    await nav.getByRole('button', { name: /I\. Capital/i }).click();
+    await expect(page.getByRole('main')).toContainText(/POSITION LEDGER/i);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Journey 3: Submits real Manual Paper Order via UI -> RiskGate -> SQLite -> visible in UI', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/');
+    const header = page.locator('header.liquid-glass-chrome');
+    await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
+
+    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
+    await expect(authDialog).toBeVisible();
+    await authDialog.locator('#dashboard-api-key-input').fill(readLocalAdminToken());
+    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
+
+    const orderDialog = page.getByRole('dialog');
+    await expect(orderDialog.getByText('Manual Order Ticket')).toBeVisible();
+
+    await orderDialog.getByPlaceholder('Optional SL').fill('1.08000');
+    await orderDialog.getByPlaceholder('Optional TP').fill('1.09500');
+
+    const submitBtn = orderDialog.getByRole('button', { name: /SUBMIT BUY 0\.1 LOTS/i });
+    await expect(submitBtn).toBeEnabled({ timeout: 10_000 });
+    await submitBtn.click();
+
+    await expect(orderDialog.getByText(/Order executed successfully!/i)).toBeVisible();
+    await expect(orderDialog).toBeHidden({ timeout: 5_000 });
+
+    const table = page.locator('table.ledger-table');
+    await expect(table).toBeVisible();
+    await expect(table).toContainText('EURUSD');
+    await expect(table).toContainText('0.1');
+
+    // Reload browser page cleanly to verify SQLite persistence across sessions
+    await page.reload();
+    await expect(page.locator('table.ledger-table')).toContainText('EURUSD');
+    await expect(page.locator('table.ledger-table')).toContainText('BUY');
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Journey 4: Triggers real Emergency Kill Switch via UI -> verifies HALTED state -> resumes cleanly', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/');
+    const header = page.locator('header.liquid-glass-chrome');
+
+    await page.locator('#emergency-halt-btn').click();
+    const killModal = page.getByRole('dialog');
+    await expect(killModal.getByText('Emergency Circuit Breaker')).toBeVisible();
+    await killModal.getByRole('button', { name: 'Liquidate & Halt Now' }).click();
+
+    await expect(header.getByText('■ HALTED')).toBeVisible({ timeout: 10_000 });
+    const resumeBtn = header.getByRole('button', { name: 'RESUME TRADING' });
+    await expect(resumeBtn).toBeVisible();
+
+    const haltedRiskRes = await page.request.get('/api/v1/risk');
+    expect(haltedRiskRes.ok()).toBe(true);
+    const haltedRisk = (await haltedRiskRes.json()) as { trading_paused?: boolean };
+    expect(haltedRisk.trading_paused).toBe(true);
+
+    // Clean recovery via UI confirmation modal
+    await resumeBtn.click();
+    const resumeModal = page.getByRole('dialog');
+    await expect(resumeModal.getByText('Resume Autonomous Trading')).toBeVisible();
+    await resumeModal.getByRole('button', { name: 'Resume Trading' }).click();
+
+    await expect(header.getByText('■ HALTED')).toBeHidden({ timeout: 10_000 });
+    const resumedRiskRes = await page.request.get('/api/v1/risk');
+    expect(resumedRiskRes.ok()).toBe(true);
+    const resumedRisk = (await resumedRiskRes.json()) as { trading_paused?: boolean };
+    expect(resumedRisk.trading_paused).toBe(false);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Journey 5: Fail-closed auth & RiskGate bad-order rejection boundaries hold', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // 1. Invalid API key must be rejected fail-closed with 401
+    const badKeyRes = await page.request.post('/api/v1/actions/emergency-kill', {
+      headers: { 'X-API-Key': 'invalid-e2e-api-key-999' },
+      data: {},
+    });
+    expect(badKeyRes.status()).toBe(401);
+
+    // 2. Spoofed X-Forwarded-For remote locality must lose localhost privilege (401/403)
+    const spoofedRemoteRes = await page.request.post('/api/v1/actions/emergency-kill', {
+      headers: { 'X-Forwarded-For': '203.0.113.50' },
+      data: {},
+    });
+    expect([401, 403]).toContain(spoofedRemoteRes.status());
+
+    // 3. Forged/un-previewed order submit without preview_token must fail closed with 422
+    const unpreviewedRes = await page.request.post('/api/v1/orders/submit', {
+      headers: { 'X-API-Key': readLocalAdminToken() },
+      data: {
+        symbol: 'EURUSD',
+        direction: 'buy',
+        order_type: 'buy',
+        volume: 0.1,
+        sl: 1.08,
+      },
+    });
+    expect(unpreviewedRes.status()).toBe(422);
+
+    // 4. UI Manual Order with invalid BUY geometry (SL above current entry) blocks submission
+    await page.goto('/');
+    const header = page.locator('header.liquid-glass-chrome');
+    await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
+
+    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
+    await authDialog.locator('#dashboard-api-key-input').fill(readLocalAdminToken());
+    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
+
+    const orderDialog = page.getByRole('dialog');
+    await expect(orderDialog.getByText('Manual Order Ticket')).toBeVisible();
+    await orderDialog.getByPlaceholder('Optional SL').fill('1.12000');
+    await orderDialog.getByPlaceholder('Optional TP').fill('1.09500');
+
+    await expect(orderDialog.getByText(/geometry violation|Stop loss/i)).toBeVisible({ timeout: 10_000 });
+    await expect(orderDialog.getByRole('button', { name: /SUBMIT BUY 0\.1 LOTS/i })).toBeDisabled();
+
+    expect(pageErrors).toEqual([]);
+  });
+});
