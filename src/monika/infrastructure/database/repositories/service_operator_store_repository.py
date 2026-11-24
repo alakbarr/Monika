@@ -226,15 +226,44 @@ class SqlAlchemyServiceOperatorStoreRepository:
         tx_opener: Optional[object] = None,
     ) -> None:
         async with _open_tx(tx_opener=tx_opener) as session:
-            cfg_repo = SystemConfigRepository(session)
-            act_repo = ActivityLogRepository(session)
-            await cfg_repo.set_kill_switch(True)
-            await act_repo.log_activity(
-                category="system",
-                description=f"Emergency kill switch activated ({actor}): {reason}",
-                actor=actor,
-            )
-            await session.commit()
+            is_sqlite = False
+            bind_fn = getattr(session, "get_bind", None)
+            if callable(bind_fn):
+                try:
+                    bind = bind_fn()
+                    dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+                    is_sqlite = isinstance(dialect_name, str) and dialect_name == "sqlite"
+                except AttributeError, RuntimeError, TypeError:
+                    is_sqlite = False
+            conn = None
+            if is_sqlite:
+                conn = await session.connection()
+                await conn.exec_driver_sql("PRAGMA busy_timeout = 1")
+                await conn.exec_driver_sql("ROLLBACK")
+                await conn.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                cfg_repo = SystemConfigRepository(session)
+                act_repo = ActivityLogRepository(session)
+                await cfg_repo.set_kill_switch(True)
+                await act_repo.log_activity(
+                    category="system",
+                    description=f"Emergency kill switch activated ({actor}): {reason}",
+                    actor=actor,
+                )
+                await session.commit()
+            except Exception:
+                if hasattr(session, "rollback"):
+                    try:
+                        await session.rollback()
+                    except Exception as rb_err:
+                        logger.debug("Rollback after kill-switch persist error: %s", rb_err)
+                raise
+            finally:
+                if is_sqlite and conn is not None:
+                    try:
+                        await conn.exec_driver_sql("PRAGMA busy_timeout = 60000")
+                    except Exception as pragma_err:
+                        logger.debug("Failed to restore SQLite busy_timeout after kill switch: %s", pragma_err)
 
     async def get_system_config_value(
         self,

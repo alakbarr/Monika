@@ -3,17 +3,34 @@
 # ==============================================================================
 
 import asyncio
+import contextvars
 import logging
 import os
 import sys
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import weakref
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional, Union
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Iterator, Optional, Union
 
 from dotenv import load_dotenv
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+_FAST_BUSY_TIMEOUT_MS: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "_FAST_BUSY_TIMEOUT_MS", default=None
+)
+
+
+@contextmanager
+def sqlite_fast_busy_timeout(timeout_ms: int = 5) -> Iterator[None]:
+    """Temporarily clamp SQLite busy_timeout for emergency fail-fast writes."""
+    token = _FAST_BUSY_TIMEOUT_MS.set(max(1, int(timeout_ms)))
+    try:
+        yield
+    finally:
+        _FAST_BUSY_TIMEOUT_MS.reset(token)
+
 
 from monika.infrastructure.database.models import Base
 
@@ -299,9 +316,12 @@ def get_engine():
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
                         cursor = dbapi_connection.cursor()
-                        cursor.execute("PRAGMA foreign_keys=ON")
-                        cursor.execute("PRAGMA journal_mode=WAL")
                         cursor.execute("PRAGMA busy_timeout=60000")
+                        cursor.execute("PRAGMA foreign_keys=ON")
+                        cursor.execute("PRAGMA journal_mode")
+                        row_mode = cursor.fetchone()
+                        if not row_mode or str(row_mode[0]).lower() != "wal":
+                            cursor.execute("PRAGMA journal_mode=WAL")
                         cursor.execute("PRAGMA synchronous=NORMAL")
                         cursor.execute("PRAGMA cache_size=-4000")
                         cursor.execute("PRAGMA journal_size_limit=67108864")
@@ -469,6 +489,18 @@ async def get_session(
             await session.connection(execution_options={"read_only": True})
         else:
             await session.connection(execution_options={"immediate_write": True})
+        fast_ms = _FAST_BUSY_TIMEOUT_MS.get()
+        applied_fast_pragma = False
+        if fast_ms is not None:
+            bind_fn = getattr(session, "get_bind", None)
+            if callable(bind_fn):
+                try:
+                    dialect_name = getattr(getattr(bind_fn(), "dialect", None), "name", None)
+                    if isinstance(dialect_name, str) and dialect_name == "sqlite":
+                        await session.execute(text(f"PRAGMA busy_timeout = {int(fast_ms)}"))
+                        applied_fast_pragma = True
+                except AttributeError, RuntimeError, TypeError:
+                    applied_fast_pragma = False
         try:
             yield session
         except (Exception, asyncio.CancelledError) as e:
@@ -476,12 +508,22 @@ async def get_session(
                 logger.debug("Session cancelled, rolling back...")
             else:
                 err_desc = str(e).strip() or repr(e)
-                logger.error(f"Session error [{type(e).__name__}]: {err_desc}", exc_info=True)
+                if applied_fast_pragma:
+                    logger.warning(f"Session fast-fail [{type(e).__name__}]: {err_desc}")
+                else:
+                    logger.error(f"Session error [{type(e).__name__}]: {err_desc}", exc_info=True)
             try:
                 await asyncio.shield(session.rollback())
             except Exception as rb_err:
                 logger.warning(f"Session rollback failed (original error preserved): {rb_err}")
             raise
+        finally:
+            if applied_fast_pragma:
+                try:
+                    conn_restore = await asyncio.shield(session.connection())
+                    await asyncio.shield(conn_restore.exec_driver_sql("PRAGMA busy_timeout = 60000"))
+                except Exception as pragma_err:
+                    logger.debug(f"Failed to restore SQLite busy_timeout: {pragma_err}")
 
 
 @asynccontextmanager

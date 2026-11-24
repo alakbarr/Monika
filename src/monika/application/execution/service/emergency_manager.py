@@ -1,6 +1,7 @@
 # File: execution/service/emergency_manager.py
 
 import asyncio
+from contextlib import nullcontext
 import json
 import logging
 import math
@@ -14,6 +15,11 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
+from monika.application.execution.service._emergency_kill_helpers import (
+    cleanup_orphaned_paper_trades_on_kill,
+    is_db_lock_or_timeout as _is_db_lock_or_timeout,
+    sync_kill_switch_db_audit,
+)
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import (
     ExecutionOrderStorePort,
@@ -422,19 +428,9 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             logger.critical(f"KILL SWITCH ACTIVATED: {reason}")
             sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
             order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+            lock_scope_fn = getattr(order_store, "emergency_lock_scope", None)
             if hasattr(self, "effect_gate") and self.effect_gate is not None:
                 self.effect_gate.request_abort(f"Kill switch activated: {reason}")
-
-            # First, pause all new trading
-            async with get_session() as session:
-                await self.gate.pause_trading(session, f"KILL SWITCH: {reason}")
-                sync_store.add_activity_log(
-                    category="trading",
-                    description=f"KILL SWITCH: {reason}",
-                    actor="execution_service",
-                    tx=session,
-                )
-                await order_store.commit_tx(tx=session)
 
             max_retries = 3
             result: Dict[str, Any] = {"closed": 0, "failed": 0, "total": 0, "errors": []}
@@ -443,10 +439,14 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             live_closed_count = 0
             closed_paper_record_ids: set[int] = set()
             closed_paper_analysis_ids: set[int] = set()
+            db_locked = False
+            db_paused = False
 
-            # 0. CANCEL-BEFORE-FLATTEN INVARIANT:
+            def _lock_ctx() -> Any:
+                return lock_scope_fn(1) if callable(lock_scope_fn) else nullcontext()
+
+            # 0. CANCEL-BEFORE-FLATTEN INVARIANT (runs BEFORE any DB write lock):
             # Quiesce the orderbook by canceling all pending/resting orders FIRST.
-            # Prevents resting limit/stop orders from getting filled post-liquidation.
             logger.info("Executing Cancel-Before-Flatten: canceling all resting pending orders...")
             if adapter and hasattr(adapter, "get_orders") and hasattr(adapter, "cancel_order"):
                 try:
@@ -481,33 +481,71 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                 broker_closed = result.get("closed", 0)
                 live_closed_count = max(live_closed_count, broker_closed)
 
+                # Pause trading in DB after immediate broker liquidation (fail-fast under SQLite write lock)
+                if not db_paused and not db_locked:
+                    try:
+                        with _lock_ctx():
+                            async with get_session() as session:
+                                if type(session).__module__.startswith("sqlalchemy."):
+                                    await order_store.upsert_config_value("kill_switch", "true", tx=session)
+                                await self.gate.pause_trading(session, f"KILL SWITCH: {reason}")
+                                sync_store.add_activity_log(
+                                    category="trading",
+                                    description=f"KILL SWITCH: {reason}",
+                                    actor="execution_service",
+                                    tx=session,
+                                )
+                                await order_store.commit_tx(tx=session)
+                        db_paused = True
+                    except Exception as pause_err:
+                        if not _is_db_lock_or_timeout(pause_err):
+                            raise
+                        db_locked = True
+                        logger.error(
+                            "Kill switch DB pause skipped due to write lock/timeout (broker liquidation unaffected): %s",
+                            pause_err,
+                        )
+
                 # 2. Sync broker state to DB & liquidate synthetic/paper positions
-                async with get_session() as temp_session:
-                    if hasattr(self, "mt5") and hasattr(self.mt5, "sync_positions_from_mt5"):
-                        await self.mt5.sync_positions_from_mt5(temp_session)
+                active_live_db: List[Any] = []
+                if not db_locked:
+                    try:
+                        with _lock_ctx():
+                            async with get_session() as temp_session:
+                                if hasattr(self, "mt5") and hasattr(self.mt5, "sync_positions_from_mt5"):
+                                    await self.mt5.sync_positions_from_mt5(temp_session)
 
-                    # Close all open paper/dry-run positions in DB
-                    open_db_positions = await sync_store.list_open_positions(tx=temp_session)
+                                # Close all open paper/dry-run positions in DB
+                                open_db_positions = await sync_store.list_open_positions(tx=temp_session)
 
-                    for pos in open_db_positions:
-                        is_paper_pos = getattr(pos, "is_paper", False) or getattr(self, "dry_run", False)
-                        if is_paper_pos or not pos.mt5_ticket:
-                            close_res = await self._close_paper_position(
-                                temp_session, pos, requested_by="kill_switch", reason=reason
-                            )
-                            if close_res and close_res.get("success"):
-                                paper_closed_count += 1
-                                rec_id = close_res.get("paper_record_id")
-                                if rec_id is not None:
-                                    closed_paper_record_ids.add(int(rec_id))
-                                ana_id = close_res.get("analysis_id") or getattr(pos, "analysis_id", None)
-                                if ana_id is not None:
-                                    closed_paper_analysis_ids.add(int(ana_id))
+                                for pos in open_db_positions:
+                                    is_paper_pos = getattr(pos, "is_paper", False) or getattr(self, "dry_run", False)
+                                    if is_paper_pos or not pos.mt5_ticket:
+                                        close_res = await self._close_paper_position(
+                                            temp_session, pos, requested_by="kill_switch", reason=reason
+                                        )
+                                        if close_res and close_res.get("success"):
+                                            paper_closed_count += 1
+                                            rec_id = close_res.get("paper_record_id")
+                                            if rec_id is not None:
+                                                closed_paper_record_ids.add(int(rec_id))
+                                            ana_id = close_res.get("analysis_id") or getattr(pos, "analysis_id", None)
+                                            if ana_id is not None:
+                                                closed_paper_analysis_ids.add(int(ana_id))
 
-                    await order_store.commit_tx(tx=temp_session)
+                                await order_store.commit_tx(tx=temp_session)
 
-                    # Check remaining live broker positions in DB
-                    active_live_db = await sync_store.list_open_positions(is_paper=False, tx=temp_session)
+                                # Check remaining live broker positions in DB
+                                active_live_db = await sync_store.list_open_positions(is_paper=False, tx=temp_session)
+                    except Exception as sync_err:
+                        if not _is_db_lock_or_timeout(sync_err):
+                            raise
+                        db_locked = True
+                        active_live_db = []
+                        logger.error(
+                            "Kill switch DB position sync skipped due to write lock/timeout: %s",
+                            sync_err,
+                        )
 
                 if result.get("failed", 0) == 0 and not active_live_db:
                     break
@@ -517,57 +555,20 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                 await asyncio.sleep(1.0)
 
             # 3. Clean up any remaining orphaned PaperTradeRecord rows
-            try:
-                async with get_session() as paper_session:
-                    open_papers = await sync_store.list_open_paper_trades(tx=paper_session)
-
-                    now = clock.now()
-                    for paper_rec in open_papers:
-                        if paper_rec.id in closed_paper_record_ids or (
-                            paper_rec.analysis_id is not None and paper_rec.analysis_id in closed_paper_analysis_ids
-                        ):
-                            continue
-                        last_close = await sync_store.get_latest_price_close(
-                            paper_rec.symbol,
-                            tx=paper_session,
-                        )
-                        exit_price = last_close if last_close is not None else paper_rec.entry_price
-                        if paper_rec.entry_price and exit_price and paper_rec.entry_price > 0:
-                            move = exit_price - paper_rec.entry_price
-                            if paper_rec.direction == "sell":
-                                move = -move
-                            if (
-                                paper_rec.stop_loss
-                                and paper_rec.stop_loss > 0
-                                and paper_rec.stop_loss != paper_rec.entry_price
-                            ):
-                                sl_dist = abs(paper_rec.entry_price - paper_rec.stop_loss)
-                                pnl_pct = (move / sl_dist) * (paper_rec.risk_pct or 0.75) if sl_dist > 0 else 0.0
-                            else:
-                                vol = float(
-                                    getattr(paper_rec, "lot_size", None) or getattr(paper_rec, "volume", None) or 0.01
-                                )
-                                spec = get_instrument_spec(paper_rec.symbol)
-                                c_size = spec.contract_size if spec else 100_000
-                                pnl_usd = move * vol * c_size
-                                eff_eq = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-                                pnl_pct = (pnl_usd / eff_eq) * 100.0 if eff_eq > 0 else 0.0
-                        else:
-                            pnl_pct = 0.0
-                            exit_price = paper_rec.entry_price
-
-                        paper_rec.status = "closed"
-                        paper_rec.closed_at = now
-                        paper_rec.exit_price = exit_price
-                        paper_rec.exit_reason = "kill_switch"
-                        paper_rec.pnl_pct = round(pnl_pct, 4)
-                        paper_rec.holding_hours = _compute_holding_hours(now, paper_rec.opened_at)
-                        paper_closed_count += 1
-
-                    await order_store.commit_tx(tx=paper_session)
-                    logger.info(f"Kill switch: closed {paper_closed_count} paper trades")
-            except Exception as e:
-                logger.error(f"Failed to close paper trades during kill switch (non-fatal): {e}")
+            if not db_locked:
+                paper_closed_count, paper_db_locked = await cleanup_orphaned_paper_trades_on_kill(
+                    get_session_fn=get_session,
+                    lock_ctx_fn=_lock_ctx,
+                    sync_store=sync_store,
+                    order_store=order_store,
+                    settings=self.settings,
+                    closed_paper_record_ids=closed_paper_record_ids,
+                    closed_paper_analysis_ids=closed_paper_analysis_ids,
+                    paper_closed_count=paper_closed_count,
+                    compute_holding_hours_fn=_compute_holding_hours,
+                    logger=logger,
+                )
+                db_locked = db_locked or paper_db_locked
 
             # 4. Aggregate metrics (live + paper)
             total_closed = live_closed_count + paper_closed_count
@@ -580,39 +581,27 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             result["live_closed"] = live_closed_count
 
             # 5. Sync DB to reflect closures and de-arm kill_switch trigger flag
-            async with get_session() as session:
-                sync_store.add_activity_log(
-                    category="trading",
-                    description=(
-                        f"Kill switch complete: closed={total_closed} (live={live_closed_count}, "
-                        f"paper={paper_closed_count}), failed={failed_cnt}, total={total_cnt}"
-                    ),
-                    actor="execution_service",
-                    tx=session,
+            if not db_locked:
+                await sync_kill_switch_db_audit(
+                    get_session_fn=get_session,
+                    safe_commit_fn=safe_commit,
+                    lock_ctx_fn=_lock_ctx,
+                    sync_store=sync_store,
+                    order_store=order_store,
+                    reason=reason,
+                    result=result,
+                    total_closed=total_closed,
+                    live_closed_count=live_closed_count,
+                    paper_closed_count=paper_closed_count,
+                    failed_cnt=failed_cnt,
+                    total_cnt=total_cnt,
+                    logger=logger,
                 )
-
-                sync_store.add_order_log(
-                    action="kill_switch",
-                    symbol="ALL",
-                    params_json=json.dumps({"reason": reason}),
-                    requested_by="system_or_user",
-                    approved_by="execution_service",
-                    result_json=json.dumps(result),
-                    tx=session,
-                )
-
-                # De-arm SystemConfig kill_switch so restarted agent does not loop-trigger
-                await order_store.upsert_config_value("kill_switch", "false", tx=session)
-
-                # Lockout is maintained safely via manual_trading_paused
-                pause_val = f"true:KILL SWITCH: {reason}"
-                await order_store.upsert_config_value("manual_trading_paused", pause_val, tx=session)
-
-                await safe_commit(session, label="kill_switch")
 
             # 6. Final verification - alert if any live agent positions remain on broker
-            if result.get("total", 0) > 0 or result.get("failed", 0) > 0:
+            if result.get("failed", 0) > 0:
                 await asyncio.sleep(2)
+            if result.get("total", 0) > 0 or result.get("failed", 0) > 0:
                 if adapter and hasattr(adapter, "get_open_positions"):
                     remaining_positions = await adapter.get_open_positions()
                 elif hasattr(self, "mt5") and hasattr(self.mt5, "get_open_positions"):

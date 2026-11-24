@@ -310,11 +310,27 @@ async def check_position(
                     )
 
                 if close_success or getattr(pos, "is_paper", False):
-                    plan_record.status = "PARTIAL_TP1_HIT"
-                    for leg in plan_record.legs:
-                        if leg.leg_type == "probe" and leg.status == "filled":
-                            leg.status = "tp_hit"
-                    await session.commit()
+                    if type(session).__module__.startswith("sqlalchemy."):
+                        # Real DB session: advance TradePlan in an isolated fresh tx so outer read snapshot never breaks
+                        async with _tsm.get_session() as tp_sess:
+                            fresh_plan: Any = await store.get_latest_trade_plan_with_legs(
+                                analysis_id=pos.analysis_id,
+                                symbol=pos.symbol,
+                                statuses=["PENDING_PROBE", "PROBE_FILLED", "CONFIRMED_SCALE_IN"],
+                                tx=tp_sess,
+                            )
+                            if fresh_plan is not None:
+                                fresh_plan.status = "PARTIAL_TP1_HIT"
+                                for f_leg in fresh_plan.legs:
+                                    if f_leg.leg_type == "probe" and f_leg.status == "filled":
+                                        f_leg.status = "tp_hit"
+                                await tp_sess.commit()
+                    else:
+                        plan_record.status = "PARTIAL_TP1_HIT"
+                        for leg in plan_record.legs:
+                            if leg.leg_type == "probe" and leg.status == "filled":
+                                leg.status = "tp_hit"
+                        await session.commit()
                     _tsm.logger.info(f"[{pos.symbol}] TradePlan #{plan_record.id} advanced to PARTIAL_TP1_HIT")
         except Exception as tp_stat_err:
             _tsm.logger.debug(f"TradePlan status update non-fatal: {tp_stat_err}")
@@ -396,8 +412,17 @@ async def check_position(
                         try:
                             from monika.application.analytics.paper_tracker import PaperTracker
 
-                            await PaperTracker(manager.settings).update_paper_trade_sl(session, pos.analysis_id, new_sl)
-                            await session.commit()
+                            if type(session).__module__.startswith("sqlalchemy."):
+                                async with _tsm.get_session() as pt_sess:
+                                    await PaperTracker(manager.settings).update_paper_trade_sl(
+                                        pt_sess, pos.analysis_id, new_sl
+                                    )
+                                    await pt_sess.commit()
+                            else:
+                                await PaperTracker(manager.settings).update_paper_trade_sl(
+                                    session, pos.analysis_id, new_sl
+                                )
+                                await session.commit()
                         except Exception as e:
                             _tsm.logger.debug(f"Paper trade SL sync failed (non-fatal): {e}")
                 return {

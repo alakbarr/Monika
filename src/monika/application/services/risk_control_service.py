@@ -176,7 +176,7 @@ class RiskControlService:
                 db_persisted = True
         except Exception as exc:
             db_error = str(exc)
-            logger.error("[RiskControl] DB kill persistence error (non-blocking): %s", exc, exc_info=True)
+            logger.error("[RiskControl] DB kill persistence error (non-blocking): %s", exc)
 
         target_exec: Optional[Any] = None
         if execution_service is not None and hasattr(execution_service, "kill_switch"):

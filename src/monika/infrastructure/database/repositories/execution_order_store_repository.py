@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
 from datetime import datetime
-from typing import Any, AsyncContextManager, Mapping, Optional, Sequence
+from typing import Any, AsyncContextManager, Iterator, Mapping, Optional, Sequence
 
 from sqlalchemy import func, select, union_all
 
@@ -48,6 +49,12 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
 
     def open_transaction(self) -> AsyncContextManager[object]:
         return db_mod.get_session()
+
+    @contextmanager
+    def emergency_lock_scope(self, busy_timeout_ms: int = 5) -> Iterator[None]:
+        """Clamp SQLite lock wait timeout during emergency kill-switch persistence."""
+        with db_mod.sqlite_fast_busy_timeout(busy_timeout_ms):
+            yield
 
     def acquire_advisory_lock(self, key: str, *, tx: Optional[object] = None) -> AsyncContextManager[bool]:
         session: Any = tx
