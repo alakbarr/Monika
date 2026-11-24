@@ -1148,7 +1148,9 @@
 - **Classes**:
   - `class SensitiveDataFilter(logging.Filter)`: Logging filter that automatically redacts secrets in log records.
     - `filter(record: logging.LogRecord) -> bool`
-  - `class RedactingFormatter(logging.Formatter)`: Logging formatter that redacts sensitive credentials from rendered records.
+  - `class RedactingFormatter(logging.Formatter)`: Logging formatter that redacts sensitive credentials from rendered records and cached tracebacks.
+    - `formatException(ei: Any) -> str`
+    - `formatStack(stack_info: str) -> str`
     - `format(record: logging.LogRecord) -> str`
 - **Top-Level Functions**:
   - `redact_sensitive_text(text: str) -> str`: Sanitize string by masking known secret patterns and registered vault secrets.
@@ -5833,8 +5835,8 @@
   - `finite_pos_float(val: object) -> float | None`: Return finite positive float for numeric inputs (excluding bool), else None.
   - `extract_open_lot(pos: object) -> float | None`: Extract finite positive lot/volume from an open position dict or object.
   - `compute_risk_unit_for_position(sym_s: str, vol_val: float) -> float`: Compute normalized R-unit risk weight for a candidate or open position.
-  - `compute_risk_unit_from_open_position(sym_s: str, raw_pos: object) -> float | None`: Compute normalized R-unit weight for an open position fail-closed on missing volume.
-  - `async compute_open_position_heat_usd(pos: object) -> tuple[bool, float, str]`: Compute Decimal-exact USD stop-loss heat for one open position (fail-closed on naked SL).
+  - `compute_risk_unit_from_open_position(sym_s: str, raw_pos: object) -> float | None`: Compute normalized R-unit weight for an open position fail-closed on missing/invalid inputs.
+  - `async compute_open_position_heat_usd(pos: object) -> tuple[bool, float, str]`: Compute Decimal-exact USD stop-loss heat for one open position (fail-closed on invalid/missing data).
 
 ### Folder: `src/monika/domain/risk/instruments` <a id="folder-srcmonikadomainriskinstruments"></a>
 

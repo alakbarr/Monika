@@ -2393,10 +2393,21 @@ Monika/
 │   │   ├── data/
 │   │   │   └── workspace_presets.json
 │   │   ├── hooks/
+│   │   │   ├── __tests__/
+│   │   │   │   ├── useAgentChatWs.test.ts
+│   │   │   │   ├── usePolling.test.ts
+│   │   │   │   └── useWebSocket.test.ts
 │   │   │   ├── useAgentChatWs.ts
 │   │   │   ├── usePolling.ts
 │   │   │   └── useWebSocket.ts
 │   │   ├── lib/
+│   │   │   ├── __tests__/
+│   │   │   │   ├── apiAndCore.test.ts
+│   │   │   │   ├── apiClient.test.ts
+│   │   │   │   ├── chartWorkspaceHelpers.test.ts
+│   │   │   │   ├── editorialFormatters.test.ts
+│   │   │   │   ├── formatters.test.ts
+│   │   │   │   └── soundEffects.test.ts
 │   │   │   ├── api.ts
 │   │   │   ├── apiClient.ts
 │   │   │   ├── apiCore.ts
@@ -2405,11 +2416,16 @@ Monika/
 │   │   │   ├── formatters.ts
 │   │   │   └── soundEffects.ts
 │   │   ├── store/
+│   │   │   ├── __tests__/
+│   │   │   │   ├── chartConfigStoreHelpers.test.ts
+│   │   │   │   └── dashboardStore.test.ts
 │   │   │   ├── chartConfigStoreHelpers.ts
 │   │   │   └── dashboardStore.ts
 │   │   ├── test/
 │   │   │   └── setup.ts
 │   │   ├── theme/
+│   │   │   ├── __tests__/
+│   │   │   │   └── tokens.test.ts
 │   │   │   ├── generated-tokens.css
 │   │   │   ├── generated-tokens.ts
 │   │   │   └── tokens.ts
@@ -3204,6 +3220,7 @@ Monika/
 │   │   │   │   ├── test_codebase_hygiene_and_consolidation.py
 │   │   │   │   ├── test_consolidation_audit.py
 │   │   │   │   ├── test_credential_vault.py
+│   │   │   │   ├── test_estop.py
 │   │   │   │   ├── test_log_redactor_and_container.py
 │   │   │   │   ├── test_log_streamer.py
 │   │   │   │   ├── test_security_guards.py
@@ -3299,6 +3316,7 @@ Monika/
 │   │   │       ├── test_risk_gate_35_fail_closed.py
 │   │   │       ├── test_risk_gate_macro_regime.py
 │   │   │       ├── test_risk_rule_pipeline.py
+│   │   │       ├── test_safety_audit_invariants.py
 │   │   │       ├── test_single_risk_gate_di.py
 │   │   │       ├── test_six_pillars_verification.py
 │   │   │       ├── test_subsystem5_risk_and_dom.py
@@ -3809,4 +3827,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 417 | **Total Tracked Files**: 3361
+**Total Tracked Directories**: 421 | **Total Tracked Files**: 3375
