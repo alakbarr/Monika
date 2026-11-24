@@ -493,19 +493,18 @@ class SessionSurface:
             # Enforce assert_system_head_rewrite:
             # if nodes[0] is a system/message, any replace covering nodes[0] MUST be a system/message
             # replacing nodes[0] alone (start_seq == end_seq == nodes[0]).
-            if len(self._nodes) > 0:
-                node_0_seq = self._nodes[0]
-                node_0_event = self._event_by_seq[node_0_seq]
-                if node_0_event.event_type == "system/message":
-                    if start_idx == 0:
-                        if event_type != "system/message":
-                            raise ValueError(
-                                f"Invalid surface rewrite: node 0 is a system/message and cannot be replaced by '{event_type}'."
-                            )
-                        if start_seq_val != node_0_seq or end_seq_val != node_0_seq:
-                            raise ValueError(
-                                "Invalid surface rewrite: system/message head replace must replace node 0 alone (start_seq == end_seq == nodes[0])."
-                            )
+            node_0_seq = self._nodes[0]
+            node_0_event = self._event_by_seq[node_0_seq]
+            if node_0_event.event_type == "system/message":
+                if start_idx == 0:
+                    if event_type != "system/message":
+                        raise ValueError(
+                            f"Invalid surface rewrite: node 0 is a system/message and cannot be replaced by '{event_type}'."
+                        )
+                    if start_seq_val != node_0_seq or end_seq_val != node_0_seq:
+                        raise ValueError(
+                            "Invalid surface rewrite: system/message head replace must replace node 0 alone (start_seq == end_seq == nodes[0])."
+                        )
 
             # Enforce assert_tool_result_rewrite:
             # if event_type == "tool/result" with op == "replace", it must replace a single tool/result node (start_seq == end_seq).

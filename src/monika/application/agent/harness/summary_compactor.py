@@ -514,7 +514,6 @@ class SummaryCompactor:
         categorized, section_order, read_files, modified_files = self._collect_profile_sections(
             clean_middle, resolved_profile
         )
-        established_levels = categorized.get("established_levels", [])
 
         should_call_llm = self.aux_client is not None or not MessageBudgeter.feasibility_skip(clean_middle)
         client = self.aux_client
@@ -566,11 +565,6 @@ class SummaryCompactor:
                 for item in items:
                     lines.append(f"    • {item}")
                 lines.append(f"  </{sec}>")
-            elif sec == "established_levels" and established_levels:
-                lines.append("  <established_levels>")
-                for lvl in established_levels:
-                    lines.append(f"    • {lvl}")
-                lines.append("  </established_levels>")
 
         classified_items = {item for sublist in categorized.values() for item in sublist}
         unclassified = [f for f in facts if f not in classified_items]

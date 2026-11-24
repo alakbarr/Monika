@@ -96,8 +96,6 @@ class ToolBatchPlanner:
         current_parallel: List[Dict[str, Any]] = []
 
         def _flush_parallel(batch: List[Dict[str, Any]]) -> None:
-            if not batch:
-                return
             from monika.application.agent.harness.symbol_segment_planner import SymbolSegmentPlanner
 
             sub_segs = SymbolSegmentPlanner.plan_segments(batch)

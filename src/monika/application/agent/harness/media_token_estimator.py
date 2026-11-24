@@ -90,7 +90,7 @@ class MediaTokenEstimator:
                         text_part = block.get("text") or block.get("content") or block.get("thinking") or ""
                         if isinstance(text_part, str):
                             total += len(text_part) // 4
-                        elif text_part is not None:
+                        else:
                             total += len(str(text_part)) // 4
                 else:
                     total += len(str(block)) // 4

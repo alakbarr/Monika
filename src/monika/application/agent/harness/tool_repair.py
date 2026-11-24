@@ -145,11 +145,6 @@ def _parse_xml_parameters(text: str) -> Optional[Dict[str, Any]]:
     for k1, k2, val in matches:
         key = (k1 or k2).strip()
         v_str = val.strip()
-        if "<parameter" in v_str.lower() or "<arg" in v_str.lower():
-            nested_xml = _parse_xml_parameters(v_str)
-            if nested_xml:
-                res[key] = nested_xml
-                continue
         try:
             res[key] = json.loads(v_str)
         except Exception:

@@ -139,9 +139,8 @@ def extract_media_blocks_from_tool_result(
         if stripped.startswith("{"):
             try:
                 loaded = json.loads(stripped)
-                if isinstance(loaded, dict):
-                    parsed = loaded
-                    was_json_str = True
+                parsed = loaded
+                was_json_str = True
             except ValueError, TypeError:
                 return res, []
         else:
@@ -366,8 +365,7 @@ class OrderedToolScheduler:
                 current_group = [call]
                 current_is_safe = call.is_concurrency_safe
 
-        if current_group:
-            groups.append(current_group)
+        groups.append(current_group)
 
         all_outcomes: list[ToolCallOutcome] = []
 

@@ -220,12 +220,12 @@ def smart_distill_text(
     if not text:
         return ""
     cleaned = text.strip()
+    if not cleaned:
+        return ""
     if len(cleaned) <= max_chars and (max_sentences <= 0 or cleaned.count(".") <= max_sentences):
         return cleaned
 
     raw_sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(cleaned) if s.strip()]
-    if not raw_sentences:
-        return cleaned[:max_chars].rsplit(" ", 1)[0].rstrip(".,;:") + "."
 
     # If max_sentences is specified, pick the highest-signal sentences in original order
     if max_sentences > 0 and len(raw_sentences) > max_sentences:

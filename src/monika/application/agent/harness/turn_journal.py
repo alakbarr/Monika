@@ -315,8 +315,6 @@ class TurnJournal:
                         (t_id,),
                     )
                     entries = entries_cur.fetchall()
-                    if not entries:
-                        continue
 
                     event_types = [e["event_type"] for e in entries]
                     has_start = "TURN_STARTED" in event_types

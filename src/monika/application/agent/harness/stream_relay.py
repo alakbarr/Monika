@@ -109,9 +109,7 @@ class StreamRelay:
         if not clean:
             return "Empty response text for required JSON schema."
         if clean.startswith("```"):
-            lines = clean.splitlines()
-            if lines and lines[0].startswith("```"):
-                lines = lines[1:]
+            lines = clean.splitlines()[1:]
             if lines and lines[-1].strip() == "```":
                 lines = lines[:-1]
             clean = "\n".join(lines).strip()
@@ -270,15 +268,15 @@ class StreamRelay:
                             **extra_kw,
                         )
                     )
-                if stream_fn is not None:
-                    extra_kw = _optional_llm_kwargs(stream_fn)
-                    return await _collect_stream(
-                        stream_fn(
-                            cls.build_user_message_for_generate_content(stream_source),
-                            system=sys_str,
-                            **extra_kw,
-                        )
+                assert stream_fn is not None
+                extra_kw = _optional_llm_kwargs(stream_fn)
+                return await _collect_stream(
+                    stream_fn(
+                        cls.build_user_message_for_generate_content(stream_source),
+                        system=sys_str,
+                        **extra_kw,
                     )
+                )
 
         run_tool_fn = harness._get_real_client_method(harness.llm_client, "run_tool_agent")
         if run_tool_fn is not None:

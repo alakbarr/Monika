@@ -74,17 +74,13 @@ class SpillPolicy:
         remaining_budget = max(0, total_char_budget - reserved_overhead)
         half_budget = remaining_budget // 2
 
-        # 50% head budget without splitting high surrogate
+        # 50% head budget
         head_chars = min(half_budget, len(content))
-        if head_chars > 0 and 0xD800 <= ord(content[head_chars - 1]) <= 0xDBFF:
-            head_chars -= 1
         head_text = content[:head_chars]
 
-        # 50% tail budget without splitting low surrogate
+        # 50% tail budget
         tail_chars = min(half_budget, len(content) - head_chars)
         tail_start = len(content) - tail_chars
-        if tail_start < len(content) and 0xDC00 <= ord(content[tail_start]) <= 0xDFFF:
-            tail_start += 1
         tail_text = content[tail_start:]
 
         head_bytes_len = len(head_text.encode("utf-8"))

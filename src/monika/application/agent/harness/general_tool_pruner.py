@@ -115,8 +115,7 @@ class GeneralToolPruner:
                             else {sk: v[sk] for sk in list(v.keys())[:3]}
                         )
                     for k in keys[-3:]:
-                        if k not in subset:
-                            subset[k] = parsed[k]
+                        subset[k] = parsed[k]
                     subset["_pruned_notice"] = f"Dictionary truncated: showing key subset of {len(keys)} total keys."
                     res_str = json.dumps(subset, indent=2, default=str)
                     if len(res_str) <= max_chars:

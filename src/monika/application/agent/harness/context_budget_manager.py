@@ -435,9 +435,8 @@ class ContextBudgetManager:
                         target_provider=tgt_prov,
                         target_model=tgt_model,
                     )
-                    if transformed:
-                        evt.message.clear()
-                        evt.message.update(transformed[0])
+                    evt.message.clear()
+                    evt.message.update(transformed[0])
         harness._adapt_surface_and_tools_for_client(
             stage_name=stage_name,
             target_client=target_client,

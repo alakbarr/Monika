@@ -463,8 +463,6 @@ class TurnResponseGuards:
                     f"Task reached turn/step limit ({ctx.turns}/{ctx.effective_max_turns}) with unfinished TODO items."
                 )
             if error_msg is None and (ctx.turns >= ctx.effective_max_turns or ctx.total_steps >= ctx.max_total_steps):
-                if termination_reason == "completed":
-                    termination_reason = "max_total_steps" if ctx.total_steps >= ctx.max_total_steps else "max_turns"
                 error_msg = (
                     f"Agent loop exhausted max turns/steps ({ctx.turns}/{ctx.effective_max_turns}, "
                     f"steps={ctx.total_steps}/{ctx.max_total_steps}) without completing cleanly."

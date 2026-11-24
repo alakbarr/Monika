@@ -90,8 +90,6 @@ def is_substantive_verification_command(tool_name: str, tool_args: Optional[Dict
     segments = [seg.strip() for seg in re.split(r"(?:\|\||&&|;)", raw_cmd) if seg.strip()]
     for seg in segments:
         parts = seg.lower().split()
-        if not parts:
-            continue
         verb = parts[0]
         if verb == "rtk" and len(parts) > 1:
             parts = parts[1:]

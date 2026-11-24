@@ -63,33 +63,20 @@ class FinancialAnchorExtractor:
         price_levels: Dict[str, List[float]] = {}
         for m in _SL_TP_REGEX.finditer(text):
             tag = "SL" if "sl" in m.group(1).lower() or "stop" in m.group(1).lower() else "TP"
-            try:
-                val = float(m.group(2))
-                bucket = price_levels.setdefault(tag, [])
-                if val not in bucket:
-                    bucket.append(val)
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            val = float(m.group(2))
+            bucket = price_levels.setdefault(tag, [])
+            if val not in bucket:
+                bucket.append(val)
         if price_levels:
             found["price_levels"] = price_levels
 
-        lots: List[float] = []
-        for m in _LOT_REGEX.finditer(text):
-            try:
-                lots.append(float(m.group(1)))
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        lots = sorted({float(m.group(1)) for m in _LOT_REGEX.finditer(text)})
         if lots:
-            found["lots"] = sorted(set(lots))
+            found["lots"] = lots
 
-        risks: List[float] = []
-        for m in _PERCENT_RISK_REGEX.finditer(text):
-            try:
-                risks.append(float(m.group(1)))
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        risks = sorted({float(m.group(1)) for m in _PERCENT_RISK_REGEX.finditer(text)})
         if risks:
-            found["risk_percentages"] = sorted(set(risks))
+            found["risk_percentages"] = risks
 
         for k, v in found.items():
             if isinstance(v, dict):
@@ -99,7 +86,7 @@ class FinancialAnchorExtractor:
                     for sv in sub_vals:
                         if sv not in merged:
                             merged.append(sv)
-            elif isinstance(v, list):
+            else:
                 existing = set(self._anchors.setdefault(k, []))
                 existing.update(v)
                 self._anchors[k] = sorted(existing)
@@ -412,9 +399,7 @@ class ContextCompressor:
             len(non_sys) > 3 and MediaTokenEstimator.estimate_messages_chars(system_msgs + non_sys) > max_context_chars
         ):
             mid = max(1, len(non_sys) // 2)
-            snapped = self._snap_boundary(non_sys, mid)
-            if snapped >= len(non_sys):
-                snapped = max(1, len(non_sys) - 1)
+            snapped = min(max(1, self._snap_boundary(non_sys, mid)), len(non_sys) - 1)
             dropped = non_sys[:snapped]
             anchors = self._extract_deterministic_facts(dropped, domain_profile=resolved_profile)
             anchor_note = f" Preserved anchors: {'; '.join(anchors[:8])}" if anchors else ""

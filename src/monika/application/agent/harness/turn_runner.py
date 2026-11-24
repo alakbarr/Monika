@@ -117,7 +117,7 @@ class TurnRunner:
                 tools=active_tools,
             )
 
-            while in_step_retries <= MAX_IN_STEP_RETRIES:
+            while True:
                 total_steps += 1
                 active_surface.append_event(
                     event_type="step/start",

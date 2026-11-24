@@ -124,7 +124,9 @@ async def test_gemini_run_tool_agent_serializes_thought_signature_and_merges_rol
 
 @pytest.mark.asyncio
 async def test_gemini_run_tool_agent_fails_fast_on_400() -> None:
-    provider = GeminiProvider(api_keys=["AIzaFreeKey1", "AIzaFreeKey2", "AIzaFreeKey3"], model="gemini-3.5-flash-lite")
+    provider = GeminiProvider(
+        free_api_keys=["AIzaFreeKey1", "AIzaFreeKey2", "AIzaFreeKey3"], model="gemini-3.5-flash-lite"
+    )
 
     class Client400(Exception):
         status = 400
