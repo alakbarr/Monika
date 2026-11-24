@@ -263,8 +263,10 @@ class TelegramCommandService:
 
     @staticmethod
     async def trigger_emergency_kill_callback(execution_service: Any) -> Any:
+        from monika.application.services.risk_control_service import latch_disk_kill_flag
         from monika.application.services.trading_service import TradingService
 
+        latch_disk_kill_flag(reason="Telegram kill switch", actor="telegram_admin")
         try:
             async with _op_store().open_tx() as session:
                 await TradingService.emergency_kill(session, reason="Telegram kill switch", actor="telegram_admin")

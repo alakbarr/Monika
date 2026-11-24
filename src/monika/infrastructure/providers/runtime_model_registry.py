@@ -217,7 +217,12 @@ def get_router_matrix(settings: Optional[dict[str, Any]] = None) -> dict[str, li
 
 
 def make_role_config(
-    max_tokens: int = 8192, max_tool_turns: int = 10, temperature: float = 0.0, thinking: str = "medium", seed: int = 42
+    max_tokens: int = 8192,
+    max_tool_turns: int = 10,
+    temperature: float = 0.0,
+    thinking: str = "medium",
+    seed: int = 42,
+    task_role: str = "",
 ) -> dict[str, Any]:
     """Generic benchmark role_config accepted by create_client()."""
     providers = (
@@ -241,5 +246,6 @@ def make_role_config(
         "temperature": temperature,
         "seed": seed,
         "thinking": {p: thinking for p in providers},
+        "task_role": task_role,
         "_benchmark_mode": True,
     }
