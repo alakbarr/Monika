@@ -123,8 +123,8 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {flatSpans.map((span) => {
               const relStart = span.start > 0 && minTime < Infinity ? Math.max(0, span.start - minTime) : 0;
-              const leftPct = totalRange > 0 ? (relStart / totalRange) * 100 : 0;
-              const widthPct = totalRange > 0 ? Math.max(1.5, (span.duration / totalRange) * 100) : 100;
+              const leftPct = (relStart / totalRange) * 100;
+              const widthPct = Math.max(1.5, (span.duration / totalRange) * 100);
               const isSelected = selectedSpan?.id === span.id;
               const barColor = getKindColor(span.kind);
 

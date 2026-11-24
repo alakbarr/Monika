@@ -27,6 +27,7 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
   const stageKicker = getStageKicker(node.id, node.stage);
   const isFortressGate = node.id === 'risk_gate';
   const durationMs = node.duration_ms ?? 0;
+  const totalTokens = node.tokens.total ?? 0;
   const durationSharePct =
     totalDurationMs > 0 && durationMs > 0
       ? Math.min(100, Math.max(2, Math.round((durationMs / totalDurationMs) * 100)))
@@ -218,15 +219,15 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
                 fontWeight: 600,
                 color: isFortressGate
                   ? 'var(--color-brass)'
-                  : (node.tokens.total ?? 0) > 0
+                  : totalTokens > 0
                     ? 'var(--color-ink)'
                     : 'var(--color-ink-muted)',
               }}
             >
               {isFortressGate
                 ? 'FAIL-CLOSED'
-                : (node.tokens.total ?? 0) > 0
-                  ? `${((node.tokens.total ?? 0) / 1000).toFixed(1)}k tok`
+                : totalTokens > 0
+                  ? `${(totalTokens / 1000).toFixed(1)}k tok`
                   : 'DETERMINISTIC'}
             </span>
           </div>

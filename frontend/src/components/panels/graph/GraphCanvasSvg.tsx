@@ -41,7 +41,10 @@ export const GraphCanvasSvg: React.FC<GraphCanvasSvgProps> = ({
   onMouseMove,
   onMouseUp,
   onMouseLeave,
-}) => (
+}) => {
+  const nodes = graphData?.nodes ?? [];
+
+  return (
   <div
     ref={containerRef}
     onMouseDown={onMouseDown}
@@ -159,8 +162,8 @@ export const GraphCanvasSvg: React.FC<GraphCanvasSvgProps> = ({
           const srcPos = nodePositions[edge.from];
           const dstPos = nodePositions[edge.to];
           if (!srcPos || !dstPos) return null;
-          const srcNode = (graphData?.nodes ?? []).find((n) => n.id === edge.from);
-          const dstNode = (graphData?.nodes ?? []).find((n) => n.id === edge.to);
+          const srcNode = nodes.find((n) => n.id === edge.from);
+          const dstNode = nodes.find((n) => n.id === edge.to);
           return (
             <GraphEdge
               key={`${edge.from}-${edge.to}-${idx}`}
@@ -230,4 +233,5 @@ export const GraphCanvasSvg: React.FC<GraphCanvasSvgProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><span style={{ width: 6, height: 6, background: 'var(--color-ink-muted)' }} /><span>PENDING</span></div>
     </div>
   </div>
-);
+  );
+};

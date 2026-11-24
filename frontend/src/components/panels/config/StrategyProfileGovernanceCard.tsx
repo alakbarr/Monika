@@ -32,7 +32,6 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
   );
 
   const stageProfile = (prof: StrategyProfileSpec) => {
-    if (!isAdmin) return;
     setConfig((prev) => {
       const next = JSON.parse(JSON.stringify(prev)) as Record<string, unknown>;
       const trading =

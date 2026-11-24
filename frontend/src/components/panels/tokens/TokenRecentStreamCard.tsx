@@ -43,7 +43,7 @@ export const TokenRecentStreamCard: React.FC<{ recentLogs: TokenRecentLog[] }> =
                 <td style={{ color: 'var(--color-ink)', fontWeight: 600 }}>{log.symbol || '—'}</td>
                 <td>
                   <span>{fmt.num(log.input_tokens, 0)}</span> / <span style={{ color: 'var(--color-ink)' }}>{fmt.num(log.output_tokens, 0)}</span>
-                  {(log.cached_tokens ?? 0) > 0 && <span style={{ color: 'var(--color-profit)', marginLeft: '4px' }}>(⚡{fmt.num(log.cached_tokens ?? 0, 0)})</span>}
+                  {(log.cached_tokens ?? 0) > 0 && <span style={{ color: 'var(--color-profit)', marginLeft: '4px' }}>(⚡{fmt.num(log.cached_tokens, 0)})</span>}
                 </td>
                 <td style={{ color: 'var(--color-ink-muted)' }}>{(log.execution_time_ms ?? 0).toFixed(0)} ms</td>
                 <td>

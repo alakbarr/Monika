@@ -78,13 +78,12 @@ export const DecisionDossierModal: React.FC<DecisionDossierModalProps> = ({
   const s4 = (dossier?.stage4_riskgate ?? {}) as DossierStage4;
   const s5 = (dossier?.stage5_execution ?? {}) as DossierStage5;
 
-  const handleCopyReceipt = () => {
-    if (!dossier) return;
+  const handleCopyReceipt = (activeDossier: DecisionDossierResponse) => {
     const receipt = `=== MONIKA DECISION DOSSIER RECEIPT ===
-Symbol: ${dossier.symbol}
-Decision: ${dossier.decision.toUpperCase()} (Confidence: ${dossier.confidence}%)
-Generated: ${dossier.generated_at || 'N/A'}
-Market Regime: ${dossier.market_regime}
+Symbol: ${activeDossier.symbol}
+Decision: ${activeDossier.decision.toUpperCase()} (Confidence: ${activeDossier.confidence}%)
+Generated: ${activeDossier.generated_at || 'N/A'}
+Market Regime: ${activeDossier.market_regime}
 
 --- STAGE 1: MACRO CONTEXT ---
 Risk Sentiment: ${s1.risk_sentiment || 'N/A'}
@@ -95,7 +94,7 @@ Brief Age: ${s1.brief_age_hours ? `${s1.brief_age_hours}h` : 'N/A'}
 --- STAGE 2: TACTICAL CONFLUENCE ---
 Confluence Score: ${s2.confluence_score ?? 'N/A'}
 Priced-in Score: ${s2.priced_in_score ?? 'N/A'}
-Stop Loss: ${dossier.stop_loss ?? 'N/A'} | Take Profit: ${dossier.take_profit ?? 'N/A'}
+Stop Loss: ${activeDossier.stop_loss ?? 'N/A'} | Take Profit: ${activeDossier.take_profit ?? 'N/A'}
 Active Factors: ${(s2.factors ?? []).join(', ') || 'None'}
 
 --- STAGE 3: ADVERSARIAL DEBATE ---
@@ -118,13 +117,12 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
     });
   };
 
-  const handleExportJson = () => {
-    if (!dossier) return;
-    const blob = new Blob([JSON.stringify(dossier, null, 2)], { type: 'application/json' });
+  const handleExportJson = (activeDossier: DecisionDossierResponse) => {
+    const blob = new Blob([JSON.stringify(activeDossier, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `decision-dossier-${dossier.symbol}-${dossier.analysis_id}.json`;
+    a.download = `decision-dossier-${activeDossier.symbol}-${activeDossier.analysis_id}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -167,11 +165,11 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
           actions={
             dossier ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <button type="button" onClick={handleCopyReceipt} className="win-btn" style={{ padding: '2px 8px', fontSize: 'var(--text-caption)', display: 'flex', alignItems: 'center', gap: '4px' }} title="Copy receipt summary to clipboard">
+                <button type="button" onClick={() => handleCopyReceipt(dossier)} className="win-btn" style={{ padding: '2px 8px', fontSize: 'var(--text-caption)', display: 'flex', alignItems: 'center', gap: '4px' }} title="Copy receipt summary to clipboard">
                   {copied ? <Check size={12} /> : <FileText size={12} />}
                   <span>{copied ? 'COPIED' : 'RECEIPT'}</span>
                 </button>
-                <button type="button" onClick={handleExportJson} className="win-btn" style={{ padding: '2px 8px', fontSize: 'var(--text-caption)', display: 'flex', alignItems: 'center', gap: '4px' }} title="Export raw JSON dossier">
+                <button type="button" onClick={() => handleExportJson(dossier)} className="win-btn" style={{ padding: '2px 8px', fontSize: 'var(--text-caption)', display: 'flex', alignItems: 'center', gap: '4px' }} title="Export raw JSON dossier">
                   <Download size={12} />
                   <span>JSON</span>
                 </button>

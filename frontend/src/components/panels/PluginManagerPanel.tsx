@@ -69,17 +69,15 @@ export const PluginManagerPanel: React.FC = () => {
   };
 
   const handleInstall = (packageName: string) => {
-    if (!isAdmin) {
-      setStatusBanner({ type: 'err', message: 'Forbidden: Installing plugins requires Role.ADMIN privileges.' });
-      return;
-    }
-    if (!packageName.trim() || installing) return;
     setInstallTarget(packageName.trim());
   };
 
   const executeInstall = async (packageName: string) => {
     setInstallTarget(null);
-    if (!packageName.trim() || installing) return;
+    if (!isAdmin) {
+      setStatusBanner({ type: 'err', message: 'Forbidden: Installing plugins requires Role.ADMIN privileges.' });
+      return;
+    }
     sounds.playClick('toggle');
     setInstalling(true);
     setConsoleOutput(`[Harness.Installer] Running pip install: ${packageName.trim()}...\nPlease wait...`);

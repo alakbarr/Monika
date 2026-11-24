@@ -187,6 +187,7 @@ export const BacktestLaunchAndRunsRow: React.FC<BacktestLaunchAndRunsRowProps> =
                 const initialEq = r.initial_equity ?? 0;
                 const finalEq = r.final_equity != null ? r.final_equity : initialEq;
                 const pnl = finalEq - initialEq;
+                const winRate = r.win_rate_pct ?? r.win_rate;
                 return (
                   <tr
                     key={r.id}
@@ -207,7 +208,7 @@ export const BacktestLaunchAndRunsRow: React.FC<BacktestLaunchAndRunsRowProps> =
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>Start: ${initialEq.toLocaleString()}</div>
                     </td>
                     <td style={{ padding: '8px', fontWeight: 700 }}>
-                      {(r.win_rate_pct ?? r.win_rate) != null ? `${(r.win_rate_pct ?? r.win_rate ?? 0).toFixed(1)}%` : '—'}
+                      {winRate != null ? `${winRate.toFixed(1)}%` : '—'}
                     </td>
                     <td style={{ padding: '8px' }}>{r.sharpe_ratio != null ? r.sharpe_ratio.toFixed(2) : '—'}</td>
                     <td style={{ padding: '8px', color: 'var(--color-loss)' }}>{r.max_drawdown_pct != null ? `${r.max_drawdown_pct.toFixed(1)}%` : '—'}</td>

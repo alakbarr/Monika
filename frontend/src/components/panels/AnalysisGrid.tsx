@@ -195,9 +195,9 @@ const AnalysisCard: React.FC<{
       </div>
 
       <div>
-        {isExpanded ? (
+        {isExpanded && analysis.rationale ? (
           <div style={{ marginTop: '4px', marginBottom: '8px' }}>
-            <PhasedRationaleView text={analysis.rationale ?? ''} variant="card" />
+            <PhasedRationaleView text={analysis.rationale} variant="card" />
           </div>
         ) : (
           <p

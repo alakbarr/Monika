@@ -26,7 +26,11 @@ export const LineageTab: React.FC<LineageTabProps> = ({
   selectedSeq,
   setSelectedSeq,
   fetchLineage,
-}) => (
+}) => {
+  const events = lineageData?.events ?? [];
+  const lineage = lineageData?.lineage ?? [];
+
+  return (
   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
     <Card header={<span>TRADING CYCLE EVENT LOG &amp; CRYPTOGRAPHIC PROVENANCE</span>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -124,7 +128,7 @@ export const LineageTab: React.FC<LineageTabProps> = ({
 
     <Card header={
       <span>
-        {selectedSeq !== null ? `ANCESTOR PROVENANCE CHAIN FOR EVENT #${selectedSeq}` : `MONOTONIC EVENT CHAIN (${lineageData?.events?.length || 0})`}
+        {selectedSeq !== null ? `ANCESTOR PROVENANCE CHAIN FOR EVENT #${selectedSeq}` : `MONOTONIC EVENT CHAIN (${events.length})`}
       </span>
     }>
       {lineageLoading ? (
@@ -133,7 +137,7 @@ export const LineageTab: React.FC<LineageTabProps> = ({
           <Skeleton height="40px" />
           <Skeleton height="40px" />
         </div>
-      ) : !lineageData || (lineageData.events ?? []).length === 0 ? (
+      ) : events.length === 0 ? (
         <div style={{ padding: '32px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '13px' }}>
           No events found for cycle {lineageCycleId}.
         </div>
@@ -151,7 +155,7 @@ export const LineageTab: React.FC<LineageTabProps> = ({
               </tr>
             </thead>
             <tbody>
-              {(selectedSeq !== null && (lineageData.lineage ?? []).length > 0 ? (lineageData.lineage ?? []) : (lineageData.events ?? [])).map((rawEv) => {
+              {(selectedSeq !== null && lineage.length > 0 ? lineage : events).map((rawEv) => {
                 const ev = rawEv as {
                   seq: number;
                   event_type: string;
@@ -214,4 +218,5 @@ export const LineageTab: React.FC<LineageTabProps> = ({
       )}
     </Card>
   </div>
-);
+  );
+};

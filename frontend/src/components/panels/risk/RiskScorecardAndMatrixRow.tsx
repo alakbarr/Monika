@@ -115,10 +115,10 @@ export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps>
                   </tr>
                 </thead>
                 <tbody>
-                  {(correlation.symbols ?? []).map((rSym) => (
+                  {correlation.symbols.map((rSym, _rIdx, corrSymbols) => (
                     <tr key={rSym} style={{ borderBottom: '1px solid var(--color-rule)' }}>
                       <td style={{ textAlign: 'left', padding: '4px', fontWeight: 'bold' }}>{rSym}</td>
-                      {(correlation.symbols ?? []).map((cSym) => {
+                      {corrSymbols.map((cSym) => {
                         const val = correlation.matrix?.[rSym]?.[cSym] ?? 0;
                         const isSelf = rSym === cSym;
                         const isHigh = Math.abs(val) >= 0.65;

@@ -183,10 +183,10 @@ export const DossierStagesView: React.FC<DossierStagesViewProps> = ({
             <PhasedRationaleView text={dossier.rationale} variant="modal" />
           </div>
         )}
-        {(s2.factors ?? []).length > 0 && (
+        {s2.factors && s2.factors.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 700 }}>ALPHA FACTORS:</span>
-            {(s2.factors ?? []).map((factor: string, idx: number) => (
+            {s2.factors.map((factor: string, idx: number) => (
               <span key={idx} style={badgeStyle('var(--color-paper-raised)', 'var(--color-ink)')}>{humanizeSlug(factor)}</span>
             ))}
           </div>

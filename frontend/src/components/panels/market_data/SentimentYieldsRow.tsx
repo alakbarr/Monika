@@ -23,7 +23,9 @@ export const SentimentYieldsRow: React.FC<SentimentYieldsRowProps> = ({ fearGree
       if (idxB !== -1) return 1;
       return ta.localeCompare(tb);
     });
-  const inflationReal = allTreasuries.filter((t) => (t.tenor ?? '').includes('_'));
+  const inflationReal = allTreasuries.filter(
+    (t): t is { tenor: string; yield_percent?: number | string } => typeof t.tenor === 'string' && t.tenor.includes('_'),
+  );
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
@@ -136,7 +138,7 @@ export const SentimentYieldsRow: React.FC<SentimentYieldsRowProps> = ({ fearGree
               {inflationReal.length > 0 && (
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   {inflationReal.map((t, idx) => {
-                    const tenorStr = t.tenor ?? '';
+                    const tenorStr = t.tenor;
                     const cleanTenorName =
                       tenorStr === '10Y_INFLATION'
                         ? '10Y Breakeven Inflation'

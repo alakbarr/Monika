@@ -138,10 +138,6 @@ export const BenchmarkPanel: React.FC = () => {
   };
 
   const handleStartBenchmark = async () => {
-    if (selectedModels.length === 0) {
-      setStatusMsg('Select at least 1 candidate model to evaluate.');
-      return;
-    }
     setIsExecuting(true);
     sounds.playClick('typewriter');
     setLiveProgress({ completed: 0, total: selectedModels.length, activeModel: selectedModels[0] });
@@ -249,11 +245,11 @@ export const BenchmarkPanel: React.FC = () => {
             onStartBenchmark={handleStartBenchmark}
           />
 
-          {isExecuting && (
+          {liveProgress && (
             <div style={{ padding: '12px 18px', background: 'var(--color-moss-subtle)', border: '1px solid var(--color-moss)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
                 <strong style={{ fontSize: 'var(--text-body-md)' }}>
-                  Benchmark Execution in Progress...{liveProgress?.activeModel ? ` — Evaluating: ${liveProgress.activeModel}` : ''}
+                  Benchmark Execution in Progress... — Evaluating: {liveProgress.activeModel}
                 </strong>
                 <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
                   Task: <strong>{selectedTask}</strong> · Router: <strong>{selectedProvider.toUpperCase()}</strong> · Models: {selectedModels.join(', ')}

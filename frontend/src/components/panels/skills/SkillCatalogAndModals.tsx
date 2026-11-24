@@ -174,7 +174,7 @@ interface SkillActionModalsProps {
   selectedStats: SkillStatsResponse | null;
   deprecatingSkill: string | null;
   onCloseStats: () => void;
-  onConfirmDeprecate: () => void;
+  onConfirmDeprecate: (skillName: string) => void;
   onCancelDeprecate: () => void;
 }
 
@@ -242,23 +242,25 @@ export const SkillActionModals: React.FC<SkillActionModalsProps> = ({
       />
     )}
 
-    <ConfirmModal
-      isOpen={Boolean(deprecatingSkill)}
-      title="PRUNE / DEPRECATE SKILL"
-      actionSummary={`DEPRECATE: ${deprecatingSkill}`}
-      details={
-        <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)' }}>
-          Are you sure you want to deprecate <strong>{deprecatingSkill}</strong>?
-          <p style={{ margin: '8px 0 0', color: 'var(--color-ledger-red)', fontSize: 'var(--text-xs)' }}>
-            This marks the skill file as deprecated, excluding it from Stage 2 PromptAssembler and future trade plans.
-          </p>
-        </div>
-      }
-      confirmLabel="CONFIRM DEPRECATION"
-      cancelLabel="CANCEL"
-      danger={true}
-      onConfirm={onConfirmDeprecate}
-      onCancel={onCancelDeprecate}
-    />
+    {deprecatingSkill && (
+      <ConfirmModal
+        isOpen={true}
+        title="PRUNE / DEPRECATE SKILL"
+        actionSummary={`DEPRECATE: ${deprecatingSkill}`}
+        details={
+          <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)' }}>
+            Are you sure you want to deprecate <strong>{deprecatingSkill}</strong>?
+            <p style={{ margin: '8px 0 0', color: 'var(--color-ledger-red)', fontSize: 'var(--text-xs)' }}>
+              This marks the skill file as deprecated, excluding it from Stage 2 PromptAssembler and future trade plans.
+            </p>
+          </div>
+        }
+        confirmLabel="CONFIRM DEPRECATION"
+        cancelLabel="CANCEL"
+        danger={true}
+        onConfirm={() => onConfirmDeprecate(deprecatingSkill)}
+        onCancel={onCancelDeprecate}
+      />
+    )}
   </>
 );

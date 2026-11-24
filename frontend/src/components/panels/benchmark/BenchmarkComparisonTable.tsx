@@ -16,8 +16,10 @@ export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> =
   loadingComparisons,
   onSelectDetail,
 }) => {
-  const validComparisons = taskComparisons.filter((c) => !c.error && c.score != null);
-  const bestScoreModel = [...validComparisons].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  const validComparisons = taskComparisons.filter(
+    (c): c is BenchmarkComparisonItem & { score: number } => !c.error && c.score != null
+  );
+  const bestScoreModel = [...validComparisons].sort((a, b) => b.score - a.score)[0];
   const fastestModel = [...validComparisons].sort((a, b) => (a.latency_s ?? 999) - (b.latency_s ?? 999))[0];
   const cheapestModel = [...validComparisons].sort((a, b) => (a.cost_usd_with_cache ?? 999) - (b.cost_usd_with_cache ?? 999))[0];
 
@@ -28,7 +30,7 @@ export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> =
           <Card>
             <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)' }}>HIGHEST ACCURACY / QUALITY</div>
             <div style={{ fontSize: 'var(--text-title-sm)', fontWeight: 'bold', margin: '4px 0', color: 'var(--color-moss)' }}>
-              {bestScoreModel ? bestScoreModel.model_name : '-'}
+              {bestScoreModel.model_name}
             </div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
               Score: <strong>{bestScoreModel?.score ? (bestScoreModel.score * 10).toFixed(1) : '-'} / 10</strong> ({bestScoreModel?.provider_route})
@@ -38,7 +40,7 @@ export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> =
           <Card>
             <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)' }}>FASTEST / LOWEST LATENCY</div>
             <div style={{ fontSize: 'var(--text-title-sm)', fontWeight: 'bold', margin: '4px 0', color: 'var(--color-ochre)' }}>
-              {fastestModel ? fastestModel.model_name : '-'}
+              {fastestModel.model_name}
             </div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
               Latency: <strong>{fastestModel?.latency_s?.toFixed(2) || '-'}s</strong> ({fastestModel?.provider_route})
@@ -48,7 +50,7 @@ export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> =
           <Card>
             <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)' }}>LOWEST COST (CACHE HIT)</div>
             <div style={{ fontSize: 'var(--text-title-sm)', fontWeight: 'bold', margin: '4px 0', color: 'var(--color-ink)' }}>
-              {cheapestModel ? cheapestModel.model_name : '-'}
+              {cheapestModel.model_name}
             </div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
               Cached: <strong>${cheapestModel?.cost_usd_with_cache?.toFixed(5) || '0.00000'}</strong> (Cold: ${cheapestModel?.cost_usd_no_cache?.toFixed(5)})

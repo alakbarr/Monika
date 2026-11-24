@@ -164,7 +164,7 @@ export const MemoryBrowserPanel: React.FC = () => {
                 style={{ height: '28px', width: '210px', padding: '0 8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', outline: 'none' }}
               />
               <TypewriterButton size="sm" type="submit" aria-label="Search memory reflections"><Search size={12} /></TypewriterButton>
-              {searchQuery && <TypewriterButton size="sm" aria-label="Clear search" onClick={clearSearch}>✕</TypewriterButton>}
+              {searchQuery && <TypewriterButton size="sm" type="button" aria-label="Clear search" onClick={clearSearch}>✕</TypewriterButton>}
             </form>
           </div>
         </div>

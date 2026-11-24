@@ -252,10 +252,10 @@ export const PerformancePanel: React.FC = () => {
           <DecisionDistChart data={decisionDist} />
           {paperStats?.session_buckets && (
             <div style={{ marginTop: '28px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '12px' }}>
-              {Object.entries((paperStats.session_buckets ?? {}) as Record<string, { total: number; wins: number; label: string }>)
+              {Object.entries(paperStats.session_buckets as Record<string, { total: number; wins: number; label: string }>)
                 .filter(([, d]) => d.total >= 2)
                 .map(([key, data]) => {
-                  const wr = data.total > 0 ? (data.wins / data.total) * 100 : 0;
+                  const wr = (data.wins / data.total) * 100;
                   return (
                     <div
                       key={key}

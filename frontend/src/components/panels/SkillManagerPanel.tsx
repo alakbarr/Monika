@@ -20,9 +20,9 @@ export const SkillManagerPanel: React.FC = () => {
   const [crystallizing, setCrystallizing] = useState<boolean>(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const fetchSkills = async () => {
+  const fetchSkills = async (preserveMsg = false) => {
     setLoading(true);
-    setActionMsg(null);
+    if (!preserveMsg) setActionMsg(null);
     try {
       const res = await api.skillsCrystallized();
       setSkills(res.skills || []);
@@ -48,7 +48,7 @@ export const SkillManagerPanel: React.FC = () => {
         type: 'ok',
         text: `Curation complete: ${res.pruned_count ?? 0} degraded skill(s) evaluated/pruned.`,
       });
-      await fetchSkills();
+      await fetchSkills(true);
     } catch (err: unknown) {
       setActionMsg({ type: 'err', text: err instanceof Error ? err.message : 'Curation failed' });
     } finally {
@@ -67,7 +67,7 @@ export const SkillManagerPanel: React.FC = () => {
         type: 'ok',
         text: `Crystallization finished: ${res.count ?? 0} skill(s) synthesized or updated.`,
       });
-      await fetchSkills();
+      await fetchSkills(true);
     } catch (err: unknown) {
       setActionMsg({ type: 'err', text: err instanceof Error ? err.message : 'Crystallization failed' });
     } finally {
@@ -85,17 +85,16 @@ export const SkillManagerPanel: React.FC = () => {
     }
   };
 
-  const handleConfirmDeprecate = async () => {
-    if (!deprecatingSkill) return;
+  const handleConfirmDeprecate = async (skillName: string) => {
     sounds.playClick('toggle');
     try {
-      await api.skillDeprecate(deprecatingSkill, 'Operator manual deprecation from dashboard');
+      await api.skillDeprecate(skillName, 'Operator manual deprecation from dashboard');
       setActionMsg({
         type: 'ok',
-        text: `Skill '${deprecatingSkill}' marked as deprecated.`,
+        text: `Skill '${skillName}' marked as deprecated.`,
       });
       setDeprecatingSkill(null);
-      await fetchSkills();
+      await fetchSkills(true);
     } catch (err: unknown) {
       setActionMsg({ type: 'err', text: `Failed to deprecate: ${err instanceof Error ? err.message : String(err)}` });
     }
@@ -239,7 +238,7 @@ export const SkillManagerPanel: React.FC = () => {
 
             <button
               type="button"
-              onClick={fetchSkills}
+              onClick={() => fetchSkills()}
               disabled={loading}
               style={{
                 display: 'inline-flex',

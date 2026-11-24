@@ -108,10 +108,10 @@ export const MarketDataPanel: React.FC = () => {
     if (!live || (!live.price && !live.bid)) {
       return { ...item, bid: null, ask: null, spread: null, chgPct: null, isFallback: true };
     }
-    const bid = (live.bid ?? live.price ?? null) as number | null;
+    const bid = (live.bid ?? live.price) as number;
     const ask = (live.ask ?? live.price ?? null) as number | null;
     const rawDiff =
-      ask != null && bid != null && ask >= bid ? ask - bid : live.spread != null && live.spread >= 0 ? live.spread : null;
+      ask != null && ask >= bid ? ask - bid : live.spread != null && live.spread >= 0 ? live.spread : null;
     const spread = rawDiff != null ? Number((rawDiff * pipMultiplier(item.symbol)).toFixed(1)) : null;
     const chgPct = (live.changePct ?? live.change_pct ?? null) as number | null;
     return { ...item, bid, ask, spread, chgPct, isFallback: false };
@@ -186,7 +186,7 @@ export const MarketDataPanel: React.FC = () => {
           </div>
         }
       >
-        <CandlestickChart initialSymbol={selectedSymbol || 'EURUSD'} initialTimeframe="H4" height={520} />
+        <CandlestickChart initialSymbol={selectedSymbol} initialTimeframe="H4" height={520} />
       </React.Suspense>
 
       {selectedSymbol && (

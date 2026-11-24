@@ -77,7 +77,6 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
   };
 
   const handleTriggerCycle = async () => {
-    if (triggeringCycle) return;
     setTriggeringCycle(true);
     try {
       await api.triggerCycle(true, 'Manual cycle triggered from Capital Desk');

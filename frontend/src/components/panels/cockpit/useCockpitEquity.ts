@@ -32,7 +32,6 @@ export function useCockpitEquity(
   }, [overview?.daily_pnl, riskState?.daily_pnl, isPaperTrading, paperUnrealizedPnl]);
 
   const dailyPnl = effectiveDailyPnl;
-  const totalPnlPct = paperStats?.total_pnl_pct ?? overview?.daily_pnl_pct ?? 0;
 
   const verifiedCurrentEquity = useMemo<number | null>(() => {
     if (overview?.account_equity != null && overview.account_equity > 0) return overview.account_equity;
@@ -111,8 +110,8 @@ export function useCockpitEquity(
   }, [paperStats, verifiedCurrentEquity, sessionBaseEquity, overview]);
 
   const activePoint = scrubIndex !== null && series[scrubIndex] ? series[scrubIndex] : series[series.length - 1];
-  const displayedEquity = hasVerifiedEquity ? (activePoint?.equity ?? verifiedCurrentEquity!) : 0;
-  const displayedReturnPct = activePoint?.returnPct ?? totalPnlPct;
+  const displayedEquity = hasVerifiedEquity ? activePoint.equity : 0;
+  const displayedReturnPct = activePoint.returnPct;
   const displayedDeltaUsd =
     hasVerifiedEquity && sessionBaseEquity !== null
       ? scrubIndex !== null && series[0]

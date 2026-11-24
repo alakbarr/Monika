@@ -55,9 +55,8 @@ export const GraphVisualizerPanel: React.FC = () => {
   const lastFetchedCycleRef = useRef<string | null>(null);
 
   const fitGraphToContainer = useCallback((mode: 'compact' | 'wide' = layoutMode) => {
-    if (!containerRef.current) return;
-    const containerWidth = containerRef.current.clientWidth;
-    const containerHeight = containerRef.current.clientHeight;
+    const containerWidth = containerRef.current!.clientWidth;
+    const containerHeight = containerRef.current!.clientHeight;
     if (!containerWidth || !containerHeight) return;
 
     const positions = Object.values(
@@ -147,11 +146,10 @@ export const GraphVisualizerPanel: React.FC = () => {
   }, [selectedCycle, selectedSymbol, loadGraphState]);
 
   useEffect(() => {
-    if (!containerRef.current) return;
     const observer = new ResizeObserver(() => {
       if (autoFit) fitGraphToContainer();
     });
-    observer.observe(containerRef.current);
+    observer.observe(containerRef.current!);
     return () => observer.disconnect();
   }, [autoFit, fitGraphToContainer]);
 
@@ -202,14 +200,12 @@ export const GraphVisualizerPanel: React.FC = () => {
   };
 
   const handleCopyPayload = () => {
-    if (!selectedNode?.output_payload) return;
-    navigator.clipboard.writeText(JSON.stringify(selectedNode.output_payload, null, 2));
+    navigator.clipboard.writeText(JSON.stringify(selectedNode!.output_payload, null, 2));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleSendSteer = async () => {
-    if (!steerMessage.trim()) return;
     try {
       setSteerLoading(true);
       const symList = steerSymbols.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);

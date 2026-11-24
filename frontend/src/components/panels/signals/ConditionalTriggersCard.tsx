@@ -110,6 +110,7 @@ export const ConditionalTriggersCard: React.FC<ConditionalTriggersCardProps> = (
               const condSummary = parseTriggerCondition(t.trigger_type, t.condition);
               const statusLower = t.status?.toLowerCase();
               const isPending = statusLower === 'pending';
+              const analysisId = t.asset_analysis_id;
 
               return (
                 <tr key={t.id}>
@@ -131,11 +132,11 @@ export const ConditionalTriggersCard: React.FC<ConditionalTriggersCardProps> = (
                   </td>
                   <td style={{ color: 'var(--color-ink-muted)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span>{t.asset_analysis_id ? `#${t.asset_analysis_id}` : '—'}</span>
-                      {t.asset_analysis_id ? (
+                      <span>{analysisId ? `#${analysisId}` : '—'}</span>
+                      {analysisId ? (
                         <button
                           type="button"
-                          onClick={() => onOpenDossier({ id: t.asset_analysis_id ?? undefined })}
+                          onClick={() => onOpenDossier({ id: analysisId })}
                           style={{
                             padding: '2px 8px',
                             minHeight: '24px',

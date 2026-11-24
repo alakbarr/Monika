@@ -23,9 +23,11 @@ export const BacktestMetricsAndTradesView: React.FC<{
   detailsLoading: boolean;
   equityCurve: Array<{ index: number; equity: number; symbol?: string; exit_reason?: string }>;
   quantMetrics: QuantMetricsSummary | null;
-}> = ({ selectedRunId, runDetails, detailsLoading, equityCurve, quantMetrics }) => (
+}> = ({ selectedRunId, runDetails, detailsLoading, equityCurve, quantMetrics }) => {
+  const trades = runDetails?.trades ?? [];
+  return (
   <>
-    {runDetails && (runDetails.trades ?? []).length > 0 && (
+    {runDetails && trades.length > 0 && (
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 1.2fr) 1fr', gap: '16px' }}>
         <Card
           header={
@@ -99,7 +101,7 @@ export const BacktestMetricsAndTradesView: React.FC<{
     >
       {detailsLoading ? (
         <Skeleton height="150px" />
-      ) : !runDetails || (runDetails.trades ?? []).length === 0 ? (
+      ) : !runDetails || trades.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '30px', color: 'var(--color-ink-soft)' }}>— No trades executed during this backtest simulation —</div>
       ) : (
         <div style={{ overflowX: 'auto' }}>
@@ -116,7 +118,7 @@ export const BacktestMetricsAndTradesView: React.FC<{
               </tr>
             </thead>
             <tbody>
-              {(runDetails.trades ?? []).map((t: BacktestTradeItem) => {
+              {trades.map((t: BacktestTradeItem) => {
                 const pnlPct = t.pnl_pct ?? 0;
                 const pnlPips = t.pnl_pips ?? 0;
                 const isWin = pnlPct >= 0;
@@ -151,4 +153,5 @@ export const BacktestMetricsAndTradesView: React.FC<{
       )}
     </Card>
   </>
-);
+  );
+};
