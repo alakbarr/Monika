@@ -439,45 +439,44 @@ class MT5MarketDataComponent(MT5ClientBase):
                 existing_by_canonical[canonical_ts] = record
             saved += 1
 
-        if parsed_rows:
-            last_ts, _, l_open, l_high, l_low, l_close, l_vol = parsed_rows[-1]
-            try:
-                from monika.domain.market.candle_ring_buffer import RingBufferHub
+        last_ts, _, l_open, l_high, l_low, l_close, l_vol = parsed_rows[-1]
+        try:
+            from monika.domain.market.candle_ring_buffer import RingBufferHub
 
-                ring_buf = RingBufferHub.get_instance().get_buffer(symbol, timeframe)
-                ring_buf.append_bulk(
-                    [
-                        {
-                            "canonical_timestamp": r[1] or r[0],
-                            "open": r[2],
-                            "high": r[3],
-                            "low": r[4],
-                            "close": r[5],
-                            "volume": r[6],
-                        }
-                        for r in parsed_rows
-                    ]
+            ring_buf = RingBufferHub.get_instance().get_buffer(symbol, timeframe)
+            ring_buf.append_bulk(
+                [
+                    {
+                        "canonical_timestamp": r[1] or r[0],
+                        "open": r[2],
+                        "high": r[3],
+                        "low": r[4],
+                        "close": r[5],
+                        "volume": r[6],
+                    }
+                    for r in parsed_rows
+                ]
+            )
+        except Exception as ring_err:
+            logger.debug(f"RingBufferHub update error: {ring_err}")
+
+        try:
+            from monika.core.primitives.event_bus import BarClosedEvent, get_event_bus
+
+            get_event_bus().publish_nowait(
+                BarClosedEvent(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    timestamp=last_ts,
+                    open=l_open,
+                    high=l_high,
+                    low=l_low,
+                    close=l_close,
+                    volume=l_vol,
                 )
-            except Exception as ring_err:
-                logger.debug(f"RingBufferHub update error: {ring_err}")
-
-            try:
-                from monika.core.primitives.event_bus import BarClosedEvent, get_event_bus
-
-                get_event_bus().publish_nowait(
-                    BarClosedEvent(
-                        symbol=symbol,
-                        timeframe=timeframe,
-                        timestamp=last_ts,
-                        open=l_open,
-                        high=l_high,
-                        low=l_low,
-                        close=l_close,
-                        volume=l_vol,
-                    )
-                )
-            except Exception as bus_err:
-                logger.debug(f"BarClosedEvent publish skip for {symbol}/{timeframe}: {bus_err}")
+            )
+        except Exception as bus_err:
+            logger.debug(f"BarClosedEvent publish skip for {symbol}/{timeframe}: {bus_err}")
 
         if saved:
             from monika.infrastructure.database.safe_ops import safe_commit

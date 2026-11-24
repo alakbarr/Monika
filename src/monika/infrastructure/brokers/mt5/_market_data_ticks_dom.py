@@ -402,8 +402,7 @@ def tick_poller_worker(
         except Exception as loop_err:
             _md.logger.debug(f"[MT5TickPoller] Poller iteration error: {loop_err}")
 
-        if stop_event:
-            stop_event.wait(interval_seconds)
+        stop_event.wait(interval_seconds)
 
 
 async def calculate_dom_vwap(client: Any, symbol: str, direction: str, volume: float) -> dict[str, Any]:

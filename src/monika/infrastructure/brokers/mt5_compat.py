@@ -622,9 +622,7 @@ class MT5ModuleRegistry:
 
     @classmethod
     def get(cls) -> Optional[Any]:
-        if "_active_mt5_module" in globals():
-            return globals()["_active_mt5_module"]
-        return cls._module
+        return _active_mt5_module
 
     @classmethod
     def set(cls, module_obj: Any) -> None:

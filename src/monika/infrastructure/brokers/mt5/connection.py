@@ -139,15 +139,11 @@ class MT5ConnectionComponent(MT5ClientBase):
             )
             self._connected = success
             if success:
-                try:
-                    from .primitives import _LAST_CONNECTED_TRADE_MODE
+                from . import primitives as _primitives_mod
 
-                    if _LAST_CONNECTED_TRADE_MODE is not None:
-                        self._trade_mode = _LAST_CONNECTED_TRADE_MODE
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                last_mode = getattr(_primitives_mod, "_LAST_CONNECTED_TRADE_MODE", None)
+                if last_mode is not None:
+                    self._trade_mode = last_mode
                 try:
                     from monika.core.telemetry.metrics_exporter import metrics
 

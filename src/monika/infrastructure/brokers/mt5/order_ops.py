@@ -187,18 +187,10 @@ def _place_order(
         action = mt5.TRADE_ACTION_DEAL
         mt5_order_type = mt5.ORDER_TYPE_BUY
         order_price = tick.ask
-    elif direction == "sell":
+    else:
         action = mt5.TRADE_ACTION_DEAL
         mt5_order_type = mt5.ORDER_TYPE_SELL
         order_price = tick.bid
-    else:
-        return {
-            "success": False,
-            "ticket": None,
-            "price": None,
-            "error": f"Unsupported order direction {direction}",
-            "retcode": -1,
-        }
 
     if not order_price or order_price <= 0:
         return {
@@ -338,9 +330,7 @@ def _modify_position(ticket: Any, sl: Optional[float], tp: Optional[float]) -> d
     current = pos[0]
     info = mt5.symbol_info(current.symbol)
 
-    def _normalize(val: Optional[float]) -> Optional[float]:
-        if val is None:
-            return None
+    def _normalize(val: float) -> float:
         if info is None or not getattr(info, "trade_tick_size", None):
             digits = getattr(info, "digits", 5) if info else 5
             return round(float(val), digits)
