@@ -276,7 +276,7 @@ class CronOutboxManager:
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    "DELETE FROM cron_outbox WHERE status IN ('sent', 'failed') AND created_at < ?",
+                    "DELETE FROM outbox_deliveries WHERE status IN ('sent', 'failed') AND created_at < ?",
                     (cutoff,),
                 )
                 deleted = cursor.rowcount

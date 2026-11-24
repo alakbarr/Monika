@@ -317,8 +317,6 @@ class MarketDataScheduler:
                     continue
 
                 records = [(r[1], r[0], float(r[2])) for r in rows]
-                if len(records) < 20:
-                    continue
 
                 df_raw = pd.DataFrame(records, columns=["timestamp", "symbol", "close"])
                 close_df = (

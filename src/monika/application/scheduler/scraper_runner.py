@@ -131,8 +131,6 @@ class ScraperRunner:
         results = {}
 
         # Jalankan scraper news RSS (lebih ringan, tidak buka browser per artikel)
-        if not self._running:
-            return results
         results["rss"] = await self._run_rss_scrapers()
 
         # Stagger sebelum browser scrapers

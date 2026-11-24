@@ -216,8 +216,7 @@ def get_cron_connection(db_path: str) -> sqlite3.Connection:
 def init_cron_db(db_path: str) -> None:
     """Initialize cron_jobs and outbox_deliveries tables with backward-compatible column migration."""
     db_dir = os.path.dirname(os.path.abspath(db_path))
-    if db_dir:
-        os.makedirs(db_dir, exist_ok=True)
+    os.makedirs(db_dir, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30.0)
     try:
         conn.execute("PRAGMA journal_mode=WAL;")

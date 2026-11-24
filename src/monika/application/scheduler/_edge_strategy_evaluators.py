@@ -218,6 +218,7 @@ async def materialize_and_route(
                 sig.stop_loss = sig.stop_loss or (sig.entry_price + sl_dist)
                 sig.take_profit = sig.take_profit or (sig.entry_price - tp_dist)
 
+    vals: dict[str, float] = {}
     for name, val in [
         ("entry_price", sig.entry_price),
         ("stop_loss", sig.stop_loss),
@@ -228,13 +229,12 @@ async def materialize_and_route(
                 f"[{sig.strategy_id}] Failed to fully resolve valid finite entry/SL/TP for {sig.symbol} ({name}={val})."
             )
             return
+        vals[name] = float(val)
 
-    if sig.entry_price is None or sig.stop_loss is None or sig.take_profit is None:
-        return
     risk_cfg = (runner.settings or {}).get("trading", {}).get("risk", {})
     min_rr = float(risk_cfg.get("min_rr_ratio", 1.5))
-    sl_dist = abs(float(sig.entry_price) - float(sig.stop_loss))
-    tp_dist = abs(float(sig.take_profit) - float(sig.entry_price))
+    sl_dist = abs(vals["entry_price"] - vals["stop_loss"])
+    tp_dist = abs(vals["take_profit"] - vals["entry_price"])
     if not math.isfinite(sl_dist) or sl_dist <= 0 or not math.isfinite(tp_dist):
         _esr.logger.error(f"[{sig.strategy_id}] Invalid zero SL distance for {sig.symbol}. Aborting route.")
         return

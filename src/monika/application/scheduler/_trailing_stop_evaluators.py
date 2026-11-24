@@ -125,8 +125,6 @@ async def check_position(
         try:
             override = json.loads(raw_override)
             if isinstance(override, dict):
-                if override.get("disabled", False) or override.get("enabled") is False:
-                    return {}
                 val_pips = override.get("trailing_pips") or override.get("pips")
                 if val_pips is not None:
                     static_pips = float(val_pips)
@@ -383,20 +381,19 @@ async def check_position(
         async with (
             ticket_lock if ticket_lock is not None else (emulator_lock if emulator_lock is not None else asyncio.Lock())
         ):
-            freshest_sl = getattr(pos, "sl", None)
+            freshest_sl = pos.sl
             if tracked and hasattr(tracked, "current_sl") and tracked.current_sl is not None:
                 freshest_sl = tracked.current_sl
-            if freshest_sl is not None:
-                if pos.direction == "buy" and new_sl <= freshest_sl:
-                    _tsm.logger.debug(
-                        f"[TrailingStopManager] Ticket {pos.mt5_ticket} BUY new SL {new_sl} <= freshest SL {freshest_sl}, skipping."
-                    )
-                    return {}
-                elif pos.direction == "sell" and new_sl >= freshest_sl:
-                    _tsm.logger.debug(
-                        f"[TrailingStopManager] Ticket {pos.mt5_ticket} SELL new SL {new_sl} >= freshest SL {freshest_sl}, skipping."
-                    )
-                    return {}
+            if pos.direction == "buy" and new_sl <= freshest_sl:
+                _tsm.logger.debug(
+                    f"[TrailingStopManager] Ticket {pos.mt5_ticket} BUY new SL {new_sl} <= freshest SL {freshest_sl}, skipping."
+                )
+                return {}
+            elif pos.direction == "sell" and new_sl >= freshest_sl:
+                _tsm.logger.debug(
+                    f"[TrailingStopManager] Ticket {pos.mt5_ticket} SELL new SL {new_sl} >= freshest SL {freshest_sl}, skipping."
+                )
+                return {}
 
             if tracked:
                 tracked.is_modifying = True
@@ -632,8 +629,7 @@ async def evaluate_custom_exit_mode(
             for idx in range(1, len(h4_asc)):
                 hi, lo, pc = float(h4_asc[idx].high), float(h4_asc[idx].low), float(h4_asc[idx - 1].close)
                 trs.append(max(hi - lo, abs(hi - pc), abs(lo - pc)))
-            if trs:
-                h4_atr = sum(trs[-14:]) / float(len(trs[-14:]))
+            h4_atr = sum(trs[-14:]) / float(len(trs[-14:]))
 
         if pos.direction == "buy":
             trail_sl = ema_val - (trail_atr_mult * h4_atr)

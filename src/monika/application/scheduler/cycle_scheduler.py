@@ -307,10 +307,9 @@ class CycleScheduler:
                                 f"AUTO-EXECUTE SUPPRESSED: Performance gate failed. Trades: {paper_trades}/{min_paper_trades}, WR: {paper_wr:.1f}%/{min_paper_wr}%."
                             )
                     elif is_blocked and paper_wr >= min_paper_wr and (paper_trades >= min_paper_trades):
-                        if blocked_cfg:
-                            blocked_cfg.value = "false"
-                            await store.commit_tx(tx=perf_session)
-                            logger.info("Paper performance recovered. Unblocking auto-execute.")
+                        blocked_cfg.value = "false"
+                        await store.commit_tx(tx=perf_session)
+                        logger.info("Paper performance recovered. Unblocking auto-execute.")
                         result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
                     if paper_trades >= min_paper_trades:
                         try:
@@ -347,19 +346,18 @@ class CycleScheduler:
                 logger.info(f"Weekend: running analysis for 24/7 assets only: {active}")
                 result["weekend_symbols_override"] = active
 
-        if not result.get("should_skip", False):
-            try:
-                target_syms = list(result.get("weekend_symbols_override") or self.asset_universe)
-                async with get_session() as tfm_sess:
-                    await _llm_runtime().run_timesfm_universe_forecasts(
-                        settings=self.settings,
-                        symbols=target_syms,
-                        tx=tfm_sess,
-                        timeframe="H1",
-                        horizon_steps=24,
-                    )
-            except Exception as tfm_setup_err:
-                logger.warning(f"[PreCycleSetup] TimesFM universe forecast batch error (non-fatal): {tfm_setup_err}")
+        try:
+            target_syms = list(result.get("weekend_symbols_override") or self.asset_universe)
+            async with get_session() as tfm_sess:
+                await _llm_runtime().run_timesfm_universe_forecasts(
+                    settings=self.settings,
+                    symbols=target_syms,
+                    tx=tfm_sess,
+                    timeframe="H1",
+                    horizon_steps=24,
+                )
+        except Exception as tfm_setup_err:
+            logger.warning(f"[PreCycleSetup] TimesFM universe forecast batch error (non-fatal): {tfm_setup_err}")
 
         logger.info(
             f"[PreCycleSetup] effective_auto_execute={result['effective_auto_execute']}, paper_trades={paper_trades}/{min_paper_trades}, win_rate={paper_wr:.1f}%/{min_paper_wr}%, should_skip={result['should_skip']}"

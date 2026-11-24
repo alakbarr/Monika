@@ -124,8 +124,7 @@ def save_persistent_state(watcher: Any) -> None:
         targeted_day = watcher._targeted_rerun_day or today_utc
 
         state_dir = os.path.dirname(os.path.abspath(watcher._state_file))
-        if state_dir:
-            os.makedirs(state_dir, exist_ok=True)
+        os.makedirs(state_dir, exist_ok=True)
 
         data = {
             "last_seen_at": watcher._last_seen_at.isoformat() if watcher._last_seen_at else None,

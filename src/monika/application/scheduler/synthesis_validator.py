@@ -226,8 +226,6 @@ def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
                         attr_val = None
                         if isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str):
                             attr_val = attr_arg.value
-                        elif isinstance(attr_arg, getattr(ast, "Str", type(None))):
-                            attr_val = getattr(attr_arg, "s", None)
 
                         if attr_val and not attr_val.startswith("__") and attr_val not in DISALLOWED_CALL_ATTRS:
                             is_safe_getattr = True
@@ -609,8 +607,7 @@ def repair_unclosed_delimiters(code_str: str) -> str:
                 closing_char = "}"
 
             if not lineno or not (1 <= lineno <= len(lines)):
-                if lines:
-                    lines[-1] += closing_char
+                lines[-1] += closing_char
                 code_str = "\n".join(lines) + "\n"
                 continue
 

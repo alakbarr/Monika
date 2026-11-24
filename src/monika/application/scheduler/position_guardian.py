@@ -306,8 +306,7 @@ class PositionGuardian:
                         if event.event_time is not None and event.currency in pos_currencies:
                             minutes_to_event = (event.event_time - now).total_seconds() / 60
                             action = await self._protect_position(session, pos, event, minutes_to_event)
-                            if action:
-                                actions_taken.append(action)
+                            actions_taken.append(action)
                             break  # One action per position
 
             return {

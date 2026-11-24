@@ -287,23 +287,22 @@ async def reconcile_positions(
             stats["positions_closed"] += 1
 
             deals = []
-            if ticket is not None:
-                try:
-                    if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
-                        deals = await asyncio.wait_for(reconciler.broker_adapter.get_deal_history(ticket), timeout=10.0)
-                    elif reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deals"):
-                        deals = await asyncio.wait_for(reconciler.broker_adapter.get_deals(ticket), timeout=10.0)
-                    elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "_run"):
-                        from monika.application.bootstrap import resolve_port
+            try:
+                if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
+                    deals = await asyncio.wait_for(reconciler.broker_adapter.get_deal_history(ticket), timeout=10.0)
+                elif reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deals"):
+                    deals = await asyncio.wait_for(reconciler.broker_adapter.get_deals(ticket), timeout=10.0)
+                elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "_run"):
+                    from monika.application.bootstrap import resolve_port
 
-                        deals = await asyncio.wait_for(
-                            resolve_port("broker_gateway_port", _or_mod.BrokerGatewayPort).fetch_terminal_deal_history(
-                                reconciler.mt5_client, ticket
-                            ),
-                            timeout=10.0,
-                        )
-                except Exception:
-                    deals = []
+                    deals = await asyncio.wait_for(
+                        resolve_port("broker_gateway_port", _or_mod.BrokerGatewayPort).fetch_terminal_deal_history(
+                            reconciler.mt5_client, ticket
+                        ),
+                        timeout=10.0,
+                    )
+            except Exception:
+                deals = []
 
             if deals:
                 db_pos.pnl = sum(getattr(d, "profit", 0.0) for d in deals)
@@ -487,23 +486,26 @@ async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> dict
             )
             return {"skipped": True, "reason": "terminal_unavailable"}
 
-        if session is not None:
-            async with _or_mod.transactional_advisory_lock(session, "order_reconciler_pass") as acquired:
+        async def _reconcile_under_lock(tx_session: Any, *, commit: bool) -> dict:
+            async with _or_mod.transactional_advisory_lock(tx_session, "order_reconciler_pass") as acquired:
                 if not acquired:
                     return {"skipped": True, "reason": "advisory_lock_unavailable"}
-                order_stats = await reconciler.reconcile_orders(session, terminal_orders, terminal_positions)
-                pos_stats = await reconciler.reconcile_positions(session, terminal_positions)
-                await session.flush()
-                merged = {**order_stats, **pos_stats}
+                order_stats = await reconciler.reconcile_orders(tx_session, terminal_orders, terminal_positions)
+                pos_stats = await reconciler.reconcile_positions(tx_session, terminal_positions)
+                if commit:
+                    await tx_session.commit()
+                else:
+                    await tx_session.flush()
+                return {**order_stats, **pos_stats}
+
+        if session is not None:
+            merged = await _reconcile_under_lock(session, commit=False)
         else:
             async with _or_mod.get_session() as new_session:
-                async with _or_mod.transactional_advisory_lock(new_session, "order_reconciler_pass") as acquired:
-                    if not acquired:
-                        return {"skipped": True, "reason": "advisory_lock_unavailable"}
-                    order_stats = await reconciler.reconcile_orders(new_session, terminal_orders, terminal_positions)
-                    pos_stats = await reconciler.reconcile_positions(new_session, terminal_positions)
-                    await new_session.commit()
-                    merged = {**order_stats, **pos_stats}
+                merged = await _reconcile_under_lock(new_session, commit=True)
+
+        if merged.get("skipped"):
+            return merged
 
     pam = getattr(reconciler.mt5_client, "pending_action_manager", None)
     if pam is not None and hasattr(pam, "reconcile_at_boot"):

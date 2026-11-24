@@ -200,20 +200,17 @@ async def trigger_reanalysis(
 
     now = datetime.now(timezone.utc)
     symbols_to_reanalyze = []
-    cooldown_updated = False
 
     for sym in affected_symbols:
         last_time = watcher._last_reanalysis.get(sym)
         if last_time is None:
             symbols_to_reanalyze.append(sym)
             watcher._last_reanalysis[sym] = now
-            cooldown_updated = True
         else:
             elapsed_minutes = (now - last_time).total_seconds() / 60
             if elapsed_minutes >= watcher._min_reanalysis_interval_minutes:
                 symbols_to_reanalyze.append(sym)
                 watcher._last_reanalysis[sym] = now
-                cooldown_updated = True
             else:
                 logger.info(
                     f"News watcher: Skipping {sym} reanalysis "
@@ -224,8 +221,7 @@ async def trigger_reanalysis(
         logger.info("NewsWatcher: All affected symbols in cooldown. Skipping settling delay and rerun.")
         return
 
-    if cooldown_updated:
-        await watcher._save_persistent_state_async()
+    await watcher._save_persistent_state_async()
 
     if remaining_wait > 0:
         logger.info(

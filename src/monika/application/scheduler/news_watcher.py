@@ -440,8 +440,7 @@ class NewsWatcher:
                     f"Medium-impact news: {len(medium_items)} items — {medium_items[0].title[:80]}",
                 )
 
-        if new_items:
-            self._last_seen_at = max(n.fetched_at for n in new_items if n.fetched_at is not None)
+        self._last_seen_at = max(n.fetched_at for n in new_items if n.fetched_at is not None)
 
         self._save_persistent_state()
 

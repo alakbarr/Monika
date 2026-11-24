@@ -125,9 +125,7 @@ class ActiveCalendarPoller:
             now = datetime.now(timezone.utc)
             # If event is in near future (pre-fetch standby), sleep until event time
             if event_time > now:
-                delay = (event_time - now).total_seconds()
-                if delay > 0:
-                    await asyncio.sleep(delay)
+                await asyncio.sleep((event_time - now).total_seconds())
 
             # Aggressive polling window: 4 minutes from event release time
             end_time = datetime.now(timezone.utc) + timedelta(minutes=4)
