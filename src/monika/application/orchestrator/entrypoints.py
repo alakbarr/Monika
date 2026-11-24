@@ -133,8 +133,7 @@ async def _amain() -> None:
     parser = argparse.ArgumentParser(description="Monika: Autonomous MT5 Trading Agent")
     parser.add_argument("--dry-run", action="store_true", help="Run in dry-run mode (skip MT5 execution)")
     args, _ = parser.parse_known_args()
-    if not getattr(args, "action", None):
-        setattr(args, "action", "execute")
+    args.action = getattr(args, "action", None) or "execute"
 
     from monika.application.bootstrap import bootstrap_application, get_registered_interface_overrides
     from monika.application.main import init_process_runtime
