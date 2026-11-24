@@ -338,7 +338,7 @@ async def test_execution_checks_remaining_100() -> None:
 
 
 @pytest.mark.asyncio
-async def test_intelligence_and_market_checks_100() -> None:
+async def test_intelligence_and_market_checks_100(db_session) -> None:
     gate = RiskGate(settings={"trading": {"paper_trading": {"enabled": True}}})
     ic: RiskIntelligenceChecks = gate.intelligence_checks
     mc: RiskMarketChecks = gate.market_checks
@@ -390,7 +390,7 @@ async def test_intelligence_and_market_checks_100() -> None:
 
     assert (
         await ic.check_timesfm_expectancy(
-            None,
+            db_session,
             "EURUSD",
             "BUY",
             _sizing(),
@@ -416,7 +416,7 @@ async def test_intelligence_and_market_checks_100() -> None:
     )[0] is True
     assert (
         await ic.check_timesfm_expectancy(
-            None,
+            db_session,
             "EURUSD",
             "BUY",
             _sizing(),

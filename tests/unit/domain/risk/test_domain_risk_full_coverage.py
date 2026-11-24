@@ -1048,7 +1048,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
 
 
 @pytest.mark.asyncio
-async def test_position_sizing_full_coverage() -> None:
+async def test_position_sizing_full_coverage(db_session) -> None:
     from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS, InstrumentSpec
     from monika.domain.risk.position_sizing import (
         PositionSizer,
@@ -1251,7 +1251,7 @@ async def test_position_sizing_full_coverage() -> None:
     )
     await s_vp.calculate_with_session(None, "EURUSD", "BUY", 1.1000, 1.0950, account_equity=10.0, avg_atr=0.50)
     await s_vp.calculate_with_session(
-        None, "USDJPY", "BUY", 150.0, 149.90, account_equity=1000.0, risk_percent_override=50.0, avg_atr=0.01
+        db_session, "USDJPY", "BUY", 150.0, 149.90, account_equity=1000.0, risk_percent_override=50.0, avg_atr=0.01
     )
     await s_vp.calculate_with_session(
         None, "EURGBP", "BUY", 0.8500, 0.8495, account_equity=1000.0, risk_percent_override=50.0, avg_atr=0.0001

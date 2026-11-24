@@ -272,19 +272,23 @@ class TestProfileLockConcurrency:
         assert lock.is_locked is False
 
         acquired_by_c: list[int] = []
+        c_acquired = threading.Event()
+        c_release = threading.Event()
 
         def thread_c():
             assert lock.acquire(timeout=1.0) is True
             acquired_by_c.append(threading.get_ident())
-            time.sleep(0.2)
+            c_acquired.set()
+            assert c_release.wait(timeout=2.0) is True
             lock.release(expected_owner=threading.get_ident())
 
         tc = threading.Thread(target=thread_c)
         tc.start()
-        time.sleep(0.05)
+        assert c_acquired.wait(timeout=2.0) is True
         # Stale release with owner_a must NOT steal Thread C's lock
         lock.release(expected_owner=owner_a)
         assert lock.is_locked is True
+        c_release.set()
         tc.join(timeout=2.0)
         assert len(acquired_by_c) == 1
         assert lock.is_locked is False

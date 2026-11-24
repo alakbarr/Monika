@@ -5519,6 +5519,10 @@
   - `async get_regime_size_multiplier(session: Any, symbol: str, settings: dict[str, Any] | None, ...) -> float`: Resolve ADX/regime size multiplier via configured domain port.
   - `async apply_dynamic_session_risk_multipliers(sizer: Any, session: Any, symbol: str, ...) -> tuple[float, bool, float]`: Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers.
   - `calculate_core_sizing(sizer: Any, result_cls: Any) -> Any`: Single canonical Decimal + fail-closed sizing engine shared by sync & async paths.
+
+#### `_sizing_spec_resolver.py` - *Instrument specification resolvers (dynamic MT5/DB and synchronous broker/SSOT).*
+- **Path**: [`src/monika/domain/risk/_sizing_spec_resolver.py`](src/monika/domain/risk/_sizing_spec_resolver.py)
+- **Top-Level Functions**:
   - `async resolve_instrument_spec_dynamic(mt5_client: Any, session: Any, symbol: str, ...) -> InstrumentSpec | None`: Resolve instrument spec dynamically from live MT5 or DB-adjusted defaults.
   - `resolve_instrument_spec_sync(mt5_client: Any, symbol: str) -> InstrumentSpec | None`: Resolve instrument specification synchronously from broker client or default SSOT.
 

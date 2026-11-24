@@ -1557,6 +1557,7 @@ Monika/
 │       │   │   ├── _approval_models.py
 │       │   │   ├── _mandate_manager.py
 │       │   │   ├── _sizing_core.py
+│       │   │   ├── _sizing_spec_resolver.py
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
@@ -2276,6 +2277,16 @@ Monika/
 │   │   │   │   ├── navigation.ts
 │   │   │   │   └── OverviewDeskView.tsx
 │   │   │   ├── panels/
+│   │   │   │   ├── __tests__/
+│   │   │   │   │   ├── CatalogPluginsSessionsSkills.test.tsx
+│   │   │   │   │   ├── ChatCockpitDossierPanels.test.tsx
+│   │   │   │   │   ├── CoreFeedAnalysisEdgeBrief.test.tsx
+│   │   │   │   │   ├── GraphVisualizerPanel.test.tsx
+│   │   │   │   │   ├── MarketPerfPanels.test.tsx
+│   │   │   │   │   ├── ObservabilityPanel.test.tsx
+│   │   │   │   │   ├── OpsBenchmarkMemoryDebates.test.tsx
+│   │   │   │   │   ├── SubPanelsGapClosure.test.tsx
+│   │   │   │   │   └── TokenAuditPanels.test.tsx
 │   │   │   │   ├── backtest/
 │   │   │   │   │   ├── BacktestLaunchAndRunsRow.tsx
 │   │   │   │   │   └── BacktestMetricsAndTradesView.tsx
@@ -3303,6 +3314,7 @@ Monika/
 │   │   │   │   ├── test_bracket_optimizer.py
 │   │   │   │   ├── test_bracket_optimizer_buffers.py
 │   │   │   │   ├── test_broker_registry.py
+│   │   │   │   ├── test_domain_execution_full_coverage.py
 │   │   │   │   ├── test_domain_layer_audit_hardening.py
 │   │   │   │   ├── test_order_emulator.py
 │   │   │   │   └── test_verification_engine.py
@@ -3350,6 +3362,9 @@ Monika/
 │   │   │       ├── test_core_invariants.py
 │   │   │       ├── test_daily_rollover_ny_close.py
 │   │   │       ├── test_domain_risk_full_coverage.py
+│   │   │       ├── test_domain_risk_wave1b_approval_state_100.py
+│   │   │       ├── test_domain_risk_wave1b_core_100.py
+│   │   │       ├── test_domain_risk_wave1b_evaluators_100.py
 │   │   │       ├── test_evidence_gate_fail_closed.py
 │   │   │       ├── test_execution_fortress_hardening.py
 │   │   │       ├── test_execution_safety_guards.py
@@ -3878,4 +3893,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 429 | **Total Tracked Files**: 3418
+**Total Tracked Directories**: 430 | **Total Tracked Files**: 3432
