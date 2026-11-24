@@ -2832,6 +2832,7 @@ Monika/
 │   │   │   │   │   ├── test_adjustment_validator.py
 │   │   │   │   │   ├── test_adversarial_dialectic_debate.py
 │   │   │   │   │   ├── test_debate_cache_invariance.py
+│   │   │   │   │   ├── test_debate_full_coverage.py
 │   │   │   │   │   ├── test_debate_judge_and_timesfm_gate.py
 │   │   │   │   │   ├── test_debate_orchestrator_and_transcript_persistence.py
 │   │   │   │   │   ├── test_debate_risk_and_pm.py
@@ -2869,7 +2870,10 @@ Monika/
 │   │   │   │   │   ├── test_memory_and_async.py
 │   │   │   │   │   ├── test_memory_compressor.py
 │   │   │   │   │   ├── test_memory_constructors.py
+│   │   │   │   │   ├── test_memory_core_and_playbooks_full_coverage.py
 │   │   │   │   │   ├── test_memory_hygiene_hardening.py
+│   │   │   │   │   ├── test_memory_lifecycle_search_chronicle_full_coverage.py
+│   │   │   │   │   ├── test_memory_outcome_reflector_skills_full_coverage.py
 │   │   │   │   │   ├── test_negative_constraint_generator.py
 │   │   │   │   │   ├── test_performance_metrics.py
 │   │   │   │   │   ├── test_playbook_ledger.py
@@ -2889,6 +2893,8 @@ Monika/
 │   │   │   │   │   ├── test_news_cache_invariance.py
 │   │   │   │   │   ├── test_news_digest.py
 │   │   │   │   │   ├── test_news_digest_boundary_negation.py
+│   │   │   │   │   ├── test_news_digest_full_coverage.py
+│   │   │   │   │   ├── test_prefetch_core_full_coverage.py
 │   │   │   │   │   ├── test_sentiment_aggregator.py
 │   │   │   │   │   ├── test_stage1_prefetcher.py
 │   │   │   │   │   ├── test_stage2_bundle_truncation.py
@@ -2920,6 +2926,9 @@ Monika/
 │   │   │   │   │   ├── test_prescreen_flat_market.py
 │   │   │   │   │   ├── test_prompt_cache_stability.py
 │   │   │   │   │   ├── test_prompt_layout_discipline.py
+│   │   │   │   │   ├── test_stages_per_asset_context_specialists_full_coverage.py
+│   │   │   │   │   ├── test_stages_root_and_fundamental_full_coverage.py
+│   │   │   │   │   ├── test_stages_runner_mixins_full_coverage.py
 │   │   │   │   │   ├── test_trading_pipeline_consistency.py
 │   │   │   │   │   └── test_user_intel_cycle_injection.py
 │   │   │   │   ├── strategies/
@@ -3997,4 +4006,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3527
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3536

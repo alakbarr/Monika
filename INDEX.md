@@ -7655,6 +7655,7 @@
   - `class LayeredMemoryManager`: Manages 4-layer memory hierarchy for optimal context efficiency.
     - `__init__(settings: Optional[dict])`
     - `async get_frozen_snapshot(session: Optional[Any])` - *Retrieve frozen memory snapshot for prompt cache preservation.*
+    - `reset_identity_cache() -> None` - *Clear cached Layer 0 soul content.*
     - `get_identity() -> str` - *Layer 0: Permanent trading soul identity (100% cacheable, bedrock preserved).*
     - `async get_stable_core_memory(session: Optional[Any]) -> str` - *Layer 1A: Stable curated memory (<=600 tok), invariant within cycle. 100% System Prompt cache-safe.*
     - `async get_volatile_portfolio_memory(session: Optional[Any]) -> str` - *Layer 1B: Volatile portfolio heat & equity state (<=200 tok). Injected into User Message tail to protect Prefix Cache.*

@@ -640,7 +640,9 @@ async def test_trade_reflector_all_critique_fallback_and_branches(
             await tr_gc.deferred_evaluate_outcome(db_session, 1, 1.1, "tp", 20.0, 1.0, True)
 
         register_analysis_data_port_factory(lambda _s: _PartialAnaPort("{bad"))
+        register_embedding_fn(AsyncMock(return_value=None))
         await tr_gc.reflect_on_trade(db_session, 1)
+        register_embedding_fn(AsyncMock(return_value=[0.1, 0.2]))
 
         register_memory_store_port_factory(lambda _s: None)
         await tr_gc.reflect_on_trade(db_session, 1)
