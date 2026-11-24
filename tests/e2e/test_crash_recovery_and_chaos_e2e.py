@@ -187,12 +187,12 @@ async def _crash_env(
     monkeypatch.setattr(core_paths, "get_data_dir", lambda: rt_dir)
 
     await db_mod.close_db()
-    await db_mod.init_db()
     real_eng = db_mod.get_engine()
     real_sm = async_sessionmaker(bind=real_eng, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr(db_mod, "_async_session_factory", real_sm)
     monkeypatch.setattr(db_mod, "AsyncSessionLocal", real_sm)
     monkeypatch.setattr(db_mod, "get_sessionmaker", lambda: real_sm)
+    await db_mod.init_db()
     disarm_estop()
     order_executor._EXECUTED_ANALYSIS_IDS.clear()
     IdempotencyGuard.reset()
