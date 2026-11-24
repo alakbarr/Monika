@@ -391,6 +391,15 @@ async def test_fallback_wrapper_activity_log_recorded():
         ),
         patch("monika.infrastructure.database.db.get_session", mock_get_session),
     ):
+        logged = asyncio.Event()
+        orig_commit = mock_session.commit
+
+        async def _signal_commit():
+            await orig_commit()
+            logged.set()
+
+        mock_session.commit = AsyncMock(side_effect=_signal_commit)
+
         wrapper = FallbackClientWrapper(
             factory, "claude-sonnet-5", ["gemini-3.5-flash-lite"], settings["llm"]["task_roles"]["audit_task"]
         )
@@ -398,8 +407,8 @@ async def test_fallback_wrapper_activity_log_recorded():
         assert result == "Fallback recovered"
         assert wrapper.model == "gemini-3.5-flash-lite"
 
-        # Let the background logging task finish
-        await asyncio.sleep(0.05)
+        # Wait deterministically for the background logging task to finish
+        await asyncio.wait_for(logged.wait(), timeout=1.0)
 
         assert len(added_items) == 1
         log_entry = added_items[0]
@@ -452,6 +461,9 @@ async def test_fallback_wrapper_typesafe_array_schema_skip_audit():
         patch("monika.infrastructure.database.db.get_session", mock_get_session),
         patch("monika.infrastructure.providers.llm_factory.logger") as mock_logger,
     ):
+        logged = asyncio.Event()
+        mock_logger.warning.side_effect = lambda *_a, **_kw: logged.set()
+
         wrapper = FallbackClientWrapper(
             factory,
             "jev-latest",
@@ -461,7 +473,7 @@ async def test_fallback_wrapper_typesafe_array_schema_skip_audit():
         )
         res = await wrapper.classify_json(prompt="test", schema={"type": "array", "items": {}})
         assert res == [{"index": 1, "impact": "HIGH"}]
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(logged.wait(), timeout=1.0)
         warn_msgs = [call.args[0] for call in mock_logger.warning.call_args_list if call.args]
         audit_msgs = [m for m in warn_msgs if "[LLMFallbackAudit]" in m]
         assert len(audit_msgs) == 1

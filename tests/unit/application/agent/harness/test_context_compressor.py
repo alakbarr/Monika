@@ -14,14 +14,15 @@ from monika.application.agent.harness.context_compressor import (
 )
 
 
-def test_compression_not_triggered_when_within_budget():
+@pytest.mark.asyncio
+async def test_compression_not_triggered_when_within_budget():
     compressor = ContextCompressor(settings={})
     messages = [
         {"role": "user", "content": "Analyze EURUSD."},
         {"role": "assistant", "content": "Checking market structure."},
         {"role": "user", "content": "Proceed."},
     ]
-    res = pytest.importorskip("asyncio").run(compressor.compress(messages, max_context_chars=50000))
+    res = await compressor.compress(messages, max_context_chars=50000)
     assert res == messages
 
 

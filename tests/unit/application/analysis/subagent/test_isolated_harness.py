@@ -66,7 +66,7 @@ async def test_h3_subagent_timeout_watchdog():
     runner = IsolatedSubagentRunner()
 
     async def slow_execution(messages, tools, system_prompt, **kwargs):
-        await asyncio.sleep(5.0)
+        await asyncio.Event().wait()
         return MockResponse(content=[MockBlock("text", text="Late")], stop_reason="end_turn")
 
     client.mock_run.side_effect = slow_execution
@@ -77,7 +77,7 @@ async def test_h3_subagent_timeout_watchdog():
         system_prompt="Specialist",
         messages=[{"role": "user", "content": "Start"}],
         tools=[],
-        timeout=1,  # 1 second timeout
+        timeout=0.01,  # Short timeout for test
     )
 
     assert result["success"] is False

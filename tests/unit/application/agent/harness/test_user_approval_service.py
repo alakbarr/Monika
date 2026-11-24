@@ -59,10 +59,10 @@ async def test_approval_granted_by_answerer():
 
 @pytest.mark.asyncio
 async def test_approval_timeout_fails_closed():
-    service = UserApprovalService(default_timeout_seconds=0.05)
+    service = UserApprovalService(default_timeout_seconds=0.005)
 
     async def slow_answerer(action: str, desc: str, details: dict) -> ApprovalOutcome:
-        await asyncio.sleep(0.5)  # Exceeds timeout
+        await asyncio.Event().wait()
         return ApprovalOutcome.ALLOWED_ONCE
 
     service.register_answerer(slow_answerer)
@@ -70,7 +70,7 @@ async def test_approval_timeout_fails_closed():
     outcome = await service.request_approval(
         action_type="modify_broker_settings",
         description="Alter MT5 leverage",
-        timeout_seconds=0.05,
+        timeout_seconds=0.005,
     )
     # Slow answerer must fail closed
     assert outcome == ApprovalOutcome.UNAVAILABLE

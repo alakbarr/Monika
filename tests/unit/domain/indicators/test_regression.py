@@ -196,10 +196,11 @@ def test_hrp_psd_projection_and_variance_stability():
     """Verify that HRP allocation does not concentrate 99% into a cluster with zero/degenerate variance."""
     dates = pd.date_range("2026-01-01", periods=20, freq="1D")
     # Asset C has constant 0 returns (zero variance)
+    rng = np.random.default_rng(42)
     returns_df = pd.DataFrame(
         {
-            "A": np.random.normal(0, 0.01, 20),
-            "B": np.random.normal(0, 0.02, 20),
+            "A": rng.normal(0, 0.01, 20),
+            "B": rng.normal(0, 0.02, 20),
             "C": [0.0] * 20,
         },
         index=dates,

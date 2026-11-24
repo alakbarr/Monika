@@ -183,7 +183,7 @@ async def test_xti_pairs_rejects_non_stationary_trending_spread():
     # Generate 30 days of stochastic trending spread (random walk with drift: non-stationary & full rank)
     import numpy as np
 
-    rng = np.random.RandomState(42)
+    rng = np.random.default_rng(42)
     noise = rng.normal(0.0, 0.5, 30)
     brent_data = []
     xti_data = []

@@ -131,9 +131,9 @@ async def test_unified_registry_dispatch_async_and_sync():
 async def test_unified_registry_timeout():
     registry = UnifiedToolRegistry(load_builtins_on_demand=False)
 
-    @registry.register(name="slow_tool", category="CORE", input_model=_SlowArgs, timeout_seconds=0.1)
+    @registry.register(name="slow_tool", category="CORE", input_model=_SlowArgs, timeout_seconds=0.01)
     async def slow_tool(args: _SlowArgs) -> str:
-        await asyncio.sleep(0.5)
+        await asyncio.Event().wait()
         return "done"
 
     res = await registry.dispatch("slow_tool", {})

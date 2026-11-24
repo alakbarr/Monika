@@ -456,13 +456,13 @@ async def test_fallback_swap_timeout_and_legacy_tool_executor_override() -> None
         model = "gpt-4o"
 
         async def run_tool_agent(self, *args, **kwargs):
-            await asyncio.sleep(2.0)
+            await asyncio.Event().wait()
             return MockResponse(content=[MockBlock("text", text="too late")], stop_reason="end_turn")
 
     timeout_loop = UnifiedAgentLoop(
         llm_client=_FailingPrimary(),
         fallback_client=_HangingFallback(),
-        per_turn_timeout_seconds=0.08,
+        per_turn_timeout_seconds=0.01,
     )
     res_timeout = await timeout_loop.run_loop(
         session=None,
@@ -470,7 +470,7 @@ async def test_fallback_swap_timeout_and_legacy_tool_executor_override() -> None
         messages=[{"role": "user", "content": "Hello"}],
         tools=[],
         max_turns=1,
-        timeout_seconds=0.08,
+        timeout_seconds=0.01,
     )
     assert res_timeout.success is False
     assert "timeout" in (res_timeout.error or "").lower() or "timed out" in (res_timeout.error or "").lower()

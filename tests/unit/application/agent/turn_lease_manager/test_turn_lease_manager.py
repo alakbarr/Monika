@@ -31,13 +31,24 @@ async def test_lease_collision_denial():
 
 
 @pytest.mark.asyncio
-async def test_lease_expiration():
+async def test_lease_expiration(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import monika.application.agent.turn_lease_manager as tlm_mod
+
+    cur = [datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)]
+
+    class _FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cur[0] if tz is not None else cur[0].replace(tzinfo=None)
+
+    monkeypatch.setattr(tlm_mod, "datetime", _FakeDatetime)
     manager = SymbolTurnLeaseManager()
     # Acquire with tiny TTL
     await manager.acquire_lease("GBPUSD", "worker_1", ttl_seconds=0.05)
     assert await manager.is_symbol_leased("GBPUSD") is True
 
-    await asyncio.sleep(0.08)
+    cur[0] += timedelta(seconds=0.08)
     assert await manager.is_symbol_leased("GBPUSD") is False
 
     # After expiry, worker_2 can acquire

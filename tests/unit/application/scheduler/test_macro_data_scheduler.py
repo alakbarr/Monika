@@ -274,13 +274,13 @@ class TestMacroDataScheduler:
         scheduler = MacroDataScheduler(settings)
         scheduler.refresh_macro_data = AsyncMock(return_value={"status": "ok"})
 
+        import contextlib
+
         task = asyncio.create_task(scheduler.start())
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         assert scheduler._running is True
         scheduler.stop()
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
         assert scheduler._running is False

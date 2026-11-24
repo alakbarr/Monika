@@ -119,7 +119,7 @@ async def test_approval_hub_workflow():
     assert keyboard[0][0]["callback_data"] == f"appr_yes:{req_l2.token}"
 
     async def approve_delayed():
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         hub.decide(req_l2.token, approved=True, user_id="admin_user_01", reason="Manually verified.")
 
     asyncio.create_task(approve_delayed())

@@ -781,11 +781,9 @@ async def test_emergency_manager_full_coverage() -> None:
         patch.object(em_mod, "get_session", side_effect=lambda: _make_cm_session(_FakeSession(fail_execute=True))),
         patch.object(em_mod, "safe_commit", AsyncMock()),
         patch("asyncio.sleep", AsyncMock()),
+        pytest.raises(RuntimeError, match="fake session execute error"),
     ):
-        try:
-            await em_no_mt5.kill_switch(reason="test_ks2")
-        except Exception:
-            pass
+        await em_no_mt5.kill_switch(reason="test_ks2")
 
     # 7. resume_trading without session
     with (

@@ -355,17 +355,20 @@ def test_lesson_consolidator_filters_sound_process_normal_variance():
 # =========================================================================
 @pytest.mark.asyncio
 async def test_notifier_flush_outbox_loop_executes_without_name_error():
+    import contextlib
     from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
     notifier = AgentNotifier()
-    with patch.object(notifier, "flush_outbox", new_callable=AsyncMock) as mock_flush:
-        mock_flush.return_value = 0
-        # Run flush_outbox_loop briefly and cancel it
-        task = asyncio.create_task(notifier.flush_outbox_loop(interval_seconds=0.01))
-        await asyncio.sleep(0.05)
+    flushed = asyncio.Event()
+
+    async def _on_flush():
+        flushed.set()
+        return 0
+
+    with patch.object(notifier, "flush_outbox", side_effect=_on_flush) as mock_flush:
+        task = asyncio.create_task(notifier.flush_outbox_loop(interval_seconds=0.001))
+        await asyncio.wait_for(flushed.wait(), timeout=1.0)
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
         assert mock_flush.call_count >= 1

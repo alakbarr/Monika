@@ -143,8 +143,14 @@ async def test_active_calendar_poller_scraper_close():
     poller.running = True
     poller.poll_interval = 0.01
 
+    polled = asyncio.Event()
+
+    def _fail_fetch(*_a, **_kw):
+        polled.set()
+        raise Exception("Inv fail")
+
     mock_investing = MagicMock()
-    mock_investing.fetch_events.side_effect = Exception("Inv fail")
+    mock_investing.fetch_events.side_effect = _fail_fetch
     mock_investing.close = MagicMock()
 
     mock_session = create_mock_async_session()
@@ -168,7 +174,7 @@ async def test_active_calendar_poller_scraper_close():
 
         # Test poller loop termination without leaking browser
         task = asyncio.create_task(poller._poll_for_events(datetime.now(timezone.utc)))
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(polled.wait(), timeout=1.0)
         poller.running = False
         await task
 

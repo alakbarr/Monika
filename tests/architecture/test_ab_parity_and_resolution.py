@@ -8,8 +8,10 @@ Compares:
   justification acceptance, resilient debate evaluation, and safety preservation.
 """
 
-import asyncio
-from unittest.mock import AsyncMock, MagicMock
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -19,88 +21,203 @@ from monika.domain.macro.regime_classifier import MacroRegime, RegimeClassifier
 # ==============================================================================
 # A/B Test 1: USDJPY Risk Geometry (Empty Set Deadlock Resolution)
 # ==============================================================================
-def test_ab_usdjpy_risk_geometry():
+@pytest.mark.asyncio
+async def test_ab_usdjpy_risk_geometry():
     """
-    Simulates USDJPY market conditions during pre-FOMC consolidation:
-    H4 ATR = 0.32626
-    5-day ADR = 0.71800
-    Minimum SL multiple = 1.0x ATR
-    Standard SL ceiling = 35% ADR = 0.25130 (or 40% = 0.28720)
+    Verifies real production USDJPY ATR/ADR harmonization during pre-FOMC consolidation:
+    H4 ATR = 0.32626, 5-day ADR = 0.71800, min SL = 1.0x ATR (0.32626),
+    raw 35% ADR SL ceiling = 0.25130 (< raw_min_sl).
+    Production `compute_daily_range_context` and `SubmissionBracketValidator` must
+    harmonize the SL ceiling so a valid 0.35 SL passes while an oversized SL fails.
     """
+    from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
+    from monika.application.analysis.tools.mixins.submission_bracket_validator import SubmissionBracketValidator
+
     atr = 0.32626
     adr = 0.71800
-    min_sl_mult = 1.0
-    raw_min_sl = atr * min_sl_mult  # 0.32626
+    raw_min_sl = atr * 1.0
+    unharmonized_sl_max = adr * 0.35  # 0.25130 < 0.32626
+    assert raw_min_sl > unharmonized_sl_max
 
-    # --- VARIANT A (Baseline Logic): Unharmonized ---
-    sl_max_a = adr * 0.35  # 0.2513
-    # Check if a candidate distance (e.g. 0.33) could ever be accepted
-    # Condition: raw_min_sl <= dist <= sl_max_a * 1.05
-    is_valid_range_a = raw_min_sl <= (sl_max_a * 1.05)
-    assert not is_valid_range_a, "Variant A must produce an empty set deadlock (raw_min_sl > sl_max)"
+    # 1. Verify production DailyRangeCalculator harmonizes ADR ceiling when H4 ATR > 35% ADR
+    now = datetime(2026, 6, 10, 10, 0, tzinfo=timezone.utc)
+    d1_bars = [
+        {
+            "timestamp": now - timedelta(days=offset),
+            "open": 150.0,
+            "high": 150.0 + adr,
+            "low": 150.0,
+            "close": 150.3,
+        }
+        for offset in range(7)
+    ]
+    fake_repo = MagicMock()
+    fake_repo.get_ohlcv_bars_window = AsyncMock(return_value=d1_bars)
+    fake_repo.get_ohlcv_bars = AsyncMock(return_value=[])
 
-    # --- VARIANT B (Harmonized Logic): Dynamic Squeeze Harmonization ---
-    sl_max_b = adr * 0.35
-    if raw_min_sl > sl_max_b:
-        sl_max_b = max(sl_max_b, raw_min_sl * 1.25)  # Harmonized to ~0.4078
+    with (
+        patch(
+            "monika.application.analysis.calculators.daily_range_calculator.get_analysis_data_port",
+            return_value=fake_repo,
+        ),
+        patch(
+            "monika.application.analysis.calculators.daily_range_calculator.get_timesfm_engine",
+            return_value=None,
+        ),
+    ):
+        calc_adr_ctx = await compute_daily_range_context(
+            session=MagicMock(),
+            symbol="USDJPY",
+            settings={},
+            as_of=now,
+            lookback_days=5,
+            atr_h4=atr,
+        )
 
-    is_valid_range_b = raw_min_sl <= (sl_max_b * 1.05)
-    assert is_valid_range_b, "Variant B must successfully harmonize SL ceiling to accommodate ATR noise floor"
-    assert sl_max_b >= raw_min_sl, "Harmonized ceiling must be strictly greater than or equal to minimum SL floor"
+    assert calc_adr_ctx["atr_harmonized"] is True
+    assert calc_adr_ctx["target_sl_max_distance"] >= raw_min_sl * 1.25 - 1e-6
+
+    # 2. Verify SubmissionBracketValidator harmonizes unharmonized ADR ceiling & validates real brackets
+    fake_store = MagicMock()
+    fake_store.get_system_config_value = AsyncMock(return_value=None)
+    validator = SubmissionBracketValidator(lambda: fake_store)
+
+    class _DummyCtx:
+        session = MagicMock()
+        settings = {"trading": {"risk": {"intraday_range_strategy_enabled": True, "strict_structural_mapping": False}}}
+
+        @staticmethod
+        def _preflight_bracket_align(*args, **kwargs):
+            return SubmissionBracketValidator.preflight_bracket_align(*args, **kwargs)
+
+    ctx = _DummyCtx()
+    unharmonized_adr = {
+        "lookback_days": 5,
+        "adr": adr,
+        "target_sl_max_distance": unharmonized_sl_max,
+        "target_tp_min_distance": adr * 0.50,
+        "target_tp_max_distance": adr * 0.80,
+        "band_tolerance_pct": 0.10,
+        "entry_allowed": True,
+        "session_recommendation": "full_target",
+        "room_remaining_pct": 0.80,
+    }
+
+    errors_ok: list[str] = []
+    inp_ok = {"stop_loss": 149.65, "take_profit": 150.70}
+    sl_out, tp_out, min_sl, harmonized_adr, rationale_out = await validator._validate_sl_tp_geometry(
+        ctx=ctx,
+        store=fake_store,
+        symbol="USDJPY",
+        decision="buy",
+        entry_price=150.00,
+        sl_price=149.65,  # dist = 0.35 (between 0.32626 and harmonized 0.4078)
+        tp_price=150.70,  # dist = 0.70 (R:R = 2.0)
+        atr_val=atr,
+        using_atr_fallback=False,
+        adr_ctx=unharmonized_adr,
+        min_rr=1.5,
+        inp=inp_ok,
+        errors=errors_ok,
+        rationale="USDJPY structural buy",
+    )
+    assert harmonized_adr is not None
+    assert harmonized_adr["target_sl_max_distance"] >= raw_min_sl * 1.25 - 1e-6
+    assert min_sl >= raw_min_sl - 1e-6
+
+    await validator._validate_adr_bands(
+        ctx=ctx,
+        symbol="USDJPY",
+        decision="buy",
+        confidence=0.75,
+        rationale=rationale_out,
+        entry_price=150.00,
+        sl_price=sl_out,
+        tp_price=tp_out,
+        atr_val=atr,
+        adr_ctx=harmonized_adr,
+        min_sl_from_atr=min_sl,
+        is_preverified_bracket=False,
+        inp=inp_ok,
+        errors=errors_ok,
+    )
+    assert errors_ok == [], f"Valid harmonized USDJPY bracket unexpectedly rejected: {errors_ok}"
+
+    # Negative invariant: SL exceeding harmonized ceiling (+10% tolerance) must still fail closed
+    errors_wide: list[str] = []
+    await validator._validate_adr_bands(
+        ctx=ctx,
+        symbol="USDJPY",
+        decision="buy",
+        confidence=0.75,
+        rationale="Oversized stop",
+        entry_price=150.00,
+        sl_price=149.40,  # dist = 0.60 > 0.407825 * 1.10
+        tp_price=150.70,
+        atr_val=atr,
+        adr_ctx=harmonized_adr,
+        min_sl_from_atr=min_sl,
+        is_preverified_bracket=False,
+        inp={"stop_loss": 149.40, "take_profit": 150.70},
+        errors=errors_wide,
+    )
+    assert any("SL too wide" in err for err in errors_wide)
 
 
 # ==============================================================================
 # A/B Test 2: XAUUSD Priced-In Conflict Resolution
 # ==============================================================================
-def test_ab_xauusd_priced_in_conflict_resolution():
+@pytest.mark.asyncio
+async def test_ab_xauusd_priced_in_conflict_resolution():
     """
-    Simulates XAUUSD analysis where Stage 1 scored priced_in=7/10
-    and Stage 2 scored priced_in=5/10 with detailed narrative justification.
+    Exercises production `ToolExecutor._cross_validate_priced_in` for XAUUSD where
+    Stage 1 scored priced_in=7/10 and Stage 2 scored priced_in=5/10 (gap=2):
+    unjustified gap must trigger PRICED-IN ASSESSMENT CONFLICT, while detailed
+    narrative justification must be accepted with audit annotation.
     """
-    brief_pi = 7
-    submitted_pi = 5
-    gap = abs(brief_pi - submitted_pi)
-    assert gap == 2
+    from monika.application.analysis.tools.executor import ToolExecutor
+    from tests.conftest import create_mock_async_session
 
+    mock_session = create_mock_async_session()
+    executor = ToolExecutor(mock_session)
+    mock_brief = SimpleNamespace(
+        structured_json=json.dumps(
+            {
+                "priced_in_assessment": {"priced_in_score": 7},
+                "asset_priced_in_scores": {"XAUUSD": 7},
+            }
+        )
+    )
+
+    # Variant A (Unjustified gap == 2): must fail validation with PRICED-IN ASSESSMENT CONFLICT
+    errors_a: list[str] = []
+    await executor._cross_validate_priced_in(
+        symbol="XAUUSD",
+        decision="sell",
+        rationale="Shorting gold below resistance on H4.",
+        inp={"priced_in_score": 5},
+        errors=errors_a,
+        brief_row=mock_brief,
+    )
+    assert any("PRICED-IN ASSESSMENT CONFLICT" in err for err in errors_a)
+
+    # Variant B (Resolved production logic): narrative justification accepts gap == 2
     rationale_with_justification = (
         "CONFLUENCE SCORECARD FOR XAUUSD: PRICED-IN GAP JUSTIFICATION: "
         "Automated subscores total 1/9 but I set priced_in_score=5 because gold has idiosyncratic "
         "safe haven demand against Middle East escalation that lags nominal Treasury yield increases."
     )
-
-    # --- VARIANT A (Legacy Logic): Strict Hard Error on gap >= 2 ---
-    errors_a = []
-    if gap >= 2:
-        errors_a.append(f"PRICED-IN ASSESSMENT CONFLICT: Stage 1={brief_pi}, asset={submitted_pi}")
-    assert len(errors_a) > 0, "Variant A must falsely reject the trade with a blocking validation error"
-
-    # --- VARIANT B (Resolved Logic): Checks Narrative Justification ---
-    errors_b = []
-    rat_lower = rationale_with_justification.lower()
-    has_justification = any(
-        k in rat_lower
-        for k in [
-            "priced-in gap justification",
-            "priced_in",
-            "priced in",
-            "justification for",
-            "macro divergence",
-            "stage 1",
-            "idiosyncratic",
-            "independent justification",
-        ]
+    errors_b: list[str] = []
+    accepted_rationale_b, _ = await executor._cross_validate_priced_in(
+        symbol="XAUUSD",
+        decision="sell",
+        rationale=rationale_with_justification,
+        inp={"priced_in_score": 5},
+        errors=errors_b,
+        brief_row=mock_brief,
     )
-
-    accepted_rationale_b = rationale_with_justification
-    if gap == 2 and has_justification:
-        accepted_rationale_b += (
-            f"\n\n[SYSTEM: Priced-in gap ({gap}) acknowledged and accepted based on rationale context.]"
-        )
-    elif gap >= 2 and not has_justification:
-        errors_b.append(f"PRICED-IN ASSESSMENT CONFLICT: Stage 1={brief_pi}, asset={submitted_pi}")
-
-    assert len(errors_b) == 0, "Variant B must accept the trade when valid narrative justification is provided"
-    assert "[SYSTEM: Priced-in gap (2) acknowledged and accepted" in accepted_rationale_b
+    assert errors_b == []
+    assert "[SYSTEM: Priced-in gap (2) acknowledged and accepted based on rationale context.]" in accepted_rationale_b
 
 
 # ==============================================================================

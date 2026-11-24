@@ -94,7 +94,7 @@ async def test_effect_gate_releases_lock_during_io_and_cancels_in_flight():
         nonlocal cancelled
         started.set()
         try:
-            await asyncio.sleep(5.0)
+            await asyncio.Event().wait()
             return "unexpected"
         except asyncio.CancelledError:
             cancelled = True

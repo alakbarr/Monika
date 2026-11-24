@@ -92,7 +92,7 @@ async def test_fallback_client_wrapper_per_model_timeout():
     client_hang = MagicMock()
 
     async def _hang(*args, **kwargs):
-        await asyncio.sleep(10.0)
+        await asyncio.Event().wait()
         return {"success": True, "final_text": "hang"}
 
     client_hang.run_agent = AsyncMock(side_effect=_hang)
@@ -112,7 +112,7 @@ async def test_fallback_client_wrapper_per_model_timeout():
     ):
         # Pass small _per_model_timeout for test speed
         result = await wrapper.run_agent(
-            session=MagicMock(), system_prompt="sys", user_message="user", tools=[], _per_model_timeout=0.1
+            session=MagicMock(), system_prompt="sys", user_message="user", tools=[], _per_model_timeout=0.01
         )
         assert result["success"] is True
         assert result["final_text"] == "fast_success"

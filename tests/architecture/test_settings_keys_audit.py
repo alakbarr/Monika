@@ -34,7 +34,24 @@ def test_flatten_dict_nested():
     }
 
 
-def test_audit_settings_keys_script_exports():
+def test_audit_settings_keys_against_settings_example(capsys):
     mod = _load_audit_script()
     assert callable(mod.flatten_dict)
     assert callable(mod.audit_keys)
+
+    repo_root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
+    example_yaml = repo_root / "config" / "settings.example.yaml"
+    assert example_yaml.is_file()
+
+    result = mod.audit_keys(settings_path=example_yaml)
+    captured = capsys.readouterr().out
+
+    assert "Loaded" in captured
+    assert "Found" in captured
+    assert result["settings_path"] == str(example_yaml)
+    assert {"trading", "paper_trading", "analysis", "execution", "database", "security"}.issubset(result["root_keys"])
+    assert "paper_trading.enabled" in result["valid_keys"]
+    assert len(result["valid_keys"]) >= 100
+    assert {"trading", "analysis", "execution", "paper_trading"}.issubset(result["code_keys"])
+    assert "trading" not in result["missing_root"]
+    assert "paper_trading" not in result["missing_root"]

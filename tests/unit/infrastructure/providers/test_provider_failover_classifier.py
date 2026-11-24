@@ -128,14 +128,17 @@ async def test_streaming_heartbeat_monitor():
     from monika.infrastructure.llm.rate_limiting.streaming import StreamingHeartbeatMonitor
 
     pulse_count = 0
+    two_pulses = asyncio.Event()
 
     def on_touch():
         nonlocal pulse_count
         pulse_count += 1
+        if pulse_count >= 2:
+            two_pulses.set()
 
-    monitor = StreamingHeartbeatMonitor(interval=0.05, touch_fn=on_touch)
+    monitor = StreamingHeartbeatMonitor(interval=0.002, touch_fn=on_touch)
     monitor.start()
-    await asyncio.sleep(0.20)
+    await asyncio.wait_for(two_pulses.wait(), timeout=1.0)
     await monitor.astop()
 
     assert pulse_count >= 2

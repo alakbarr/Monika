@@ -22,12 +22,12 @@ class MockPlugin:
         self.drained = False
 
     async def on_stop(self):
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         self.is_running = False
         self.drained = True
 
     async def on_start(self):
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         self.is_running = True
 
 
@@ -85,10 +85,10 @@ async def test_safe_dispatch_hook_timeout_and_error_handling():
 
     # 3. Hook that exceeds timeout
     async def slow_hook():
-        await asyncio.sleep(0.5)
+        await asyncio.Event().wait()
         return "too_late"
 
-    res_slow = await safe_dispatch_hook(slow_hook, timeout_sec=0.1, default="timeout_fallback")
+    res_slow = await safe_dispatch_hook(slow_hook, timeout_sec=0.01, default="timeout_fallback")
     assert res_slow == "timeout_fallback"
 
 

@@ -64,16 +64,22 @@ def test_content_distiller_disk_spill_and_partitioning(tmp_path):
 async def test_search_memo_single_flight_coalescing():
     memo = SearchMemo()
     call_count = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
 
     async def expensive_search():
         nonlocal call_count
         call_count += 1
-        await asyncio.sleep(0.1)
+        started.set()
+        await release.wait()
         return {"query": "US 10Y Yield", "results": [{"title": "Treasury Rally", "url": "https://ust.gov"}]}
 
     # Launch two concurrent identical searches
     t1 = asyncio.create_task(memo.execute_coalesced("key_1", expensive_search))
     t2 = asyncio.create_task(memo.execute_coalesced("key_1", expensive_search))
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    release.set()
 
     res1, res2 = await asyncio.gather(t1, t2)
 

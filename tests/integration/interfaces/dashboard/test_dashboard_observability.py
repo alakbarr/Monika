@@ -8,11 +8,13 @@ Unit tests for Phase 2: RBAC Middleware, Config Editor, Sessions, and Agent Chat
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from monika.interfaces.dashboard.api import (
     app,
@@ -439,10 +441,8 @@ def test_websocket_handshake_error_formatting_on_timeout(client, caplog):
             import logging
 
             with caplog.at_level(logging.WARNING):
-                try:
+                with contextlib.suppress(WebSocketDisconnect):
                     with client.websocket_connect("/ws/live-feed"):
                         pass
-                except Exception:
-                    pass
 
                 assert any("timed out waiting for authenticate message" in record.message for record in caplog.records)

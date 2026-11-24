@@ -51,22 +51,27 @@ class TestStreamingMessageEdit:
     """Tests for token streaming, throttling, cursor display, and sanitization."""
 
     @pytest.mark.asyncio
-    async def test_stream_response_throttling_and_cursor(self):
-        """Verify stream edits are throttled to >= 500ms and cursor is stripped on completion."""
+    async def test_stream_response_throttling_and_cursor(self, monkeypatch):
+        """Verify stream edits are throttled and cursor is stripped on completion."""
+        from types import SimpleNamespace
+        import monika.core.streaming.omnichannel_streamer as os_mod
+
+        now = [100.0]
+        monkeypatch.setattr(os_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
         agent = ChatAgent(settings={}, user_id=123)
 
         mock_sent_msg = AsyncMock()
         mock_update = MagicMock()
         mock_update.message.reply_text = AsyncMock(return_value=mock_sent_msg)
 
-        # Generator that yields chunks with small delays
+        # Generator that yields chunks while advancing virtual monotonic clock
         async def mock_generator():
             yield "Halo! "
-            await asyncio.sleep(0.05)
+            now[0] += 0.05
             yield "Ini adalah "
-            await asyncio.sleep(0.05)
+            now[0] += 0.05
             yield "hasil analisis "
-            await asyncio.sleep(0.55)  # Triggers throttle interval
+            now[0] += 1.3  # Triggers throttle interval
             yield "pasar terkini."
 
         result = await agent._stream_response(mock_update, None, mock_generator())
@@ -86,11 +91,15 @@ class TestStreamingMessageEdit:
         assert calls[-1][1].get("parse_mode") == "HTML"
 
     @pytest.mark.asyncio
-    async def test_stream_response_handles_retry_after(self):
+    async def test_stream_response_handles_retry_after(self, monkeypatch):
         """Verify RetryAfter exception pauses and retries editing without crashing."""
+        from types import SimpleNamespace
+        import monika.core.streaming.omnichannel_streamer as os_mod
         from telegram.error import RetryAfter
         from datetime import timedelta
 
+        now = [100.0]
+        monkeypatch.setattr(os_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
         agent = ChatAgent(settings={}, user_id=123)
         mock_sent_msg = AsyncMock()
         mock_update = MagicMock()
@@ -105,7 +114,7 @@ class TestStreamingMessageEdit:
 
         async def mock_generator():
             yield "Kalimat pertama panjang yang memenuhi syarat buffer lebih dari 20 karakter."
-            await asyncio.sleep(0.55)
+            now[0] += 1.3
             yield " Kalimat kedua."
 
         result = await agent._stream_response(mock_update, None, mock_generator())
@@ -113,10 +122,14 @@ class TestStreamingMessageEdit:
         assert "Kalimat kedua" in result
 
     @pytest.mark.asyncio
-    async def test_stream_response_handles_bad_request(self):
+    async def test_stream_response_handles_bad_request(self, monkeypatch):
         """Verify BadRequest (e.g. message unchanged) is safely ignored."""
+        from types import SimpleNamespace
+        import monika.core.streaming.omnichannel_streamer as os_mod
         from telegram.error import BadRequest
 
+        now = [100.0]
+        monkeypatch.setattr(os_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
         agent = ChatAgent(settings={}, user_id=123)
         mock_sent_msg = AsyncMock()
         mock_update = MagicMock()
@@ -129,7 +142,7 @@ class TestStreamingMessageEdit:
 
         async def mock_generator():
             yield "Kalimat dengan panjang lebih dari dua puluh karakter."
-            await asyncio.sleep(0.55)
+            now[0] += 1.3
             yield " Lanjutan teks."
 
         result = await agent._stream_response(mock_update, None, mock_generator())

@@ -19,7 +19,8 @@ async def test_debate_parallel_execution():
         nonlocal concurrent_active, max_concurrent
         concurrent_active += 1
         max_concurrent = max(max_concurrent, concurrent_active)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         concurrent_active -= 1
         return {"claim": "bullish", "strength_score": 7}
 

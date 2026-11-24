@@ -9,6 +9,7 @@ Unit Tests for Phase 4:
   3. TerminalGuard (Cloud IMDS SSRF blocklist & de-obfuscation quote masking)
 """
 
+import contextlib
 import os
 import tempfile
 import time
@@ -34,10 +35,8 @@ def temp_cron_db():
     os.close(fd)
     yield path
     if os.path.exists(path):
-        try:
+        with contextlib.suppress(OSError):
             os.remove(path)
-        except Exception:
-            pass
 
 
 @pytest.fixture
@@ -46,10 +45,8 @@ def temp_pairing_file():
     os.close(fd)
     yield path
     if os.path.exists(path):
-        try:
+        with contextlib.suppress(OSError):
             os.remove(path)
-        except Exception:
-            pass
 
 
 # ==============================================================================

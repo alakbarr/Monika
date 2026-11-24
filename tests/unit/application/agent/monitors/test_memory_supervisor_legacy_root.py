@@ -95,39 +95,57 @@ def test_readonly_replay_cache_compaction_target(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_memory_supervisor_lifecycle():
-    supervisor = MemorySupervisor(interval_seconds=0.05, compact_mb=10.0)
+    supervisor = MemorySupervisor(interval_seconds=0.002, compact_mb=10.0)
+    iterated = asyncio.Event()
+    orig_get_rss = supervisor.get_rss_mb
+
+    def _track_rss() -> float:
+        iterated.set()
+        return orig_get_rss()
+
+    supervisor.get_rss_mb = _track_rss
     task = supervisor.start()
     assert task is not None
     assert not task.done()
 
-    # Let loop run for a short duration
-    await asyncio.sleep(0.12)
-
+    await asyncio.wait_for(iterated.wait(), timeout=1.0)
     supervisor.stop()
-    await asyncio.sleep(0.02)
+    await asyncio.wait_for(task, timeout=1.0)
     assert task.done()
 
 
 @pytest.mark.asyncio
 async def test_memory_supervisor_cooldown_throttling():
     supervisor = MemorySupervisor(
-        interval_seconds=0.02,
+        interval_seconds=0.002,
         warn_mb=1.0,
         compact_mb=2.0,
         hard_limit_mb=3.0,
         cooldown_seconds=60.0,
     )
     stop_event = asyncio.Event()
+    cycles = 0
+    two_cycles = asyncio.Event()
+    orig_get_rss = supervisor.get_rss_mb
 
+    def _track_rss() -> float:
+        nonlocal cycles
+        cycles += 1
+        if cycles >= 2:
+            two_cycles.set()
+        return orig_get_rss()
+
+    supervisor.get_rss_mb = _track_rss
     task = asyncio.create_task(supervisor.run_loop(stop_event=stop_event))
-    await asyncio.sleep(0.08)
+    await asyncio.wait_for(two_cycles.wait(), timeout=1.0)
 
-    # First critical log timestamp should be set
+    # First critical log timestamp should be set and remain identical across cycles due to 60s cooldown
     assert supervisor._last_critical_log_time > 0.0
     first_log_time = supervisor._last_critical_log_time
 
-    # Run for another cycle, timestamp must remain identical due to 60s cooldown
-    await asyncio.sleep(0.05)
+    cycles_before = cycles
+    while cycles == cycles_before:
+        await asyncio.sleep(0)
     assert supervisor._last_critical_log_time == first_log_time
 
     stop_event.set()

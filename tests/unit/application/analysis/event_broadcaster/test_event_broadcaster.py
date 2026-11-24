@@ -46,14 +46,16 @@ def test_event_broadcaster_coroutine_function_without_loop_no_warning():
 @pytest.mark.asyncio
 async def test_event_broadcaster_coroutine_function_with_loop():
     received = []
+    delivered = asyncio.Event()
 
     async def async_listener(event_type, payload):
         received.append((event_type, payload))
+        delivered.set()
 
     register_event_listener(async_listener)
     try:
         emit_analysis_event("test_async_event", {"key": "val"})
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(delivered.wait(), timeout=1.0)
         assert len(received) == 1
         assert received[0][0] == "test_async_event"
         assert received[0][1]["key"] == "val"

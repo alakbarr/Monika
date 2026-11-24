@@ -110,7 +110,7 @@ async def test_m6_turn_interruption():
     # Simulate long running task
     async def long_running_task():
         try:
-            await asyncio.sleep(10.0)
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             return "cancelled"
 

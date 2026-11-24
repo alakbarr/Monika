@@ -121,7 +121,13 @@ async def test_order_emulator_breakeven_and_trailing_sell():
 @pytest.mark.asyncio
 async def test_order_emulator_event_bus_integration():
     bus = EventBus()
-    mock_adjust = AsyncMock(return_value={"success": True})
+    adjusted = asyncio.Event()
+
+    async def _on_adjust(*_a, **_kw):
+        adjusted.set()
+        return {"success": True}
+
+    mock_adjust = AsyncMock(side_effect=_on_adjust)
     emulator = ClientOrderEmulator(
         event_bus=bus,
         on_sl_adjustment=mock_adjust,
@@ -136,8 +142,8 @@ async def test_order_emulator_event_bus_integration():
     tick = TickPriceEvent(symbol="BTCUSD", bid=51200.0, ask=51205.0, last=51200.0)
     await bus.publish(tick)
 
-    # Allow event queue dispatch
-    await asyncio.sleep(0.05)
+    # Wait deterministically for event queue dispatch
+    await asyncio.wait_for(adjusted.wait(), timeout=1.0)
     mock_adjust.assert_called_once()
     args, kwargs = mock_adjust.call_args
     assert args[0] == 301

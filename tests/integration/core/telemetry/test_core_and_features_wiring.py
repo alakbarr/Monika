@@ -398,13 +398,18 @@ async def test_temporal_validator_no_outer_rollback_and_subprocess_sanitizes_env
 # ---------------------------------------------------------------------------
 
 
-def test_feature1_cross_loop_and_eviction_ownership_safety():
+def test_feature1_cross_loop_and_eviction_ownership_safety(monkeypatch):
+    from types import SimpleNamespace
+    import monika.core.streaming.streaming_lease as lease_mod
+
+    now = [100.0]
+    monkeypatch.setattr(lease_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
     coord = StreamWriterLeaseCoordinator(default_duration_sec=0.05)
 
     async def _run_short():
         async with coord.acquire_lease("ws:test_loop", owner="w1", timeout_sec=1.0, duration_sec=0.05) as h:
             assert h.is_valid
-            await asyncio.sleep(0.08)
+            now[0] += 0.08
             # Evict expired lease while acquiring new one
             async with coord.acquire_lease("ws:test_loop", owner="w2", timeout_sec=1.0, duration_sec=1.0) as h2:
                 assert h2.is_valid

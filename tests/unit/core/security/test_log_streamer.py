@@ -80,12 +80,23 @@ def test_parse_log_line_level():
 
 
 @pytest.mark.asyncio
-async def test_log_streamer_incremental_tailing():
+async def test_log_streamer_incremental_tailing(monkeypatch):
+    import contextlib
+    import monika.application.services.log_stream_service as lss_mod
+
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
         log_file = Path(tmp_dir) / "agent_runtime.log"
         log_file.write_text("2026-09-27 00:00:00 [INFO] Initial startup line\n")
 
         streamer = LogStreamer(log_file, min_level="WARNING")
+        ready = asyncio.Event()
+        orig_sleep = asyncio.sleep
+
+        async def _fast_sleep(_delay: float) -> None:
+            ready.set()
+            await orig_sleep(0)
+
+        monkeypatch.setattr(lss_mod.asyncio, "sleep", _fast_sleep)
         gen = streamer.tail(poll_interval_seconds=0.04)
         streamed_lines = []
 
@@ -97,8 +108,8 @@ async def test_log_streamer_incremental_tailing():
 
         consumer_task = asyncio.create_task(_consumer())
 
-        # Give streamer a moment to initialize position
-        await asyncio.sleep(0.06)
+        # Wait deterministically until tail() has completed _init_stat() and entered its poll loop
+        await asyncio.wait_for(ready.wait(), timeout=1.0)
 
         # Append new lines (1 INFO should be ignored, 2 WARNING/ERROR should be emitted)
         with open(log_file, "a", encoding="utf-8") as f:
@@ -110,10 +121,8 @@ async def test_log_streamer_incremental_tailing():
         streamer.stop()
         await gen.aclose()
         consumer_task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await consumer_task
-        except asyncio.CancelledError, Exception:
-            pass
 
         assert len(streamed_lines) == 2
         assert "[WARNING]" in streamed_lines[0]

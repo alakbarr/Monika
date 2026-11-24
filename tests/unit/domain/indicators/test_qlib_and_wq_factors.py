@@ -66,8 +66,9 @@ def test_wq_alpha_002_safeguard_zero_volume_and_open():
     tickers = ["EURUSD", "GBPUSD"]
 
     # Wide DataFrames
-    close = pd.DataFrame(np.random.uniform(1.0, 1.2, size=(20, 2)), index=dates, columns=tickers)
-    open_ = pd.DataFrame(np.random.uniform(1.0, 1.2, size=(20, 2)), index=dates, columns=tickers)
+    rng = np.random.default_rng(42)
+    close = pd.DataFrame(rng.uniform(1.0, 1.2, size=(20, 2)), index=dates, columns=tickers)
+    open_ = pd.DataFrame(rng.uniform(1.0, 1.2, size=(20, 2)), index=dates, columns=tickers)
     # Zero volume in several rows
     volume = pd.DataFrame(np.zeros((20, 2)), index=dates, columns=tickers)
 

@@ -14,11 +14,29 @@ from monika.interfaces.telegram.command_router import DIRECT_COMMANDS, CommandTy
 
 
 @pytest.mark.asyncio
-async def test_turn_liveness_watchdog_generation_and_stall():
+async def test_turn_liveness_watchdog_generation_and_stall(monkeypatch):
+    from types import SimpleNamespace
+    import monika.application.agent.harness.turn_liveness as tl_mod
+
     stalls = []
+    stall_evt = asyncio.Event()
+    tick_evt = asyncio.Event()
+    mono = [100.0]
+    wall = [1000.0]
+    orig_sleep = asyncio.sleep
+
+    async def _virtual_sleep(delay: float) -> None:
+        mono[0] += delay
+        wall[0] += delay
+        tick_evt.set()
+        await orig_sleep(0)
+
+    monkeypatch.setattr(tl_mod, "time", SimpleNamespace(monotonic=lambda: mono[0], time=lambda: wall[0]))
+    monkeypatch.setattr(tl_mod, "_real_asyncio_sleep", _virtual_sleep)
 
     def on_hang(msg):
         stalls.append(msg)
+        stall_evt.set()
 
     watchdog = TurnLivenessWatchdog(
         turn_id="test_turn_1",
@@ -33,24 +51,35 @@ async def test_turn_liveness_watchdog_generation_and_stall():
         watchdog.record_activity("step_1", chunk_len=5)
         assert watchdog.generation == 5
 
-        # Advance generation continuously
-        for i in range(3):
-            await asyncio.sleep(0.06)
+        # Advance generation continuously across 3 virtual watchdog cycles
+        for _ in range(3):
+            tick_evt.clear()
+            await asyncio.wait_for(tick_evt.wait(), timeout=1.0)
             watchdog.advance_generation(2)
         assert watchdog.generation == 11
         assert len(stalls) == 0
 
-        # Now simulate a stream stall
-        await asyncio.sleep(0.35)
+        # Now simulate a stream stall without advancing generation
+        await asyncio.wait_for(stall_evt.wait(), timeout=1.0)
         assert len(stalls) > 0
         assert "generation stalled" in stalls[0]
 
 
 @pytest.mark.asyncio
-async def test_turn_liveness_watchdog_sleep_resume_detection():
+async def test_turn_liveness_watchdog_sleep_resume_detection(monkeypatch):
     """Verify watchdog detects OS sleep pause, re-baselines, and avoids deadlocks."""
+    import monika.application.agent.harness.turn_liveness as tl_mod
+
     cancel_evt = asyncio.Event()
     hangs = []
+    tick_evt = asyncio.Event()
+    orig_sleep = asyncio.sleep
+
+    async def _fast_sleep(_delay: float) -> None:
+        tick_evt.set()
+        await orig_sleep(0)
+
+    monkeypatch.setattr(tl_mod, "_real_asyncio_sleep", _fast_sleep)
 
     watchdog = TurnLivenessWatchdog(
         turn_id="test_sleep_turn",
@@ -75,8 +104,11 @@ async def test_turn_liveness_watchdog_sleep_resume_detection():
 
     with patch("time.time", side_effect=mock_time):
         watchdog.start()
-        await asyncio.sleep(0.15)
+        await asyncio.wait_for(tick_evt.wait(), timeout=1.0)
+        await orig_sleep(0)
         watchdog.stop()
+        if watchdog._watchdog_task:
+            await asyncio.gather(watchdog._watchdog_task, return_exceptions=True)
 
     assert not watchdog.hang_detected
     assert not cancel_evt.is_set()

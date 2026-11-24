@@ -252,12 +252,12 @@ async def test_r13_mechanical_fortress_closes_bypasses_and_timeouts() -> None:
     assert m.verify_integrity(b"unit-test-secret-key-0123456789abcdef") is False
 
     async def _hang(*_a, **_kw):
-        await asyncio.sleep(10.0)
+        await asyncio.Event().wait()
 
     sizer = PositionSizer(
         settings={"trading": {"paper_trading": {"enabled": False}}}, mt5_client=MagicMock(get_account_info=_hang)
     )
-    with patch("monika.domain.risk.position_sizing.asyncio.timeout", side_effect=lambda _s: asyncio.timeout(0.05)):
+    with patch("monika.domain.risk.position_sizing.asyncio.timeout", side_effect=lambda _s: asyncio.timeout(0.005)):
         res_hang = await sizer.calculate_with_session(
             None, "EURUSD", "buy", 1.1000, 1.0950, 1.1100, account_equity=None
         )

@@ -250,9 +250,9 @@ async def test_log_stream_service_security_and_cancellation(tmp_path: Path, monk
     long_log = tmp_path / "rotate.log"
     long_log.write_text("2026-11-22 [ERROR] " + ("X" * (MAX_LOG_LINE_BYTES + 200)) + "\n", encoding="utf-8")
     streamer = LogStreamer(long_log, min_level="INFO")
-    gen = streamer.tail(poll_interval_seconds=0.02)
+    gen = streamer.tail(poll_interval_seconds=0.005)
     task = asyncio.create_task(gen.__anext__())
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

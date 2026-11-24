@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-Audit queried settings keys in codebase against config/settings.yaml.
+Audit queried settings keys in codebase against config/settings.yaml (or settings.example.yaml).
 """
 
 from __future__ import annotations
+
+import os
+import re
 import sys
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
-
-import os
-import re
-from typing import Any
-
-import yaml
 
 from monika.core.paths import get_repo_root
 
@@ -31,25 +31,39 @@ def flatten_dict(d: dict[str, Any], parent_key: str = "", sep: str = ".") -> dic
     return dict(items)
 
 
-def audit_keys() -> None:
+def audit_keys(settings_path: str | Path | None = None) -> dict[str, Any]:
     base_dir = str(get_repo_root())
-    settings_path = os.path.join(base_dir, "config", "settings.yaml")
-    if not os.path.exists(settings_path):
-        print(f"settings.yaml not found at {settings_path}")
-        return
+    if settings_path is None:
+        primary = os.path.join(base_dir, "config", "settings.yaml")
+        fallback = os.path.join(base_dir, "config", "settings.example.yaml")
+        resolved_path = primary if os.path.exists(primary) else fallback
+    else:
+        resolved_path = str(settings_path)
 
-    with open(settings_path, encoding="utf-8") as f:
+    if not os.path.exists(resolved_path):
+        print(f"settings.yaml not found at {resolved_path}")
+        return {
+            "settings_path": resolved_path,
+            "root_keys": set(),
+            "valid_keys": set(),
+            "code_keys": set(),
+            "missing_root": [],
+        }
+
+    with open(resolved_path, encoding="utf-8") as f:
         settings = yaml.safe_load(f) or {}
 
     root_keys = set(settings.keys())
     flat_settings = flatten_dict(settings)
     valid_keys = set(flat_settings.keys())
-    print(f"Loaded {len(valid_keys)} flattened keys ({len(root_keys)} root sections) from settings.yaml")
+    print(
+        f"Loaded {len(valid_keys)} flattened keys ({len(root_keys)} root sections) from {os.path.basename(resolved_path)}"
+    )
 
     code_keys: set[str] = set()
-    for root, _dirs, files in os.walk(base_dir):
-        if any(ignored in root for ignored in [".git", "__pycache__", "venv", ".pytest_cache", "node_modules"]):
-            continue
+    ignored_dirs = {".git", "__pycache__", "venv", ".venv", ".pytest_cache", "node_modules", "target"}
+    for root, dirs, files in os.walk(base_dir):
+        dirs[:] = [d for d in dirs if d not in ignored_dirs]
         for file in files:
             if file.endswith(".py"):
                 filepath = os.path.join(root, file)
@@ -70,10 +84,18 @@ def audit_keys() -> None:
     print(f"Found {len(code_keys)} unique root keys queried in python files.")
     if missing_root:
         print(
-            f"Notice: {len(missing_root)} keys queried that are not top-level sections in settings.yaml: {missing_root[:10]}..."
+            f"Notice: {len(missing_root)} keys queried that are not top-level sections in {os.path.basename(resolved_path)}: {missing_root[:10]}..."
         )
     else:
-        print("All queried root settings keys found in settings.yaml.")
+        print(f"All queried root settings keys found in {os.path.basename(resolved_path)}.")
+
+    return {
+        "settings_path": resolved_path,
+        "root_keys": root_keys,
+        "valid_keys": valid_keys,
+        "code_keys": code_keys,
+        "missing_root": missing_root,
+    }
 
 
 __all__ = ["audit_keys", "flatten_dict"]

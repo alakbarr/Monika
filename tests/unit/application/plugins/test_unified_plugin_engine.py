@@ -55,7 +55,7 @@ class SlowHookPlugin(TradingPlugin):
 
     def on_context_ready(self, ctx: PluginContext) -> None:
         async def slow_handler(*args, **kwargs):
-            await asyncio.sleep(10.0)
+            await asyncio.Event().wait()
 
         ctx.register_hook("pre_tool_call", slow_handler)
 

@@ -617,8 +617,14 @@ class TestOrderReconcilerWorker:
     @pytest.mark.asyncio
     async def test_reconciler_start_and_stop_gracefully(self, async_sqlite_session):
         """Verify reconciler background loop runs and stops cleanly."""
+        polled = asyncio.Event()
+
+        async def _get_orders():
+            polled.set()
+            return []
+
         mock_adapter = MagicMock()
-        mock_adapter.get_orders = AsyncMock(return_value=[])
+        mock_adapter.get_orders = AsyncMock(side_effect=_get_orders)
         mock_adapter.get_positions = AsyncMock(return_value=[])
         mock_adapter.get_deal_history = AsyncMock(return_value=[])
         mock_adapter.get_order_history = AsyncMock(return_value=[])
@@ -626,7 +632,7 @@ class TestOrderReconcilerWorker:
         reconciler = OrderReconciler(
             settings={"trading": {"dry_run": False}},
             broker_adapter=mock_adapter,
-            interval_seconds=0.05,
+            interval_seconds=0.005,
         )
 
         class AsyncContextManagerMock:
@@ -638,7 +644,7 @@ class TestOrderReconcilerWorker:
 
         with patch("monika.application.scheduler.order_reconciler.get_session", return_value=AsyncContextManagerMock()):
             task = asyncio.create_task(reconciler.start())
-            await asyncio.sleep(0.12)
+            await asyncio.wait_for(polled.wait(), timeout=1.0)
             assert mock_adapter.get_orders.call_count >= 1
 
             reconciler.stop()

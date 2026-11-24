@@ -13,12 +13,19 @@ def test_memory_supervisor_compact():
 
 
 @pytest.mark.asyncio
-async def test_memory_supervisor_run_loop_stop_event():
+async def test_memory_supervisor_run_loop_stop_event(monkeypatch):
     stop_event = asyncio.Event()
-    supervisor = MemorySupervisor(interval_seconds=0.1)
+    supervisor = MemorySupervisor(interval_seconds=0.001)
+    iterated = asyncio.Event()
+    orig_get_rss = supervisor.get_rss_mb
 
+    def _track_rss() -> float:
+        iterated.set()
+        return orig_get_rss()
+
+    monkeypatch.setattr(supervisor, "get_rss_mb", _track_rss)
     task = asyncio.create_task(supervisor.run_loop(stop_event=stop_event))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(iterated.wait(), timeout=1.0)
     stop_event.set()
     await asyncio.wait_for(task, timeout=1.0)
     assert not supervisor._running or stop_event.is_set()

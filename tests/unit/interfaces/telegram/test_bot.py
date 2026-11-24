@@ -59,17 +59,26 @@ class TestTelegramBot:
 
         bot = TelegramBot({})
 
-        # We need to cancel the task after a short delay since it blocks forever
+        # Cancel the task once start_polling has been reached
         import asyncio
+        import contextlib
+
+        polling_started = asyncio.Event()
+        orig_start_polling = mock_app.updater.start_polling
+
+        async def _signal_polling(*args, **kwargs):
+            polling_started.set()
+            return await orig_start_polling(*args, **kwargs)
+
+        mock_app.updater.start_polling = AsyncMock(side_effect=_signal_polling)
 
         async def run_and_cancel():
             task = asyncio.create_task(bot.start())
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(polling_started.wait(), timeout=1.0)
+            await asyncio.sleep(0)
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
 
         await run_and_cancel()
         assert bot._app is mock_app
@@ -380,15 +389,24 @@ class TestTelegramBot:
         bot = TelegramBot({})
 
         import asyncio
+        import contextlib
+
+        polling_started = asyncio.Event()
+        orig_start_polling = mock_app.updater.start_polling
+
+        async def _signal_polling(*args, **kwargs):
+            polling_started.set()
+            return await orig_start_polling(*args, **kwargs)
+
+        mock_app.updater.start_polling = AsyncMock(side_effect=_signal_polling)
 
         async def run_and_cancel():
             task = asyncio.create_task(bot.start())
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(polling_started.wait(), timeout=1.0)
+            await asyncio.sleep(0)
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
 
         await run_and_cancel()
         mock_app.updater.start_polling.assert_called_once()

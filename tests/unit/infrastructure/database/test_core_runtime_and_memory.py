@@ -12,6 +12,7 @@ Comprehensive Unit Tests for Phase 3:
 """
 
 import json
+import contextlib
 import os
 import tempfile
 import time
@@ -34,10 +35,8 @@ def temp_db():
     yield db
     db.close()
     if db_path.exists():
-        try:
+        with contextlib.suppress(OSError):
             os.remove(db_path)
-        except Exception:
-            pass
 
 
 # ==============================================================================

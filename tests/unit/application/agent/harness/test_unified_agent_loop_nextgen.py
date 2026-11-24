@@ -256,13 +256,15 @@ async def test_parallel_tool_execution_bounded_latency() -> None:
 
     active_calls = 0
     max_concurrent_calls = 0
+    all_concurrent = asyncio.Event()
 
     async def mock_executor(name: str, args: dict) -> dict:
         nonlocal active_calls, max_concurrent_calls
         active_calls += 1
         max_concurrent_calls = max(max_concurrent_calls, active_calls)
-        # Each call takes 50ms
-        await asyncio.sleep(0.05)
+        if active_calls == 4:
+            all_concurrent.set()
+        await asyncio.wait_for(all_concurrent.wait(), timeout=1.0)
         active_calls -= 1
         return {"content": f"data of {args.get('path')}"}
 

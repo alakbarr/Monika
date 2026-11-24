@@ -168,9 +168,10 @@ async def test_ordered_tool_scheduler_concurrency_and_hol_commit() -> None:
         executed.append(call.call_id)
         # Call 2 finishes faster than Call 1
         if call.call_id == "call_1":
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
         else:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
         return ToolCallOutcome(call_id=call.call_id, name=call.name, content=f"Result {call.call_id}")
 
     async def commit_fn(outcome: ToolCallOutcome) -> None:

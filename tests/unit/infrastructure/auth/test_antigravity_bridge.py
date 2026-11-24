@@ -10,6 +10,7 @@ and `monika.infrastructure.auth.acp_server`).
 from __future__ import annotations
 
 import base64
+import contextlib
 from http.server import ThreadingHTTPServer
 import io
 import json
@@ -68,10 +69,8 @@ class _FakePipeProc:
 
     def close_pipes(self) -> None:
         for stream in (self._child_out, self._child_err, self._child_in):
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 stream.close()
-            except Exception:
-                pass
 
 
 def _make_acp_popen(fake_proc: _FakePipeProc, recorded_cmds: list[list[str]] | None = None):

@@ -63,7 +63,7 @@ async def test_wall_clock_sleep_with_shutdown_event():
     times = [dtime(23, 59)]
 
     async def trigger_shutdown():
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         shutdown_evt.set()
 
     task = asyncio.create_task(trigger_shutdown())

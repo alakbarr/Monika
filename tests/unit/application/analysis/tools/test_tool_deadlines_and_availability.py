@@ -6,7 +6,7 @@ from monika.application.analysis.tools.registry import ToolDefinition
 @pytest.mark.asyncio
 async def test_tool_definition_timeout_deadline():
     async def slow_handler(args, **ctx):
-        await asyncio.sleep(0.5)
+        await asyncio.Event().wait()
         return {"result": "ok"}
 
     tool_def = ToolDefinition(
@@ -14,7 +14,7 @@ async def test_tool_definition_timeout_deadline():
         description="A tool that exceeds deadline",
         parameters={},
         handler=slow_handler,
-        timeout_seconds=0.1,  # Short deadline for testing
+        timeout_seconds=0.01,  # Short deadline for testing
     )
 
     result = await tool_def.execute({})

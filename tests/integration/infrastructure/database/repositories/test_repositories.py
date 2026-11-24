@@ -295,14 +295,12 @@ async def test_unit_of_work_reentrancy_and_nested_savepoint(async_session: Async
         assert pos1.mt5_ticket == 3001
 
         # Test nested savepoint rollback
-        try:
+        with pytest.raises(ValueError, match="Force rollback"):
             async with uow.nested():
                 await uow.positions.create_position(
                     symbol="NZDUSD", direction="BUY", volume=0.1, entry_price=0.6000, mt5_ticket=3002
                 )
                 raise ValueError("Force rollback of inner nested savepoint")
-        except ValueError:
-            pass
 
         await uow.commit()
 

@@ -4,6 +4,7 @@ and prevention of cascading PendingRollbackErrors across background tasks.
 """
 
 import asyncio
+import contextlib
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy import text, select
@@ -28,10 +29,8 @@ async def test_sqlite_begin_immediate_concurrency(tmp_path):
 
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, connection_record):
-        try:
+        with contextlib.suppress(AttributeError, TypeError):
             dbapi_connection.isolation_level = None
-        except Exception:
-            pass
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=60000")
@@ -199,10 +198,8 @@ async def test_startup_checks_sqlite_no_deadlock(tmp_path):
 
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, connection_record):
-        try:
+        with contextlib.suppress(AttributeError, TypeError):
             dbapi_connection.isolation_level = None
-        except Exception:
-            pass
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=5000")

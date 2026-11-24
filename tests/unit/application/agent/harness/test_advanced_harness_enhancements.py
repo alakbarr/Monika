@@ -352,9 +352,11 @@ async def test_in_flight_emergency_steering_cancellation():
 
     harness = AgentHarness(llm_client=mock_client)
 
+    import contextlib
+
     # Simulate an active turn task
     async def dummy_slow_turn():
-        await asyncio.sleep(10.0)
+        await asyncio.Event().wait()
 
     task = asyncio.create_task(dummy_slow_turn())
     harness._active_turn_task = task
@@ -364,10 +366,8 @@ async def test_in_flight_emergency_steering_cancellation():
 
     # In-flight task must be cancelled immediately
     assert task.cancelling() or task.cancelled()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await task
-    except asyncio.CancelledError:
-        pass
 
 
 @pytest.mark.asyncio

@@ -77,7 +77,7 @@ async def test_sc3_session_trigger_loop_flag_and_stop():
     cycle_sched._session_trigger_running = True
     loop_task = asyncio.create_task(cycle_sched.run_session_trigger_loop())
 
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     assert cycle_sched._session_trigger_running is True
     assert not loop_task.done()
 
@@ -112,23 +112,29 @@ async def test_cw3_recovery_event_waiting():
     assert rec._recovery_event is recovery_event
 
     # Start trigger checker task while recovery is NOT set
-    with patch.object(tc, "run_once", new_callable=AsyncMock) as mock_once:
-        mock_once.return_value = {"fired": 0, "evaluated": 0}
+    ran_once = asyncio.Event()
+
+    async def _run_once_signal(*_a, **_kw):
+        ran_once.set()
+        return {"fired": 0, "evaluated": 0}
+
+    with patch.object(tc, "run_once", side_effect=_run_once_signal) as mock_once:
         task = asyncio.create_task(tc.start())
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
         # Should be blocked waiting for recovery_event
         assert not mock_once.called
 
         # Now set recovery event
         recovery_event.set()
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(ran_once.wait(), timeout=1.0)
         assert mock_once.called
         tc.stop()
         task.cancel()
-        try:
+        import contextlib
+
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
 
 
 @pytest.mark.asyncio
@@ -291,10 +297,10 @@ async def test_sc9_background_tasks_cancellation():
 
     # Create dummy tasks
     async def dummy_coro():
-        try:
-            await asyncio.sleep(10)
-        except asyncio.CancelledError:
-            pass
+        import contextlib
+
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
 
     t1 = asyncio.create_task(dummy_coro())
     t2 = asyncio.create_task(dummy_coro())

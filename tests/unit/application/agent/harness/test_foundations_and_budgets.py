@@ -109,7 +109,7 @@ async def test_ordered_tool_scheduler_cancelled_error_wakes_barriers() -> None:
 
     async def slow_exec(call: PlannedToolCall) -> ToolCallOutcome:
         started.set()
-        await asyncio.sleep(10.0)
+        await asyncio.Event().wait()
         return ToolCallOutcome(call_id=call.call_id, name=call.name, content="ok")
 
     calls = [

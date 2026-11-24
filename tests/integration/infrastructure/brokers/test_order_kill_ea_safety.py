@@ -158,7 +158,7 @@ def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(tmp_path: Pa
         (tmp_path / "kill_switch.flag").unlink()
 
         async def _hang(_reason: str):
-            await asyncio.sleep(0.05)
+            await asyncio.Event().wait()
             return {}
 
         deps["execution_service"] = SimpleNamespace(kill_switch=_hang)

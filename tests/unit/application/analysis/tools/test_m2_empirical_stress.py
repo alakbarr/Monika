@@ -267,7 +267,8 @@ class TestSubagentSpawnerStress:
                 active_workers += 1
                 if active_workers > peak_concurrency:
                     peak_concurrency = active_workers
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
             async with lock:
                 active_workers -= 1
             return MockResponse(

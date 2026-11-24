@@ -1,6 +1,8 @@
+import contextlib
 import datetime
 from unittest.mock import AsyncMock, MagicMock
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from tests.conftest import create_mock_async_session
 from monika.application.analysis.tools.executor import ToolExecutor
@@ -23,11 +25,9 @@ async def test_invalidation_conditions_hallucinated_gold_price_rejected():
         stmt_str = str(stmt)
         if "price_ohlcv" in stmt_str or "PriceOHLCV" in stmt_str:
             sym = None
-            try:
+            with contextlib.suppress(AttributeError, TypeError, SQLAlchemyError):
                 compiled = stmt.compile()
                 sym = next(iter(compiled.params.values())) if compiled.params else None
-            except Exception:
-                pass
 
             if sym == "XAUUSD":
                 mock_r.scalar_one_or_none.return_value = 4029.50
@@ -113,11 +113,9 @@ async def test_invalidation_conditions_grounded_gold_price_accepted():
         stmt_str = str(stmt)
         if "price_ohlcv" in stmt_str or "PriceOHLCV" in stmt_str:
             sym = None
-            try:
+            with contextlib.suppress(AttributeError, TypeError, SQLAlchemyError):
                 compiled = stmt.compile()
                 sym = next(iter(compiled.params.values())) if compiled.params else None
-            except Exception:
-                pass
 
             if sym == "XAUUSD":
                 mock_r.scalar_one_or_none.return_value = 4029.50
@@ -253,11 +251,9 @@ async def test_invalidation_conditions_multi_metric_macro_indicators_accepted():
         stmt_str = str(stmt)
         if "price_ohlcv" in stmt_str or "PriceOHLCV" in stmt_str:
             sym = None
-            try:
+            with contextlib.suppress(AttributeError, TypeError, SQLAlchemyError):
                 compiled = stmt.compile()
                 sym = next(iter(compiled.params.values())) if compiled.params else None
-            except Exception:
-                pass
 
             prices = {
                 "XAUUSD": 4029.50,

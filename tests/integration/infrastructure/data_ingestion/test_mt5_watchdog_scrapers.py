@@ -166,7 +166,7 @@ async def test_emergency_manager_close_position_timeout_safety():
     service = DummyExecutionService()
 
     async def _hanging_close(*args, **kwargs):
-        await asyncio.sleep(20.0)
+        await asyncio.Event().wait()
         return {"success": True}
 
     service.broker_adapter.close_position = AsyncMock(side_effect=_hanging_close)

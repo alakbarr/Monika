@@ -74,7 +74,9 @@ async def test_reactive_graph_runs_risk_evaluator_when_debate_disabled():
 
 @pytest.mark.asyncio
 async def test_position_exit_reviewer_rejects_skip_without_live_price():
-    reviewer = PositionExitReviewer(settings={})
+    mock_per_asset = MagicMock()
+    mock_per_asset.run_one = AsyncMock(return_value={"decision": "wait", "rationale": "full review executed"})
+    reviewer = PositionExitReviewer(settings={}, per_asset_stage=mock_per_asset)
     pos = SimpleNamespace(
         id=1,
         symbol="EURUSD",
@@ -88,22 +90,33 @@ async def test_position_exit_reviewer_rejects_skip_without_live_price():
     )
     fake_jev = MagicMock()
     fake_jev.classify_json = AsyncMock(return_value={"thesis_still_valid": True, "exit_urgency": 0})
+    fake_provider_gateway = MagicMock()
+    fake_provider_gateway.resolve_client_for_role.return_value = fake_jev
+
     fake_sess = MagicMock()
     fake_sess.__aenter__ = AsyncMock(return_value=fake_sess)
     fake_sess.__aexit__ = AsyncMock(return_value=False)
-    fake_sess.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=None)))
+
+    fake_store = MagicMock()
+    fake_store.open_tx = MagicMock(return_value=fake_sess)
+    fake_store.get_latest_price_bar = AsyncMock(return_value=None)
 
     with (
-        patch("monika.infrastructure.providers.llm_factory.get_client_for_task", return_value=fake_jev),
-        patch("monika.infrastructure.database.db.get_session", return_value=fake_sess),
-        patch.object(reviewer, "mt5", None, create=True),
+        patch("monika.application.bootstrap.resolve_port", return_value=fake_provider_gateway),
+        patch("monika.application.scheduler.position_exit_reviewer._risk_store", return_value=fake_store),
     ):
-        # Should NOT call Jev classify_json with fake entry_price; should proceed past pre-screen
-        try:
-            await reviewer.review_position(fake_sess, pos)
-        except Exception:
-            pass
+        # Should NOT call Jev classify_json with fake entry_price; must proceed past pre-screen to full review
+        res = await reviewer._review_single_position(pos)
+
     fake_jev.classify_json.assert_not_awaited()
+    mock_per_asset.run_one.assert_awaited_once()
+    assert res == {
+        "position_id": 1,
+        "symbol": "EURUSD",
+        "ai_decision": "wait",
+        "claude_decision": "wait",
+        "should_exit": False,
+    }
 
 
 @pytest.mark.asyncio

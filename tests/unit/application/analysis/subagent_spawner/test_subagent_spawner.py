@@ -125,14 +125,14 @@ async def test_subagent_worker_timeout_enforcement():
         role="Slow Specialist",
         system_prompt="Slow prompt",
         query="Slow query",
-        timeout_seconds=0.1,  # Fast timeout
+        timeout_seconds=0.01,  # Fast timeout
     )
 
     mock_client = MagicMock()
     mock_client.model = "gemini-test"
 
     async def _hang(*args, **kwargs):
-        await asyncio.sleep(1.0)
+        await asyncio.Event().wait()
         return MockResponse(content=[MockBlock("text", text="Done")], stop_reason="end_turn")
 
     mock_client.run_tool_agent = AsyncMock(side_effect=_hang)

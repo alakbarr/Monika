@@ -40,7 +40,7 @@ async def test_real_concurrency_in_memory_lock_contention():
             active_coros.append(worker_id)
             if len(active_coros) > max_concurrent:
                 max_concurrent = len(active_coros)
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
             active_coros.remove(worker_id)
 
     # Run 5 workers concurrently

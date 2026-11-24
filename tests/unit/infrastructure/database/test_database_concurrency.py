@@ -152,7 +152,7 @@ class TestDatabaseConcurrency:
         """Verify failure in write transaction triggers safe rollback without wedging mutex."""
 
         async def failing_writer(writer_id: int) -> None:
-            try:
+            with pytest.raises(RuntimeError, match="Simulated crash"):
                 async with get_write_session() as session:
                     session.add(
                         Trade(
@@ -164,8 +164,6 @@ class TestDatabaseConcurrency:
                         )
                     )
                     raise RuntimeError(f"Simulated crash in writer {writer_id}")
-            except RuntimeError:
-                pass
 
         async def succeeding_writer(writer_id: int) -> None:
             async with get_write_session() as session:

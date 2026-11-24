@@ -25,10 +25,13 @@ async def test_drawdown_monitor_skips_redundant_db_writes() -> None:
     agent.execution_service.broker_adapter = MagicMock()
     agent.execution_service.kill_switch = AsyncMock()
 
-    # Return unchanging balance & equity
-    agent.execution_service.broker_adapter.get_account_info = AsyncMock(
-        return_value={"balance": 10000.0, "equity": 10000.0}
-    )
+    polled = asyncio.Event()
+
+    async def _get_account_info():
+        polled.set()
+        return {"balance": 10000.0, "equity": 10000.0}
+
+    agent.execution_service.broker_adapter.get_account_info = AsyncMock(side_effect=_get_account_info)
     agent.settings = {"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}}
 
     mock_session = MagicMock()
@@ -45,8 +48,9 @@ async def test_drawdown_monitor_skips_redundant_db_writes() -> None:
     ):
         task = asyncio.create_task(run_floating_drawdown_monitor(agent))
 
-        # Let it run >= 1 loop iteration
-        await asyncio.sleep(0.05)
+        # Let it run >= 1 loop iteration deterministically
+        await asyncio.wait_for(polled.wait(), timeout=1.0)
+        await asyncio.sleep(0)
         agent.shutdown_event.set()
         await task
 
@@ -78,9 +82,10 @@ async def test_margin_monitor_skips_when_flat() -> None:
     agent.execution_service = MagicMock()
     agent.execution_service.broker_adapter = adapter
 
-    task = asyncio.create_task(run_margin_monitor(agent, poll_interval=0.1))
+    task = asyncio.create_task(run_margin_monitor(agent, poll_interval=0.001))
 
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
     agent.shutdown_event.set()
     await task
 

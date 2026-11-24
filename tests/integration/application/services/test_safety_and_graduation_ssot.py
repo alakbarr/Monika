@@ -175,7 +175,7 @@ def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Pat
     set_dashboard_dependencies(execution_service=mock_exec_svc)
 
     async def _slow_db_commit():
-        await asyncio.sleep(5.0)
+        await asyncio.Event().wait()
 
     mock_session = create_mock_async_session()
     mock_session.commit = AsyncMock(side_effect=_slow_db_commit)

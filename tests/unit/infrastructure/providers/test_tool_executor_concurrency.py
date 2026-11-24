@@ -32,13 +32,13 @@ async def test_concurrent_tool_execution_serialized_by_session_lock():
 
     async def slow_handler_1(inp):
         execution_order.append("start_1")
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         execution_order.append("end_1")
         return {"status": "ok1"}
 
     async def slow_handler_2(inp):
         execution_order.append("start_2")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         execution_order.append("end_2")
         return {"status": "ok2"}
 

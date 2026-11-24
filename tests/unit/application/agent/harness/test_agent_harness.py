@@ -714,7 +714,7 @@ async def test_harness_per_turn_timeout_abort(dummy_client, mock_session):
     harness = AgentHarness(dummy_client, max_tool_turns=3)
 
     async def slow_call(*args, **kwargs):
-        await asyncio.sleep(0.5)
+        await asyncio.Event().wait()
         return MockResponse(
             content=[MockBlock("text", text="Too late")],
             stop_reason="end_turn",
@@ -728,7 +728,7 @@ async def test_harness_per_turn_timeout_abort(dummy_client, mock_session):
         messages=[{"role": "user", "content": "Start"}],
         tools=[{"name": "submit_asset_analysis"}],
         stage_name="per_asset_GBPUSD",
-        turn_timeout_seconds=0.05,
+        turn_timeout_seconds=0.01,
     )
 
     assert result["success"] is False

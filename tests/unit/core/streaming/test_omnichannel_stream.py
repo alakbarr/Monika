@@ -34,7 +34,12 @@ def test_balance_code_fences_unclosed():
 
 
 @pytest.mark.asyncio
-async def test_omnichannel_streamer_accumulate_and_finish():
+async def test_omnichannel_streamer_accumulate_and_finish(monkeypatch):
+    from types import SimpleNamespace
+    import monika.core.streaming.omnichannel_streamer as os_mod
+
+    now = [100.0]
+    monkeypatch.setattr(os_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
     sent_bubbles = []
 
     async def _mock_send(txt: str):
@@ -52,7 +57,7 @@ async def test_omnichannel_streamer_accumulate_and_finish():
 
     await streamer.feed_token("Calculating ")
     await streamer.feed_token("Kelly: ")
-    await asyncio.sleep(0.06)
+    now[0] += 0.06
 
     await streamer.feed_token("f* = 0.12")
     final_text = await streamer.finish()

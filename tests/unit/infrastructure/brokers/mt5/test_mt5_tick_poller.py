@@ -102,9 +102,11 @@ async def test_tick_poller_threadsafe_async(mock_settings):
 
     event_bus = EventBus()
     received_events: list[TickPriceEvent] = []
+    tick_received = asyncio.Event()
 
     async def on_tick_async(evt: TickPriceEvent):
         received_events.append(evt)
+        tick_received.set()
 
     event_bus.subscribe(TickPriceEvent, on_tick_async)
 
@@ -122,12 +124,12 @@ async def test_tick_poller_threadsafe_async(mock_settings):
     ):
         client.start_tick_poller(
             symbols=["XAUUSD"],
-            interval_seconds=0.05,
+            interval_seconds=0.01,
             event_bus=event_bus,
             loop=loop,
         )
 
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(tick_received.wait(), timeout=2.0)
         client.stop_tick_poller()
 
     assert len(received_events) == 1

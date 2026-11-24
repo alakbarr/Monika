@@ -1,10 +1,12 @@
 """Tests for Phase 3B: Smart Re-analysis Gate (Flat-Market Check) in prescreen."""
 
 from datetime import datetime, timedelta, timezone
+import contextlib
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from monika.application.analysis.stages.per_asset.runner_mixins.prescreen import PrescreenMixin
 from monika.infrastructure.database.models import (
@@ -47,7 +49,7 @@ def _build_mock_execute(
         # Check compiled parameters if available
         is_h4 = False
         is_h1 = False
-        try:
+        with contextlib.suppress(AttributeError, TypeError, SQLAlchemyError):
             compiled = query.compile()
             if hasattr(compiled, "params"):
                 for v in compiled.params.values():
@@ -55,8 +57,6 @@ def _build_mock_execute(
                         is_h4 = True
                     elif v == "H1":
                         is_h1 = True
-        except Exception:
-            pass
 
         if "h4" in qs:
             is_h4 = True

@@ -160,7 +160,7 @@ class TestMain:
 
         # Override wait for shutdown to just set the event and exit
         async def trigger_shutdown():
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0)
             agent.shutdown_event.set()
 
         asyncio.create_task(trigger_shutdown())
@@ -288,9 +288,9 @@ class TestMain:
         agent.telegram_bot.start = AsyncMock(side_effect=block_forever)
         agent.telegram_bot.send_notification = AsyncMock()
 
-        # Trigger shutdown after a short delay
+        # Trigger shutdown after yielding to event loop
         async def trigger_shutdown():
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
             agent.shutdown_event.set()
 
         asyncio.create_task(trigger_shutdown())

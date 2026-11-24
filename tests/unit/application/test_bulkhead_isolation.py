@@ -66,9 +66,8 @@ async def test_auxiliary_task_failure_does_not_trigger_emergency_shutdown():
         )
     )
 
-    # Wait for the task to run
-    await asyncio.sleep(0.1)
-    shutdown_event.set()
+    # Wait deterministically for auxiliary task to trip shutdown_event
+    await asyncio.wait_for(shutdown_event.wait(), timeout=2.0)
     await asyncio.wait_for(task, timeout=2.0)
 
     # Emergency exit code must NOT be set to 2

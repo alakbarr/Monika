@@ -170,3 +170,21 @@ def test_position_sizing_dynamic_risk_cap_and_unknown_symbol():
     )
     assert res_large_risk.is_valid is False
     assert any("exceeds configured risk limit of $250.00" in r for r in res_large_risk.rejection_reasons)
+
+
+def test_price_row_repr_and_sequence_protocol():
+    """Verify _PriceRow supports attribute access, tuple unpacking, indexing, len, and repr."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from monika.application.backtest.isolated_harness_models import _PriceRow
+
+    ts = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    row = _PriceRow(SimpleNamespace(time=ts, close=1.0850, open=1.0840, high=1.0860, low=1.0830, volume=250.0))
+
+    assert len(row) == 2
+    assert row[0] == ts and row[1] == 1.0850
+    unpacked_ts, unpacked_close = row
+    assert unpacked_ts == ts and unpacked_close == 1.0850
+    assert row.open == 1.0840 and row.high == 1.0860 and row.low == 1.0830 and row.volume == 250.0
+    assert repr(row) == f"_PriceRow(timestamp={ts}, close=1.085)"

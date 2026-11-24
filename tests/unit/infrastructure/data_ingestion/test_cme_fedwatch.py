@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from unittest.mock import MagicMock, patch
 
 from monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch import FedWatchScraper
@@ -142,14 +141,16 @@ class TestFedWatchScraper:
         </html>
         """
 
-        @asynccontextmanager
-        async def _empty_session():
-            raise RuntimeError("no db in unit test")
-            yield  # pragma: no cover
+        class _FailingSessionCM:
+            async def __aenter__(self):
+                raise RuntimeError("no db in unit test")
+
+            async def __aexit__(self, *_args):
+                return False
 
         monkeypatch.setenv("FED_FUNDS_RATE", "4.75")
         with (
-            patch("monika.infrastructure.database.db.get_session", _empty_session),
+            patch("monika.infrastructure.database.db.get_session", return_value=_FailingSessionCM()),
             patch("monika.core.config.settings.get_settings", return_value={}),
         ):
             meetings = scraper.fetch_probabilities()

@@ -160,7 +160,7 @@ async def test_plugin_engine_lifecycle():
 
     # Test reactive event wiring
     await event_bus.publish(TickPriceEvent(symbol="EURUSD", bid=1.1000, ask=1.1002))
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     assert "EURUSD" in plugin_a.ticks_received
 
     # Stop
@@ -299,7 +299,7 @@ async def test_plugin_config_reload_propagation():
 async def test_plugin_timeout_isolation_non_core(monkeypatch):
     import monika.application.plugins.engine.engine as eng
 
-    monkeypatch.setattr(eng, "LIFECYCLE_TIMEOUT_PREFLIGHT", 0.05)
+    monkeypatch.setattr(eng, "LIFECYCLE_TIMEOUT_PREFLIGHT", 0.005)
 
     container = ServiceContainer()
     event_bus = EventBus()
@@ -314,7 +314,7 @@ async def test_plugin_timeout_isolation_non_core(monkeypatch):
         )
 
         async def on_preflight(self, c):
-            await asyncio.sleep(1.0)
+            await asyncio.Event().wait()
             return True, []
 
     plugin = HangingPlugin()

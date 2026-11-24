@@ -159,9 +159,12 @@ class TestEventBusCore:
     async def test_event_bus_buffered_queue(self):
         """Verify buffered queue decoupled consumption."""
         received = []
+        done = asyncio.Event()
 
         async def on_tick(evt: TickPriceEvent):
             received.append(evt)
+            if len(received) >= 2:
+                done.set()
 
         self.bus.subscribe(TickPriceEvent, on_tick)
         worker_task = self.bus.start_queue_worker("ticks")
@@ -172,8 +175,8 @@ class TestEventBusCore:
         await self.bus.publish_buffered(t1, "ticks")
         await self.bus.publish_buffered(t2, "ticks")
 
-        # Allow worker event loop cycle
-        await asyncio.sleep(0.05)
+        # Wait deterministically for buffered worker consumption
+        await asyncio.wait_for(done.wait(), timeout=1.0)
 
         self.bus.stop_workers()
         assert len(received) == 2
@@ -979,9 +982,11 @@ class TestEventDrivenHarnessEdgeCases:
         """Verify start_queue_worker can be restarted after stop_workers without being permanently disabled."""
         bus = EventBus()
         received = []
+        done = asyncio.Event()
 
         async def handler(evt: AppEvent):
             received.append(evt)
+            done.set()
 
         bus.subscribe(TickPriceEvent, handler)
 
@@ -994,7 +999,7 @@ class TestEventDrivenHarnessEdgeCases:
         evt = TickPriceEvent(symbol="BTCUSD", bid=65000.0)
         await bus.publish_buffered(evt, "stream")
 
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(done.wait(), timeout=1.0)
         bus.stop_workers()
 
         assert len(received) == 1

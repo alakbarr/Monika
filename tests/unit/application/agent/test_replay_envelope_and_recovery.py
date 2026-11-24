@@ -213,13 +213,27 @@ def test_transform_messages_for_target_model_cross_model_failover():
 
 
 @pytest.mark.asyncio
-async def test_turn_liveness_watchdog_abort_on_hang():
+async def test_turn_liveness_watchdog_abort_on_hang(monkeypatch):
     """Watchdog triggers cancel_event and aborts running task when abort_on_hang=True."""
+    from types import SimpleNamespace
+    import monika.application.agent.harness.turn_liveness as tl_mod
+
     cancel_event = asyncio.Event()
+    mono = [100.0]
+    wall = [1000.0]
+    orig_sleep = asyncio.sleep
+
+    async def _virtual_sleep(delay: float) -> None:
+        mono[0] += delay
+        wall[0] += delay
+        await orig_sleep(0)
+
+    monkeypatch.setattr(tl_mod, "time", SimpleNamespace(monotonic=lambda: mono[0], time=lambda: wall[0]))
+    monkeypatch.setattr(tl_mod, "_real_asyncio_sleep", _virtual_sleep)
 
     async def hung_workload():
         try:
-            await asyncio.sleep(10.0)
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             return "aborted"
 
@@ -236,7 +250,8 @@ async def test_turn_liveness_watchdog_abort_on_hang():
 
     watchdog.start()
     try:
-        await asyncio.sleep(0.25)
+        await asyncio.wait_for(cancel_event.wait(), timeout=1.0)
+        await asyncio.wait_for(work_task, timeout=1.0)
         assert watchdog.hang_detected is True
         assert cancel_event.is_set() is True
         assert work_task.cancelled() or work_task.done()

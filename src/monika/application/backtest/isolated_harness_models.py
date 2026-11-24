@@ -325,5 +325,5 @@ class _PriceRow:
     def __len__(self) -> int:
         return 2
 
-    def __repr__(self) -> str:  # pragma: no cover - debugging helper
+    def __repr__(self) -> str:
         return f"_PriceRow(timestamp={self.timestamp}, close={self.close})"

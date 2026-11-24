@@ -16,14 +16,20 @@ async def test_margin_monitor_emits_warning_under_threshold():
     mock_agent._recovery_complete = None
 
     mock_exec_service = MagicMock()
+    polled = asyncio.Event()
+
+    async def _get_info():
+        polled.set()
+        return {
+            "balance": 1000.0,
+            "equity": 800.0,
+            "margin": 500.0,
+            "margin_free": 300.0,
+            "margin_level": 160.0,  # Under 200% threshold
+        }
+
     mock_adapter = AsyncMock()
-    mock_adapter.get_account_info.return_value = {
-        "balance": 1000.0,
-        "equity": 800.0,
-        "margin": 500.0,
-        "margin_free": 300.0,
-        "margin_level": 160.0,  # Under 200% threshold
-    }
+    mock_adapter.get_account_info.side_effect = _get_info
     mock_exec_service.broker_adapter = mock_adapter
     mock_exec_service.mt5 = None
     mock_agent.execution_service = mock_exec_service
@@ -32,13 +38,14 @@ async def test_margin_monitor_emits_warning_under_threshold():
         mock_notifier_instance = AsyncMock()
         MockNotifier.return_value = mock_notifier_instance
 
-        # Run one iteration and stop
-        async def _stop_soon():
-            await asyncio.sleep(0.05)
+        async def _stop_after_poll():
+            await asyncio.wait_for(polled.wait(), timeout=1.0)
+            await asyncio.sleep(0)
             shutdown_event.set()
 
-        asyncio.create_task(_stop_soon())
-        await run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.01)
+        stopper = asyncio.create_task(_stop_after_poll())
+        await run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.001)
+        await stopper
 
         assert mock_notifier_instance.send_warning.called
         call_msg = mock_notifier_instance.send_warning.call_args[0][0]
@@ -54,14 +61,20 @@ async def test_margin_monitor_healthy_no_alert():
     mock_agent._recovery_complete = None
 
     mock_exec_service = MagicMock()
+    polled = asyncio.Event()
+
+    async def _get_info():
+        polled.set()
+        return {
+            "balance": 1000.0,
+            "equity": 1050.0,
+            "margin": 100.0,
+            "margin_free": 950.0,
+            "margin_level": 1050.0,  # Well above 200% threshold
+        }
+
     mock_adapter = AsyncMock()
-    mock_adapter.get_account_info.return_value = {
-        "balance": 1000.0,
-        "equity": 1050.0,
-        "margin": 100.0,
-        "margin_free": 950.0,
-        "margin_level": 1050.0,  # Well above 200% threshold
-    }
+    mock_adapter.get_account_info.side_effect = _get_info
     mock_exec_service.broker_adapter = mock_adapter
     mock_exec_service.mt5 = None
     mock_agent.execution_service = mock_exec_service
@@ -70,11 +83,13 @@ async def test_margin_monitor_healthy_no_alert():
         mock_notifier_instance = AsyncMock()
         MockNotifier.return_value = mock_notifier_instance
 
-        async def _stop_soon():
-            await asyncio.sleep(0.05)
+        async def _stop_after_poll():
+            await asyncio.wait_for(polled.wait(), timeout=1.0)
+            await asyncio.sleep(0)
             shutdown_event.set()
 
-        asyncio.create_task(_stop_soon())
-        await run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.01)
+        stopper = asyncio.create_task(_stop_after_poll())
+        await run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.001)
+        await stopper
 
         assert not mock_notifier_instance.send_warning.called

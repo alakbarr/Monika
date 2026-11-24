@@ -84,15 +84,21 @@ def test_mcp_server_process_transport_config():
 async def test_search_memo_single_flight_coalescing():
     memo = SearchMemo()
     call_count = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
 
     async def mock_heavy_search():
         nonlocal call_count
         call_count += 1
-        await asyncio.sleep(0.05)
+        started.set()
+        await release.wait()
         return {"query": "fed rate decision", "results": ["Rate unchanged"]}
 
     # Launch 5 concurrent calls with identical cache key
-    tasks = [memo.execute_coalesced("key_fed_rate", mock_heavy_search) for _ in range(5)]
+    tasks = [asyncio.create_task(memo.execute_coalesced("key_fed_rate", mock_heavy_search)) for _ in range(5)]
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    release.set()
     results = await asyncio.gather(*tasks)
 
     assert len(results) == 5

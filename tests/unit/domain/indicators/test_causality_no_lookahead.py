@@ -199,7 +199,34 @@ def test_smc_detectors_prefix_invariance():
         if int(raw2[0][k]) < split - 10
     ]
     assert ob_pre_1 == ob_pre_2
-    assert len(find_order_blocks(df.iloc[:split], "XAUUSD", "H1")) >= 0
+
+    cutoff_ob_ts = df.index[split - 10]
+    ob_prefix = find_order_blocks(df.iloc[:split], "XAUUSD", "H1")
+    ob_mod_prefix = find_order_blocks(mod.iloc[:split], "XAUUSD", "H1")
+    assert len(ob_prefix) > 0
+    assert ob_prefix == ob_mod_prefix
+
+    ob_full = find_order_blocks(df, "XAUUSD", "H1")
+    ob_mod = find_order_blocks(mod, "XAUUSD", "H1")
+    prefix_by_key = {(o.direction, o.formed_at): o for o in ob_prefix}
+
+    shared_keys: list[tuple[str, object]] = []
+    for label, ob_series in (("unmodified", ob_full), ("shocked_future", ob_mod)):
+        for ob in ob_series:
+            if ob.formed_at < cutoff_ob_ts:
+                key = (ob.direction, ob.formed_at)
+                if key in prefix_by_key:
+                    ref = prefix_by_key[key]
+                    assert (ob.price_high, ob.price_low, ob.confirmed_at) == (
+                        ref.price_high,
+                        ref.price_low,
+                        ref.confirmed_at,
+                    ), f"OrderBlock look-ahead mismatch ({label}) at {key}"
+                    if ob.mitigated_at is not None and ob.mitigated_at < split_ts:
+                        assert ob.mitigated_at == ref.mitigated_at
+                    if label == "shocked_future":
+                        shared_keys.append(key)
+    assert len(shared_keys) >= 2
 
 
 def test_all_1d_alpha_factors_strict_causality():

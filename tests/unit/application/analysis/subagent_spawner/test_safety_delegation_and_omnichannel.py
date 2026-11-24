@@ -296,7 +296,7 @@ async def test_wave1_delegate_worktree_cwd_and_steer_cancel(tmp_path: Path, monk
         "status": "running",
         "steer_notes": [],
         "worker": worker,
-        "async_task": asyncio.create_task(asyncio.sleep(10)),
+        "async_task": asyncio.create_task(asyncio.Event().wait()),
     }
     steer_res = await handle_delegate_task(
         DelegateTaskInput(task="", action="steer", subagent_id=sub_id, steer_message="focus on tests")

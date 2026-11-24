@@ -53,7 +53,7 @@ async def test_kill_switch_succeeds_under_100ms_with_locked_db_and_rejects_remot
 
     class _LockedSessionCtx:
         async def __aenter__(self):
-            await asyncio.sleep(10.0)
+            await asyncio.Event().wait()
             return MagicMock()
 
         async def __aexit__(self, exc_type, exc, tb):
@@ -102,7 +102,7 @@ def test_kill_switch_db_timeout_path_completes_within_fast_budget():
 
         class _HangingSession:
             async def __aenter__(self):
-                await asyncio.sleep(5.0)
+                await asyncio.Event().wait()
                 return self
 
             async def __aexit__(self, exc_type, exc, tb):

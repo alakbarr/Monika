@@ -24,7 +24,8 @@ async def test_stream_writer_lease_single_writer_exclusion():
     async def writer_one():
         async with coordinator.acquire_lease(surface, owner="task_one", timeout_sec=1.0) as lease:
             await lease.write("chunk_1", writer_fn=lambda c: chunks_written.append(c))
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
             await lease.write("chunk_2", writer_fn=lambda c: chunks_written.append(c))
 
     async def writer_two():
