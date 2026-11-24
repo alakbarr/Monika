@@ -112,9 +112,6 @@ class MarketGroundingEngine:
         highs = [float(r.high) for r in rows]
         lows = [float(r.low) for r in rows]
 
-        if not closes or not highs or not lows:
-            return ""
-
         decimals = 3 if "JPY" in norm_sym else (2 if any(c in norm_sym for c in ("BTC", "XAU", "XTI", "XBR")) else 4)
         last_close = closes[-1]
         period_high = max(highs)
@@ -222,8 +219,6 @@ class MarketGroundingEngine:
         closes = [float(x) for x in df["close"]]
         highs = [float(x) for x in df["high"]]
         lows = [float(x) for x in df["low"]]
-        if not closes or not highs or not lows:
-            return ""
 
         last_close = closes[-1]
         period_high = max(highs)

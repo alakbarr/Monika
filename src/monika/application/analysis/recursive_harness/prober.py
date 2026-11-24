@@ -241,8 +241,7 @@ class ScenarioBasedProbeRunner:
                 engine.equity = max(0.0, engine.equity + net_pnl)
                 engine.equity_curve.append({"timestamp": trade_ts, "equity": engine.equity})
                 peak_equity = max(peak_equity, engine.equity)
-                if peak_equity > 0:
-                    max_curve_dd_pct = max(max_curve_dd_pct, (peak_equity - engine.equity) / peak_equity)
+                max_curve_dd_pct = max(max_curve_dd_pct, (peak_equity - engine.equity) / peak_equity)
                 trades.append({"pnl": round(net_pnl, 4), "status": "executed", "lots": executed_lots})
 
             metrics = evaluator._compute_metrics(name="HarnessCandidate", trades=trades)

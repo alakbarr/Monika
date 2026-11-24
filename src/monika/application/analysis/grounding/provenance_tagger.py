@@ -86,10 +86,7 @@ class ProvenanceLedger:
         unverified_nums: List[float] = []
 
         for token in tokens:
-            try:
-                num = float(token)
-            except ValueError:
-                continue
+            num = float(token)
 
             # Ignore small structural integers (e.g. 1, 2, 3, 14, 20)
             if num in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 14.0, 20.0, 50.0, 100.0, 200.0):
@@ -130,10 +127,7 @@ class ProvenanceLedger:
 
         def _replace_match(match: re.Match) -> str:
             token = match.group(0)
-            try:
-                num = float(token)
-            except ValueError:
-                return token
+            num = float(token)
 
             if num in common_allowed:
                 return token

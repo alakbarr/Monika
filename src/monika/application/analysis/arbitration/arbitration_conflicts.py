@@ -331,8 +331,6 @@ async def _arbitration_conflicts__resolve_signal_conflict(
         else:
             if has_llm_exhaustion:
                 reason = f"LLM wait stance preserved: LLM identified market exhaustion / high risk in rationale."
-            elif is_incubating:
-                reason = f"Quant strategy {quant_strat_id} is incubating — cannot override LLM wait."
             elif tfm_opposes:
                 reason = (
                     f"LLM wait stance preserved: Quant {quant_strat_id} contradicts TimesFM skew ({tfm_skew:+.2f})."
@@ -411,28 +409,6 @@ async def _arbitration_conflicts__resolve_signal_conflict(
             take_profit=llm_decision.get("take_profit"),
             meta={"quant_signal": q_dir, "llm_signal": l_dir, "conviction_resolved": True},
         )
-    elif q_conf >= (l_conf + 0.10) and q_dir in ("buy", "sell") and tfm_confirms and not is_incubating:
-        return ArbitrationResult(
-            symbol=symbol,
-            decision=q_dir,
-            confidence=q_conf,
-            risk_multiplier=round(quant_priority_risk_mult * 0.80, 2),
-            selected_source="quant_conviction_precedence",
-            arbitration_reason=(
-                f"Quant strategy ({quant_strat_id}) conviction ({q_conf:.2f}) took precedence over "
-                f"conflicting LLM ({l_conf:.2f}) with risk damping and TimesFM confirmation "
-                f"(skew={tfm_skew:+.2f})."
-            ),
-            entry_price=_get_q("entry_price"),
-            stop_loss=_get_q("stop_loss"),
-            take_profit=_get_q("take_profit"),
-            meta={
-                "quant_signal": q_dir,
-                "llm_signal": l_dir,
-                "conviction_resolved": True,
-                "timesfm_skew": tfm_skew,
-            },
-        )
 
     return ArbitrationResult(
         symbol=symbol,
@@ -450,14 +426,4 @@ async def _arbitration_conflicts__resolve_signal_conflict(
             "market_regime": market_regime,
             "timesfm_skew": tfm_skew,
         },
-    )
-
-    # 4. Tidak ada sinyal
-    return ArbitrationResult(
-        symbol=symbol,
-        decision="avoid",
-        confidence=0.0,
-        risk_multiplier=0.0,
-        selected_source="none",
-        arbitration_reason="No signals provided for arbitration.",
     )

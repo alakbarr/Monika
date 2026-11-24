@@ -49,8 +49,6 @@ def build_general_subagent_specs(
 
         def _is_mutating_name(tool_name: str) -> bool:
             lname = tool_name.strip().lower()
-            if lname in FILE_WRITE_TOOLS or is_broker_write_tool(lname):
-                return True
             return any(tok in lname for tok in _mutating_tokens)
 
         _code_explorer_exact = {

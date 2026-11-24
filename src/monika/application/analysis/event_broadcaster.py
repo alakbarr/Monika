@@ -69,10 +69,7 @@ def _dispatch_to_listener(
         if inspect.isawaitable(res):
             try:
                 loop = asyncio.get_running_loop()
-                if loop.is_running():
-                    loop.create_task(_safe_await(res))
-                elif inspect.iscoroutine(res):
-                    res.close()
+                loop.create_task(_safe_await(res))
             except RuntimeError:
                 if inspect.iscoroutine(res):
                     res.close()

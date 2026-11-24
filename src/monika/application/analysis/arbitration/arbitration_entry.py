@@ -108,8 +108,6 @@ async def _arbitration_entry_arbitrate(
             new_mult = round(old_mult * 0.25, 2)
             res.risk_multiplier = new_mult
             res.arbitration_reason += f" [Sub-Baseline Buffer Guard: {' & '.join(sub_baseline_reasons)} -> risk damped 0.25x to {new_mult:.2f}]"
-            if not isinstance(res.meta, dict):
-                res.meta = {}
             res.meta["borderline_buffer_guard"] = {
                 "applied": True,
                 "sub_baseline": True,
@@ -124,8 +122,6 @@ async def _arbitration_entry_arbitrate(
             res.arbitration_reason += (
                 f" [Borderline Buffer Guard: {' & '.join(borderline_reasons)} -> risk damped 0.60x to {new_mult:.2f}]"
             )
-            if not isinstance(res.meta, dict):
-                res.meta = {}
             res.meta["borderline_buffer_guard"] = {
                 "applied": True,
                 "sub_baseline": False,
@@ -143,8 +139,6 @@ async def _arbitration_entry_arbitrate(
     if alpha_score is not None and res.decision in ("buy", "sell") and res.risk_multiplier > 0:
         try:
             a_score = float(alpha_score)
-            if not isinstance(res.meta, dict):
-                res.meta = {}
             res.meta["alpha_factor_score"] = a_score
 
             # Concordant Factor Flow Confirmation
@@ -176,11 +170,8 @@ async def _arbitration_entry_arbitrate(
         if val is None:
             return 0.0
         if isinstance(val, (int, float)):
-            try:
-                f = float(val)
-                return f if not (math.isnan(f) or math.isinf(f)) else 0.0
-            except ValueError, TypeError:
-                return 0.0
+            f = float(val)
+            return f if not (math.isnan(f) or math.isinf(f)) else 0.0
         if isinstance(val, str):
             cleaned = val.replace("$", "").replace(",", "").strip()
             try:
@@ -222,8 +213,6 @@ async def _arbitration_entry_arbitrate(
             res.risk_multiplier = 0.0
             res.selected_source = "fail_closed_geometry_violation"
             res.arbitration_reason = f"Fail-closed: {geom_violation}"
-            if not isinstance(res.meta, dict):
-                res.meta = {}
             res.meta["geometry_violation"] = geom_violation
 
     if session is not None:

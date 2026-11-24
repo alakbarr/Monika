@@ -188,8 +188,6 @@ class FourBlockCompiledPrompt:
             merged = "\n\n---\n\n".join(parts) if parts else ""
             if check_tail and check_tail not in merged:
                 merged = f"{merged}\n\n{check_tail}".strip() if merged else check_tail
-            elif not body and not b4_full and not merged and b3:
-                merged = b3
             return merged
 
         cloned: List[Dict[str, Any]] = [dict(m) for m in (messages or ()) if isinstance(m, dict)]

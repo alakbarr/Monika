@@ -130,11 +130,9 @@ async def compute_empirical_arbitrator_weights(
                 q_conf = None
                 if ana and getattr(ana, "strategy_confidence", None) is not None:
                     try:
-                        c_val = getattr(ana, "strategy_confidence")
-                        if c_val is not None:
-                            f_c = float(c_val)
-                            if not (math.isnan(f_c) or math.isinf(f_c)):
-                                q_conf = f_c
+                        f_c = float(getattr(ana, "strategy_confidence"))
+                        if not (math.isnan(f_c) or math.isinf(f_c)):
+                            q_conf = f_c
                     except ValueError, TypeError:
                         q_conf = None
                 elif getattr(rec, "confidence", None) is not None and rec_src in ("quant", "strategy_runner"):

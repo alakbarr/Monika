@@ -47,13 +47,10 @@ async def _arbitration_concordant__resolve_concordant_signal(
     use_dynamic_boost = bool(self.arbitration_cfg.get("dynamic_bayesian_boost", False))
     dynamic_boost = boost_conf
     if use_dynamic_boost and session:
-        try:
-            if l_calibrated >= 0.70 and q_conf >= 0.70:
-                dynamic_boost = min(0.08, dynamic_boost + 0.02)
-            elif l_calibrated < 0.55:
-                dynamic_boost = max(0.02, dynamic_boost - 0.02)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        if l_calibrated >= 0.70 and q_conf >= 0.70:
+            dynamic_boost = min(0.08, dynamic_boost + 0.02)
+        elif l_calibrated < 0.55:
+            dynamic_boost = max(0.02, dynamic_boost - 0.02)
     boost_conf = dynamic_boost
 
     if use_bayesian:

@@ -454,10 +454,8 @@ class SubmitAssetAnalysisSchema(BaseModel):
                     f"decision='{self.decision}' requires parameters: {', '.join(missing)}. "
                     f"All trade risk parameters must be explicitly defined."
                 )
-            if self.stop_loss is None or self.take_profit is None:
-                raise ValueError("stop_loss and take_profit must be provided.")
-            sl = float(self.stop_loss)
-            tp = float(self.take_profit)
+            sl = float(self.stop_loss or 0.0)
+            tp = float(self.take_profit or 0.0)
             if not (math.isfinite(sl) and sl > 0 and math.isfinite(tp) and tp > 0):
                 raise ValueError("stop_loss and take_profit must be finite positive numbers.")
             entry_p = getattr(self.entry_condition, "price", None)

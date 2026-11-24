@@ -249,7 +249,7 @@ class SubmitFundamentalBriefSchema(BaseModel):
                     "fedwatch_repricing_delta_pct": None,
                     "treasury_10y_yield_pct": None,
                 }
-            elif isinstance(kdp, dict):
+            else:
                 if not kdp.get("dxy_trend_5d"):
                     kdp["dxy_trend_5d"] = "neutral"
                 if kdp.get("vix_close") is None:
@@ -454,15 +454,12 @@ class SubmitFundamentalBriefSchema(BaseModel):
                         c_raw = conf_dict.get(base_c) if isinstance(conf_dict, dict) else None
                         if c_raw is None:
                             c_raw = data.get("confidence", 0.70)
-                        c_float = coerce_float(c_raw, 0.70)
-                        if c_float is not None:
-                            if c_float > 1.0 and c_float <= 10.0:
-                                c_float = c_float / 10.0
-                            elif c_float > 10.0 and c_float <= 100.0:
-                                c_float = c_float / 100.0
-                            c_float = max(0.0, min(1.0, c_float))
-                        else:
-                            c_float = 0.70
+                        c_float = coerce_float(c_raw, 0.70) or 0.70
+                        if c_float > 1.0 and c_float <= 10.0:
+                            c_float = c_float / 10.0
+                        elif c_float > 10.0 and c_float <= 100.0:
+                            c_float = c_float / 100.0
+                        c_float = max(0.0, min(1.0, c_float))
 
                         matrix[asset_sym] = {
                             "directional_bias": dir_bias,

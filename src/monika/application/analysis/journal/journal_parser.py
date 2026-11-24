@@ -53,12 +53,12 @@ class JournalParser:
     @classmethod
     def read_text_with_fallback(cls, raw_bytes: bytes) -> str:
         """Decodes raw statement bytes trying multiple encodings."""
-        for enc in ENCODING_CANDIDATES:
+        for enc in ENCODING_CANDIDATES[:-1]:
             try:
                 return raw_bytes.decode(enc)
             except UnicodeDecodeError, LookupError:
                 continue
-        return raw_bytes.decode("utf-8", errors="replace")
+        return raw_bytes.decode(ENCODING_CANDIDATES[-1], errors="replace")
 
     @classmethod
     def _parse_datetime(cls, val: str) -> Optional[datetime]:
@@ -161,17 +161,15 @@ class JournalParser:
             tp = cls._parse_float(get_val(("t/p", "tp", "take profit")), 0.0)
 
             open_time = cls._parse_datetime(get_val(("open time", "open_time", "time", "date", "created_at")))
-            close_time = (
-                cls._parse_datetime(get_val(("close time", "close_time", "exit time", "closed_at"))) or open_time
-            )
-
             if not open_time:
                 logger.warning(
                     f"[JournalParser] Skipping trade with unparseable open_time: ticket={ticket}, symbol={symbol}"
                 )
                 continue
-            if not close_time:
-                close_time = open_time
+
+            close_time = (
+                cls._parse_datetime(get_val(("close time", "close_time", "exit time", "closed_at"))) or open_time
+            )
 
             holding_sec = max(0.0, (close_time - open_time).total_seconds())
 

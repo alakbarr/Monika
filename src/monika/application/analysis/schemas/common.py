@@ -208,13 +208,10 @@ def coerce_float(v: Any, default: Optional[float] = None) -> Optional[float]:
         clean_s = _normalize_eu_us_numeric_string(clean_s)
         # Supports standard decimals and scientific notation (e.g. 1e-4)
         if re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", clean_s):
-            try:
-                fv = float(clean_s)
-                if math.isnan(fv) or math.isinf(fv):
-                    return default
-                return fv
-            except ValueError:
+            fv = float(clean_s)
+            if math.isnan(fv) or math.isinf(fv):
                 return default
+            return fv
     return default
 
 
@@ -244,11 +241,8 @@ def coerce_int(v: Any, default: Optional[int] = None) -> Optional[int]:
         clean_s = re.sub(r"/\s*\d+$", "", s).strip()
         clean_s = re.sub(r"^[~><$€£¥\s]+|(?:%|\s+|pts|bps|pips)+$", "", clean_s, flags=re.IGNORECASE).strip()
         if re.fullmatch(r"[-+]?\d+(?:\.0+)?", clean_s):
-            try:
-                fv = float(clean_s)
-                if math.isnan(fv) or math.isinf(fv):
-                    return default
-                return int(fv)
-            except ValueError, OverflowError:
+            fv = float(clean_s)
+            if math.isnan(fv) or math.isinf(fv):
                 return default
+            return int(fv)
     return default
