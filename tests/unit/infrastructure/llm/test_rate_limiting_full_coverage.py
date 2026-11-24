@@ -544,20 +544,15 @@ async def test_credit_balance_http_retry_and_streaming_full_branches(monkeypatch
     )
     assert res_exh["_error"] is True and res_exh["_status"] == 0
 
-    # Reload http_retry without certifi to cover fallback SSL context branch cleanly
-    import importlib
+    # Exercise fallback SSL context branch without reloading http_retry (preserves exception class identity)
+    import ssl
     import sys
 
-    saved_certifi = sys.modules.get("certifi")
-    monkeypatch.setitem(sys.modules, "certifi", None)
-    try:
-        importlib.reload(retry_mod)
-    finally:
-        if saved_certifi is not None:
-            sys.modules["certifi"] = saved_certifi
-        else:
-            sys.modules.pop("certifi", None)
-        importlib.reload(retry_mod)
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "certifi", None)
+        fallback_ctx = retry_mod.build_default_ssl_context()
+    assert isinstance(fallback_ctx, ssl.SSLContext)
+    assert isinstance(retry_mod.get_default_ssl_context(), ssl.SSLContext)
 
     # ------------------------------------------------------------------
     # streaming.py

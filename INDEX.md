@@ -299,6 +299,13 @@
   - `class Price`
     - `effective_cache_write() -> float`
 
+#### `gemini_model_families.py` - *Pure model-family predicates for specialized Gemini API endpoints.*
+- **Path**: [`src/monika/core/analytics/gemini_model_families.py`](src/monika/core/analytics/gemini_model_families.py)
+- **Top-Level Functions**:
+  - `strip_gemini_prefix(model_name: str | None) -> str`: Strip canonical Gemini API routing prefixes while preserving bare model IDs.
+  - `is_gemini_decision_model(model_name: str | None) -> bool`: Return True for Google Gemini Decisions API models (e.g. gemini-decision-1).
+  - `is_gemini_interactions_agent_model(model_name: str | None) -> bool`: Return True for Gemini Interactions API managed agent models (antigravity-preview-*).
+
 #### `paper_analytics.py` - *Statistical Aggregation & Equity Curve Simulation for Paper Trading.*
 - **Path**: [`src/monika/core/analytics/paper_analytics.py`](src/monika/core/analytics/paper_analytics.py)
 - **Top-Level Functions**:
@@ -16741,6 +16748,7 @@
   - `class RateLimitError(APIStatusError)`: Raised on rate limits (HTTP 429 / RESOURCE_EXHAUSTED).
     - `__init__(message: str, body: str, retry_after: Optional[float], ...)`
 - **Top-Level Functions**:
+  - `build_default_ssl_context() -> ssl.SSLContext`: Build an SSLContext configured with certifi CA bundle when available, falling back to system CAs.
   - `get_default_ssl_context() -> ssl.SSLContext`: Return the shared default SSLContext configured with certifi CA bundle when available.
   - `format_api_error_summary(status: int, body: str, url: str) -> str`: Extracts a clean, single-line error summary from API error response body.
   - `async fetch_with_retry(url: str, method: str, params: Optional[dict], ...) -> Any`: Eksekusi HTTP request dengan retry otomatis & exponential backoff.
@@ -17586,6 +17594,33 @@
     - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
+
+#### `decision_provider.py` - *GeminiDecisionProvider: Native Google Gemini Decisions API (/v1beta/decisions) System One client.*
+- **Path**: [`src/monika/infrastructure/providers/gemini/decision_provider.py`](src/monika/infrastructure/providers/gemini/decision_provider.py)
+- **Classes**:
+  - `class GeminiDecisionProvider(GeminiProvider)`: Native System One client for Google Gemini Decision 1 (`POST /v1beta/decisions`).
+    - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
+    - `async system_one(state: Any, questions: dict[str, Any] | list[dict[str, Any]], timeout: float) -> Any` - *Execute a native closed-set System One evaluation via POST /v1beta/decisions.*
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Execute native System One classification and return standard Monika dict payload.*
+    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]` - *Support callers (e.g. risk_gate_*) invoking generate_content with jev_questions or schema.*
+    - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]`
+    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
+    - `async run_agent() -> dict`
+    - `async run_agent_from_messages() -> dict`
+    - `generate_content_stream(system_prompt: str, user_message: str, conversation_history: Optional[list]) -> AsyncGenerator[str, Any]`
+
+#### `interactions_provider.py` - *GeminiInteractionsProvider: Cloud Antigravity Managed Agent via Gemini Interactions API (/v1beta/interactions).*
+- **Path**: [`src/monika/infrastructure/providers/gemini/interactions_provider.py`](src/monika/infrastructure/providers/gemini/interactions_provider.py)
+- **Classes**:
+  - `class GeminiInteractionsProvider(GeminiProvider)`: Async client for Google Cloud Antigravity Managed Agent (`POST /v1beta/interactions`).
+    - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
+    - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]` - *Run an autonomous cloud Antigravity interaction with bounded polling and shielded cleanup.*
+    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]` - *Single-pass generate_content delegating directly to Interactions API without double sandbox spawns.*
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Single-pass JSON extraction via Interactions API (never spawns a second sandbox retry).*
+    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
+    - `async run_agent() -> dict`
+    - `async run_agent_from_messages() -> dict`
+    - `generate_content_stream(system_prompt: str, user_message: str, conversation_history: Optional[list]) -> AsyncGenerator[str, Any]`
 
 #### `request_builder.py` - *Gemini payload construction, thinkingConfig builders, and multi-turn wire conversion.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/request_builder.py`](src/monika/infrastructure/providers/gemini/request_builder.py)

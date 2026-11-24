@@ -17,12 +17,18 @@ from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 _ORIGINAL_AIOHTTP_CLIENT_SESSION = aiohttp.ClientSession
 
-try:
-    import certifi
 
-    _DEFAULT_SSL_CONTEXT: ssl.SSLContext = ssl.create_default_context(cafile=certifi.where())
-except Exception:
-    _DEFAULT_SSL_CONTEXT = ssl.create_default_context()
+def build_default_ssl_context() -> ssl.SSLContext:
+    """Build an SSLContext configured with certifi CA bundle when available, falling back to system CAs."""
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+_DEFAULT_SSL_CONTEXT: ssl.SSLContext = build_default_ssl_context()
 
 
 def get_default_ssl_context() -> ssl.SSLContext:

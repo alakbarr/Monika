@@ -924,6 +924,7 @@ Monika/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
 │       │   │   ├── _pricing_catalog.py
+│       │   │   ├── gemini_model_families.py
 │       │   │   ├── paper_analytics.py
 │       │   │   ├── pricing.py
 │       │   │   └── trade_metrics.py
@@ -1939,6 +1940,8 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── auth_cooldown.py
 │       │   │   │   ├── client.py
+│       │   │   │   ├── decision_provider.py
+│       │   │   │   ├── interactions_provider.py
 │       │   │   │   ├── request_builder.py
 │       │   │   │   ├── tool_transport.py
 │       │   │   │   └── transport.py
@@ -3706,6 +3709,8 @@ Monika/
 │   │   │   │   ├── test_fallback_restore.py
 │   │   │   │   ├── test_fallback_wrapper_cooldown.py
 │   │   │   │   ├── test_gemini_and_news_fixes.py
+│   │   │   │   ├── test_gemini_decision_provider.py
+│   │   │   │   ├── test_gemini_interactions_provider.py
 │   │   │   │   ├── test_gemini_schema_normalization.py
 │   │   │   │   ├── test_gemini_token_governance.py
 │   │   │   │   ├── test_json_recovery_performance.py
@@ -3952,6 +3957,7 @@ Monika/
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
+│   │   ├── gemini_decision_and_cloud_antigravity.md
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
@@ -4069,4 +4075,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3598
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3604
