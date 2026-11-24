@@ -5,7 +5,7 @@ Unit tests verifying Phase 2 Wiring Bug & Real Controls P1 remediations:
 3. P1-2: MT5 client recognizes TRADE_RETCODE_PLACED (10008) as successful.
 4. P1-8: TaskRegistry properly populates _active_tasks and reports RUNNING status.
 5. P1-15: Process-wide async lock for playbook compilation & curation.
-6. P1-10: Migration 0003 downgrade implements safe rollback.
+6. P1-10: Squashed 0001_initial_schema upgrade/downgrade benchmark tables roundtrip.
 """
 
 import asyncio
@@ -174,32 +174,67 @@ async def test_playbook_concurrency_lock():
     assert lock1.locked() is False
 
 
-def test_migration_0003_downgrade():
-    """Verify migration 0003 upgrade & downgrade create and drop real SQLite benchmark tables."""
+def test_migration_initial_schema_benchmark_tables_roundtrip(tmp_path):
+    """Verify squashed 0001_initial_schema upgrade -> populated -> downgrade -> upgrade for benchmark tables."""
     import importlib
     import sqlalchemy as sa
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
 
-    mig_mod = importlib.import_module(
-        "monika.infrastructure.database.migrations.versions.0003_add_benchmark_tables_and_cache_cost_columns"
-    )
+    mig_mod = importlib.import_module("monika.infrastructure.database.migrations.versions.0001_initial_schema")
 
-    engine = sa.create_engine("sqlite:///:memory:")
-    with engine.connect() as conn:
-        ctx = MigrationContext.configure(conn)
-        ops = Operations(ctx)
-        with (
-            patch.object(mig_mod, "op", ops),
-            patch.object(mig_mod, "sa", sa),
-        ):
-            mig_mod.upgrade()
-            tables_after_up = set(sa.inspect(conn).get_table_names())
-            assert "llm_benchmark_run" in tables_after_up
-            assert "llm_benchmark_result" in tables_after_up
+    db_file = tmp_path / "m0001_benchmark.db"
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
+    try:
+        with engine.begin() as conn:
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mig_mod.upgrade()
+                insp = sa.inspect(conn)
+                tables_after_up = set(insp.get_table_names())
+                assert "llm_benchmark_run" in tables_after_up
+                assert "llm_benchmark_result" in tables_after_up
+                res_cols = {c["name"] for c in insp.get_columns("llm_benchmark_result")}
+                assert {
+                    "cached_tokens",
+                    "cost_usd_no_cache",
+                    "cost_usd_with_cache",
+                    "thinking_tokens",
+                    "provider_route",
+                }.issubset(res_cols)
 
-            mig_mod.downgrade()
-            tables_after_down = set(sa.inspect(conn).get_table_names())
-            assert "llm_benchmark_result" not in tables_after_down
-            assert "llm_benchmark_run" not in tables_after_down
-    engine.dispose()
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO llm_benchmark_run (id, started_at, judge_model, reference_model) "
+                        "VALUES (1, '2026-11-24 00:00:00', 'judge-m', 'ref-m')"
+                    )
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO llm_benchmark_result "
+                        "(id, run_id, task_id, category, model_name, provider, context_key, created_at, "
+                        "cached_tokens, cost_usd_no_cache, cost_usd_with_cache, thinking_tokens, provider_route) "
+                        "VALUES (1, 1, 't1', 'macro', 'm1', 'prov', 'ctx1', '2026-11-24 00:00:00', "
+                        "10, 0.02, 0.01, 5, 'direct')"
+                    )
+                )
+                assert (
+                    conn.execute(sa.text("SELECT provider_route FROM llm_benchmark_result WHERE id = 1")).scalar_one()
+                    == "direct"
+                )
+
+                # Idempotent re-upgrade preserves populated rows
+                mig_mod.upgrade()
+                assert conn.execute(sa.text("SELECT COUNT(*) FROM llm_benchmark_result WHERE id = 1")).scalar_one() == 1
+
+                mig_mod.downgrade()
+                tables_after_down = set(sa.inspect(conn).get_table_names())
+                assert "llm_benchmark_result" not in tables_after_down
+                assert "llm_benchmark_run" not in tables_after_down
+
+                mig_mod.upgrade()
+                tables_after_reup = set(sa.inspect(conn).get_table_names())
+                assert "llm_benchmark_run" in tables_after_reup
+                assert "llm_benchmark_result" in tables_after_reup
+    finally:
+        engine.dispose()

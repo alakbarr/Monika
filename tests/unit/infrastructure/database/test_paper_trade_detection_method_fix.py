@@ -40,10 +40,13 @@ def test_detection_method_string_generation_fits():
                 assert len(combined) == 25
 
 
-def test_alembic_migration_chain():
-    """Verify the squashed initial migration defines initial schema and upgrade/downgrade."""
+def test_alembic_migration_chain(tmp_path):
+    """Verify squashed 0001_initial_schema revision contract and upgrade -> populated -> downgrade -> upgrade."""
     import ast
+    import importlib
     import os
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
 
     from monika.core.paths import get_repo_root
 
@@ -62,7 +65,6 @@ def test_alembic_migration_chain():
     with open(migration_path, "r", encoding="utf-8") as f:
         tree = ast.parse(f.read(), filename=migration_path)
 
-    # Extract global assignments and functions
     globals_assigned = {}
     functions = set()
     for node in tree.body:
@@ -76,9 +78,46 @@ def test_alembic_migration_chain():
         elif isinstance(node, ast.FunctionDef):
             functions.add(node.name)
 
-    assert globals_assigned.get("revision") == "t1a2b3c4d5e6"
+    assert globals_assigned.get("revision") == "0001_initial_schema"
+    assert globals_assigned.get("down_revision") is None
     assert "upgrade" in functions
     assert "downgrade" in functions
+
+    mig_mod = importlib.import_module("monika.infrastructure.database.migrations.versions.0001_initial_schema")
+    db_file = tmp_path / "m0001_chain.db"
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
+    try:
+        with engine.begin() as conn:
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mig_mod.upgrade()
+                cols = {c["name"] for c in sa.inspect(conn).get_columns("paper_trade_records")}
+                assert {"detection_method", "exit_reason"}.issubset(cols)
+
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO paper_trade_records "
+                        "(id, symbol, direction, entry_price, stop_loss, take_profit, opened_at, "
+                        "is_pending_fill, partially_filled, status, detection_method, exit_reason) "
+                        "VALUES (1, 'EURUSD', 'buy', 1.35, 1.345, 1.36, '2026-08-27 10:00:00', "
+                        "0, 0, 'closed', 'close_price_tp_sl_wins_sl', 'sl_hit')"
+                    )
+                )
+                saved = conn.execute(
+                    sa.text("SELECT detection_method FROM paper_trade_records WHERE id = 1")
+                ).scalar_one()
+                assert saved == "close_price_tp_sl_wins_sl"
+
+                mig_mod.upgrade()
+                assert conn.execute(sa.text("SELECT COUNT(*) FROM paper_trade_records WHERE id = 1")).scalar_one() == 1
+
+                mig_mod.downgrade()
+                assert "paper_trade_records" not in sa.inspect(conn).get_table_names()
+
+                mig_mod.upgrade()
+                assert "paper_trade_records" in sa.inspect(conn).get_table_names()
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.asyncio
