@@ -849,6 +849,9 @@ async def test_computer_use_tool_full(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cron_tool_full(tmp_path, monkeypatch):
+    empty_reg = cron_tool.CronRegistry(file_path=str(tmp_path / "nonexistent_cron.json"))
+    assert empty_reg.list_jobs() == []
+
     cp_file = str(tmp_path / "cron.json")
     Path(cp_file).write_text("{bad json", encoding="utf-8")
     reg = cron_tool.CronRegistry(file_path=cp_file)

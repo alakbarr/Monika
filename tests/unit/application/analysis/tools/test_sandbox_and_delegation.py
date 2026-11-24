@@ -122,16 +122,28 @@ async def test_tier3_docker_persistent_container_logic():
 
 @pytest.mark.asyncio
 async def test_delegate_tool_lifecycle():
+    from monika.application.analysis.subagent.spawner_models import SubagentResult
+    from monika.application.analysis.tools.domain.delegate_tool import SubagentWorker
+
     _ACTIVE_SUBAGENTS.clear()
 
-    # 1. Spawn a subagent
+    async def _fake_worker_run(self):
+        return SubagentResult(
+            worker_id=self.spec.worker_id,
+            role=self.spec.role,
+            success=True,
+            content="EURUSD trend momentum audited (mocked LLM boundary).",
+        )
+
+    # 1. Spawn a subagent (mock SubagentWorker.run to prevent live LLM calls when .env keys exist)
     spawn_input = DelegateTaskInput(
         task="Audit EURUSD trend momentum",
         role="quant_researcher",
         action="spawn",
         isolated_worktree=False,
     )
-    spawn_res = await handle_delegate_task(spawn_input)
+    with patch.object(SubagentWorker, "run", _fake_worker_run):
+        spawn_res = await handle_delegate_task(spawn_input)
     assert "[SUBAGENT EXECUTION COMPLETE]" in spawn_res
     assert "Role: quant_researcher" in spawn_res
 

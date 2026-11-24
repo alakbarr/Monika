@@ -3045,6 +3045,13 @@ Monika/
 │   │   │   │   │   ├── test_unified_tool_registry_and_search.py
 │   │   │   │   │   ├── test_unified_tooling.py
 │   │   │   │   │   ├── test_universal_tools.py
+│   │   │   │   │   ├── test_wave3b2b_batch1_defs_envs_small.py
+│   │   │   │   │   ├── test_wave3b2b_batch2_kernel.py
+│   │   │   │   │   ├── test_wave3b2b_batch3_root_core_a.py
+│   │   │   │   │   ├── test_wave3b2b_batch3_root_core_b.py
+│   │   │   │   │   ├── test_wave3b2b_batch4_domain_a.py
+│   │   │   │   │   ├── test_wave3b2b_batch4_domain_b.py
+│   │   │   │   │   ├── test_wave3b2b_batch4_domain_c.py
 │   │   │   │   │   ├── test_web_and_search.py
 │   │   │   │   │   └── test_wiring_and_safety_fixes.py
 │   │   │   │   ├── validators/
@@ -4006,4 +4013,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3536
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3543

@@ -9269,6 +9269,8 @@
     - `list_jobs() -> List[CronJobRecord]`
     - `remove_job(name: str) -> bool`
     - `clear() -> int`
+  - `class ManageCronHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_manage_cron(params: CronActionInput, context: Optional[Any]) -> Dict[str, Any]`: Schedules, lists, or removes dynamic recurring cron tasks.
 
