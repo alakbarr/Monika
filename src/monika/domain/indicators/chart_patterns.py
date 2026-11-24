@@ -315,17 +315,10 @@ def scan_all_chart_patterns(df: pd.DataFrame, order: int = 5) -> Dict[str, Any]:
     if timestamps is not None and pivots:
         pivot_by_idx = {p["index"]: p for p in pivots}
         for pat in all_patterns:
-            c_idx = pat.get("confirmed_index")
-            if isinstance(c_idx, int) and c_idx >= 0:
-                c_at = _format_confirmed_at(timestamps, c_idx)
-                if c_at is not None:
-                    pat.setdefault("confirmed_at", c_at)
-            elif "end_index" in pat and isinstance(pat["end_index"], int):
-                end_p = pivot_by_idx.get(pat["end_index"])
-                if end_p is not None:
-                    pat.setdefault("confirmed_index", end_p.get("confirmed_index"))
-                    if "confirmed_at" in end_p:
-                        pat.setdefault("confirmed_at", end_p["confirmed_at"])
+            end_p = pivot_by_idx[pat["indices"][-1]]
+            pat["confirmed_index"] = end_p["confirmed_index"]
+            if "confirmed_at" in end_p:
+                pat["confirmed_at"] = end_p["confirmed_at"]
     return {
         "patterns": all_patterns,
         "patterns_found": all_patterns,

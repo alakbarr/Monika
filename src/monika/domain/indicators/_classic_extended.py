@@ -184,10 +184,7 @@ def compute_wma(close: pd.Series, period: int = 20) -> pd.Series:
         return pd.Series(np.nan, index=close.index, dtype=float)
 
     weights = np.arange(1, p + 1, dtype=float)
-    w_sum = weights.sum()
-    if w_sum <= 0:
-        return pd.Series(np.nan, index=close.index, dtype=float)
-    w = weights / w_sum
+    w = weights / weights.sum()
 
     res = close.astype(float).rolling(p).apply(lambda s: float(np.dot(s, w)), raw=True)
     return pd.Series(res, index=close.index, dtype=float)
