@@ -230,23 +230,24 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
     now_utc = _now_utc()
 
     # 1. Konversi dan deduplikasi event dalam batch memori
-    deduped_models: list[EconomicCalendar] = []
+    deduped_items: list[tuple[EconomicCalendar, datetime.datetime]] = []
     seen_batch_keys: set[tuple] = set()
 
     for event in events:
         model = calendar_event_to_model(event)
-        if not model.event_time or not model.currency or not model.event_name:
+        m_time = model.event_time
+        if m_time is None or not model.currency or not model.event_name:
             continue
-        event_key = (model.currency, model.event_name, model.event_time)
+        event_key = (model.currency, model.event_name, m_time)
         if event_key in seen_batch_keys:
             continue
         seen_batch_keys.add(event_key)
-        deduped_models.append(model)
+        deduped_items.append((model, m_time))
 
     # 2. Bulk preload baris yang sudah ada jika batch > 1 untuk eliminasi N+1 query
     existing_lookup: dict[tuple[str, str], list[EconomicCalendar]] = {}
-    valid_times = [m.event_time for m in deduped_models if m.event_time is not None]
-    use_bulk_preload = len(deduped_models) > 1 and len(valid_times) > 0
+    valid_times = [m_time for _, m_time in deduped_items]
+    use_bulk_preload = len(deduped_items) > 1
 
     if use_bulk_preload:
         min_time = min(valid_times) - timedelta(days=1)
@@ -266,11 +267,10 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
     # 3. Pencocokan dan mutasi di bawah no_autoflush agar tidak memicu flush berulang
     no_autoflush_ctx = getattr(session, "no_autoflush", nullcontext())
     with no_autoflush_ctx:
-        for model in deduped_models:
+        for model, m_time in deduped_items:
             existing: Optional[EconomicCalendar] = None
-            m_time = model.event_time
 
-            if use_bulk_preload and m_time is not None:
+            if use_bulk_preload:
                 candidates = existing_lookup.get((model.currency, model.event_name), [])
                 # Cek rentang 30 menit (normalisasi UTC agar aman terhadap SQLite naive datetime)
                 for cand in candidates:
@@ -289,7 +289,7 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
                                 cand.event_time = m_time
                             existing = cand
                             break
-            elif m_time is not None:
+            else:
                 # Targeted query untuk single-event batch (kompatibel penuh dengan mock test lama)
                 time_min = m_time - timedelta(minutes=30)
                 time_max = m_time + timedelta(minutes=30)

@@ -207,8 +207,6 @@ class RepairLedger:
 
         for row in rows:
             row_id, sid, content = row[0], row[1], row[2]
-            if not content:
-                continue
 
             # Check for unclosed markdown code fences
             fence_count = content.count("```")

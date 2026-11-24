@@ -1,78 +1,113 @@
-from tests.conftest import create_mock_async_session
+"""Unit & SQLite integration tests for Targeted Event Store (H5)."""
 
-"""
-Unit tests for Targeted Event Store (H5).
-"""
+from __future__ import annotations
+
+from typing import Any
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from monika.infrastructure.database.event_store import TradingEventStore
 from monika.infrastructure.database.models import TradingEvent
 
 
 @pytest.mark.asyncio
-async def test_h5_event_store_emit():
-    """H5: Emitting events writes to session with correct correlation and causation IDs."""
-    mock_session = create_mock_async_session()
-    mock_session.add = MagicMock()
-    mock_session.flush = AsyncMock()
-    # emit() uses session.begin_nested() (SAVEPOINT) as async context manager
-    nv = AsyncMock()
-    nv.__aenter__ = AsyncMock(return_value=None)
-    nv.__aexit__ = AsyncMock(return_value=False)
-    mock_session.begin_nested = MagicMock(return_value=nv)
-
+async def test_h5_event_store_emit_and_get_chain(db_session: AsyncSession) -> None:
+    """Emit parent & child events into real SQLite DB and verify causal chain retrieval."""
     event_id1 = await TradingEventStore.emit(
-        session=mock_session,
+        session=db_session,
         event_type="cycle.started",
         payload={"cycle_id": "c_123", "symbols": ["EURUSD"]},
         correlation_id="c_123",
         actor="cycle_scheduler",
     )
+    assert isinstance(event_id1, str) and len(event_id1) == 36
 
-    assert isinstance(event_id1, str)
-    assert len(event_id1) == 36  # UUID length
-    assert mock_session.add.call_count == 1
-    added_event: TradingEvent = mock_session.add.call_args[0][0]
-    assert added_event.id == event_id1
-    assert added_event.event_type == "cycle.started"
-    assert added_event.correlation_id == "c_123"
-    assert added_event.causation_id is None
-    assert added_event.actor == "cycle_scheduler"
-    assert added_event.payload["symbols"] == ["EURUSD"]
-
-    # Emit child event with causation_id pointing to event1
     event_id2 = await TradingEventStore.emit(
-        session=mock_session,
-        event_type="monika.domain.risk.verdict",
+        session=db_session,
+        event_type="risk.verdict",
         payload={"approved": True, "recommended_lots": 0.15},
         correlation_id="c_123",
         causation_id=event_id1,
         actor="risk_gate",
     )
+    assert isinstance(event_id2, str) and len(event_id2) == 36
+    await db_session.commit()
 
-    assert mock_session.add.call_count == 2
-    child_event: TradingEvent = mock_session.add.call_args[0][0]
-    assert child_event.id == event_id2
-    assert child_event.event_type == "monika.domain.risk.verdict"
-    assert child_event.correlation_id == "c_123"
-    assert child_event.causation_id == event_id1
+    chain = await TradingEventStore.get_chain(db_session, correlation_id="c_123")
+    assert [e.id for e in chain] == [event_id1, event_id2]
+    assert chain[0].correlation_id == "c_123"
+    assert chain[0].causation_id is None
+    assert chain[0].payload["symbols"] == ["EURUSD"]
+    assert chain[1].causation_id == event_id1
+    assert chain[1].actor == "risk_gate"
 
 
 @pytest.mark.asyncio
-async def test_h5_event_store_get_chain():
-    """H5: get_chain returns all events associated with a correlation_id."""
-    mock_session = create_mock_async_session()
-    mock_events = [
-        TradingEvent(id="e1", event_type="cycle.started", correlation_id="c_999"),
-        TradingEvent(id="e2", event_type="order.intent", correlation_id="c_999", causation_id="e1"),
-    ]
+async def test_h5_event_store_error_handling_and_sync_savepoint() -> None:
+    """Cover non-nested begin_nested branch and strict vs non-strict flush failure handling."""
 
-    mock_res = MagicMock()
-    mock_res.scalars.return_value.all.return_value = mock_events
-    mock_session.execute = AsyncMock(return_value=mock_res)
+    class SyncSavepointSession:
+        def __init__(self, fail_flush: bool = False) -> None:
+            self.added: list[TradingEvent] = []
+            self._fail_flush = fail_flush
 
-    chain = await TradingEventStore.get_chain(mock_session, correlation_id="c_999")
-    assert len(chain) == 2
-    assert chain[0].id == "e1"
-    assert chain[1].id == "e2"
-    assert chain[1].causation_id == "e1"
+        def begin_nested(self) -> object:
+            return object()  # No __aenter__ -> exercises else branch
+
+        def add(self, item: TradingEvent) -> None:
+            self.added.append(item)
+
+        async def flush(self) -> None:
+            if self._fail_flush:
+                raise RuntimeError("db flush failed")
+
+    ok_sess: Any = SyncSavepointSession(fail_flush=False)
+    ev_id = await TradingEventStore.emit(
+        session=ok_sess,
+        event_type="cycle.sync_path",
+        payload={"ok": True},
+        correlation_id="c_sync",
+    )
+    assert len(ev_id) == 36 and len(ok_sess.added) == 1
+
+    fail_sess: Any = SyncSavepointSession(fail_flush=True)
+    # Non-strict event returns empty string instead of raising
+    res = await TradingEventStore.emit(
+        session=fail_sess,
+        event_type="cycle.non_strict",
+        payload={"ok": False},
+        correlation_id="c_fail",
+    )
+    assert res == ""
+
+    # Strict event (risk.*/order.*/kill_switch*) re-raises failure
+    with pytest.raises(RuntimeError, match="db flush failed"):
+        await TradingEventStore.emit(
+            session=fail_sess,
+            event_type="risk.strict_fail",
+            payload={"blocked": True},
+            correlation_id="c_strict",
+        )
+
+    class AsyncBeginNestedSession:
+        def __init__(self) -> None:
+            self.added: list[TradingEvent] = []
+
+        async def begin_nested(self) -> object:
+            return object()
+
+        def add(self, item: TradingEvent) -> None:
+            self.added.append(item)
+
+        async def flush(self) -> None:
+            return None
+
+    async_bn: Any = AsyncBeginNestedSession()
+    ev_coro = await TradingEventStore.emit(
+        session=async_bn,
+        event_type="cycle.async_bn",
+        payload={"ok": True},
+        correlation_id="c_async_bn",
+    )
+    assert len(ev_coro) == 36 and len(async_bn.added) == 1

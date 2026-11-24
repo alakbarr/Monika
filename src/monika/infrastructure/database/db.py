@@ -229,43 +229,67 @@ def get_engine():
     except RuntimeError:
         current_loop = None
 
-    if engine is not None:
-        if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-            with _engine_lock:
-                if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-                    old_engine = engine
-                    engine = None
-                    _engine_loop = None
-                    _async_session_factory = None
-                    try:
-                        old_engine.sync_engine.dispose(close=True)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-
-    if engine is None:
-        with _engine_lock:
-            if engine is None:
-                db_url = resolve_effective_database_url()
-                cfg_db: dict[str, Any] = {}
+    with _engine_lock:
+        if engine is not None:
+            if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
+                old_engine = engine
+                engine = None
+                _engine_loop = None
+                _async_session_factory = None
                 try:
-                    from monika.core.config.settings import load_settings
-
-                    cfg_db = load_settings().get("database") or {}
+                    old_engine.sync_engine.dispose(close=True)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 
-                is_pg = "postgresql" in db_url
-                default_pool = 15 if is_pg else 5
-                default_overflow = 15 if is_pg else 5
-                default_timeout = 30.0 if is_pg else 15.0
+        if engine is None:
+            db_url = resolve_effective_database_url()
+            cfg_db: dict[str, Any] = {}
+            try:
+                from monika.core.config.settings import load_settings
 
-                pool_size = int(cfg_db.get("pool_size", default_pool))
-                max_overflow = int(cfg_db.get("max_overflow", default_overflow))
-                pool_timeout = float(cfg_db.get("pool_timeout", default_timeout))
-                echo = bool(cfg_db.get("echo", False))
+                cfg_db = load_settings().get("database") or {}
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
-                engine_kwargs: dict[str, Any] = {"echo": echo}
-                if is_pg:
+            is_pg = "postgresql" in db_url
+            default_pool = 15 if is_pg else 5
+            default_overflow = 15 if is_pg else 5
+            default_timeout = 30.0 if is_pg else 15.0
+
+            pool_size = int(cfg_db.get("pool_size", default_pool))
+            max_overflow = int(cfg_db.get("max_overflow", default_overflow))
+            pool_timeout = float(cfg_db.get("pool_timeout", default_timeout))
+            echo = bool(cfg_db.get("echo", False))
+
+            engine_kwargs: dict[str, Any] = {"echo": echo}
+            if is_pg:
+                engine_kwargs.update(
+                    {
+                        "pool_size": pool_size,
+                        "max_overflow": max_overflow,
+                        "pool_timeout": pool_timeout,
+                        "pool_pre_ping": True,
+                        "pool_recycle": 1800,
+                        "connect_args": {
+                            "timeout": 30.0,
+                            "command_timeout": 60.0,
+                            "server_settings": {"statement_timeout": "60000"},
+                        },
+                    }
+                )
+            elif "sqlite" in db_url:
+                if ":memory:" in db_url:
+                    from sqlalchemy.pool import StaticPool
+
+                    engine_kwargs.update(
+                        {
+                            "poolclass": StaticPool,
+                            "connect_args": {
+                                "check_same_thread": False,
+                            },
+                        }
+                    )
+                else:
                     engine_kwargs.update(
                         {
                             "pool_size": pool_size,
@@ -274,73 +298,46 @@ def get_engine():
                             "pool_pre_ping": True,
                             "pool_recycle": 1800,
                             "connect_args": {
-                                "timeout": 30.0,
-                                "command_timeout": 60.0,
-                                "server_settings": {"statement_timeout": "60000"},
+                                "timeout": 60.0,
                             },
                         }
                     )
-                elif "sqlite" in db_url:
-                    if ":memory:" in db_url:
-                        from sqlalchemy.pool import StaticPool
+            new_engine = create_async_engine(db_url, **engine_kwargs)
+            if "sqlite" in db_url:
+                from sqlalchemy import event
 
-                        engine_kwargs.update(
-                            {
-                                "poolclass": StaticPool,
-                                "connect_args": {
-                                    "check_same_thread": False,
-                                },
-                            }
-                        )
-                    else:
-                        engine_kwargs.update(
-                            {
-                                "pool_size": pool_size,
-                                "max_overflow": max_overflow,
-                                "pool_timeout": pool_timeout,
-                                "pool_pre_ping": True,
-                                "pool_recycle": 1800,
-                                "connect_args": {
-                                    "timeout": 60.0,
-                                },
-                            }
-                        )
-                new_engine = create_async_engine(db_url, **engine_kwargs)
-                if "sqlite" in db_url:
-                    from sqlalchemy import event
+                @event.listens_for(new_engine.sync_engine, "connect")
+                def _set_sqlite_pragma(dbapi_connection, connection_record):
+                    try:
+                        dbapi_connection.isolation_level = None
+                    except Exception:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    cursor = dbapi_connection.cursor()
+                    cursor.execute("PRAGMA busy_timeout=60000")
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                    cursor.execute("PRAGMA journal_mode")
+                    row_mode = cursor.fetchone()
+                    if not row_mode or str(row_mode[0]).lower() != "wal":
+                        cursor.execute("PRAGMA journal_mode=WAL")
+                    cursor.execute("PRAGMA synchronous=NORMAL")
+                    cursor.execute("PRAGMA cache_size=-4000")
+                    cursor.execute("PRAGMA journal_size_limit=67108864")
+                    cursor.close()
 
-                    @event.listens_for(new_engine.sync_engine, "connect")
-                    def _set_sqlite_pragma(dbapi_connection, connection_record):
-                        try:
-                            dbapi_connection.isolation_level = None
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
-                        cursor = dbapi_connection.cursor()
-                        cursor.execute("PRAGMA busy_timeout=60000")
-                        cursor.execute("PRAGMA foreign_keys=ON")
-                        cursor.execute("PRAGMA journal_mode")
-                        row_mode = cursor.fetchone()
-                        if not row_mode or str(row_mode[0]).lower() != "wal":
-                            cursor.execute("PRAGMA journal_mode=WAL")
-                        cursor.execute("PRAGMA synchronous=NORMAL")
-                        cursor.execute("PRAGMA cache_size=-4000")
-                        cursor.execute("PRAGMA journal_size_limit=67108864")
-                        cursor.close()
-
-                    @event.listens_for(new_engine.sync_engine, "begin")
-                    def _sqlite_begin_immediate(conn):
-                        opts = conn.get_execution_options()
-                        if opts.get("read_only", False):
-                            conn.exec_driver_sql("BEGIN DEFERRED")
-                            return
-                        if opts.get("immediate_write", False):
-                            conn.exec_driver_sql("BEGIN IMMEDIATE")
-                            return
-                        # Read-only / unmarked sessions stay DEFERRED; explicit write sessions opt into BEGIN IMMEDIATE
+                @event.listens_for(new_engine.sync_engine, "begin")
+                def _sqlite_begin_immediate(conn):
+                    opts = conn.get_execution_options()
+                    if opts.get("read_only", False):
                         conn.exec_driver_sql("BEGIN DEFERRED")
+                        return
+                    if opts.get("immediate_write", False):
+                        conn.exec_driver_sql("BEGIN IMMEDIATE")
+                        return
+                    # Read-only / unmarked sessions stay DEFERRED; explicit write sessions opt into BEGIN IMMEDIATE
+                    conn.exec_driver_sql("BEGIN DEFERRED")
 
-                _engine_loop = current_loop
-                engine = new_engine
+            _engine_loop = current_loop
+            engine = new_engine
 
     return engine
 
@@ -353,28 +350,25 @@ def get_sessionmaker():
     except RuntimeError:
         current_loop = None
 
-    if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-        with _engine_lock:
-            if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-                old_engine = engine
-                _async_session_factory = None
-                engine = None
-                _engine_loop = None
-                if old_engine is not None:
-                    try:
-                        old_engine.sync_engine.dispose(close=True)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+    with _engine_lock:
+        if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
+            old_engine = engine
+            _async_session_factory = None
+            engine = None
+            _engine_loop = None
+            if old_engine is not None:
+                try:
+                    old_engine.sync_engine.dispose(close=True)
+                except Exception:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
-    if _async_session_factory is None:
-        eng = get_engine()
-        with _engine_lock:
-            if _async_session_factory is None:
-                _async_session_factory = async_sessionmaker(
-                    bind=eng,
-                    class_=AsyncSession,
-                    expire_on_commit=False,
-                )
+        if _async_session_factory is None:
+            eng = get_engine()
+            _async_session_factory = async_sessionmaker(
+                bind=eng,
+                class_=AsyncSession,
+                expire_on_commit=False,
+            )
     return _async_session_factory
 
 
@@ -684,12 +678,11 @@ async def transactional_advisory_lock(
             try:
                 yield True
             finally:
-                if guard is not None:
 
-                    def _release_guard():
-                        guard.__exit__(None, None, None)
+                def _release_guard():
+                    guard.__exit__(None, None, None)
 
-                    await asyncio.to_thread(_release_guard)
+                await asyncio.to_thread(_release_guard)
 
 
 async def close_db() -> None:

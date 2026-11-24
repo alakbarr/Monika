@@ -142,12 +142,12 @@ class SessionDbReadPool:
         try:
             yield conn
         finally:
-            if not self._closed and conn is not None:
+            if not self._closed:
                 try:
                     self._pool.put_nowait(conn)
                 except queue.Full:
                     self._close_conn(conn)
-            elif conn is not None:
+            else:
                 self._close_conn(conn)
 
     def _close_conn(self, conn: sqlite3.Connection) -> None:
@@ -169,7 +169,7 @@ class SessionDbReadPool:
         """Close all connections in the read pool."""
         self._closed = True
         with self._lock:
-            while not self._pool.empty():
+            while True:
                 try:
                     conn = self._pool.get_nowait()
                     self._close_conn(conn)
@@ -585,10 +585,9 @@ _GLOBAL_SESSION_DB_WAL_LOCK = threading.RLock()
 def get_session_db_wal(db_path: Optional[Path] = None) -> SessionDbWal:
     """Retrieve or initialize the global shared SessionDbWal instance."""
     global _GLOBAL_SESSION_DB_WAL
-    if _GLOBAL_SESSION_DB_WAL is None:
-        with _GLOBAL_SESSION_DB_WAL_LOCK:
-            if _GLOBAL_SESSION_DB_WAL is None:
-                _GLOBAL_SESSION_DB_WAL = SessionDbWal(db_path=db_path)
+    with _GLOBAL_SESSION_DB_WAL_LOCK:
+        if _GLOBAL_SESSION_DB_WAL is None:
+            _GLOBAL_SESSION_DB_WAL = SessionDbWal(db_path=db_path)
     return _GLOBAL_SESSION_DB_WAL
 
 

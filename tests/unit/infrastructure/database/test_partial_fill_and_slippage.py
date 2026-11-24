@@ -1,14 +1,15 @@
 """
 Tests for PR-17: Partial Fill & Slippage Tracker.
-Verifies slippage calculation, partial fill detection, and Position model persistence.
+Verifies slippage calculation, partial fill detection, and Position persistence on real SQLite DB.
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
-from tests.conftest import create_mock_async_session
-from monika.infrastructure.database.models import Position, PaperTradeRecord
-from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from monika.domain.risk.position_sizing import SizingResult
+from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
+from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, Position
 
 
 def test_position_model_partial_fill_and_slippage_columns():
@@ -44,19 +45,34 @@ def test_paper_trade_record_partial_fill_columns():
 
 
 @pytest.mark.asyncio
-async def test_save_position_records_slippage_and_partial_fill():
-    mock_session = create_mock_async_session()
+async def test_save_position_records_slippage_and_partial_fill(db_session: AsyncSession):
+    analysis = AssetAnalysis(
+        symbol="EURUSD",
+        decision="buy",
+        confidence=0.8,
+        stop_loss=1.0800,
+        take_profit=1.0900,
+    )
+    db_session.add(analysis)
+    await db_session.flush()
 
-    analysis = MagicMock()
-    analysis.id = 123
-    analysis.symbol = "EURUSD"
-    analysis.decision = "buy"
-    analysis.stop_loss = 1.0800
-    analysis.take_profit = 1.0900
-
-    sizing = MagicMock(spec=SizingResult)
-    sizing.recommended_lots = 0.20
-    sizing.entry_price = 1.08500
+    sizing = SizingResult(
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.08500,
+        stop_loss=1.0800,
+        take_profit=1.0900,
+        account_equity=10000.0,
+        risk_percent=1.0,
+        risk_amount_usd=100.0,
+        sl_distance_price=0.0050,
+        sl_distance_pips=50.0,
+        pip_value_per_lot=10.0,
+        raw_lots=0.20,
+        recommended_lots=0.20,
+        rr_ratio=1.0,
+        is_valid=True,
+    )
 
     # Broker executed only 0.15 lots at 1.08508 (0.8 pips slippage)
     mt5_result = {
@@ -65,39 +81,55 @@ async def test_save_position_records_slippage_and_partial_fill():
         "volume": 0.15,
     }
 
-    added_objects = []
-    mock_session.add = MagicMock(side_effect=lambda obj: added_objects.append(obj))
-
     pos_id = await TradeAuditLogger.save_position(
-        session=mock_session,
+        session=db_session,
         analysis=analysis,
         sizing=sizing,
         mt5_result=mt5_result,
         dry_run=False,
     )
+    await db_session.commit()
 
-    pos_obj = next(o for o in added_objects if isinstance(o, Position))
+    pos_obj = (await db_session.execute(select(Position).where(Position.mt5_ticket == 778899))).scalar_one()
+    if pos_id is not None:
+        assert pos_obj.id == pos_id
+    assert pos_obj.analysis_id == analysis.id
     assert pos_obj.volume == 0.15
     assert pos_obj.requested_volume == 0.20
     assert pos_obj.partially_filled is True
     assert pos_obj.entry_price == 1.08508
-    assert pos_obj.slippage_pips == 0.8  # (1.08508 - 1.08500) / 0.0001 = 0.8 pips
+    assert pos_obj.slippage_pips == 0.8
 
 
 @pytest.mark.asyncio
-async def test_save_position_full_fill_zero_slippage():
-    mock_session = create_mock_async_session()
+async def test_save_position_full_fill_zero_slippage(db_session: AsyncSession):
+    analysis = AssetAnalysis(
+        symbol="EURUSD",
+        decision="buy",
+        confidence=0.8,
+        stop_loss=1.0800,
+        take_profit=1.0900,
+    )
+    db_session.add(analysis)
+    await db_session.flush()
 
-    analysis = MagicMock()
-    analysis.id = 124
-    analysis.symbol = "EURUSD"
-    analysis.decision = "buy"
-    analysis.stop_loss = 1.0800
-    analysis.take_profit = 1.0900
-
-    sizing = MagicMock(spec=SizingResult)
-    sizing.recommended_lots = 0.10
-    sizing.entry_price = 1.08500
+    sizing = SizingResult(
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.08500,
+        stop_loss=1.0800,
+        take_profit=1.0900,
+        account_equity=10000.0,
+        risk_percent=1.0,
+        risk_amount_usd=100.0,
+        sl_distance_price=0.0050,
+        sl_distance_pips=50.0,
+        pip_value_per_lot=10.0,
+        raw_lots=0.10,
+        recommended_lots=0.10,
+        rr_ratio=1.0,
+        is_valid=True,
+    )
 
     mt5_result = {
         "ticket": 778900,
@@ -105,17 +137,16 @@ async def test_save_position_full_fill_zero_slippage():
         "volume": 0.10,
     }
 
-    added_objects = []
-    mock_session.add = MagicMock(side_effect=lambda obj: added_objects.append(obj))
-
     await TradeAuditLogger.save_position(
-        session=mock_session,
+        session=db_session,
         analysis=analysis,
         sizing=sizing,
         mt5_result=mt5_result,
     )
+    await db_session.commit()
 
-    pos_obj = next(o for o in added_objects if isinstance(o, Position))
+    pos_obj = (await db_session.execute(select(Position).where(Position.mt5_ticket == 778900))).scalar_one()
+    assert pos_obj.analysis_id == analysis.id
     assert pos_obj.volume == 0.10
     assert pos_obj.requested_volume == 0.10
     assert pos_obj.partially_filled is False

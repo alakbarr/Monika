@@ -20,6 +20,19 @@ logger = logging.getLogger("TradingAgent.TelemetrySinks")
 CRITICAL_CATEGORIES = frozenset({"trading", "risk"})
 
 
+async def _execute_with_write_retry(operation: Any) -> Any:
+    attempt = 0
+    while True:
+        try:
+            return await operation()
+        except Exception as err:
+            if attempt < 2 and ("locked" in str(err).lower() or "busy" in str(err).lower()):
+                await asyncio.sleep(0.05 * (2**attempt))
+                attempt += 1
+                continue
+            raise
+
+
 class DbTelemetrySink:
     """Direct synchronous-transaction SQLAlchemy implementation of TelemetrySink."""
 
@@ -50,25 +63,20 @@ class DbTelemetrySink:
             await session.flush()
             return entry.id
 
-        for attempt in range(3):
-            try:
-                async with get_write_session() as new_session:
-                    entry = ActivityLog(
-                        timestamp=datetime.now(UTC),
-                        category=cat,
-                        description=description[:2000],
-                        related_id=related_id,
-                        actor=actor,
-                    )
-                    new_session.add(entry)
-                    await new_session.flush()
-                    return entry.id
-            except Exception as err:
-                if attempt < 2 and ("locked" in str(err).lower() or "busy" in str(err).lower()):
-                    await asyncio.sleep(0.05 * (2**attempt))
-                    continue
-                raise
-        return None
+        async def _write_one() -> int | None:
+            async with get_write_session() as new_session:
+                entry = ActivityLog(
+                    timestamp=datetime.now(UTC),
+                    category=cat,
+                    description=description[:2000],
+                    related_id=related_id,
+                    actor=actor,
+                )
+                new_session.add(entry)
+                await new_session.flush()
+                return entry.id
+
+        return await _execute_with_write_retry(_write_one)
 
     async def persist_activity_bulk(
         self,
@@ -101,16 +109,11 @@ class DbTelemetrySink:
         if session is not None:
             return await _do_bulk(session)
 
-        for attempt in range(3):
-            try:
-                async with get_write_session() as new_session:
-                    return await _do_bulk(new_session)
-            except Exception as err:
-                if attempt < 2 and ("locked" in str(err).lower() or "busy" in str(err).lower()):
-                    await asyncio.sleep(0.05 * (2**attempt))
-                    continue
-                raise
-        return 0
+        async def _write_bulk() -> int:
+            async with get_write_session() as new_session:
+                return await _do_bulk(new_session)
+
+        return await _execute_with_write_retry(_write_bulk)
 
     async def persist_spans(self, spans: list[Any]) -> None:
         if not spans:
@@ -170,10 +173,9 @@ class BatchedTelemetrySink(DbTelemetrySink):
         """Start the background batch flusher task."""
         if not self._running:
             try:
-                loop = asyncio.get_running_loop()
-                if loop and loop.is_running():
-                    self._running = True
-                    self._flusher_task = asyncio.create_task(self._flusher_loop(), name="BatchedTelemetryFlusher")
+                asyncio.get_running_loop()
+                self._running = True
+                self._flusher_task = asyncio.create_task(self._flusher_loop(), name="BatchedTelemetryFlusher")
             except RuntimeError:
                 self._running = False
 
@@ -230,7 +232,7 @@ class BatchedTelemetrySink(DbTelemetrySink):
         """Flush queued activities to database in micro-batches capped by max_batch_size."""
         async with self._lock:
             items: list[_QueuedActivity] = []
-            while len(items) < self.max_batch_size and not self._queue.empty():
+            while len(items) < self.max_batch_size:
                 try:
                     items.append(self._queue.get_nowait())
                 except asyncio.QueueEmpty:
@@ -263,7 +265,7 @@ class BatchedTelemetrySink(DbTelemetrySink):
                 logger.warning(f"[BatchedTelemetrySink] Batch flush failed (re-queueing {count} items): {e}")
                 # Drain any newer items so failed batch stays at the head, capped at maxsize (drop-oldest on overflow)
                 newer: list[_QueuedActivity] = []
-                while not self._queue.empty():
+                while True:
                     try:
                         newer.append(self._queue.get_nowait())
                     except asyncio.QueueEmpty:

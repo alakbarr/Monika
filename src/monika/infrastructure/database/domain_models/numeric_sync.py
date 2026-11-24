@@ -126,8 +126,11 @@ def to_safe_decimal(
         return None
 
     quant = Decimal(1).scaleb(-scale)
-    q = d.quantize(quant, rounding=ROUND_HALF_EVEN)
     max_abs = Decimal(10) ** (precision - scale)
+    try:
+        q = d.quantize(quant, rounding=ROUND_HALF_EVEN)
+    except InvalidOperation:
+        q = d
     if abs(q) >= max_abs:
         logger.error(
             f"[NumericSync] Overflow prevented for {field_label or 'field'}: {q} exceeds Numeric({precision},{scale})"
@@ -189,7 +192,7 @@ def _sync_dirty_instance(obj: Any, table_name: str, specs: tuple[NumericSpec, ..
                     setattr(obj, f_col, float(q_num))
                 else:
                     setattr(obj, n_col, None)
-        elif f_changed:
+        else:
             f_val = getattr(obj, f_col, None)
             if f_val is None:
                 setattr(obj, n_col, None)

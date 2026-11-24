@@ -52,9 +52,7 @@ def tokenize_cjk_bigram(text: str) -> str:
 
     def flush_latin():
         if current_latin:
-            word = "".join(current_latin).strip()
-            if word:
-                tokens.append(word)
+            tokens.append("".join(current_latin))
             current_latin.clear()
 
     def flush_cjk():

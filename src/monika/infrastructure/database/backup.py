@@ -11,6 +11,7 @@ Menggunakan pg_dump untuk backup SQL terkompresi (rotasi otomatis).
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import gzip
 import logging
 import os
@@ -77,16 +78,15 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
             with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
                 tmp_path = Path(tmp.name)
             try:
-                with sqlite3.connect(str(sqlite_file)) as src, sqlite3.connect(str(tmp_path)) as dst:
+                with closing(sqlite3.connect(str(sqlite_file))) as src, closing(sqlite3.connect(str(tmp_path))) as dst:
                     src.backup(dst)
                 with open(tmp_path, "rb") as f_in, gzip.open(backup_file, "wb") as f_out:
                     shutil.copyfileobj(f_in, f_out)
             finally:
-                if tmp_path.exists():
-                    try:
-                        tmp_path.unlink()
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
             async with asyncio.timeout(60.0):

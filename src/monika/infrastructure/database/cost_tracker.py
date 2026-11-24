@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.domain.ports.risk_ports import get_default_notifier
@@ -310,7 +311,7 @@ class CostTracker:
             token_map = {}
             if isinstance(provider_token_rows, (list, tuple)):
                 for row in provider_token_rows:
-                    if isinstance(row, (list, tuple)) and len(row) >= 2 and isinstance(row[0], str):
+                    if isinstance(row, (list, tuple, Row)) and len(row) >= 2 and isinstance(row[0], str):
                         try:
                             token_map[str(row[0])] = int(row[1])
                         except ValueError, TypeError:

@@ -247,7 +247,7 @@ class UserMarketIntel(Base):
                 kwargs["metadata_json"] = json.dumps(val)
         if "telegram_user_id" in kwargs:
             kwargs["telegram_user_id"] = str(kwargs["telegram_user_id"])
-        elif "telegram_user_id" not in kwargs:
+        else:
             kwargs["telegram_user_id"] = "0"
         if "directive" not in kwargs:
             kwargs["directive"] = "neutral"

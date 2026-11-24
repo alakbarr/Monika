@@ -125,27 +125,22 @@ async def with_db_retry(
     **kwargs: Any,
 ) -> T:
     """Execute an asynchronous database operation with exponential backoff on transient lock collisions."""
-    last_err: Optional[Exception] = None
-    for attempt in range(max(1, max_retries)):
+    attempts = max(1, max_retries)
+    attempt = 0
+    while True:
         try:
             return await operation(*args, **kwargs)
         except OperationalError as oe:
-            last_err = oe
             err_msg = str(oe).lower()
-            if any(term in err_msg for term in ("locked", "busy", "timeout")):
-                if attempt < max_retries - 1:
-                    delay = min(base_delay * (2**attempt) + random.uniform(0.01, 0.05), max_delay)
-                    logger.warning(
-                        f"with_db_retry [{label}] lock collision on attempt {attempt + 1}/{max_retries}: {oe}. Retrying in {delay:.3f}s..."
-                    )
-                    await asyncio.sleep(delay)
-                    continue
+            if attempt < attempts - 1 and any(term in err_msg for term in ("locked", "busy", "timeout")):
+                delay = min(base_delay * (2**attempt) + random.uniform(0.01, 0.05), max_delay)
+                logger.warning(
+                    f"with_db_retry [{label}] lock collision on attempt {attempt + 1}/{attempts}: {oe}. Retrying in {delay:.3f}s..."
+                )
+                await asyncio.sleep(delay)
+                attempt += 1
+                continue
             raise
-        except Exception:
-            raise
-    if last_err is not None:
-        raise last_err
-    raise RuntimeError(f"with_db_retry [{label}] exhausted retries without result")
 
 
 async def safe_commit(session: AsyncSession, label: str = "commit") -> bool:
