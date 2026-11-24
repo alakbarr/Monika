@@ -359,15 +359,14 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                 try:
                     from monika.application.analysis.memory.outcome_linker import OutcomeLinker
 
-                    if paper.analysis_id is not None:
-                        await OutcomeLinker(self.settings).process_closed_position(
-                            session,
-                            analysis_id=int(paper.analysis_id),
-                            pnl=paper.pnl_pct or 0.0,
-                            holding_hours=paper.holding_hours or 0.0,
-                            exit_reason=paper.exit_reason or "unknown",
-                            defer_reflection=True,
-                        )
+                    await OutcomeLinker(self.settings).process_closed_position(
+                        session,
+                        analysis_id=int(paper.analysis_id or db_pos.analysis_id),
+                        pnl=paper.pnl_pct or 0.0,
+                        holding_hours=paper.holding_hours or 0.0,
+                        exit_reason=paper.exit_reason or "unknown",
+                        defer_reflection=True,
+                    )
                 except Exception as e:
                     logger.debug(f"OutcomeLinker failed for paper manual-close: {e}")
 
@@ -524,14 +523,13 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                                         close_res = await self._close_paper_position(
                                             temp_session, pos, requested_by="kill_switch", reason=reason
                                         )
-                                        if close_res and close_res.get("success"):
-                                            paper_closed_count += 1
-                                            rec_id = close_res.get("paper_record_id")
-                                            if rec_id is not None:
-                                                closed_paper_record_ids.add(int(rec_id))
-                                            ana_id = close_res.get("analysis_id") or getattr(pos, "analysis_id", None)
-                                            if ana_id is not None:
-                                                closed_paper_analysis_ids.add(int(ana_id))
+                                        paper_closed_count += 1
+                                        rec_id = close_res.get("paper_record_id")
+                                        if rec_id is not None:
+                                            closed_paper_record_ids.add(int(rec_id))
+                                        ana_id = close_res.get("analysis_id") or getattr(pos, "analysis_id", None)
+                                        if ana_id is not None:
+                                            closed_paper_analysis_ids.add(int(ana_id))
 
                                 await order_store.commit_tx(tx=temp_session)
 
@@ -760,11 +758,8 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                         continue
                     if filter_type == "loss_only" and pnl >= 0:
                         continue
-                    res = await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
-                    if res.get("success"):
-                        closed_tickets.append(f"paper_{db_pos.id}")
-                    else:
-                        failed_tickets.append(f"paper_{db_pos.id}")
+                    await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
+                    closed_tickets.append(f"paper_{db_pos.id}")
 
         return {
             "success": len(failed_tickets) == 0,

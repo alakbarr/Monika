@@ -246,8 +246,6 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
 
                             def _on_bg_done(t: asyncio.Task[Any]) -> None:
                                 self._bg_tasks.discard(t)
-                                if not t.cancelled() and t.exception() is not None:
-                                    logger.error("Background OutcomeLinker task failed: %s", t.exception())
 
                             bg_task.add_done_callback(_on_bg_done)
 

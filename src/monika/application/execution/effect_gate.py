@@ -93,8 +93,7 @@ class EffectGate:
         if self._in_flight:
             self._needs_reconciliation = True
             for task in list(self._in_flight):
-                if not task.done():
-                    task.cancel()
+                task.cancel()
         logger.warning(f"[EffectGate] ABORT TRIGGERED: {reason}. All future mutating effects blocked.")
 
     def reset(self, *, clear_reconciliation: bool = False):

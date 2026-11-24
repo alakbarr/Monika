@@ -290,9 +290,8 @@ class MultiAccountBrokerAdapter:
                 )
                 return acc_id, outcome
             except AbortRequested as abort_err:
-                if lock_acquired and not lock_settled:
-                    lock_settled = True
-                    await guard.release_lock(slave_idem_key)
+                lock_settled = True
+                await guard.release_lock(slave_idem_key)
                 err_outcome = {"success": False, "error": f"Slave EffectGate aborted: {abort_err}"}
                 await _record_slave_order_log(acc_id, 0.0, err_outcome, "REJECTED")
                 return acc_id, err_outcome

@@ -404,7 +404,7 @@ async def run_preflight_entry_and_sizing(
         }
         if signal_risk_mult is not None:
             sizing_kwargs["signal_risk_multiplier"] = signal_risk_mult
-        if is_profile_quant or is_metals_quant:
+        if is_profile_quant:
             from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
             eff_is_paper = bool(getattr(self, "dry_run", True))
@@ -447,10 +447,9 @@ async def run_preflight_entry_and_sizing(
                             elapsed_ms=(clock.now() - start).total_seconds() * 1000,
                         ), None
                     slot_decay_mult = weights[min(open_eq_count, len(weights) - 1)]
-            elif is_metals_quant:
+            else:
                 slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))
-            if is_profile_quant:
-                sizing_kwargs["deterministic_quant"] = True
+            sizing_kwargs["deterministic_quant"] = True
             sizing_kwargs["is_paper"] = eff_is_paper
             if slot_decay_mult is not None:
                 sizing_kwargs["slot_decay_multiplier"] = slot_decay_mult

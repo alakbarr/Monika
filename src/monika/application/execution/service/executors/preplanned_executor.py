@@ -460,8 +460,7 @@ class PreplannedOrderComponent(_ExecutionServiceBase):
                 pip_val = float(sizing.pip_value_per_lot)
                 if sl_dist > 0 and pip_val > 0:
                     sizing.risk_amount_usd = round(sl_dist * pip_val * safe_lots, 4)
-                    if account_equity and account_equity > 0:
-                        sizing.risk_percent = round((sizing.risk_amount_usd / account_equity) * 100.0, 4)
+                    sizing.risk_percent = round((sizing.risk_amount_usd / account_equity) * 100.0, 4)
             except TypeError, ValueError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 

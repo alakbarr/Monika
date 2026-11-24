@@ -55,8 +55,6 @@ class MT5SelfHealingExecutor:
             digits = 5
         d_price = Decimal(str(price))
         d_step = Decimal(str(tick_size)) if tick_size > 0 else Decimal(10) ** (-digits)
-        if d_step <= Decimal("0"):
-            return float(round(d_price, digits))
         steps = (d_price / d_step).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
         snapped = steps * d_step
         quant = Decimal(10) ** (-digits)

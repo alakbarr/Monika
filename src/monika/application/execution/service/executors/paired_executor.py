@@ -20,10 +20,10 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from monika.application.agent.estop import is_estop_active
 from monika.application.bootstrap import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceBase
+from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
@@ -56,9 +56,10 @@ class PairedOrderComponent(_ExecutionServiceBase):
             f"{hedge.symbol} {hedge.decision} [group={pair_group_id[:8]}]"
         )
 
-        if is_estop_active():
-            logger.error("Paired execution aborted: Emergency stop (ESTOP) is active")
-            return {"success": False, "reason": "Emergency stop active (ESTOP)"}
+        estop_err = OrderSubmissionGateway.check_estop()
+        if estop_err:
+            logger.error("Paired execution aborted: %s", estop_err)
+            return {"success": False, "reason": f"ESTOP active: {estop_err}"}
 
         # Phase 1: Size with notional-weighted lots for proper spread hedge
         # Step 1: Size primary leg at full risk (the "anchor" leg)
@@ -75,11 +76,6 @@ class PairedOrderComponent(_ExecutionServiceBase):
             if not math.isfinite(candidate_pt) or candidate_pt <= 0:
                 return {"success": False, "reason": "Paper trading requires positive initial_balance or account_equity"}
             equity = candidate_pt
-        from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
-
-        estop_err = OrderSubmissionGateway.check_estop()
-        if estop_err:
-            return {"success": False, "reason": f"ESTOP active: {estop_err}"}
 
         guard = getattr(self, "idempotency_guard", None)
         acq_idem, idem_key, idem_err = await OrderSubmissionGateway.acquire_idempotency(
@@ -404,8 +400,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
 
             try:
                 if adapter is not None:
-                    if effect_gate is None:
-                        raise AbortRequested("EffectGate is not initialized — failing closed")
+                    assert effect_gate is not None
                     async with asyncio.timeout(10.0):
                         result_hedge = await effect_gate.admit(
                             lambda: adapter.submit_order(

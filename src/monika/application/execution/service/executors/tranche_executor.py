@@ -21,9 +21,9 @@ import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
-from monika.application.agent.estop import is_estop_active
 from monika.application.bootstrap import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
+from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
@@ -55,6 +55,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
             safe_commit,
             transactional_advisory_lock,
         )
+        from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 
         start = clock.now()
         symbol = analysis.symbol
@@ -63,8 +64,9 @@ class TrancheOrderComponent(_ExecutionServiceBase):
         if decision not in ("buy", "sell"):
             return {"success": False, "reason": f"Decision '{decision}' is not tradeable"}
 
-        if is_estop_active():
-            return {"success": False, "reason": "Emergency stop active (ESTOP)"}
+        estop_err = OrderSubmissionGateway.check_estop()
+        if estop_err:
+            return {"success": False, "reason": f"ESTOP active: {estop_err}"}
 
         # Calculate sizing
         entry_price = float(
@@ -129,12 +131,6 @@ class TrancheOrderComponent(_ExecutionServiceBase):
             )
             single_res = await self._execute_analysis_internal(session, analysis, account_equity)
             return {"success": single_res.executed, "single_execution": True, "result": single_res}
-
-        from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
-
-        estop_err = OrderSubmissionGateway.check_estop()
-        if estop_err:
-            return {"success": False, "reason": f"ESTOP active: {estop_err}"}
 
         guard = getattr(self, "idempotency_guard", None)
         acq_idem, idem_key, idem_err = await OrderSubmissionGateway.acquire_idempotency(
