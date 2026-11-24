@@ -3451,8 +3451,10 @@ Monika/
 │   │   │   │   ├── test_adapters_part1_full_coverage.py
 │   │   │   │   └── test_adapters_part2_full_coverage.py
 │   │   │   ├── auth/
+│   │   │   │   ├── test_acp_full_coverage.py
 │   │   │   │   ├── test_antigravity_bridge.py
 │   │   │   │   ├── test_antigravity_pool.py
+│   │   │   │   ├── test_auth_full_coverage.py
 │   │   │   │   ├── test_codex_device_flow.py
 │   │   │   │   ├── test_codex_provider.py
 │   │   │   │   └── test_oauth_store.py
@@ -3613,6 +3615,8 @@ Monika/
 │   │   │   │   ├── test_investigation_remediation.py
 │   │   │   │   ├── test_kv_cache_invariance.py
 │   │   │   │   ├── test_lfsp_compression.py
+│   │   │   │   ├── test_llm_compaction_full_coverage.py
+│   │   │   │   ├── test_llm_core_full_coverage.py
 │   │   │   │   ├── test_lossless_condensation_integrity.py
 │   │   │   │   ├── test_memory_budget.py
 │   │   │   │   ├── test_prompt_and_headroom_contracts.py
@@ -3623,6 +3627,7 @@ Monika/
 │   │   │   │   ├── test_prompt_ssot_and_compact_models.py
 │   │   │   │   ├── test_prompt_tiering.py
 │   │   │   │   ├── test_providers.py
+│   │   │   │   ├── test_rate_limiting_full_coverage.py
 │   │   │   │   ├── test_sota_harness_alpha.py
 │   │   │   │   ├── test_streaming.py
 │   │   │   │   ├── test_thinking_and_headroom_ssot.py
@@ -3635,7 +3640,9 @@ Monika/
 │   │   │   ├── mcp/
 │   │   │   │   ├── test_bidirectional_mcp.py
 │   │   │   │   ├── test_builtin_mcp_servers.py
-│   │   │   │   └── test_mcp.py
+│   │   │   │   ├── test_mcp.py
+│   │   │   │   ├── test_mcp_core_full_coverage.py
+│   │   │   │   └── test_mcp_servers_full_coverage.py
 │   │   │   ├── ml/
 │   │   │   │   └── test_ml_full_coverage.py
 │   │   │   ├── network/
@@ -3983,4 +3990,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3513
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3520

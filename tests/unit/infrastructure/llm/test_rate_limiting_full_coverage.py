@@ -251,6 +251,10 @@ async def test_gemini_and_groq_and_openrouter_limiters_full_branches(
     assert groq_rl.get_api_keys() == ["gk1", "gk2"]
 
     assert or_rl._hash_key_id(None) == "default" and or_rl._hash_key_id("ok") != "default"
+    monkeypatch.delenv("OPENROUTER_PAID_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEYS", "or_f1, or_f2")
+    assert or_rl.get_all_keys() == ["or_f1", "or_f2"]
     monkeypatch.setenv("OPENROUTER_PAID_API_KEY", "or_paid")
     monkeypatch.setenv("OPENROUTER_API_KEYS", "or_f1, or_f2, or_paid")
     assert or_rl.get_all_keys() == ["or_paid", "or_f1", "or_f2"]
