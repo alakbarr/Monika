@@ -71,18 +71,13 @@ async def handle_get_treasury_yields(args: dict, **ctx) -> dict:
 
     latest_date = None
     for tenor_rows in by_tenor.values():
-        if tenor_rows:
-            date_val = tenor_rows[0].get("date") if isinstance(tenor_rows[0], dict) else None
+        date_val = tenor_rows[0]["date"]
+        try:
+            d = datetime.strptime(date_val, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except Exception:
             d = None
-            if isinstance(date_val, str):
-                try:
-                    d = datetime.strptime(date_val, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                except Exception:
-                    d = None
-            elif isinstance(date_val, datetime):
-                d = date_val.replace(tzinfo=timezone.utc) if date_val.tzinfo is None else date_val
-            if d is not None and (latest_date is None or d > latest_date):
-                latest_date = d
+        if d is not None and (latest_date is None or d > latest_date):
+            latest_date = d
 
     data_age_hours = round((clock.now() - latest_date).total_seconds() / 3600, 1) if latest_date else None
     return {

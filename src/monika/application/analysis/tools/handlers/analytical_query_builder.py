@@ -207,9 +207,6 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
 
     def _compute_metrics_for_subset(sub_trades: List[Dict[str, Any]]) -> Dict[str, Any]:
         count = len(sub_trades)
-        if count == 0:
-            return {"count": 0}
-
         wins = [t for t in sub_trades if t["is_win"]]
         losses = [t for t in sub_trades if not t["is_win"]]
         win_count = len(wins)

@@ -382,8 +382,7 @@ async def handle_get_central_bank_expectations(args: dict, **ctx) -> dict:
                     "narrative_summary": summary,
                 }
                 bank_comparisons.append(comp_item)
-                if b in latest_by_bank:
-                    latest_by_bank[b]["comparison"] = comp_item
+                latest_by_bank[b]["comparison"] = comp_item
         if bank_comparisons:
             result["comparisons"] = bank_comparisons
             result["comparison_summary"] = "\n".join(bc["summary"] for bc in bank_comparisons)
@@ -523,9 +522,7 @@ async def handle_get_fedwatch_probabilities(args: dict, **ctx) -> dict:
             [meeting_filter] if meeting_filter and meeting_filter in history_by_date else sorted_m_dates[:limit]
         )
         for m_date in target_dates:
-            snapshots = history_by_date.get(m_date, [])
-            if not snapshots:
-                continue
+            snapshots = history_by_date[m_date]
 
             pre_candidates = [s for s in snapshots if s[0] <= ref_time]
             post_candidates = [s for s in snapshots if s[0] >= ref_time]
@@ -601,8 +598,7 @@ async def handle_get_fedwatch_probabilities(args: dict, **ctx) -> dict:
             ]
         result["history"] = history_out
         for m in meetings:
-            if m.get("meeting_date") in history_out:
-                m["history"] = history_out[m["meeting_date"]]
+            m["history"] = history_out[m["meeting_date"]]
 
     return result
 

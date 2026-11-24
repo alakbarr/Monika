@@ -351,8 +351,6 @@ async def handle_optimize_strategy_parameters(args: dict, **ctx) -> dict:
         tr = np.maximum(
             highs[1:] - lows[1:], np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1]))
         )
-        if len(tr) < p:
-            continue
         atr_series = pd.Series(pd.Series(tr).rolling(p).mean()).dropna().to_numpy()
         returns = np.diff(closes)[-len(atr_series) :]
         sig = returns / (atr_series + 1e-12)

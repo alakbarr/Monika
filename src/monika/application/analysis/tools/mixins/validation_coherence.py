@@ -206,7 +206,7 @@ async def _cross_validate_directional_coherence(
                         contradictions.append(f"{base_curr}='{base_bias}'")
                     if quote_bias == "bullish":
                         contradictions.append(f"{quote_curr}='{quote_bias}'")
-                elif decision == "sell":
+                else:
                     if base_bias == "bullish":
                         contradictions.append(f"{base_curr}='{base_bias}'")
                     if quote_bias == "bearish":

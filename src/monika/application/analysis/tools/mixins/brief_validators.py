@@ -192,20 +192,14 @@ async def validate_fundamental_brief_completeness(
 
             clean_text = text.strip()
             if re.match(r"^\$?[0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?$", clean_text):
-                try:
-                    cand = float(clean_text.replace("$", "").replace(",", ""))
-                    if cand > 0:
-                        candidate_prices.append(cand)
-                except ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                cand = float(clean_text.replace("$", "").replace(",", ""))
+                if cand > 0:
+                    candidate_prices.append(cand)
 
             if not candidate_prices:
                 for m in PRICE_REGEX.finditer(text):
                     raw_val = m.group(1).replace(",", "")
-                    try:
-                        val = float(raw_val)
-                    except ValueError:
-                        continue
+                    val = float(raw_val)
 
                     suffix = text[m.end() : m.end() + 25].strip()
                     if NON_PRICE_UNITS.match(suffix):
@@ -251,13 +245,12 @@ async def validate_fundamental_brief_completeness(
                         if clean_px <= 0 or (clean_px <= 50.0 and last_px > 500):
                             continue
                         deviation = abs(clean_px - last_px) / last_px
-                        if deviation > 0.25:
-                            errors.append(
-                                f"INVALIDATION_PRICE_HALLUCINATION: {source_label} for {key} ({lookup_sym}) cites "
-                                f"price {clean_px:.2f}, which deviates {deviation:.1%} (>25%) from current "
-                                f"spot price {last_px:.2f}. Ground your invalidation on actual market quotes."
-                            )
-                            break
+                        errors.append(
+                            f"INVALIDATION_PRICE_HALLUCINATION: {source_label} for {key} ({lookup_sym}) cites "
+                            f"price {clean_px:.2f}, which deviates {deviation:.1%} (>25%) from current "
+                            f"spot price {last_px:.2f}. Ground your invalidation on actual market quotes."
+                        )
+                        break
 
     confidence_map = inp.get("currency_confidence", {})
     missing_conf = [c for c in non_neutral_currencies if c not in confidence_map]

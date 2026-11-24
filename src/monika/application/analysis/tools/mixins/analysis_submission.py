@@ -102,15 +102,14 @@ class AssetAnalysisSubmissionComponent(_ToolExecutorBase):
         inp.pop("submit_attempts", None)
         is_preverified_bracket = False
 
-        if isinstance(inp, dict):
-            for wrapper in ("input", "analysis", "data", "parameters", "args", "payload", "asset_analysis"):
-                if wrapper in inp and isinstance(inp[wrapper], dict) and len(inp) == 1:
-                    inp = inp[wrapper]
-                    break
-            self._resolve_symbol(inp)
-            if not inp.get("symbol") and self.symbol:
-                inp["symbol"] = self.symbol
-            is_preverified_bracket = bool(await self._resolve_adopted_bracket(inp))
+        for wrapper in ("input", "analysis", "data", "parameters", "args", "payload", "asset_analysis"):
+            if wrapper in inp and isinstance(inp[wrapper], dict) and len(inp) == 1:
+                inp = inp[wrapper]
+                break
+        self._resolve_symbol(inp)
+        if not inp.get("symbol") and self.symbol:
+            inp["symbol"] = self.symbol
+        is_preverified_bracket = bool(await self._resolve_adopted_bracket(inp))
 
         try:
             validated_data = SubmitAssetAnalysisSchema.model_validate(inp)

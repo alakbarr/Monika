@@ -513,7 +513,7 @@ async def _validate_manual_order_structural(
             errors.append(f"For BUY, stop_loss ({stop_loss}) must be BELOW entry_price ({entry_price})")
         if take_profit <= entry_price:
             errors.append(f"For BUY, take_profit ({take_profit}) must be ABOVE entry_price ({entry_price})")
-    elif direction == "sell":
+    else:
         if stop_loss <= entry_price:
             errors.append(f"For SELL, stop_loss ({stop_loss}) must be ABOVE entry_price ({entry_price})")
         if take_profit >= entry_price:

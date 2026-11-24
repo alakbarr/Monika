@@ -153,19 +153,18 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
         age_hours = 0.0
 
     staleness_warning = ""
-    if isinstance(age_hours, (int, float)):
-        if age_hours > 6:
-            staleness_warning = (
-                f"\n\n[PERINGATAN] STALE DIGEST WARNING: This digest is {age_hours:.1f}h old. "
-                f"Significant market events may have occurred since generation. "
-                f"MANDATORY: Call get_news_items(hours_back=3) to check for recent developments "
-                f"before finalizing currency biases."
-            )
-        elif age_hours > 3:
-            staleness_warning = (
-                f"\n\n[INFO] Digest is {age_hours:.1f}h old. "
-                f"Consider supplementing with get_news_items for very recent news."
-            )
+    if age_hours > 6:
+        staleness_warning = (
+            f"\n\n[PERINGATAN] STALE DIGEST WARNING: This digest is {age_hours:.1f}h old. "
+            f"Significant market events may have occurred since generation. "
+            f"MANDATORY: Call get_news_items(hours_back=3) to check for recent developments "
+            f"before finalizing currency biases."
+        )
+    elif age_hours > 3:
+        staleness_warning = (
+            f"\n\n[INFO] Digest is {age_hours:.1f}h old. "
+            f"Consider supplementing with get_news_items for very recent news."
+        )
 
     raw_text = str(assembled_digest or (getattr(digest_row, "digest_text", "") or ""))
     wrapped_digest = _wrap_untrusted_digest(raw_text)

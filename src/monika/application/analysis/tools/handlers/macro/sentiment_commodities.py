@@ -235,36 +235,34 @@ async def handle_get_vix(args: dict, **ctx) -> dict:
         }
 
     now = clock.now()
-    close_val_vix = 0.0
-    if latest:
-        try:
-            close_val_vix = float(getattr(latest, "close", 0.0) or 0.0)
-        except TypeError, ValueError:
-            close_val_vix = 0.0
+    try:
+        close_val_vix = float(getattr(latest, "close", 0.0) or 0.0)
+    except TypeError, ValueError:
+        close_val_vix = 0.0
 
-        if close_val_vix > 30:
-            sentiment = "high_fear_risk_off"
-        elif close_val_vix > 20:
-            sentiment = "elevated_uncertainty"
-        elif close_val_vix > 15:
-            sentiment = "moderate"
-        else:
-            sentiment = "complacency_risk_on"
+    if close_val_vix > 30:
+        sentiment = "high_fear_risk_off"
+    elif close_val_vix > 20:
+        sentiment = "elevated_uncertainty"
+    elif close_val_vix > 15:
+        sentiment = "moderate"
+    else:
+        sentiment = "complacency_risk_on"
 
-        from datetime import date as _dt_date
+    from datetime import date as _dt_date
 
-        vix_date = getattr(latest, "date", None)
-        if isinstance(vix_date, datetime):
-            if vix_date.tzinfo is None:
-                vix_date = vix_date.replace(tzinfo=timezone.utc)
-        elif isinstance(vix_date, _dt_date):
-            vix_date = datetime(vix_date.year, vix_date.month, vix_date.day, tzinfo=timezone.utc)
-        else:
-            vix_date = now
+    vix_date = getattr(latest, "date", None)
+    if isinstance(vix_date, datetime):
+        if vix_date.tzinfo is None:
+            vix_date = vix_date.replace(tzinfo=timezone.utc)
+    elif isinstance(vix_date, _dt_date):
+        vix_date = datetime(vix_date.year, vix_date.month, vix_date.day, tzinfo=timezone.utc)
+    else:
+        vix_date = now
 
-        age_days = (now - vix_date).days if isinstance(vix_date, datetime) else 0
-        if now.weekday() >= 5 and age_days <= 3:
-            warning = f"VIX data is {age_days} days old, but this is expected during the weekend. Proceeding normally."
+    age_days = (now - vix_date).days if isinstance(vix_date, datetime) else 0
+    if now.weekday() >= 5 and age_days <= 3:
+        warning = f"VIX data is {age_days} days old, but this is expected during the weekend. Proceeding normally."
 
     latest_date_str = (
         latest.date.strftime("%Y-%m-%d")

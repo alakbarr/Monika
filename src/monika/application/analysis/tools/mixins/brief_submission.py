@@ -89,11 +89,10 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         """Persists institutional macro narrative and currency biases to DB (marking completion of Stage 1)."""
         inp.pop("submit_attempts", None)  # Tolerate supplementary LLM arguments
 
-        if isinstance(inp, dict):
-            for wrapper in ("input", "brief", "data", "parameters", "args", "payload"):
-                if wrapper in inp and isinstance(inp[wrapper], dict) and len(inp) == 1:
-                    inp = inp[wrapper]
-                    break
+        for wrapper in ("input", "brief", "data", "parameters", "args", "payload"):
+            if wrapper in inp and isinstance(inp[wrapper], dict) and len(inp) == 1:
+                inp = inp[wrapper]
+                break
 
         # Contamination guard
         stage2_tools = {
@@ -131,15 +130,15 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         except Exception as e:
             logger.error(f"Deterministic priced-in check failed: {e}")
 
-        raw_auto_pi = inp.get("automated_priced_in") if isinstance(inp, dict) else None
-        has_raw_regime = isinstance(inp, dict) and "macro_regime" in inp
-        raw_narr = inp.get("macro_narrative") if isinstance(inp, dict) else None
+        raw_auto_pi = inp.get("automated_priced_in")
+        has_raw_regime = "macro_regime" in inp
+        raw_narr = inp.get("macro_narrative")
         sanitized_regime = (
             sanitize_macro_regime(inp.get("macro_regime"), raw_narr)
             if has_raw_regime
             else sanitize_macro_regime("mixed", raw_narr)
         )
-        if isinstance(inp, dict) and has_raw_regime:
+        if has_raw_regime:
             inp["macro_regime"] = sanitized_regime
 
         try:
@@ -196,11 +195,7 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         checklist = inp.get("checklist", {})
         if checklist.get("contradiction_existed"):
             counter_thesis = inp.get("strongest_counter_thesis", "")
-            if not counter_thesis:
-                completeness_errors.append(
-                    "CONTRADICTION_UNRESOLVED: You marked contradiction_existed=True in the checklist, but did not provide the strongest_counter_thesis. You must detail the counter-thesis."
-                )
-            elif not any(ch.isdigit() for ch in counter_thesis):
+            if not any(ch.isdigit() for ch in counter_thesis):
                 completeness_errors.append(
                     "CONTRADICTION_UNRESOLVED_NO_EVIDENCE: contradiction_existed=True, but strongest_counter_thesis lacks verifiable numerical evidence (price levels, percentages, dates, basis points) resolving the contradiction."
                 )
@@ -267,35 +262,8 @@ class FundamentalBriefComponent(_ToolExecutorBase):
                     "in macro_narrative which data source is authoritative and WHY before resubmitting."
                 ),
             }
-        elif not is_safe:
-            inp["macro_narrative"] = inp.get("macro_narrative", "") + (
-                f"\n\n[SYSTEM NOTE: contamination_risk={contamination_risk:.2f} (warning zone). "
-                f"Issues: {'; '.join(contamination_issues)}]"
-            )
 
-        # Enforce priced_in_assessment when major events exist
         store = _get_tool_submission_store()
-        priced_in = inp.get("priced_in_assessment")
-        if not priced_in:
-            now = clock.now()
-            upcoming_events = await store.list_high_impact_events(
-                start_time=now,
-                end_time=now + timedelta(hours=48),
-                limit=1,
-                tx=self.session,
-            )
-            upcoming_major = upcoming_events[0] if upcoming_events else None
-
-            if upcoming_major:
-                logger.warning(
-                    f"Brief rejected: missing priced_in_assessment when high-impact event '{upcoming_major.event_name}' is within 48h."
-                )
-                return {
-                    "status": "rejected",
-                    "errors": ["Missing 'priced_in_assessment' field."],
-                    "error_classification": "INCOMPLETE_ANALYSIS",
-                    "guidance": f"A high-impact event ('{upcoming_major.event_name}') is scheduled within the next 48h. You MUST provide the 'priced_in_assessment' field to evaluate how much this event is already priced in by the market.",
-                }
 
         # Deterministic confidence ceiling
         try:
@@ -365,52 +333,39 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         validity = self.settings.get("data_quality", {}).get("brief_validity_hours", 12.0)
         valid_until = now + timedelta(hours=validity)
 
-        priced_in = inp.get("priced_in_assessment")
-        if priced_in:
-            pi_score = priced_in.get("priced_in_score")
-            if pi_score is not None:
-                try:
-                    pi_score = int(pi_score)
-                    if not 1 <= pi_score <= 10:
-                        pi_score = max(1, min(10, pi_score))
-                        logger.warning(
-                            f"priced_in_score {priced_in.get('priced_in_score')} out of range, clamped to {pi_score}"
-                        )
-                except ValueError, TypeError:
-                    logger.warning(f"priced_in_score invalid type: {type(pi_score)}, setting to 5")
-                    pi_score = 5
-                priced_in["priced_in_score"] = pi_score
+        priced_in = inp["priced_in_assessment"]
+        pi_score = int(priced_in["priced_in_score"])
+        priced_in["priced_in_score"] = pi_score
 
-                if pi_score <= 3:
-                    now_utc = clock.now()
-                    total_high_events = await store.count_recent_breaking_news_and_high_events(
-                        since=now_utc - timedelta(hours=24),
-                        until=now_utc,
-                        tx=self.session,
-                    )
-                    if total_high_events >= 5:
-                        logger.warning(
-                            f"Sanity Check Failed: pi_score={pi_score} but {total_high_events} high/breaking news found."
-                        )
-                        inp["macro_narrative"] = inp.get("macro_narrative", "") + (
-                            f"\n\n[SYSTEM WARNING: priced_in_score is low ({pi_score}) despite {total_high_events} recent "
-                            f"HIGH/BREAKING events. The market may have already priced these in! Stage 2 should exercise caution.]"
-                        )
+        if pi_score <= 3:
+            now_utc = clock.now()
+            total_high_events = await store.count_recent_breaking_news_and_high_events(
+                since=now_utc - timedelta(hours=24),
+                until=now_utc,
+                tx=self.session,
+            )
+            if total_high_events >= 5:
+                logger.warning(
+                    f"Sanity Check Failed: pi_score={pi_score} but {total_high_events} high/breaking news found."
+                )
+                inp["macro_narrative"] = inp.get("macro_narrative", "") + (
+                    f"\n\n[SYSTEM WARNING: priced_in_score is low ({pi_score}) despite {total_high_events} recent "
+                    f"HIGH/BREAKING events. The market may have already priced these in! Stage 2 should exercise caution.]"
+                )
 
-            current_risk = priced_in.get("sell_the_news_risk")
-            pi_score = priced_in.get("priced_in_score", 5)
-            if pi_score >= 8:
-                priced_in["sell_the_news_risk"] = "high"
-            elif pi_score in (5, 6, 7):
-                if current_risk not in ("medium", "high"):
-                    priced_in["sell_the_news_risk"] = "medium"
-            elif pi_score in (3, 4):
-                if current_risk not in ("low", "medium"):
-                    priced_in["sell_the_news_risk"] = "low"
-            else:
-                if current_risk not in ("not_applicable", "low"):
-                    priced_in["sell_the_news_risk"] = "not_applicable"
-            inp["priced_in_assessment"] = priced_in
+        current_risk = priced_in.get("sell_the_news_risk")
+        if pi_score >= 8:
+            priced_in["sell_the_news_risk"] = "high"
+        elif pi_score in (5, 6, 7):
+            if current_risk not in ("medium", "high"):
+                priced_in["sell_the_news_risk"] = "medium"
+        elif pi_score in (3, 4):
+            if current_risk not in ("low", "medium"):
+                priced_in["sell_the_news_risk"] = "low"
+        else:
+            if current_risk not in ("not_applicable", "low"):
+                priced_in["sell_the_news_risk"] = "not_applicable"
+        inp["priced_in_assessment"] = priced_in
 
         dossier_markdown = format_macro_intelligence_dossier(inp, now=now, valid_until=valid_until)
 
@@ -463,14 +418,10 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         except Exception as chronicle_err:
             logger.debug(f"Failed to record chronicle regime shift (non-fatal): {chronicle_err}")
 
-        priced_in = inp.get("priced_in_assessment")
+        priced_in = inp["priced_in_assessment"]
         priced_in_summary = (
-            (
-                f", priced_in_score={priced_in.get('priced_in_score')}, "
-                f"sell_news_risk={priced_in.get('sell_the_news_risk')}"
-            )
-            if priced_in
-            else ""
+            f", priced_in_score={priced_in.get('priced_in_score')}, "
+            f"sell_news_risk={priced_in.get('sell_the_news_risk')}"
         )
 
         logger.info(
