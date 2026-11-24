@@ -3175,16 +3175,20 @@ Monika/
 │   │   │   └── test_bulkhead_isolation.py
 │   │   ├── core/
 │   │   │   ├── analytics/
+│   │   │   │   ├── test_analytics_full_coverage.py
 │   │   │   │   ├── test_pricing_audit.py
 │   │   │   │   └── test_pricing_tier.py
 │   │   │   ├── calibration/
-│   │   │   │   └── test_cot_thresholds.py
+│   │   │   │   ├── test_cot_thresholds.py
+│   │   │   │   └── test_cot_thresholds_full_coverage.py
 │   │   │   ├── config/
 │   │   │   │   ├── test_atomic_writer.py
+│   │   │   │   ├── test_config_full_coverage.py
 │   │   │   │   ├── test_config_hardening.py
 │   │   │   │   ├── test_config_manager.py
 │   │   │   │   ├── test_config_migrations.py
 │   │   │   │   ├── test_config_schemas.py
+│   │   │   │   ├── test_config_settings_full_coverage.py
 │   │   │   │   ├── test_env_file_manager.py
 │   │   │   │   ├── test_hybrid_core_primitives.py
 │   │   │   │   ├── test_key_validator.py
@@ -3196,11 +3200,18 @@ Monika/
 │   │   │   │   └── test_strategy_profiles.py
 │   │   │   ├── container/
 │   │   │   │   └── test_container_hierarchical.py
+│   │   │   ├── contracts/
+│   │   │   │   └── test_plugin_contract_full_coverage.py
 │   │   │   ├── dataframe/
-│   │   │   │   └── test_polars_bridge.py
+│   │   │   │   ├── test_polars_bridge.py
+│   │   │   │   └── test_polars_bridge_full_coverage.py
+│   │   │   ├── errors/
+│   │   │   │   └── test_taxonomy_full_coverage.py
 │   │   │   ├── exceptions/
 │   │   │   │   ├── test_core_exceptions.py
 │   │   │   │   └── test_mt5_priority_queue.py
+│   │   │   ├── llm/
+│   │   │   │   └── test_llm_full_coverage.py
 │   │   │   ├── native/
 │   │   │   │   └── test_rust_native_bridge.py
 │   │   │   ├── paths/
@@ -3221,12 +3232,14 @@ Monika/
 │   │   │   │   ├── test_jev_verifiers_and_builders.py
 │   │   │   │   ├── test_multiagent_and_delegation.py
 │   │   │   │   ├── test_pretrade_gate.py
+│   │   │   │   ├── test_primitives_full_coverage.py
 │   │   │   │   ├── test_retry_decorator.py
 │   │   │   │   ├── test_tick_coalescer.py
 │   │   │   │   ├── test_time_machine.py
 │   │   │   │   └── test_typesafe_provider.py
 │   │   │   ├── risk/
-│   │   │   │   └── test_quant_scorecard_gate.py
+│   │   │   │   ├── test_quant_scorecard_gate.py
+│   │   │   │   └── test_risk_core_full_coverage.py
 │   │   │   ├── security/
 │   │   │   │   ├── test_codebase_hygiene_and_consolidation.py
 │   │   │   │   ├── test_consolidation_audit.py
@@ -3234,6 +3247,7 @@ Monika/
 │   │   │   │   ├── test_estop.py
 │   │   │   │   ├── test_log_redactor_and_container.py
 │   │   │   │   ├── test_log_streamer.py
+│   │   │   │   ├── test_security_full_coverage.py
 │   │   │   │   ├── test_security_guards.py
 │   │   │   │   ├── test_security_hardening.py
 │   │   │   │   ├── test_security_interceptors.py
@@ -3241,26 +3255,32 @@ Monika/
 │   │   │   │   ├── test_threat_detector.py
 │   │   │   │   └── test_threat_scanner.py
 │   │   │   ├── serialization/
-│   │   │   │   └── test_fast_json.py
+│   │   │   │   ├── test_fast_json.py
+│   │   │   │   └── test_fast_json_full_coverage.py
 │   │   │   ├── streaming/
 │   │   │   │   ├── test_llm_and_streaming.py
 │   │   │   │   ├── test_omnichannel_stream.py
 │   │   │   │   ├── test_omnichannel_streamer.py
 │   │   │   │   ├── test_sanitizer.py
 │   │   │   │   ├── test_stream_scrubber.py
+│   │   │   │   ├── test_streaming_full_coverage.py
 │   │   │   │   ├── test_telegram_adapter_and_webhook_safety.py
 │   │   │   │   └── test_universal_ecosystem.py
-│   │   │   └── telemetry/
-│   │   │       ├── test_activity_logger.py
-│   │   │       ├── test_core_telemetry_remediation.py
-│   │   │       ├── test_event_log_and_feedback.py
-│   │   │       ├── test_interfaces_and_observability_verification.py
-│   │   │       ├── test_otlp_exporter.py
-│   │   │       ├── test_report_writer.py
-│   │   │       ├── test_tearsheet_generator.py
-│   │   │       ├── test_token_budgeter.py
-│   │   │       ├── test_trace_search.py
-│   │   │       └── test_tracing.py
+│   │   │   ├── telemetry/
+│   │   │   │   ├── test_activity_logger.py
+│   │   │   │   ├── test_core_telemetry_remediation.py
+│   │   │   │   ├── test_event_log_and_feedback.py
+│   │   │   │   ├── test_interfaces_and_observability_verification.py
+│   │   │   │   ├── test_otlp_exporter.py
+│   │   │   │   ├── test_report_writer.py
+│   │   │   │   ├── test_tearsheet_generator.py
+│   │   │   │   ├── test_telemetry_full_coverage.py
+│   │   │   │   ├── test_token_budgeter.py
+│   │   │   │   ├── test_trace_search.py
+│   │   │   │   └── test_tracing.py
+│   │   │   ├── validation/
+│   │   │   │   └── test_validation_full_coverage.py
+│   │   │   └── test_core_root_full_coverage.py
 │   │   ├── domain/
 │   │   │   ├── entities/
 │   │   │   │   ├── test_fortress_invariants_property.py
@@ -3838,4 +3858,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 422 | **Total Tracked Files**: 3385
+**Total Tracked Directories**: 426 | **Total Tracked Files**: 3401
