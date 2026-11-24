@@ -314,10 +314,9 @@ class TwitterWatchScraper(BaseScraper):
                         img = photo.select_one("img")
                         if img:
                             src_attr = img.get("src")
-                            if src_attr:
-                                src_str = src_attr if isinstance(src_attr, str) else src_attr[0] if src_attr else ""
-                                if src_str:
-                                    media_urls.append(src_str)
+                            src_str = src_attr if isinstance(src_attr, str) else (src_attr[0] if src_attr else "")
+                            if src_str:
+                                media_urls.append(src_str)
 
                     if not content and not media_urls:
                         continue

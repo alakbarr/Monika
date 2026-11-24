@@ -113,8 +113,6 @@ class CryptoOrderbookDepth:
             return 50.0
 
         avg_fill_price = spent_usd / total_qty
-        if best_price <= 0.0:
-            return 50.0
 
         if is_buy:
             slip_bps = ((avg_fill_price - best_price) / best_price) * 10000.0

@@ -581,8 +581,6 @@ class BaseScraper:
         )
         return False
 
-        return False
-
     def _prepare_session(self):
         """Hook yang dapat di-override subclass untuk injeksi cookie/auth sebelum navigasi."""
         pass
@@ -624,8 +622,7 @@ class BaseScraper:
 
                 # Jika selector belum muncul, periksa apakah ada Cloudflare challenge
                 if self._is_cloudflare_challenge():
-                    if self._handle_cloudflare_challenge(wait_selector=wait_selector, timeout=15):
-                        return True
+                    self._handle_cloudflare_challenge(wait_selector=wait_selector, timeout=15)
                     if self.headless:
                         logger.info(
                             "Cloudflare challenge detected in headless mode and unresolved. Switching to non-headless fallback..."
@@ -679,8 +676,7 @@ class BaseScraper:
             self._prepare_session()
             page_obj.get(url)
             if self._is_cloudflare_challenge():
-                if self._handle_cloudflare_challenge(wait_selector=wait_selector, timeout=45):
-                    return True
+                self._handle_cloudflare_challenge(wait_selector=wait_selector, timeout=45)
 
             if wait_selector:
                 logger.info(f"Waiting up to 45 seconds for {wait_selector}. Solve CAPTCHA if it appears.")

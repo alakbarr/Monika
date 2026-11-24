@@ -201,10 +201,8 @@ class ForexFactoryCalendarScraper(BaseScraper):
                 page_obj.get(validate_request_url(self.feed_url), timeout=10)
                 raw_text = page_obj.run_js("return document.body.innerText")
                 if raw_text and raw_text.strip().startswith("["):
-                    parsed = json.loads(raw_text.strip())
-                    if isinstance(parsed, list):
-                        raw_items = parsed
-                        self._save_to_cache(raw_items)
+                    raw_items = json.loads(raw_text.strip())
+                    self._save_to_cache(raw_items)
             except Exception as browser_err:
                 logger.debug(f"Browser fetch for FairEconomy feed failed: {browser_err}")
 

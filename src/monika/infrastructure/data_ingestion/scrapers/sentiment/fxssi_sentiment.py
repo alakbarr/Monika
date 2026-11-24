@@ -59,7 +59,7 @@ def _is_cache_fresh(fetched_at_raw: Any, now_dt: datetime, max_age_sec: int = _M
 
 
 class FXSSISentimentFetcher:
-    def __init__(self, session: AsyncSession, headless=True):
+    def __init__(self, session: Optional[AsyncSession], headless=True):
         self.headless = headless
         self.session = session
         self.url = "https://fxssi.com/tools/current-ratio"
@@ -233,6 +233,8 @@ class FXSSISentimentFetcher:
     async def fetch(self) -> dict:
         if clock.is_simulated():
             now_dt = clock.now()
+            if self.session is None:
+                return {"error": "No database session available", "source": "fxssi", "ratios": {}}
             from monika.infrastructure.database.domain_models.market import PriceOHLCV
 
             ratios = {}

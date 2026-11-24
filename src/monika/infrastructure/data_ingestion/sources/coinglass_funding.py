@@ -158,7 +158,7 @@ class CoinglassFundingFetcher:
                     if rate_raw is not None:
                         b_rate = float(rate_raw)
                         rates.append({"exchange": "Binance", "rate": round(b_rate, 6), "next_rate": round(b_rate, 6)})
-            elif not rates:
+            else:
                 # In-line fallback: Binance Coin-Margined Futures (dapi)
                 dapi_data = await fetch_with_retry(BINANCE_DAPI_URL, params={"symbol": "BTCUSD_PERP"}, timeout=15)
                 if dapi_data and isinstance(dapi_data, list) and len(dapi_data) > 0:

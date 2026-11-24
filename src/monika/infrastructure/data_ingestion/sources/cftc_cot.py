@@ -103,7 +103,7 @@ class CFTCCOTFetcher:
                     for res in results:
                         if isinstance(res, tuple):
                             self._cot_cache[res[0]] = res[1]
-                        elif isinstance(res, Exception):
+                        else:
                             logger.warning(f"COT prefetch note: {res}")
             except TimeoutError, asyncio.TimeoutError:
                 logger.warning("COT prefetch timed out (20s budget); proceeding with available data.")

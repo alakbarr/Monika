@@ -111,8 +111,10 @@ class FedWatchScraper(BaseScraper):
             try:
                 self.close()
                 self.headless = False
+                self.is_closed = False
                 self.page = self._initialize_browser(self.headless)
                 if not self.page:
+                    self.is_closed = True
                     return None
                 page_obj = self.page
                 page_obj.get(self.cme_url)
@@ -405,12 +407,9 @@ class FedWatchScraper(BaseScraper):
                             final_probs = []
                             for p in probs_raw:
                                 target_str = p["target"]
-                                if "-" in target_str:
-                                    try:
-                                        upper_bound = _normalize_rate_pct(float(target_str.split("-")[1]))
-                                    except ValueError:
-                                        continue
-                                else:
+                                try:
+                                    upper_bound = _normalize_rate_pct(float(target_str.split("-")[1]))
+                                except ValueError:
                                     continue
 
                                 if current_rate is None:

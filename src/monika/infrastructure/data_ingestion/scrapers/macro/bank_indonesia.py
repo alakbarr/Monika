@@ -91,7 +91,7 @@ class BankIndonesiaFetcher:
                             rate_val = val
                             break
 
-                if rate_val is not None and 4.0 <= rate_val <= 9.0:
+                if rate_val is not None:
                     return {
                         "central_bank": "Bank Indonesia",
                         "rate_name": "BI-Rate (7-Day Reverse Repo Rate)",
@@ -161,16 +161,15 @@ class BankIndonesiaFetcher:
                 if matches:
                     clean_str = matches[0].replace(".", "").replace(",", "").replace(" ", "")
                     jisdor_val = float(clean_str)
-                    if 14000.0 <= jisdor_val <= 18000.0:
-                        return {
-                            "currency_pair": "USD/IDR",
-                            "reference_rate": "JISDOR",
-                            "rate": jisdor_val,
-                            "source": url,
-                            "status": "success",
-                            "is_synthetic": False,
-                            "is_verified": True,
-                        }
+                    return {
+                        "currency_pair": "USD/IDR",
+                        "reference_rate": "JISDOR",
+                        "rate": jisdor_val,
+                        "source": url,
+                        "status": "success",
+                        "is_synthetic": False,
+                        "is_verified": True,
+                    }
         except Exception as e:
             logger.debug(f"Direct JISDOR scrape note: {e}")
 

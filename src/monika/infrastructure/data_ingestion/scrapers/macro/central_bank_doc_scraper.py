@@ -192,9 +192,7 @@ class CentralBankDocScraper:
         if doc_type in ("STATEMENT", "RATE_DECISION"):
             for a in soup.find_all("a", href=True):
                 raw_href = a.get("href")
-                if not isinstance(raw_href, str):
-                    continue
-                href = raw_href
+                href = raw_href if isinstance(raw_href, str) else ""
                 if "monetary" in href and "a.htm" in href:
                     date_match = re.search(r"(\d{8})", href)
                     d_val = date_match.group(1) if date_match else "00000000"
@@ -204,9 +202,7 @@ class CentralBankDocScraper:
         else:  # MINUTES
             for a in soup.find_all("a", href=True):
                 raw_href = a.get("href")
-                if not isinstance(raw_href, str):
-                    continue
-                href = raw_href
+                href = raw_href if isinstance(raw_href, str) else ""
                 if "fomcminutes" in href and href.endswith(".htm"):
                     date_match = re.search(r"(\d{8})", href)
                     d_val = date_match.group(1) if date_match else "00000000"
@@ -244,13 +240,12 @@ class CentralBankDocScraper:
         logger.info(f"Live scraped FED {doc_type}: {len(paragraphs)} paragraphs from {target_link}")
 
         doc_date = _normalize_meeting_date(None)
-        if target_link:
-            date_match = re.search(r"(\d{8})", target_link)
-            if date_match:
-                try:
-                    doc_date = datetime.strptime(date_match.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+        date_match = re.search(r"(\d{8})", target_link)
+        if date_match:
+            try:
+                doc_date = datetime.strptime(date_match.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return await self._persist_document_record(
             bank="FED",
@@ -288,11 +283,9 @@ class CentralBankDocScraper:
         # Find the specific monetary policy statement article URL (not index.html or javascript)
         for a in soup.find_all("a", href=True):
             raw_href = a.get("href")
-            if not isinstance(raw_href, str):
-                continue
-            href = raw_href
+            href = raw_href if isinstance(raw_href, str) else ""
             txt = a.get_text().strip().lower()
-            if href.startswith("javascript:") or href.startswith("mailto:"):
+            if not href or href.startswith("javascript:") or href.startswith("mailto:"):
                 continue
             if (
                 ("monetary-policy-statement" in href or "is" in href)
@@ -311,11 +304,11 @@ class CentralBankDocScraper:
         if target_link.startswith("/"):
             target_link = "https://www.ecb.europa.eu" + target_link
 
-        from monika.core.security.ssrf_guard import async_validate_request_url
+        from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
 
         try:
             target_link = await async_validate_request_url(target_link)
-        except ValueError as ssrf_err:
+        except (ValueError, SSRFViolationError) as ssrf_err:
             logger.warning(f"Blocked unsafe ECB document URL {target_link!r}: {ssrf_err}")
             return None
 
@@ -342,14 +335,13 @@ class CentralBankDocScraper:
         logger.info(f"Live scraped ECB {doc_type}: {len(paragraphs)} paragraphs from {target_link}")
 
         ecb_date = _normalize_meeting_date(None)
-        if target_link:
-            date_match = re.search(r"(\d{4}-\d{2}-\d{2})", target_link) or re.search(r"(\d{8})", target_link)
-            if date_match:
-                try:
-                    ds = date_match.group(1).replace("-", "")
-                    ecb_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+        date_match = re.search(r"(\d{4}-\d{2}-\d{2})", target_link) or re.search(r"(\d{8})", target_link)
+        if date_match:
+            try:
+                ds = date_match.group(1).replace("-", "")
+                ecb_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
         return await self._persist_document_record(
             bank="ECB",
@@ -389,12 +381,10 @@ class CentralBankDocScraper:
 
                 for a in soup.find_all("a", href=True):
                     raw_href = a.get("href")
-                    if not isinstance(raw_href, str):
-                        continue
-                    href = raw_href
+                    href = raw_href if isinstance(raw_href, str) else ""
                     txt = a.get_text().strip().lower()
                     # Target HTML statement releases
-                    if ("statement on monetary policy" in txt or "state_" in href) and href.endswith(".htm"):
+                    if href and ("statement on monetary policy" in txt or "state_" in href) and href.endswith(".htm"):
                         target_link = href
                         break
 
@@ -428,17 +418,16 @@ class CentralBankDocScraper:
                             logger.info(f"Live scraped BOJ {doc_type}: {len(paragraphs)} paragraphs from {target_link}")
 
                             boj_date = _normalize_meeting_date(None)
-                            if target_link:
-                                date_match = re.search(r"(\d{8})", target_link) or re.search(r"(\d{6})", target_link)
-                                if date_match:
-                                    try:
-                                        ds = date_match.group(1)
-                                        if len(ds) == 8:
-                                            boj_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
-                                        elif len(ds) == 6:
-                                            boj_date = datetime.strptime(ds, "%y%m%d").replace(tzinfo=timezone.utc)
-                                    except Exception:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                            date_match = re.search(r"(\d{8})", target_link) or re.search(r"(\d{6})", target_link)
+                            if date_match:
+                                try:
+                                    ds = date_match.group(1)
+                                    if len(ds) == 8:
+                                        boj_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
+                                    else:
+                                        boj_date = datetime.strptime(ds, "%y%m%d").replace(tzinfo=timezone.utc)
+                                except Exception:
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
 
                             return await self._persist_document_record(
                                 bank="BOJ",

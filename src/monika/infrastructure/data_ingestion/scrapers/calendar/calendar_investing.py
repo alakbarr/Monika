@@ -414,11 +414,7 @@ class InvestingCalendarScraper(BaseScraper):
                 else:
                     refreshed_count = 0
                 if abs(refreshed_count - previous_row_count) <= 2:
-                    consecutive_stall_count += 1
-                    if consecutive_stall_count >= 1:
-                        break
-                else:
-                    consecutive_stall_count = 0
+                    break
                 previous_row_count = refreshed_count
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
@@ -614,7 +610,7 @@ class InvestingCalendarScraper(BaseScraper):
             forecast = cells[6].get_text(strip=True)
             previous = cells[7].get_text(strip=True)
 
-            if "Time" in time_str and "Cur" in currency:
+            if "TIME" in time_str.upper() and "CUR" in currency.upper():
                 continue
 
             actual_val = actual if actual and actual not in ["", "-", "--"] else None

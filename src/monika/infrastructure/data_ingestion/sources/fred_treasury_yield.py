@@ -164,7 +164,7 @@ class FREDDataFetcher:
             for res in results:
                 if isinstance(res, tuple):
                     self._obs_cache.put(res[0], res[1])
-                elif isinstance(res, Exception):
+                else:
                     logger.warning(f"FRED concurrent prefetch note: {res}")
 
             for label, series_id in self.series_map.items():
