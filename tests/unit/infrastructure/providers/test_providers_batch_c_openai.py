@@ -1057,6 +1057,18 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
     await p.run_tool_agent([{"role": "user", "content": "u"}], tools_mix, "sys", tool_choice=123)
 
     # Subproviders: DeepSeek, ZAI, Ollama, Groq, NineRouter
+    for _ek in (
+        "DEEPSEEK_API_KEY",
+        "ZAI_API_KEY",
+        "GLM_API_KEY",
+        "GROQ_API_KEY",
+        "GROQ_API_KEYS",
+        "NINE_ROUTER_API_KEY",
+        "NINEROUTER_API_KEY",
+        "OLLAMA_API_KEY",
+        "OLLAMA_BASE_URL",
+    ):
+        monkeypatch.delenv(_ek, raising=False)
     with monkeypatch.context() as mp:
         mp.setitem(sys.modules, "openai", None)
         assert DeepSeekProvider("deepseek/deepseek-chat", api_key="k").client is None

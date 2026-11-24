@@ -722,6 +722,8 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     ts_or._client = None
 
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    for _ek in ("TYPESAFE_API_KEY", "TYPESAFE_API_KEYS", "OPENROUTER_API_KEY", "OPENROUTER_PAID_API_KEY"):
+        monkeypatch.delenv(_ek, raising=False)
     monkeypatch.setattr("monika.infrastructure.providers.typesafe_provider.vault.get_secret", lambda _k: "")
     ts_nokey = ts_mod.TypeSafeProvider(model="jev-latest", api_key=None)
     with pytest.raises(APIStatusError):

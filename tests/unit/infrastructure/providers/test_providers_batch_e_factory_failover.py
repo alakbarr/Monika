@@ -1389,19 +1389,23 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
                     w_run, cli_runner, "primary", "gpt-4o", "openai", "generate", {}, 0, RuntimeError("429 burst")
                 )
             )[0] is True
-        assert (
-            await sr_mod.handle_slot_exception(
-                w_run,
-                cli_runner,
-                "primary",
-                "gpt-4o",
-                "openai",
-                "generate",
-                {},
-                0,
-                RuntimeError("429 requests per minute"),
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                "monika.infrastructure.providers.failover.slot_runner.try_rotate_api_key", lambda *_a, **_kw: False
             )
-        )[0] is True
+            assert (
+                await sr_mod.handle_slot_exception(
+                    w_run,
+                    cli_runner,
+                    "primary",
+                    "gpt-4o",
+                    "openai",
+                    "generate",
+                    {},
+                    0,
+                    RuntimeError("429 requests per minute"),
+                )
+            )[0] is True
 
         class _ConnRetryErr(RuntimeError):
             headers = {"Retry-After": "5"}

@@ -3685,6 +3685,13 @@ Monika/
 │   │   │   │   ├── test_provider_signatures.py
 │   │   │   │   ├── test_provider_telemetry_invariants.py
 │   │   │   │   ├── test_provider_thinking_replay_and_immutability.py
+│   │   │   │   ├── test_providers_batch_a_core_and_base.py
+│   │   │   │   ├── test_providers_batch_b_anthropic.py
+│   │   │   │   ├── test_providers_batch_b_gemini.py
+│   │   │   │   ├── test_providers_batch_c_openai.py
+│   │   │   │   ├── test_providers_batch_c_subs.py
+│   │   │   │   ├── test_providers_batch_d_opencode_openrouter.py
+│   │   │   │   ├── test_providers_batch_e_factory_failover.py
 │   │   │   │   ├── test_providers_streaming.py
 │   │   │   │   ├── test_providers_voice_telegram_regressions.py
 │   │   │   │   ├── test_quantized_thinking.py
@@ -3990,4 +3997,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3520
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3527
