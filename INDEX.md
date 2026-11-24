@@ -9985,9 +9985,6 @@
 - **Top-Level Functions**:
   - `async handle_get_timesfm_forecast(symbol: Optional[Any], timeframe: str, horizon_steps: int, ...) -> dict`: Ambil proyeksi kuantil harga (Q10, Q50, Q90), trend, dan confidence via Google TimesFM 3.0.
 
-#### `trade_intel.py` - *Backward-compatible facade for trade intelligence and history tool handlers.*
-- **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel.py`](src/monika/application/analysis/tools/handlers/trade_intel.py)
-
 #### `trading_tools.py` - *Trading execution and submission tool handlers and self-registration.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trading_tools.py`](src/monika/application/analysis/tools/handlers/trading_tools.py)
 - **Top-Level Functions**:

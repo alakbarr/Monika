@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import runpy
 import sys
 import types
@@ -195,15 +196,20 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0.8: FakeResp500())
     assert ctx_mod.is_daemon_running("http://127.0.0.1:8000") is False
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda req, timeout=0.8: (_ for _ in ()).throw(OSError("conn refused"))
+    )
+    assert ctx_mod.is_daemon_running("http://127.0.0.1:8000") is False
 
     # spawn_daemon_background branches (win32 and linux)
     monkeypatch.setattr(ctx_mod.subprocess, "Popen", lambda *a, **kw: SimpleNamespace(pid=777))
-    monkeypatch.setattr(ctx_mod.sys, "platform", "win32")
-    monkeypatch.setenv("PYTHONPATH", "")
-    assert ctx_mod.spawn_daemon_background(mode="live", config_path="cfg.yaml") == 777
-    monkeypatch.setattr(ctx_mod.sys, "platform", "linux")
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    assert ctx_mod.spawn_daemon_background(mode="paper") == 777
+    with monkeypatch.context() as mp:
+        mp.setattr(ctx_mod.sys, "platform", "win32")
+        mp.setenv("PYTHONPATH", "")
+        assert ctx_mod.spawn_daemon_background(mode="live", config_path="cfg.yaml") == 777
+        mp.setattr(ctx_mod.sys, "platform", "linux")
+        mp.setenv("PYTHONPATH", str(tmp_path))
+        assert ctx_mod.spawn_daemon_background(mode="paper") == 777
 
     # ensure_daemon_running branches
     assert ctx_mod.ensure_daemon_running(SimpleNamespace(no_daemon=True)) is True
@@ -216,11 +222,14 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setattr(EnvFileManager, "is_configured", staticmethod(lambda: False))
     assert ctx_mod.ensure_daemon_running(SimpleNamespace()) is False
 
-    monkeypatch.setattr(EnvFileManager, "is_configured", staticmethod(lambda: (_ for _ in ()).throw(RuntimeError("x"))))
+    monkeypatch.setattr(EnvFileManager, "is_configured", staticmethod(lambda: True))
     rec_console = Console(width=100, record=True)
     import monika.interfaces.cli.theme as theme_mod
 
     monkeypatch.setattr(theme_mod, "get_console", lambda: rec_console)
+    assert ctx_mod.ensure_daemon_running(SimpleNamespace(mode="live"), console=None) is False
+
+    monkeypatch.setattr(EnvFileManager, "is_configured", staticmethod(lambda: (_ for _ in ()).throw(RuntimeError("x"))))
     assert ctx_mod.ensure_daemon_running(SimpleNamespace(mode="live"), console=None) is False
 
     monkeypatch.setattr(ctx_mod, "spawn_daemon_background", lambda **kw: (_ for _ in ()).throw(OSError("spawn fail")))
@@ -273,14 +282,22 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert ctx_mod.resolve_api_headers(api_url="http://127.0.0.1:8000") == {"X-API-Key": "local_tok"}
     assert ctx_mod.resolve_api_headers(api_url="https://remote.example.com") == {}
 
-    # CliMainProxy branches
+    # CliMainProxy branches (both ImportError fallback and real main_mod lookup)
+    ctx_mod.__dict__.pop("_root_main", None)
+    assert ctx_mod._get_root_main() is not None
     proxy = ctx_mod.CliMainProxy()
     assert proxy.DEFAULT_API_URL is not None
+    monkeypatch.setattr(importlib, "import_module", orig_import_module)
+    assert proxy.parse_args is not None
     assert proxy.load_settings is not None
+    ctx_mod.__dict__.pop("PID_FILE", None)
+    assert proxy.PID_FILE is not None
     with pytest.raises(AttributeError):
         getattr(proxy, "MISSING_PROXY_ATTR")
 
     # validate_cli_export_path branches
+    ok_export = tmp_path / "ok.json"
+    assert ctx_mod.validate_cli_export_path(str(ok_export)) == ok_export.resolve()
     with pytest.raises(ValueError):
         ctx_mod.validate_cli_export_path(str(tmp_path / ".env"))
     with pytest.raises(ValueError):
@@ -584,8 +601,9 @@ async def test_main_module_all_branches(monkeypatch: pytest.MonkeyPatch, capsys:
     orig_path = list(sys.path)
     src_p = str(Path(main_mod.__file__).resolve().parents[3])
     repo_p = str(Path(main_mod.__file__).resolve().parents[4])
+    norm_targets = {os.path.normcase(src_p), os.path.normcase(repo_p)}
     try:
-        sys.path = [x for x in sys.path if x not in (src_p, repo_p)]
+        sys.path = [x for x in sys.path if os.path.normcase(x) not in norm_targets]
         monkeypatch.setattr(sys, "argv", ["monika", "-V"])
         runpy.run_module("monika.interfaces.cli.main", run_name="__main__")
     finally:

@@ -440,7 +440,6 @@ Monika/
 │       │   │   │   │   ├── smc_tools.py
 │       │   │   │   │   ├── system_info.py
 │       │   │   │   │   ├── timesfm.py
-│       │   │   │   │   ├── trade_intel.py
 │       │   │   │   │   ├── trading_tools.py
 │       │   │   │   │   └── verified_snapshot.py
 │       │   │   │   ├── kernel/
@@ -2521,8 +2520,10 @@ Monika/
 │   │   ├── test_unified_risk_contract_and_gates.py
 │   │   └── test_wiring_audit_probes.py
 │   ├── e2e/
+│   │   ├── test_cli_daemon_and_telegram_e2e.py
 │   │   ├── test_crash_recovery_and_chaos_e2e.py
 │   │   ├── test_full_trading_lifecycle_e2e.py
+│   │   ├── test_golden_eval_replay_e2e.py
 │   │   └── test_real_functional_verification.py
 │   ├── fixtures/
 │   │   ├── benchmark/
@@ -3054,6 +3055,14 @@ Monika/
 │   │   │   │   │   ├── test_unified_tool_registry_and_search.py
 │   │   │   │   │   ├── test_unified_tooling.py
 │   │   │   │   │   ├── test_universal_tools.py
+│   │   │   │   │   ├── test_wave3b2a_chunk1_handlers.py
+│   │   │   │   │   ├── test_wave3b2a_chunk2_handlers.py
+│   │   │   │   │   ├── test_wave3b2a_chunk3_handlers.py
+│   │   │   │   │   ├── test_wave3b2a_chunk4_macro.py
+│   │   │   │   │   ├── test_wave3b2a_chunk5_market_data.py
+│   │   │   │   │   ├── test_wave3b2a_chunk6_trade_intel.py
+│   │   │   │   │   ├── test_wave3b2a_chunk7_mixins_core.py
+│   │   │   │   │   ├── test_wave3b2a_chunk8_mixins_validators.py
 │   │   │   │   │   ├── test_wave3b2b_batch1_defs_envs_small.py
 │   │   │   │   │   ├── test_wave3b2b_batch2_kernel.py
 │   │   │   │   │   ├── test_wave3b2b_batch3_root_core_a.py
@@ -3756,6 +3765,19 @@ Monika/
 │   │   │   │   ├── test_cli_theme.py
 │   │   │   │   ├── test_doctor_and_profile.py
 │   │   │   │   ├── test_installation_tiers.py
+│   │   │   │   ├── test_phase4b1_commands_daemon.py
+│   │   │   │   ├── test_phase4b1_commands_part1.py
+│   │   │   │   ├── test_phase4b1_commands_part2.py
+│   │   │   │   ├── test_phase4b1_context_dispatch_main.py
+│   │   │   │   ├── test_phase4b1_core_utils.py
+│   │   │   │   ├── test_phase4b1_subcommands.py
+│   │   │   │   ├── test_phase4b1_theme_and_plugins.py
+│   │   │   │   ├── test_phase4b2_chat_commands.py
+│   │   │   │   ├── test_phase4b2_chat_session.py
+│   │   │   │   ├── test_phase4b2_overlays.py
+│   │   │   │   ├── test_phase4b2_tui_controllers.py
+│   │   │   │   ├── test_phase4b2_tui_dashboard.py
+│   │   │   │   ├── test_phase4b2_wizard.py
 │   │   │   │   ├── test_platform_compat.py
 │   │   │   │   ├── test_plugin_cli.py
 │   │   │   │   ├── test_runtime_enhancements.py
@@ -4026,4 +4048,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 439 | **Total Tracked Files**: 3556
+**Total Tracked Directories**: 439 | **Total Tracked Files**: 3578
