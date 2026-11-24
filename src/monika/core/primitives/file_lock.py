@@ -52,11 +52,10 @@ class FileLockGuard:
                 return self
             except BlockingIOError, OSError:
                 if time.monotonic() - start_time >= self.timeout:
-                    if self._fd is not None:
-                        try:
-                            os.close(self._fd)
-                        finally:
-                            self._fd = None
+                    try:
+                        os.close(self._fd)
+                    finally:
+                        self._fd = None
                     raise TimeoutError(f"Could not acquire lock on {self.lock_path} within {self.timeout}s")
                 time.sleep(0.05)
 

@@ -274,21 +274,16 @@ class EventBus:
     def get_subscribers(self, event_type: type[AppEvent]) -> list[Subscription]:
         """Get all subscriptions matching the event type, including polymorphic bases."""
         matching: list[Subscription] = []
-        dead_subs: list[tuple[type[AppEvent], Subscription]] = []
 
         for registered_type, subs in self._subscribers.items():
             if issubclass(event_type, registered_type):
+                alive: list[Subscription] = []
                 for s in subs:
                     if s.is_alive:
                         matching.append(s)
-                    else:
-                        dead_subs.append((registered_type, s))
-
-        # Auto-prune dead weak references to prevent lingering objects
-        if dead_subs:
-            for reg_type, dead_s in dead_subs:
-                if reg_type in self._subscribers and dead_s in self._subscribers[reg_type]:
-                    self._subscribers[reg_type].remove(dead_s)
+                        alive.append(s)
+                if len(alive) != len(subs):
+                    subs[:] = alive
 
         # Sort all matching by priority descending
         matching.sort(key=lambda s: s.priority, reverse=True)

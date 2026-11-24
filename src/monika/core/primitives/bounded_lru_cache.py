@@ -74,7 +74,7 @@ class BoundedLRUCache(Generic[K, V]):
                 if expired_candidates:
                     for exp_k in expired_candidates:
                         del self._cache[exp_k]
-                elif len(self._cache) >= self.maxsize:
+                else:
                     self._cache.popitem(last=False)
             self._cache[key] = (value, now, ttl)
 

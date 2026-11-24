@@ -398,24 +398,18 @@ This constitution establishes immutable operating standards for all participants
             return raw
 
         # SOTA Cache Discipline:
-        # Only pad if prompt is within striking distance (>= 70% of min_chars threshold or >= 10,000 chars),
-        # unless forced (e.g. for high-frequency small classification tasks that require caching).
-        if not force:
-            min_activation_chars = min(int(min_chars * 0.70), 10000)
-            if len(raw) < min_activation_chars:
-                return raw
+        # Only pad if prompt is within striking distance (>= 70% of min_chars threshold or >= 10,000 chars).
+        min_activation_chars = min(int(min_chars * 0.70), 10000)
+        if len(raw) < min_activation_chars:
+            return raw
 
-        if len(raw) < min_chars:
-            rules = cls.CANONICAL_INVARIANT_RULES.strip()
-            padded = f"{raw}\n\n{rules}"
-            # If still slightly below cache threshold, deterministically anchor it
-            if len(padded) < min_chars:
-                extra_needed = min_chars - len(padded) + 64
-                padded = (
-                    f"{padded}\n\n[CACHE_ANCHOR_RULES]:\n" + (rules * (extra_needed // len(rules) + 1))[:extra_needed]
-                )
-            return padded
-        return raw
+        rules = cls.CANONICAL_INVARIANT_RULES.strip()
+        padded = f"{raw}\n\n{rules}"
+        # If still slightly below cache threshold, deterministically anchor it
+        if len(padded) < min_chars:
+            extra_needed = min_chars - len(padded) + 64
+            padded = f"{padded}\n\n[CACHE_ANCHOR_RULES]:\n" + (rules * (extra_needed // len(rules) + 1))[:extra_needed]
+        return padded
 
     def wrap_system_tiers(
         self,
@@ -537,7 +531,7 @@ This constitution establishes immutable operating standards for all participants
         elif len(updated_messages) >= 2:
             # Fallback for non-tool conversations: anchor Turn N-2
             target_indices = [len(updated_messages) - 2]
-        elif len(updated_messages) == 1:
+        else:
             target_indices = [0]
 
         for raw_idx in target_indices:

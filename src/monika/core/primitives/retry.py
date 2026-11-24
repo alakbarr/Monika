@@ -70,14 +70,12 @@ def retryable(
 
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                last_exc: BaseException | None = None
                 for attempt in range(max_retries + 1):
                     try:
                         return await func(*args, **kwargs)
                     except retryable_exceptions as exc:
                         if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                             raise
-                        last_exc = exc
                         if attempt >= max_retries:
                             log.error(
                                 f"[Retry] Max retries ({max_retries}) exhausted for async function '{func.__name__}': {_format_exception(exc)}"
@@ -93,22 +91,18 @@ def retryable(
                             except Exception as cb_err:
                                 log.debug(f"[Retry] Callback error: {cb_err}")
                         await asyncio.sleep(delay)
-                if last_exc is not None:
-                    raise last_exc
 
             return async_wrapper
         else:
 
             @functools.wraps(func)
             def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-                last_exc: BaseException | None = None
                 for attempt in range(max_retries + 1):
                     try:
                         return func(*args, **kwargs)
                     except retryable_exceptions as exc:
                         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                             raise
-                        last_exc = exc
                         if attempt >= max_retries:
                             log.error(
                                 f"[Retry] Max retries ({max_retries}) exhausted for sync function '{func.__name__}': {_format_exception(exc)}"
@@ -124,8 +118,6 @@ def retryable(
                             except Exception as cb_err:
                                 log.debug(f"[Retry] Callback error: {cb_err}")
                         time.sleep(delay)
-                if last_exc is not None:
-                    raise last_exc
 
             return sync_wrapper
 

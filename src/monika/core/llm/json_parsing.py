@@ -120,8 +120,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             if sb != -1:
                 try:
                     obj, _ = json.JSONDecoder(strict=False).raw_decode(b_clean[sb:])
-                    if isinstance(obj, dict):
-                        return obj
+                    return obj
                 except Exception:
                     import logging as _logging
 
@@ -134,10 +133,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
     if start_brace != -1:
         try:
             obj, _ = decoder.raw_decode(clean[start_brace:])
-            if isinstance(obj, dict):
-                return obj
-            if isinstance(obj, list):
-                return {"items": obj}
+            return obj
         except Exception:
             import logging as _logging
 
@@ -147,10 +143,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
     if start_bracket != -1:
         try:
             obj, _ = decoder.raw_decode(clean[start_bracket:])
-            if isinstance(obj, list):
-                return {"items": obj}
-            if isinstance(obj, dict):
-                return obj
+            return {"items": obj}
         except Exception:
             import logging as _logging
 
@@ -173,104 +166,65 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
                 continue
             try:
                 obj, _ = decoder.raw_decode(candidate[idx:])
-                if wrap == "dict" and isinstance(obj, dict):
+                if wrap == "dict":
                     return obj
-                if wrap == "list" and isinstance(obj, list):
-                    return {"items": obj}
-                if isinstance(obj, dict):
-                    return obj
-                if isinstance(obj, list):
-                    return {"items": obj}
+                return {"items": obj}
             except Exception:
                 continue
 
-    end_brace = clean.rfind("}")
-    if start_brace != -1 and end_brace != -1 and end_brace > start_brace:
-        try:
-            res = json.loads(clean[start_brace : end_brace + 1], strict=False)
-            if isinstance(res, dict):
-                return res
-        except json.JSONDecodeError, ValueError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
-    end_bracket = clean.rfind("]")
-    if start_bracket != -1 and end_bracket != -1 and end_bracket > start_bracket:
-        try:
-            res = json.loads(clean[start_bracket : end_bracket + 1], strict=False)
-            if isinstance(res, list):
-                return {"items": res}
-        except json.JSONDecodeError, ValueError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+    repaired = re.sub(r':\s*""', r': "', clean)
+    repaired = re.sub(r'""(\s*[,\]\}])', r'"\1', repaired)
+    repaired = re.sub(r'""+', r"\"", repaired)
 
     try:
-        repaired = re.sub(r':\s*""', r': "', clean)
-        repaired = re.sub(r'""(\s*[,\]\}])', r'"\1', repaired)
-        repaired = re.sub(r'""+', r"\"", repaired)
+        res = json.loads(repaired, strict=False)
+        if isinstance(res, dict):
+            return res
+        if isinstance(res, list):
+            return {"items": res}
+    except Exception:
+        import logging as _logging
 
+        _logging.getLogger("monika.suppressed").debug("suppressed")
+
+    sb = repaired.find("{")
+    if sb != -1:
         try:
-            res = json.loads(repaired, strict=False)
-            if isinstance(res, dict):
-                return res
-            if isinstance(res, list):
-                return {"items": res}
+            obj, _ = decoder.raw_decode(repaired[sb:])
+            return obj
         except Exception:
             import logging as _logging
 
             _logging.getLogger("monika.suppressed").debug("suppressed")
 
-        sb = repaired.find("{")
-        if sb != -1:
-            try:
-                obj, _ = decoder.raw_decode(repaired[sb:])
-                if isinstance(obj, dict):
-                    return obj
-                if isinstance(obj, list):
-                    return {"items": obj}
-            except Exception:
-                import logging as _logging
+    clean_stripped = re.sub(r"^```(?:json)?\s*", "", clean, flags=re.IGNORECASE).strip()
+    clean_stripped = re.sub(r"\s*```$", "", clean_stripped, flags=re.IGNORECASE).strip()
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
-    except Exception:
-        import logging as _logging
+    sb = clean_stripped.find("{")
+    sbr = clean_stripped.find("[")
+    start_idx = -1
+    if sb != -1 and sbr != -1:
+        start_idx = min(sb, sbr)
+    elif sb != -1:
+        start_idx = sb
+    elif sbr != -1:
+        start_idx = sbr
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    if start_idx != -1:
+        candidate = clean_stripped[start_idx:]
+        repaired_candidate = _repair_containers(candidate)
+        if repaired_candidate is not None:
+            return repaired_candidate
 
-    try:
-        clean_stripped = re.sub(r"^```(?:json)?\s*", "", clean, flags=re.IGNORECASE).strip()
-        clean_stripped = re.sub(r"\s*```$", "", clean_stripped, flags=re.IGNORECASE).strip()
-
-        sb = clean_stripped.find("{")
-        sbr = clean_stripped.find("[")
-        start_idx = -1
-        if sb != -1 and sbr != -1:
-            start_idx = min(sb, sbr)
-        elif sb != -1:
-            start_idx = sb
-        elif sbr != -1:
-            start_idx = sbr
-
-        if start_idx != -1:
-            candidate = clean_stripped[start_idx:]
-            repaired_candidate = _repair_containers(candidate)
-            if repaired_candidate is not None:
-                return repaired_candidate
-
-            lines = candidate.splitlines()
-            if len(lines) > 1:
-                trim_limit = min(15, len(lines) - 1)
-                for _ in range(trim_limit):
-                    lines.pop()
-                    trimmed = "\n".join(lines)
-                    r = _repair_containers(trimmed)
-                    if r is not None:
-                        return r
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        lines = candidate.splitlines()
+        if len(lines) > 1:
+            trim_limit = min(15, len(lines) - 1)
+            for _ in range(trim_limit):
+                lines.pop()
+                trimmed = "\n".join(lines)
+                r = _repair_containers(trimmed)
+                if r is not None:
+                    return r
 
     return None
 

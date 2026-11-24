@@ -207,13 +207,9 @@ async def classify_news_batch_with_jev(
                     b_conf = float(getattr(bias_ans, "confidence", 1.0))
                     if b_conf >= 0.50:
                         if b_choice == "bullish":
-                            tag = f"BULLISH_{asset}"
-                            if tag not in sentiments:
-                                sentiments.append(tag)
+                            sentiments.append(f"BULLISH_{asset}")
                         elif b_choice == "bearish":
-                            tag = f"BEARISH_{asset}"
-                            if tag not in sentiments:
-                                sentiments.append(tag)
+                            sentiments.append(f"BEARISH_{asset}")
 
             if cb_ans:
                 cb_choice = getattr(cb_ans, "choice", "").lower()
