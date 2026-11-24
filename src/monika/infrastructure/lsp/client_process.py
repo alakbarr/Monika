@@ -327,10 +327,7 @@ class LspClientProcess:
             await asyncio.gather(*tasks, return_exceptions=True)
 
         if self.process:
-            try:
-                await self._send_notification("exit", {})
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            await self._send_notification("exit", {})
             if self.process.stdin:
                 try:
                     self.process.stdin.close()

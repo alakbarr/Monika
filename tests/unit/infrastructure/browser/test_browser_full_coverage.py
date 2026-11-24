@@ -1,0 +1,452 @@
+"""Full statement and branch coverage tests for infrastructure.browser."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from monika.core.security.ssrf_guard import SSRFViolationError
+import monika.infrastructure.browser.playwright_controller as pc_mod
+from monika.infrastructure.browser import (
+    BrowserSessionError,
+    PlaywrightBrowserController,
+    PlaywrightUnavailableError,
+    get_playwright_browser_controller,
+)
+from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy, resolve_and_validate_host
+
+
+@pytest.mark.asyncio
+async def test_playwright_controller_full_branches() -> None:
+    # _validate_browser_url empty rejected
+    with pytest.raises(BrowserSessionError, match="Empty browser navigation URL"):
+        await pc_mod._validate_browser_url("   ")
+
+    # _ssrf_route_guard: non-http scheme, SSRFViolationError, and allowed
+    route_non_http = MagicMock()
+    route_non_http.request.url = "file:///etc/passwd"
+    route_non_http.abort = AsyncMock()
+    await pc_mod._ssrf_route_guard(route_non_http)
+    route_non_http.abort.assert_awaited_once_with("blockedbyclient")
+
+    route_ssrf = MagicMock()
+    route_ssrf.request.url = "https://127.0.0.1/secret"
+    route_ssrf.abort = AsyncMock()
+    with patch.object(pc_mod, "async_validate_request_url", AsyncMock(side_effect=SSRFViolationError("private"))):
+        await pc_mod._ssrf_route_guard(route_ssrf)
+    route_ssrf.abort.assert_awaited_once_with("blockedbyclient")
+
+    route_ok = MagicMock()
+    route_ok.request.url = "https://example.com/ok"
+    route_ok.continue_ = AsyncMock()
+    with patch.object(pc_mod, "async_validate_request_url", AsyncMock(return_value="https://example.com/ok")):
+        await pc_mod._ssrf_route_guard(route_ok)
+    route_ok.continue_.assert_awaited_once()
+
+    controller = PlaywrightBrowserController()
+    # Missing session click/type_text/get_snapshot/close_session
+    with pytest.raises(PlaywrightUnavailableError):
+        await controller.click("missing", "e1")
+    with pytest.raises(PlaywrightUnavailableError):
+        await controller.type_text("missing", "e1", "abc")
+    assert await controller.get_snapshot("missing") is None
+    assert await controller.close_session("missing") is False
+
+    # ImportError when playwright is missing
+    with patch("importlib.import_module", side_effect=ImportError("no playwright")):
+        with pytest.raises(PlaywrightUnavailableError, match="Playwright is required"):
+            await controller._ensure_browser()
+
+    # Mock Playwright driver & browser lifecycle (including disconnected browser & close errors)
+    mock_page = MagicMock()
+    mock_page.url = "https://example.com/app"
+    mock_page.goto = AsyncMock()
+    mock_page.click = AsyncMock()
+    mock_page.fill = AsyncMock()
+    mock_page.title = AsyncMock(return_value="App")
+    mock_page.inner_text = AsyncMock(return_value="Body text")
+    mock_page.evaluate = MagicMock(
+        return_value=[
+            "skip-non-dict",
+            {"tag": "button", "label": "Submit", "selector": "#submit"},
+            {"tag": "input"},
+        ]
+    )
+
+    mock_context = MagicMock()
+    del mock_context.route  # exercise hasattr(context, "route") == False branch
+    mock_context.new_page = AsyncMock(return_value=mock_page)
+    mock_context.close = AsyncMock(side_effect=RuntimeError("ctx close err"))
+
+    mock_browser = MagicMock()
+    mock_browser.is_connected = MagicMock(return_value=True)
+    mock_browser.new_context = AsyncMock(return_value=mock_context)
+    mock_browser.close = AsyncMock(side_effect=RuntimeError("browser close err"))
+
+    mock_pw_driver = MagicMock()
+    mock_pw_driver.chromium.launch = AsyncMock(return_value=mock_browser)
+    mock_pw_driver.stop = AsyncMock(side_effect=RuntimeError("pw stop err"))
+
+    mock_pw_mod = MagicMock()
+    mock_pw_mod.async_playwright = MagicMock(return_value=MagicMock(start=AsyncMock(return_value=mock_pw_driver)))
+
+    with (
+        patch.object(pc_mod, "async_validate_request_url", AsyncMock(return_value="https://example.com/app")),
+        patch("importlib.import_module", return_value=mock_pw_mod),
+    ):
+        # Open page with url=None -> skips goto, reuses existing page on second call
+        p1 = await controller.get_or_open_page("s0", url=None)
+        assert p1 is mock_page
+        assert await controller.get_or_open_page("s0", url=None) is mock_page
+
+        # Re-ensure browser when connected returns same browser; when disconnected resets & relaunches
+        assert await controller._ensure_browser() is mock_browser
+        mock_browser.is_connected.return_value = False
+        assert await controller._ensure_browser() is mock_browser
+        mock_browser.is_connected.return_value = True
+
+        # Re-add s0 after reset, navigate, snapshot, click, type_text, resolve_selector
+        snap = await controller.navigate("s0", "https://example.com/app")
+        assert snap.interactive_elements_count == 2
+        assert controller.resolve_selector("s0", "#direct") == "#direct"
+        assert controller.resolve_selector("s0", "@e1") == "#submit"
+        assert controller.resolve_selector("s0", "e99") == "[data-monika-aria-ref='e99']"
+        assert await controller.click("s0", "@e1") is True
+        assert await controller.type_text("s0", "e2", "hello") is True
+        snap2 = await controller.get_snapshot("s0")
+        assert snap2 is not None
+
+        # _extract_aria_refs edge branches: evaluate raises, returns non-list, no evaluate attr
+        mock_page.evaluate = AsyncMock(side_effect=RuntimeError("eval boom"))
+        assert await controller._extract_aria_refs("s0", mock_page) == []
+        mock_page.evaluate = AsyncMock(return_value="not-a-list")
+        assert await controller._extract_aria_refs("s0", mock_page) == []
+
+        minimal_page = object()
+        assert await controller._extract_aria_refs("s0", minimal_page) == []
+        minimal_snap = await controller._build_snapshot("s0", minimal_page, default_url="https://fallback")
+        assert minimal_snap.url == "https://fallback"
+
+        # Evict oldest session when _MAX_SESSIONS reached
+        for i in range(1, 17):
+            await controller.get_or_open_page(f"s_{i}")
+        assert len(controller._pages) == 16
+
+    await controller.close()
+
+    # Singleton helper
+    pc_mod._GLOBAL_PLAYWRIGHT_CONTROLLER = None
+    c1 = get_playwright_browser_controller()
+    c2 = get_playwright_browser_controller()
+    assert c1 is c2
+    await c1.close()
+    pc_mod._GLOBAL_PLAYWRIGHT_CONTROLLER = None
+
+
+@pytest.mark.asyncio
+async def test_ssrf_proxy_resolution_and_helpers() -> None:
+    # Disallowed port
+    with pytest.raises(PermissionError, match="disallowed port"):
+        await resolve_and_validate_host("example.com", 22)
+
+    # Loopback hostname
+    with pytest.raises(PermissionError, match="blocked loopback hostname"):
+        await resolve_and_validate_host("localhost", 80)
+
+    # SSRFViolationError -> PermissionError
+    with patch(
+        "monika.infrastructure.browser.ssrf_proxy.async_resolve_and_validate_ips",
+        AsyncMock(side_effect=SSRFViolationError("blocked")),
+    ):
+        with pytest.raises(PermissionError, match="private/reserved"):
+            await resolve_and_validate_host("internal.local", 80)
+
+    # Empty resolution -> ConnectionError
+    with patch(
+        "monika.infrastructure.browser.ssrf_proxy.async_resolve_and_validate_ips",
+        AsyncMock(return_value=[]),
+    ):
+        with pytest.raises(ConnectionError, match="No valid IP"):
+            await resolve_and_validate_host("empty.example", 80)
+
+    # Valid resolution -> returns (ip, port)
+    with patch(
+        "monika.infrastructure.browser.ssrf_proxy.async_resolve_and_validate_ips",
+        AsyncMock(return_value=[{"host": "93.184.216.34"}]),
+    ):
+        assert await resolve_and_validate_host("example.com", 443) == ("93.184.216.34", 443)
+
+    proxy = SSRFEnforcingProxy(require_auth=False, allowed_ports={80, 443})
+    assert proxy._check_proxy_auth({}) is True
+    await proxy.stop()  # stop when not started
+
+    p_auth = SSRFEnforcingProxy(require_auth=True)
+    assert p_auth._check_proxy_auth({}) is False
+    assert p_auth._check_proxy_auth({"proxy-authorization": "Basic !!!invalid!!!"}) is False
+    token = base64.b64encode(f"{p_auth.username}:{p_auth.password}".encode("utf-8")).decode("ascii")
+    assert p_auth._check_proxy_auth({"proxy-authorization": f"Basic {token}"}) is True
+
+    port = await p_auth.start()
+    assert await p_auth.start() == port
+    assert p_auth.proxy_url == f"http://127.0.0.1:{port}"
+    await p_auth.stop()
+
+
+async def _send_raw_to_proxy(port: int, payload: bytes, *, send_eof: bool = False) -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        writer.write(payload)
+        await writer.drain()
+        if send_eof and writer.can_write_eof():
+            writer.write_eof()
+        chunks: list[bytes] = []
+        while True:
+            try:
+                data = await asyncio.wait_for(reader.read(4096), timeout=3.0)
+            except ConnectionResetError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+        return b"".join(chunks)
+    finally:
+        writer.close()
+
+
+@pytest.mark.asyncio
+async def test_ssrf_proxy_http_smuggling_connect_and_forwarding() -> None:
+    proxy = SSRFEnforcingProxy(require_auth=True, allowed_ports={80, 443})
+    port = await proxy.start()
+    token = base64.b64encode(f"{proxy.username}:{proxy.password}".encode("utf-8")).decode("ascii")
+    auth_hdr = f"Proxy-Authorization: Basic {token}\r\n"
+
+    try:
+        # 1. Semaphore locked -> 503 (+ send error / close error coverage)
+        proxy._conn_semaphore = asyncio.Semaphore(0)
+        resp_503 = await _send_raw_to_proxy(port, b"GET http://example.com/ HTTP/1.1\r\n\r\n")
+        assert b"503 Service Unavailable" in resp_503
+
+        # Direct call when _send_status & close raise inside locked branch
+        bad_writer = MagicMock()
+        bad_writer.write.side_effect = RuntimeError("w fail")
+        bad_writer.close.side_effect = RuntimeError("c fail")
+        await proxy._handle_client(MagicMock(), bad_writer)
+
+        proxy._conn_semaphore = asyncio.Semaphore(64)
+
+        # 2. Malformed requests & smuggling rejections
+        r_empty = await _send_raw_to_proxy(port, b"\r\n\r\n")
+        assert r_empty == b""
+
+        r_bad_line = await _send_raw_to_proxy(port, b"INVALID\r\n\r\n")
+        assert b"400 Bad Request" in r_bad_line
+
+        r_bad_hdr = await _send_raw_to_proxy(port, b"GET http://example.com/ HTTP/1.1\r\nBadHeader\r\n\r\n")
+        assert b"400 Bad Request" in r_bad_hdr
+
+        r_cl_cl = await _send_raw_to_proxy(
+            port, b"POST http://example.com/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n"
+        )
+        assert b"400 Bad Request" in r_cl_cl
+
+        r_te_cl = await _send_raw_to_proxy(
+            port,
+            b"POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n",
+        )
+        assert b"400 Bad Request" in r_te_cl
+
+        r_407 = await _send_raw_to_proxy(port, b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
+        assert b"407 Proxy Authentication Required" in r_407
+
+        # Oversized headers (> 64KB) -> 431 (both LimitOverrunError and head_bytes > _MAX_HEAD_BYTES)
+        big_hdr = b"X-Pad: " + b"a" * 70000 + b"\r\n"
+        r_431 = await _send_raw_to_proxy(port, b"GET http://example.com/ HTTP/1.1\r\n" + big_hdr + b"\r\n")
+        assert b"431 Request Header Fields Too Large" in r_431
+
+        # 3. CONNECT validation failures
+        for bad_target in ("user@example.com:443", "example.com:badport", "example.com:0"):
+            r_conn_bad = await _send_raw_to_proxy(port, f"CONNECT {bad_target} HTTP/1.1\r\n{auth_hdr}\r\n".encode())
+            assert b"400 Bad Request" in r_conn_bad
+
+        # 4. Plain HTTP validation failures
+        r_403 = await _send_raw_to_proxy(port, f"GET https://example.com/ HTTP/1.1\r\n{auth_hdr}\r\n".encode())
+        assert b"403 Forbidden" in r_403
+
+        for bad_http in (
+            "http://u:p@example.com/",
+            "http://example.com:badport/",
+            "http://example.com:0/",
+        ):
+            r_h_bad = await _send_raw_to_proxy(port, f"GET {bad_http} HTTP/1.1\r\n{auth_hdr}\r\n".encode())
+            assert b"400 Bad Request" in r_h_bad
+
+        with patch(
+            "monika.infrastructure.browser.ssrf_proxy.resolve_and_validate_host",
+            AsyncMock(return_value=("93.184.216.34", 80)),
+        ):
+            r_neg_cl = await _send_raw_to_proxy(
+                port, f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Content-Length: -1\r\n\r\n".encode()
+            )
+            assert b"400 Bad Request" in r_neg_cl
+
+            r_te_501 = await _send_raw_to_proxy(
+                port, f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Transfer-Encoding: gzip\r\n\r\n".encode()
+            )
+            assert b"501 Not Implemented" in r_te_501
+
+            r_big_cl = await _send_raw_to_proxy(
+                port, f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Content-Length: 99999999\r\n\r\n".encode()
+            )
+            assert b"413 Payload Too Large" in r_big_cl
+
+            r_trunc_cl = await _send_raw_to_proxy(
+                port,
+                f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Content-Length: 10\r\n\r\nhi".encode(),
+                send_eof=True,
+            )
+            assert b"400 Bad Request" in r_trunc_cl
+
+            # Chunked body errors: negative chunk, truncated, overflow, bad CRLF
+            for chunk_payload in (
+                b"",
+                b"-1\r\n",
+                b"300000\r\n",
+                b"2\r\nabXX",
+            ):
+                r_ch_err = await _send_raw_to_proxy(
+                    port,
+                    f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Transfer-Encoding: chunked\r\n\r\n".encode()
+                    + chunk_payload,
+                    send_eof=True,
+                )
+                assert b"400 Bad Request" in r_ch_err or b"413 Payload Too Large" in r_ch_err
+
+        # 5. Successful CONNECT & HTTP forwarding against a local echo/HTTP server
+        received_http: list[bytes] = []
+
+        async def _fake_remote(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+            data = await r.read(4096)
+            received_http.append(data)
+            w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            await w.drain()
+            w.close()
+
+        remote_srv = await asyncio.start_server(_fake_remote, "127.0.0.1", 0)
+        remote_port = int(remote_srv.sockets[0].getsockname()[1])
+
+        try:
+            with patch(
+                "monika.infrastructure.browser.ssrf_proxy.resolve_and_validate_host",
+                AsyncMock(return_value=("127.0.0.1", remote_port)),
+            ):
+                # CONNECT tunnel
+                r_conn_ok = await _send_raw_to_proxy(
+                    port, f"CONNECT example.com:443 HTTP/1.1\r\n{auth_hdr}\r\nping".encode(), send_eof=True
+                )
+                assert b"200 Connection Established" in r_conn_ok
+
+                # Plain HTTP POST with chunked encoding, trailer, query, IPv6 host, and Connection hop-by-hop strip
+                r_post_ok = await _send_raw_to_proxy(
+                    port,
+                    (
+                        f"POST http://[2001:4860:4860::8888]:80/q?x=1 HTTP/1.1\r\n"
+                        f"{auth_hdr}"
+                        f"Connection: X-Hop\r\n"
+                        f"X-Hop: secret\r\n"
+                        f"X-Keep: yes\r\n"
+                        f"Transfer-Encoding: chunked\r\n\r\n"
+                        f"5;ext=1\r\nhello\r\n0\r\nX-Trailer: 1\r\n\r\n"
+                    ).encode(),
+                )
+                assert b"200 OK" in r_post_ok
+                assert any(b"X-Keep: yes" in msg and b"X-Hop" not in msg for msg in received_http)
+
+                # Plain HTTP POST with Content-Length: 0 and Content-Length: 3
+                r_cl0 = await _send_raw_to_proxy(
+                    port, f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Content-Length: 0\r\n\r\n".encode()
+                )
+                assert b"200 OK" in r_cl0
+
+                r_cl3 = await _send_raw_to_proxy(
+                    port, f"POST http://example.com/ HTTP/1.1\r\n{auth_hdr}Content-Length: 3\r\n\r\nabc".encode()
+                )
+                assert b"200 OK" in r_cl3
+
+                r_get_nobody = await _send_raw_to_proxy(
+                    port, f"GET http://example.com/ HTTP/1.1\r\n{auth_hdr}\r\n".encode()
+                )
+                assert b"200 OK" in r_get_nobody
+
+            # Upstream connection failure -> 502 Bad Gateway
+            orig_open_conn = asyncio.open_connection
+
+            async def _open_conn_fail_remote(host: str, p: int, *args: object, **kwargs: object):
+                if p == remote_port:
+                    raise OSError("connect refused")
+                return await orig_open_conn(host, p, *args, **kwargs)
+
+            with (
+                patch(
+                    "monika.infrastructure.browser.ssrf_proxy.resolve_and_validate_host",
+                    AsyncMock(return_value=("127.0.0.1", remote_port)),
+                ),
+                patch("asyncio.open_connection", side_effect=_open_conn_fail_remote),
+            ):
+                r_502 = await _send_raw_to_proxy(port, f"GET http://example.com/ HTTP/1.1\r\n{auth_hdr}\r\n".encode())
+                assert b"502 Bad Gateway" in r_502
+        finally:
+            remote_srv.close()
+            await remote_srv.wait_closed()
+
+        # Direct unit test for _MAX_HEAD_BYTES > limit & error-reply exception swallows
+        fake_reader = MagicMock()
+        fake_reader.readuntil = AsyncMock(return_value=b"A" * (65 * 1024))
+        fake_writer = MagicMock()
+        fake_writer.write = MagicMock()
+        fake_writer.drain = AsyncMock()
+        fake_writer.close = MagicMock()
+        await proxy._handle_client_inner(fake_reader, fake_writer)
+
+        # Error swallows on PermissionError / LimitOverrunError / Exception when client_writer raises
+        err_writer = MagicMock()
+        err_writer.write.side_effect = RuntimeError("write broken")
+        err_writer.close.side_effect = RuntimeError("close broken")
+
+        fake_reader.readuntil = AsyncMock(side_effect=PermissionError("denied"))
+        await proxy._handle_client_inner(fake_reader, err_writer)
+
+        fake_reader.readuntil = AsyncMock(side_effect=asyncio.LimitOverrunError("too big", 10))
+        await proxy._handle_client_inner(fake_reader, err_writer)
+
+        fake_reader.readuntil = AsyncMock(side_effect=RuntimeError("boom"))
+        await proxy._handle_client_inner(fake_reader, err_writer)
+
+        # _read_bounded_fixed_body(0) & remote_writer.close() error inside finally
+        assert await proxy._read_bounded_fixed_body(MagicMock(), 0) == b""
+        bad_rem_w = MagicMock()
+        bad_rem_w.close.side_effect = RuntimeError("rem close err")
+        bad_rem_w.write = MagicMock()
+        bad_rem_w.drain = AsyncMock(side_effect=RuntimeError("drain err"))
+        ok_req = f"GET http://example.com/ HTTP/1.1\r\n{auth_hdr}\r\n".encode()
+        r_sim = MagicMock()
+        r_sim.readuntil = AsyncMock(return_value=ok_req)
+        with (
+            patch(
+                "monika.infrastructure.browser.ssrf_proxy.resolve_and_validate_host",
+                AsyncMock(return_value=("127.0.0.1", 80)),
+            ),
+            patch("asyncio.open_connection", AsyncMock(return_value=(MagicMock(), bad_rem_w))),
+        ):
+            await proxy._handle_client_inner(r_sim, err_writer)
+
+        # _pipe error swallow on close
+        bad_pipe_reader = MagicMock()
+        bad_pipe_reader.read = AsyncMock(side_effect=RuntimeError("read err"))
+        bad_pipe_writer = MagicMock()
+        bad_pipe_writer.close.side_effect = RuntimeError("close err")
+        await proxy._pipe(bad_pipe_reader, bad_pipe_writer)
+    finally:
+        await proxy.stop()

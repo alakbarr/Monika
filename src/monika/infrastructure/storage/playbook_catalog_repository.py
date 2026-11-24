@@ -64,10 +64,9 @@ class PlaybookCatalogRepository:
 
         candidate_files: Dict[str, Path] = {}
         # 1. Scan static dir first
-        if pb_dir.exists():
-            for f in pb_dir.glob("*.md"):
-                if f.name.lower().startswith(prefix):
-                    candidate_files[f.name.lower()] = f
+        for f in pb_dir.glob("*.md"):
+            if f.name.lower().startswith(prefix):
+                candidate_files[f.name.lower()] = f
         # 2. Scan runtime playbooks dir (overriding static if identical name)
         from monika.core.paths import get_runtime_playbooks_dir
 
@@ -162,12 +161,6 @@ class PlaybookCatalogRepository:
             except ValueError, TypeError:
                 return default
 
-        def _safe_int(val: Any, default: int) -> int:
-            try:
-                return int(val)
-            except ValueError, TypeError:
-                return default
-
         pf = _safe_float(fm.get("profit_factor"), 1.3)
         wr = _safe_float(fm.get("win_rate"), 0.5)
         raw_sr = str(fm.get("sharpe_ratio", "")).strip().lower()
@@ -235,11 +228,11 @@ class PlaybookCatalogRepository:
 
         m_hold = re.search(r"Max Holding\s*=\s*(\d+)\s*bars", body, re.IGNORECASE)
         if m_hold:
-            max_hold = _safe_int(m_hold.group(1), 24)
+            max_hold = int(m_hold.group(1))
         else:
             m_hold2 = re.search(r"within (\d+) bars", body, re.IGNORECASE)
             if m_hold2:
-                max_hold = _safe_int(m_hold2.group(1), 24)
+                max_hold = int(m_hold2.group(1))
 
         return PlaybookSpec(
             name=name,

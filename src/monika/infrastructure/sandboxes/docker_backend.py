@@ -409,10 +409,9 @@ class DockerTerminalBackend(BaseTerminalBackend):
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             # Destroy container unconditionally on timeout so orphan loop/fork bombs cannot survive
-            if container_name:
-                await self._force_remove_container(container_name)
-                if eff_session:
-                    self._active_containers.pop(eff_session, None)
+            await self._force_remove_container(container_name)
+            if eff_session:
+                self._active_containers.pop(eff_session, None)
             return DockerExecResult(
                 stdout="",
                 stderr=f"Docker container timed out after {timeout} seconds.",

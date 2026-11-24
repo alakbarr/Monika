@@ -304,9 +304,7 @@ class PlaywrightBrowserController:
         refs = self.build_aria_refs(normalized_inputs)
         selector_map: Dict[str, str] = {}
         for item in refs:
-            ref_id = str(item.get("ref") or "")
-            if not ref_id:
-                continue
+            ref_id = str(item["ref"])
             css_sel = str(item.get("selector") or "").strip() or f"[data-monika-aria-ref='{ref_id}']"
             item.setdefault("selector", css_sel)
             selector_map[ref_id] = css_sel

@@ -82,30 +82,29 @@ def generate_statistical_quantiles(
             if len(cov_s) >= 20:
                 cov_vals: np.ndarray = cov_s.to_numpy(dtype=float)
                 cov_ret = np.diff(np.log(cov_vals[-20:]))
-                if len(cov_ret) > 5:
-                    cov_trend: float = float(np.mean(cov_ret))
-                    if "DXY" in cov_name:
-                        is_usd_base = False
-                        is_usd_quote = False
-                        if symbol:
-                            try:
-                                from monika.domain.market.instrument_identity import resolve_instrument_identity
+                cov_trend: float = float(np.mean(cov_ret))
+                if "DXY" in cov_name:
+                    is_usd_base = False
+                    is_usd_quote = False
+                    if symbol:
+                        try:
+                            from monika.domain.market.instrument_identity import resolve_instrument_identity
 
-                                ident = resolve_instrument_identity(symbol)
-                                is_usd_base = ident.base_currency == "USD"
-                                is_usd_quote = ident.quote_currency == "USD"
-                            except Exception:
-                                import logging as _logging
+                            ident = resolve_instrument_identity(symbol)
+                            is_usd_base = ident.base_currency == "USD"
+                            is_usd_quote = ident.quote_currency == "USD"
+                        except Exception:
+                            import logging as _logging
 
-                                _logging.getLogger("monika.suppressed").debug("suppressed")
-                        if is_usd_base:
-                            macro_bias_drift += cov_trend * 0.3
-                        elif is_usd_quote:
-                            macro_bias_drift -= cov_trend * 0.3
-                        else:
-                            macro_bias_drift -= cov_trend * 0.3
+                            _logging.getLogger("monika.suppressed").debug("suppressed")
+                    if is_usd_base:
+                        macro_bias_drift += cov_trend * 0.3
+                    elif is_usd_quote:
+                        macro_bias_drift -= cov_trend * 0.3
                     else:
-                        macro_bias_drift += cov_trend * 0.1
+                        macro_bias_drift -= cov_trend * 0.3
+                else:
+                    macro_bias_drift += cov_trend * 0.1
 
     z_scores: Dict[str, float] = {
         "q10": -1.282,

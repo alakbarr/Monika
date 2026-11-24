@@ -183,11 +183,7 @@ class PtySession:
         if "\r" in data or "\n" in data:
             line_ending = "\r\n" if "\r\n" in data else ("\r" if data.endswith("\r") else "\n")
             pre_enter_text = data.replace("\r", "").replace("\n", "")
-            try:
-                normalized_cmd = self._apply_line_edit_chars(pre_enter_text)
-            except ValueError:
-                self._input_line_buffer = ""
-                return
+            normalized_cmd = self._apply_line_edit_chars(pre_enter_text)
             self._input_line_buffer = ""
 
             candidate_line = normalized_cmd.strip()
@@ -225,10 +221,7 @@ class PtySession:
             return
 
         # 3. Buffered incremental keystroke accumulation (normalized locally)
-        try:
-            self._input_line_buffer = self._apply_line_edit_chars(data)
-        except ValueError:
-            self._input_line_buffer = ""
+        self._input_line_buffer = self._apply_line_edit_chars(data)
 
     async def close_process(self) -> None:
         """Terminate underlying subprocess and await background violation log tasks cleanly."""

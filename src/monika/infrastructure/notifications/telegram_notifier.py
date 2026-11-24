@@ -17,6 +17,7 @@ import logging
 import os
 import re
 from collections import deque
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, ClassVar, Optional
 from urllib.parse import urlparse
@@ -355,7 +356,8 @@ class AgentNotifier(NotifierPort):
         except asyncio.CancelledError:
             raise
         except RetryAfter as flood_err:
-            wait_s = float(getattr(flood_err, "retry_after", 30.0) or 30.0)
+            raw_retry = getattr(flood_err, "retry_after", 30.0)
+            wait_s = float(raw_retry.total_seconds()) if isinstance(raw_retry, timedelta) else float(raw_retry or 30.0)
             if ledger_registered and ledger is not None:
                 try:
                     await ledger.mark_flood_delayed(idem_key, wait_s)
