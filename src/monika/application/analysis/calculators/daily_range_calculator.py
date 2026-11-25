@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
@@ -36,7 +36,15 @@ def _trimmed_average(ranges: list[float]) -> float:
     return sum(valid_ranges) / len(valid_ranges)
 
 
-from typing import Optional
+def _to_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _is_d1_bar_forming(bar_ts: datetime, ref_now: datetime) -> bool:
+    """Broker-offset-agnostic check: a D1 bar opened at `bar_ts` is forming iff bar_ts <= ref_now < bar_ts + 24h."""
+    bt = _to_utc(bar_ts)
+    rn = _to_utc(ref_now)
+    return bt <= rn < (bt + timedelta(hours=24))
 
 
 async def _compute_baseline_adr(session: Any, symbol: str, lookback_days: int, as_of: Optional[datetime] = None):
@@ -48,7 +56,13 @@ async def _compute_baseline_adr(session: Any, symbol: str, lookback_days: int, a
     )
     if len(rows) < 10:
         return None
-    history = rows[1 : 1 + lookback_days] if len(rows) > lookback_days else rows[1:]
+    ref_now = _to_utc(as_of or clock.now())
+    closed_rows = [
+        r
+        for r in rows
+        if not (isinstance(r.get("timestamp"), datetime) and _is_d1_bar_forming(r["timestamp"], ref_now))
+    ]
+    history = closed_rows[:lookback_days]
     ranges = [
         float(r["high"]) - float(r["low"])
         for r in history
@@ -110,27 +124,32 @@ async def compute_daily_range_context(
         return {"error": f"Insufficient D1 history for {symbol} ({len(rows)} bars, need >= 3)"}
 
     rows = list(rows)
-    now = effective_as_of or clock.now()
+    now = _to_utc(effective_as_of or clock.now())
     today_bar = rows[0]
     ts_raw = today_bar["timestamp"]
-    today_ts = ts_raw.replace(tzinfo=timezone.utc) if ts_raw.tzinfo is None else ts_raw
-    is_today_forming = today_ts.date() == now.date()
+    today_ts = _to_utc(ts_raw)
+    is_today_forming = _is_d1_bar_forming(today_ts, now)
 
     if is_today_forming:
         today_open, today_high, today_low = today_bar["open"], today_bar["high"], today_bar["low"]
+        today_close_causal = float(today_bar["close"]) if today_bar.get("close") is not None else float(today_open)
         history_rows = rows[1 : 1 + lookback_days]
         if effective_as_of is not None and repo is not None:
             day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            h1_start = min(today_ts, day_start)
+            h1_cutoff = now - timedelta(hours=1)
             h1_raw = await repo.get_ohlcv_bars_window(
-                symbol, "H1", start_time=day_start, as_of=now, limit=None, ascending=True
+                symbol, "H1", start_time=h1_start, as_of=h1_cutoff, limit=None, ascending=True
             )
             h1_bars = [b for b in h1_raw if b.get("timeframe") == "H1"]
             if h1_bars:
                 today_open = float(h1_bars[0]["open"])
                 today_high = max(float(b["high"]) for b in h1_bars)
                 today_low = min(float(b["low"]) for b in h1_bars)
+                today_close_causal = float(h1_bars[-1]["close"])
     else:
         today_open = today_high = today_low = today_bar["close"]
+        today_close_causal = float(today_bar["close"])
         history_rows = rows[0:lookback_days]
 
     if len(history_rows) < 3:
@@ -213,8 +232,8 @@ async def compute_daily_range_context(
 
     room_remaining_pct = max(0.0, 1.0 - today_range_pct_of_adr)
 
-    # Forward-looking ADR consumption: check net displacement and late NY horizon
-    today_close = float(today_bar["close"]) if today_bar.get("close") is not None else today_open
+    # Forward-looking ADR consumption: check net displacement and late NY horizon (strictly causal close)
+    today_close = today_close_causal
     net_displacement = abs(today_close - today_open)
     is_late_ny_session = (effective_as_of.hour >= 18) if effective_as_of else False
 

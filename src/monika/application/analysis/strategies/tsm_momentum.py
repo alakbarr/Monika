@@ -90,7 +90,7 @@ class TimeSeriesMomentum(EdgeStrategy):
         direction = "buy" if net > 0 else "sell"
 
         if symbol in STRICT_REGIME:
-            regime = await classify_market_regime(session, symbol, settings)
+            regime = await classify_market_regime(session, symbol, settings, as_of=now)
             reg_label = str(regime.get("regime", "") or "").upper()
             if reg_label not in ("TREND", "STRONG_TREND", "BULLISH_TREND", "BEARISH_TREND", "WEAK_TREND"):
                 return EdgeSignal(
@@ -130,7 +130,7 @@ class TimeSeriesMomentum(EdgeStrategy):
             TimesFMEngine = get_timesfm_engine()
             tfm_engine = TimesFMEngine(settings) if TimesFMEngine is not None else None
             tfm_fc = (
-                await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
+                await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0, as_of=now)
                 if tfm_engine is not None
                 else None
             )

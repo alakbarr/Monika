@@ -142,7 +142,9 @@ async def _context_blocks__build_stage2_context_blocks(
             if b_age_h > 2.0:
                 recent_news = (
                     await macro_port.get_news_items_window(
-                        start_time=brief_check.generated_at + timedelta(microseconds=1), limit=5
+                        start_time=brief_check.generated_at + timedelta(microseconds=1),
+                        end_time=start_time,
+                        limit=5,
                     )
                     if macro_port is not None
                     else []
@@ -189,12 +191,16 @@ async def _context_blocks__build_stage2_context_blocks(
             except Exception as _b_err:
                 logger.debug(f"Target asset macro anchor injection failed (non-fatal): {_b_err}")
 
-        # Spatial 3-zone dealing range & SMC structure pre-computation
+        # Spatial 3-zone dealing range & SMC structure pre-computation (strictly causal as_of=start_time)
         try:
             # 1. 20-day dealing range (query D1 first; fallback to H4 if fewer than 5 D1 bars exist)
-            bars = await data_port.get_ohlcv_bars(symbol, "D1", limit=20) if data_port is not None else []
+            bars = (
+                await data_port.get_ohlcv_bars(symbol, "D1", limit=20, as_of=start_time)
+                if data_port is not None
+                else []
+            )
             if len(bars) < 5 and data_port is not None:
-                h4_bars = await data_port.get_ohlcv_bars(symbol, "H4", limit=20)
+                h4_bars = await data_port.get_ohlcv_bars(symbol, "H4", limit=20, as_of=start_time)
                 if h4_bars:
                     bars = h4_bars
             if bars:
@@ -211,7 +217,7 @@ async def _context_blocks__build_stage2_context_blocks(
 
                 # 2. Nearest unmitigated Order Blocks
                 smc_zones = (
-                    await data_port.get_active_smc_zones(symbol, ["H4", "H1"], limit=10)
+                    await data_port.get_active_smc_zones(symbol, ["H4", "H1"], as_of=start_time, limit=10)
                     if data_port is not None
                     else {}
                 )
@@ -232,7 +238,7 @@ async def _context_blocks__build_stage2_context_blocks(
                 # 3. Liquidity sweep check
                 from monika.application.analysis.calculators.liquidity_sweep_detector import detect_liquidity_sweep
 
-                sweep_info = await detect_liquidity_sweep(session, symbol, self.settings)
+                sweep_info = await detect_liquidity_sweep(session, symbol, self.settings, as_of=start_time)
                 sweep_detected = sweep_info.get("sweep_detected", False)
                 sweep_dir = sweep_info.get("sweep_direction")
                 sweep_of_low = sweep_detected and sweep_dir == "buy_side"
@@ -268,7 +274,11 @@ async def _context_blocks__build_stage2_context_blocks(
                 )
 
                 # 4. 3-bar H4 displacement impulse & deterministic Regime Telemetry
-                h4_disp_bars = await data_port.get_ohlcv_bars(symbol, "H4", limit=5) if data_port is not None else []
+                h4_disp_bars = (
+                    await data_port.get_ohlcv_bars(symbol, "H4", limit=5, as_of=start_time)
+                    if data_port is not None
+                    else []
+                )
                 h4_atr_est = (
                     sum(
                         float(b["high"]) - float(b["low"])
@@ -333,7 +343,7 @@ async def _context_blocks__build_stage2_context_blocks(
         if len(anchor_lines) > 1:
             context_blocks.append(("TARGET ASSET MACRO ANCHOR", "\n".join(anchor_lines)))
 
-        vix_row = await macro_port.get_latest_vix() if macro_port is not None else None
+        vix_row = await macro_port.get_latest_vix(as_of=start_time.date()) if macro_port is not None else None
 
         if vix_row and vix_row.get("close") is not None:
             vix_val = float(vix_row["close"])
@@ -443,7 +453,7 @@ async def _context_blocks__build_stage2_context_blocks(
         from monika.application.analysis.strategies.registry import StrategyRegistry
 
         try:
-            regime_info = await classify_market_regime(session, symbol, self.settings)
+            regime_info = await classify_market_regime(session, symbol, self.settings, as_of=start_time)
             quant_regime = regime_info.get("regime") if isinstance(regime_info, dict) else None
         except Exception as rc_err:
             logger.debug(f"[{symbol}] Regime classification fallback in context_builder: {rc_err}")
@@ -491,7 +501,11 @@ async def _context_blocks__build_stage2_context_blocks(
             df_bars = None
 
         if df_bars is None or len(df_bars) < 15:
-            price_rows = await data_port.get_ohlcv_bars(symbol, factor_tf, limit=150) if data_port is not None else []
+            price_rows = (
+                await data_port.get_ohlcv_bars(symbol, factor_tf, limit=150, as_of=start_time)
+                if data_port is not None
+                else []
+            )
             if len(price_rows) >= 15:
                 sorted_rows = sorted(price_rows, key=lambda r: r["timestamp"])
                 df_bars = pd.DataFrame(

@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -112,13 +112,43 @@ class LondonGoldBreakoutStrategy(EdgeStrategy):
                 tags=["invalid_atr"],
             )
 
-        # Asian session range: 7 hours prior (01:00 to 07:00 UTC)
-        asian_highs = [float(c.high if hasattr(c, "high") else c["high"]) for c in candles[-8:-1]]
-        asian_lows = [float(c.low if hasattr(c, "low") else c["low"]) for c in candles[-8:-1]]
+        # Asian session range: strictly today's UTC Asian hours (01:00 to 05:59 UTC)
+        utc_now = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
+        asia_candles = [
+            c
+            for c in candles[:-1]
+            if (
+                bt := self.parse_candle_utc(
+                    c.get("timestamp") if isinstance(c, dict) else getattr(c, "timestamp", None)
+                )
+            )
+            is not None
+            and bt.date() == utc_now.date()
+            and (1 <= bt.hour <= 5)
+        ]
+        curr = candles[-1]
+        curr_ts = self.parse_candle_utc(
+            curr.get("timestamp") if isinstance(curr, dict) else getattr(curr, "timestamp", None)
+        )
+        if len(asia_candles) >= 3:
+            range_candles = asia_candles
+        elif curr_ts is not None and curr_ts.date() == utc_now.date():
+            return EdgeSignal(
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                direction=None,
+                valid=False,
+                confidence=0.0,
+                rationale=f"Insufficient Asian session H1 bars for {utc_now.date().isoformat()} (found {len(asia_candles)}).",
+                tags=["insufficient_asia_bars"],
+            )
+        else:
+            range_candles = candles[-8:-1]
+        asian_highs = [float(c.high if hasattr(c, "high") else c["high"]) for c in range_candles]
+        asian_lows = [float(c.low if hasattr(c, "low") else c["low"]) for c in range_candles]
         range_high = max(asian_highs)
         range_low = min(asian_lows)
 
-        curr = candles[-1]
         c_open = float(curr.open if hasattr(curr, "open") else curr["open"])
         c_close = float(curr.close if hasattr(curr, "close") else curr["close"])
 

@@ -8,6 +8,18 @@ from typing import Any, Optional
 
 
 import monika.core.primitives.clock as clock
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+_TIMEFRAME_DELTAS: dict[str, timedelta] = {
+    "M1": timedelta(minutes=1),
+    "M5": timedelta(minutes=5),
+    "M15": timedelta(minutes=15),
+    "M30": timedelta(minutes=30),
+    "H1": timedelta(hours=1),
+    "H4": timedelta(hours=4),
+    "D1": timedelta(days=1),
+    "W1": timedelta(weeks=1),
+}
 
 
 class StrategyTier(str, Enum):
@@ -186,8 +198,14 @@ class EdgeStrategy(ABC):
                 "asia_brk_metals",
                 "metals_donchian_trend",
                 "london_gold_breakout",
+                "cta_d1_trend",
+                "index_ibs_pullback",
             ):
                 return False
+        cfg_syms = self.cfg.get("applicable_symbols")
+        if isinstance(cfg_syms, (list, tuple, set)) and cfg_syms:
+            eff_syms = {str(s).strip().upper() for s in cfg_syms if s}
+            return symbol.strip().upper() in eff_syms
         return not self.applicable_symbols or symbol in self.applicable_symbols
 
     def is_regime_compatible(self, regime: str) -> bool:
@@ -259,6 +277,23 @@ class EdgeStrategy(ABC):
             return (utc_dt - timedelta(days=utc_dt.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
         return utc_dt.replace(second=0, microsecond=0)
 
+    @staticmethod
+    def _closed_before_cutoff(ref_utc: datetime, norm_tf: str, symbol: str = "") -> datetime:
+        """Broker-offset-agnostic exclusive upper bound `ts < cutoff` for strictly closed bars.
+
+        A continuous/intraday bar opened at `ts` is closed iff `ts + tf_delta <= ref_utc`,
+        which eliminates UTC+2/UTC+3 broker forming-bar look-ahead on H4 and D1 candles.
+        For US equity CFD D1 bars evaluated at NYSE open, falls back to UTC midnight so
+        exchange-session filtering in ConnorsRsi2EquityStrategy remains DST-safe.
+        """
+        utc_dt = ref_utc.replace(tzinfo=timezone.utc) if ref_utc.tzinfo is None else ref_utc.astimezone(timezone.utc)
+        if norm_tf == "D1" and symbol and is_equity_cfd_symbol(symbol):
+            return EdgeStrategy._current_bucket_start(utc_dt, "D1")
+        delta = _TIMEFRAME_DELTAS.get(norm_tf)
+        if delta is not None:
+            return utc_dt - delta + timedelta(microseconds=1)
+        return EdgeStrategy._current_bucket_start(utc_dt, norm_tf)
+
     async def get_historical_candles(
         self,
         session: Any,
@@ -271,7 +306,7 @@ class EdgeStrategy(ABC):
         """Built-in helper for quantitative strategies to retrieve historical OHLCV candles."""
         norm_tf = timeframe.upper()
         ref_utc = (EdgeStrategy.parse_candle_utc(as_of) if as_of is not None else None) or clock.now()
-        cur_bucket = self._current_bucket_start(ref_utc, norm_tf) if closed_only else None
+        cur_bucket = self._closed_before_cutoff(ref_utc, norm_tf, symbol) if closed_only else None
 
         def _filter_closed(raw_bars: list[Any]) -> list[CandleDict]:
             if cur_bucket is None:

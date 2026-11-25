@@ -32,6 +32,7 @@ import MetaTrader5 as mt5
 import pandas as pd
 from sqlalchemy.dialects.postgresql import insert
 
+from monika.core.config.settings import load_settings
 from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import PriceOHLCV
@@ -84,9 +85,10 @@ async def sync_symbol_tf(symbol: str, tf_str: str, tf_const: int, count: int, *,
         return n_bars
     logger.info(f"[{symbol} {tf_str}] Fetched {n_bars} bars from MT5. Preparing records...")
 
-    # Vectorized conversion using pandas
+    # Vectorized conversion using pandas — subtract active broker UTC offset before UTC conversion
     df = pd.DataFrame(rates)
-    dts = pd.to_datetime(df["time"], unit="s", utc=True)
+    offset_sec = BrokerTimeResolver.resolve_offset_seconds(load_settings())
+    dts = pd.to_datetime(df["time"] - offset_sec, unit="s", utc=True)
     opens = df["open"].values
     highs = df["high"].values
     lows = df["low"].values
@@ -96,7 +98,7 @@ async def sync_symbol_tf(symbol: str, tf_str: str, tf_const: int, count: int, *,
     records: list[dict[str, Any]] = []
     for i in range(n_bars):
         ts_dt = dts[i].to_pydatetime()
-        canonical_ts = BrokerTimeResolver.to_canonical_bar_timestamp(ts_dt, tf_str)
+        canonical_ts = BrokerTimeResolver.to_canonical_bar_timestamp(ts_dt, tf_str, offset_seconds=offset_sec)
         records.append(
             {
                 "symbol": symbol,
