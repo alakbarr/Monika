@@ -305,11 +305,13 @@ Monika/
 │       │   │   │   ├── btcusd_dynamic_donchian.py
 │       │   │   │   ├── connors_rsi2_equity.py
 │       │   │   │   ├── crude_london_breakout.py
+│       │   │   │   ├── cta_d1_trend.py
 │       │   │   │   ├── decay_monitor.py
 │       │   │   │   ├── evidence_store.py
 │       │   │   │   ├── gap_fade.py
 │       │   │   │   ├── gbpusd_trend_breakout.py
 │       │   │   │   ├── hypothesis_registry.py
+│       │   │   │   ├── index_ibs_pullback.py
 │       │   │   │   ├── liquidity_sweep_edge.py
 │       │   │   │   ├── london_gold_breakout.py
 │       │   │   │   ├── london_trend_breakout.py
@@ -2874,6 +2876,7 @@ Monika/
 │   │   │   │   │   ├── test_market_grounding_live.py
 │   │   │   │   │   └── test_provenance_tagger.py
 │   │   │   │   ├── memory/
+│   │   │   │   │   ├── test_ai_pipeline_hardening.py
 │   │   │   │   │   ├── test_alpha_calculator.py
 │   │   │   │   │   ├── test_background_review_async.py
 │   │   │   │   │   ├── test_chronicle_curator.py
@@ -2953,6 +2956,7 @@ Monika/
 │   │   │   │   │   ├── test_alpha_discovery_overhaul.py
 │   │   │   │   │   ├── test_analysis_strategies_remediation.py
 │   │   │   │   │   ├── test_arbitrator_regime_hardening.py
+│   │   │   │   │   ├── test_causality_integrity.py
 │   │   │   │   │   ├── test_decay_monitor.py
 │   │   │   │   │   ├── test_decay_monitor_incubation.py
 │   │   │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -2963,6 +2967,7 @@ Monika/
 │   │   │   │   │   ├── test_empirical_promoted_strategies.py
 │   │   │   │   │   ├── test_evidence_significance.py
 │   │   │   │   │   ├── test_evidence_store_aging.py
+│   │   │   │   │   ├── test_fortress_orthogonal_strategies.py
 │   │   │   │   │   ├── test_gap_fade.py
 │   │   │   │   │   ├── test_gbpusd_trend_breakout.py
 │   │   │   │   │   ├── test_hypothesis_and_evidence.py
@@ -3957,6 +3962,7 @@ Monika/
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
+│   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
@@ -4075,4 +4081,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3604
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3610

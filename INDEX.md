@@ -1056,7 +1056,8 @@
   - `is_concordant_source(decision_source: str | None) -> bool`: Return True for the concordant source (LLM and quant agreed).
   - `evaluate_analysis_scorecard() -> tuple[bool, str]`: Single source of truth for the analysis scorecard requirement.
   - `build_quant_scorecard() -> dict[str, Any]`: Build a deterministic scorecard from the strategy's executable signal.
-  - `attach_quant_scorecard(analysis: Any, scorecard: dict[str, Any]) -> None`: Persist a scorecard on an ``AssetAnalysis`` using the existing JSON column.
+  - `extract_confluence_factors(raw: Any) -> list[str]`: Return normalized string confluence factors from list or wrapped dict JSON.
+  - `attach_quant_scorecard(analysis: Any, scorecard: dict[str, Any]) -> None`: Persist a scorecard on an ``AssetAnalysis`` while preserving existing confluence factors.
   - `extract_quant_scorecard(analysis: Any) -> dict[str, Any] | None`: Return the explicit scorecard, or ``None`` when it is missing/malformed.
   - `validate_quant_scorecard(scorecard: dict[str, Any] | None) -> tuple[bool, str]`: Validate an explicit quant scorecard against the canonical risk contract.
 
@@ -1719,7 +1720,7 @@
 - **Classes**:
   - `class MarketFrictionModel`: Canonical domain SSoT for spread, slippage, pip value, and PnL unit separation.
     - `session_spread_multiplier(dt: datetime) -> float` - *Dynamic spread multiplier based on trading session and rollover hours.*
-    - `volatility_spread_multiplier(bar_high: float, bar_low: float, pip_size: float) -> float` - *Dynamic spread widening multiplier during intraday volatility surges.*
+    - `volatility_spread_multiplier(bar_high: float, bar_low: float, pip_size: float, ...) -> float` - *Dynamic spread widening multiplier during intraday volatility surges.*
     - `volatility_slippage_pips(bar_high: float, bar_low: float, base_slippage: float, ...) -> float` - *Dynamic slippage scaling with intraday bar range volatility and ATR.*
     - `symmetric_exit_friction_pips(direction: str, reason: str, effective_spread: float, ...) -> float` - *Compute symmetric exit friction in pips (half-spread parity with PaperTracker).*
     - `pip_value_per_lot(symbol: str, pip_size: float, contract_size: float, ...) -> float` - *Compute exact USD pip value per standard lot using live/exit price for JPY/USD-base pairs.*
@@ -3758,6 +3759,7 @@
 #### `session_info.py` - *Market session tracking and timing rules utility with DST and weekend awareness.*
 - **Path**: [`src/monika/domain/market/session_info.py`](src/monika/domain/market/session_info.py)
 - **Top-Level Functions**:
+  - `is_symbol_eligible_outside_active_hours(symbol: str, hour_utc: int) -> bool`: Return True if a symbol may be analyzed/executed outside primary London/NY active hours on weekdays.
   - `get_trading_day_start(settings: dict[str, Any] | None, now: datetime | None) -> datetime`: Compute trading day start from broker rollover (17:00 America/New_York DST-aware by default).
   - `get_daily_risk_cutoff(now: datetime, risk_cfg: dict[str, Any]) -> datetime`: Helper alias for get_trading_day_start with (now, risk_cfg).
   - `assess_ny_weekend_gap_window(now: datetime, gap_protection_hours: int) -> tuple[bool, str]`: Check whether `now` falls in FX/CFD weekend close or Friday gap window (17:00 America/New_York).
@@ -8560,6 +8562,13 @@
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
+#### `cta_d1_trend.py`
+- **Path**: [`src/monika/application/analysis/strategies/cta_d1_trend.py`](src/monika/application/analysis/strategies/cta_d1_trend.py)
+- **Classes**:
+  - `class CtaD1TrendStrategy(EdgeStrategy)`: Multi-Asset D1 Donchian(20) CTA Trend-Following with ADX(14) & D1 EMA(50) alignment.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+
 #### `decay_monitor.py` - *Strategy Decay Monitor: Automated strategy degradation detection & state machine.*
 - **Path**: [`src/monika/application/analysis/strategies/decay_monitor.py`](src/monika/application/analysis/strategies/decay_monitor.py)
 - **Classes**:
@@ -8633,6 +8642,13 @@
     - `is_duplicate_or_rejected(concept_text: str, similarity_threshold: float) -> Tuple[bool, Optional[str]]` - *Checks whether concept_text substantially matches a previously REJECTED hypothesis.*
     - `record_paper_trade(hypothesis_id: str, is_win: bool, required_incubation_trades: int, ...) -> Optional[StrategyHypothesis]` - *Records a paper trade outcome during INCUBATING phase.*
     - `get_by_status(status: HypothesisStatus) -> list[StrategyHypothesis]`
+
+#### `index_ibs_pullback.py`
+- **Path**: [`src/monika/application/analysis/strategies/index_ibs_pullback.py`](src/monika/application/analysis/strategies/index_ibs_pullback.py)
+- **Classes**:
+  - `class IndexIbsPullbackStrategy(EdgeStrategy)`: US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100 & US500.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `liquidity_sweep_edge.py`
 - **Path**: [`src/monika/application/analysis/strategies/liquidity_sweep_edge.py`](src/monika/application/analysis/strategies/liquidity_sweep_edge.py)
