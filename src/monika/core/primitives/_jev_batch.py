@@ -48,6 +48,10 @@ async def classify_news_batch_with_jev(
     """
     calendar_priors = calendar_priors or {}
 
+    client_dict = getattr(client, "__dict__", {})
+    if "classify_json" in client_dict and "system_one" not in client_dict:
+        return None
+
     raw_jev = client
     is_double = hasattr(client, "_mock_children") or hasattr(client, "_mock_return_value")
     use_wrapper_directly = (

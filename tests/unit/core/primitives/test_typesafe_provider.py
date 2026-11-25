@@ -240,6 +240,24 @@ async def test_classify_news_batch_with_jev_supports_fallback_wrapper():
     assert res[0]["_is_jev"] is True
     assert "4.5% vs 3.2% exp" in res[0]["key_data_point"]
 
+    # Missing required surprise_magnitude answer fails closed to None
+    class IncompleteResp:
+        answers = {"impact": MockAnswer("HIGH", 0.95)}
+
+    class IncompleteClient:
+        async def system_one(self, state, questions, timeout=15.0):
+            return IncompleteResp()
+
+    assert (
+        await classify_news_batch_with_jev(client=IncompleteClient(), batch=items, now_utc=datetime.now(timezone.utc))
+        is None
+    )
+
+    # Instance-level classify_json override without system_one override yields None so caller override runs
+    setattr(wrapper, "classify_json", lambda *_a, **_kw: None)
+    res_override = await classify_news_batch_with_jev(client=wrapper, batch=items, now_utc=datetime.now(timezone.utc))
+    assert res_override is None
+
 
 @pytest.mark.asyncio
 async def test_jev_option_c_asset_bias_and_sentiments():
