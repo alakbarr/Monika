@@ -16,6 +16,7 @@ describe('SystemPanel fail-closed SSVP telemetry and read-only redacted logs reg
         dead_letter_count: 0,
       } as unknown as ReturnType<typeof useDashboardStore.getState>['health'],
       geminiQuota: null,
+      antigravityProfiles: null,
       analysisQuality: null,
     });
   });

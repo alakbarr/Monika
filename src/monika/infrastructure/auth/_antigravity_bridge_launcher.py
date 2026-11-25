@@ -17,38 +17,39 @@ from monika.infrastructure.auth import antigravity_bridge as _bridge
 
 def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None = None) -> None:
     """Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`."""
-    cli_dir = gemini_dir / "antigravity-cli"
-    conv_dir = cli_dir / "conversations"
-    brain_dir = cli_dir / "brain"
+    for dir_name in ("antigravity-acp", "antigravity-cli"):
+        cli_dir = gemini_dir / dir_name
+        conv_dir = cli_dir / "conversations"
+        brain_dir = cli_dir / "brain"
 
-    if session_id is not None:
-        clean_sid = session_id.strip()
-        if not clean_sid or "/" in clean_sid or "\\" in clean_sid or ".." in clean_sid:
-            return
-        for suffix in (".db", ".db-wal", ".db-shm"):
-            try:
-                (conv_dir / f"{clean_sid}{suffix}").unlink(missing_ok=True)
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-        shutil.rmtree(brain_dir / clean_sid, ignore_errors=True)
-        return
-
-    if conv_dir.is_dir():
-        for db_path in conv_dir.glob("*.db*"):
-            try:
-                if db_path.is_file():
-                    db_path.unlink(missing_ok=True)
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-    if brain_dir.is_dir():
-        for child in brain_dir.iterdir():
-            if child.is_dir():
-                shutil.rmtree(child, ignore_errors=True)
-            else:
+        if session_id is not None:
+            clean_sid = session_id.strip()
+            if not clean_sid or "/" in clean_sid or "\\" in clean_sid or ".." in clean_sid:
+                return
+            for suffix in (".db", ".db-wal", ".db-shm"):
                 try:
-                    child.unlink(missing_ok=True)
+                    (conv_dir / f"{clean_sid}{suffix}").unlink(missing_ok=True)
                 except OSError:
                     logging.getLogger("monika.suppressed").debug("suppressed")
+            shutil.rmtree(brain_dir / clean_sid, ignore_errors=True)
+            continue
+
+        if conv_dir.is_dir():
+            for db_path in conv_dir.glob("*.db*"):
+                try:
+                    if db_path.is_file():
+                        db_path.unlink(missing_ok=True)
+                except OSError:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
+        if brain_dir.is_dir():
+            for child in brain_dir.iterdir():
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    try:
+                        child.unlink(missing_ok=True)
+                    except OSError:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def ensure_isolated_gemini_dir(base_dir: Path | None = None, *, prune_existing: bool = False) -> Path:
@@ -91,13 +92,6 @@ def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
     return sandbox_dir
 
 
-def _prepare_isolated_probe_dirs() -> tuple[Path, Path]:
-    """Ensure isolated `--gemini-dir` and sandbox `cwd` exist before ACP auth probing."""
-    gemini_dir = ensure_isolated_gemini_dir(prune_existing=False)
-    sandbox_dir = ensure_isolated_sandbox_dir()
-    return gemini_dir, sandbox_dir
-
-
 def _wait_rpc_response(
     msg_queue: queue.Queue[dict[str, Any] | None], target_id: int, deadline: float
 ) -> dict[str, Any]:
@@ -113,9 +107,13 @@ def _wait_rpc_response(
             return item
 
 
-def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
+def probe_agy_cli_auth_status(
+    timeout: float = 8.0,
+    profile: Any = None,
+    profile_id: str = "default",
+) -> dict[str, Any]:
     """
-    Verify official OS-level Antigravity CLI login status via a zero-inference
+    Verify official Antigravity CLI login status via a zero-inference
     `initialize -> session/new -> session/close` ACP handshake in isolated sandbox.
 
     Never reads token files directly and consumes zero inference tokens.
@@ -130,17 +128,21 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
             "message": "Antigravity CLI binary `agy` not found",
         }
 
-    gemini_dir, sandbox_dir = _prepare_isolated_probe_dirs()
-    cmd = [
-        str(agy_bin),
-        "acp",
-        "--include-default-customizations=false",
-        "--gemini-dir",
-        str(gemini_dir),
-        "--sandbox",
-        "--stdio",
-        "--disable-telemetry",
-    ]
+    from monika.core.config.antigravity_spec import AntigravityProfileConfig
+    from monika.infrastructure.auth.antigravity_profiles import (
+        APP_DATA_DIR_NAME,
+        ensure_isolated_profile_dir,
+        prepare_profile_environment,
+        resolve_profile_paths,
+        verify_profile_hygiene,
+    )
+
+    spec = profile if isinstance(profile, AntigravityProfileConfig) else AntigravityProfileConfig()
+    paths = resolve_profile_paths(profile_id)
+    gemini_dir = paths.profile_root
+    sandbox_dir = paths.sandbox_dir
+    probe_tmp = paths.runtime_temp_root / "probe"
+
     popen_kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
         popen_kwargs["creationflags"] = getattr(_bridge.subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -149,10 +151,25 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
     msg_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
     sid = ""
     try:
+        ensure_isolated_profile_dir(spec, paths)
+        verify_profile_hygiene(paths)
+        clean_env = prepare_profile_environment(spec, paths, probe_tmp)
+        cmd = [
+            str(agy_bin),
+            "acp",
+            "--include-default-customizations=false",
+            "--gemini-dir",
+            str(gemini_dir),
+            "--app-data-dir",
+            APP_DATA_DIR_NAME,
+            "--sandbox",
+            "--stdio",
+            "--disable-telemetry",
+        ]
         proc = _bridge.subprocess.Popen(
             cmd,
             cwd=str(sandbox_dir),
-            env=_bridge._build_agy_clean_env(),
+            env=clean_env,
             stdin=_bridge.subprocess.PIPE,
             stdout=_bridge.subprocess.PIPE,
             stderr=_bridge.subprocess.DEVNULL,
@@ -191,32 +208,64 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
         threading.Thread(target=_drain, daemon=True).start()
         deadline = _bridge.time.monotonic() + max(timeout, 2.0)
 
-        proc.stdin.write(
-            json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": 1,
-                        "clientCapabilities": {},
-                        "clientInfo": {
-                            "name": _bridge.DEFAULT_ACP_CLIENT_NAME,
-                            "version": _bridge.DEFAULT_ACP_CLIENT_VERSION,
+        init_resp: dict[str, Any] | None = None
+        for proto_ver in (2, 1):
+            proc.stdin.write(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": proto_ver,
+                            "clientCapabilities": {},
+                            "clientInfo": {
+                                "name": _bridge.DEFAULT_ACP_CLIENT_NAME,
+                                "version": _bridge.DEFAULT_ACP_CLIENT_VERSION,
+                            },
                         },
-                    },
-                }
+                    }
+                )
+                + "\n"
             )
-            + "\n"
-        )
-        proc.stdin.flush()
-        _wait_rpc_response(msg_queue, 1, deadline)
+            proc.stdin.flush()
+            init_resp = _wait_rpc_response(msg_queue, 1, deadline)
+            err_obj = init_resp.get("error")
+            if not (isinstance(err_obj, dict) and err_obj.get("code") in (-32602, -32600)):
+                break
+
+        rpc_id = 2
+        if spec.auth_method in ("gemini-api-key", "agent-platform"):
+            proc.stdin.write(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "method": "authenticate",
+                        "params": {"methodId": spec.auth_method},
+                    }
+                )
+                + "\n"
+            )
+            proc.stdin.flush()
+            auth_resp = _wait_rpc_response(msg_queue, rpc_id, deadline)
+            if "error" in auth_resp and auth_resp["error"]:
+                err = auth_resp["error"]
+                err_msg = str(err.get("message") if isinstance(err, dict) else err)
+                return {
+                    "installed": True,
+                    "authenticated": False,
+                    "tier": None,
+                    "agy_path": str(agy_bin),
+                    "message": err_msg,
+                }
+            rpc_id += 1
 
         proc.stdin.write(
             json.dumps(
                 {
                     "jsonrpc": "2.0",
-                    "id": 2,
+                    "id": rpc_id,
                     "method": "session/new",
                     "params": {
                         "cwd": str(sandbox_dir),
@@ -231,7 +280,7 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
             + "\n"
         )
         proc.stdin.flush()
-        sess_resp = _wait_rpc_response(msg_queue, 2, deadline)
+        sess_resp = _wait_rpc_response(msg_queue, rpc_id, deadline)
 
         if "error" in sess_resp and sess_resp["error"]:
             err = sess_resp["error"]
@@ -251,7 +300,9 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
         if sid:
             try:
                 proc.stdin.write(
-                    json.dumps({"jsonrpc": "2.0", "id": 3, "method": "session/close", "params": {"sessionId": sid}})
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": rpc_id + 1, "method": "session/close", "params": {"sessionId": sid}}
+                    )
                     + "\n"
                 )
                 proc.stdin.flush()
@@ -274,22 +325,18 @@ def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
         }
     finally:
         if proc is not None:
+            if sys.platform == "win32" and proc.poll() is None:
+                _bridge._terminate_pid_tree(proc.pid)
             try:
                 if proc.stdin:
                     proc.stdin.close()
             except OSError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
-            if proc.poll() is None:
+            if sys.platform != "win32" and proc.poll() is None:
                 _bridge._terminate_pid_tree(proc.pid)
-        clean_sid = sid.strip()
-        if clean_sid and "/" not in clean_sid and "\\" not in clean_sid and ".." not in clean_sid:
-            cli_dir = gemini_dir / "antigravity-cli"
-            for suffix in (".db", ".db-wal", ".db-shm"):
-                try:
-                    (cli_dir / "conversations" / f"{clean_sid}{suffix}").unlink(missing_ok=True)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-            shutil.rmtree(cli_dir / "brain" / clean_sid, ignore_errors=True)
+        if sid:
+            cleanup_ephemeral_session_artifacts(gemini_dir, sid)
+        shutil.rmtree(probe_tmp, ignore_errors=True)
 
 
 def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds: float = 12.0) -> bool:
@@ -352,6 +399,13 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
                     target_base,
                 )
                 return False
+
+        try:
+            from monika.infrastructure.auth.antigravity_profiles import retire_stale_runtime_temp_dirs
+
+            retire_stale_runtime_temp_dirs(_bridge.get_antigravity_run_dir())
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
         child_env = _bridge._build_bridge_process_env(port=port, agy_path=agy_binary)
         log_path = _bridge.get_antigravity_run_dir() / "bridge.log"

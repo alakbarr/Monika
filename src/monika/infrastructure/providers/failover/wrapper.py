@@ -176,6 +176,30 @@ class FallbackClientWrapper(BaseLLMClient):
         return is_budget_paused_now(bypass_budget, bucket=bucket)
 
     def _identity_for_slot(self, provider: str, model: str, client: Any = None) -> BackendIdentity:
+        from monika.core.config.antigravity_spec import is_antigravity_provider, parse_antigravity_provider_spec
+
+        if is_antigravity_provider(provider):
+            _, prof_id = parse_antigravity_provider_spec(provider)
+            eff_profile = prof_id or getattr(client, "profile_id", None) or "default"
+            raw_base = getattr(client, "base_url", None) or (
+                (getattr(self, "settings", None) or {})
+                .get("llm", {})
+                .get("providers", {})
+                .get("antigravity", {})
+                .get("base_url")
+            )
+            scoped_endpoint = (
+                f"{str(raw_base).rstrip('/')}#profile={eff_profile}"
+                if raw_base
+                else f"antigravity#profile={eff_profile}"
+            )
+            return BackendIdentity.create(
+                provider=provider,
+                model_name=model,
+                api_key=f"antigravity-profile:{eff_profile}",
+                endpoint_url=scoped_endpoint,
+            )
+
         raw_key = getattr(client, "api_key", None) or getattr(client, "_api_key", None)
         api_key = str(raw_key) if raw_key and str(raw_key) not in self._SENTINEL_API_KEYS else None
         raw_base = getattr(client, "base_url", None)

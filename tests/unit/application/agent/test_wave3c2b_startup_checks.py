@@ -727,7 +727,10 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
     monkeypatch.setattr("monika.application.analytics.performance_reviewer.PERFORMANCE_NOTES_PATH", None)
     role_cfg_full = {
         "llm": {
-            "task_roles": {"stage2_prescreen": {"primary": "cat-true"}, "stage1_escalation": {"primary": "cat-true"}},
+            "task_roles": {
+                "stage2_prescreen": {"primary": "antigravity@acct_b/cat-true"},
+                "stage1_escalation": {"primary": "cat-true"},
+            },
             "model_catalog": {"cat-true": {"provider": "gemini", "supports_tool_calling": True}},
         }
     }

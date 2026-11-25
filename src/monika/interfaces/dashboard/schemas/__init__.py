@@ -118,6 +118,8 @@ from monika.interfaces.dashboard.schemas.risk import (
 )
 from monika.interfaces.dashboard.schemas.system import (
     ActionStatusResponse,
+    AntigravityProfilesResponse,
+    AntigravityProfileStatusItem,
     AuthRoleResponse,
     BaseSchema,
     BriefItem,
@@ -171,6 +173,8 @@ __all__ = [
     "AggregatedSentimentResponse",
     "AnalysisItem",
     "AnalysisQualityRealtimeResponse",
+    "AntigravityProfilesResponse",
+    "AntigravityProfileStatusItem",
     "AuthRoleResponse",
     "BacktestRunDetailsResponse",
     "BacktestRunItem",

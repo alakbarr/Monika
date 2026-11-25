@@ -744,7 +744,7 @@ def test_acp_server_handler_error_and_edge_branches(monkeypatch: pytest.MonkeyPa
     h_post_wait, _ = _make_handler_instance(
         path="/v1/chat/completions", headers={"Content-Length": str(len(valid_b))}, body=valid_b
     )
-    monkeypatch.setattr(h_post_wait, "_reserve_execution_window", lambda _fam: 0.1)
+    monkeypatch.setattr(h_post_wait, "_reserve_execution_window", lambda _fam, **_kw: 0.1)
     monkeypatch.setattr(h_post_wait, "_execute_buffered_turn", lambda *_a, **_kw: None)
     h_post_wait.do_POST()
     assert h_post_wait._acquire_execution_slot(1.0) is True
@@ -752,7 +752,7 @@ def test_acp_server_handler_error_and_edge_branches(monkeypatch: pytest.MonkeyPa
     h_post_abort, _ = _make_handler_instance(
         path="/v1/chat/completions", headers={"Content-Length": str(len(valid_b))}, body=valid_b
     )
-    monkeypatch.setattr(h_post_abort, "_reserve_execution_window", lambda _fam: None)
+    monkeypatch.setattr(h_post_abort, "_reserve_execution_window", lambda _fam, **_kw: None)
     h_post_abort.do_POST()
     assert h_post_abort.responses_sent == []  # type: ignore[attr-defined]
 
@@ -917,3 +917,266 @@ def test_acp_server_streaming_buffered_and_main(tmp_path: Path, monkeypatch: pyt
     with pytest.raises(SystemExit) as sysexit:
         runpy.run_path(acp_srv.__file__, run_name="__main__")
     assert sysexit.value.code == 0
+
+    # Multi-profile header/query routing & error branches in acp_server
+    monkeypatch.setattr(acp_srv, "_BRIDGE_AUTH_TOKEN", None)
+    h_prof_def, _ = _make_handler_instance(headers={"X-Monika-Antigravity-Profile": "default"})
+    assert h_prof_def._resolve_request_target() == (acp_srv._STATE, acp_srv._WORKER)
+
+    fake_rt = type(
+        "FakeRT",
+        (),
+        {"profile_id": "acct_b", "state": acp_proto.BridgeState(profile_id="acct_b"), "worker": acp_srv._WORKER},
+    )()
+    monkeypatch.setattr(
+        acp_srv._POOL,
+        "get_runtime",
+        lambda pid: (
+            fake_rt if pid == "acct_b" else (_ for _ in ()).throw(acp_proto.BridgeUpstreamError(404, "unknown"))
+        ),
+    )
+    h_prof_b, _ = _make_handler_instance(headers={"X-Monika-Antigravity-Profile": "acct_b"})
+    assert h_prof_b._resolve_request_target()[0] is fake_rt.state
+
+    h_mod_404, _ = _make_handler_instance(path="/v1/models?profile=unknown")
+    h_mod_404.do_GET()
+    assert h_mod_404.responses_sent == [404]  # type: ignore[attr-defined]
+
+    v_body = json.dumps({"profile": "acct_b"}).encode("utf-8")
+    monkeypatch.setattr(acp_srv._WORKER, "probe_auth_session", lambda: {"authenticated": True})
+    h_vbody, _ = _make_handler_instance(
+        path="/v1/auth/verify", headers={"Content-Length": str(len(v_body))}, body=v_body
+    )
+    h_vbody.do_POST()
+    assert h_vbody.responses_sent == [200]  # type: ignore[attr-defined]
+
+    h_vbad, _ = _make_handler_instance(path="/v1/auth/verify", headers={"Content-Length": "3"}, body=b"{x!")
+    h_vbad.do_POST()
+    assert h_vbad.responses_sent == [400]  # type: ignore[attr-defined]
+
+    c_body = json.dumps({"messages": [{"role": "user", "content": "hi"}]}).encode("utf-8")
+    h_c404, _ = _make_handler_instance(
+        path="/v1/chat/completions",
+        headers={"Content-Length": str(len(c_body)), "X-Monika-Antigravity-Profile": "unknown"},
+        body=c_body,
+    )
+    h_c404.do_POST()
+    assert h_c404.responses_sent == [404]  # type: ignore[attr-defined]
+    assert acp_proto.resolve_model_family_and_effort("gemini-4-hydrogen-medium") == (
+        "gemini-4-hydrogen",
+        "medium",
+        "gemini-4-hydrogen-medium",
+    )
+
+
+def test_acp_worker_v3_isolated_profile_and_guardrail_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from monika.core.config.antigravity_spec import AntigravityProfileConfig
+    from monika.infrastructure.auth.antigravity_profiles import resolve_profile_paths
+
+    paths = resolve_profile_paths("iso_p", run_dir=tmp_path / "run")
+    spec = AntigravityProfileConfig(auth_method="gemini-api-key", api_key_env="ANTIGRAVITY_GEMINI_API_KEY")
+    st = acp_proto.BridgeState(profile_id="iso_p", auth_method="gemini-api-key", storage_mode="isolated_file")
+    w = acp_wkr.AntigravityACPWorker(st, profile=spec, paths=paths)
+
+    assert w._resolve_sandbox_dir() == paths.sandbox_dir
+    assert w._resolve_profile_root_and_app_dir() == (paths.profile_root, paths.app_data_dir)
+
+    # update_profile_config when _proc running sets _recycle_pending
+    w._proc = SimpleNamespace(poll=lambda: None)  # type: ignore[assignment]
+    w.update_profile_config(spec)
+    assert w._recycle_pending is True
+    w._proc = None
+    w._recycle_pending = False
+
+    # _spawn_process isolated profile: hygiene error -> 503, missing secret -> 401, happy path + runtime_temp cleanup
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(acp_wkr, "find_agy_binary", lambda: fake_agy)
+    monkeypatch.setattr("monika.infrastructure.auth.antigravity_profiles.harden_private_path", lambda *a, **kw: None)
+
+    with patch(
+        "monika.infrastructure.auth.antigravity_profiles.verify_profile_hygiene", side_effect=ValueError("bad hooks")
+    ):
+        with pytest.raises(acp_proto.BridgeUpstreamError) as exc_hyg:
+            w._spawn_process()
+        assert exc_hyg.value.http_status == 503
+
+    monkeypatch.delenv("ANTIGRAVITY_GEMINI_API_KEY", raising=False)
+    with pytest.raises(acp_proto.BridgeUpstreamError) as exc_sec:
+        w._spawn_process()
+    assert exc_sec.value.http_status == 401
+
+    monkeypatch.setenv("ANTIGRAVITY_GEMINI_API_KEY", "AIzaWorkerTest123")
+    dummy_proc = SimpleNamespace(
+        pid=9999,
+        stdin=SimpleNamespace(close=lambda: None),
+        stdout=iter([]),
+        stderr=iter([]),
+        poll=lambda: 0,
+        wait=lambda timeout=None: 0,
+    )
+    monkeypatch.setattr(acp_wkr.subprocess, "Popen", lambda *_a, **_kw: dummy_proc)
+    proc_out, spawn_epoch = w._spawn_process()
+    assert proc_out is dummy_proc
+    assert w._runtime_temp_dir is not None and w._runtime_temp_dir.exists()
+    w._proc = dummy_proc  # type: ignore[assignment]
+    w.shutdown()
+
+    # stdout & stderr ANTIGRAVITY_AUTH_STDOUT_PREFIX intercept -> auth_required (401)
+    q_auth: queue.Queue[tuple[str, Any]] = queue.Queue()
+    w._turn_queues["sid_auth"] = q_auth
+    auth_proc_out = SimpleNamespace(
+        stdout=iter([f"{acp_proto.ANTIGRAVITY_AUTH_STDOUT_PREFIX}https://auth.test\n"]), stderr=None
+    )
+    w._stdout_reader_loop(auth_proc_out, epoch=w._epoch)  # type: ignore[arg-type]
+    assert q_auth.get_nowait()[0] == "auth_required"
+
+    q_auth2: queue.Queue[tuple[str, Any]] = queue.Queue()
+    w._turn_queues["sid_auth2"] = q_auth2
+    auth_proc_err = SimpleNamespace(stderr=iter([f"{acp_proto.ANTIGRAVITY_AUTH_STDOUT_PREFIX}https://auth.test\n"]))
+    w._stderr_drainer_loop(auth_proc_err, epoch=w._epoch)  # type: ignore[arg-type]
+    assert q_auth2.get_nowait()[0] == "auth_required"
+    w._turn_queues.clear()
+
+    # _handle_server_request non-permission method injects abort into turn queue
+    q_abort: queue.Queue[tuple[str, Any]] = queue.Queue()
+    w._turn_queues["sid_ab"] = q_abort
+    monkeypatch.setattr(w, "_write_jsonrpc", lambda *_a, **_kw: None)
+    w._handle_server_request(dummy_proc, {"id": 9, "method": "fs/readTextFile", "params": {"sessionId": "sid_ab"}})  # type: ignore[arg-type]
+    assert q_abort.get_nowait()[0] == "abort"
+    w._handle_server_request(dummy_proc, {"id": 10, "method": "fs/readTextFile", "params": {"sessionId": "no_q"}})  # type: ignore[arg-type]
+    w._turn_queues.clear()
+
+    # _map_rpc_error with trip_halt=True & mark_unauth=False
+    with patch.object(
+        acp_wkr, "map_acp_rpc_error", return_value=(acp_proto.BridgeUpstreamError(403, "halted"), False, True)
+    ):
+        w._map_rpc_error({"message": "entitlement"})
+        assert st.auth_halted is True
+
+    # _initialize_process: v2->v1 fallback + authenticate, and non-fallback error re-raise
+    calls_init: list[tuple[str, dict[str, Any]]] = []
+
+    def _fake_call_rpc_v1(_proc: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        calls_init.append((method, params))
+        if method == "initialize" and params["protocolVersion"] == 2:
+            raise acp_proto.BridgeUpstreamError(400, "v2 invalid", rpc_code=-32602)
+        return {"ok": True}
+
+    monkeypatch.setattr(w, "_call_rpc", _fake_call_rpc_v1)
+    assert w._initialize_process(dummy_proc) == {"ok": True}  # type: ignore[arg-type]
+    assert [m for m, _ in calls_init] == ["initialize", "initialize", "authenticate"]
+
+    monkeypatch.setattr(
+        w,
+        "_call_rpc",
+        lambda *_a, **_kw: (_ for _ in ()).throw(acp_proto.BridgeUpstreamError(500, "boom", rpc_code=-32001)),
+    )
+    with pytest.raises(acp_proto.BridgeUpstreamError):
+        w._initialize_process(dummy_proc)  # type: ignore[arg-type]
+
+    # _apply_turn_model_selection: set_config_option ok (with thought_level), -32601 fallback, non-fallback error re-raise
+    sel_calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _sel_ok(_proc: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        sel_calls.append((method, params))
+        return {}
+
+    monkeypatch.setattr(w, "_call_rpc", _sel_ok)
+    w._apply_turn_model_selection(
+        dummy_proc,  # type: ignore[arg-type]
+        "s1",
+        "gemini-4-hydrogen-medium",
+        {"configOptions": [{"id": "model"}, {"id": "thought_level"}]},
+    )
+    assert [m for m, _ in sel_calls] == ["session/set_config_option", "session/set_config_option"]
+
+    sel_calls.clear()
+    w._apply_turn_model_selection(
+        dummy_proc,  # type: ignore[arg-type]
+        "s1",
+        "gemini-4-hydrogen-medium",
+        {"configOptions": [{"id": "model"}]},
+    )
+    assert [m for m, _ in sel_calls] == ["session/set_config_option"]
+
+    sel_calls.clear()
+
+    def _sel_fb(_proc: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        sel_calls.append((method, params))
+        if method == "session/set_config_option":
+            raise acp_proto.BridgeUpstreamError(400, "method not found", rpc_code=-32601)
+        return {}
+
+    monkeypatch.setattr(w, "_call_rpc", _sel_fb)
+    w._apply_turn_model_selection(
+        dummy_proc,  # type: ignore[arg-type]
+        "s1",
+        "gemini-4-hydrogen-medium",
+        {"configOptions": [{"id": "model"}]},
+    )
+    assert [m for m, _ in sel_calls] == ["session/set_config_option", "session/set_model"]
+
+    sel_calls.clear()
+    w._apply_turn_model_selection(
+        dummy_proc,  # type: ignore[arg-type]
+        "s1",
+        "gemini-4-hydrogen-medium",
+        {"configOptions": [{"id": "other"}]},
+    )
+    assert [m for m, _ in sel_calls] == ["session/set_model"]
+
+    monkeypatch.setattr(
+        w,
+        "_call_rpc",
+        lambda *_a, **_kw: (_ for _ in ()).throw(acp_proto.BridgeUpstreamError(500, "fatal", rpc_code=-32099)),
+    )
+    with pytest.raises(acp_proto.BridgeUpstreamError):
+        w._apply_turn_model_selection(
+            dummy_proc,  # type: ignore[arg-type]
+            "s1",
+            "gemini-4-hydrogen-medium",
+            {"configOptions": [{"id": "model"}]},
+        )
+
+    # _collect_turn_events: auth_required (401), abort (502), tool_call (502)
+    monkeypatch.setattr(w, "_cancel_session", lambda *_a, **_kw: None)
+    for evt, expected_status in [
+        (("auth_required", None), 401),
+        (("abort", "blocked"), 502),
+        (("update", {"update": {"sessionUpdate": "tool_call"}}), 502),
+    ]:
+        tq: queue.Queue[tuple[str, Any]] = queue.Queue()
+        tq.put(evt)
+        with pytest.raises(acp_proto.BridgeUpstreamError) as exc_evt:
+            w._collect_turn_events(dummy_proc, "s1", tq, time.monotonic() + 5.0, None, None)  # type: ignore[arg-type]
+        assert exc_evt.value.http_status == expected_status
+
+    # run_turn silent SQLite error (403 auth_halted + 429 non-403)
+    w._proc = dummy_proc  # type: ignore[assignment]
+    monkeypatch.setattr(w, "_enter_active_turn", lambda timeout_sec=15.0: (dummy_proc, w._epoch))
+    monkeypatch.setattr(w, "_exit_active_turn", lambda: None)
+    monkeypatch.setattr(w, "_apply_turn_model_selection", lambda *_a, **_kw: None)
+    monkeypatch.setattr(w, "_write_jsonrpc", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        w,
+        "_call_rpc",
+        lambda _p, m, *_a, **_kw: {"sessionId": "sid_db"} if m == "session/new" else {},
+    )
+    monkeypatch.setattr(
+        w,
+        "_collect_turn_events",
+        lambda *_a, **_kw: {"result": {"stopReason": "end_turn"}, "_text_parts": [], "_thought_parts": []},
+    )
+    with patch.object(acp_wkr, "inspect_session_db_error", return_value=(403, "403 VALIDATION_REQUIRED", None)):
+        with pytest.raises(acp_proto.BridgeUpstreamError) as exc_db403:
+            w.run_turn("gemini-3.8-flash", [{"type": "text", "text": "hi"}], 5.0)
+        assert exc_db403.value.http_status == 403
+        assert st.auth_halted is True
+
+    with patch.object(acp_wkr, "inspect_session_db_error", return_value=(429, "429 quota", 30)):
+        with pytest.raises(acp_proto.BridgeUpstreamError) as exc_db429:
+            w.run_turn("gemini-3.8-flash", [{"type": "text", "text": "hi"}], 5.0)
+        assert exc_db429.value.http_status == 429 and exc_db429.value.retry_after == 30

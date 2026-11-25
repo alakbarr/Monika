@@ -18,6 +18,7 @@ function resetStoreState() {
     brief: null,
     riskState: null,
     geminiQuota: null,
+    antigravityProfiles: null,
     decisionDist: null,
     analysisQuality: null,
     marketQuotes: {},
@@ -217,6 +218,11 @@ describe('dashboardStore', () => {
     const vixSpy = vi.spyOn(api, 'vix').mockResolvedValue([{ value: 18 }] as never);
     const briefSpy = vi.spyOn(api, 'brief').mockResolvedValue({ brief: { summary: 'Calm' } } as never);
     const quotaSpy = vi.spyOn(api, 'geminiQuota').mockResolvedValue({ remaining: 90 } as never);
+    const agProfilesSpy = vi.spyOn(api, 'antigravityProfiles').mockResolvedValue({
+      bridge_running: true,
+      bridge_healthy: true,
+      profiles: [{ profile_id: 'default', healthy: true }],
+    } as never);
     const distSpy = vi.spyOn(api, 'decisionDistribution').mockResolvedValue([{ symbol: 'XAUUSD' }] as never);
     const qualSpy = vi.spyOn(api, 'analysisQuality').mockResolvedValue({ score: 0.9 } as never);
 
@@ -245,6 +251,7 @@ describe('dashboardStore', () => {
     vixSpy.mockRejectedValueOnce(new Error('s6'));
     briefSpy.mockRejectedValueOnce(new Error('s7'));
     quotaSpy.mockRejectedValueOnce(new Error('s8'));
+    agProfilesSpy.mockRejectedValueOnce(new Error('s8b'));
     distSpy.mockRejectedValueOnce(new Error('s9'));
     qualSpy.mockRejectedValueOnce(new Error('s10'));
 

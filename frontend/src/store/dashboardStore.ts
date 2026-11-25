@@ -14,6 +14,7 @@ import type {
   RiskStateResponse,
   DecisionDistributionSymbolStats,
   GeminiQuotaResponse,
+  AntigravityProfilesResponse,
   AnalysisQualityRealtimeResponse,
 } from '../types/openapi';
 import type {
@@ -48,6 +49,7 @@ interface DashboardState {
   brief: BriefItem | null;
   riskState: RiskStateResponse | null;
   geminiQuota: GeminiQuotaResponse | null;
+  antigravityProfiles: AntigravityProfilesResponse | null;
   decisionDist: Record<string, DecisionDistributionSymbolStats> | null;
   analysisQuality: AnalysisQualityRealtimeResponse | null;
   marketQuotes: Record<string, { price: number; changePct: number }>;
@@ -106,6 +108,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   brief: null,
   riskState: null,
   geminiQuota: null,
+  antigravityProfiles: null,
   decisionDist: null,
   analysisQuality: null,
   marketQuotes: {},
@@ -215,6 +218,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         api.vix(30),
         api.brief(),
         api.geminiQuota(),
+        api.antigravityProfiles(),
         api.decisionDistribution(),
         api.analysisQuality(),
       ])
@@ -228,6 +232,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
             vixHistory,
             briefRes,
             geminiQuota,
+            antigravityProfiles,
             decisionDist,
             analysisQuality,
           ]) => {
@@ -240,6 +245,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
               vixHistory: vixHistory.status === 'fulfilled' && Array.isArray(vixHistory.value) ? vixHistory.value : state.vixHistory,
               brief: briefRes.status === 'fulfilled' ? briefRes.value.brief : state.brief,
               geminiQuota: geminiQuota.status === 'fulfilled' ? geminiQuota.value : state.geminiQuota,
+              antigravityProfiles:
+                antigravityProfiles.status === 'fulfilled' ? antigravityProfiles.value : state.antigravityProfiles,
               decisionDist: decisionDist.status === 'fulfilled' && Array.isArray(decisionDist.value) ? decisionDist.value : state.decisionDist,
               analysisQuality: analysisQuality.status === 'fulfilled' ? analysisQuality.value : state.analysisQuality,
             }));

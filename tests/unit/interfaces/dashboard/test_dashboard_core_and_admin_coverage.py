@@ -887,3 +887,104 @@ async def test_mcp_plugins_backtest_benchmark(monkeypatch: pytest.MonkeyPatch):
                 return_value={"task_id": "t1", "total_evaluations": 0, "comparisons": []},
             ):
                 await compare_fn(fake_req, task_id="t1", limit=Query(default="bad"))
+
+
+@pytest.mark.asyncio
+async def test_antigravity_profiles_endpoint_rbac_and_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    from httpx import ASGITransport, AsyncClient
+    from monika.interfaces.dashboard import api as api_mod
+
+    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:vw_k,admin:adm_k")
+    transport = ASGITransport(app=api_mod.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Unauthenticated blocked when API keys configured
+        r_unauth = await client.get("/api/v1/antigravity/profiles")
+        assert r_unauth.status_code == 401
+
+        # VIEWER allowed (read-only)
+        with patch(
+            "monika.application.services.dashboard_query_service.DashboardQueryService.get_antigravity_profiles_summary",
+            new_callable=AsyncMock,
+            return_value={
+                "bridge_running": True,
+                "bridge_healthy": True,
+                "bridge_version": "3.0.0",
+                "default_profile": "default",
+                "profiles": [
+                    {
+                        "profile_id": "default",
+                        "auth_method": "oauth-personal",
+                        "storage_mode": "isolated_file",
+                        "enabled": True,
+                        "healthy": True,
+                        "authenticated": True,
+                        "auth_halted": False,
+                        "tier": "Google AI Pro",
+                        "active_sessions": 0,
+                        "max_concurrent": 2,
+                        "cooldown_remaining": 0.0,
+                        "message": "ok",
+                    }
+                ],
+                "timestamp": "2026-11-25T00:00:00+00:00",
+            },
+        ):
+            r_vw = await client.get("/api/v1/antigravity/profiles", headers={"X-API-Key": "vw_k"})
+            assert r_vw.status_code == 200
+            body = r_vw.json()
+            assert body["bridge_running"] is True
+            assert body["bridge_healthy"] is True
+            assert body["bridge_version"] == "3.0.0"
+            assert body["profiles"][0]["profile_id"] == "default"
+            assert body["profiles"][0]["storage_mode"] == "isolated_file"
+
+        # Service returns offline fallback cleanly when bridge health fails
+        from monika.application.services.dashboard_query_service import DashboardQueryService
+
+        with patch(
+            "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
+            side_effect=RuntimeError("probe fail"),
+        ):
+            offline_summary = await DashboardQueryService.get_antigravity_profiles_summary()
+            assert offline_summary["bridge_running"] is False
+            assert offline_summary["bridge_healthy"] is False
+
+        # Cover load_settings error, live profile mapping, and non-dict health fallback
+        with (
+            patch("monika.core.config.settings.load_settings", side_effect=RuntimeError("cfg err")),
+            patch(
+                "monika.application.services.dashboard_query_service.resolve_port",
+                return_value=SimpleNamespace(
+                    check_antigravity_bridge_health=lambda: {
+                        "running": True,
+                        "healthy": True,
+                        "version": "3.0.0",
+                        "profiles": {
+                            "default": {
+                                "auth_method": "oauth-personal",
+                                "storage_mode": "isolated_file",
+                                "enabled": True,
+                                "healthy": True,
+                                "authenticated": True,
+                                "auth_halted": False,
+                                "tier": "Google AI Pro",
+                                "active_sessions": 1,
+                                "max_concurrent": 2,
+                                "cooldown_remaining": 0.0,
+                                "message": "ok",
+                            }
+                        },
+                    }
+                ),
+            ),
+        ):
+            live_summary = await DashboardQueryService.get_antigravity_profiles_summary()
+            assert live_summary["bridge_running"] is True
+            assert live_summary["profiles"][0]["healthy"] is True
+
+        with patch(
+            "monika.application.services.dashboard_query_service.resolve_port",
+            return_value=SimpleNamespace(check_antigravity_bridge_health=lambda: None),
+        ):
+            non_dict_summary = await DashboardQueryService.get_antigravity_profiles_summary()
+            assert non_dict_summary["bridge_running"] is False

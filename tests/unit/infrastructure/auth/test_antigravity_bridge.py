@@ -261,8 +261,11 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
 
 
 def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
-    gem_dir = tmp_path / "gem"
-    sbx_dir = tmp_path / "sbx"
+    from monika.infrastructure.auth.antigravity_profiles import resolve_profile_paths
+
+    iso_paths = resolve_profile_paths("default")
+    gem_dir = iso_paths.profile_root
+    sbx_dir = iso_paths.sandbox_dir
     sbx_dir.mkdir(parents=True, exist_ok=True)
     (sbx_dir / "AGENTS.md").write_text("stale", encoding="utf-8")
     (sbx_dir / "GEMINI.md").write_text("stale", encoding="utf-8")
@@ -307,9 +310,8 @@ def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
         return fake_proc
 
     with (
+        patch("monika.infrastructure.auth.antigravity_profiles.harden_private_path"),
         patch("monika.infrastructure.auth.antigravity_bridge.find_agy_binary", return_value=fake_agy),
-        patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_gemini_dir", return_value=gem_dir),
-        patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=sbx_dir),
         patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen", side_effect=_fake_popen),
         patch("monika.infrastructure.auth.antigravity_bridge.terminate_pid_tree", return_value=True),
     ):

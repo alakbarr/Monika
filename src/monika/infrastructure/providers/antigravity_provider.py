@@ -12,9 +12,11 @@ immediate failover instead of being silently swallowed or delayed by retry loops
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Optional
 
+from monika.core.config.antigravity_spec import validate_profile_id
 from monika.infrastructure.auth import antigravity_bridge as _antigravity_bridge
 from monika.infrastructure.auth.antigravity_bridge import DEFAULT_ANTIGRAVITY_PROXY_URL
 from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES
@@ -42,8 +44,14 @@ class AntigravityProvider(OpenAIProvider):
         temperature: float = 0.0,
         max_tool_turns: int = 15,
         thinking_level: str = "none",
+        profile_id: str = "default",
+        antigravity_auth_method: str = "oauth-personal",
         **kwargs: Any,
     ):
+        self.profile_id = validate_profile_id(profile_id)
+        self.antigravity_auth_method = antigravity_auth_method
+        self._v3_verified: bool = self.profile_id == "default"
+
         provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("antigravity", {}) or {}
         resolved_base_url = kwargs.get("base_url") or provider_cfg.get("base_url") or DEFAULT_ANTIGRAVITY_PROXY_URL
         cleaned_key = str(api_key).strip() if api_key else ""
@@ -58,6 +66,9 @@ class AntigravityProvider(OpenAIProvider):
         init_kwargs["provider_name"] = "antigravity"
         init_kwargs["base_url"] = resolved_base_url
         init_kwargs.setdefault("max_retries", provider_cfg.get("max_retries", 0))
+        existing_headers = dict(init_kwargs.get("default_headers") or {})
+        existing_headers["X-Monika-Antigravity-Profile"] = self.profile_id
+        init_kwargs["default_headers"] = existing_headers
 
         super().__init__(
             model=model,
@@ -83,6 +94,24 @@ class AntigravityProvider(OpenAIProvider):
         if latest and latest != self.api_key:
             self.set_api_key(latest)
 
+    async def _ensure_v3_bridge_if_named(self) -> None:
+        """Fail closed if a non-default profile encounters a stale pre-v3.0.0 bridge."""
+        if self._v3_verified:
+            return
+        health = await asyncio.to_thread(
+            _antigravity_bridge.check_antigravity_bridge_health,
+            self._configured_base_url,
+            1.5,
+        )
+        if health.get("running"):
+            raw_ver = str(health.get("version") or "0.0.0")
+            parts = tuple(int(p) for p in raw_ver.split(".")[:3] if p.isdigit())
+            if parts < (3, 0, 0):
+                raise RuntimeError(
+                    f"Antigravity bridge v3.0.0+ required for isolated profile '{self.profile_id}' (found {raw_ver})"
+                )
+        self._v3_verified = True
+
     def _prepare_request_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         """Inject bounded hot-path queue wait header (`X-Monika-Busy-Wait-Sec: 5`) when applicable."""
         updated = dict(kwargs)
@@ -102,6 +131,7 @@ class AntigravityProvider(OpenAIProvider):
         **kwargs: Any,
     ) -> Optional[str]:
         self._refresh_local_bridge_token()
+        await self._ensure_v3_bridge_if_named()
         prepared = self._prepare_request_kwargs(kwargs)
         return await super().generate(
             prompt,
@@ -121,6 +151,7 @@ class AntigravityProvider(OpenAIProvider):
         **kwargs: Any,
     ) -> Optional[str]:
         self._refresh_local_bridge_token()
+        await self._ensure_v3_bridge_if_named()
         prepared = self._prepare_request_kwargs(kwargs)
         return await super().generate_content(
             system_prompt,
@@ -140,11 +171,33 @@ class AntigravityProvider(OpenAIProvider):
         **kwargs: Any,
     ):
         self._refresh_local_bridge_token()
+        await self._ensure_v3_bridge_if_named()
         prepared = self._prepare_request_kwargs(kwargs)
         return await super().run_tool_agent(
             messages=messages,
             tools=tools,
             system_prompt=system_prompt,
             tool_choice=tool_choice,
+            **prepared,
+        )
+
+    async def classify_json(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        schema: Optional[dict] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        **kwargs: Any,
+    ) -> Optional[dict]:
+        self._refresh_local_bridge_token()
+        await self._ensure_v3_bridge_if_named()
+        prepared = self._prepare_request_kwargs(kwargs)
+        return await super().classify_json(
+            prompt,
+            system_prompt=system_prompt,
+            schema=schema,
+            temperature=temperature,
+            max_tokens=max_tokens,
             **prepared,
         )

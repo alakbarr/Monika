@@ -272,3 +272,159 @@ def test_gemini_rate_limiter_argon_and_free_keys():
         argon_quota = get_quota_for_model("gemini-4-argon")
         assert argon_quota["rpd"] == 10000
         assert argon_quota["rpm"] == 360
+
+
+def test_antigravity_profile_routing_headers_and_pricing() -> None:
+    from decimal import Decimal
+    from monika.core.analytics.pricing import CanonicalUsage, cost_decimal_from_canonical, is_free_tier, is_paid_model
+    from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+    from monika.infrastructure.providers.factory.provider_resolver import split_provider_prefix
+
+    assert split_provider_prefix("antigravity@acct_b:gemini-3.8-flash") == ("antigravity@acct_b", "gemini-3.8-flash")
+    assert split_provider_prefix("agy@backup/claude-sonnet-4-6") == ("antigravity@backup", "claude-sonnet-4-6")
+
+    # Pricing: oauth-personal is $0 free tier; gemini-api-key & agent-platform are paid
+    assert is_free_tier("gemini-3.8-flash", "antigravity", auth_method="oauth-personal") is True
+    assert is_paid_model("gemini-3.8-flash", "antigravity@acct_b", auth_method="oauth-personal") is False
+    assert is_paid_model("gemini-3.8-flash", "antigravity@acct_b", auth_method="gemini-api-key") is True
+    assert is_paid_model("gemini-3.8-flash", "antigravity@acct_b", auth_method="agent-platform") is True
+    usage = CanonicalUsage.from_counts(input_tokens=1000, output_tokens=500)
+    assert cost_decimal_from_canonical(
+        "gemini-3.8-flash", usage, "antigravity@acct_b", auth_method="oauth-personal"
+    ) == Decimal("0")
+    assert cost_decimal_from_canonical(
+        "gemini-3.8-flash", usage, "antigravity@acct_b", auth_method="gemini-api-key"
+    ) > Decimal("0")
+
+    # Persistent profile header across init & set_api_key
+    with patch("monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running", return_value=8765):
+        prov = AntigravityProvider(
+            model="gemini-3.8-flash",
+            profile_id="acct_b",
+            antigravity_auth_method="oauth-personal",
+            api_key="bridge-tok",
+            base_url="http://127.0.0.1:8765/v1",
+        )
+        assert prov.profile_id == "acct_b"
+        assert prov._default_headers == {"X-Monika-Antigravity-Profile": "acct_b"}
+        prov.set_api_key("new-tok")
+        assert prov._default_headers == {"X-Monika-Antigravity-Profile": "acct_b"}
+        assert prov.client is not None
+        assert prov.client.default_headers.get("X-Monika-Antigravity-Profile") == "acct_b"
+        assert prov._get_provider_name() == "antigravity"
+
+    # Async methods, token refresh, hot-path header & v3 bridge version guard
+    import asyncio
+    from unittest.mock import AsyncMock
+    from monika.infrastructure.providers.openai.client import OpenAIProvider
+
+    with patch(
+        "monika.infrastructure.auth.antigravity_bridge.get_antigravity_bridge_token", return_value="rotated-tok"
+    ):
+        prov_auto = AntigravityProvider(
+            model="gemini-3.8-flash",
+            profile_id="acct_b",
+            base_url="http://127.0.0.1:8765/v1",
+            role="stage1",
+        )
+        prov_auto._refresh_local_bridge_token()
+        with patch(
+            "monika.infrastructure.auth.antigravity_bridge.get_antigravity_bridge_token", return_value="rotated-2"
+        ):
+            prov_auto._refresh_local_bridge_token()
+            assert prov_auto.api_key == "rotated-2"
+
+        # Stale pre-v3 bridge fails closed; offline bridge passes without error
+        with patch(
+            "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
+            return_value={"running": True, "version": "2.9.0"},
+        ):
+            with pytest.raises(RuntimeError, match="v3.0.0\\+ required"):
+                asyncio.run(prov_auto._ensure_v3_bridge_if_named())
+
+        with patch(
+            "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
+            return_value={"running": False},
+        ):
+            asyncio.run(prov_auto._ensure_v3_bridge_if_named())
+        prov_auto._v3_verified = False
+
+        from monika.infrastructure.providers.antigravity_provider import HOT_PATH_ROLES
+
+        if HOT_PATH_ROLES:
+            prov_auto.role = next(iter(HOT_PATH_ROLES))
+
+        with (
+            patch(
+                "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
+                return_value={"running": True, "version": "3.0.0"},
+            ),
+            patch.object(OpenAIProvider, "generate", new_callable=AsyncMock, return_value="ok_gen"),
+            patch.object(OpenAIProvider, "generate_content", new_callable=AsyncMock, return_value="ok_gc"),
+            patch.object(OpenAIProvider, "run_tool_agent", new_callable=AsyncMock, return_value="ok_ta"),
+            patch.object(OpenAIProvider, "classify_json", new_callable=AsyncMock, return_value={"ok": True}),
+        ):
+            assert asyncio.run(prov_auto.generate("hi")) == "ok_gen"
+            assert asyncio.run(prov_auto.generate_content("sys", "usr")) == "ok_gc"
+            assert asyncio.run(prov_auto.run_tool_agent([], [], "sys")) == "ok_ta"
+            assert asyncio.run(prov_auto.classify_json("sys", "usr")) == {"ok": True}
+
+    # Additional branch coverage for pricing, capability lookup, provider_resolver, classifier, and registry
+    from monika.core.analytics.pricing import get_price
+    from monika.infrastructure.providers.capability_resolution.lookup import get_model_capabilities
+    from monika.infrastructure.providers.factory.provider_resolver import (
+        is_model_paid as resolver_is_model_paid,
+        resolve_provider,
+        resolve_thinking_level,
+    )
+    from monika.infrastructure.providers.provider_failover_classifier import FailoverReason, classify_error
+    from monika.infrastructure.providers.provider_registry import ProviderRegistry
+
+    assert get_price("antigravity@acct_b:gemini-3.8-flash", auth_method="gemini-api-key").input > 0
+    assert get_price("antigravity@acct_b/gemini-3.8-flash", auth_method="gemini-api-key").input > 0
+    assert get_price("antigravity@acct_b", auth_method="gemini-api-key").input == 0
+
+    assert get_model_capabilities("antigravity@acct_b:gemini-3.8-flash").max_output_tokens > 0
+    assert get_model_capabilities("antigravity@acct_b/gemini-3.8-flash").max_output_tokens > 0
+    assert get_model_capabilities("antigravity@acct_b").max_output_tokens > 0
+
+    settings_ag = {
+        "llm": {
+            "providers": {
+                "antigravity": {
+                    "profiles": {
+                        "acct_b": {"auth_method": "gemini-api-key", "api_key_env": "ANTIGRAVITY_GEMINI_API_KEY"},
+                        "disabled_p": {"auth_method": "oauth-personal", "enabled": False},
+                    }
+                }
+            },
+            "model_catalog": {"gemini-3.8-flash": {"provider": "antigravity"}},
+        }
+    }
+    assert (
+        resolve_provider(
+            "gemini-3.8-flash",
+            settings_ag["llm"]["providers"],
+            settings_ag["llm"]["model_catalog"],
+            role_config={"provider": "antigravity@acct_b"},
+            slot_name="primary",
+        )
+        == "antigravity@acct_b"
+    )
+    assert (
+        resolver_is_model_paid(
+            "antigravity@missing:gemini-3.8-flash",
+            settings_ag["llm"]["providers"],
+            settings_ag["llm"]["model_catalog"],
+        )
+        is False
+    )
+    assert (
+        resolve_thinking_level("gemini-3.8-flash", {"thinking": {"antigravity": "medium"}}, "antigravity@acct_b", {})
+        == "medium"
+    )
+
+    reason, _ = classify_error(RuntimeError("403 unauthorized: Antigravity account VALIDATION_REQUIRED"))
+    assert reason == FailoverReason.AUTH_PERMANENT
+
+    assert ProviderRegistry.create_client("antigravity@disabled_p", "gemini-3.8-flash", settings_ag, {}) is None

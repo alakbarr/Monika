@@ -7,6 +7,7 @@ import os
 import re
 from typing import Any, Optional
 
+from monika.core.config.antigravity_spec import base_provider_name
 from monika.infrastructure.providers.base_provider import _flatten_system_prompt
 from monika.infrastructure.providers.openai.reasoning import append_system_message
 from monika.infrastructure.providers.openai.stream_recovery import (
@@ -44,8 +45,13 @@ def init_openai_provider_state(
     provider_obj.kwargs = kwargs
     provider_obj.last_served_model = None
     provider_obj._bg_close_tasks = set()
-    cfg_prov = "antigravity" if target_prov == "agy" else target_prov
-    provider_obj._prompt_cache_key_supported = target_prov not in provider_obj._UNSUPPORTED_PROMPT_CACHE_PROVIDERS
+    cfg_prov = base_provider_name(str(target_prov))
+    provider_obj._prompt_cache_key_supported = cfg_prov not in provider_obj._UNSUPPORTED_PROMPT_CACHE_PROVIDERS
+
+    default_headers = kwargs.get("default_headers")
+    provider_obj._default_headers = (
+        dict(default_headers) if isinstance(default_headers, dict) and default_headers else None
+    )
 
     providers_map = (settings or {}).get("llm", {}).get("providers", {})
     provider_cfg = providers_map.get(cfg_prov, {}) or (providers_map.get("openai", {}) if cfg_prov == "openai" else {})
@@ -70,6 +76,8 @@ def init_openai_provider_state(
         }
         if provider_obj._configured_base_url:
             client_kwargs["base_url"] = provider_obj._configured_base_url
+        if provider_obj._default_headers:
+            client_kwargs["default_headers"] = dict(provider_obj._default_headers)
         provider_obj.client = AsyncOpenAI(**client_kwargs) if provider_obj.api_key else None
     except ImportError:
         logger.warning("OpenAI package not installed. Run `pip install openai`.")
@@ -105,9 +113,10 @@ async def create_chat_completion(provider_obj: Any, kwargs: dict[str, Any]) -> A
             key_str = f"monika_{key_str}"
         kwargs["prompt_cache_key"] = key_str[:64]
 
-    provider_cfg = (provider_obj.settings or {}).get("llm", {}).get("providers", {}).get(provider_name, {}) or (
+    cfg_prov_lookup = base_provider_name(str(provider_name))
+    provider_cfg = (provider_obj.settings or {}).get("llm", {}).get("providers", {}).get(cfg_prov_lookup, {}) or (
         provider_obj.settings or {}
-    ).get("llm", {}).get(provider_name, {})
+    ).get("llm", {}).get(cfg_prov_lookup, {})
     use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(provider_obj.settings))
 
     if not use_streaming:

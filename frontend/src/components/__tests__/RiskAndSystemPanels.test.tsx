@@ -201,6 +201,56 @@ describe('RiskPanel & SystemPanel full coverage', () => {
         flash: { used: 950, max_rpd: 1000, pct_used: 95 },
         flash_lite: { used: 75, max_rpd: 100, pct_used: 75 },
       } as never,
+      antigravityProfiles: {
+        bridge_running: true,
+        bridge_healthy: true,
+        bridge_version: '3.0.0',
+        default_profile: 'default',
+        profiles: [
+          {
+            profile_id: 'default',
+            auth_method: 'oauth-personal',
+            storage_mode: 'isolated_file',
+            enabled: true,
+            healthy: true,
+            authenticated: true,
+            auth_halted: false,
+            tier: 'pro',
+            active_sessions: 1,
+            max_concurrent: 2,
+            cooldown_remaining: 0,
+            message: 'OK',
+          },
+          {
+            profile_id: 'enterprise',
+            auth_method: 'oauth-business',
+            storage_mode: 'isolated_file',
+            enabled: true,
+            healthy: false,
+            authenticated: false,
+            auth_halted: true,
+            tier: null,
+            active_sessions: 0,
+            max_concurrent: 2,
+            cooldown_remaining: 42,
+            message: 'Halted',
+          },
+          {
+            profile_id: 'backup',
+            auth_method: 'gemini-api-key',
+            storage_mode: 'isolated_file',
+            enabled: false,
+            healthy: false,
+            authenticated: false,
+            auth_halted: false,
+            tier: null,
+            active_sessions: 0,
+            max_concurrent: 2,
+            cooldown_remaining: 0,
+            message: 'Disabled',
+          },
+        ],
+      } as never,
       analysisQuality: null,
     });
 
@@ -229,6 +279,28 @@ describe('RiskPanel & SystemPanel full coverage', () => {
       geminiQuota: {
         flash: {},
       } as never,
+      antigravityProfiles: {
+        bridge_running: true,
+        bridge_healthy: false,
+        bridge_version: null,
+        default_profile: 'default',
+        profiles: [
+          {
+            profile_id: 'default',
+            auth_method: 'oauth-personal',
+            storage_mode: 'isolated_file',
+            enabled: true,
+            healthy: false,
+            authenticated: false,
+            auth_halted: false,
+            tier: null,
+            active_sessions: 0,
+            max_concurrent: 2,
+            cooldown_remaining: 0,
+            message: 'Idle',
+          },
+        ],
+      } as never,
     });
     rerender(<SystemPanel />);
     expect(screen.getByText('PostgreSQL Database')).toBeInTheDocument();
@@ -238,6 +310,28 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     useDashboardStore.setState({
       health: { db_type: 'DuckDB', dead_letter_count: 0 } as never,
       geminiQuota: {} as never,
+      antigravityProfiles: {
+        bridge_running: false,
+        bridge_healthy: false,
+        bridge_version: null,
+        default_profile: 'default',
+        profiles: [
+          {
+            profile_id: 'default',
+            auth_method: 'oauth-personal',
+            storage_mode: 'isolated_file',
+            enabled: true,
+            healthy: false,
+            authenticated: false,
+            auth_halted: false,
+            tier: null,
+            active_sessions: 0,
+            max_concurrent: 2,
+            cooldown_remaining: 0,
+            message: 'Bridge idle',
+          },
+        ],
+      } as never,
     });
     rerender(<SystemPanel />);
     expect(screen.getByText('DuckDB Database')).toBeInTheDocument();

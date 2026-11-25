@@ -25,6 +25,10 @@ from monika.core.analytics.gemini_model_families import (
     is_gemini_decision_model,
     is_gemini_interactions_agent_model,
 )
+from monika.core.config.antigravity_spec import (
+    PAID_ANTIGRAVITY_AUTH_METHODS,
+    is_antigravity_provider,
+)
 
 logger = logging.getLogger("TradingAgent.Pricing")
 
@@ -34,7 +38,7 @@ def infer_provider_from_model(model_name: str) -> str:
     if not model_name:
         return "unknown"
     clean = str(model_name).strip().lower()
-    if clean.startswith(("antigravity/", "antigravity:", "agy/", "agy:")):
+    if clean.startswith(("antigravity/", "antigravity:", "antigravity@", "agy/", "agy:", "agy@")):
         return "antigravity"
     if clean.startswith(("9router/", "9r/", "kr/", "if/", "oc/", "ocz/", "mmf/", "gc/", "af/", "combo/")):
         return "9router"
@@ -76,6 +80,7 @@ def is_paid_model(
     is_direct_free_tier: bool | None = None,
     *,
     plan: str | None = None,
+    auth_method: str | None = None,
 ) -> bool:
     """
     Evaluasi apakah pemanggilan model masuk kategori Berbayar (Paid Tier).
@@ -105,19 +110,20 @@ def is_paid_model(
     if not prov:
         prov = infer_provider_from_model(model_name)
 
-    # Flat-rate subscriptions & Antigravity desktop bridge ($0 marginal per-token cost)
+    # Flat-rate subscriptions & Antigravity desktop bridge ($0 marginal per-token cost unless paid API auth_method)
+    if (
+        is_antigravity_provider(prov)
+        or prov in ("antigravity_bridge", "agy_bridge")
+        or clean_name.startswith(("antigravity/", "antigravity:", "antigravity@", "agy/", "agy:", "agy@"))
+    ):
+        return auth_method in PAID_ANTIGRAVITY_AUTH_METHODS
+
     if prov in (
-        "antigravity",
-        "agy",
-        "antigravity_bridge",
-        "agy_bridge",
         "codex",
         "claude_agent",
         "claude-agent",
         "ca",
-    ) or clean_name.startswith(
-        ("antigravity/", "antigravity:", "agy/", "agy:", "codex:", "codex/", "claude_agent:", "claude_agent/")
-    ):
+    ) or clean_name.startswith(("codex:", "codex/", "claude_agent:", "claude_agent/")):
         return False
 
     if is_direct_free_tier is False:
@@ -187,24 +193,33 @@ def is_free_tier(
     model_name: str,
     provider: str | dict[str, Any] | None = None,
     is_direct_free_tier: bool | None = None,
+    *,
+    auth_method: str | None = None,
 ) -> bool:
     """
     Evaluasi apakah pemanggilan model masuk kategori Free Tier ($0).
     Mendukung Antigravity Bridge/OAuth, Gemini (GEMINI_API_KEYS), Groq Developer Tier, OpenRouter :free & openrouter/free, Ollama, OpenCode, dan 9Router Free Tier.
     """
-    return not is_paid_model(model_name, provider=provider, is_direct_free_tier=is_direct_free_tier)
+    return not is_paid_model(
+        model_name, provider=provider, is_direct_free_tier=is_direct_free_tier, auth_method=auth_method
+    )
 
 
-def get_price(model_name: str) -> Price:
+def get_price(model_name: str, *, auth_method: str | None = None) -> Price:
     """Mengembalikan objek Price untuk model yang diberikan."""
     if not model_name:
         return _FREE
 
     clean_name = str(model_name).strip().lower()
 
-    # Antigravity desktop bridge & OAuth models ($0 marginal per-token cost)
-    if clean_name.startswith(("antigravity/", "antigravity:", "agy/", "agy:")):
-        return _FREE
+    # Antigravity desktop bridge & OAuth models ($0 marginal per-token cost unless paid API auth_method)
+    if clean_name.startswith(("antigravity/", "antigravity:", "antigravity@", "agy/", "agy:", "agy@")):
+        if auth_method not in PAID_ANTIGRAVITY_AUTH_METHODS:
+            return _FREE
+        if ":" in clean_name:
+            clean_name = clean_name.split(":", 1)[1].strip()
+        elif "/" in clean_name:
+            clean_name = clean_name.split("/", 1)[1].strip()
 
     # 1. Cek langsung model Free Tier
     if clean_name in FREE_TIER_MODELS or clean_name.endswith(":free") or ":free" in clean_name:
@@ -349,15 +364,17 @@ def cost_usd_decimal(
     is_direct_free_tier: bool | None = None,
     is_already_uncached: bool | None = None,
     cache_creation_tokens: int = 0,
+    *,
+    auth_method: str | None = None,
 ) -> Decimal:
     """
     Menghitung estimasi biaya pemanggilan API dalam USD menggunakan decimal.Decimal
     dengan presisi institusional (6 desimal) tanpa konversi ke float.
     """
-    if is_free_tier(model_name, provider=provider, is_direct_free_tier=is_direct_free_tier):
+    if is_free_tier(model_name, provider=provider, is_direct_free_tier=is_direct_free_tier, auth_method=auth_method):
         return Decimal("0.000000")
 
-    p = get_price(model_name)
+    p = get_price(model_name, auth_method=auth_method)
     if p.input == 0.0 and p.output == 0.0:
         return Decimal("0.000000")
 
@@ -439,8 +456,11 @@ def cost_decimal_from_canonical(
     model_name: str,
     usage: CanonicalUsage,
     provider: str | dict[str, Any] | None = None,
+    *,
+    auth_method: str | None = None,
 ) -> Decimal:
     """Calculate Decimal USD cost directly from CanonicalUsage."""
+    extra_kwargs: dict[str, Any] = {"auth_method": auth_method} if auth_method is not None else {}
     return cost_usd_decimal(
         model_name=model_name,
         input_tokens=usage.input_tokens,
@@ -449,6 +469,7 @@ def cost_decimal_from_canonical(
         cache_creation_tokens=usage.cache_creation_tokens,
         provider=provider,
         is_already_uncached=usage.input_is_uncached,
+        **extra_kwargs,
     )
 
 

@@ -11,7 +11,7 @@ import { SystemQualityCard, SsvpHealthCard } from './system/SystemQualityAndTele
 import { LiveLogsViewerCard } from './system/LiveLogsViewerCard';
 
 export const SystemPanel: React.FC = () => {
-  const { health, geminiQuota, analysisQuality } = useDashboardStore();
+  const { health, geminiQuota, antigravityProfiles, analysisQuality } = useDashboardStore();
   const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthResponse | null>(null);
 
   const rawDbEngine =
@@ -252,6 +252,85 @@ export const SystemPanel: React.FC = () => {
                         borderRadius: '1px',
                       }}
                     />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {antigravityProfiles && (antigravityProfiles.profiles ?? []).length > 0 && (
+        <Card
+          header={
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span
+                style={{
+                  fontSize: 'var(--text-caption)',
+                  fontWeight: 'var(--weight-bold)',
+                  color: 'var(--color-ink-muted)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.1em',
+                  fontFamily: 'var(--font-precision)',
+                }}
+              >
+                ANTIGRAVITY ACP PROFILES (ISOLATED)
+              </span>
+              <Badge variant={antigravityProfiles.bridge_healthy ? 'profit' : antigravityProfiles.bridge_running ? 'warn' : 'neutral'}>
+                {antigravityProfiles.bridge_healthy
+                  ? `ONLINE v${antigravityProfiles.bridge_version || '3.0.0'}`
+                  : antigravityProfiles.bridge_running
+                    ? 'DEGRADED'
+                    : 'IDLE'}
+              </Badge>
+            </div>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {(antigravityProfiles.profiles ?? []).map((prof) => {
+              const cooldownSec = prof.cooldown_remaining ?? 0;
+              const statusLabel = !prof.enabled
+                ? 'DISABLED'
+                : prof.auth_halted
+                  ? 'AUTH HALTED'
+                  : prof.healthy
+                    ? 'ONLINE'
+                    : 'IDLE';
+              const badgeVariant = !prof.enabled
+                ? 'neutral'
+                : prof.auth_halted
+                  ? 'loss'
+                  : prof.healthy
+                    ? 'profit'
+                    : 'warn';
+              return (
+                <div
+                  key={prof.profile_id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    paddingBottom: '8px',
+                    borderBottom: '1px dashed var(--color-rule)',
+                    fontFamily: 'var(--font-precision)',
+                    fontSize: 'var(--text-xs)',
+                  }}
+                >
+                  <div>
+                    <span style={{ fontWeight: 'var(--weight-bold)', color: 'var(--color-ink)' }}>{prof.profile_id}</span>
+                    <span style={{ color: 'var(--color-ink-muted)', marginLeft: '8px' }}>
+                      {prof.auth_method} · {prof.storage_mode}
+                      {prof.tier ? ` · ${prof.tier}` : ''}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {cooldownSec > 0 && (
+                      <span style={{ color: 'var(--color-brass)' }}>{cooldownSec.toFixed(0)}s cooldown</span>
+                    )}
+                    <span style={{ color: 'var(--color-ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                      {prof.active_sessions}/{prof.max_concurrent}
+                    </span>
+                    <Badge variant={badgeVariant}>{statusLabel}</Badge>
                   </div>
                 </div>
               );

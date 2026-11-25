@@ -249,11 +249,25 @@ async def save_token_usage_record(
             provider_name = cls_name or "llm"
 
         resolved_is_paid = is_paid
+        client_auth_method = getattr(client_obj, "antigravity_auth_method", None)
+        from monika.core.config.antigravity_spec import (
+            PAID_ANTIGRAVITY_AUTH_METHODS,
+            is_antigravity_provider,
+        )
+
+        is_antigravity = (
+            is_antigravity_provider(str(provider_name))
+            or provider_name in ("antigravity_bridge", "agy_bridge")
+            or (
+                model_name
+                and str(model_name)
+                .lower()
+                .startswith(("antigravity:", "antigravity/", "antigravity@", "agy:", "agy/", "agy@"))
+            )
+        )
         if resolved_is_paid is None:
-            if provider_name in ("antigravity", "agy", "antigravity_bridge", "agy_bridge") or (
-                model_name and str(model_name).lower().startswith(("antigravity:", "antigravity/", "agy:", "agy/"))
-            ):
-                resolved_is_paid = False
+            if is_antigravity:
+                resolved_is_paid = client_auth_method in PAID_ANTIGRAVITY_AUTH_METHODS
             elif is_direct_free_tier is True:
                 resolved_is_paid = False
             elif is_direct_free_tier is False:
@@ -277,6 +291,7 @@ async def save_token_usage_record(
                         model_name,
                         canon_usage,
                         provider=provider_name,
+                        auth_method=client_auth_method,
                     )
                     cost_estimate = float(dec_cost)
             except Exception:
@@ -376,8 +391,8 @@ async def save_token_usage_record(
         if not resolved_cost_source:
             if exact_cost is not None and provider_name in ("openrouter", "openai"):
                 resolved_cost_source = "openrouter_exact"
-            elif provider_name in ("antigravity", "agy", "antigravity_bridge", "agy_bridge"):
-                resolved_cost_source = "antigravity_free_tier"
+            elif is_antigravity:
+                resolved_cost_source = "antigravity_paid_api" if resolved_is_paid else "antigravity_free_tier"
             elif provider_name == "gemini":
                 resolved_cost_source = "gemini_paid_exact" if resolved_is_paid else "gemini_free_tier"
             elif not resolved_is_paid:

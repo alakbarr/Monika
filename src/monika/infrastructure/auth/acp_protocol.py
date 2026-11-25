@@ -48,6 +48,9 @@ MAX_BODY_BYTES = 16 * 1024 * 1024  # 16 MiB
 ACP_CLIENT_NAME = os.environ.get("ANTIGRAVITY_ACP_CLIENT_NAME", "agy-acp").strip() or "agy-acp"
 ACP_CLIENT_VERSION = os.environ.get("ANTIGRAVITY_ACP_CLIENT_VERSION", "1.0.0").strip() or "1.0.0"
 MAX_REQUESTS_PER_HOUR = max(0, int(os.environ.get("ANTIGRAVITY_MAX_REQUESTS_PER_HOUR", 0)))
+ANTIGRAVITY_AUTH_STDOUT_PREFIX = "Open the following link to authenticate the ACP server: "
+PROFILE_HEADER = "X-Monika-Antigravity-Profile"
+BRIDGE_VERSION_HEADER = "X-Monika-Bridge-Version"
 
 AVAILABLE_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-argon-low",
@@ -159,6 +162,12 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
     return f"{base_name}-{raw_effort}", raw_effort
 
 
+def resolve_model_family_and_effort(model: str, body: dict[str, Any] | None = None) -> tuple[str, str, str]:
+    """Return `(base_family, resolved_effort, legacy_model_id)` for ACP `set_config_option` / `set_model`."""
+    legacy_model_id, resolved_effort = resolve_model_with_effort(model, body)
+    return _extract_model_family(legacy_model_id), resolved_effort, legacy_model_id
+
+
 def build_clean_agy_env() -> dict[str, str]:
     """Construct a strict allowlist environment for `agy.exe` with zero Monika secrets."""
     return _build_agy_clean_env(extra_keys=_SHARED_SAFE_KEYS | _EXTRA_SAFE_AGY_ENV_KEYS)
@@ -174,35 +183,31 @@ def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
     return _shared_ensure_isolated_sandbox_dir(base_dir or get_antigravity_sandbox_dir())
 
 
-def write_bridge_token(sandbox_dir: Path) -> str:
-    """Generate and persist a per-boot random bearer token in the isolated sandbox directory."""
+def write_bridge_token(target_dir: Path) -> str:
+    """Generate and persist a per-boot random bearer token in the bridge runtime directory."""
+    from monika.infrastructure.auth.antigravity_profiles import harden_private_path
+
     token = secrets.token_urlsafe(32)
-    token_path = sandbox_dir / ".bridge_token"
+    token_path = target_dir / ".bridge_token"
     fd = os.open(str(token_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, token.encode("utf-8"))
     finally:
         os.close(fd)
-    if sys.platform != "win32":
-        try:
-            os.chmod(token_path, 0o600)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    harden_private_path(token_path, is_dir=False)
     return token
 
 
-def _write_pid_file(sandbox_dir: Path) -> Path:
-    pid_path = sandbox_dir / ".bridge.pid"
+def _write_pid_file(target_dir: Path) -> Path:
+    from monika.infrastructure.auth.antigravity_profiles import harden_private_path
+
+    pid_path = target_dir / ".bridge.pid"
     fd = os.open(str(pid_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, str(os.getpid()).encode("utf-8"))
     finally:
         os.close(fd)
-    if sys.platform != "win32":
-        try:
-            os.chmod(pid_path, 0o600)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    harden_private_path(pid_path, is_dir=False)
     return pid_path
 
 
@@ -401,6 +406,69 @@ class BridgeUpstreamError(Exception):
     message: str
     retry_after: int | None = None
     model_family: str | None = None
+    rpc_code: int | None = None
+
+
+def map_acp_rpc_error(err_obj: Any, model_id: str | None = None) -> tuple[BridgeUpstreamError, bool, bool]:
+    """Classify an ACP JSON-RPC error object into `(error, mark_unauthenticated, trip_auth_halt)`."""
+    msg = str(err_obj.get("message") or err_obj) if isinstance(err_obj, dict) else str(err_obj)
+    rpc_code = err_obj.get("code") if isinstance(err_obj, dict) and isinstance(err_obj.get("code"), int) else None
+    lower = msg.lower()
+    family = _extract_model_family(model_id) if model_id else None
+
+    if any(tok in lower for tok in ("unauthenticated", "not logged in", "auth required", "401")) or (
+        rpc_code == -32000 and "terminated unexpectedly" not in lower
+    ):
+        return (
+            BridgeUpstreamError(
+                401,
+                "401 unauthorized: Antigravity CLI session unauthenticated",
+                model_family=family,
+                rpc_code=rpc_code,
+            ),
+            True,
+            False,
+        )
+    if any(tok in lower for tok in ("permission_denied", "permission denied", "disabled", "entitle", "403")):
+        return (
+            BridgeUpstreamError(
+                403,
+                "403 permission denied: Antigravity model_entitlement halted by upstream",
+                model_family=family,
+                rpc_code=rpc_code,
+            ),
+            True,
+            True,
+        )
+    if any(tok in lower for tok in ("resource_exhausted", "429", "rate limit", "too many requests", "quota")):
+        retry_sec = _parse_reset_seconds(msg, default_sec=120)
+        return (
+            BridgeUpstreamError(
+                429,
+                "429 rate limit: Antigravity upstream model cooldown active",
+                retry_after=retry_sec,
+                model_family=family,
+                rpc_code=rpc_code,
+            ),
+            False,
+            False,
+        )
+    if any(tok in lower for tok in ("deadline_exceeded", "timed out", "timeout")):
+        return (
+            BridgeUpstreamError(
+                504,
+                "504 gateway timeout: Antigravity ACP execution deadline exceeded",
+                model_family=family,
+                rpc_code=rpc_code,
+            ),
+            False,
+            False,
+        )
+    return (
+        BridgeUpstreamError(502, f"Antigravity ACP upstream error: {msg}", model_family=family, rpc_code=rpc_code),
+        False,
+        False,
+    )
 
 
 @dataclass
@@ -435,14 +503,19 @@ class BridgeState:
     available_models: list[str] = field(default_factory=lambda: list(AVAILABLE_ACP_MODELS))
     agy_path: str | None = None
     family_hourly_timestamps: dict[str, collections.deque[float]] = field(default_factory=dict)
+    profile_id: str = "default"
+    auth_method: str = "oauth-personal"
+    storage_mode: str = "isolated_file"
 
 
 __all__ = [
     "ACP_CLIENT_NAME",
     "ACP_CLIENT_VERSION",
     "ACPTurnResult",
+    "ANTIGRAVITY_AUTH_STDOUT_PREFIX",
     "AVAILABLE_ACP_MODELS",
     "BRIDGE_PROTOCOL_VERSION",
+    "BRIDGE_VERSION_HEADER",
     "BUSY_WAIT_SEC",
     "BridgeState",
     "BridgeUpstreamError",
@@ -454,6 +527,7 @@ __all__ = [
     "MAX_WORKER_REQUESTS",
     "MIN_SPACING_SEC",
     "PORT",
+    "PROFILE_HEADER",
     "SPACING_JITTER_SEC",
     "_convert_messages_to_acp_prompt",
     "_extract_model_family",
@@ -471,6 +545,8 @@ __all__ = [
     "find_agy_binary",
     "get_antigravity_gemini_dir",
     "get_antigravity_sandbox_dir",
+    "map_acp_rpc_error",
+    "resolve_model_family_and_effort",
     "resolve_model_with_effort",
     "write_bridge_token",
 ]

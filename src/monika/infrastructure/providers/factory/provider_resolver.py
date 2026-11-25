@@ -8,6 +8,13 @@ from monika.core.analytics.gemini_model_families import (
     is_gemini_decision_model,
     is_gemini_interactions_agent_model,
 )
+from monika.core.config.antigravity_spec import (
+    base_provider_name,
+    canonical_antigravity_provider,
+    is_antigravity_provider,
+    parse_antigravity_provider_spec,
+    resolve_configured_antigravity_profiles,
+)
 from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES
 
 logger = logging.getLogger("TradingAgent.LLMFactory")
@@ -49,11 +56,17 @@ def split_provider_prefix(model_name: str) -> tuple[Optional[str], str]:
     if ":" in model_name:
         prefix, remainder = model_name.split(":", 1)
         prefix_lower = prefix.strip().lower()
+        if prefix_lower.startswith(("antigravity@", "agy@")) and remainder.strip():
+            _, profile_id = parse_antigravity_provider_spec(prefix_lower)
+            return canonical_antigravity_provider(profile_id), remainder.strip()
         if prefix_lower in KNOWN_PROVIDER_PREFIXES and remainder.strip():
             return prefix_lower, remainder.strip()
     elif "/" in model_name:
         prefix, remainder = model_name.split("/", 1)
         prefix_lower = prefix.strip().lower()
+        if prefix_lower.startswith(("antigravity@", "agy@")) and remainder.strip():
+            _, profile_id = parse_antigravity_provider_spec(prefix_lower)
+            return canonical_antigravity_provider(profile_id), remainder.strip()
         if (
             prefix_lower
             in (
@@ -112,10 +125,10 @@ def is_model_compatible_with_provider(
     if is_gemini_decision_model(clean_name) or is_gemini_interactions_agent_model(clean_name):
         return prov == "gemini"
 
-    if prov in ("antigravity", "agy"):
+    if is_antigravity_provider(prov):
         return cat.get("provider") in ("antigravity", "agy") or any(
             any(k in n for k in ("gemini", "claude", "opus", "sonnet", "gpt-oss", "orchestrator", "hydrogen", "argon"))
-            or n.startswith(("antigravity/", "antigravity:", "agy/", "agy:"))
+            or n.startswith(("antigravity/", "antigravity:", "antigravity@", "agy/", "agy:", "agy@"))
             for n in combined_names
         )
     if prov in ("gemini", "vertex"):
@@ -213,7 +226,10 @@ def resolve_provider(
         role_prov = slot_prov or default_prov
         if isinstance(role_prov, str) and role_prov.strip():
             role_prov_norm = role_prov.strip().lower()
-            prov_cfg = providers_dict.get(role_prov_norm)
+            if role_prov_norm.startswith(("antigravity@", "agy@")):
+                _, pid = parse_antigravity_provider_spec(role_prov_norm)
+                role_prov_norm = canonical_antigravity_provider(pid)
+            prov_cfg = providers_dict.get(base_provider_name(role_prov_norm))
             is_role_prov_disabled = isinstance(prov_cfg, dict) and prov_cfg.get("enabled") is False
             if not is_role_prov_disabled:
                 if slot_prov:
@@ -353,10 +369,18 @@ def is_model_paid(
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
+    ag_auth_method: Optional[str] = None
+    if resolved_prov and is_antigravity_provider(resolved_prov):
+        _, ag_pid = parse_antigravity_provider_spec(resolved_prov)
+        ag_profiles = resolve_configured_antigravity_profiles({"providers": providers_dict})
+        if ag_pid and ag_pid in ag_profiles:
+            ag_auth_method = ag_profiles[ag_pid].auth_method
+
     return is_paid_model(
         model_name,
         provider=resolved_prov,
         is_direct_free_tier=is_direct_free_tier,
+        auth_method=ag_auth_method,
     )
 
 
@@ -393,6 +417,9 @@ def resolve_thinking_level(
 
         if provider_name in thinking_cfg:
             return str(thinking_cfg[provider_name]).lower()
+        base_prov = base_provider_name(provider_name)
+        if base_prov != provider_name and base_prov in thinking_cfg:
+            return str(thinking_cfg[base_prov]).lower()
 
     elif isinstance(thinking_cfg, str) and thinking_cfg.strip():
         return thinking_cfg.strip().lower()

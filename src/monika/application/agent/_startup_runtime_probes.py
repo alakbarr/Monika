@@ -381,6 +381,8 @@ def check_model_roles(checker: Any) -> Tuple[bool, List[str]]:
                 continue
             catalog = checker.settings.get("llm", {}).get("model_catalog", {})
             clean_name = model_name.split(":", 1)[1] if ":" in model_name else model_name
+            if "/" in clean_name and clean_name.split("/", 1)[0].strip().lower().startswith(("antigravity@", "agy@")):
+                clean_name = clean_name.split("/", 1)[1]
             if model_name not in catalog and clean_name not in catalog:
                 logger.error(
                     f'[STARTUP CHECK FAIL] task_roles.{role}.{slot}="{model_name}" not found in llm.model_catalog'

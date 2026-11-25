@@ -86,6 +86,30 @@ class GeminiQuotaResponse(BaseSchema):
     timestamp: str
 
 
+class AntigravityProfileStatusItem(BaseSchema):
+    profile_id: str
+    auth_method: str = "oauth-personal"
+    storage_mode: str = "isolated_file"
+    enabled: bool = True
+    healthy: bool = False
+    authenticated: bool = False
+    auth_halted: bool = False
+    tier: Optional[str] = None
+    active_sessions: int = 0
+    max_concurrent: int = 2
+    cooldown_remaining: float = 0.0
+    message: str = ""
+
+
+class AntigravityProfilesResponse(BaseSchema):
+    bridge_running: bool = False
+    bridge_healthy: bool = False
+    bridge_version: Optional[str] = None
+    default_profile: str = "default"
+    profiles: List[AntigravityProfileStatusItem] = Field(default_factory=list)
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
 class SystemLogLineItem(BaseSchema):
     level: str = "INFO"
     line: str = ""

@@ -36,7 +36,7 @@ from monika.infrastructure.auth.oauth_store import cross_process_auth_lock
 
 logger = logging.getLogger(__name__)
 
-BRIDGE_PROTOCOL_VERSION = "2.0.0"
+BRIDGE_PROTOCOL_VERSION = "3.0.0"
 DEFAULT_ANTIGRAVITY_PROXY_URL = os.environ.get("ANTIGRAVITY_PROXY_URL", "http://127.0.0.1:8877/v1")
 DEFAULT_ACP_CLIENT_NAME = os.environ.get("ANTIGRAVITY_ACP_CLIENT_NAME", "agy-acp").strip() or "agy-acp"
 DEFAULT_ACP_CLIENT_VERSION = os.environ.get("ANTIGRAVITY_ACP_CLIENT_VERSION", "1.0.0").strip() or "1.0.0"
@@ -69,6 +69,9 @@ _BRIDGE_ENV_PASSTHROUGH_KEYS: tuple[str, ...] = (
     "no_proxy",
     "SSL_CERT_FILE",
     "REQUESTS_CA_BUNDLE",
+    "MONIKA_HOME",
+    "MONIKA_CONFIG_DIR",
+    "MONIKA_DATA_DIR",
 )
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -114,24 +117,35 @@ def get_antigravity_run_dir() -> Path:
 
 
 def get_antigravity_sandbox_dir() -> Path:
-    """Return the isolated working directory used by the Monika Antigravity ACP bridge."""
-    return get_antigravity_run_dir() / "sandbox"
+    """Return the isolated working directory used by the default Antigravity ACP profile."""
+    from monika.infrastructure.auth.antigravity_profiles import resolve_profile_paths
+
+    return resolve_profile_paths("default").sandbox_dir
 
 
 def get_antigravity_gemini_dir() -> Path:
-    """Return the isolated --gemini-dir used by the Monika Antigravity ACP bridge."""
-    return get_antigravity_run_dir() / "gemini"
+    """Return the isolated `--gemini-dir` used by the default Antigravity ACP profile."""
+    from monika.infrastructure.auth.antigravity_profiles import resolve_profile_paths
+
+    return resolve_profile_paths("default").profile_root
 
 
 def get_antigravity_bridge_token(sandbox_dir: Path | None = None) -> str | None:
     """Read the per-boot local bearer token written by the running Antigravity bridge."""
-    token_path = (sandbox_dir or get_antigravity_sandbox_dir()) / ".bridge_token"
-    try:
-        if token_path.is_file():
-            token = token_path.read_text(encoding="utf-8").strip()
-            return token or None
-    except OSError as exc:
-        logger.warning("[Antigravity] Unable to read local bridge token %s: %s", token_path, exc)
+    candidates: list[Path] = []
+    if sandbox_dir is not None:
+        candidates.append(sandbox_dir / ".bridge_token")
+    run_dir = get_antigravity_run_dir()
+    candidates.append(run_dir / ".bridge_token")
+    candidates.append(run_dir / "sandbox" / ".bridge_token")
+    for token_path in candidates:
+        try:
+            if token_path.is_file():
+                token = token_path.read_text(encoding="utf-8").strip()
+                if token:
+                    return token
+        except OSError as exc:
+            logger.warning("[Antigravity] Unable to read local bridge token %s: %s", token_path, exc)
     return None
 
 
@@ -178,20 +192,32 @@ def is_antigravity_installed() -> bool:
 
 def _role_uses_antigravity(role_cfg: dict[str, Any]) -> bool:
     """Return True if a task_role configuration selects the antigravity/agy provider."""
+    from monika.core.config.antigravity_spec import is_antigravity_provider
+
     provider_val = role_cfg.get("provider")
-    if isinstance(provider_val, str) and provider_val.strip().lower() in ("antigravity", "agy"):
+    if isinstance(provider_val, str) and is_antigravity_provider(provider_val):
         return True
     if isinstance(provider_val, dict):
         for slot_prov in provider_val.values():
-            if isinstance(slot_prov, str) and slot_prov.strip().lower() in ("antigravity", "agy"):
+            if isinstance(slot_prov, str) and is_antigravity_provider(slot_prov):
                 return True
 
     for key, value in role_cfg.items():
-        if key in ("primary", "fallback_1", "fallback_2", "fallback_3", "fallback_4") or key.startswith("fallback_"):
-            if isinstance(value, str) and value.strip().lower().startswith(
-                ("antigravity:", "antigravity/", "agy:", "agy/")
-            ):
-                return True
+        if key in (
+            "primary",
+            "fallback",
+            "fallbacks",
+            "fallback_1",
+            "fallback_2",
+            "fallback_3",
+            "fallback_4",
+        ) or key.startswith("fallback_"):
+            items = value if isinstance(value, list) else [value]
+            for item in items:
+                if isinstance(item, str) and item.strip():
+                    lowered = item.strip().lower()
+                    if lowered.startswith(("antigravity:", "antigravity/", "antigravity@", "agy:", "agy/", "agy@")):
+                        return True
     return False
 
 
@@ -283,6 +309,8 @@ def check_antigravity_bridge_health(proxy_url: str | None = None, timeout: float
                 "tier": data.get("tier"),
                 "version": version,
                 "transport": transport,
+                "default_profile": data.get("default_profile", "default"),
+                "profiles": data.get("profiles") if isinstance(data.get("profiles"), dict) else {},
                 "cooldown_remaining": float(data.get("cooldown_remaining", 0.0) or 0.0),
                 "auth_halted": auth_halted,
                 "status_code": getattr(resp, "status", 200),
@@ -374,10 +402,35 @@ def _is_antigravity_bridge_pid(pid: int) -> bool:
         return False
 
 
+def _wait_pid_exit(pid: int, timeout_sec: float = 3.0) -> None:
+    if sys.platform == "win32":
+        return
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+
 def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
-    """Terminate only a verified antigravity bridge process tracked in sandbox `.bridge.pid`."""
-    pid_path = sandbox_dir / ".bridge.pid"
-    if not pid_path.is_file():
+    """Terminate only a verified antigravity bridge process tracked in `.bridge.pid`."""
+    run_dir = get_antigravity_run_dir()
+    pid_candidates: list[Path] = []
+    for cand in (sandbox_dir / ".bridge.pid", run_dir / ".bridge.pid", run_dir / "sandbox" / ".bridge.pid"):
+        if cand not in pid_candidates:
+            pid_candidates.append(cand)
+
+    pid_path = next((p for p in pid_candidates if p.is_file()), None)
+    if pid_path is None:
         return False
 
     try:
@@ -390,7 +443,10 @@ def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
         if not _is_antigravity_bridge_pid(pid):
             logger.warning("[Antigravity] Refusing PID %d cleanup: cmdline is not ACP bridge.", pid)
             return False
-        return _terminate_pid_tree(pid)
+        killed = _terminate_pid_tree(pid)
+        if killed:
+            _wait_pid_exit(pid, timeout_sec=3.0)
+        return killed
     finally:
         pid_path.unlink(missing_ok=True)
 
@@ -414,6 +470,9 @@ def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str
     clean_env = _build_agy_clean_env()
     clean_env["ANTIGRAVITY_PORT"] = str(port)
     clean_env["PYTHONUNBUFFERED"] = "1"
+    vault_key = os.environ.get("MONIKA_VAULT_KEY")
+    if vault_key:
+        clean_env["MONIKA_VAULT_KEY"] = vault_key
     if agy_path is not None:
         clean_env["ANTIGRAVITY_CLI_PATH"] = str(agy_path)
     for key in _BRIDGE_TUNING_ENV_KEYS:
@@ -424,7 +483,6 @@ def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str
 
 
 from monika.infrastructure.auth._antigravity_bridge_launcher import (
-    _prepare_isolated_probe_dirs as _prepare_isolated_probe_dirs,
     _wait_rpc_response as _wait_rpc_response,
     cleanup_ephemeral_session_artifacts as cleanup_ephemeral_session_artifacts,
     ensure_antigravity_bridge_running as ensure_antigravity_bridge_running,

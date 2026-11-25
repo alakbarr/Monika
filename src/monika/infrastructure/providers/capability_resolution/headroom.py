@@ -112,8 +112,10 @@ def resolve_effective_max_tokens(
     5. Respect caller requested_max_tokens when larger, clamped to hard ceiling.
     6. Safe lower bound default.
     """
+    from monika.core.config.antigravity_spec import base_provider_name
+
     clean_model = str(model_name).strip().lower() if isinstance(model_name, str) else ""
-    clean_prov = str(provider_name).strip().lower() if isinstance(provider_name, str) else ""
+    clean_prov = base_provider_name(provider_name) if isinstance(provider_name, str) else ""
 
     settings_max_tokens: Optional[int] = None
     if isinstance(settings, dict):

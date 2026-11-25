@@ -21,12 +21,14 @@ import time
 from typing import Any
 import uuid
 
+from monika.infrastructure.auth.acp_pool import ProfileWorkerPool
 from monika.infrastructure.auth.acp_protocol import (
     ACP_CLIENT_NAME,
     ACP_CLIENT_VERSION,
     ACPTurnResult,
     AVAILABLE_ACP_MODELS,
     BRIDGE_PROTOCOL_VERSION,
+    BRIDGE_VERSION_HEADER,
     BUSY_WAIT_SEC,
     BridgeState,
     BridgeUpstreamError,
@@ -38,6 +40,7 @@ from monika.infrastructure.auth.acp_protocol import (
     MAX_WORKER_REQUESTS,
     MIN_SPACING_SEC,
     PORT,
+    PROFILE_HEADER,
     SPACING_JITTER_SEC,
     _convert_messages_to_acp_prompt,
     _extract_model_family,
@@ -59,24 +62,27 @@ from monika.infrastructure.auth.acp_protocol import (
     write_bridge_token,
 )
 from monika.infrastructure.auth.acp_worker import AntigravityACPWorker
+from monika.infrastructure.auth.antigravity_bridge import get_antigravity_run_dir
 
 logger = logging.getLogger("monika.antigravity_bridge")
 
 _BRIDGE_AUTH_TOKEN: str | None = None
 _SERVER_START_TIME = time.monotonic()
 
-_STATE = BridgeState()
-_WORKER = AntigravityACPWorker(_STATE)
+_POOL = ProfileWorkerPool(load_from_settings=False)
+_STATE = _POOL.default_runtime().state
+_WORKER = _POOL.default_runtime().worker
 
 
-def _apply_model_cooldown(model_family: str | None, retry_after: int | None) -> int:
+def _apply_model_cooldown(model_family: str | None, retry_after: int | None, state: BridgeState | None = None) -> int:
+    target_state = state or _STATE
     duration = max(15, min(int(retry_after or 120), 1800))
     until = time.monotonic() + duration
-    with _STATE.state_lock:
+    with target_state.state_lock:
         if model_family:
-            _STATE.model_cooldowns[model_family] = max(_STATE.model_cooldowns.get(model_family, 0.0), until)
+            target_state.model_cooldowns[model_family] = max(target_state.model_cooldowns.get(model_family, 0.0), until)
         else:
-            _STATE.global_cooldown_until = max(_STATE.global_cooldown_until, until)
+            target_state.global_cooldown_until = max(target_state.global_cooldown_until, until)
     return duration
 
 
@@ -101,6 +107,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(encoded)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header(BRIDGE_VERSION_HEADER, BRIDGE_PROTOCOL_VERSION)
             if extra_headers:
                 for hk, hv in extra_headers.items():
                     self.send_header(hk, hv)
@@ -210,49 +217,41 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def _health_payload(self) -> dict[str, Any]:
-        now = time.monotonic()
-        with _STATE.state_lock:
-            active_cooldowns = [max(0.0, ts - now) for ts in _STATE.model_cooldowns.values() if ts > now]
-            if _STATE.global_cooldown_until > now:
-                active_cooldowns.append(_STATE.global_cooldown_until - now)
-            max_cd = round(max(active_cooldowns, default=0.0), 2)
-            authenticated = _STATE.authenticated
-            auth_halted = _STATE.auth_halted
-            auth_halt_reason = _STATE.auth_halt_reason
-            tier = _STATE.tier
-            agy_path = _STATE.agy_path or (str(find_agy_binary()) if find_agy_binary() else None)
+    def _resolve_request_target(self, raw_profile: str | None = None) -> tuple[BridgeState, AntigravityACPWorker]:
+        header_val = raw_profile if raw_profile is not None else self.headers.get(PROFILE_HEADER)
+        if header_val is None or not str(header_val).strip():
+            return _STATE, _WORKER
+        rt = _POOL.get_runtime(header_val)
+        if rt.profile_id == "default":
+            return _STATE, _WORKER
+        return rt.state, rt.worker
 
-        healthy = bool(agy_path) and authenticated and not auth_halted
-        status = "healthy" if healthy else "degraded"
-        msg = "OK" if healthy else (auth_halt_reason or "CLI not authenticated or agy binary unavailable")
-        active_fn = getattr(_WORKER, "active_turns_count", None)
-        raw_active = active_fn() if callable(active_fn) else 0
-        active_sessions = int(raw_active) if isinstance(raw_active, (int, float)) else 0
-        return {
-            "status": status,
-            "healthy": healthy,
-            "authenticated": authenticated,
-            "auth_halted": auth_halted,
-            "tier": tier,
-            "agy_path": agy_path,
-            "version": BRIDGE_PROTOCOL_VERSION,
-            "transport": "acp",
-            "max_concurrent": MAX_CONCURRENT_SESSIONS,
-            "active_sessions": active_sessions,
-            "cooldown_remaining": max_cd,
-            "uptime_seconds": round(now - _SERVER_START_TIME, 1),
-            "message": msg,
-        }
+    def _health_payload(self) -> dict[str, Any]:
+        agy_fallback = str(find_agy_binary()) if find_agy_binary() else None
+        return _POOL.health_payload(
+            _SERVER_START_TIME,
+            agy_fallback,
+            default_state_override=_STATE,
+            default_worker_override=_WORKER,
+        )
 
     def do_GET(self) -> None:
-        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        raw_path, _, query_str = self.path.partition("?")
+        path = raw_path.rstrip("/") or "/"
         if path in ("/health", "/v1/health"):
             self._send_json(200, self._health_payload())
             return
         if path in ("/models", "/v1/models"):
-            with _STATE.state_lock:
-                model_ids = list(_STATE.available_models)
+            from urllib.parse import parse_qs
+
+            q_prof = (parse_qs(query_str).get("profile") or [None])[0]
+            try:
+                target_state, _ = self._resolve_request_target(q_prof)
+            except BridgeUpstreamError as exc:
+                self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
+                return
+            with target_state.state_lock:
+                model_ids = list(target_state.available_models)
             self._send_json(
                 200,
                 {
@@ -272,12 +271,22 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         self._send_error_json(404, f"Unknown GET endpoint: {self.path}", code="not_found")
 
     def do_POST(self) -> None:
-        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        raw_path, _, query_str = self.path.partition("?")
+        path = raw_path.rstrip("/") or "/"
         if path == "/v1/auth/verify":
             if not self._check_bearer_auth():
                 return
+            from urllib.parse import parse_qs
+
+            q_prof = (parse_qs(query_str).get("profile") or [None])[0]
+            if q_prof is None and self.headers.get("Content-Length"):
+                body_opt = self._read_json_body()
+                if body_opt is None:
+                    return
+                q_prof = str(body_opt.get("profile") or "").strip() or None
             try:
-                res = _WORKER.probe_auth_session()
+                _, target_worker = self._resolve_request_target(q_prof)
+                res = target_worker.probe_auth_session()
                 self._send_json(200, {**self._health_payload(), **res})
             except BridgeUpstreamError as exc:
                 self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
@@ -288,6 +297,13 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             return
 
         if not self._check_bearer_auth():
+            return
+
+        try:
+            target_state, target_worker = self._resolve_request_target()
+        except BridgeUpstreamError as exc:
+            self._drain_request_body()
+            self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
             return
 
         body = self._read_json_body()
@@ -308,7 +324,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         tools_active = bool(tools) and str(tool_choice or "").strip().lower() != "none"
         response_format = body.get("response_format")
 
-        if not _STATE.admission_sem.acquire(blocking=False):
+        if not target_state.admission_sem.acquire(blocking=False):
             self._send_error_json(
                 429,
                 "429 model rate limit: Antigravity bridge queue saturated",
@@ -319,10 +335,10 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
 
         wait_budget = self._resolve_wait_budget()
         try:
-            if not self._acquire_execution_slot(wait_budget):
+            if not self._acquire_execution_slot(wait_budget, state=target_state):
                 return
             try:
-                wait_for = self._reserve_execution_window(model_family)
+                wait_for = self._reserve_execution_window(model_family, state=target_state)
                 if wait_for is None:
                     return
                 if wait_for > 0:
@@ -335,15 +351,23 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                     response_format=response_format,
                 )
                 if stream and not tools_active:
-                    self._execute_streaming_turn(resolved_model, model_family, prompt_blocks)
+                    self._execute_streaming_turn(
+                        resolved_model, model_family, prompt_blocks, state=target_state, worker=target_worker
+                    )
                 else:
                     self._execute_buffered_turn(
-                        resolved_model, model_family, prompt_blocks, stream=stream, tools_active=tools_active
+                        resolved_model,
+                        model_family,
+                        prompt_blocks,
+                        stream=stream,
+                        tools_active=tools_active,
+                        state=target_state,
+                        worker=target_worker,
                     )
             finally:
-                _STATE.execution_sem.release()
+                target_state.execution_sem.release()
         finally:
-            _STATE.admission_sem.release()
+            target_state.admission_sem.release()
 
     def _resolve_wait_budget(self) -> float:
         wait_budget = BUSY_WAIT_SEC
@@ -357,7 +381,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 logging.getLogger("monika.suppressed").debug("suppressed")
         return wait_budget
 
-    def _acquire_execution_slot(self, wait_budget: float) -> bool:
+    def _acquire_execution_slot(self, wait_budget: float, state: BridgeState | None = None) -> bool:
+        target_state = state or _STATE
         deadline = time.monotonic() + wait_budget
         while True:
             if self._is_client_disconnected():
@@ -365,9 +390,9 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            if _STATE.execution_sem.acquire(timeout=min(0.25, remaining)):
+            if target_state.execution_sem.acquire(timeout=min(0.25, remaining)):
                 if self._is_client_disconnected():
-                    _STATE.execution_sem.release()
+                    target_state.execution_sem.release()
                     return False
                 return True
         self._send_error_json(
@@ -378,12 +403,13 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         )
         return False
 
-    def _reserve_execution_window(self, model_family: str) -> float | None:
+    def _reserve_execution_window(self, model_family: str, state: BridgeState | None = None) -> float | None:
         import random
 
+        target_state = state or _STATE
         now = time.monotonic()
-        with _STATE.state_lock:
-            if _STATE.auth_halted:
+        with target_state.state_lock:
+            if target_state.auth_halted:
                 self._send_error_json(
                     403,
                     "403 permission denied: Antigravity model_entitlement halted",
@@ -391,7 +417,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 )
                 return None
 
-            model_cd = _STATE.model_cooldowns.get(model_family, 0.0)
+            model_cd = target_state.model_cooldowns.get(model_family, 0.0)
             if now < model_cd:
                 rem = max(1, int(model_cd - now))
                 self._send_error_json(
@@ -402,8 +428,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 )
                 return None
 
-            if now < _STATE.global_cooldown_until:
-                rem = max(1, int(_STATE.global_cooldown_until - now))
+            if now < target_state.global_cooldown_until:
+                rem = max(1, int(target_state.global_cooldown_until - now))
                 self._send_error_json(
                     429,
                     "429 model rate limit: Antigravity bridge global cooldown active",
@@ -413,7 +439,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 return None
 
             if MAX_REQUESTS_PER_HOUR > 0:
-                fam_q = _STATE.family_hourly_timestamps.setdefault(model_family, collections.deque())
+                fam_q = target_state.family_hourly_timestamps.setdefault(model_family, collections.deque())
                 cutoff = now - 3600.0
                 while fam_q and fam_q[0] <= cutoff:
                     fam_q.popleft()
@@ -431,9 +457,9 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             wait_for = 0.0
             if MIN_SPACING_SEC > 0:
                 jitter = random.uniform(0.0, SPACING_JITTER_SEC) if SPACING_JITTER_SEC > 0 else 0.0
-                target_start = max(now, _STATE.next_start_mono)
+                target_start = max(now, target_state.next_start_mono)
                 wait_for = target_start - now
-                _STATE.next_start_mono = target_start + MIN_SPACING_SEC + jitter
+                target_state.next_start_mono = target_start + MIN_SPACING_SEC + jitter
             return wait_for
 
     def _write_sse_event(self, payload: dict[str, Any] | str) -> None:
@@ -450,6 +476,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "close")
+        self.send_header(BRIDGE_VERSION_HEADER, BRIDGE_PROTOCOL_VERSION)
         self.end_headers()
 
     def _execute_streaming_turn(
@@ -457,7 +484,12 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         resolved_model: str,
         model_family: str,
         prompt_blocks: list[dict[str, Any]],
+        *,
+        state: BridgeState | None = None,
+        worker: AntigravityACPWorker | None = None,
     ) -> None:
+        target_state = state or _STATE
+        target_worker = worker or _WORKER
         chunk_id = f"chatcmpl-{uuid.uuid4().hex[:20]}"
         created = int(time.time())
         headers_sent = False
@@ -510,7 +542,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 flush_chunk(kind, txt)
 
         try:
-            turn = _WORKER.run_turn(
+            turn = target_worker.run_turn(
                 model_id=resolved_model,
                 prompt_blocks=prompt_blocks,
                 timeout_sec=float(DEFAULT_TIMEOUT_SEC),
@@ -519,7 +551,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             )
         except BridgeUpstreamError as exc:
             if exc.http_status == 429:
-                _apply_model_cooldown(exc.model_family or model_family, exc.retry_after)
+                _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
             if not headers_sent:
                 if exc.http_status != 499:
                     self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
@@ -562,9 +594,13 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         *,
         stream: bool,
         tools_active: bool,
+        state: BridgeState | None = None,
+        worker: AntigravityACPWorker | None = None,
     ) -> None:
+        target_state = state or _STATE
+        target_worker = worker or _WORKER
         try:
-            turn = _WORKER.run_turn(
+            turn = target_worker.run_turn(
                 model_id=resolved_model,
                 prompt_blocks=prompt_blocks,
                 timeout_sec=float(DEFAULT_TIMEOUT_SEC),
@@ -572,7 +608,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             )
         except BridgeUpstreamError as exc:
             if exc.http_status == 429:
-                _apply_model_cooldown(exc.model_family or model_family, exc.retry_after)
+                _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
             if exc.http_status != 499:
                 self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
             return
@@ -658,10 +694,12 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] [AntigravityACPBridge] %(message)s",
     )
 
+    _POOL.ensure_loaded()
     sandbox_dir = ensure_isolated_sandbox_dir()
     ensure_isolated_gemini_dir()
-    _BRIDGE_AUTH_TOKEN = write_bridge_token(sandbox_dir)
-    pid_path = _write_pid_file(sandbox_dir)
+    run_dir = get_antigravity_run_dir()
+    _BRIDGE_AUTH_TOKEN = write_bridge_token(run_dir)
+    pid_path = _write_pid_file(run_dir)
 
     try:
         _WORKER.ensure_ready(probe_auth=True)
@@ -682,9 +720,10 @@ def main() -> int:
     def _cleanup() -> None:
         try:
             _WORKER.shutdown()
+            _POOL.shutdown_all()
         finally:
             pid_path.unlink(missing_ok=True)
-            (sandbox_dir / ".bridge_token").unlink(missing_ok=True)
+            (run_dir / ".bridge_token").unlink(missing_ok=True)
 
     atexit.register(_cleanup)
     logger.info(

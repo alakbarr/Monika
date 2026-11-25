@@ -286,6 +286,123 @@
         "title": "AnalysisQualityRealtimeResponse",
         "type": "object"
       },
+      "AntigravityProfileStatusItem": {
+        "properties": {
+          "active_sessions": {
+            "default": 0,
+            "title": "Active Sessions",
+            "type": "integer"
+          },
+          "auth_halted": {
+            "default": false,
+            "title": "Auth Halted",
+            "type": "boolean"
+          },
+          "auth_method": {
+            "default": "oauth-personal",
+            "title": "Auth Method",
+            "type": "string"
+          },
+          "authenticated": {
+            "default": false,
+            "title": "Authenticated",
+            "type": "boolean"
+          },
+          "cooldown_remaining": {
+            "default": 0.0,
+            "title": "Cooldown Remaining",
+            "type": "number"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "healthy": {
+            "default": false,
+            "title": "Healthy",
+            "type": "boolean"
+          },
+          "max_concurrent": {
+            "default": 2,
+            "title": "Max Concurrent",
+            "type": "integer"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "storage_mode": {
+            "default": "isolated_file",
+            "title": "Storage Mode",
+            "type": "string"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          }
+        },
+        "required": [
+          "profile_id"
+        ],
+        "title": "AntigravityProfileStatusItem",
+        "type": "object"
+      },
+      "AntigravityProfilesResponse": {
+        "properties": {
+          "bridge_healthy": {
+            "default": false,
+            "title": "Bridge Healthy",
+            "type": "boolean"
+          },
+          "bridge_running": {
+            "default": false,
+            "title": "Bridge Running",
+            "type": "boolean"
+          },
+          "bridge_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bridge Version"
+          },
+          "default_profile": {
+            "default": "default",
+            "title": "Default Profile",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/AntigravityProfileStatusItem"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "title": "AntigravityProfilesResponse",
+        "type": "object"
+      },
       "AuthRoleResponse": {
         "properties": {
           "authenticated": {
@@ -11113,6 +11230,29 @@
         "summary": "Get Decision Dossier",
         "tags": [
           "Analysis"
+        ]
+      }
+    },
+    "/api/v1/antigravity/profiles": {
+      "get": {
+        "description": "Read-only status summary of isolated Antigravity ACP profiles.",
+        "operationId": "get_antigravity_profiles_api_v1_antigravity_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AntigravityProfilesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Antigravity Profiles",
+        "tags": [
+          "System",
+          "System"
         ]
       }
     },

@@ -697,8 +697,11 @@ def test_antigravity_bridge_paths_env_and_pid_branches(tmp_path: Path, monkeypat
     assert rdir == tmp_path / "temp" / "monika_antigravity_run"
     monkeypatch.setattr(ag_bridge.os, "chmod", lambda _p, _m: (_ for _ in ()).throw(OSError("chmod")))
     assert ag_bridge.get_antigravity_run_dir() == rdir
-    assert ag_bridge.get_antigravity_sandbox_dir() == rdir / "sandbox"
-    assert ag_bridge.get_antigravity_gemini_dir() == rdir / "gemini"
+    from monika.infrastructure.auth.antigravity_profiles import resolve_profile_paths
+
+    default_paths = resolve_profile_paths("default", run_dir=rdir)
+    assert ag_bridge.get_antigravity_sandbox_dir() == default_paths.sandbox_dir
+    assert ag_bridge.get_antigravity_gemini_dir() == default_paths.profile_root
 
     # get_antigravity_bridge_token
     sbx = tmp_path / "sbx_tok"
@@ -1220,3 +1223,149 @@ def test_acp_protocol_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
     # _select_deny_option with non-dict entry
     assert acp_proto._select_deny_option(["bad"]) == {"outcome": {"outcome": "cancelled"}}  # type: ignore[list-item]
+
+
+def test_antigravity_bridge_v3_and_launcher_remaining_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _orig_monotonic = ag_bridge.time.monotonic
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from monika.core.config.antigravity_spec import AntigravityProfileConfig
+
+    # get_antigravity_bridge_token fallback to run_dir
+    run_dir = tmp_path / "run_tok"
+    run_dir.mkdir()
+    (run_dir / ".bridge_token").write_text("run-dir-tok\n", encoding="utf-8")
+    monkeypatch.setattr(ag_bridge, "get_antigravity_run_dir", lambda: run_dir)
+    assert ag_bridge.get_antigravity_bridge_token() == "run-dir-tok"
+    assert ag_bridge.get_antigravity_bridge_token(tmp_path / "empty_sbx") == "run-dir-tok"
+    # Same path deduplication in candidates
+    assert ag_bridge.get_antigravity_bridge_token(run_dir) == "run-dir-tok"
+
+    # _role_uses_antigravity with non-string items
+    assert ag_bridge._role_uses_antigravity({"fallbacks": [123, "", "openai:gpt-5"]}) is False
+
+    # _wait_pid_exit POSIX early return & timeout SIGKILL fallback
+    monkeypatch.setattr(ag_bridge.sys, "platform", "linux")
+    monkeypatch.setattr(ag_bridge.time, "sleep", lambda _s: None)
+    kill_calls: list[tuple[int, int]] = []
+
+    def _kill_gone(pid: int, sig: int) -> None:
+        kill_calls.append((pid, sig))
+        if len(kill_calls) >= 2:
+            raise OSError("gone")
+
+    monkeypatch.setattr(ag_bridge.os, "kill", _kill_gone)
+    ag_bridge._wait_pid_exit(999, timeout_sec=1.0)
+    assert len(kill_calls) == 2
+
+    # Deadline expired -> killpg OSError -> kill SIGKILL OSError
+    ticks = iter([0.0, 0.1, 5.0])
+    monkeypatch.setattr(ag_bridge.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(ag_bridge.signal, "SIGKILL", 9, raising=False)
+    monkeypatch.setattr(
+        ag_bridge.os, "kill", lambda pid, sig: (_ for _ in ()).throw(OSError("no")) if sig == 9 else None
+    )
+    monkeypatch.setattr(ag_bridge.os, "getpgid", lambda pid: pid, raising=False)
+    monkeypatch.setattr(
+        ag_bridge.os, "killpg", lambda pgid, sig: (_ for _ in ()).throw(OSError("no pg")), raising=False
+    )
+    ag_bridge._wait_pid_exit(999, timeout_sec=1.0)
+    monkeypatch.setattr(ag_bridge.sys, "platform", "win32")
+
+    # _kill_tracked_bridge_pid missing file, duplicate candidate, and killed=False
+    assert ag_bridge._kill_tracked_bridge_pid(run_dir) is False
+    (run_dir / ".bridge.pid").write_text("4321", encoding="utf-8")
+    monkeypatch.setattr(ag_bridge, "_is_antigravity_bridge_pid", lambda _pid: True)
+    monkeypatch.setattr(ag_bridge, "_terminate_pid_tree", lambda _pid: False)
+    assert ag_bridge._kill_tracked_bridge_pid(run_dir) is False
+
+    # _build_bridge_process_env forwards MONIKA_VAULT_KEY
+    monkeypatch.setenv("MONIKA_VAULT_KEY", "vault-secret-for-test")
+    benv = ag_bridge._build_bridge_process_env(8877, None)
+    assert benv["MONIKA_VAULT_KEY"] == "vault-secret-for-test"
+
+    # ensure_isolated_gemini_dir(prune_existing=False)
+    g2 = tmp_path / "gem_noprune"
+    assert launcher.ensure_isolated_gemini_dir(g2, prune_existing=False) == g2
+
+    # probe_agy_cli_auth_status: v2->v1 fallback + gemini-api-key authenticate ok & error
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ag_bridge, "find_agy_binary", lambda: fake_agy)
+    monkeypatch.setattr(ag_bridge, "_terminate_pid_tree", lambda _pid: True)
+    monkeypatch.setattr(ag_bridge.time, "monotonic", _orig_monotonic)
+    monkeypatch.setattr("monika.infrastructure.auth.antigravity_profiles.harden_private_path", lambda *a, **kw: None)
+
+    def _run_probe_case(auth_err: bool, both_init_fail: bool = False) -> dict[str, Any]:
+        in_r, in_w = os.pipe()
+        out_r, out_w = os.pipe()
+
+        class _P:
+            pid = 555
+
+            def __init__(self) -> None:
+                self.stdin = os.fdopen(in_w, "w", encoding="utf-8", buffering=1)
+                self.stdout = os.fdopen(out_r, "r", encoding="utf-8", buffering=1)
+                self._ci = os.fdopen(in_r, "r", encoding="utf-8", buffering=1)
+                self._co = os.fdopen(out_w, "w", encoding="utf-8", buffering=1)
+                threading.Thread(target=self._loop, daemon=True).start()
+
+            def poll(self) -> int | None:
+                return 0
+
+            def _loop(self) -> None:
+                while True:
+                    line = self._ci.readline()
+                    if not line:
+                        break
+                    req = json.loads(line)
+                    m, rid = req.get("method"), req.get("id")
+                    if m == "initialize" and (both_init_fail or req["params"]["protocolVersion"] == 2):
+                        resp = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "v2 unsupported"}}
+                    elif m == "initialize":
+                        resp = {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}}
+                    elif m == "authenticate":
+                        resp = (
+                            {"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "invalid api key"}}
+                            if auth_err
+                            else {"jsonrpc": "2.0", "id": rid, "result": {}}
+                        )
+                    elif m == "session/new":
+                        resp = {
+                            "jsonrpc": "2.0",
+                            "id": rid,
+                            "result": {"sessionId": "s1", "_meta": {"antigravity": {"tier": {"name": "API"}}}},
+                        }
+                    else:
+                        resp = {"jsonrpc": "2.0", "id": rid, "result": {}}
+                    self._co.write(json.dumps(resp) + "\n")
+                    self._co.flush()
+                self._ci.close()
+                self._co.close()
+
+        monkeypatch.setenv("ANTIGRAVITY_GEMINI_API_KEY", "AIzaProbeTestKey123")
+        spec_api = AntigravityProfileConfig(auth_method="gemini-api-key", api_key_env="ANTIGRAVITY_GEMINI_API_KEY")
+        monkeypatch.setattr(ag_bridge.subprocess, "Popen", lambda *_a, **_kw: _P())
+        return launcher.probe_agy_cli_auth_status(timeout=5.0, profile=spec_api, profile_id="api_p")
+
+    r_auth_err = _run_probe_case(auth_err=True)
+    assert r_auth_err["authenticated"] is False and "invalid api key" in r_auth_err["message"]
+    r_both_fail = _run_probe_case(auth_err=False, both_init_fail=True)
+    assert r_both_fail["authenticated"] is True
+    r_auth_ok = _run_probe_case(auth_err=False)
+    assert r_auth_ok["authenticated"] is True and r_auth_ok["tier"] == "API"
+
+    # ensure_antigravity_bridge_running swallows retire_stale_runtime_temp_dirs exception
+    with (
+        patch(
+            "monika.infrastructure.auth.antigravity_profiles.retire_stale_runtime_temp_dirs", side_effect=OSError("tmp")
+        ),
+        patch.object(
+            ag_bridge,
+            "check_antigravity_bridge_health",
+            side_effect=[{"running": False}, {"running": False}, {"running": True, "healthy": True}],
+        ),
+        patch.object(ag_bridge.subprocess, "Popen", return_value=SimpleNamespace(pid=777, poll=lambda: None)),
+        patch.object(ag_bridge.time, "sleep", lambda _s: None),
+    ):
+        assert launcher.ensure_antigravity_bridge_running() is True

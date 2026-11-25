@@ -65,12 +65,24 @@ def check_antigravity_bridge_health(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().check_antigravity_bridge_health(*args, **kwargs)
 
 
+def clear_isolated_profile_tokens(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().clear_isolated_profile_tokens(*args, **kwargs)
+
+
 def clear_oauth_accounts(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().clear_oauth_accounts(*args, **kwargs)
 
 
+def cross_process_auth_lock(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().cross_process_auth_lock(*args, **kwargs)
+
+
 def delete_oauth_tokens(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().delete_oauth_tokens(*args, **kwargs)
+
+
+def ensure_isolated_profile_dir(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().ensure_isolated_profile_dir(*args, **kwargs)
 
 
 def exchange_codex_code(*args: Any, **kwargs: Any) -> Any:
@@ -113,6 +125,10 @@ def poll_codex_authorization(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().poll_codex_authorization(*args, **kwargs)
 
 
+def prepare_profile_environment(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().prepare_profile_environment(*args, **kwargs)
+
+
 def probe_agy_cli_auth_status(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().probe_agy_cli_auth_status(*args, **kwargs)
 
@@ -123,6 +139,10 @@ def read_codex_cli_credentials(*args: Any, **kwargs: Any) -> Any:
 
 def request_codex_device_code(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().request_codex_device_code(*args, **kwargs)
+
+
+def resolve_profile_paths(*args: Any, **kwargs: Any) -> Any:
+    return _get_auth().resolve_profile_paths(*args, **kwargs)
 
 
 def save_oauth_tokens(*args: Any, **kwargs: Any) -> Any:
@@ -154,10 +174,12 @@ def handle_auth_command(args) -> int:
         provider = getattr(args, "provider", None)
         api_key = getattr(args, "api_key", None)
         no_input = bool(getattr(args, "no_input", False))
-        return login_provider(provider, api_key=api_key, no_input=no_input)
+        profile = str(getattr(args, "profile", "default") or "default")
+        return login_provider(provider, api_key=api_key, no_input=no_input, profile=profile)
     if action == "logout":
         provider = getattr(args, "provider", None)
-        return logout_provider(provider)
+        profile = str(getattr(args, "profile", "default") or "default")
+        return logout_provider(provider, profile=profile)
 
     console.print(f"{stamp_err('ERROR')} Unknown auth action: {action}")
     return 1
@@ -218,10 +240,20 @@ def show_auth_status() -> int:
         oc_detail = "Run 'monika auth login opencode'"
     table.add_row("OpenCode Go", "OpenCode Go / Zen ($10)", oc_status, oc_expiry, oc_detail)
 
-    # 3. Google Antigravity (Official ACP CLI)
+    # 3. Google Antigravity (Official ACP CLI — Isolated Multi-Profile)
+    from monika.core.config.antigravity_spec import resolve_configured_antigravity_profiles
+
+    try:
+        from monika.core.config.settings import load_settings
+
+        ag_profiles = resolve_configured_antigravity_profiles(load_settings().get("llm"))
+    except Exception:
+        ag_profiles = resolve_configured_antigravity_profiles(None)
+
     legacy_accounts = get_oauth_accounts("antigravity")
     legacy_rec = get_oauth_tokens("antigravity")
     health = check_antigravity_bridge_health(timeout=0.6)
+    live_profiles = health.get("profiles") if isinstance(health.get("profiles"), dict) else {}
     installed = is_antigravity_installed()
     agy_bin = find_agy_binary()
     legacy_note = (
@@ -229,27 +261,42 @@ def show_auth_status() -> int:
         if (legacy_accounts or legacy_rec)
         else ""
     )
-    if health.get("running") and health.get("authenticated"):
-        tier_txt = health.get("tier") or "ACP Connected"
-        agy_status = f"[{GREEN}]ONLINE ({tier_txt})[/]"
-        agy_expiry = f"[{GREEN}]Official CLI Session[/]"
-        agy_detail = f"[{GREEN}]{health.get('proxy_url') or DEFAULT_ANTIGRAVITY_PROXY_URL}[/]{legacy_note}"
-    elif installed:
-        cli_probe = probe_agy_cli_auth_status(timeout=8.0)
-        if cli_probe.get("authenticated"):
-            tier_txt = cli_probe.get("tier") or "Authenticated"
-            agy_status = f"[{GREEN}]AUTHENTICATED ({tier_txt})[/]"
-            agy_expiry = f"[{GREEN}]Official CLI Session[/]"
-            agy_detail = f"[{MUTED}]Bridge idle (auto-starts on run); CLI: {agy_bin}[/]{legacy_note}"
+
+    for pid, spec in ag_profiles.items():
+        row_label = "Antigravity" if pid == "default" else f"Antigravity@{pid}"
+        proto_label = f"ACP ({spec.auth_method}, {spec.storage_mode})"
+        live = live_profiles.get(pid) if isinstance(live_profiles.get(pid), dict) else None
+        if not spec.enabled:
+            agy_status = f"[{MUTED}]DISABLED[/]"
+            agy_expiry = "—"
+            agy_detail = f"Profile '{pid}' disabled in settings.yaml"
+        elif live and live.get("authenticated"):
+            tier_txt = live.get("tier") or "ACP Connected"
+            agy_status = f"[{GREEN}]ONLINE ({tier_txt})[/]"
+            agy_expiry = f"[{GREEN}]Isolated Session[/]"
+            agy_detail = f"[{GREEN}]{health.get('proxy_url') or DEFAULT_ANTIGRAVITY_PROXY_URL}[/]{legacy_note if pid == 'default' else ''}"
+        elif pid == "default" and health.get("running") and health.get("authenticated"):
+            tier_txt = health.get("tier") or "ACP Connected"
+            agy_status = f"[{GREEN}]ONLINE ({tier_txt})[/]"
+            agy_expiry = f"[{GREEN}]Isolated Session[/]"
+            agy_detail = f"[{GREEN}]{health.get('proxy_url') or DEFAULT_ANTIGRAVITY_PROXY_URL}[/]{legacy_note}"
+        elif installed:
+            cli_probe = probe_agy_cli_auth_status(timeout=8.0, profile=spec, profile_id=pid)
+            if cli_probe.get("authenticated"):
+                tier_txt = cli_probe.get("tier") or "Authenticated"
+                agy_status = f"[{GREEN}]AUTHENTICATED ({tier_txt})[/]"
+                agy_expiry = f"[{GREEN}]Isolated Session[/]"
+                agy_detail = f"[{MUTED}]Bridge idle (auto-starts on run); CLI: {agy_bin}[/]{legacy_note if pid == 'default' else ''}"
+            else:
+                agy_status = f"[{YELLOW}]READY TO LOGIN[/]"
+                agy_expiry = f"[{MUTED}]{agy_bin or get_antigravity_home()}[/]"
+                prof_flag = "" if pid == "default" else f" --profile {pid}"
+                agy_detail = f"Run 'monika auth login antigravity{prof_flag}'{legacy_note if pid == 'default' else ''}"
         else:
-            agy_status = f"[{YELLOW}]READY TO LOGIN[/]"
-            agy_expiry = f"[{MUTED}]{agy_bin or get_antigravity_home()}[/]"
-            agy_detail = f"Run 'monika auth login antigravity' or 'agy acp --login'{legacy_note}"
-    else:
-        agy_status = f"[{MUTED}]NOT INSTALLED[/]"
-        agy_expiry = "—"
-        agy_detail = f"Install Antigravity CLI ('agy') & run 'agy acp --login'{legacy_note}"
-    table.add_row("Antigravity", "Official ACP CLI (agy)", agy_status, agy_expiry, agy_detail)
+            agy_status = f"[{MUTED}]NOT INSTALLED[/]"
+            agy_expiry = "—"
+            agy_detail = f"Install Antigravity CLI ('agy') & run 'monika auth login antigravity'{legacy_note if pid == 'default' else ''}"
+        table.add_row(row_label, proto_label, agy_status, agy_expiry, agy_detail)
 
     # 4. Claude (Official Anthropic API Key)
     api_key = vault.get_secret("ANTHROPIC_API_KEY")
@@ -324,6 +371,7 @@ def login_provider(
     provider: Optional[str],
     api_key: Optional[str] = None,
     no_input: bool = False,
+    profile: str = "default",
 ) -> int:
     """Authenticate with a specific subscription provider."""
     _ensure_auth_imported()
@@ -346,7 +394,7 @@ def login_provider(
     elif p in ("codex", "chatgpt", "openai"):
         return _login_codex()
     elif p in ("antigravity", "agy"):
-        return _login_antigravity(no_input=no_input)
+        return _login_antigravity(no_input=no_input, profile=profile)
     elif p == "gemini":
         console.print(
             f"{stamp_info('INFO')} Google AI Studio Gemini uses API keys (`GEMINI_API_KEY` / `GEMINI_API_KEYS` in `.env`)."
@@ -390,13 +438,13 @@ def _login_codex() -> int:
     return login_codex()
 
 
-def _login_antigravity(no_input: bool = False) -> int:
+def _login_antigravity(no_input: bool = False, profile: str = "default") -> int:
     from monika.interfaces.cli.commands.auth_providers import login_antigravity
 
-    return login_antigravity(no_input=no_input)
+    return login_antigravity(no_input=no_input, profile=profile)
 
 
-def logout_provider(provider: Optional[str]) -> int:
+def logout_provider(provider: Optional[str], profile: str = "default") -> int:
     from monika.interfaces.cli.commands.auth_providers import logout_provider as _logout
 
-    return _logout(provider)
+    return _logout(provider, profile=profile)

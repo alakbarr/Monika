@@ -145,7 +145,20 @@ def test_login_antigravity_purges_legacy_and_runs_official_cli():
         assert login_provider("antigravity") == 0
         mock_clear_acc.assert_called_once_with("antigravity")
         mock_del_tok.assert_called_once_with("antigravity")
-        mock_run.assert_called_once_with([str(fake_agy), "acp", "--login"], check=False)
+        agy_calls = [
+            call
+            for call in mock_run.call_args_list
+            if call.args and call.args[0] and str(fake_agy) == str(call.args[0][0])
+        ]
+        assert len(agy_calls) == 1
+        cmd_arg = agy_calls[0].args[0]
+        assert cmd_arg[:2] == [str(fake_agy), "acp"]
+        assert "--gemini-dir" in cmd_arg
+        assert "--login" in cmd_arg
+        assert agy_calls[0].kwargs["check"] is False
+        run_env = agy_calls[0].kwargs["env"]
+        assert run_env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
+        assert "GEMINI_HOME" in run_env
 
 
 def test_login_antigravity_no_input_and_missing_binary():

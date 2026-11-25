@@ -4,6 +4,7 @@ import type {
   ActivityLogItem,
   AnalysisItem,
   AnalysisQualityRealtimeResponse,
+  AntigravityProfilesResponse,
   AuthRoleResponse,
   BriefResponse,
   ContextTrackerResponse,
@@ -48,6 +49,7 @@ export const coreAndTradingApi = {
   brief: () => apiGet<BriefResponse>('/brief'),
   risk: () => apiGet<RiskStateResponse>('/risk'),
   geminiQuota: () => apiGet<GeminiQuotaResponse>('/gemini-quota'),
+  antigravityProfiles: () => apiGet<AntigravityProfilesResponse>('/antigravity/profiles'),
   decisionDistribution: () => apiGet<Record<string, DecisionDistributionSymbolStats>>('/decision-distribution'),
   analysisQuality: () => apiGet<AnalysisQualityRealtimeResponse>('/analysis-quality-realtime'),
 

@@ -37,6 +37,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await coreAndTradingApi.brief();
     await coreAndTradingApi.risk();
     await coreAndTradingApi.geminiQuota();
+    await coreAndTradingApi.antigravityProfiles();
     await coreAndTradingApi.decisionDistribution();
     await coreAndTradingApi.analysisQuality();
     await coreAndTradingApi.tokensSummary();

@@ -20,6 +20,7 @@ from monika.interfaces.dashboard.rbac import Role, require_role, require_role_de
 from monika.interfaces.dashboard.routes.common import _start_time
 from monika.interfaces.dashboard.schemas import (
     ActionStatusResponse,
+    AntigravityProfilesResponse,
     AuthRoleResponse,
     BriefResponse,
     GeminiQuotaResponse,
@@ -132,6 +133,19 @@ async def get_gemini_quota():
         err_id = uuid.uuid4().hex[:8]
         logger.error(f"Failed to get gemini quota [ErrorID: {err_id}]: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get gemini quota (error_id={err_id})")
+
+
+@router.get(
+    "/antigravity/profiles",
+    response_model=AntigravityProfilesResponse,
+    tags=["System"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
+async def get_antigravity_profiles():
+    """Read-only status summary of isolated Antigravity ACP profiles."""
+    from monika.application.services.dashboard_query_service import DashboardQueryService
+
+    return await DashboardQueryService.get_antigravity_profiles_summary()
 
 
 @router.get(

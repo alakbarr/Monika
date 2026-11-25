@@ -32,6 +32,9 @@ def resolve_effective_context_window(
     clean_prov = str(provider_name).strip().lower() if isinstance(provider_name, str) else ""
 
     # Tier 2: Settings override
+    from monika.core.config.antigravity_spec import base_provider_name
+
+    clean_prov_lookup = base_provider_name(clean_prov) if clean_prov else ""
     if isinstance(settings, dict):
         llm_cfg = settings.get("llm", {})
         if isinstance(llm_cfg, dict):
@@ -41,8 +44,8 @@ def resolve_effective_context_window(
                 if isinstance(m_entry, dict) and "context_window" in m_entry:
                     return int(m_entry["context_window"])
             provs_cfg = llm_cfg.get("providers", {})
-            if isinstance(provs_cfg, dict) and clean_prov in provs_cfg:
-                p_entry = provs_cfg[clean_prov]
+            if isinstance(provs_cfg, dict) and clean_prov_lookup in provs_cfg:
+                p_entry = provs_cfg[clean_prov_lookup]
                 if isinstance(p_entry, dict) and "context_window" in p_entry:
                     return int(p_entry["context_window"])
         if "context_window" in settings and isinstance(settings["context_window"], int):
@@ -199,7 +202,9 @@ def map_effort_for_model(
             lvl, lvl if lvl in ("low", "medium", "high") else "medium"
         )
 
-    if clean_prov in ("antigravity", "agy"):
+    from monika.core.config.antigravity_spec import is_antigravity_provider
+
+    if is_antigravity_provider(clean_prov):
         if "hydrogen" in clean_model:
             return {"minimal": "low", "max": "xhigh"}.get(
                 lvl, lvl if lvl in ("low", "medium", "high", "xhigh") else "medium"

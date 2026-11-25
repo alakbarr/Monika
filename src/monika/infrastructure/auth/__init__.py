@@ -21,6 +21,13 @@ from monika.infrastructure.auth.antigravity_bridge import (
     is_antigravity_needed_in_settings,
     probe_agy_cli_auth_status,
 )
+from monika.infrastructure.auth.antigravity_profiles import (
+    APP_DATA_DIR_NAME,
+    clear_isolated_profile_tokens,
+    ensure_isolated_profile_dir,
+    prepare_profile_environment,
+    resolve_profile_paths,
+)
 from monika.infrastructure.auth.codex_device_flow import (
     CODEX_OAUTH_CLIENT_ID,
     CodexCredentials,
@@ -39,6 +46,7 @@ from monika.infrastructure.auth.codex_device_flow import (
 )
 from monika.infrastructure.auth.oauth_store import (
     clear_oauth_accounts,
+    cross_process_auth_lock,
     decode_jwt_claims,
     delete_oauth_account,
     delete_oauth_tokens,
@@ -90,6 +98,7 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
 
 
 __all__ = [
+    "APP_DATA_DIR_NAME",
     "BRIDGE_PROTOCOL_VERSION",
     "CODEX_OAUTH_CLIENT_ID",
     "CodexCredentials",
@@ -98,12 +107,15 @@ __all__ = [
     "async_refresh_codex_token",
     "async_resolve_codex_credentials",
     "check_antigravity_bridge_health",
+    "clear_isolated_profile_tokens",
     "clear_oauth_accounts",
+    "cross_process_auth_lock",
     "decode_jwt_claims",
     "delete_oauth_account",
     "delete_oauth_tokens",
     "detect_subscription_provider_flags",
     "ensure_antigravity_bridge_running",
+    "ensure_isolated_profile_dir",
     "exchange_codex_code",
     "extract_codex_account_id",
     "find_agy_binary",
@@ -121,12 +133,14 @@ __all__ = [
     "is_token_expiring",
     "list_authenticated_providers",
     "poll_codex_authorization",
+    "prepare_profile_environment",
     "probe_agy_cli_auth_status",
     "read_codex_cli_credentials",
     "refresh_codex_token",
     "request_codex_device_code",
     "resolve_codex_access_token",
     "resolve_codex_credentials",
+    "resolve_profile_paths",
     "save_oauth_account",
     "save_oauth_tokens",
 ]

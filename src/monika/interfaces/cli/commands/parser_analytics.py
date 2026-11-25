@@ -168,8 +168,15 @@ def register_analytics_subparsers(subparsers: Any) -> None:
     login_p.add_argument("provider", nargs="?", default=None, choices=provider_choices, help="Provider name to login")
     login_p.add_argument("--api-key", default=None, dest="api_key", help="Provide API key non-interactively")
     login_p.add_argument("--no-input", action="store_true", dest="no_input", help="Disable interactive prompts")
+    login_p.add_argument(
+        "--profile",
+        default="default",
+        dest="profile",
+        help="Profile ID for multi-profile providers (e.g. antigravity)",
+    )
     logout_p = auth_sub.add_parser("logout", help="Log out and clear stored tokens for a provider")
     logout_p.add_argument("provider", choices=provider_choices, help="Provider name to logout")
+    logout_p.add_argument("--profile", default="default", dest="profile", help="Profile ID to log out")
 
     ha_parser = subparsers.add_parser("harness-audit", help="Run hermetic agent-harness invariant audit")
     ha_parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print full report as JSON")

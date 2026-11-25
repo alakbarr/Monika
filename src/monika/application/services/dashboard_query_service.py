@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime, timedelta, timezone
 import logging
 import os
@@ -157,6 +158,77 @@ class DashboardQueryService:
                     float(lite_usage.get("used", 0)) / max(float(lite_usage.get("max_rpd", 1)), 1.0) * 100, 1
                 ),
             },
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+    @staticmethod
+    async def get_antigravity_profiles_summary() -> Dict[str, Any]:
+        from monika.core.config.antigravity_spec import resolve_configured_antigravity_profiles
+        from monika.core.config.settings import load_settings
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+        try:
+            cfg = load_settings()
+        except Exception:
+            cfg = {}
+        configured = resolve_configured_antigravity_profiles(cfg.get("llm") if isinstance(cfg, dict) else None)
+
+        health: Dict[str, Any] = {}
+        try:
+            runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
+            async with asyncio.timeout(2.0):
+                raw_health = await asyncio.to_thread(runtime_ops.check_antigravity_bridge_health)
+                if isinstance(raw_health, dict):
+                    health = dict(raw_health)
+        except Exception:
+            health = {}
+
+        raw_profiles = health.get("profiles")
+        live_profiles: Dict[str, Any] = raw_profiles if isinstance(raw_profiles, dict) else {}
+        items: List[Dict[str, Any]] = []
+        for pid, spec in configured.items():
+            live = live_profiles.get(pid) if isinstance(live_profiles.get(pid), dict) else None
+            if live is not None:
+                items.append(
+                    {
+                        "profile_id": pid,
+                        "auth_method": str(live.get("auth_method") or spec.auth_method),
+                        "storage_mode": str(live.get("storage_mode") or spec.storage_mode),
+                        "enabled": bool(live.get("enabled", spec.enabled)),
+                        "healthy": bool(live.get("healthy", False)),
+                        "authenticated": bool(live.get("authenticated", False)),
+                        "auth_halted": bool(live.get("auth_halted", False)),
+                        "tier": live.get("tier"),
+                        "active_sessions": int(live.get("active_sessions") or 0),
+                        "max_concurrent": int(live.get("max_concurrent") or 2),
+                        "cooldown_remaining": float(live.get("cooldown_remaining") or 0.0),
+                        "message": str(live.get("message") or ""),
+                    }
+                )
+            else:
+                items.append(
+                    {
+                        "profile_id": pid,
+                        "auth_method": spec.auth_method,
+                        "storage_mode": spec.storage_mode,
+                        "enabled": spec.enabled,
+                        "healthy": False,
+                        "authenticated": False,
+                        "auth_halted": False,
+                        "tier": None,
+                        "active_sessions": 0,
+                        "max_concurrent": 2,
+                        "cooldown_remaining": 0.0,
+                        "message": "Disabled" if not spec.enabled else "Bridge idle",
+                    }
+                )
+
+        return {
+            "bridge_running": bool(health.get("running", False)),
+            "bridge_healthy": bool(health.get("healthy", False)),
+            "bridge_version": str(health["version"]) if health.get("version") else None,
+            "default_profile": str(health.get("default_profile") or "default"),
+            "profiles": items,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 

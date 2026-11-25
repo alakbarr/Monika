@@ -458,6 +458,20 @@
   - `class TradingConfig(SubscriptableConfig)`
   - `class UIConfig(SubscriptableConfig)`
 
+#### `antigravity_spec.py` - *Canonical Antigravity multi-profile configuration specs, parsers, and ToS policy validators.*
+- **Path**: [`src/monika/core/config/antigravity_spec.py`](src/monika/core/config/antigravity_spec.py)
+- **Classes**:
+  - `class AntigravityProfileConfig(BaseModel)`: Strict configuration schema for an isolated Antigravity ACP profile.
+    - `get(key: str, default: Any) -> Any`
+- **Top-Level Functions**:
+  - `validate_profile_id(raw: str) -> str`: Validate and normalize an Antigravity profile identifier.
+  - `parse_antigravity_provider_spec(raw: str) -> tuple[str, str | None]`: Parse provider string into `(base_provider, profile_id)` where `profile_id` is None for non-Antigravity.
+  - `base_provider_name(raw: str) -> str`: Return canonical base provider name (`antigravity` for any Antigravity profile spec).
+  - `is_antigravity_provider(raw: str) -> bool`: Return True if `raw` denotes Antigravity (`antigravity`, `agy`, or `@<profile>`).
+  - `canonical_antigravity_provider(profile_id: str | None) -> str`: Format canonical provider identifier for a given Antigravity profile ID.
+  - `resolve_configured_antigravity_profiles(llm_cfg: Mapping[str, Any] | None) -> dict[str, AntigravityProfileConfig]`: Validate and resolve configured Antigravity profiles, always including `default` first.
+  - `validate_antigravity_role_policies(llm_cfg: Mapping[str, Any]) -> None`: Enforce profile existence and forbid automated failover across distinct `oauth-personal` profiles.
+
 #### `atomic_writer.py` - *Atomic YAML configuration writer with comment preservation, fsync, and automatic backups.*
 - **Path**: [`src/monika/core/config/atomic_writer.py`](src/monika/core/config/atomic_writer.py)
 - **Classes**:
@@ -13832,6 +13846,19 @@
   - `probe_agy_cli_auth_status(timeout: float, profile: Any, profile_id: str) -> dict[str, Any]`: Verify official Antigravity CLI login status via a zero-inference
   - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
+#### `acp_pool.py` - *Lazy multi-profile worker pool for the multiplexed Antigravity ACP bridge.*
+- **Path**: [`src/monika/infrastructure/auth/acp_pool.py`](src/monika/infrastructure/auth/acp_pool.py)
+- **Classes**:
+  - `class ProfileRuntime`: Isolated runtime state, worker, and per-profile initialization lock.
+  - `class ProfileWorkerPool`: Coordinates lazy per-profile `AntigravityACPWorker` instances inside one bridge daemon.
+    - `__init__(profiles: Mapping[str, AntigravityProfileConfig] | None) -> None`
+    - `ensure_loaded() -> None` - *Lazily load configured profiles from settings on first daemon request or boot.*
+    - `default_runtime() -> ProfileRuntime`
+    - `get_runtime(raw_profile_id: str | None) -> ProfileRuntime`
+    - `probe_default_on_boot() -> None`
+    - `health_payload(server_start_time: float, agy_path_fallback: str | None) -> dict[str, Any]`
+    - `shutdown_all() -> None`
+
 #### `acp_protocol.py` - *Protocol constants, model normalization, sandbox helpers, and payload codecs for Antigravity ACP Bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_protocol.py`](src/monika/infrastructure/auth/acp_protocol.py)
 - **Classes**:
@@ -13884,6 +13911,24 @@
   - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings explicitly enable or actively reference the Antigravity provider.
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
   - `terminate_pid_tree(pid: int | None) -> bool`: Terminate a spawned process tree safely by PID.
+
+#### `antigravity_profiles.py` - *Isolated multi-profile storage, environment preparation, hygiene checks, and read-only SQLite outcome inspection.*
+- **Path**: [`src/monika/infrastructure/auth/antigravity_profiles.py`](src/monika/infrastructure/auth/antigravity_profiles.py)
+- **Classes**:
+  - `class ProfilePaths`: Resolved isolated filesystem paths and cross-process lock key for an Antigravity profile.
+- **Top-Level Functions**:
+  - `resolve_profile_paths(profile_id: str, run_dir: Path | None) -> ProfilePaths`: Resolve deterministic, Windows MAX_PATH-safe isolated directories for `profile_id`.
+  - `assert_safe_managed_path(path: Path, root: Path) -> None`: Verify `path` stays strictly inside `root` without symlinks or Windows NTFS junctions.
+  - `harden_private_path(path: Path) -> None`: Restrict permissions on private Antigravity profile files and directories.
+  - `verify_profile_hygiene(paths: ProfilePaths) -> None`: Fail closed if profile config contains unexpected hooks or MCP server definitions.
+  - `ensure_isolated_profile_dir(spec: AntigravityProfileConfig, paths: ProfilePaths) -> Path`: Create isolated `--gemini-dir` & sandbox directories with fail-closed `settings.json`.
+  - `prepare_profile_environment(spec: AntigravityProfileConfig, paths: ProfilePaths, runtime_temp_dir: Path) -> dict[str, str]`: Build sanitized per-profile environment for `agy acp` subprocesses.
+  - `retire_stale_runtime_temp_dirs(run_dir: Path) -> int`: Clean up leftover `agy-tmp` run directories when no live bridge holds them.
+  - `clear_isolated_profile_tokens(paths: ProfilePaths) -> bool`: Remove isolated token files for `paths` without touching host OS keyring.
+  - `inspect_session_db_error(app_data_dir: Path, session_id: str) -> tuple[int, str, int | None] | None`: Inspect ephemeral `conversations/<sid>.db` read-only for silent upstream errors.
+  - `prepare_isolated_worker_spawn(profile: AntigravityProfileConfig, paths: ProfilePaths) -> tuple[Path, Path, dict[str, str], list[str], Path]`: Ensure isolated profile dirs, verify hygiene, and build sanitized worker env.
+  - `build_acp_worker_spawn_args(agy_bin: Path, gemini_dir: Path, app_dir_args: list[str]) -> tuple[list[str], dict[str, Any]]`: Build deterministic `agy acp` command list and OS process-isolation kwargs.
+  - `terminate_acp_subprocess(proc: subprocess.Popen[str] | None, runtime_temp: Path | None, kill_fn: Callable[[int], Any]) -> None`: Terminate ACP worker subprocess (Windows kill-before-stdin-close) and remove temp dir.
 
 #### `codex_device_flow.py` - *OpenAI Codex Device Code OAuth Integration for ChatGPT Subscription.*
 - **Path**: [`src/monika/infrastructure/auth/codex_device_flow.py`](src/monika/infrastructure/auth/codex_device_flow.py)

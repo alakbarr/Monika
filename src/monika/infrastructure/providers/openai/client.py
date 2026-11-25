@@ -144,9 +144,10 @@ class OpenAIProvider(OpenAIChatComponent):
                 _logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             from openai import AsyncOpenAI
+            from monika.core.config.antigravity_spec import base_provider_name
 
             prov_key = self._get_provider_name()
-            cfg_prov = "antigravity" if prov_key == "agy" else prov_key
+            cfg_prov = base_provider_name(str(prov_key))
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get(cfg_prov, {})
             max_retries = getattr(self, "_configured_max_retries", provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
@@ -156,6 +157,9 @@ class OpenAIProvider(OpenAIChatComponent):
             client_kwargs: dict[str, Any] = {"api_key": api_key, "max_retries": max_retries, "timeout": timeout_sec}
             if base_url:
                 client_kwargs["base_url"] = str(base_url)
+            default_headers = getattr(self, "_default_headers", None)
+            if isinstance(default_headers, dict) and default_headers:
+                client_kwargs["default_headers"] = dict(default_headers)
             self.client = AsyncOpenAI(**client_kwargs)
         except Exception as exc:
             logger.debug(f"Failed to re-initialize OpenAI client on key update: {exc}")

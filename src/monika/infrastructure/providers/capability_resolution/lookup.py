@@ -70,6 +70,11 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
         return MODEL_CAPABILITIES[raw_clean]
 
     clean_name = raw_clean
+    if clean_name.startswith(("antigravity:", "antigravity/", "antigravity@", "agy:", "agy/", "agy@")):
+        if ":" in clean_name:
+            clean_name = clean_name.split(":", 1)[1].strip()
+        elif "/" in clean_name:
+            clean_name = clean_name.split("/", 1)[1].strip()
 
     # Repeatedly strip known router and vendor prefixes
     router_prefixes = (

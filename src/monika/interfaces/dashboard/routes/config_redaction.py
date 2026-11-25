@@ -31,6 +31,7 @@ NON_SENSITIVE_KEYS = {
     "tps",
     "token_coalescing_ms",
     "max_token_budget",
+    "api_key_env",
 }
 
 

@@ -937,6 +937,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_trading.py
+│       │   │   ├── antigravity_spec.py
 │       │   │   ├── atomic_writer.py
 │       │   │   ├── config_manager.py
 │       │   │   ├── env_file_manager.py
@@ -1599,10 +1600,12 @@ Monika/
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── _antigravity_bridge_launcher.py
+│       │   │   ├── acp_pool.py
 │       │   │   ├── acp_protocol.py
 │       │   │   ├── acp_server.py
 │       │   │   ├── acp_worker.py
 │       │   │   ├── antigravity_bridge.py
+│       │   │   ├── antigravity_profiles.py
 │       │   │   ├── codex_device_flow.py
 │       │   │   └── oauth_store.py
 │       │   ├── brokers/
@@ -3314,6 +3317,7 @@ Monika/
 │   │   │   │   ├── test_cot_thresholds.py
 │   │   │   │   └── test_cot_thresholds_full_coverage.py
 │   │   │   ├── config/
+│   │   │   │   ├── test_antigravity_spec.py
 │   │   │   │   ├── test_atomic_writer.py
 │   │   │   │   ├── test_config_full_coverage.py
 │   │   │   │   ├── test_config_hardening.py
@@ -3504,8 +3508,10 @@ Monika/
 │   │   │   │   └── test_adapters_part2_full_coverage.py
 │   │   │   ├── auth/
 │   │   │   │   ├── test_acp_full_coverage.py
+│   │   │   │   ├── test_acp_pool.py
 │   │   │   │   ├── test_antigravity_bridge.py
 │   │   │   │   ├── test_antigravity_pool.py
+│   │   │   │   ├── test_antigravity_profiles.py
 │   │   │   │   ├── test_auth_full_coverage.py
 │   │   │   │   ├── test_codex_device_flow.py
 │   │   │   │   ├── test_codex_provider.py
@@ -3963,6 +3969,7 @@ Monika/
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── ai_llm_edge_and_intraday_intelligence.md
+│   │   ├── antigravity_acp_multi_profile_architecture.md
 │   │   ├── antigravity_bridge_acp_hardening.md
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
@@ -4086,4 +4093,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3615
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3622

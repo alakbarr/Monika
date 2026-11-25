@@ -50,10 +50,17 @@ def test_auth_ctrl_and_providers_all_branches(monkeypatch: pytest.MonkeyPatch, t
     assert auth_ctrl_mod.__getattr__("vault") is fake_vault
 
     # Delegate wrapper functions via fake auth module
+    import contextlib
+    from monika.infrastructure.auth.antigravity_profiles import resolve_profile_paths as _real_resolve_paths
+
     fake_auth = SimpleNamespace(
+        APP_DATA_DIR_NAME="antigravity-acp",
         check_antigravity_bridge_health=lambda timeout=0.6: {"running": True, "authenticated": True, "tier": "PRO"},
+        clear_isolated_profile_tokens=lambda paths: True,
         clear_oauth_accounts=lambda p: None,
+        cross_process_auth_lock=lambda name: contextlib.nullcontext(),
         delete_oauth_tokens=lambda p: None,
+        ensure_isolated_profile_dir=lambda spec, paths, **_kw: paths.profile_root,
         exchange_codex_code=lambda r: {"access_token": "tok"},
         find_agy_binary=lambda: "/usr/bin/agy",
         get_antigravity_home=lambda: str(tmp_path),
@@ -66,9 +73,11 @@ def test_auth_ctrl_and_providers_all_branches(monkeypatch: pytest.MonkeyPatch, t
         is_antigravity_installed=lambda: True,
         is_token_expiring=lambda r, fail_closed=True: False,
         poll_codex_authorization=lambda *a, **kw: {"code": "c"},
-        probe_agy_cli_auth_status=lambda timeout=8.0: {"authenticated": False},
+        prepare_profile_environment=lambda spec, paths, tmp_dir, **_kw: {"PATH": "/bin"},
+        probe_agy_cli_auth_status=lambda timeout=8.0, **_kw: {"authenticated": False},
         read_codex_cli_credentials=lambda: None,
         request_codex_device_code=lambda: {"user_code": "U1", "device_auth_id": "D1", "interval": 1},
+        resolve_profile_paths=lambda pid, **_kw: _real_resolve_paths(pid, run_dir=tmp_path / "ag_run"),
         save_oauth_tokens=lambda p, d: None,
     )
     from monika.application.services.cli_runtime_service import CliRuntimeService
@@ -106,13 +115,13 @@ def test_auth_ctrl_and_providers_all_branches(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(auth_ctrl_mod, "console", compact_console)
     fake_vault.data.clear()
     fake_auth.check_antigravity_bridge_health = lambda timeout=0.6: {"running": False, "authenticated": False}
-    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0: {"authenticated": True, "tier": "ULTRA"}
+    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0, **_kw: {"authenticated": True, "tier": "ULTRA"}
     fake_auth.get_oauth_tokens = lambda p: {"access_token": "tok"} if p == "codex" else None
     fake_auth.is_token_expiring = lambda r, fail_closed=True: True
     monkeypatch.setattr("shutil.which", lambda name: None)
     assert auth_ctrl_mod.show_auth_status() == 0
 
-    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0: {"authenticated": False}
+    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0, **_kw: {"authenticated": False}
     fake_auth.read_codex_cli_credentials = lambda: {"access_token": "cli"}
     fake_auth.get_oauth_tokens = lambda p: None
     assert auth_ctrl_mod.show_auth_status() == 0
@@ -268,10 +277,10 @@ def test_auth_ctrl_and_providers_all_branches(monkeypatch: pytest.MonkeyPatch, t
     assert auth_prov_mod.login_antigravity() == 0
 
     fake_auth.check_antigravity_bridge_health = lambda timeout=0.6: {"running": False, "authenticated": False}
-    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0: {"authenticated": True, "tier": "STD"}
+    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0, **_kw: {"authenticated": True, "tier": "STD"}
     assert auth_prov_mod.login_antigravity() == 0
 
-    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0: {"authenticated": False}
+    fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0, **_kw: {"authenticated": False}
     assert auth_prov_mod.login_antigravity(no_input=True) == 1
 
     monkeypatch.setattr(auth_ctrl_mod.subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(OSError("no exec")))
@@ -290,6 +299,53 @@ def test_auth_ctrl_and_providers_all_branches(monkeypatch: pytest.MonkeyPatch, t
     assert auth_prov_mod.logout_provider("unknown") == 1
     for p in ("antigravity", "zai", "opencode", "claude", "codex"):
         assert auth_prov_mod.logout_provider(p) == 0
+
+    # Multi-profile antigravity status / login / logout branches
+    assert auth_prov_mod.login_antigravity(profile="../bad") == 1
+    assert auth_prov_mod.logout_provider("antigravity", profile="../bad") == 1
+    assert auth_prov_mod.logout_provider("antigravity", profile="acct_b") == 0
+
+    from unittest.mock import patch
+
+    with patch("monika.core.config.settings.load_settings", side_effect=RuntimeError("cfg err")):
+        assert auth_ctrl_mod.show_auth_status() == 0
+        assert auth_prov_mod.login_antigravity(no_input=True) == 1
+
+    multi_cfg = {
+        "llm": {
+            "providers": {
+                "antigravity": {
+                    "profiles": {
+                        "default": {"auth_method": "oauth-personal", "enabled": True},
+                        "other_p": {"auth_method": "oauth-personal", "enabled": True},
+                        "disabled_p": {"auth_method": "oauth-personal", "enabled": False},
+                        "paid_p": {
+                            "auth_method": "gemini-api-key",
+                            "api_key_env": "ANTIGRAVITY_GEMINI_API_KEY",
+                            "enabled": True,
+                        },
+                    }
+                }
+            }
+        }
+    }
+    other_paths = _real_resolve_paths("other_p", run_dir=tmp_path / "ag_run")
+    other_paths.app_data_dir.mkdir(parents=True, exist_ok=True)
+    (other_paths.app_data_dir / "antigravity-oauth-token").write_text("{}", encoding="utf-8")
+
+    with patch("monika.core.config.settings.load_settings", return_value=multi_cfg):
+        fake_auth.check_antigravity_bridge_health = lambda timeout=0.6: {
+            "running": True,
+            "authenticated": True,
+            "profiles": {"default": {"authenticated": True, "tier": "PRO"}},
+        }
+        assert auth_ctrl_mod.show_auth_status() == 0
+        assert auth_prov_mod.login_antigravity(profile="default") == 0
+
+        fake_auth.check_antigravity_bridge_health = lambda timeout=0.6: {"running": False, "authenticated": False}
+        fake_auth.probe_agy_cli_auth_status = lambda timeout=8.0, **_kw: {"authenticated": False, "message": "bad key"}
+        assert auth_prov_mod.login_antigravity(profile="paid_p", no_input=True) == 1
+        assert auth_prov_mod.login_antigravity(profile="default", no_input=True) == 1
 
 
 async def test_config_ctrl_and_editor_all_branches(

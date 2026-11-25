@@ -35,7 +35,9 @@ def configure_schema_kwargs(
         or provider_name in ("openrouter", "9router")
         or "openrouter" in str(getattr(provider_obj.client, "base_url", "")).lower()
     )
-    is_antigravity = provider_name in ("antigravity", "agy")
+    from monika.core.config.antigravity_spec import is_antigravity_provider
+
+    is_antigravity = is_antigravity_provider(provider_name)
     is_ollama = provider_name == "ollama" or "ollama" in provider_obj.__class__.__name__.lower()
 
     if is_ollama:

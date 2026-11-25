@@ -236,11 +236,27 @@ def login_codex() -> int:
     return 1
 
 
-def login_antigravity(no_input: bool = False) -> int:
-    """Authenticate Google Antigravity via official `agy acp --login` CLI."""
+def login_antigravity(no_input: bool = False, profile: str = "default") -> int:
+    """Authenticate Google Antigravity via official `agy acp --login` CLI in isolated profile storage."""
+    from monika.core.config.antigravity_spec import resolve_configured_antigravity_profiles, validate_profile_id
+
     c = _ctrl()
     console = c.console
-    console.print(f"\n[bold {BRASS}]=== GOOGLE ANTIGRAVITY OFFICIAL ACP CLI AUTHENTICATION ===[/]\n")
+    try:
+        pid = validate_profile_id(profile)
+    except ValueError as exc:
+        console.print(f"{stamp_err('INVALID PROFILE')} {exc}\n")
+        return 1
+
+    try:
+        from monika.core.config.settings import load_settings
+
+        profiles = resolve_configured_antigravity_profiles(load_settings().get("llm"))
+    except Exception:
+        profiles = resolve_configured_antigravity_profiles(None)
+    spec = profiles.get(pid) or profiles["default"]
+
+    console.print(f"\n[bold {BRASS}]=== GOOGLE ANTIGRAVITY OFFICIAL ACP CLI AUTHENTICATION (profile={pid}) ===[/]\n")
 
     legacy_accounts = c.get_oauth_accounts("antigravity")
     legacy_token = c.get_oauth_tokens("antigravity")
@@ -260,46 +276,93 @@ def login_antigravity(no_input: bool = False) -> int:
         return 1
 
     console.print(f"{stamp_ok('DETECTED')} Antigravity CLI binary: [bold {c.CYAN}]{agy_bin}[/]")
-    health = c.check_antigravity_bridge_health(timeout=0.6)
-    if (health.get("running") or health.get("healthy")) and health.get("authenticated"):
-        console.print(
-            f"{stamp_ok('ACTIVE')} Official ACP bridge session is already authenticated (tier={health.get('tier')}).\n"
-        )
-        return 0
+    if spec.auth_method == "oauth-personal":
+        other_personal = [
+            other_pid
+            for other_pid, other_spec in profiles.items()
+            if other_pid != pid
+            and other_spec.auth_method == "oauth-personal"
+            and (c.resolve_profile_paths(other_pid).app_data_dir / "antigravity-oauth-token").is_file()
+        ]
+        if other_personal:
+            console.print(
+                f"{stamp_warn('TOS NOTICE')} Another personal Google profile is already authenticated "
+                f"({', '.join(other_personal)}). Automated quota rotation across personal accounts is prohibited."
+            )
 
-    cli_probe = c.probe_agy_cli_auth_status(timeout=8.0)
-    if cli_probe.get("authenticated"):
-        console.print(
-            f"{stamp_ok('ACTIVE')} Official Antigravity CLI session is already authenticated "
-            f"(tier={cli_probe.get('tier')}). Bridge will auto-start when Monika runs.\n"
-        )
-        return 0
+    paths = c.resolve_profile_paths(pid)
+    with c.cross_process_auth_lock(paths.lock_name):
+        health = c.check_antigravity_bridge_health(timeout=0.6)
+        live_profiles = health.get("profiles") if isinstance(health.get("profiles"), dict) else {}
+        live = live_profiles.get(pid) if isinstance(live_profiles.get(pid), dict) else None
+        if live and live.get("authenticated"):
+            console.print(
+                f"{stamp_ok('ACTIVE')} Official ACP bridge session is already authenticated (profile={pid}, tier={live.get('tier')}).\n"
+            )
+            return 0
+        if pid == "default" and (health.get("running") or health.get("healthy")) and health.get("authenticated"):
+            console.print(
+                f"{stamp_ok('ACTIVE')} Official ACP bridge session is already authenticated (tier={health.get('tier')}).\n"
+            )
+            return 0
 
-    if no_input:
-        console.print(
-            f"{stamp_err('REQUIRED')} `--no-input` passed and Antigravity ACP bridge is not yet authenticated."
-        )
-        console.print(f"  [{MUTED}]Run interactively without `--no-input`: agy acp --login[/]\n")
+        cli_probe = c.probe_agy_cli_auth_status(timeout=8.0, profile=spec, profile_id=pid)
+        if cli_probe.get("authenticated"):
+            console.print(
+                f"{stamp_ok('ACTIVE')} Official Antigravity CLI session is already authenticated "
+                f"(profile={pid}, tier={cli_probe.get('tier')}). Bridge will auto-start when Monika runs.\n"
+            )
+            return 0
+
+        if spec.auth_method in ("gemini-api-key", "agent-platform"):
+            console.print(
+                f"{stamp_err('FAILED')} Profile '{pid}' ({spec.auth_method}) verification failed: {cli_probe.get('message')}\n"
+            )
+            return 1
+
+        if no_input:
+            console.print(
+                f"{stamp_err('REQUIRED')} `--no-input` passed and Antigravity profile '{pid}' is not yet authenticated."
+            )
+            console.print(
+                f"  [{MUTED}]Run interactively without `--no-input`: monika auth login antigravity --profile {pid}[/]\n"
+            )
+            return 1
+
+        c.ensure_isolated_profile_dir(spec, paths)
+        login_tmp = paths.runtime_temp_root / "cli-login"
+        login_env = c.prepare_profile_environment(spec, paths, login_tmp, for_cli_login=True)
+        console.print(f"  [{MUTED}]Launching isolated sign-in for profile '{pid}'...[/]\n")
+        try:
+            proc = c.subprocess.run(
+                [
+                    str(agy_bin),
+                    "acp",
+                    "--gemini-dir",
+                    str(paths.profile_root),
+                    "--app-data-dir",
+                    paths.app_data_dir_name,
+                    "--login",
+                ],
+                env=login_env,
+                check=False,
+            )
+        except OSError as exc:
+            console.print(f"{stamp_err('FAILED')} Could not launch `{agy_bin} acp --login`: {exc}\n")
+            return 1
+
+        if proc.returncode == 0:
+            console.print(
+                f"\n{stamp_ok('SUCCESS')} Isolated Antigravity sign-in completed for profile '{pid}'. "
+                "Host OS keyring was not modified.\n"
+            )
+            return 0
+
+        console.print(f"\n{stamp_err('FAILED')} `{agy_bin} acp --login` exited with code {proc.returncode}.\n")
         return 1
 
-    console.print(f"  [{MUTED}]Launching official interactive sign-in: `{agy_bin} acp --login`...[/]\n")
-    try:
-        proc = c.subprocess.run([str(agy_bin), "acp", "--login"], check=False)
-    except OSError as exc:
-        console.print(f"{stamp_err('FAILED')} Could not launch `{agy_bin} acp --login`: {exc}\n")
-        return 1
 
-    if proc.returncode == 0:
-        console.print(
-            f"\n{stamp_ok('SUCCESS')} Official Antigravity CLI sign-in completed. Start Monika or run 'monika auth status'.\n"
-        )
-        return 0
-
-    console.print(f"\n{stamp_err('FAILED')} `{agy_bin} acp --login` exited with code {proc.returncode}.\n")
-    return 1
-
-
-def logout_provider(provider: Optional[str]) -> int:
+def logout_provider(provider: Optional[str], profile: str = "default") -> int:
     """Remove OAuth tokens or purge legacy Antigravity vault records for a provider."""
     c = _ctrl()
     c._ensure_auth_imported()
@@ -345,11 +408,22 @@ def logout_provider(provider: Optional[str]) -> int:
         return 1
 
     if target == "antigravity":
-        c.clear_oauth_accounts("antigravity")
-        c.delete_oauth_tokens("antigravity")
+        from monika.core.config.antigravity_spec import validate_profile_id
+
+        try:
+            pid = validate_profile_id(profile)
+        except ValueError as exc:
+            console.print(f"{stamp_err('INVALID PROFILE')} {exc}\n")
+            return 1
+        paths = c.resolve_profile_paths(pid)
+        with c.cross_process_auth_lock(paths.lock_name):
+            if pid == "default":
+                c.clear_oauth_accounts("antigravity")
+                c.delete_oauth_tokens("antigravity")
+            c.clear_isolated_profile_tokens(paths)
         console.print(
-            f"{stamp_ok('SUCCESS')} Purged any legacy Antigravity vault OAuth records. "
-            "If you also want to sign out the OS Antigravity desktop/CLI session, sign out via the Antigravity app."
+            f"{stamp_ok('SUCCESS')} Logged out isolated Antigravity profile '{pid}'. "
+            "Host OS Antigravity IDE/CLI keyring was not modified."
         )
         return 0
 

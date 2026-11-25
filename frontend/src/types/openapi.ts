@@ -55,6 +55,30 @@ export interface AnalysisQualityRealtimeResponse {
   win_rate_pct?: number | null;
 }
 
+export interface AntigravityProfileStatusItem {
+  active_sessions?: number;
+  auth_halted?: boolean;
+  auth_method?: string;
+  authenticated?: boolean;
+  cooldown_remaining?: number;
+  enabled?: boolean;
+  healthy?: boolean;
+  max_concurrent?: number;
+  message?: string;
+  profile_id: string;
+  storage_mode?: string;
+  tier?: string | null;
+}
+
+export interface AntigravityProfilesResponse {
+  bridge_healthy?: boolean;
+  bridge_running?: boolean;
+  bridge_version?: string | null;
+  default_profile?: string;
+  profiles?: AntigravityProfileStatusItem[];
+  timestamp?: string;
+}
+
 export interface AuthRoleResponse {
   authenticated?: boolean;
   is_localhost?: boolean;
@@ -1816,6 +1840,9 @@ export interface ApiOperations {
     };
     response: DecisionDossierResponse;
   };
+  'GET /api/v1/antigravity/profiles': {
+    response: AntigravityProfilesResponse;
+  };
   'POST /api/v1/auth/local-session': {
     response: LocalSessionResponse;
   };
@@ -2540,6 +2567,10 @@ export interface ApiEndpoints {
   'GET /api/v1/analysis/decision-dossier/{analysis_id}': {
     summary: 'Get Decision Dossier';
     response: DecisionDossierResponse;
+  };
+  'GET /api/v1/antigravity/profiles': {
+    summary: 'Get Antigravity Profiles';
+    response: AntigravityProfilesResponse;
   };
   'POST /api/v1/auth/local-session': {
     summary: 'Create Local Admin Session';

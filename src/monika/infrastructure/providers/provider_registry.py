@@ -76,7 +76,14 @@ class ProviderRegistry:
         """
         Dynamically instantiate an LLM client through the registered provider.
         """
+        from monika.core.config.antigravity_spec import is_antigravity_provider, parse_antigravity_provider_spec
+
         key = provider_name.lower().strip()
+        call_kwargs = dict(kwargs)
+        if is_antigravity_provider(key):
+            _, profile_id = parse_antigravity_provider_spec(key)
+            key = "antigravity"
+            call_kwargs.setdefault("profile_id", profile_id or "default")
         provider = cls.get(key)
         if not provider:
             logger.error(f"[ProviderRegistry] Provider '{provider_name}' not implemented or registered.")
@@ -85,12 +92,12 @@ class ProviderRegistry:
         # If it's an LLMProviderPlugin instance
         if hasattr(provider, "create_client"):
             return provider.create_client(
-                model_name=model_name, settings=settings, role_config=role_config, task_role=task_role, **kwargs
+                model_name=model_name, settings=settings, role_config=role_config, task_role=task_role, **call_kwargs
             )
         # If it's a factory callable
         if callable(provider):
             return provider(
-                model_name=model_name, settings=settings, role_config=role_config, task_role=task_role, **kwargs
+                model_name=model_name, settings=settings, role_config=role_config, task_role=task_role, **call_kwargs
             )
 
         logger.error(f"[ProviderRegistry] Registered provider for '{key}' is neither a plugin nor callable.")
@@ -415,11 +422,18 @@ def _register_builtins():
         )
 
     def _create_antigravity(model_name, settings, role_config, task_role="default", **kwargs):
+        from monika.core.config.antigravity_spec import resolve_configured_antigravity_profiles
         from monika.infrastructure.auth.antigravity_bridge import DEFAULT_ANTIGRAVITY_PROXY_URL
         from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
         from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole
 
         if EndpointBlackhole.is_blackholed("antigravity"):
+            return None
+
+        profile_id = str(kwargs.get("profile_id") or "default").strip().lower()
+        profiles = resolve_configured_antigravity_profiles((settings or {}).get("llm"))
+        profile_cfg = profiles.get(profile_id)
+        if profile_cfg is None or not profile_cfg.enabled:
             return None
 
         provider_config = kwargs.get("provider_config", {})
@@ -443,6 +457,8 @@ def _register_builtins():
             provider_name="antigravity",
             base_url=base_url,
             max_retries=max_retries,
+            profile_id=profile_id,
+            antigravity_auth_method=profile_cfg.auth_method,
         )
 
     def _create_opencode(model_name, settings, role_config, task_role="default", **kwargs):

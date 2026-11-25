@@ -58,7 +58,10 @@ def apply_reasoning_params(
     thinking_budget_override: Optional[int] = None,
 ) -> None:
     """Mutate completion kwargs with reasoning effort, DeepSeek thinking body, and Groq output caps."""
-    provider_config = provider_obj.settings.get("llm", {}).get("providers", {}).get(provider_name, {})
+    from monika.core.config.antigravity_spec import base_provider_name, is_antigravity_provider
+
+    providers_map = provider_obj.settings.get("llm", {}).get("providers", {})
+    provider_config = providers_map.get(provider_name) or providers_map.get(base_provider_name(provider_name)) or {}
     supports_reasoning_effort = (
         provider_config.get("features", {}).get("reasoning_effort")
         or provider_config.get("features", {}).get("reasoning")
@@ -129,7 +132,7 @@ def apply_reasoning_params(
             kwargs.pop("max_tokens", None)
         else:
             kwargs["max_tokens"] = safe_tokens
-    elif provider_name in ("antigravity", "agy") and supports_reasoning_effort:
+    elif is_antigravity_provider(provider_name) and supports_reasoning_effort:
         kwargs["reasoning_effort"] = "low"
     elif is_strict_o_series:
         kwargs["max_completion_tokens"] = requested_tokens

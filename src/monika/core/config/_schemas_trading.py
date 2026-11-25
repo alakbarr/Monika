@@ -257,6 +257,13 @@ class LLMConfig(SubscriptableConfig):
     cache_warming: CacheWarmingConfig | None = Field(default_factory=CacheWarmingConfig)
     cycle_budget: CycleBudgetConfig | None = Field(default_factory=CycleBudgetConfig)
 
+    @model_validator(mode="after")
+    def _validate_antigravity_profiles_and_policies(self) -> LLMConfig:
+        from monika.core.config.antigravity_spec import validate_antigravity_role_policies
+
+        validate_antigravity_role_policies(self.model_dump())
+        return self
+
 
 class SchedulerConfig(SubscriptableConfig):
     cycle_interval_hours: float | None = Field(default=8.0, ge=0.1, le=72.0)
