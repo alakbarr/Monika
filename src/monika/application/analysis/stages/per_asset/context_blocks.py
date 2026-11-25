@@ -273,12 +273,14 @@ async def _context_blocks__build_stage2_context_blocks(
                     else ("YES (Sweep of High -> Bearish MSS confirmed)" if sweep_of_high else "NO")
                 )
 
-                # 4. 3-bar H4 displacement impulse & deterministic Regime Telemetry
+                # 4. 3-bar H4 displacement impulse, Kaufman ER & deterministic Regime Telemetry
                 h4_disp_bars = (
                     await data_port.get_ohlcv_bars(symbol, "H4", limit=5, as_of=start_time)
                     if data_port is not None
                     else []
                 )
+                if h4_disp_bars and all(b.get("timestamp") is not None for b in h4_disp_bars):
+                    h4_disp_bars = sorted(h4_disp_bars, key=lambda b: b["timestamp"])
                 h4_atr_est = (
                     sum(
                         float(b["high"]) - float(b["low"])
@@ -289,20 +291,22 @@ async def _context_blocks__build_stage2_context_blocks(
                     if h4_disp_bars
                     else (range_span * 0.15 if range_span > 0 else 1.0)
                 )
+                h4_valid_closes = [float(b["close"]) for b in h4_disp_bars if b.get("close") is not None]
                 h4_3bar_disp = 0.0
-                if (
-                    len(h4_disp_bars) >= 4
-                    and h4_disp_bars[0].get("close") is not None
-                    and h4_disp_bars[3].get("close") is not None
-                ):
-                    h4_3bar_disp = float(h4_disp_bars[0]["close"]) - float(h4_disp_bars[3]["close"])
-                elif (
-                    len(h4_disp_bars) >= 2
-                    and h4_disp_bars[0].get("close") is not None
-                    and h4_disp_bars[-1].get("close") is not None
-                ):
-                    h4_3bar_disp = float(h4_disp_bars[0]["close"]) - float(h4_disp_bars[-1]["close"])
+                if len(h4_valid_closes) >= 4:
+                    h4_3bar_disp = h4_valid_closes[-1] - h4_valid_closes[-4]
+                elif len(h4_valid_closes) >= 2:
+                    h4_3bar_disp = h4_valid_closes[-1] - h4_valid_closes[0]
                 h4_impulse_atr = h4_3bar_disp / max(1e-7, h4_atr_est)
+
+                h4_er = 0.0
+                if len(h4_valid_closes) >= 2:
+                    er_net = abs(h4_valid_closes[-1] - h4_valid_closes[0])
+                    er_path = sum(
+                        abs(h4_valid_closes[i] - h4_valid_closes[i - 1]) for i in range(1, len(h4_valid_closes))
+                    )
+                    if er_path > 1e-12:
+                        h4_er = er_net / er_path
 
                 regime_telemetry_tag = "STANDARD_INTRADAY_STRUCTURE"
                 if abs(h4_impulse_atr) >= 1.25 and (range_pos >= 0.65 or range_pos <= 0.35):
@@ -312,16 +316,15 @@ async def _context_blocks__build_stage2_context_blocks(
                         else "BEARISH_IMPULSE_BREAKOUT -> Engine 1 Trend Continuation (never fade an active >= 1.25x ATR H4 breakout)"
                     )
                 elif 0.40 <= range_pos <= 0.60 and abs(h4_impulse_atr) < 0.25:
-                    regime_telemetry_tag = "EQUILIBRIUM_DEAD_ZONE_CHOP (0.40 <= pos <= 0.60 with 3-bar H4 displacement < 0.25x ATR) -> WAIT"
+                    regime_telemetry_tag = "EQUILIBRIUM_VALUE_ZONE (0.40 <= pos <= 0.60 with low H4 displacement) -> Tradeable on H1/M15 VWAP reclaim, Asia range breakout, or OB/FVG retest when trend aligns; WAIT if choppy (ER < 0.20)"
                 elif range_pos >= 0.62 and h4_impulse_atr < 1.25:
-                    regime_telemetry_tag = "PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) -> institutional Premium value zone favoring SELL ([SHORT_OPTION_B]); DO NOT market-chase BUY at the range ceiling"
+                    regime_telemetry_tag = "UPPER_RANGE_ZONE (pos >= 0.62) -> Pullback-to-value BUY permitted when H4+H1 trend aligns and ADR room >= 30%; SELL only with confirmed structure rejection (never blind-fade a strong trend)"
                 elif range_pos <= 0.38:
-                    regime_telemetry_tag = "DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) -> institutional Discount value zone favoring BUY ([LONG_OPTION_A]); DO NOT market-chase SELL at the range floor"
+                    regime_telemetry_tag = "LOWER_RANGE_ZONE (pos <= 0.38) -> Pullback-to-value SELL permitted when H4+H1 trend aligns and ADR room >= 30%; BUY only with confirmed demand/structure hold (never blind-fade a strong trend)"
 
                 crowding_guard_line = (
-                    "Crowded Unanimous Guard (CROWDED_UNANIMOUS_EXHAUSTION): "
-                    "If all 3 specialists == bearish at pos <= 0.45 (72.7% upward reversal rate) or all 3 == bullish at pos >= 0.55 (80.0% downward reversal rate), "
-                    "PROHIBIT trend-chasing market entries in the unanimous direction (output WAIT in mid-range 0.30 < pos < 0.70, or contrarian fade ONLY at deep extremes pos <= 0.30 for BUY / pos >= 0.70 for SELL)."
+                    "Crowding & Room Telemetry: Verify remaining ADR room (>= 30%) and M15/H1 structure confirmation; "
+                    "aligned trend consensus across specialists is valid when entering at value (VWAP/EMA20/OB/Asia range breakout) rather than blindly chasing exhausted >80% ADR moves."
                 )
 
                 anchor_lines.extend(
@@ -329,6 +332,7 @@ async def _context_blocks__build_stage2_context_blocks(
                         f"Dealing Range (20-day): High={high_20:.5f}, Low={low_20:.5f}, Close={curr_close:.5f}",
                         f"Range Position Ratio: {range_pos:.2f} ({range_zone})",
                         f"3-Bar H4 Displacement Impulse: {h4_impulse_atr:+.2f}x ATR",
+                        f"H4 Efficiency Ratio (Trend Cleanliness): {h4_er:.2f}",
                         f"Deterministic Regime Telemetry: {regime_telemetry_tag}",
                         f"Spatial Status: {status_str}",
                         f"Crowding & Exhaustion Telemetry: {crowding_guard_line}",

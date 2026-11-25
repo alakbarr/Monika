@@ -67,9 +67,11 @@ class DashboardAnalysisService:
         position_res: Any = bundle.get("position")
         paper_res: Any = bundle.get("paper")
 
+        from monika.core.risk.quant_scorecard import extract_confluence_factors
+
         entry_cond = _safe_json(analysis.entry_zone)
         reeval_trig = _safe_json(analysis.reevaluation_trigger)
-        factors = _safe_json(analysis.confluence_factors_json) or []
+        factors = extract_confluence_factors(analysis.confluence_factors_json)
         specialist_biases = _safe_json(analysis.specialist_biases_json) or {}
         brief_data = _safe_json(brief.structured_json) if brief else {}
 

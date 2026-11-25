@@ -581,18 +581,17 @@ async def evaluate_candidate_lessons(
         tag_list = [str(t).lower() for t in target_tags] if isinstance(target_tags, list) else []
 
         if tag_list and len(post_trades) >= 15:
+            from monika.core.risk.quant_scorecard import extract_confluence_factors
+
             matched_post = []
             for t in post_trades:
-                conf_factors: list[str] = []
                 cf_raw = t.confluence_factors_json
-                if isinstance(cf_raw, str):
-                    try:
-                        parsed_cf = json.loads(cf_raw)
-                        conf_factors = (
-                            [str(x).lower() for x in parsed_cf] if isinstance(parsed_cf, list) else [cf_raw.lower()]
-                        )
-                    except Exception:
-                        conf_factors = [cf_raw.lower()]
+                extracted_cf = extract_confluence_factors(cf_raw)
+                conf_factors = (
+                    [x.lower() for x in extracted_cf]
+                    if extracted_cf
+                    else ([cf_raw.lower()] if isinstance(cf_raw, str) else [])
+                )
 
                 matches = any(
                     tag in str(t.detection_method or "").lower()
@@ -634,18 +633,17 @@ async def evaluate_candidate_lessons(
         )
 
         if tag_list and len(pre_trades) >= 15:
+            from monika.core.risk.quant_scorecard import extract_confluence_factors
+
             matched_pre = []
             for t in pre_trades:
-                conf_factors = []
                 cf_raw = t.confluence_factors_json
-                if isinstance(cf_raw, str):
-                    try:
-                        parsed_cf = json.loads(cf_raw)
-                        conf_factors = (
-                            [str(x).lower() for x in parsed_cf] if isinstance(parsed_cf, list) else [cf_raw.lower()]
-                        )
-                    except Exception:
-                        conf_factors = [cf_raw.lower()]
+                extracted_cf = extract_confluence_factors(cf_raw)
+                conf_factors = (
+                    [x.lower() for x in extracted_cf]
+                    if extracted_cf
+                    else ([cf_raw.lower()] if isinstance(cf_raw, str) else [])
+                )
 
                 matches = any(
                     tag in str(t.detection_method or "").lower()

@@ -10,17 +10,17 @@ AI_R_RATCHET_MODE = "ai_r_ratchet"
 
 AI_R_RATCHET_OVERRIDE: dict[str, Any] = {
     "mode": AI_R_RATCHET_MODE,
-    "be_trigger_r": 0.85,
-    "be_lock_r": 0.10,
-    "ratchet_trigger_r": 1.35,
-    "ratchet_lock_r": 0.65,
+    "be_trigger_r": 1.35,
+    "be_lock_r": 0.25,
+    "ratchet_trigger_r": 1.75,
+    "ratchet_lock_r": 1.00,
     "skip_trade_plan": True,
 }
 
 # Canonical (be_trigger_r, be_lock_r, ratchet_trigger_r, ratchet_lock_r) presets by mode.
 _MODE_R_PRESETS: dict[str, tuple[float, float, float | None, float | None]] = {
     "metals_m15_be65": (0.65, 0.15, None, None),
-    AI_R_RATCHET_MODE: (0.85, 0.10, 1.35, 0.65),
+    AI_R_RATCHET_MODE: (1.35, 0.25, 1.75, 1.00),
 }
 
 R_TRAILING_MODES: frozenset[str] = frozenset(_MODE_R_PRESETS.keys())

@@ -141,9 +141,11 @@ class TradeReflector:
                 else None
             )
             if ana:
+                from monika.core.risk.quant_scorecard import extract_confluence_factors
+
                 enrichment["confluence_score"] = ana.get("confluence_score")
                 cf_json = ana.get("confluence_factors_json")
-                enrichment["confluence_factors"] = json.loads(cf_json) if cf_json else []
+                enrichment["confluence_factors"] = extract_confluence_factors(cf_json)
                 try:
                     sb_json = ana.get("specialist_biases_json")
                     if sb_json:

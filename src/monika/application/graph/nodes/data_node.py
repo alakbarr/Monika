@@ -201,7 +201,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
             )
 
             calc = TechnicalIndicatorCalculator(session, scheduler.settings.get("trading", {}))
-            indicator_timeframes = [tf for tf in scheduler.mt5_timeframes if tf != "M15"]
+            indicator_timeframes = list(dict.fromkeys(scheduler.mt5_timeframes))
             ind_result = await calc.compute_all_symbols(target_symbols, indicator_timeframes)
             summary["indicators"] = ind_result
             logger.debug(f"Indicators computed: {ind_result}")

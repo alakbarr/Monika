@@ -41,6 +41,7 @@ def build_direction_confluence_scorer(
     ws_eval_result: Any,
     specialist_biases: Any,
     confluence_factors: Any,
+    is_prehoc: bool = False,
 ) -> Callable[[str, Any, Any, Any], tuple[int, list, list]]:
     """Return a bound per-direction confluence scorer closure."""
 
@@ -85,10 +86,10 @@ def build_direction_confluence_scorer(
         if rsi_val is not None:
             if 40 <= rsi_val <= 60:
                 score += 1
-            elif test_dir == "buy" and rsi_val < 30:
-                score += 1  # Oversold bounce setup aligned with BUY
-            elif test_dir == "sell" and rsi_val > 70:
-                score += 1  # Overbought reversal setup aligned with SELL
+            elif test_dir == "buy" and (rsi_val < 30 or 60 < rsi_val <= 68):
+                score += 1  # Oversold bounce or bullish trend sweet spot
+            elif test_dir == "sell" and (rsi_val > 70 or 32 <= rsi_val < 40):
+                score += 1  # Overbought reversal or bearish trend sweet spot
             elif test_dir == "buy" and rsi_val > 70:
                 issues.append(f"RSI overbought at {rsi_val:.1f} for BUY setup — invalidates rsi_neutral factor")
             elif test_dir == "sell" and rsi_val < 30:
@@ -100,20 +101,11 @@ def build_direction_confluence_scorer(
         now_minute = eval_time.minute
         decimal_hour = now_hour + now_minute / 60
 
-        is_london = 8 <= decimal_hour < 16
-        is_ny = 13 <= decimal_hour < 21
-        is_overlap = 13 <= decimal_hour < 16
-        is_off_peak = 21 <= decimal_hour or decimal_hour < 8  # 21:00-08:00 UTC (Asian/Off-peak session)
-        is_london_open_spike = 8 <= decimal_hour < 8.5
+        is_london_prime = 8.0 <= decimal_hour < 11.0
+        is_overlap = 13.0 <= decimal_hour < 16.0
 
-        if is_overlap:
-            score += 1  # session_prime bonus
-        elif is_off_peak:
-            score += 0  # FIX: neutral for Asian/off-peak (no penalty)
-        elif is_london_open_spike:
-            score += 0  # no bonus for spike zone
-        else:
-            score += 0  # standard London/NY session, no bonus
+        if is_overlap or is_london_prime:
+            score += 1  # session_prime bonus (London Prime Open + London/NY Overlap)
 
         # Ensure score doesn't go below 0
         score = max(0, score)
@@ -273,7 +265,9 @@ def build_direction_confluence_scorer(
             s1_type = s1.get("type") if isinstance(s1, dict) else getattr(s1, "type", None)
             s2_type = s2.get("type") if isinstance(s2, dict) else getattr(s2, "type", None)
             if s1_type is not None and s2_type is not None and s1_type != s2_type:
-                now_utc = clock.now()
+                now_utc = as_of or clock.now()
+                if now_utc.tzinfo is None:
+                    now_utc = now_utc.replace(tzinfo=timezone.utc)
                 s1_ts_raw = s1.get("timestamp") if isinstance(s1, dict) else getattr(s1, "timestamp", None)
                 s2_ts_raw = s2.get("timestamp") if isinstance(s2, dict) else getattr(s2, "timestamp", None)
                 if isinstance(s1_ts_raw, datetime) and isinstance(s2_ts_raw, datetime):
@@ -366,7 +360,6 @@ def build_direction_confluence_scorer(
                         f"momentum_expansion factor claimed but RSI={rsi_val} does not indicate momentum expansion"
                     )
         else:
-            # Pre-hoc potential score evaluation: volume_ok only boosts a direction with directional confirmation
             zone_pts = (2 if near_fvg else 0) + (2 if near_ob else 0) + (1 if near_sr else 0) + (1 if in_ote else 0)
             dir_volume_ok = volume_ok and (breakout_ok or trend_ok or momentum_ok)
             breakout_pts = (
@@ -375,8 +368,13 @@ def build_direction_confluence_scorer(
                 + (2 if trend_ok else 0)
                 + (1 if momentum_ok else 0)
             )
-            if breakout_pts > zone_pts:
-                score += breakout_pts - zone_pts
+            if is_prehoc:
+                combined_zone_trend = min(6, zone_pts + (2 if trend_ok else 0) + (1 if momentum_ok else 0))
+                target_pts = max(breakout_pts, combined_zone_trend)
+            else:
+                target_pts = breakout_pts
+            if target_pts > zone_pts:
+                score += target_pts - zone_pts
 
         # VIX
         if vix_row:

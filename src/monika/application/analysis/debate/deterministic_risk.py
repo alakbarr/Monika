@@ -9,7 +9,30 @@ Fungsi-fungsi berikut mereplikasi rumus PERSIS yang sebelumnya ada di prompt mas
 persona, menghasilkan schema output yang sama (drop-in replacement).
 """
 
-from typing import Optional
+import math
+from typing import Any
+
+
+def _resolve_conservative_position_cap(state: dict[str, Any], ctx: dict[str, Any]) -> int | None:
+    """Resolve conservative concentration veto threshold; returns None on invalid/non-positive capacity (fail closed)."""
+    if "max_concurrent_positions" in state:
+        raw_max = state.get("max_concurrent_positions")
+    elif "max_concurrent_positions" in ctx:
+        raw_max = ctx.get("max_concurrent_positions")
+    else:
+        return 3
+    if raw_max is None or isinstance(raw_max, bool):
+        return None
+    try:
+        max_f = float(raw_max)
+    except TypeError, ValueError:
+        return None
+    if not math.isfinite(max_f) or max_f <= 0:
+        return None
+    max_pos = int(max_f)
+    if max_pos <= 0:
+        return None
+    return max(1, min(max_pos, math.ceil(max_pos * 0.8)))
 
 
 def analyze_risk_conservative(ctx: dict) -> dict:
@@ -24,9 +47,13 @@ def analyze_risk_conservative(ctx: dict) -> dict:
     if daily_pnl_pct <= -1.5:
         veto = True
         reasons.append(f"Rule1: daily_pnl_pct={daily_pnl_pct:.2f}% <= -1.5%")
-    if open_positions >= 3:
+    pos_cap = _resolve_conservative_position_cap(state, ctx)
+    if pos_cap is None:
         veto = True
-        reasons.append(f"Rule2: open_positions={open_positions} >= 3")
+        reasons.append("Rule2: invalid or halted max_concurrent_positions (Fail-Closed)")
+    elif open_positions >= pos_cap:
+        veto = True
+        reasons.append(f"Rule2: open_positions={open_positions} >= {pos_cap}")
     if heat_pct > 3.0:
         multiplier = 0.5
         reasons.append(f"Rule3: portfolio_heat_pct={heat_pct:.2f}% > 3.0% -> cap 0.5")

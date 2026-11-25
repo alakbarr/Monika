@@ -287,9 +287,13 @@ async def compute_actual_risk_state(session, settings: dict, mt5_client=None) ->
         portfolio_heat_pct = float(open_pos) * 1.5
 
     curr_dd = float(risk_state_obj.current_drawdown) if risk_state_obj else 0.0
+    risk_cfg = (settings or {}).get("trading", {}).get("risk", {})
+    raw_max_pos = risk_cfg.get("max_concurrent_positions", 5) if isinstance(risk_cfg, dict) else 5
+    max_concurrent_positions = raw_max_pos if isinstance(raw_max_pos, int) and not isinstance(raw_max_pos, bool) else 5
     return {
         "daily_pnl_pct": daily_pnl_pct,
         "open_positions": open_pos,
+        "max_concurrent_positions": max_concurrent_positions,
         "portfolio_heat_pct": portfolio_heat_pct,
         "risk_budget_remaining_pct": max(0.0, 100.0 - curr_dd / 50.0 * 100),
     }

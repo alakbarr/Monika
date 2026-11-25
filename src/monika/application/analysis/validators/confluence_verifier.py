@@ -32,13 +32,10 @@ async def verify_confluence(session: Any, analysis: Any, settings: dict) -> dict
     sl = analysis.stop_loss
     tp = analysis.take_profit
 
+    from monika.core.risk.quant_scorecard import extract_confluence_factors
+
     raw_factors = getattr(analysis, "confluence_factors_json", None) or getattr(analysis, "confluence_factors", None)
-    factors = []
-    if raw_factors:
-        try:
-            factors = json.loads(raw_factors) if isinstance(raw_factors, str) else list(raw_factors)
-        except Exception:
-            factors = []
+    factors = extract_confluence_factors(raw_factors)
 
     spec_biases = None
     raw_spec = getattr(analysis, "specialist_biases_json", None) or getattr(analysis, "specialist_biases", None)

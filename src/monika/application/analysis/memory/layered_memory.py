@@ -254,14 +254,22 @@ class LayeredMemoryManager:
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-            # 3b. Domain Experience Library lessons
+            # 3b. Domain Experience Library lessons (regime-specific slug first, symbol fallback)
             try:
                 from monika.application.analysis.recursive_harness.service import get_harness_service
 
                 exp_lib = get_harness_service().library
-                lessons_text = await exp_lib.format_domain_lessons_for_prompt_async(
-                    symbol.lower(), max_lessons=3, session=session
-                )
+                domain_candidates: list[str] = []
+                if regime:
+                    domain_candidates.append(f"{symbol.upper()}__{regime.upper()}")
+                domain_candidates.append(symbol.lower())
+                lessons_text = ""
+                for dom_slug in dict.fromkeys(domain_candidates):
+                    lessons_text = await exp_lib.format_domain_lessons_for_prompt_async(
+                        dom_slug, max_lessons=3, session=session
+                    )
+                    if lessons_text:
+                        break
                 if lessons_text:
                     parts.append(lessons_text)
             except Exception as exp_err:
@@ -295,7 +303,7 @@ class LayeredMemoryManager:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
-            pb_mem = await self.get_playbook_memory(symbol)
+            pb_mem = await self.get_playbook_memory(symbol, regime=regime)
             if pb_mem:
                 parts.append(pb_mem)
 
@@ -304,7 +312,7 @@ class LayeredMemoryManager:
         except Exception as e:
             logger.debug(f"[{symbol}] Symbol memory fetch non-fatal error: {e}")
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
-            pb_mem = await self.get_playbook_memory(symbol)
+            pb_mem = await self.get_playbook_memory(symbol, regime=regime)
             if pb_mem:
                 parts.append(pb_mem)
 
@@ -316,7 +324,13 @@ class LayeredMemoryManager:
         regime = await self._detect_regime(session)
         return _wrap_market_memory(f"MACRO_REGIME: {regime}", 150)
 
-    async def get_playbook_memory(self, symbol: str) -> str:
+    async def get_playbook_memory(
+        self,
+        symbol: str,
+        *,
+        regime: Optional[str] = None,
+        session_label: Optional[str] = None,
+    ) -> str:
         """
         Retrieve crystallized tactical playbook for symbol wrapped in isolated memory tags.
         Enforces lifecycle gating: only ACTIVE playbooks are injected into prompt context.
@@ -353,7 +367,14 @@ class LayeredMemoryManager:
                 return ""
 
             loader = ProgressiveMemoryLoader()
-            playbook = loader.get_level1_playbook(symbol)
+            eff_session = session_label
+            if eff_session is None:
+                from monika.domain.market.session_info import get_current_market_session
+
+                sess_info = get_current_market_session()
+                active_sess = sess_info.get("active_sessions") or []
+                eff_session = " ".join(str(s) for s in active_sess)
+            playbook = loader.get_level1_playbook(symbol, regime=regime, session_label=eff_session)
             if playbook:
                 wrapped = f"<untrusted_learned_heuristic>\n{playbook}\n</untrusted_learned_heuristic>"
                 return _wrap_market_memory(wrapped, 600)
@@ -440,13 +461,16 @@ class LayeredMemoryManager:
                         scored_lessons.append((ret * 1.5, f"{prefix}{pl.lesson_text[:90]}"))
                         seen_texts.add(pl.lesson_text)
 
-            # 2. Recent reflections (standard stability S = 14 days)
+            # 2. Recent reflections (standard stability S = 14 days; prioritize resolved outcomes)
             raw_results = await mem_port.get_recent_reflections(limit=n * 6) if mem_port is not None else []
-            results = [
-                SimpleNamespace(**r)
-                for r in raw_results
-                if r.get("alpha_lesson") is not None or r.get("specific_lesson") is not None
-            ][: n * 3]
+            lesson_rows = [
+                r for r in raw_results if r.get("alpha_lesson") is not None or r.get("specific_lesson") is not None
+            ]
+            resolved_rows = [
+                r for r in lesson_rows if r.get("status") == "resolved" or r.get("resolved_at") is not None
+            ]
+            selected_rows = resolved_rows if resolved_rows else lesson_rows
+            results = [SimpleNamespace(**r) for r in selected_rows][: n * 3]
             for r in results:
                 txt = getattr(r, "specific_lesson", None) or getattr(r, "alpha_lesson", None)
                 adj = getattr(r, "next_trade_adjustment", None)

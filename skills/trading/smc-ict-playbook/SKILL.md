@@ -35,12 +35,15 @@ Evaluate market regime via D1 and H4 ADX, and inspect the 20-day D1 dealing rang
 Before scoring, classify the setup, deterministic regime telemetry, and specialist synergy:
 
 - **Deterministic Regime & Synergy Execution Rules**:
-  - `EQUILIBRIUM_DEAD_ZONE_CHOP` ($0.40 \le pos \le 0.60$ with 3-bar H4 displacement $< 0.25\times\text{ATR}$) $\rightarrow$ `WAIT`.
-  - `OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK` ($pos \ge 0.80$ without $\ge 1.25\times\text{ATR}$ runaway impulse) $\rightarrow$ avoid market-chasing the top (`WAIT` or limit pullback).
-  - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` ($|\text{3-bar H4 impulse}| \ge 1.25\times\text{ATR}$ at range extreme) $\rightarrow$ Engine 1 Trend Continuation (never fade an active $\ge 1.25\times\text{ATR}$ H4 breakout).
-  - `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) $\rightarrow$ 71.4% empirical reversal trap; favor the `macro` specialist direction.
-  - `DISCOUNT_ACCUMULATION_ZONE` ($pos \le 0.38$) $\rightarrow$ institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).
-  - `PREMIUM_DISTRIBUTION_ZONE` ($pos \ge 0.62$) $\rightarrow$ institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`).
+  - `EQUILIBRIUM_VALUE_ZONE` / `EQUILIBRIUM_DEAD_ZONE_CHOP` ($0.40 \le pos \le 0.60$ with low H4 displacement): Tradeable on clean H1/M15 VWAP reclaim, Asia range breakout, or OB/FVG retest when D1+H4 trend aligns (`|H4 ER| >= 0.20`); output `WAIT` only in directionless chop (`|H4 ER| < 0.20` and `ADX < 20`).
+  - `OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK` ($pos \ge 0.80$ without $\ge 1.25\times\text{ATR}$ runaway impulse or `< 30%` ADR room) $\rightarrow$ avoid market-chasing exhausted tops (`WAIT` or pullback to H4 EMA20/VWAP).
+  - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` ($|\text{3-bar H4 impulse}| \ge 1.25\times\text{ATR}$) $\rightarrow$ Engine 1 Trend Continuation (**NEVER** counter-trend fade an active $\ge 1.25\times\text{ATR}$ H4 breakout or 20D extreme without structural sweep + MSS).
+  - `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) $\rightarrow$ favor the `macro` specialist direction when structure confirms.
+  - **Value-Anchored Playbooks (Highest Empirical Edge)**:
+    1. **VWAP Institutional Reclaim**: D1+H4 trend tests within $\pm 0.65\times\text{H1 ATR}$ of Session VWAP and reclaims with M15 momentum & $\ge 30\%$ ADR room.
+    2. **H4 EMA20 Value Pullback**: D1+H4 trend pulls back to H4 EMA20 / unmitigated OB/FVG and resumes with aligned H1/M15 structure.
+    3. **Asia Range Breakout (London Prime 08:00–11:00 UTC)**: Clean break outside Asian High/Low aligned with D1+H4 trend, supportive M15 tape, and $\ge 32\%$ ADR room.
+  - `DISCOUNT_ACCUMULATION_ZONE` ($pos \le 0.38$) / `PREMIUM_DISTRIBUTION_ZONE` ($pos \ge 0.62$) $\rightarrow$ evaluate trend continuation pullbacks first when D1+H4 trend aligns and ADR room $\ge 30\%$; fade reversals ONLY with confirmed liquidity sweep + displacement MSS.
 
 1. **Engine 1 (Institutional Synergy / Trend-Aligned / Neutral POI Retest)**:
    - *Condition*: `Technical == Macro` (`Uncrowded Institutional Synergy` when `Sentiment != Tech` is the highest-expectancy setup at `81.8%` 12h accuracy) or trade direction aligns with/is neutral to Stage 1 macro and D1/H4 structure.
@@ -95,12 +98,12 @@ BASE STRUCTURAL SCORE: __ / 14
 [ ] RR_RATIO_BONUS: Reward-to-Risk >= min_rr_ratio? YES(+1)/NO(0) = __
 [ ] ADR_TARGET_BONUS: TP inside 50-80% ADR band? YES(+1)/NO(0) = __
 
-SESSION MODIFIER: NY-London Overlap (13:00-16:00 UTC)? +1. Off-peak (22:00-00:00 UTC)? 0.
+SESSION MODIFIER: London Prime Open (08:00-11:00 UTC) or NY-London Overlap (13:00-16:00 UTC)? +1. Off-peak (22:00-00:00 UTC)? 0.
 REGIME MODIFIER: ADX < 20 (ranging)? +1 to threshold. ADX > 40? -1 to threshold.
 
 TOTAL CONFLUENCE SCORE: __ / 20 (Base Score + Synergy/Quant Bonuses + Session Modifier)
-EFFECTIVE THRESHOLD: __ / 20 (Standard 7 + Dynamic Adjustments on 0-20 Scale)
-DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold within valid Spatial & Synergy bounds [pos <= 0.85 BUY, pos >= 0.15 SELL] using adopted_bracket="LONG_OPTION_A" or "SHORT_OPTION_B"; WAIT if sub-threshold, Tech != Macro conflict in Equilibrium, or ADX < 20 chop)
+EFFECTIVE THRESHOLD: __ / 20 (Default {effective_threshold}/20, Standard 10 + Dynamic Adjustments on 0-20 Scale)
+DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold with net R:R >= 1.50 [target 1.55R-2.00R] using adopted_bracket="LONG_OPTION_A" or "SHORT_OPTION_B"; WAIT if sub-threshold, exhausted ADR < 30%, or ADX < 20 directionless chop)
 ```
 
 `confluence_factors` IDs: `"fundamental_bias"`, `"dxy_confirms"`, `"d1_trend"`, `"rsi_neutral"`, `"near_fvg"`, `"near_order_block"`, `"in_ote_zone"`, `"near_sr_zone"`, `"breakout_expansion"`, `"volume_expansion"`, `"trend_continuation"`, `"momentum_expansion"`, `"cot_aligned"`, `"vix_ok"`, `"post_event_entry"`, `"session_prime"`, `"liquidity_sweep_confirmed"`, `"microstructure_ok"`, `"historical_pattern_consensus"`, `"quant_strategy_edge"`, `"rr_ratio_bonus"`, `"adr_target_bonus"`, `"uncrowded_institutional_synergy"`, `"institutional_contrarian_synergy"`.

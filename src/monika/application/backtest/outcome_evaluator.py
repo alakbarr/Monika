@@ -627,10 +627,14 @@ class OutcomeEvaluator:
             float(bar.high), float(bar.low), base_slippage, pip_size, atr_pips=atr_pips
         )
 
-    def _get_volatility_spread_multiplier(self, bar: Optional[Any], pip_size: float) -> float:
+    def _get_volatility_spread_multiplier(
+        self, bar: Optional[Any], pip_size: float, atr_pips: Optional[float] = None
+    ) -> float:
         if not bar or pip_size <= 0:
             return 1.0
-        return MarketFrictionModel.volatility_spread_multiplier(float(bar.high), float(bar.low), pip_size)
+        return MarketFrictionModel.volatility_spread_multiplier(
+            float(bar.high), float(bar.low), pip_size, atr_pips=atr_pips
+        )
 
     def _calculate_outcome(
         self,
@@ -678,7 +682,7 @@ class OutcomeEvaluator:
             base_slippage = friction_cfg.get("slippage_pips", 0.5)
 
             session_mult = self._get_session_spread_multiplier(exit_time)
-            vol_spread_mult = self._get_volatility_spread_multiplier(bar, pip_size) if bar else 1.0
+            vol_spread_mult = self._get_volatility_spread_multiplier(bar, pip_size, atr_pips=atr_pips) if bar else 1.0
             effective_spread = base_spread * session_mult * vol_spread_mult
 
             effective_slippage = (

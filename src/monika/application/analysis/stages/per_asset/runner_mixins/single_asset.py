@@ -437,7 +437,7 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
             lessons = await DecisionLogger.get_recent_lessons(session, symbol, limit=3)
             global_lessons = await DecisionLogger.get_global_lessons(session, exclude_symbol=symbol, limit=2)
             if lessons["real_trades"] or lessons["paper_whatifs"]:
-                extra_context_str = "--- AI Decision Memory (Recent Lessons) ---\n"
+                extra_context_str += "--- AI Decision Memory (Recent Lessons) ---\n"
                 if lessons["real_trades"]:
                     extra_context_str += "Real Trades Outcome:\n"
                     for r in lessons["real_trades"]:
