@@ -425,6 +425,7 @@ ALIAS_MAP: Dict[str, str] = {
     "DJIA": "US30",
     "SPX": "US500",
     "SP500": "US500",
+    "US100": "USTEC",
     "NAS100": "USTEC",
     "NASDAQ": "USTEC",
     "USTEC": "USTEC",

@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+import numpy as np
+import pandas as pd
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
+from monika.domain.indicators.classic import compute_adx
+from monika.domain.market.instrument_identity import resolve_instrument_identity
 
 logger = logging.getLogger("TradingAgent.MetalsDonchianTrend")
 
@@ -33,6 +38,14 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
         self.donchian_period: int = int(self.cfg.get("donchian_period", 20))
         self.trail_trigger_r: float = float(self.cfg.get("trail_trigger_r", 1.2))
         self.max_hold_hours: float = float(self.cfg.get("max_hold_hours", 192.0))
+        self.adx_min: float = float(self.cfg.get("adx_min", 0.0))
+        self.er_min: float = float(self.cfg.get("er_min", 0.0))
+
+    def _effective_symbols(self) -> set[str]:
+        cfg_syms = self.cfg.get("applicable_symbols")
+        if isinstance(cfg_syms, (list, tuple, set)) and cfg_syms:
+            return {str(s).strip().upper() for s in cfg_syms if s}
+        return set(self.applicable_symbols)
 
     @staticmethod
     def _invalid(symbol: str, reason: str) -> EdgeSignal:
@@ -55,14 +68,15 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
         as_of: Optional[datetime] = None,
     ) -> EdgeSignal:
         sym_up = (symbol or "").strip().upper()
-        if sym_up not in self.applicable_symbols:
+        if sym_up not in self._effective_symbols():
             return self._invalid(symbol, f"{symbol} not in metals Donchian trend universe")
 
         now = as_of or clock.now()
         utc_now = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
 
-        # Skip daily rollover / thin illiquid transition hours 20:00-23:59 UTC
-        if utc_now.hour in (20, 21, 22, 23):
+        ident = resolve_instrument_identity(sym_up)
+        # Skip daily rollover / thin illiquid transition hours 20:00-23:59 UTC for non-24/7 assets
+        if not ident.is_24_7 and utc_now.hour in (20, 21, 22, 23):
             return self._invalid(symbol, f"Skipped rollover/thin liquidity window ({utc_now.hour:02d}:00 UTC)")
 
         don_period = int(self.cfg.get("donchian_period", self.donchian_period))
@@ -71,17 +85,17 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
         )
         d1_bars = await self.get_historical_candles(session, sym_up, "D1", 40, as_of=utc_now, closed_only=True)
 
-        cur_h4_bucket = utc_now.replace(hour=(utc_now.hour // 4) * 4, minute=0, second=0, microsecond=0)
+        cur_h4_cutoff = EdgeStrategy._closed_before_cutoff(utc_now, "H4", sym_up)
         closed_h4 = [
             b
             for b in h4_bars
-            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_h4_bucket)
+            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_h4_cutoff)
         ]
-        cur_d1_bucket = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        cur_d1_cutoff = EdgeStrategy._closed_before_cutoff(utc_now, "D1", sym_up)
         closed_d1 = [
             b
             for b in d1_bars
-            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_d1_bucket)
+            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_d1_cutoff)
         ]
 
         if len(closed_h4) < don_period + 3 or len(closed_d1) < 22:
@@ -124,7 +138,29 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
         if direction is None:
             return self._invalid(symbol, f"No fresh H4 Donchian({don_period}) breakout aligned with D1 EMA20")
 
-        digits = 3 if sym_up == "XAGUSD" else 2
+        # Optional trend-quality gates (ADX14 & Kaufman Efficiency Ratio) for multi-asset expansion
+        adx_min = float(self.cfg.get("adx_min", self.adx_min))
+        if adx_min > 0.0:
+            h4_slice = closed_h4[-45:]
+            adx_s, _, _ = compute_adx(
+                pd.Series([float(b.high) for b in h4_slice], dtype=float),
+                pd.Series([float(b.low) for b in h4_slice], dtype=float),
+                pd.Series([float(b.close) for b in h4_slice], dtype=float),
+                period=14,
+            )
+            adx_val = float(adx_s.iloc[-1]) if len(adx_s) > 0 else 0.0
+            if not math.isfinite(adx_val) or adx_val < adx_min:
+                return self._invalid(symbol, f"H4 ADX14 {adx_val:.1f} below adx_min {adx_min:.1f}")
+
+        er_min = float(self.cfg.get("er_min", self.er_min))
+        if er_min > 0.0:
+            er_closes = [float(b.close) for b in closed_h4[-(don_period + 1) :]]
+            path_sum = sum(abs(er_closes[i] - er_closes[i - 1]) for i in range(1, len(er_closes)))
+            er_val = (abs(er_closes[-1] - er_closes[0]) / path_sum) if path_sum > 1e-12 else 0.0
+            if er_val < er_min:
+                return self._invalid(symbol, f"H4 Efficiency Ratio {er_val:.2f} below er_min {er_min:.2f}")
+
+        digits = 3 if sym_up == "XAGUSD" else int(ident.digits)
         sl_dist = 1.5 * h4_atr
         tp_dist = 5.0 * sl_dist
         entry_px = round(sig_close, digits)

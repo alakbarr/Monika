@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Optional
@@ -175,17 +176,20 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         if spx_closes[-1] <= spx_sma50:
             return self._invalid(symbol, f"US500 {spx_closes[-1]:.2f} <= SMA50 {spx_sma50:.2f}")
 
-        # 2. Split / anomaly detector (>35% single-day jump in recent 5 closed bars)
+        # 2. Split / anomaly & finite-price hygiene detector across full SMA150 window
         eq_closes = np.array([float(b.close) for b in closed_eq], dtype=float)
-        if np.any(eq_closes[-6:] <= 0):
-            return self._invalid(symbol, "Non-positive equity close price")
+        if not np.all(np.isfinite(eq_closes[-150:])) or np.any(eq_closes[-150:] <= 0.0):
+            return self._invalid(symbol, "Non-positive or non-finite equity close price")
         recent_rets = np.abs(np.diff(eq_closes[-6:]) / eq_closes[-6:-1])
         if len(recent_rets) > 0 and float(np.max(recent_rets)) > 0.35:
             return self._invalid(symbol, f"Split/anomaly D1 move >35% detected ({float(np.max(recent_rets)):.2%})")
 
-        # 3. Stock primary uptrend filter: Close[-1] > SMA(150)
+        # 3. Stock primary uptrend & price floor filter: Close[-1] > SMA(150) & >= min_price_usd
         sma150 = float(np.mean(eq_closes[-150:]))
         prev_close = float(eq_closes[-1])
+        min_price_usd = float(self.cfg.get("min_price_usd", 5.0))
+        if prev_close < min_price_usd:
+            return self._invalid(symbol, f"Stock close {prev_close:.2f} below min_price_usd {min_price_usd:.2f}")
         if prev_close <= sma150:
             return self._invalid(symbol, f"Stock close {prev_close:.2f} <= SMA150 {sma150:.2f}")
 
@@ -196,8 +200,21 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
             return self._invalid(symbol, f"Connors RSI(2)={rsi2:.2f} > threshold {rsi_entry_max:.1f}")
 
         atr14 = EdgeStrategy.compute_atr(closed_eq[-30:], period=14)
-        if atr14 <= 0.0:
+        if not math.isfinite(atr14) or atr14 <= 0.0:
             return self._invalid(symbol, "Zero or negative ATR14 on D1 bars")
+        max_atr_pct = float(self.cfg.get("max_atr_pct", 0.12))
+        if (atr14 / prev_close) > max_atr_pct:
+            return self._invalid(symbol, f"ATR14/Close {atr14 / prev_close:.2%} exceeds {max_atr_pct:.0%} cap")
+
+        # Pure 1-factor cross-sectional ranking score: 60-day risk-adjusted momentum (SharpeMom60)
+        ret60 = float((eq_closes[-1] / eq_closes[-61]) - 1.0)
+        rets20 = np.diff(eq_closes[-21:]) / eq_closes[-21:-1]
+        vol20 = float(np.std(rets20, ddof=1)) if len(rets20) >= 2 else 0.0
+        sharpe_mom_60d = (
+            round(ret60 / (vol20 * math.sqrt(60.0)), 6)
+            if math.isfinite(vol20) and vol20 > 1e-9 and math.isfinite(ret60)
+            else 0.0
+        )
 
         # 5. Entry quote + Opening gap <= 1.5 * ATR14 guard
         live_ticks = (
@@ -297,6 +314,8 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
                 "pretrade_profile": "equity_d1_mr",
                 "atr": round(atr14, 4),
                 "rsi2": round(rsi2, 2),
+                "sharpe_mom_60d": sharpe_mom_60d,
+                "ranking_score": sharpe_mom_60d,
                 "trailing_override": {
                     "mode": "equity_sma5_d1",
                     "max_hold_trading_days": hold_days,

@@ -31,12 +31,16 @@ SLIPPAGE_MODEL: dict[str, dict[str, float]] = {
     "XAUUSD": {"normal": 0.3, "news": 4.0, "weekend_open": 8.0, "off_peak": 1.0},
     "XAGUSD": {"normal": 0.015, "news": 0.15, "weekend_open": 0.30, "off_peak": 0.04},
     "US500": {"normal": 0.25, "news": 1.50, "weekend_open": 3.00, "off_peak": 0.50},
+    "US100": {"normal": 1.00, "news": 5.00, "weekend_open": 10.00, "off_peak": 2.00},
+    "USTEC": {"normal": 1.00, "news": 5.00, "weekend_open": 10.00, "off_peak": 2.00},
     "EURUSD": {"normal": 0.00012, "news": 0.0010, "weekend_open": 0.0020, "off_peak": 0.0003},
     "GBPUSD": {"normal": 0.00018, "news": 0.0015, "weekend_open": 0.0025, "off_peak": 0.0005},
     "USDJPY": {"normal": 0.06, "news": 0.30, "weekend_open": 0.50, "off_peak": 0.12},
     "AUDUSD": {"normal": 0.00012, "news": 0.0008, "weekend_open": 0.0015, "off_peak": 0.0003},
     "XTIUSD": {"normal": 0.15, "news": 1.20, "weekend_open": 2.50, "off_peak": 0.40},
     "BTCUSD": {"normal": 5.0, "news": 25.0, "weekend_open": 40.0, "off_peak": 15.0},
+    "ETHUSD": {"normal": 1.5, "news": 8.0, "weekend_open": 15.0, "off_peak": 4.0},
+    "SOLUSD": {"normal": 0.10, "news": 0.50, "weekend_open": 1.00, "off_peak": 0.25},
 }
 
 _EQUITY_SLIPPAGE: dict[str, float] = {"normal": 0.01, "news": 0.03, "weekend_open": 0.05, "off_peak": 0.02}
@@ -176,8 +180,11 @@ class PaperFillEvaluator:
             "XTIUSD": 0.03,
             "XBRUSD": 0.04,
             "BTCUSD": 15.0,
+            "ETHUSD": 2.0,
+            "SOLUSD": 0.20,
             "US500": 0.50,
             "US30": 2.5,
+            "US100": 1.2,
             "USTEC": 1.2,
         }
         if is_equity_cfd_symbol(symbol):
@@ -487,8 +494,9 @@ class PaperFillEvaluator:
             trail_trigger_r = float(override_cfg.get("trail_trigger_r", 1.2))
             ema_period = int(override_cfg.get("trail_ema_period", 20))
             trail_atr_mult = float(override_cfg.get("trail_atr_mult", 0.5))
+            trail_tf = str(override_cfg.get("trail_timeframe", "H4")).upper()
             all_h4 = await self._get_store().list_recent_bars(
-                list(sym_aliases), "H4", as_of=now, limit=ema_period + 60, tx=session
+                list(sym_aliases), trail_tf, as_of=now, limit=ema_period + 60, tx=session
             )
             if len(all_h4) < ema_period + 2 or sl_distance is None or trade.entry_price is None:
                 return None, sl_modified

@@ -16,7 +16,12 @@ FALLBACK_SWAP = {
     "XAUUSD": {"long": -8.0, "short": -3.0},
     "XAGUSD": {"long": -4.0, "short": -2.0},
     "US500": {"long": -3.5, "short": -1.5},
+    "US100": {"long": -1.17, "short": -0.25},  # Verified FBS-Demo: -117.2/-25.3 pt * $0.10 / 10 (cs=1 fallback)
+    "USTEC": {"long": -1.17, "short": -0.25},
+    "US30": {"long": -5.34, "short": -2.37},  # Verified FBS-Demo: -534.15/-237.2 pt * $0.10 / 10 (cs=1 fallback)
     "BTCUSD": {"long": -15.0, "short": -15.0},
+    "ETHUSD": {"long": -4.23, "short": -2.11},  # Verified FBS-Demo: -42.25/-21.13 pt * $0.10 (cs=10)
+    "SOLUSD": {"long": -0.20, "short": -0.18},  # Verified FBS-Demo: -20/-18 pt * $0.10 / 10 (cs=1 fallback)
     "XTIUSD": {"long": -5.0, "short": -2.0},
     "XBRUSD": {"long": -5.0, "short": -2.0},
 }

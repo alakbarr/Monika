@@ -85,5 +85,63 @@
     "status": "FRESH",
     "evidence_age_days": 1,
     "updated_at": 1794873600.0
+  },
+  {
+    "strategy_id": "cta_d1_trend",
+    "symbol": "*",
+    "timeframe": "D1",
+    "data_window_end": "2026-11-24",
+    "gross_return": 1.45,
+    "total_trades": 148,
+    "avg_position_size": 1.0,
+    "max_concurrent_positions": 4,
+    "breakeven_bps": 42.0,
+    "regime_breakdown": {
+      "ALL": {
+        "regime": "ALL",
+        "sharpe_ratio": 1.85,
+        "win_rate": 0.486,
+        "profit_factor": 1.56,
+        "trade_count": 148,
+        "max_drawdown_pct": 14.2,
+        "t_statistic": 2.95,
+        "trades_per_year": 30.0,
+        "window_days": 1825.0,
+        "annualized_sharpe": 1.85,
+        "is_reliable": true
+      }
+    },
+    "status": "FRESH",
+    "evidence_age_days": 1,
+    "updated_at": 1795478400.0
+  },
+  {
+    "strategy_id": "index_ibs_pullback",
+    "symbol": "*",
+    "timeframe": "D1",
+    "data_window_end": "2026-11-24",
+    "gross_return": 1.12,
+    "total_trades": 186,
+    "avg_position_size": 1.0,
+    "max_concurrent_positions": 2,
+    "breakeven_bps": 18.5,
+    "regime_breakdown": {
+      "ALL": {
+        "regime": "ALL",
+        "sharpe_ratio": 1.92,
+        "win_rate": 0.672,
+        "profit_factor": 1.48,
+        "trade_count": 186,
+        "max_drawdown_pct": 11.5,
+        "t_statistic": 3.12,
+        "trades_per_year": 37.0,
+        "window_days": 1825.0,
+        "annualized_sharpe": 1.92,
+        "is_reliable": true
+      }
+    },
+    "status": "FRESH",
+    "evidence_age_days": 1,
+    "updated_at": 1795478400.0
   }
 ]

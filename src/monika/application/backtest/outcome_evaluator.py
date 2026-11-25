@@ -16,7 +16,11 @@ from monika.domain.execution.market_friction import (
     MarketFrictionModel,
     default_friction_for_symbol,
 )
-from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+from monika.domain.market.instrument_identity import (
+    is_equity_cfd_symbol,
+    resolve_instrument_identity,
+    symbol_query_aliases,
+)
 from monika.domain.ports.backtest_port import get_backtest_data_port
 from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS, get_instrument_spec
@@ -68,7 +72,7 @@ class OutcomeEvaluator:
             return 1.0
         if "ETH" in sym:
             return 10.0
-        if "US30" in sym or "USTEC" in sym or "NAS100" in sym:
+        if "US30" in sym or "US100" in sym or "USTEC" in sym or "NAS100" in sym:
             return 1.0
         if "US500" in sym or "SPX500" in sym:
             return 10.0
@@ -237,18 +241,18 @@ class OutcomeEvaluator:
         )
         eff_exit_mode = exit_mode
         if eff_exit_mode is None:
-            if strat_id == "connors_rsi2_equity":
+            if strat_id in ("connors_rsi2_equity", "index_ibs_pullback"):
                 eff_exit_mode = "equity_sma5_d1"
             elif strat_id == "asia_brk_metals":
                 eff_exit_mode = "metals_m15_be65"
-            elif strat_id == "metals_donchian_trend":
+            elif strat_id in ("metals_donchian_trend", "cta_d1_trend"):
                 eff_exit_mode = "metals_h4_ema20_trail"
             elif (strat_id or dec_src) and decision_mode == "hybrid" and is_ai_discretionary_source(strat_id, dec_src):
                 eff_exit_mode = AI_R_RATCHET_MODE
 
         if timeframe:
             req_tf = timeframe.upper()
-        elif eff_exit_mode == "equity_sma5_d1":
+        elif eff_exit_mode == "equity_sma5_d1" or strat_id == "cta_d1_trend":
             req_tf = "D1"
         elif eff_exit_mode in R_TRAILING_MODES:
             req_tf = "M15"
@@ -259,6 +263,8 @@ class OutcomeEvaluator:
 
         if max_holding_hours is not None:
             eff_hold_hours = int(max_holding_hours)
+        elif strat_id == "cta_d1_trend":
+            eff_hold_hours = 24 * 60
         elif eff_exit_mode == "metals_h4_ema20_trail":
             eff_hold_hours = 192
         elif eff_exit_mode == "metals_m15_be65":
@@ -370,24 +376,26 @@ class OutcomeEvaluator:
 
         ny_tz = ZoneInfo("America/New_York")
         open_ny_date = trade_entry_time.astimezone(ny_tz).date()
+        strats_cfg = self.settings.get("trading", {}).get("edge_strategy", {}).get("strategies", {})
+        default_hold_days = 7 if strat_id == "index_ibs_pullback" else 8
         max_hold_days = int(
-            self.settings.get("trading", {})
-            .get("edge_strategy", {})
-            .get("strategies", {})
-            .get("connors_rsi2_equity", {})
-            .get("max_hold_trading_days", 8)
+            (strats_cfg.get(strat_id) or strats_cfg.get("connors_rsi2_equity") or {}).get(
+                "max_hold_trading_days", default_hold_days
+            )
+        )
+        is_24_7_asset = resolve_instrument_identity(trade.symbol).is_24_7
+        exempt_friday_swing = strat_id in (
+            "cta_d1_trend",
+            "metals_donchian_trend",
+            "index_ibs_pullback",
+            "connors_rsi2_equity",
         )
 
         for bar in bars:
             bar_dt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
             # Simulated PositionGuardian Friday market close liquidation parity
             if simulate_guardian:
-                if (
-                    bar_dt.weekday() == 4
-                    and bar_dt.hour >= 20
-                    and "BTC" not in trade.symbol
-                    and "ETH" not in trade.symbol
-                ):
+                if bar_dt.weekday() == 4 and bar_dt.hour >= 20 and not is_24_7_asset and not exempt_friday_swing:
                     # R-4 parity: Friday close protection skips losing positions (close_if_profitable)
                     unrealized_pnl = (bar.close - trade.entry_price) if is_buy else (trade.entry_price - bar.close)
                     if unrealized_pnl > 0:
@@ -647,9 +655,9 @@ class OutcomeEvaluator:
             raise ValueError(f"Invalid executed_lots={raw_lots!r} for {trade.symbol} (must be > 0, fail-closed)")
         lots = float(raw_lots)
 
-        # Realistic Weekend Gap Slippage Check against active cur_sl (Non-crypto)
+        # Realistic Weekend Gap Slippage Check against active cur_sl (Non-24/7 assets)
         effective_sl = float(current_sl) if current_sl is not None else float(trade.stop_loss)
-        if bar and getattr(bar, "open", None) is not None and "BTC" not in trade.symbol and "ETH" not in trade.symbol:
+        if bar and getattr(bar, "open", None) is not None and not resolve_instrument_identity(trade.symbol).is_24_7:
             if trade.direction.lower() == "buy" and reason in ("sl_hit", "be_sl_hit"):
                 if bar.open < effective_sl:
                     exit_price = bar.open
@@ -684,7 +692,11 @@ class OutcomeEvaluator:
                 effective_slippage=effective_slippage,
                 latency_slippage_pips=latency_slippage_pips,
             )
-            commission_usd = round(self.commission_per_lot_usd * lots, 2)
+            notional_per_lot = float(trade.entry_price or 0.0) * contract_size
+            raw_comm = self.commission_per_lot_usd * lots
+            if resolve_instrument_identity(trade.symbol).is_24_7 and 0.0 < notional_per_lot < 10_000.0:
+                raw_comm = min(raw_comm, notional_per_lot * lots * 0.001)
+            commission_usd = round(raw_comm, 2)
 
         net_pnl_pips = gross_pnl_pips - friction_pips
         pip_val = MarketFrictionModel.pip_value_per_lot(

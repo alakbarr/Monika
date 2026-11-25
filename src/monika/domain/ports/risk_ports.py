@@ -620,8 +620,10 @@ def register_strategy_factor_family_resolver(resolver: Any) -> None:
 
 _BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
     "connors_rsi2_equity": "mean_reversion_equity",
+    "index_ibs_pullback": "mean_reversion_index",
     "asia_brk_metals": "breakout_metals",
     "metals_donchian_trend": "trend_metals",
+    "cta_d1_trend": "trend_cta",
     "london_gold_breakout": "trend_metals",
     "ai_confluence": "ai_discretionary",
 }

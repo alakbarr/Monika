@@ -221,10 +221,14 @@ class PointInTimeBacktestEngine:
         dec_src = str(getattr(trade, "decision_source", "") or "").lower()
         if sid == "connors_rsi2_equity":
             return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 14}
+        if sid == "index_ibs_pullback":
+            return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 12}
         if sid == "asia_brk_metals":
             return {"timeframe": "M15", "exit_mode": "metals_m15_be65", "max_holding_hours": 12}
         if sid == "metals_donchian_trend":
             return {"timeframe": "H4", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 192}
+        if sid == "cta_d1_trend":
+            return {"timeframe": "D1", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 24 * 60}
         if sid == "london_gold_breakout":
             return {"timeframe": "H1", "exit_mode": None, "max_holding_hours": 28}
         if decision_mode == "hybrid" and is_ai_discretionary_source(sid or None, dec_src or None):

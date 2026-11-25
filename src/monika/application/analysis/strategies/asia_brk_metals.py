@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
+from monika.application.analysis.strategies.pretrade_gate import DEFAULT_ROUND_TRIP_COSTS
 from monika.application.analysis.strategies.registry import StrategyRegistry
 
 logger = logging.getLogger("TradingAgent.AsiaBrkMetals")
@@ -33,6 +34,13 @@ class AsiaBrkMetalsStrategy(EdgeStrategy):
         self.be_trigger_r: float = float(self.cfg.get("be_trigger_r", 0.65))
         self.be_lock_r: float = float(self.cfg.get("be_lock_r", 0.15))
         self.max_hold_hours: float = float(self.cfg.get("max_hold_hours", 12.0))
+        self.max_cost_to_sl_ratio: float = float(self.cfg.get("max_cost_to_sl_ratio", 0.15))
+
+    def _effective_symbols(self) -> set[str]:
+        cfg_syms = self.cfg.get("applicable_symbols")
+        if isinstance(cfg_syms, (list, tuple, set)) and cfg_syms:
+            return {str(s).strip().upper() for s in cfg_syms if s}
+        return set(self.applicable_symbols)
 
     @staticmethod
     def _invalid(symbol: str, reason: str) -> EdgeSignal:
@@ -55,7 +63,7 @@ class AsiaBrkMetalsStrategy(EdgeStrategy):
         as_of: Optional[datetime] = None,
     ) -> EdgeSignal:
         sym_up = (symbol or "").strip().upper()
-        if sym_up not in self.applicable_symbols:
+        if sym_up not in self._effective_symbols():
             return self._invalid(symbol, f"{symbol} not in metals Asia breakout universe")
 
         now = as_of or clock.now()
@@ -69,25 +77,25 @@ class AsiaBrkMetalsStrategy(EdgeStrategy):
         h4_bars = await self.get_historical_candles(session, sym_up, "H4", 40, as_of=utc_now, closed_only=True)
         d1_bars = await self.get_historical_candles(session, sym_up, "D1", 65, as_of=utc_now, closed_only=True)
 
-        # Exclude unclosed forming M15 bar anchored at current 15m bucket
-        cur_m15_bucket = utc_now.replace(minute=(utc_now.minute // 15) * 15, second=0, microsecond=0)
-        closed_m15: list[CandleDict] = []
-        for b in m15_bars:
-            bt = EdgeStrategy.parse_candle_utc(b.get("timestamp"))
-            if bt is None or bt < cur_m15_bucket:
-                closed_m15.append(b)
+        # Exclude unclosed forming bars using broker-offset-agnostic closed-bar cutoffs
+        cur_m15_cutoff = EdgeStrategy._closed_before_cutoff(utc_now, "M15", sym_up)
+        closed_m15: list[CandleDict] = [
+            b
+            for b in m15_bars
+            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_m15_cutoff)
+        ]
 
-        cur_d1_bucket = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        cur_d1_cutoff = EdgeStrategy._closed_before_cutoff(utc_now, "D1", sym_up)
         closed_d1 = [
             b
             for b in d1_bars
-            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_d1_bucket)
+            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_d1_cutoff)
         ]
-        cur_h4_bucket = utc_now.replace(hour=(utc_now.hour // 4) * 4, minute=0, second=0, microsecond=0)
+        cur_h4_cutoff = EdgeStrategy._closed_before_cutoff(utc_now, "H4", sym_up)
         closed_h4 = [
             b
             for b in h4_bars
-            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_h4_bucket)
+            if ((bt := EdgeStrategy.parse_candle_utc(b.get("timestamp"))) is None or bt < cur_h4_cutoff)
         ]
 
         if len(closed_m15) < 20 or len(closed_h4) < 16 or len(closed_d1) < 52:
@@ -149,6 +157,10 @@ class AsiaBrkMetalsStrategy(EdgeStrategy):
         tick_size = 0.001 if sym_up == "XAGUSD" else 0.01
         digits = 3 if sym_up == "XAGUSD" else 2
         sl_dist = 1.5 * h4_atr
+        rt_cost = float(DEFAULT_ROUND_TRIP_COSTS.get(sym_up, 0.0))
+        max_cost_ratio = float(self.cfg.get("max_cost_to_sl_ratio", self.max_cost_to_sl_ratio))
+        if rt_cost > 0.0 and (rt_cost / sl_dist) > max_cost_ratio:
+            return self._invalid(symbol, f"Friction/SL ratio {rt_cost / sl_dist:.2%} exceeds {max_cost_ratio:.0%}")
         tp_dist = max(1.5 * sl_dist, min_rr * sl_dist) + tick_size
         entry_px = round(sig_close, digits)
         if direction == "buy":

@@ -40,7 +40,11 @@ DEFAULT_ROUND_TRIP_COSTS: dict[str, float] = {
     "XAUUSD": 0.35,
     "XAGUSD": 0.04,
     "US500": 0.60,
+    "US100": 2.50,
+    "USTEC": 2.50,
     "BTCUSD": 16.0,
+    "ETHUSD": 2.50,
+    "SOLUSD": 0.25,
     "XTIUSD": 0.05,
     "XBRUSD": 0.05,
 }
@@ -48,6 +52,12 @@ DEFAULT_ROUND_TRIP_COSTS: dict[str, float] = {
 
 PRETRADE_PROFILE_POLICIES: dict[str, dict[str, bool]] = {
     "equity_d1_mr": {
+        "require_chop_block": False,
+        "require_volume_profile": False,
+        "require_adx": False,
+        "require_microstructure": True,
+    },
+    "index_d1_ibs": {
         "require_chop_block": False,
         "require_volume_profile": False,
         "require_adx": False,
@@ -63,6 +73,12 @@ PRETRADE_PROFILE_POLICIES: dict[str, dict[str, bool]] = {
         "require_chop_block": True,
         "require_volume_profile": False,
         "require_adx": True,
+        "require_microstructure": True,
+    },
+    "cta_d1_trend": {
+        "require_chop_block": False,
+        "require_volume_profile": False,
+        "require_adx": False,
         "require_microstructure": True,
     },
     "london_gold_brk": {

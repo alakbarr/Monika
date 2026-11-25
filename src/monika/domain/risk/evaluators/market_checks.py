@@ -402,6 +402,8 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 "connors_rsi2_equity",
                 "asia_brk_metals",
                 "metals_donchian_trend",
+                "cta_d1_trend",
+                "index_ibs_pullback",
                 "london_gold_breakout",
             )
             exempt_strategies = (

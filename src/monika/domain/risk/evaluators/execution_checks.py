@@ -28,9 +28,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
     "BTCUSD": 3500.0,
     "ETHUSD": 2500.0,
+    "SOLUSD": 120.0,
     "XAUUSD": 150.0,
     "XAGUSD": 80.0,
     "US500": 200.0,
+    "US100": 80.0,
+    "USTEC": 80.0,
     "XTIUSD": 150.0,
     "XBRUSD": 150.0,
 }

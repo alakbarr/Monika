@@ -333,6 +333,7 @@ class EdgeStrategyRunner:
                     f"EdgeStrategyRunner: skipping stale symbols {len(stale_symbols)}, evaluating valid {len(valid_symbols)}"
                 )
 
+            pending_routes: list[tuple[float, float, str, list[Any], float, Any]] = []
             for symbol in valid_symbols:
                 # 1. Pre-check: Scope duplicate position guard ke (symbol, is_paper, source_strategy_id)
                 slot_res = await _risk_store().list_active_symbol_slots(
@@ -353,18 +354,19 @@ class EdgeStrategyRunner:
                     logger.debug(f"Active unattributed position/paper exists for {symbol}, skipping edge signal.")
                     continue
 
-                # 2. Ambil Regime Info terkini untuk filter kompatibilitas rezim di StrategyRegistry
+                # 2. Ambil Regime Info terkini untuk filter kompatibilitas rezim (skip untuk Tier-2 equity ALL-regime)
                 regime_dict = None
                 current_regime = None
-                try:
-                    from monika.application.analysis.calculators.technical_regime_calculator import (
-                        classify_market_regime,
-                    )
+                if not is_equity_cfd_symbol(symbol):
+                    try:
+                        from monika.application.analysis.calculators.technical_regime_calculator import (
+                            classify_market_regime,
+                        )
 
-                    regime_dict = await classify_market_regime(session, symbol, self.settings)
-                    current_regime = regime_dict.get("regime") if regime_dict else None
-                except Exception as reg_err:
-                    logger.debug(f"classify_market_regime failed for {symbol}: {reg_err}")
+                        regime_dict = await classify_market_regime(session, symbol, self.settings)
+                        current_regime = regime_dict.get("regime") if regime_dict else None
+                    except Exception as reg_err:
+                        logger.debug(f"classify_market_regime failed for {symbol}: {reg_err}")
 
                 try:
                     signals = await StrategyRegistry.evaluate_all(
@@ -464,7 +466,17 @@ class EdgeStrategyRunner:
                 if not candidates:
                     continue
 
-                await arbitrate_and_route_candidates(self, session, symbol, candidates, now_ts, regime_dict)
+                best_rank = max(
+                    float((getattr(c, "meta", None) or {}).get("ranking_score", getattr(c, "confidence", 0.0) or 0.0))
+                    for c in candidates
+                )
+                best_conf = max(float(getattr(c, "confidence", 0.0) or 0.0) for c in candidates)
+                pending_routes.append((best_rank, best_conf, symbol, candidates, now_ts, regime_dict))
+
+            # Phase 2: Dispatch cross-sectionally by descending ranking_score (e.g. SharpeMom60) before slot caps
+            pending_routes.sort(key=lambda item: (-item[0], -item[1], item[2]))
+            for _, _, sym_out, cands_out, ts_out, reg_out in pending_routes:
+                await arbitrate_and_route_candidates(self, session, sym_out, cands_out, ts_out, reg_out)
 
     async def _is_disabled(self, session, strategy_id: str, symbol: str) -> bool:
         val = await _risk_store().get_system_config_value(

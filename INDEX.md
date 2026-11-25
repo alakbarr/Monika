@@ -7795,7 +7795,7 @@
   - `class ProgressivePlaybookLoader`: Manages progressive 3-tier loading of trading playbooks.
     - `__init__(base_dir: Optional[str])`
     - `get_level0_index() -> str` - *Level 0: Return compact progressive disclosure index of available strategies and active regimes*
-    - `get_level1_playbook(symbol: str) -> Optional[str]` - *Level 1: Load symbol-specific or asset-class playbook.*
+    - `get_level1_playbook(symbol: str) -> Optional[str]` - *Level 1: Load symbol-specific or asset-class playbook (prioritizing active crystallized skills*
     - `get_level2_reference(topic: str) -> Optional[str]` - *Level 2: Load granular tactical micro-reference on-demand.*
 
 #### `reflector.py`

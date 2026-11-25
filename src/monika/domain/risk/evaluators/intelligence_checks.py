@@ -73,7 +73,7 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
         ).strip()
         swing_exempt = tuple(
             tfm_cfg.get("expectancy_gate", {}).get("swing_exempt_strategies")
-            or ("connors_rsi2_equity", "metals_donchian_trend")
+            or ("connors_rsi2_equity", "metals_donchian_trend", "cta_d1_trend", "index_ibs_pullback")
         )
         if p_strat and p_strat in swing_exempt:
             return True, f"TimesFM H1 24h cone bypassed for swing strategy ({p_strat})"

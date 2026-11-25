@@ -302,6 +302,7 @@ DEFAULT_GROUP_MAP: dict[str, str] = {
     "US500": "INDICES",
     "SPX500": "INDICES",
     "US30": "INDICES",
+    "US100": "INDICES",
     "USTEC": "INDICES",
     "NAS100": "INDICES",
     "NDX": "INDICES",

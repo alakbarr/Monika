@@ -189,6 +189,18 @@ def _load_metals_donchian_trend() -> None:
     _ = _m
 
 
+def _load_cta_d1_trend() -> None:
+    import monika.application.analysis.strategies.cta_d1_trend as _m
+
+    _ = _m
+
+
+def _load_index_ibs_pullback() -> None:
+    import monika.application.analysis.strategies.index_ibs_pullback as _m
+
+    _ = _m
+
+
 _BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("gap_fade", _load_gap_fade),
     ("tsm_momentum", _load_tsm_momentum),
@@ -217,6 +229,8 @@ _BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("connors_rsi2_equity", _load_connors_rsi2_equity),
     ("asia_brk_metals", _load_asia_brk_metals),
     ("metals_donchian_trend", _load_metals_donchian_trend),
+    ("cta_d1_trend", _load_cta_d1_trend),
+    ("index_ibs_pullback", _load_index_ibs_pullback),
 )
 
 

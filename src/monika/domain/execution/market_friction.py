@@ -29,6 +29,8 @@ ASSET_FRICTION_PROFILE: Dict[str, Dict[str, float]] = {
     "XTIUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
     "XBRUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
     "US500": {"spread_pips": 0.5, "slippage_pips": 0.2},
+    "US100": {"spread_pips": 2.5, "slippage_pips": 1.0},
+    "USTEC": {"spread_pips": 2.5, "slippage_pips": 1.0},
     "BTCUSD": {"spread_pips": 20.0, "slippage_pips": 10.0},
     "ETHUSD": {"spread_pips": 15.0, "slippage_pips": 8.0},
     "SOLUSD": {"spread_pips": 12.0, "slippage_pips": 6.0},

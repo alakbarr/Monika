@@ -197,8 +197,11 @@ def _pit_quant_runner__build_quant_checkpoints(
     cur_day: _date = self.start_date.date()
     end_day: _date = self.end_date.date()
     while cur_day <= end_day:
-        if cur_day.weekday() < 5:
-            if "connors_rsi2_equity" in enabled_ids and not _is_nyse_holiday(cur_day):
+        is_weekday = cur_day.weekday() < 5
+        if is_weekday:
+            if ("connors_rsi2_equity" in enabled_ids or "index_ibs_pullback" in enabled_ids) and not _is_nyse_holiday(
+                cur_day
+            ):
                 eq_open = datetime(cur_day.year, cur_day.month, cur_day.day, 9, 35, tzinfo=ny_tz).astimezone(
                     timezone.utc
                 )
@@ -207,20 +210,25 @@ def _pit_quant_runner__build_quant_checkpoints(
                 for h in range(6, 12):
                     for m in (0, 15, 30, 45):
                         _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, m, tzinfo=timezone.utc), met=True)
-            if "metals_donchian_trend" in enabled_ids:
-                for h in (0, 4, 8, 12, 16):
-                    _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
             if "london_gold_breakout" in enabled_ids:
                 for h in (6, 7, 8, 9):
                     _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
             if enabled_ids - {
                 "connors_rsi2_equity",
+                "index_ibs_pullback",
                 "asia_brk_metals",
                 "metals_donchian_trend",
+                "cta_d1_trend",
                 "london_gold_breakout",
             }:
                 for h in range(24):
                     _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
+        # 24/7-capable trend engines run D1 00:00 UTC and H4 bars (non-24/7 symbols skip weekends below)
+        if "cta_d1_trend" in enabled_ids:
+            _mark(datetime(cur_day.year, cur_day.month, cur_day.day, 0, 0, tzinfo=timezone.utc), met=True)
+        if "metals_donchian_trend" in enabled_ids:
+            for h in (0, 4, 8, 12, 16, 20):
+                _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
         cur_day += timedelta(days=1)
 
     if include_ai_steps:
@@ -239,7 +247,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
     from monika.application.analysis.strategies.registry import StrategyRegistry
 
     load_all_strategies()
-    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol, resolve_instrument_identity
 
     eff_settings = self._effective_quant_settings()
     eff_trading = eff_settings.get("trading", {})
@@ -252,8 +260,8 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
     strats_cfg = eff_trading.get("edge_strategy", {}).get("strategies", {})
     all_symbols = self._resolve_quant_universe(eff_settings)
     eq_symbols = [s for s in all_symbols if is_equity_cfd_symbol(s)]
-    metals_symbols = [s for s in all_symbols if s in ("XAUUSD", "XAGUSD")]
-    ai_symbols = [s for s in all_symbols if not is_equity_cfd_symbol(s) and s != "US500"]
+    non_eq_symbols = [s for s in all_symbols if not is_equity_cfd_symbol(s)]
+    ai_symbols = [s for s in non_eq_symbols if s != "US500"]
 
     enabled_ids: set[str] = {
         sid
@@ -292,7 +300,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
     active_positions: Dict[str, Dict[str, Any]] = {}
 
     async with self._open_session() as session:
-        await self._preload_quant_candle_series(session, eq_symbols, metals_symbols)
+        await self._preload_quant_candle_series(session, eq_symbols, non_eq_symbols)
         for current_time, run_eq, run_met, run_ai in checkpoints:
             self._settle_trades_up_to(current_time)
             # Drop expired active positions cleanly
@@ -305,72 +313,120 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
 
             with clock.frozen_time(current_time):
                 candidates: list[tuple[str, str]] = []
-                if run_eq and "connors_rsi2_equity" in strat_instances:
-                    for sym in eq_symbols:
-                        candidates.append(("connors_rsi2_equity", sym))
+                if run_eq:
+                    if "connors_rsi2_equity" in strat_instances:
+                        for sym in eq_symbols:
+                            candidates.append(("connors_rsi2_equity", sym))
+                    if "index_ibs_pullback" in strat_instances:
+                        ibs_obj = strat_instances["index_ibs_pullback"]
+                        ibs_syms = (
+                            ibs_obj._effective_symbols()
+                            if hasattr(ibs_obj, "_effective_symbols")
+                            else (getattr(ibs_obj, "applicable_symbols", None) or ())
+                        )
+                        for sym in non_eq_symbols:
+                            if sym in ibs_syms:
+                                candidates.append(("index_ibs_pullback", sym))
                 if run_met:
+                    is_weekend = current_time.weekday() >= 5
                     for sid, strat_obj in strat_instances.items():
-                        if sid == "connors_rsi2_equity":
+                        if sid in ("connors_rsi2_equity", "index_ibs_pullback"):
                             continue
-                        app_syms = getattr(strat_obj, "applicable_symbols", None) or ()
-                        target_syms = [s for s in metals_symbols if s in app_syms] if app_syms else list(metals_symbols)
+                        if sid == "cta_d1_trend" and (current_time.hour != 0 or current_time.minute != 0):
+                            continue
+                        if sid == "metals_donchian_trend" and (current_time.minute != 0 or current_time.hour % 4 != 0):
+                            continue
+                        if sid == "london_gold_breakout" and (
+                            current_time.minute != 0 or not (6 <= current_time.hour <= 9)
+                        ):
+                            continue
+                        if sid == "asia_brk_metals" and not (6 <= current_time.hour <= 11):
+                            continue
+                        app_syms = (
+                            strat_obj._effective_symbols()
+                            if hasattr(strat_obj, "_effective_symbols")
+                            else (getattr(strat_obj, "applicable_symbols", None) or ())
+                        )
+                        target_syms = [s for s in non_eq_symbols if s in app_syms] if app_syms else list(non_eq_symbols)
                         for sym in target_syms:
+                            if is_weekend and not resolve_instrument_identity(sym).is_24_7:
+                                continue
                             candidates.append((sid, sym))
 
-                for sid, symbol in candidates:
-                    pos_key = f"{symbol}:{sid}"
-                    if pos_key in active_positions:
-                        continue
+                # Phase 1: Evaluate eligible signals and rank cross-sectionally before slot allocation
+                ranked_signals: list[tuple[float, float, str, str, Any]] = []
+                cur_open_eq = sum(1 for v in active_positions.values() if is_equity_cfd_symbol(v["symbol"]))
+                cur_open_met = sum(1 for v in active_positions.values() if v["symbol"] in ("XAUUSD", "XAGUSD"))
+                if len(active_positions) < total_cap:
+                    for sid, symbol in candidates:
+                        pos_key = f"{symbol}:{sid}"
+                        if pos_key in active_positions:
+                            continue
+                        is_eq = is_equity_cfd_symbol(symbol)
+                        if is_eq and cur_open_eq >= eq_cap:
+                            continue
+                        if symbol in ("XAUUSD", "XAGUSD") and cur_open_met >= metals_cap:
+                            continue
 
-                    open_total = len(active_positions)
-                    if open_total >= total_cap:
+                        strat_obj = strat_instances[sid]
+                        if hasattr(strat_obj, "is_enabled") and not strat_obj.is_enabled(symbol):
+                            continue
+
+                        try:
+                            sig = await strat_obj.evaluate(
+                                session=session,
+                                symbol=symbol,
+                                settings=eff_settings,
+                                as_of=current_time,
+                            )
+                        except Exception as eval_err:
+                            logger.debug(f"[QuantFullMode] {sid}/{symbol} @ {current_time} eval error: {eval_err}")
+                            continue
+
+                        if not sig or not sig.valid or sig.direction not in ("buy", "sell"):
+                            continue
+                        if sig.stop_loss is None or sig.take_profit is None:
+                            continue
+
+                        compat_regimes = getattr(strat_obj, "compatible_regimes", None)
+                        if compat_regimes and "ALL" not in compat_regimes:
+                            try:
+                                from monika.application.analysis.calculators.technical_regime_calculator import (
+                                    classify_market_regime,
+                                )
+
+                                reg_info = await classify_market_regime(
+                                    session, symbol, eff_settings, as_of=current_time
+                                )
+                                reg_name = str((reg_info or {}).get("regime") or "")
+                                if reg_name:
+                                    if isinstance(sig.meta, dict) and not sig.meta.get("regime"):
+                                        sig.meta["regime"] = reg_name
+                                    if hasattr(
+                                        strat_obj, "is_regime_compatible"
+                                    ) and not strat_obj.is_regime_compatible(reg_name):
+                                        continue
+                            except Exception:
+                                logging.getLogger("monika.suppressed").debug("suppressed")
+
+                        sig_conf = float(sig.confidence or 0.0)
+                        rank_score = float((sig.meta or {}).get("ranking_score", sig_conf))
+                        ranked_signals.append((rank_score, sig_conf, symbol, sid, sig))
+
+                ranked_signals.sort(key=lambda item: (-item[0], -item[1], item[2], item[3]))
+
+                # Phase 2: Size, gate, and execute top-ranked signals within active slot limits
+                for _, _, symbol, sid, sig in ranked_signals:
+                    pos_key = f"{symbol}:{sid}"
+                    if len(active_positions) >= total_cap:
                         break
                     is_eq = is_equity_cfd_symbol(symbol)
                     open_eq = sum(1 for v in active_positions.values() if is_equity_cfd_symbol(v["symbol"]))
                     open_met = sum(1 for v in active_positions.values() if v["symbol"] in ("XAUUSD", "XAGUSD"))
                     if is_eq and open_eq >= eq_cap:
                         continue
-                    if not is_eq and open_met >= metals_cap:
+                    if symbol in ("XAUUSD", "XAGUSD") and open_met >= metals_cap:
                         continue
-
-                    strat_obj = strat_instances[sid]
-                    if hasattr(strat_obj, "is_enabled") and not strat_obj.is_enabled(symbol):
-                        continue
-
-                    try:
-                        sig = await strat_obj.evaluate(
-                            session=session,
-                            symbol=symbol,
-                            settings=eff_settings,
-                            as_of=current_time,
-                        )
-                    except Exception as eval_err:
-                        logger.debug(f"[QuantFullMode] {sid}/{symbol} @ {current_time} eval error: {eval_err}")
-                        continue
-
-                    if not sig or not sig.valid or sig.direction not in ("buy", "sell"):
-                        continue
-                    if sig.stop_loss is None or sig.take_profit is None:
-                        continue
-
-                    compat_regimes = getattr(strat_obj, "compatible_regimes", None)
-                    if compat_regimes and "ALL" not in compat_regimes:
-                        try:
-                            from monika.application.analysis.calculators.technical_regime_calculator import (
-                                classify_market_regime,
-                            )
-
-                            reg_info = await classify_market_regime(session, symbol, eff_settings, as_of=current_time)
-                            reg_name = str((reg_info or {}).get("regime") or "")
-                            if reg_name:
-                                if isinstance(sig.meta, dict) and not sig.meta.get("regime"):
-                                    sig.meta["regime"] = reg_name
-                                if hasattr(strat_obj, "is_regime_compatible") and not strat_obj.is_regime_compatible(
-                                    reg_name
-                                ):
-                                    continue
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
 
                     entry_price = float(sig.entry_price or 0.0)
                     if entry_price <= 0.0:
@@ -420,7 +476,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                             sim_analysis = SimpleNamespace(
                                 symbol=symbol,
                                 decision=sig.direction,
-                                confluence_score=int(max(7, round(float(sig.confidence or 0.75) * 10))),
+                                confluence_score=int(max(10, round(float(sig.confidence or 0.75) * 12))),
                                 confidence=float(sig.confidence or 0.75),
                                 priced_in_score=3,
                                 decision_source=quant_decision_source,
@@ -472,7 +528,7 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                         stop_loss=stop_loss,
                         take_profit=take_profit,
                         confidence=float(sig.confidence or 0.75) * 100.0,
-                        confluence_score=int(max(7, round(float(sig.confidence or 0.75) * 10))),
+                        confluence_score=int(max(10, round(float(sig.confidence or 0.75) * 12))),
                         rationale=sig.rationale or f"Quant strategy {sid}",
                         model_used=f"quant:{sid}",
                         source_strategy_id=sid,
