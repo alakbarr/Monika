@@ -284,7 +284,7 @@ def test_trailing_math_remaining_branches() -> None:
         entry_price=100.0,
         initial_sl=90.0,
         current_sl=105.0,
-        favorable_price=110.0,
+        favorable_price=114.0,
         override_cfg={"mode": "ai_r_ratchet"},
     ) == (None, "")
     assert compute_r_ratchet_stop(
@@ -292,11 +292,11 @@ def test_trailing_math_remaining_branches() -> None:
         entry_price=100.0,
         initial_sl=110.0,
         current_sl=90.0,
-        favorable_price=85.0,
+        favorable_price=82.0,
         override_cfg={"mode": "ai_r_ratchet"},
     ) == (None, "")
 
-    # Triggered buy BE & sell ratchet
+    # Triggered buy BE & sell ratchet (AI_R_RATCHET_MODE: 1.35R->+0.25R, 1.75R->+1.00R)
     new_sl, lbl = compute_r_ratchet_stop(
         direction="SELL",
         entry_price=100.0,
@@ -305,13 +305,13 @@ def test_trailing_math_remaining_branches() -> None:
         favorable_price=80.0,
         override_cfg={"mode": "ai_r_ratchet"},
     )
-    assert new_sl == 93.5 and "r_ratchet" in lbl
+    assert new_sl == 90.0 and "r_ratchet" in lbl
     be_sl, be_lbl = compute_r_ratchet_stop(
         direction="BUY",
         entry_price=100.0,
         initial_sl=90.0,
         current_sl=None,
-        favorable_price=109.0,
+        favorable_price=114.0,
         override_cfg={"mode": "ai_r_ratchet"},
     )
-    assert be_sl == 101.0 and "be_triggered" in be_lbl
+    assert be_sl == 102.5 and "be_triggered" in be_lbl

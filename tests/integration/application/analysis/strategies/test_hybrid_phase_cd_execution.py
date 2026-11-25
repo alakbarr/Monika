@@ -256,17 +256,17 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
     entry = 2600.0
     init_sl = 2580.0  # 1R = 20.0
     tp = 2660.0
-    # +0.85R = 2617.0 -> SL = 2600 + 0.10*20 = 2602.0
-    # +1.35R = 2627.0 -> SL = 2600 + 0.65*20 = 2613.0
+    # +1.35R = 2627.0 -> SL = 2600 + 0.25*20 = 2605.0
+    # +1.75R = 2635.0 -> SL = 2600 + 1.00*20 = 2620.0
     sl_t1, r1 = compute_r_ratchet_stop(
         direction="buy",
         entry_price=entry,
         initial_sl=init_sl,
         current_sl=init_sl,
-        favorable_price=2617.0,
+        favorable_price=2627.0,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
-    assert sl_t1 == pytest.approx(2602.0)
+    assert sl_t1 == pytest.approx(2605.0)
     assert "be_triggered" in r1
 
     sl_t2, r2 = compute_r_ratchet_stop(
@@ -274,10 +274,10 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         entry_price=entry,
         initial_sl=init_sl,
         current_sl=sl_t1,
-        favorable_price=2627.0,
+        favorable_price=2635.0,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
-    assert sl_t2 == pytest.approx(2613.0)
+    assert sl_t2 == pytest.approx(2620.0)
     assert "r_ratchet" in r2
 
     # 1. ClientOrderEmulator parity
@@ -293,11 +293,11 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         metadata={"initial_sl": init_sl, "trailing_override": AI_R_RATCHET_OVERRIDE},
     )
     pos_mem = emulator.get_all_tracked()[901]
-    adj1 = await emulator.on_tick(TickPriceEvent(symbol="XAUUSD", bid=2617.0, ask=2617.2, last=2617.0))
-    assert len(adj1) == 1 and pos_mem.current_sl == pytest.approx(2602.0)
+    adj1 = await emulator.on_tick(TickPriceEvent(symbol="XAUUSD", bid=2627.0, ask=2627.2, last=2627.0))
+    assert len(adj1) == 1 and pos_mem.current_sl == pytest.approx(2605.0)
     assert pos_mem.breakeven_activated is True
-    adj2 = await emulator.on_tick(TickPriceEvent(symbol="XAUUSD", bid=2627.0, ask=2627.2, last=2627.0))
-    assert len(adj2) == 1 and pos_mem.current_sl == pytest.approx(2613.0)
+    adj2 = await emulator.on_tick(TickPriceEvent(symbol="XAUUSD", bid=2635.0, ask=2635.2, last=2635.0))
+    assert len(adj2) == 1 and pos_mem.current_sl == pytest.approx(2620.0)
     assert pos_mem.trailing_activated is True
 
     # 2. TrailingStopManager parity
@@ -321,22 +321,22 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         session=db_session,
         pos=db_pos,
         override_cfg=AI_R_RATCHET_OVERRIDE,
-        current_price=2617.0,
+        current_price=2627.0,
         entry=entry,
         current_sl=init_sl,
         atr=10.0,
     )
-    assert handled1 is True and tsm_sl1 == pytest.approx(2602.0)
+    assert handled1 is True and tsm_sl1 == pytest.approx(2605.0)
     handled2, tsm_sl2, _, _ = await tsm._evaluate_custom_exit_mode(
         session=db_session,
         pos=db_pos,
         override_cfg=AI_R_RATCHET_OVERRIDE,
-        current_price=2627.0,
+        current_price=2635.0,
         entry=entry,
         current_sl=tsm_sl1,
         atr=10.0,
     )
-    assert handled2 is True and tsm_sl2 == pytest.approx(2613.0)
+    assert handled2 is True and tsm_sl2 == pytest.approx(2620.0)
     db_pos.status = "closed"
     await db_session.flush()
 
@@ -391,16 +391,16 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         trailing_override_json=json.dumps(AI_R_RATCHET_OVERRIDE),
     )
     db_session.add_all([linked_pos, pt])
-    # Bar1 reaches 2617.0 (+0.85R) while its low (2601.0) is below the new BE lock 2602.0 -> must NOT close on bar1!
+    # Bar1 reaches 2627.0 (+1.35R) while its low (2604.0) is below the new BE lock 2605.0 -> must NOT close on bar1!
     db_session.add(
         PriceOHLCV(
             symbol="XAUUSD",
             timeframe="M15",
             timestamp=bar1_ts,
-            open=2602.0,
-            high=2617.0,
-            low=2601.0,
-            close=2615.0,
+            open=2605.0,
+            high=2627.0,
+            low=2604.0,
+            close=2625.0,
             volume=100.0,
         )
     )
@@ -413,8 +413,8 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
     await db_session.refresh(pt)
     await db_session.refresh(linked_pos)
     assert pt.status == "open"
-    assert pt.stop_loss == pytest.approx(2602.0)
-    assert linked_pos.sl == pytest.approx(2602.0)
+    assert pt.stop_loss == pytest.approx(2605.0)
+    assert linked_pos.sl == pytest.approx(2605.0)
     ov_saved = json.loads(pt.trailing_override_json)
     assert ov_saved.get("mode") == AI_R_RATCHET_MODE
     assert "sl_updated_at" in ov_saved
@@ -426,10 +426,10 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
             symbol="XAUUSD",
             timeframe="M15",
             timestamp=bar2_ts,
-            open=2615.0,
-            high=2627.5,
-            low=2614.0,
-            close=2625.0,
+            open=2625.0,
+            high=2635.5,
+            low=2624.0,
+            close=2633.0,
             volume=100.0,
         )
     )
@@ -438,7 +438,7 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         closed2 = await tracker.check_and_close_trades(db_session)
     assert closed2 == []
     await db_session.refresh(pt)
-    assert pt.stop_loss == pytest.approx(2613.0)
+    assert pt.stop_loss == pytest.approx(2620.0)
 
     # 4. OutcomeEvaluator parity
     ev = OutcomeEvaluator(settings={"trading": {"decision_mode": "hybrid"}}, apply_costs=False)
@@ -456,17 +456,17 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
         decision_source="llm_stage2",
         executed_lots=0.1,
     )
-    # Add bar3 touching 2612.5 -> hits ratcheted 2613.0 SL -> be_sl_hit
+    # Add bar3 touching 2619.5 -> hits ratcheted 2620.0 SL -> be_sl_hit
     bar3_ts = datetime(2026, 6, 1, 8, 45, tzinfo=timezone.utc)
     db_session.add(
         PriceOHLCV(
             symbol="XAUUSD",
             timeframe="M15",
             timestamp=bar3_ts,
-            open=2620.0,
-            high=2621.0,
-            low=2612.5,
-            close=2614.0,
+            open=2628.0,
+            high=2629.0,
+            low=2619.5,
+            close=2621.0,
             volume=100.0,
         )
     )
@@ -479,7 +479,7 @@ async def test_shared_r_ratchet_parity_across_all_four_engines(db_session):
     with patch("monika.application.backtest.outcome_evaluator.get_session", _ev_sess):
         out = await ev.evaluate_trade(bt_trade, apply_costs=False)
     assert out["exit_reason"] == "be_sl_hit"
-    assert out["exit_price"] == pytest.approx(2613.0)
+    assert out["exit_price"] == pytest.approx(2620.0)
 
 
 @pytest.mark.asyncio

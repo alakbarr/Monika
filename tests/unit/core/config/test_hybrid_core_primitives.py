@@ -45,62 +45,62 @@ def test_resolve_effective_strategy_slot_canonicalizes_ai_and_preserves_unknown_
 
 def test_compute_r_ratchet_stop_buy_and_sell_tiers_and_monotonicity():
     # Buy: entry 100, initial_sl 90 -> R = 10
-    # At +0.80R (108.0): below +0.85R trigger
+    # At +1.30R (113.0): below +1.35R trigger
     sl, _ = compute_r_ratchet_stop(
         direction="buy",
         entry_price=100.0,
         initial_sl=90.0,
         current_sl=90.0,
-        favorable_price=108.0,
+        favorable_price=113.0,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
     assert sl is None
 
-    # At +0.85R (108.5): locks +0.10R = 101.0
+    # At +1.35R (113.5): locks +0.25R = 102.5
     sl, reason = compute_r_ratchet_stop(
         direction="buy",
         entry_price=100.0,
         initial_sl=90.0,
         current_sl=90.0,
-        favorable_price=108.5,
+        favorable_price=113.5,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
-    assert sl == pytest.approx(101.0)
-    assert "0.10R" in reason
+    assert sl == pytest.approx(102.5)
+    assert "0.25R" in reason
 
-    # At +1.35R (113.5): ratchets to +0.65R = 106.5
+    # At +1.75R (117.5): ratchets to +1.00R = 110.0
     sl2, reason2 = compute_r_ratchet_stop(
         direction="buy",
         entry_price=100.0,
         initial_sl=90.0,
-        current_sl=101.0,
-        favorable_price=113.5,
+        current_sl=102.5,
+        favorable_price=117.5,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
-    assert sl2 == pytest.approx(106.5)
-    assert "0.65R" in reason2
+    assert sl2 == pytest.approx(110.0)
+    assert "1.00R" in reason2
 
-    # Never loosens an already tighter manual stop (107.0 > 106.5)
+    # Never loosens an already tighter manual stop (111.0 > 110.0)
     sl_no_loosen, _ = compute_r_ratchet_stop(
         direction="buy",
         entry_price=100.0,
         initial_sl=90.0,
-        current_sl=107.0,
-        favorable_price=113.5,
+        current_sl=111.0,
+        favorable_price=117.5,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
     assert sl_no_loosen is None
 
-    # Sell: entry 100, initial_sl 110 -> R = 10; +1.40R (86.0) locks +0.65R = 93.5
+    # Sell: entry 100, initial_sl 110 -> R = 10; +1.80R (82.0) locks +1.00R = 90.0
     sl_sell, _ = compute_r_ratchet_stop(
         direction="sell",
         entry_price=100.0,
         initial_sl=110.0,
         current_sl=110.0,
-        favorable_price=86.0,
+        favorable_price=82.0,
         override_cfg=AI_R_RATCHET_OVERRIDE,
     )
-    assert sl_sell == pytest.approx(93.5)
+    assert sl_sell == pytest.approx(90.0)
 
     # Zero-distance initial_sl fails closed
     sl_zero, _ = compute_r_ratchet_stop(
