@@ -24,6 +24,8 @@ ASSET_FRICTION_PROFILE: Dict[str, Dict[str, float]] = {
     "USDCHF": {"spread_pips": 1.5, "slippage_pips": 0.5},
     "EURJPY": {"spread_pips": 1.8, "slippage_pips": 0.6},
     "GBPJPY": {"spread_pips": 2.2, "slippage_pips": 0.8},
+    "AUDJPY": {"spread_pips": 1.6, "slippage_pips": 0.5},
+    "GBPAUD": {"spread_pips": 1.8, "slippage_pips": 0.6},
     "XAUUSD": {"spread_pips": 30.0, "slippage_pips": 10.0},
     "XAGUSD": {"spread_pips": 3.0, "slippage_pips": 1.5},
     "XTIUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
@@ -31,6 +33,9 @@ ASSET_FRICTION_PROFILE: Dict[str, Dict[str, float]] = {
     "US500": {"spread_pips": 0.5, "slippage_pips": 0.2},
     "US100": {"spread_pips": 2.5, "slippage_pips": 1.0},
     "USTEC": {"spread_pips": 2.5, "slippage_pips": 1.0},
+    "US30": {"spread_pips": 4.7, "slippage_pips": 1.5},
+    "UK100": {"spread_pips": 3.6, "slippage_pips": 1.2},
+    "JP225": {"spread_pips": 19.0, "slippage_pips": 6.0},
     "BTCUSD": {"spread_pips": 20.0, "slippage_pips": 10.0},
     "ETHUSD": {"spread_pips": 15.0, "slippage_pips": 8.0},
     "SOLUSD": {"spread_pips": 12.0, "slippage_pips": 6.0},
@@ -68,12 +73,23 @@ class MarketFrictionModel:
         return 1.2
 
     @staticmethod
-    def volatility_spread_multiplier(bar_high: float, bar_low: float, pip_size: float) -> float:
+    def volatility_spread_multiplier(
+        bar_high: float,
+        bar_low: float,
+        pip_size: float,
+        atr_pips: Optional[float] = None,
+    ) -> float:
         """Dynamic spread widening multiplier during intraday volatility surges."""
-        if pip_size <= 0:
+        if (
+            not math.isfinite(bar_high)
+            or not math.isfinite(bar_low)
+            or not math.isfinite(pip_size)
+            or pip_size <= 0
+            or bar_high < bar_low
+        ):
             return 1.0
         bar_range_pips = (bar_high - bar_low) / pip_size
-        typical_range_pips = 20.0
+        typical_range_pips = atr_pips if (atr_pips is not None and math.isfinite(atr_pips) and atr_pips > 0) else 20.0
         if bar_range_pips > typical_range_pips * 2.0:
             return min(2.5, 1.0 + ((bar_range_pips - (typical_range_pips * 2.0)) / (typical_range_pips * 3.0)))
         return 1.0

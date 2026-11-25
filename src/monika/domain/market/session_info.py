@@ -11,6 +11,22 @@ LONDON_TZ = ZoneInfo("Europe/London")
 NY_TZ = ZoneInfo("America/New_York")
 SYDNEY_TZ = ZoneInfo("Australia/Sydney")
 
+ASIA_SESSION_SYMBOLS: frozenset[str] = frozenset(
+    {"USDJPY", "AUDUSD", "NZDUSD", "AUDJPY", "GBPJPY", "EURJPY", "JP225", "BTCUSD", "ETHUSD"}
+)
+METALS_SESSION_SYMBOLS: frozenset[str] = frozenset({"XAUUSD", "XAGUSD"})
+
+
+def is_symbol_eligible_outside_active_hours(symbol: str, hour_utc: int) -> bool:
+    """Return True if a symbol may be analyzed/executed outside primary London/NY active hours on weekdays."""
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return False
+    is_asian_session = 0 <= hour_utc < 9
+    if sym in METALS_SESSION_SYMBOLS:
+        return True
+    return sym in ASIA_SESSION_SYMBOLS and (is_asian_session or "BTC" in sym or "ETH" in sym)
+
 
 def get_trading_day_start(settings: dict[str, Any] | None, now: datetime | None = None) -> datetime:
     """Compute trading day start from broker rollover (17:00 America/New_York DST-aware by default)."""

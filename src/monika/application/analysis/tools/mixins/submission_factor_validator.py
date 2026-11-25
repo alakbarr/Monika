@@ -154,19 +154,33 @@ class SubmissionFactorValidator:
                 return
 
             computed_dt = datetime_from_iso(pi_freshness)
-            age_minutes = (clock.now() - computed_dt).total_seconds() / 60
+            now_utc = clock.get_simulated_now() or clock.now()
+            if now_utc.tzinfo is None:
+                now_utc = now_utc.replace(tzinfo=timezone.utc)
+            age_minutes = (now_utc - computed_dt).total_seconds() / 60
             if age_minutes >= 120:
                 return
 
             submitted_pi = inp.get("priced_in_score", 0) or 0
+            override = inp.get("priced_in_override_justification")
+            has_valid_override = isinstance(override, dict) and all(
+                isinstance(val := override.get(k), str) and bool(val.strip())
+                for k in ("override_reason", "why_stage1_wrong", "post_event_evidence")
+            )
             if auto_pi_score >= 8 and decision in ("buy", "sell"):
-                errors.append(
-                    f"AUTO-PI ENFORCEMENT BLOCK: Automated priced-in calculation "
-                    f"scored {auto_pi_score}/9 (FedWatch+COT+Momentum). "
-                    f"Score >= 8 indicates event is fully priced in. "
-                    f"Decision must be WAIT. Cannot override without explicit "
-                    f"priced_in_override_justification with all 3 fields."
-                )
+                if has_valid_override:
+                    logger.warning(
+                        f"[{symbol}] Auto-PI score={auto_pi_score}/9 overridden with valid 3-field "
+                        "priced_in_override_justification (logged for audit)."
+                    )
+                else:
+                    errors.append(
+                        f"AUTO-PI ENFORCEMENT BLOCK: Automated priced-in calculation "
+                        f"scored {auto_pi_score}/9 (FedWatch+COT+Momentum). "
+                        f"Score >= 8 indicates event is fully priced in. "
+                        f"Decision must be WAIT. Cannot override without explicit "
+                        f"priced_in_override_justification with all 3 fields."
+                    )
             elif abs(submitted_pi - auto_pi_score) > 3 and decision in ("buy", "sell"):
                 logger.warning(
                     f"[{symbol}] Priced-in score discrepancy: "
@@ -190,7 +204,15 @@ class SubmissionFactorValidator:
             factors = [f for f in factors if f != "rsi_neutral"]
 
         raw_bracket = str(inp.get("adopted_bracket") or "").upper().strip()
-        if raw_bracket in ("LONG_OPTION_A", "SHORT_OPTION_B") and "breakout_expansion" in factors:
+        entry_cond = inp.get("entry_condition")
+        entry_type = str(entry_cond.get("type") or "").strip().lower() if isinstance(entry_cond, dict) else ""
+        decision_low = str(inp.get("decision") or "").strip().lower()
+        is_actionable_market = decision_low in ("buy", "sell") and entry_type == "market"
+        if (
+            raw_bracket in ("LONG_OPTION_A", "SHORT_OPTION_B")
+            and "breakout_expansion" in factors
+            and not is_actionable_market
+        ):
             logger.warning(
                 f"[{symbol}] Conflicting setup regime: adopted_bracket '{raw_bracket}' represents "
                 "a zone pullback/range entry, but 'breakout_expansion' was claimed. "
@@ -304,7 +326,10 @@ class SubmissionFactorValidator:
                         if cot_row.report_date.tzinfo is None
                         else cot_row.report_date
                     )
-                    days_old = (clock.now() - rep_dt).days
+                    now_cot = clock.get_simulated_now() or clock.now()
+                    if now_cot.tzinfo is None:
+                        now_cot = now_cot.replace(tzinfo=timezone.utc)
+                    days_old = (now_cot - rep_dt).days
                     if days_old > 10:
                         errors.append(
                             f"COT_ALIGNED_STALE: Factor 'cot_aligned' claimed (+1) but COT data is {days_old} days old (>10 days, considered stale/unreliable). Remove this factor from confluence_factors."

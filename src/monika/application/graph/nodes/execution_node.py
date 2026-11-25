@@ -111,10 +111,9 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
         trades_to_execute = list(actionable)
         if not is_active:
             # Check Asian session assets (Tokyo 00:00 - 09:00 UTC), 24/7 crypto, Metals, Open NYSE equities, and Quant Profile strategies
-            ASIA_SESSION_SYMBOLS = {"USDJPY", "AUDUSD", "NZDUSD", "AUDJPY", "BTCUSD", "ETHUSD"}
-            METALS_SESSION_SYMBOLS = {"XAUUSD", "XAGUSD"}
+            from monika.domain.market.session_info import is_symbol_eligible_outside_active_hours
+
             now_utc = clock.now()
-            is_asian_session = 0 <= hour < 9
 
             eligible_outside = []
             bypassed_outside = []
@@ -127,8 +126,7 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                 )
                 strat_id = str(item_meta.get("source_strategy_id") or "").strip()
                 if (
-                    (sym in ASIA_SESSION_SYMBOLS and (is_asian_session or "BTC" in sym or "ETH" in sym))
-                    or sym in METALS_SESSION_SYMBOLS
+                    is_symbol_eligible_outside_active_hours(sym, hour)
                     or (
                         strat_id in _QUANT_PROFILE_STRATS
                         and StrategyRegistry.get_tier(strat_id, symbol=sym) == StrategyTier.VALIDATED

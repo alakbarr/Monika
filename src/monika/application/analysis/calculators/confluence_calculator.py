@@ -308,6 +308,7 @@ async def calculate_confluence(
         ws_eval_result=ws_eval_result,
         specialist_biases=specialist_biases,
         confluence_factors=confluence_factors,
+        is_prehoc=direction is None,
     )
 
     if direction:

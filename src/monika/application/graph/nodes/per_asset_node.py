@@ -87,14 +87,10 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
         async with get_session() as session:
             open_count = await store.count_open_positions(tx=session)
 
-        # Check Asian session assets (Tokyo 00:00 - 09:00 UTC) and 24/7 crypto
-        ASIA_SESSION_SYMBOLS = {"USDJPY", "AUDUSD", "NZDUSD", "AUDJPY", "BTCUSD", "ETHUSD"}
-        is_asian_session = 0 <= hour < 9
-        asian_crypto_eligible = [
-            s
-            for s in symbols_override
-            if (s in ASIA_SESSION_SYMBOLS and (is_asian_session or "BTC" in s or "ETH" in s))
-        ]
+        # Check Asian session assets (Tokyo 00:00 - 09:00 UTC), metals, and 24/7 crypto via domain SSoT
+        from monika.domain.market.session_info import is_symbol_eligible_outside_active_hours
+
+        asian_crypto_eligible = [s for s in symbols_override if is_symbol_eligible_outside_active_hours(s, hour)]
 
         if asian_crypto_eligible:
             open_symbols = []
