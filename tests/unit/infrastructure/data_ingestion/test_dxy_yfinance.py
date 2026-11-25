@@ -298,3 +298,45 @@ class TestDXYFetcher:
             res = await fetcher.fetch("5d")
 
         assert res == 0
+
+    @pytest.mark.asyncio
+    async def test_save_upserts_existing_orm_row_and_skips_unchanged(self):
+        """Verify intraday close updates overwrite existing DXYData ORM row, while unchanged values skip."""
+        existing_dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        existing_row = DXYData(date=existing_dt, close=104.0)
+        session, added = _make_tracking_session(existing_dates=[existing_row, "ignored_non_row"])
+        fetcher = DXYFetcher(session)
+
+        df_updated = pd.DataFrame({"Close": [105.25]}, index=[pd.Timestamp("2024-01-01")])
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.dxy_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.dxy_yfinance.yf.download", return_value=df_updated),
+        ):
+            res = await fetcher.fetch("5d")
+
+        assert res == 1
+        assert added == []
+        assert existing_row.close == pytest.approx(105.25)
+
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.dxy_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.dxy_yfinance.yf.download", return_value=df_updated),
+        ):
+            res_same = await fetcher.fetch("5d")
+        assert res_same == 0
+
+    def test_extract_float_rejects_non_positive_bool_and_inf(self):
+        from monika.infrastructure.data_ingestion.sources.dxy_yfinance import _extract_float
+
+        assert _extract_float(0.0) is None
+        assert _extract_float(-10.0) is None
+        assert _extract_float(float("inf")) is None
+        assert _extract_float(True) is None
+        assert _extract_float("inf") is None
+        assert _extract_float(104.2) == 104.2

@@ -4,6 +4,7 @@ MT5 Live Broker Adapter wrapping MT5Client for live and dry-run trading.
 
 import hashlib
 import logging
+import math
 import time
 from typing import Any, List, Optional
 
@@ -85,7 +86,9 @@ class MT5LiveAdapter(BrokerAdapter):
             sp = await self.mt5.get_spread(symbol)
             bid = float(sp.get("bid", 0.0))
             ask = float(sp.get("ask", 0.0))
-            spread = float(sp.get("spread", 0.0))
+            spread = (
+                round(ask - bid, 5) if (math.isfinite(ask) and math.isfinite(bid) and bid > 0.0 and ask >= bid) else 0.0
+            )
             return {
                 "symbol": symbol,
                 "bid": bid,

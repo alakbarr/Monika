@@ -82,3 +82,34 @@ def test_sentiment_aggregator_usd_base_pairs_inversion():
     res_jpy = agg.aggregate_sentiment(cot_cad_bullish, retail_neutral, risk_neutral, symbol="USDJPY")
     assert "extreme short" in res_jpy.narrative or "bearish" in res_jpy.narrative
     assert res_jpy.overall_score < 5.0
+
+
+def test_sentiment_aggregator_fails_closed_on_missing_or_nan_retail_and_vix():
+    agg = SentimentAggregator({})
+
+    # NaN/out-of-range retail and zero/NaN VIX must NOT fabricate 50.0 / 20.0 or inflate confidence
+    res_nan = agg.aggregate_sentiment(
+        {"signal": "bullish"},
+        {"long_pct": float("nan")},
+        {"close": 0.0},
+        symbol="EURUSD",
+    )
+    assert res_nan.confidence == ConfidenceLevel.LOW
+    assert "Retail positioning data unavailable." in res_nan.narrative
+    assert "VIX data unavailable." in res_nan.narrative
+
+    # Out-of-bounds retail (>100) and crypto funding payload without rate key
+    res_btc = agg.aggregate_sentiment(
+        {},
+        {"long_pct": 150.0},
+        {"close": float("nan")},
+        symbol="BTCUSD",
+        funding_data={"exchange": "binance"},
+    )
+    assert res_btc.confidence == ConfidenceLevel.LOW
+    assert res_btc.overall_score == 5.0
+
+    # Explicit None VIX value hits fail-closed missing-close branch
+    res_none_vix = agg.aggregate_sentiment({}, {}, {"close": None}, symbol="EURUSD")
+    assert res_none_vix.confidence == ConfidenceLevel.LOW
+    assert "VIX data unavailable." in res_none_vix.narrative

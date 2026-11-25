@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -49,6 +50,40 @@ class YieldSpreadData:
     conviction: float  # 0.0 to 1.0
 
 
+def _finite_pos_float(val: object) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(str(val))
+    except ValueError, TypeError:
+        return None
+    return f if (math.isfinite(f) and f > 0.0) else None
+
+
+def extract_yahoo_price_and_prev_close(result_item: dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """Extract (current_price, true_1d_prev_close) from a Yahoo Finance v8 chart result item."""
+    meta = result_item.get("meta")
+    if not isinstance(meta, dict):
+        return None
+    curr_price = _finite_pos_float(meta.get("regularMarketPrice"))
+    if curr_price is None:
+        return None
+    prev_close = _finite_pos_float(meta.get("previousClose"))
+    if prev_close is None:
+        indicators = result_item.get("indicators")
+        quotes = indicators.get("quote") if isinstance(indicators, dict) else None
+        raw_closes = (
+            quotes[0].get("close") if (isinstance(quotes, list) and quotes and isinstance(quotes[0], dict)) else None
+        )
+        if isinstance(raw_closes, list):
+            valid_closes = [c for raw in raw_closes if (c := _finite_pos_float(raw)) is not None]
+            if len(valid_closes) >= 2:
+                prev_close = valid_closes[-2]
+    if prev_close is None:
+        prev_close = _finite_pos_float(meta.get("chartPreviousClose")) or curr_price
+    return curr_price, prev_close
+
+
 class SovereignYieldSpreads:
     """Calculates macro sovereign bond yield differentials for FX pairs."""
 
@@ -69,11 +104,7 @@ class SovereignYieldSpreads:
                     payload = json.loads(resp.content.decode("utf-8"))
                     result = payload.get("chart", {}).get("result")
                     if result:
-                        meta = result[0].get("meta", {})
-                        curr_price = meta.get("regularMarketPrice")
-                        prev_close = meta.get("chartPreviousClose", meta.get("previousClose", curr_price))
-                        if curr_price is not None:
-                            return float(curr_price), float(prev_close or curr_price)
+                        return extract_yahoo_price_and_prev_close(result[0])
         except Exception as e:
             logger.debug(f"Failed fetching yield for {ticker}: {e}")
         return None
@@ -93,11 +124,7 @@ class SovereignYieldSpreads:
             if isinstance(payload, dict):
                 result = payload.get("chart", {}).get("result")
                 if result and isinstance(result, list) and len(result) > 0:
-                    meta = result[0].get("meta", {})
-                    curr_price = meta.get("regularMarketPrice")
-                    prev_close = meta.get("chartPreviousClose", meta.get("previousClose", curr_price))
-                    if curr_price is not None:
-                        return float(curr_price), float(prev_close or curr_price)
+                    return extract_yahoo_price_and_prev_close(result[0])
         except Exception as e:
             logger.debug(f"Failed fetching async yield for {ticker}: {e}")
         return None

@@ -335,6 +335,7 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                             "title": safe_title,
                             "sentiment_tags": n.get("currency_tags", ""),
                             "source": n.get("source", ""),
+                            "published_at": str(n.get("published_at") or n.get("timestamp") or ""),
                         }
                     )
                 data["recent_news"] = {"count": len(compact_news), "items": compact_news}

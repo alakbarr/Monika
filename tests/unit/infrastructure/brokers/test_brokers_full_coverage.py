@@ -609,7 +609,9 @@ async def test_mt5_live_adapter_full_coverage() -> None:
 
     # get_tick fallback to get_spread, then error dict
     fake_mt5.get_current_price = AsyncMock(return_value=None)
-    assert (await live.get_tick("EURUSD"))["bid"] == 1.1000
+    tick_fb = await live.get_tick("EURUSD")
+    assert tick_fb["bid"] == 1.1000
+    assert tick_fb["spread"] == pytest.approx(0.0003)
     fake_mt5.get_current_price = AsyncMock(side_effect=RuntimeError("tick err"))
     assert (await live.get_tick("EURUSD"))["bid"] == 1.1000
     fake_mt5.get_spread = AsyncMock(side_effect=RuntimeError("spread err"))
