@@ -159,7 +159,7 @@ async def generate_gemini_embedding(
             candidate_keys=candidate_keys,
             tier=tier,
             estimated_tokens=est_tokens,
-            task_role="embedding",
+            task_role=None,
             method_name="embedding",
             attempt_fn=_attempt_embed,
             timeout_seconds=15.0,

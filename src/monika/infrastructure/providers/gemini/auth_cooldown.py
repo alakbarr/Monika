@@ -494,12 +494,13 @@ async def execute_with_gemini_lease(
     tried_keys: set[str] = set()
     last_err: Optional[Exception] = None
 
+    effective_lease_role = task_role or (method_name if method_name == "embedding" else None)
     for _attempt in range(max_attempts):
         lease = await limiter.acquire_lease(
             model,
             candidate_keys,
             estimated_tokens=estimated_tokens,
-            task_role=task_role,
+            task_role=effective_lease_role,
             exclude_keys=tried_keys or None,
             preferred_key=preferred_key,
             prefer_sticky_cache=prefer_sticky_cache,
