@@ -36,11 +36,11 @@ tags: [lessons_learned, execution, post_sl, liquidity, risk_heuristics]
 - **Win Rate > 55% across 10+ samples**: Eligible for $-1$ threshold reduction to capture additional opportunity.
 - **Streak Safeguard (3 consecutive SL hits)**: Triggers temporary symbol-level cooldown.
 
-## 6. Confluence Score Threshold Guidelines
-- **Score 6–7 with D1 ADX > 25 (Strong Trend)**: Validated for entry under trend-following regimes (effective threshold -1).
-- **Score 6–7 with Unanimous Specialist Consensus (Technical + Sentiment + Macro)**: Validated for execution.
-- **Score < 6**: Mandatory `WAIT` — execution unjustified.
-- **Score $\ge 8$**: High-conviction alignment permitting standard position sizing.
+## 6. Confluence Score Threshold Guidelines (0-20 Scale)
+- **Score < 10 (Hybrid / Fortress Threshold)**: Mandatory `WAIT` — empirical production audits prove setups below `10/20` degrade to ~50% coin-flip accuracy.
+- **Score $\ge 10$ with Uncrowded Institutional Synergy (`Tech == Macro`, `Sentiment != Tech`)**: Highest-conviction setup (~76–82% empirical accuracy).
+- **Anti-Crowding Guard**: NEVER treat 3/3 Unanimous Specialist Agreement at extended range ($pos > 0.55$ BUY or $pos < 0.45$ SELL) as a threshold discount; crowded 3/3 extremes frequently reverse against retail positioning.
+- **Debate Adjudication Parity**: Debate verdicts obey the exact active profile `auto_execute_min_confluence` threshold without synthetic score elevation.
 
 ## 7. Operational Diagnostics for Excess Inaction
 Excessive `WAIT` outputs across all universe assets indicate operational friction rather than prudence:

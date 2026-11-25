@@ -274,13 +274,13 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 
 ## Entry Trigger & Conditions
 - Confirm active market regime aligns with `{normalized_regime}` on `{timeframe}` before entry.
-- Execute only when confluence score >= 7.5 / 14.0 and projected R:R >= {min_rr:.2f}.
+- Execute only when confluence score >= 10 / 20 (or active StrategyProfile threshold) and projected R:R >= {min_rr:.2f}.
 
 ## Core Tactical Directives
 {rules_body}
 
 ## Execution Invariants
-- Minimum Confluence Score: 7.5 / 14.0
+- Minimum Confluence Score: 10 / 20
 - Minimum Reward-to-Risk: {min_rr:.2f}
 - Mandatory Stop Loss Buffer: >= 1.0x verified H4 ATR 14
 

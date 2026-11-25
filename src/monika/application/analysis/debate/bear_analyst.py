@@ -44,7 +44,8 @@ async def generate_bear_dissent(
     elif is_conflict:
         role_desc = (
             "You are the Senior Institutional Bear Advocate for the target asset specified in the user message.\n"
-            "Your task: Formulate the highest-conviction SHORT proposal or identify fatal downside risks to the asset.\n"
+            "Your task: Formulate the highest-conviction SHORT proposal ONLY if verifiable bearish edge exists, "
+            "or explicitly recommend standing aside / WAIT when bearish structure is absent.\n"
             "SMC & QUANTITATIVE GROUNDING RULES:\n"
             "1. Dealing Range Location: Short entries are optimal in PREMIUM (> 0.50 of recent dealing range). "
             "Examine local swing high/low in the Fact Sheet to verify premium location.\n"
@@ -89,7 +90,7 @@ async def generate_bear_dissent(
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "string"},
-                "description": "MANDATORY: List of exact numerical data points from the Fact Sheet that support your thesis. Example: ['ATR_14(H4)=2.45', 'DXY_trend=strengthening +0.4%', 'VIX=28.5', 'CVD_divergence=BEARISH', 'Book_imbalance=-0.45']. Minimum 2 items.",
+                "description": "MANDATORY: List of exact numerical data points quoted verbatim from the Fact Sheet (never invent values) that support your thesis. Minimum 2 items.",
             },
             "bear_dissent": {"type": "string"},
             "key_levels": {

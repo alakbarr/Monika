@@ -250,6 +250,18 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             str(original_context.get("decision", getattr(ana, "decision", "wait"))).strip().lower()
                         )
 
+                        trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+                        raw_min_conf = (
+                            trading_cfg.get("auto_execute_min_confluence") if isinstance(trading_cfg, dict) else None
+                        )
+                        min_conf = (
+                            int(raw_min_conf)
+                            if isinstance(raw_min_conf, (int, float))
+                            and not isinstance(raw_min_conf, bool)
+                            and int(raw_min_conf) >= 5
+                            else 5
+                        )
+
                         # Bug #64 & #68: When Judge overrides WAIT -> BUY/SELL or flips direction
                         if final_dec in ("buy", "sell") and (orig_decision == "wait" or orig_decision != final_dec):
                             from monika.application.analysis.validators.confluence_verifier import verify_confluence
@@ -276,10 +288,10 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             unanimous = spec_consensus.get("unanimous_agreement", False)
                             cons_dir = str(spec_consensus.get("consensus_direction") or "").lower()
 
-                            if computed_score < 5 or (unanimous and cons_dir and cons_dir != final_dec):
+                            if computed_score < min_conf or (unanimous and cons_dir and cons_dir != final_dec):
                                 logger.warning(
                                     f"[{sym}] Judge override from '{orig_decision}' to '{final_dec}' canceled: "
-                                    f"factual computed_score={computed_score} < 5 or opposes unanimous specialist consensus ({cons_dir}). Reverting to 'wait'."
+                                    f"factual computed_score={computed_score} < {min_conf} or opposes unanimous specialist consensus ({cons_dir}). Reverting to 'wait'."
                                 )
                                 final_dec = "wait"
                                 verdict["final_decision"] = "wait"
@@ -300,7 +312,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
 
                         curr_conf_score = getattr(ana, "confluence_score", None)
                         if final_dec in ("buy", "sell") and (
-                            not isinstance(curr_conf_score, (int, float)) or curr_conf_score < 5
+                            not isinstance(curr_conf_score, (int, float)) or curr_conf_score < min_conf
                         ):
                             precomp_sources = [
                                 state.get("precomputed_confluence"),
@@ -324,12 +336,12 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 target_dict = sym_entry if isinstance(sym_entry, dict) else src
                                 for sk in score_keys:
                                     val = target_dict.get(sk)
-                                    if isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 5:
+                                    if isinstance(val, (int, float)) and not isinstance(val, bool) and val >= min_conf:
                                         hydrated_conf = int(val)
                                         break
                                 if hydrated_conf is not None:
                                     break
-                            if (hydrated_conf is None or hydrated_conf < 5) and hasattr(session, "execute"):
+                            if (hydrated_conf is None or hydrated_conf < min_conf) and hasattr(session, "execute"):
                                 try:
                                     from monika.application.analysis.calculators.confluence_calculator import (
                                         calculate_confluence,
@@ -345,21 +357,21 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                         settings=settings,
                                     )
                                     calc_s = conf_res.get("computed_score")
-                                    if isinstance(calc_s, (int, float)) and calc_s >= 5:
+                                    if isinstance(calc_s, (int, float)) and calc_s >= min_conf:
                                         hydrated_conf = int(calc_s)
                                 except Exception as calc_err:
                                     logger.debug(
                                         f"[{sym}] calculate_confluence inline fallback failed in debate_judge_node: {calc_err}"
                                     )
 
-                            if hydrated_conf is None or hydrated_conf < 5:
+                            if hydrated_conf is None or hydrated_conf < min_conf:
                                 logger.warning(
-                                    f"[{sym}] Rejecting trade: confluence score ({hydrated_conf}) < 5 without synthetic elevation. Demoting to 'wait'."
+                                    f"[{sym}] Rejecting trade: confluence score ({hydrated_conf}) < {min_conf} without synthetic elevation. Demoting to 'wait'."
                                 )
                                 final_dec = "wait"
                                 verdict["final_decision"] = "wait"
                                 verdict["risk_multiplier"] = 0.0
-                                verdict["reason"] = f"Insufficient confluence score ({hydrated_conf or 0} < 5)"
+                                verdict["reason"] = f"Insufficient confluence score ({hydrated_conf or 0} < {min_conf})"
                                 ana.decision = "wait"
                                 ana.confluence_score = hydrated_conf or 0
                                 if isinstance(r, dict):

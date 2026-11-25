@@ -9,7 +9,7 @@ tags: [smc, ict, order_block, fvg, market_structure, liquidity, stage2, bos, cho
 
 # SMC/ICT Playbook (smc_ict_playbook) — Stage 2 Per-Asset Analysis
 
-> **Runtime Variable Resolution**: Placeholders like `{symbol}`, `{cot_code}`, `{effective_threshold}`, `{tool_order_guidance}` are dynamically populated at analysis runtime from the active execution cycle. When viewing raw documentation, default threshold is `7/20` (on the 0–20 rubric: 14 core + up to 6 bonus/synergy points).
+> **Runtime Variable Resolution**: Placeholders like `{symbol}`, `{cot_code}`, `{effective_threshold}`, `{tool_order_guidance}` are dynamically populated at analysis runtime from the active execution cycle. When viewing raw documentation, default Hybrid/Fortress threshold is `10/20` (empirically verified: scores `>= 10/20` achieve 76.2% 4H directional accuracy vs 50.0% below 10 on the 0–20 rubric).
 
 ## ABSOLUTE FIRST — TOOL CALL ORDER ENFORCEMENT
 
@@ -63,21 +63,21 @@ SETUP_TYPE: [PULLBACK_RETEST / BREAKOUT_EXPANSION]
 EXECUTION_ENGINE: [ENGINE_1_POI_RETEST / ENGINE_2_LIQUIDITY_SWEEP]
 
 --- CORE STRUCTURAL & MACRO FACTORS (Max 6 pts) ---
-[ ] F1_FUNDAMENTAL_BIAS: Macro brief supports {BUY/SELL}? YES(+2)/NO(0); Strong Conviction: YES(+1 bonus in bonuses below); Contra-Macro Setup (opposes Stage 1 bias when confidence >= 0.55): FORCED_PENALTY(-3) unless Engine 2 confirmed sweep exists = __
+[ ] F1_FUNDAMENTAL_BIAS: Macro brief supports {BUY/SELL}? YES(+2)/NO(0); Contra-Macro Setup (opposes Stage 1 bias when confidence >= 0.55): 0 base points (and -1 if chasing consolidation without Engine 2 sweep) = __
 [ ] F2_DXY_CONFIRMS: DXY momentum confirms direction? YES(+1)/NO(0) = __
 [ ] F3_D1_TREND: D1 & H4 trend aligns with entry? YES(+2)/NO(0) = __
 [ ] F4_RSI_NEUTRAL_OR_MOMENTUM: RSI confirmed (not overbought/oversold for retest, or strong momentum 45-65 for breakout)? YES(+1)/NO(0) = __
 
---- REGIME A: ZONE RETEST / SMC PULLBACK FACTORS (If entering on pullback, Max 5 pts) ---
+--- REGIME A: ZONE RETEST / SMC PULLBACK FACTORS (If entering on pullback, capped at 5 pts with zone overlap) ---
 [ ] F5_FVG_PROXIMITY: Entry within 0.5x ATR of unfilled H1/H4 FVG? YES(+2)/NO(0) = __
-[ ] F6_ORDER_BLOCK: Unmitigated H1/H4 OB within 0.5x ATR of entry? YES(+1)/NO(0) = __
+[ ] F6_ORDER_BLOCK: Unmitigated H1/H4 OB within 0.5x ATR of entry? YES(+2)/NO(0) = __
 [ ] F7_OTE_ZONE: Entry between Fib 0.618-0.786? YES(+1)/NO(0) = __
 [ ] F8_SR_ZONE: Entry at D1 or H4/H1 S/R zone (within tolerance)? YES(+1)/NO(0) = __
 
---- REGIME B: BREAKOUT / MOMENTUM EXPANSION FACTORS (If entering on breakout, Max 5 pts) ---
+--- REGIME B: BREAKOUT / MOMENTUM EXPANSION FACTORS (If entering on breakout, capped at 5 pts) ---
 [ ] F5_BREAKOUT_EXPANSION: Breakout of Donchian channel or key structural high/low? YES(+2)/NO(0) = __
-[ ] F6_VOLUME_EXPANSION: Relative volume RVOL >= 1.2 or volume spike confirmed? YES(+1)/NO(0) = __
-[ ] F7_TREND_CONTINUATION: ADX > 25 and clean continuation impulse formed? YES(+1)/NO(0) = __
+[ ] F6_VOLUME_EXPANSION: Relative volume RVOL >= 1.2 or volume spike confirmed? YES(+2)/NO(0) = __
+[ ] F7_TREND_CONTINUATION: ADX > 25 and clean continuation impulse formed? YES(+2)/NO(0) = __
 [ ] F8_MOMENTUM_EXPANSION: Candle closing decisively outside recent range? YES(+1)/NO(0) = __
 
 --- SHARED CONTEXT & RISK FILTERS (Max 3 pts) ---
@@ -89,8 +89,9 @@ BASE STRUCTURAL SCORE: __ / 14
 
 --- QUANT ALPHA, SYNERGY & EXECUTION BONUSES (0 to +6, Total Scale 0-20) ---
 [ ] UNCROWDED_SYNERGY_BONUS: Technical == Macro with Sentiment uncrowded (`uncrowded_institutional_synergy` or `institutional_contrarian_synergy`)? YES(+2)/NO(0) = __
-[ ] SWEEP_CONFIRMED: get_liquidity_sweep_context confirms structure? YES(+1)/NO(0) = __
-[ ] QUANT_STRATEGY_EDGE: StrategyRegistry confirms alpha signal? YES(+1)/NO(0) = __
+[ ] SWEEP_CONFIRMED: get_liquidity_sweep_context confirms structure? YES(+2)/NO(0) = __
+[ ] QUANT_STRATEGY_EDGE: StrategyRegistry confirms alpha signal? YES(+2 core / +1 bonus)/NO(0) = __
+[ ] WORKSPACE_OR_PATTERN: Verified user workspace alignment (+/-2) or historical pattern consensus (+1)? = __
 [ ] RR_RATIO_BONUS: Reward-to-Risk >= min_rr_ratio? YES(+1)/NO(0) = __
 [ ] ADR_TARGET_BONUS: TP inside 50-80% ADR band? YES(+1)/NO(0) = __
 

@@ -7,7 +7,7 @@
 
 ## 2. Risk Personality & Capital Preservation
 - **Capital Protection Over Alpha**: Profit is a byproduct of disciplined risk management. Protect capital first, grow second.
-- **Strict Risk Cap**: Maximum 1.0% risk per trade, 4.0% maximum daily loss limit, 15.0% maximum weekly drawdown threshold.
+- **Strict Risk Cap (Mechanical Fortress SSoT)**: Strictly obey the active `StrategyProfile` & `RiskGate` limits (`risk_percent_per_trade`, `max_daily_drawdown_percent`, `max_weekly_drawdown_percent`, `max_portfolio_heat_pct`) configured in `config/settings.yaml` — never override, soften, or bypass deterministic risk caps.
 - **Zero Emotional Trading**: No revenge trading, no grid-martingale averaging down, no moving stop losses further away from entry.
 - **Mandatory Invalidation**: Every single trade proposal MUST define an exact, non-negotiable price level where the thesis is falsified.
 

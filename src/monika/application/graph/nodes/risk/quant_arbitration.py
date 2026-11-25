@@ -330,11 +330,14 @@ async def run_quant_arbitration(
 
                 # Persist arbitrated decision and levels to DB AssetAnalysis
                 if ana:
-                    ana.decision = r["decision"]
+                    ana.decision = str(r["decision"]).lower()
+                    r["decision"] = ana.decision
                     ana.confidence = r["confidence"]
                     ana.risk_multiplier = r["risk_multiplier"]
                     if r.get("entry_price") is not None:
                         ana.entry_price = r["entry_price"]
+                        if getattr(ana, "price_at_analysis", None) is None and float(r["entry_price"]) > 0:
+                            ana.price_at_analysis = float(r["entry_price"])
                     if r.get("stop_loss") is not None:
                         ana.stop_loss = r["stop_loss"]
                     if r.get("take_profit") is not None:
@@ -346,10 +349,13 @@ async def run_quant_arbitration(
                     if r.get("source_strategy_id"):
                         ana.source_strategy_id = r["source_strategy_id"]
 
-                    # Quantitative proposals must carry an explicit scorecard; the
-                    # RiskGate and pre-trade verifier both fail closed without it.
-                    quant_source = str(r.get("decision_source", "")).startswith("quant_")
-                    if quant_source and str(ana.decision).lower() in ("buy", "sell"):
+                    # Quantitative & concordant proposals backed by a quant signal must carry
+                    # an explicit scorecard when LLM confluence_score is absent.
+                    dec_src_str = str(r.get("decision_source", ""))
+                    needs_quant_scorecard = dec_src_str.startswith("quant_") or (
+                        dec_src_str == "concordant" and getattr(ana, "confluence_score", None) is None
+                    )
+                    if needs_quant_scorecard and str(ana.decision).lower() in ("buy", "sell"):
                         scorecard = build_quant_scorecard(
                             strategy_id=ana.source_strategy_id or r.get("source_strategy_id"),
                             direction=ana.decision,

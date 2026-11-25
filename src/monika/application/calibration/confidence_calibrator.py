@@ -40,9 +40,9 @@ def fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: i
     t_neg = 1.0 / (n_neg + 2.0)
     targets = [t_pos if y == 1 else t_neg for y in outcomes]
 
-    # Initialize A and B
+    # Initialize A and B (consistent with P(Y=1|z) = 1 / (1 + exp(-(A*z + B))))
     a = 0.0
-    b = math.log((n_neg + 1.0) / (n_pos + 1.0))
+    b = math.log((n_pos + 1.0) / (n_neg + 1.0))
 
     for _ in range(max_iter):
         g1 = 0.0

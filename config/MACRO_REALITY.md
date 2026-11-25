@@ -1,10 +1,15 @@
-# Declarative Macro Reality Store (Verified September 2026)
+# Declarative Macro Reality Store (Verified November 2026)
 # ==============================================================================
 # File: config/MACRO_REALITY.md
 # Purpose: Single source of truth for empirical macroeconomic reality, geopolitical
 # landscape, monetary policy, and multi-asset regime backdrop. Synchronized with
-# the MarketChronicle database state.
+# the MarketChronicle database state (last verified 2026-11-25).
 # ==============================================================================
+
+## 0. LIVE SOVEREIGN YIELD & LIQUIDITY SNAPSHOT (Verified 2026-11-25)
+- **US Sovereign Curve & Funding**: US 2Y `3.95%` | US 10Y `4.18%` | SOFR `3.92%` | HY OAS `363 bps`.
+- **Fed Net Liquidity (H.4.1)**: `$5,824.5B` (WALCL `$6,741.5B`, TGA `$916.6B`, RRP `$0.3B` — Contractionary drift).
+- **Global 10Y Sovereign Yields**: UK `5.30%` | AU `4.28%` | DE `3.36%` | JP `2.82%` (ECB policy rate `2.50%`).
 
 ## 1. UNITED STATES MONETARY & FISCAL LEADERSHIP
 - **Federal Reserve Leadership**:
