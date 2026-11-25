@@ -33,20 +33,47 @@ async def generate_gemini_embedding(
     if not text or not text.strip():
         return None
 
-    resolved_key = api_key
-    if not resolved_key:
+    candidate_keys: list[str] = []
+    tier = "free"
+    if api_key:
+        candidate_keys = [api_key]
+    else:
         try:
             from monika.infrastructure.credentials.credential_pool import get_credential_pool
 
             pool = get_credential_pool()
-            resolved_key = pool.get_key("gemini")
+            pools_map = getattr(pool, "_pools", None)
+            if isinstance(pools_map, dict):
+                candidate_keys = [
+                    kh.key
+                    for kh in pools_map.get("gemini", [])
+                    if kh.is_active and getattr(kh, "tier", "default") in ("free", "default")
+                ]
+            if not candidate_keys:
+                k = pool.get_key("gemini")
+                if k:
+                    candidate_keys = [k]
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    if not resolved_key:
-        resolved_key = os.getenv("GEMINI_PAID_API_KEY") or os.getenv("GEMINI_API_KEY")
+        if not candidate_keys:
+            env_single = os.getenv("GEMINI_API_KEY", "").strip()
+            if env_single:
+                candidate_keys = [env_single]
+        if not candidate_keys:
+            try:
+                from monika.infrastructure.database.cost_tracker import CostTracker
 
-    if not resolved_key:
+                budget_paused = bool(CostTracker.is_budget_paused_cached())
+            except Exception:
+                budget_paused = True
+            if not budget_paused:
+                paid = os.getenv("GEMINI_PAID_API_KEY", "").strip()
+                if paid:
+                    candidate_keys = [paid]
+                    tier = "paid"
+
+    if not candidate_keys:
         logger.debug("[Embedding] No Gemini API key available for embedding.")
         return None
 
@@ -75,11 +102,6 @@ async def generate_gemini_embedding(
         clean_model = migrated_model
 
     url = f"{GEMINI_EMBEDDING_BASE_URL}/{clean_model}:embedContent"
-    headers: dict[str, str] = {}
-    if resolved_key.startswith("ya29."):
-        headers["Authorization"] = f"Bearer {resolved_key}"
-    else:
-        headers["x-goog-api-key"] = resolved_key
 
     # Truncate text to reasonable length (e.g. 8000 chars)
     payload: dict[str, Any] = {"content": {"parts": [{"text": text[:8000].strip()}]}}
@@ -95,15 +117,52 @@ async def generate_gemini_embedding(
     if effective_dim is not None:
         payload["outputDimensionality"] = int(effective_dim)
 
-    try:
+    from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
+        GeminiQuotaExhaustedError,
+        estimate_gemini_payload_tokens,
+    )
+    from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
+    from monika.infrastructure.providers.gemini.auth_cooldown import execute_with_gemini_lease
+
+    est_tokens = estimate_gemini_payload_tokens(payload)
+
+    async def _attempt_embed(k: str, _lease: Any) -> tuple[Any, int, int, int, int]:
+        headers: dict[str, str] = {}
+        if k.startswith("ya29."):
+            headers["Authorization"] = f"Bearer {k}"
+        else:
+            headers["x-goog-api-key"] = k
         data = await fetch_with_retry(
             url=url,
             method="POST",
             headers=headers,
             json=payload,
-            max_retries=2,
+            max_retries=1,
             base_delay=1.0,
             timeout=15,
+            raise_on_429=True,
+            return_error_info=True,
+        )
+        if isinstance(data, dict) and data.get("_error"):
+            raise APIStatusError(
+                status=int(data.get("_status") or 502),
+                message=f"Gemini embedding error ({data.get('_status')}): {data.get('_body')}",
+                body=str(data.get("_body") or ""),
+                retry_after=data.get("_retry_after"),
+            )
+        return (data, est_tokens, 0, 0, 0)
+
+    try:
+        data, _used_k = await execute_with_gemini_lease(
+            provider_obj=None,
+            model=clean_model,
+            candidate_keys=candidate_keys,
+            tier=tier,
+            estimated_tokens=est_tokens,
+            task_role="embedding",
+            method_name="embedding",
+            attempt_fn=_attempt_embed,
+            timeout_seconds=15.0,
         )
         if isinstance(data, dict):
             values = data.get("embedding", {}).get("values")
@@ -111,6 +170,8 @@ async def generate_gemini_embedding(
                 return [float(v) for v in values]
             if "error" in data:
                 logger.warning(f"[Embedding] Gemini embedding API error: {data['error']}")
+    except (GeminiQuotaExhaustedError, RateLimitError, APIStatusError) as e:
+        logger.warning(f"[Embedding] Gemini embedding unavailable: {e}")
     except Exception as e:
         logger.warning(f"[Embedding] Failed to generate embedding: {e}")
 

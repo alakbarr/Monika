@@ -115,7 +115,7 @@ async def test_gemini_and_groq_and_openrouter_limiters_full_branches(
     assert gem_rl._get_num_keys() == 1
     assert gem_rl.get_quota_for_model("gemini-4-argon-high")["rpm"] == 360
     assert gem_rl.get_quota_for_model("gemini-3.5-flash-lite")["rpm"] == 15
-    assert gem_rl.get_quota_for_model("gemini-3.5-flash")["rpm"] == 15
+    assert gem_rl.get_quota_for_model("gemini-3.5-flash")["rpm"] == 5
     gem_rl.configure_from_settings({})
     gem_rl.configure_from_settings({"gemini": {"flash_daily_quota": 40, "flash_lite_daily_quota": 80}})
     assert gem_rl._CUSTOM_QUOTAS["flash_daily_quota"] == 40 and gem_rl._CUSTOM_QUOTAS["flash_lite_daily_quota"] == 80

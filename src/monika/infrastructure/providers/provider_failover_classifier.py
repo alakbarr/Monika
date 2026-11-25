@@ -160,6 +160,9 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     body = raw_body if isinstance(raw_body, str) else str(raw_body)
     full_text = f"{msg} {body}" if (body and body not in msg) else msg
 
+    if getattr(error, "all_keys_exhausted", False):
+        return FailoverReason.RATE_LIMIT_MODEL, "Gemini multi-key pool exhausted for model"
+
     # 0. Completion ceiling limit (must check before overflow / 400)
     if _COMPLETION_CEILING_PATTERNS.search(msg):
         return FailoverReason.COMPLETION_CEILING_EXCEEDED, "Completion token limit exceeded model maximum"
@@ -195,26 +198,41 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
         return FailoverReason.AUTH_PERMANENT, "API key permanently invalid"
 
     # 5. Subscription / Hard Quota / Billing
+    full_lower = full_text.lower()
+    is_gemini_rate_limit = status_code == 429 or any(
+        tok in full_lower
+        for tok in (
+            "resource_exhausted",
+            "generativelanguage.googleapis.com",
+            "generaterequestsperday",
+            "generaterequestsperminute",
+            "generatecontentinputtokens",
+        )
+    )
     if _SUB_QUOTA_PATTERNS.search(full_text):
         if re.search(r"resets_at|resets_in_seconds|retry.?after", full_text, re.IGNORECASE) or getattr(
             error, "retry_after", None
         ):
             return FailoverReason.RATE_LIMIT_MODEL, "Subscription usage limit reached with reset window"
         return FailoverReason.BILLING_EXHAUSTED, "Subscription quota exhausted"
-    if _HARD_QUOTA_PATTERNS.search(msg):
+    if not is_gemini_rate_limit and _HARD_QUOTA_PATTERNS.search(msg):
         return FailoverReason.HARD_QUOTA_EXHAUSTED, "Hard quota / credits depleted for provider"
-    if status_code == 402 or _BILLING_PATTERNS.search(msg):
+    if status_code == 402 or (not is_gemini_rate_limit and _BILLING_PATTERNS.search(msg)):
         return FailoverReason.BILLING_EXHAUSTED, "Credits/quota depleted"
 
     # 6. Rate limits (status 429 or pattern)
     if _UPSTREAM_RATE_PATTERNS.search(msg):
         return FailoverReason.UPSTREAM_RATE_LIMIT, "Upstream provider rate limit"
     if status_code == 429 or _RATE_PATTERNS.search(msg):
-        if re.search(r"retry.?after|model|provider", msg, re.IGNORECASE):
+        if re.search(
+            r"retry.?after|model|provider|per.?day|daily|rpd|generaterequestsperday", full_text, re.IGNORECASE
+        ):
             return FailoverReason.RATE_LIMIT_MODEL, "Model-level rate limit"
         return FailoverReason.RATE_LIMIT_API, "API gateway rate limit"
 
-    # 7. Entitlement / 403 WAF
+    # 7. Entitlement / Verification / 403 WAF
+    if "validation_required" in full_lower or "403 unauthorized" in full_lower:
+        return FailoverReason.AUTH_PERMANENT, "Account verification required (403 VALIDATION_REQUIRED)"
     if _ENTITLEMENT_PATTERNS.search(full_text):
         return FailoverReason.MODEL_ENTITLEMENT, "Account lacks access, region, or opt-in entitlement for model"
     if status_code == 403 or _WAF_PATTERNS.search(msg):

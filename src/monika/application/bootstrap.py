@@ -186,6 +186,12 @@ def build_application_container(
 
     llm_cfg = cfg.get("llm") if isinstance(cfg, dict) else None
     if isinstance(llm_cfg, dict):
+        try:
+            from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+            GeminiRateLimiter.configure_from_settings(cfg)
+        except Exception as grl_err:
+            logger.debug(f"Gemini rate limiter configuration skipped: {grl_err}")
         cp_cfg = llm_cfg.get("credential_pool")
         if isinstance(cp_cfg, dict):
             try:

@@ -3,27 +3,26 @@
 from __future__ import annotations
 
 import sys
-import time
 from typing import Any, Optional
 
-from monika.core.security.log_redactor import mask_credential
-from monika.infrastructure.database.db import get_session
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
-    canonical_gemini_model_name,
+    estimate_gemini_payload_tokens,
 )
 from monika.infrastructure.llm.rate_limiting.http_retry import (
     APIStatusError,
-    RateLimitError,
     fetch_with_retry,
-    format_api_error_summary,
 )
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamSafetyTimeoutError,
     StreamTimeoutError,
     streaming_request,
 )
-from monika.infrastructure.providers.gemini.auth_cooldown import logger
+from monika.infrastructure.providers.gemini.auth_cooldown import (
+    execute_with_gemini_lease,
+    logger,
+    resolve_candidate_keys,
+)
 from monika.infrastructure.providers.gemini_protocol import _check_gemini_block, _gemini_stream_parser
 
 
@@ -97,204 +96,236 @@ async def execute_generate_loop(
     max_tokens: Optional[int],
     kwargs: dict[str, Any],
 ) -> Optional[str]:
-    """Execute Gemini generate/generateContent HTTP call with key rotation and MAX_TOKENS recovery."""
+    """Execute Gemini generate/generateContent HTTP call with leased key rotation and MAX_TOKENS recovery."""
     provider_cfg = (provider_obj.settings or {}).get("llm", {}).get("providers", {}).get("gemini", {})
     use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(provider_obj.settings))
     endpoint = "streamGenerateContent?alt=sse" if use_streaming else "generateContent"
     url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:{endpoint}"
+    fb_url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:generateContent"
 
-    get_sess_fn = _facade_attr("get_session", get_session)
     rate_limiter_cls = _facade_attr("GeminiRateLimiter", GeminiRateLimiter)
     stream_req_fn = _facade_attr("streaming_request", streaming_request)
     fetch_fn = _facade_attr("fetch_with_retry", fetch_with_retry)
     check_block_fn = _facade_attr("_check_gemini_block", _check_gemini_block)
     stream_parser_fn = _facade_attr("_gemini_stream_parser", _gemini_stream_parser)
 
-    preselected_key = provider_obj._get_api_key(sticky=True)
-    async with get_sess_fn() as session:
-        if not await rate_limiter_cls(session).try_acquire(provider_obj.model, api_key=preselected_key):
-            logger.warning(f"Gemini {provider_obj.model} quota exhausted.")
-            raise RateLimitError(f"Gemini {provider_obj.model} quota exhausted.", status=429)
-
     stream_config = provider_obj._build_stream_config()
     timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
-    num_free = len(provider_obj.free_api_keys) if provider_obj.free_api_keys else 0
-    max_attempts = min(max(num_free + 2, 2), 6)
     task_name = kwargs.get("task_name", "generate")
     resolved_role = kwargs.get("task_role") or getattr(provider_obj, "role", None)
-    last_err: Optional[Exception] = None
 
-    for attempt in range(max_attempts):
-        api_key = preselected_key if attempt == 0 and preselected_key else provider_obj._get_api_key(sticky=True)
-        if not api_key:
-            logger.error("No Gemini API key available.")
-            raise APIStatusError(
-                status=401, message=f"No Gemini API key available for {provider_obj.model}.", status_name="Unauthorized"
-            )
+    candidate_keys, tier, preferred_key = resolve_candidate_keys(provider_obj)
+    est_tokens = estimate_gemini_payload_tokens(payload)
+
+    async def _run_non_streaming(
+        api_key: str, req_payload: dict[str, Any]
+    ) -> tuple[dict[str, Any], int, int, int, int]:
         headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-        try:
-            if use_streaming:
-                stream_res = await stream_req_fn(
-                    url,
-                    payload=payload,
-                    headers=headers,
-                    config=stream_config,
-                    parser=stream_parser_fn,
-                    model_name=provider_obj.model,
-                )
-                outp, thoughts = await _record_gemini_usage(
-                    provider_obj, stream_res.usage or {}, task_name=task_name, task_role=resolved_role, api_key=api_key
-                )
-                if stream_res.finish_reason == "MAX_TOKENS":
-                    logger.warning(
-                        f"Gemini {provider_obj.model} output truncated by token limit "
-                        f"(finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens}, outp={outp}, think={thoughts})"
-                    )
-                    if provider_obj.resolved_thinking_level != "MINIMAL":
-                        recovery_payload = _build_recovery_payload(provider_obj, payload, max_tokens)
-                        try:
-                            rec_res = await stream_req_fn(
-                                url,
-                                payload=recovery_payload,
-                                headers=headers,
-                                config=stream_config,
-                                parser=stream_parser_fn,
-                                model_name=provider_obj.model,
-                            )
-                            if rec_res and rec_res.text:
-                                await _record_gemini_usage(
-                                    provider_obj,
-                                    rec_res.usage or {},
-                                    task_name=task_name,
-                                    task_role=resolved_role,
-                                    api_key=api_key,
-                                )
-                                return rec_res.text
-                        except Exception as rec_err:
-                            logger.warning(f"Gemini auto-recovery failed: {rec_err}")
-                    elif outp > 0 and stream_res.text:
-                        logger.warning(
-                            f"Gemini {provider_obj.model} partial output returned (think={thoughts}, outp={outp}). Recovery not applicable."
-                        )
-                        return stream_res.text
-                if stream_res.text:
-                    return stream_res.text
-            else:
-                data = await fetch_fn(
-                    url,
-                    method="POST",
-                    json=payload,
-                    headers=headers,
-                    timeout=int(timeout_sec),
-                    max_retries=1,
-                    raise_on_429=True,
-                    use_circuit_breaker=False,
-                )
-                if data and isinstance(data, dict):
-                    block = check_block_fn(data)
-                    if block:
-                        logger.warning(f"Gemini {provider_obj.model} generate blocked/empty: {block}")
-                        continue
-                    outp, thoughts = await _record_gemini_usage(
-                        provider_obj,
-                        data.get("usageMetadata", {}),
-                        task_name=task_name,
-                        task_role=resolved_role,
-                        api_key=api_key,
-                    )
-                    candidates = data.get("candidates", [])
-                    if candidates and candidates[0].get("finishReason", "") == "MAX_TOKENS":
-                        logger.warning(
-                            f"Gemini {provider_obj.model} output truncated by token limit "
-                            f"(finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens}, outp={outp}, think={thoughts})"
-                        )
-                        if provider_obj.resolved_thinking_level != "MINIMAL":
-                            recovery_payload = _build_recovery_payload(provider_obj, payload, max_tokens)
-                            try:
-                                rec_data = await fetch_fn(
-                                    url,
-                                    method="POST",
-                                    json=recovery_payload,
-                                    headers=headers,
-                                    timeout=int(timeout_sec),
-                                    max_retries=1,
-                                    raise_on_429=True,
-                                    use_circuit_breaker=False,
-                                )
-                                if rec_data and isinstance(rec_data, dict):
-                                    rec_text = _extract_text_from_parts(rec_data)
-                                    if rec_text is not None:
-                                        return rec_text
-                            except Exception as rec_err:
-                                logger.warning(f"Gemini auto-recovery failed: {rec_err}")
-                    extracted = _extract_text_from_parts(data)
-                    if extracted is not None:
-                        return extracted
-        except RateLimitError as exc:
-            last_err = exc
-            provider_obj._sticky_session_key = None
-            provider_obj._handle_rate_limit_error(api_key, exc, "generate", model_name=provider_obj.model)
-            continue
-        except (StreamTimeoutError, StreamSafetyTimeoutError) as exc:
-            last_err = exc
-            logger.warning(f"Gemini generate streaming timeout on {provider_obj.model}: {exc}")
-            canon_m = getattr(provider_obj, "canonical_model", None) or canonical_gemini_model_name(provider_obj.model)
-            provider_obj._key_cooldowns[(canon_m, api_key)] = time.time() + 15.0
-            if canon_m:
-                provider_obj._cooling_models.setdefault(api_key, set()).add(canon_m)
-            if use_streaming:
-                try:
-                    logger.info(f"Gemini {provider_obj.model} attempting non-streaming fallback for generate...")
-                    fb_url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:generateContent"
-                    data = await fetch_fn(
-                        fb_url,
-                        method="POST",
-                        json=payload,
-                        headers=headers,
-                        timeout=int(timeout_sec),
-                        max_retries=1,
-                        raise_on_429=True,
-                        use_circuit_breaker=False,
-                    )
-                    if data and isinstance(data, dict):
-                        extracted = _extract_text_from_parts(data)
-                        if extracted is not None:
-                            return extracted
-                except Exception as fb_err:
-                    logger.warning(f"Gemini generate non-streaming fallback failed: {fb_err}")
-            if attempt + 1 < max_attempts:
-                continue
-            raise
-        except Exception as exc:
-            last_err = exc
-            if provider_obj._is_transient_error(exc):
-                provider_obj._handle_rate_limit_error(api_key, exc, "generate", model_name=provider_obj.model)
-                continue
-            err_str = str(exc)
-            status_code = getattr(exc, "status", None)
-            if provider_obj._is_forbidden_key_error(exc) and api_key:
-                provider_obj._mark_key_forbidden(api_key, exc, method_name="generate")
-                continue
-            clean_msg = format_api_error_summary(getattr(exc, "status", 500), getattr(exc, "body", "") or err_str)
-            logger.warning(
-                f"Gemini generate attempt {attempt + 1} failed with key ({mask_credential(api_key)}): {clean_msg}"
+        data = await fetch_fn(
+            fb_url if use_streaming else url,
+            method="POST",
+            json=req_payload,
+            headers=headers,
+            timeout=int(timeout_sec),
+            max_retries=1,
+            raise_on_429=True,
+            return_error_info=True,
+            use_circuit_breaker=False,
+        )
+        if isinstance(data, dict) and data.get("_error"):
+            raise APIStatusError(
+                status=int(data.get("_status") or 502),
+                message=f"Gemini generate error ({data.get('_status')}): {data.get('_body')}",
+                body=str(data.get("_body") or ""),
+                retry_after=data.get("_retry_after"),
             )
-            err_lower = (getattr(exc, "body", "") or err_str).lower()
-            if status_code in (400, 404, 422) or "invalid_argument" in err_lower or "thought_signature" in err_lower:
-                if isinstance(exc, (RateLimitError, APIStatusError)):
-                    raise
-                raise APIStatusError(
-                    status=int(status_code or 400), message=clean_msg, body=getattr(exc, "body", "") or err_str
-                ) from exc
+        if not isinstance(data, dict):
+            raise APIStatusError(status=502, message=f"Gemini generate failed for {provider_obj.model}: empty response")
+        block = check_block_fn(data)
+        if block:
+            raise APIStatusError(status=502, message=f"Gemini {provider_obj.model} generate blocked/empty: {block}")
+        if _extract_text_from_parts(data) is None:
+            raise APIStatusError(
+                status=502,
+                message=f"Gemini generate failed or returned empty candidates for {provider_obj.model}.",
+            )
+        usage = data.get("usageMetadata", {}) or {}
+        outp, thoughts = await _record_gemini_usage(
+            provider_obj, usage, task_name=task_name, task_role=resolved_role, api_key=api_key
+        )
+        return (
+            data,
+            int(usage.get("promptTokenCount", 0) or 0),
+            outp,
+            int(usage.get("cachedContentTokenCount", 0) or 0),
+            thoughts,
+        )
 
-    if last_err is not None:
-        if isinstance(last_err, (RateLimitError, APIStatusError)):
-            raise last_err
-        raise APIStatusError(
-            status=int(getattr(last_err, "status", None) or getattr(last_err, "status_code", None) or 502),
-            message=f"Gemini generate failed for {provider_obj.model}: {last_err}",
-            body=getattr(last_err, "body", "") or str(last_err),
-        ) from last_err
+    async def _attempt_primary(api_key: str, _lease: Any) -> tuple[tuple[Any, bool], int, int, int, int]:
+        if use_streaming:
+            headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+            stream_res = await stream_req_fn(
+                url,
+                payload=payload,
+                headers=headers,
+                config=stream_config,
+                parser=stream_parser_fn,
+                model_name=provider_obj.model,
+            )
+            usage = stream_res.usage or {}
+            outp, thoughts = await _record_gemini_usage(
+                provider_obj, usage, task_name=task_name, task_role=resolved_role, api_key=api_key
+            )
+            return (
+                (stream_res, True),
+                int(usage.get("promptTokenCount", 0) or 0),
+                outp,
+                int(usage.get("cachedContentTokenCount", 0) or 0),
+                thoughts,
+            )
+        data, inp, outp, cached, thoughts = await _run_non_streaming(api_key, payload)
+        return ((data, False), inp, outp, cached, thoughts)
+
+    async def _on_stream_timeout() -> Optional[tuple[Any, bool]]:
+        try:
+            logger.info(f"Gemini {provider_obj.model} attempting non-streaming fallback for generate...")
+
+            async def _attempt_fb(api_key: str, _lease: Any) -> tuple[dict[str, Any], int, int, int, int]:
+                return await _run_non_streaming(api_key, payload)
+
+            fb_data, _fb_key = await execute_with_gemini_lease(
+                provider_obj=provider_obj,
+                model=provider_obj.model,
+                candidate_keys=candidate_keys,
+                tier=tier,
+                estimated_tokens=est_tokens,
+                task_role=resolved_role,
+                method_name="generate_fallback",
+                attempt_fn=_attempt_fb,
+                rate_limiter_cls=rate_limiter_cls,
+                preferred_key=preferred_key,
+                timeout_seconds=timeout_sec,
+                allow_cooling_sole_key=(len(candidate_keys) == 1),
+            )
+            return (fb_data, False)
+        except Exception as fb_err:
+            logger.warning(f"Gemini generate non-streaming fallback failed: {fb_err}")
+            return None
+
+    (res_obj, was_stream), _used_key = await execute_with_gemini_lease(
+        provider_obj=provider_obj,
+        model=provider_obj.model,
+        candidate_keys=candidate_keys,
+        tier=tier,
+        estimated_tokens=est_tokens,
+        task_role=resolved_role,
+        method_name="generate",
+        attempt_fn=_attempt_primary,
+        rate_limiter_cls=rate_limiter_cls,
+        preferred_key=preferred_key,
+        prefer_sticky_cache=True,
+        timeout_seconds=timeout_sec,
+        on_stream_timeout=_on_stream_timeout if use_streaming else None,
+    )
+
+    if was_stream:
+        stream_res = res_obj
+        if stream_res.finish_reason == "MAX_TOKENS":
+            usage = stream_res.usage or {}
+            outp = int(usage.get("candidatesTokenCount", 0) or 0)
+            thoughts = int(usage.get("thoughtsTokenCount", 0) or 0)
+            logger.warning(
+                f"Gemini {provider_obj.model} output truncated by token limit "
+                f"(finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens}, outp={outp}, think={thoughts})"
+            )
+            if provider_obj.resolved_thinking_level != "MINIMAL":
+                recovery_payload = _build_recovery_payload(provider_obj, payload, max_tokens)
+                rec_tokens = estimate_gemini_payload_tokens(recovery_payload)
+                try:
+
+                    async def _attempt_rec_stream(api_key: str, _lease: Any) -> tuple[Any, int, int, int, int]:
+                        headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+                        rec_res = await stream_req_fn(
+                            url,
+                            payload=recovery_payload,
+                            headers=headers,
+                            config=stream_config,
+                            parser=stream_parser_fn,
+                            model_name=provider_obj.model,
+                        )
+                        r_usage = rec_res.usage or {}
+                        r_outp, r_thoughts = await _record_gemini_usage(
+                            provider_obj, r_usage, task_name=task_name, task_role=resolved_role, api_key=api_key
+                        )
+                        return (
+                            rec_res,
+                            int(r_usage.get("promptTokenCount", 0) or 0),
+                            r_outp,
+                            int(r_usage.get("cachedContentTokenCount", 0) or 0),
+                            r_thoughts,
+                        )
+
+                    rec_res, _rec_key = await execute_with_gemini_lease(
+                        provider_obj=provider_obj,
+                        model=provider_obj.model,
+                        candidate_keys=candidate_keys,
+                        tier=tier,
+                        estimated_tokens=rec_tokens,
+                        task_role=resolved_role,
+                        method_name="generate_recovery",
+                        attempt_fn=_attempt_rec_stream,
+                        rate_limiter_cls=rate_limiter_cls,
+                        preferred_key=preferred_key,
+                        timeout_seconds=timeout_sec,
+                    )
+                    if rec_res and rec_res.text:
+                        return rec_res.text
+                except Exception as rec_err:
+                    logger.warning(f"Gemini auto-recovery failed: {rec_err}")
+            elif outp > 0 and stream_res.text:
+                logger.warning(
+                    f"Gemini {provider_obj.model} partial output returned (think={thoughts}, outp={outp}). Recovery not applicable."
+                )
+                return stream_res.text
+        if stream_res.text:
+            return stream_res.text
+    else:
+        data = res_obj
+        candidates = data.get("candidates", [])
+        if candidates and candidates[0].get("finishReason", "") == "MAX_TOKENS":
+            usage = data.get("usageMetadata", {}) or {}
+            outp = int(usage.get("candidatesTokenCount", 0) or 0)
+            thoughts = int(usage.get("thoughtsTokenCount", 0) or 0)
+            logger.warning(
+                f"Gemini {provider_obj.model} output truncated by token limit "
+                f"(finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens}, outp={outp}, think={thoughts})"
+            )
+            if provider_obj.resolved_thinking_level != "MINIMAL":
+                recovery_payload = _build_recovery_payload(provider_obj, payload, max_tokens)
+                rec_tokens = estimate_gemini_payload_tokens(recovery_payload)
+                try:
+
+                    async def _attempt_rec_json(api_key: str, _lease: Any) -> tuple[dict[str, Any], int, int, int, int]:
+                        return await _run_non_streaming(api_key, recovery_payload)
+
+                    rec_data, _rec_key = await execute_with_gemini_lease(
+                        provider_obj=provider_obj,
+                        model=provider_obj.model,
+                        candidate_keys=candidate_keys,
+                        tier=tier,
+                        estimated_tokens=rec_tokens,
+                        task_role=resolved_role,
+                        method_name="generate_recovery",
+                        attempt_fn=_attempt_rec_json,
+                        rate_limiter_cls=rate_limiter_cls,
+                        preferred_key=preferred_key,
+                        timeout_seconds=timeout_sec,
+                    )
+                    return _extract_text_from_parts(rec_data) or ""
+                except Exception as rec_err:
+                    logger.warning(f"Gemini auto-recovery failed: {rec_err}")
+        return _extract_text_from_parts(data) or ""
+
     raise APIStatusError(
         status=502,
         message=f"Gemini generate failed or returned empty candidates for {provider_obj.model}.",

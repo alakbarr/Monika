@@ -44,6 +44,7 @@ async def handle_timeout_failure(
 ) -> tuple[bool, Any, Any, dict[str, Any]]:
     if (
         getattr(client, "supports_non_streaming", True)
+        and provider.lower() != "gemini"
         and safe_kwargs.get("stream", True)
         and method_name in ["generate", "generate_content"]
         and callable(method)
@@ -189,9 +190,11 @@ async def handle_slot_exception(
         FailoverReason.NETWORK_TIMEOUT,
         FailoverReason.NETWORK_CONNECTION,
     )
-    ProviderCircuitBreaker.record_provider_failure(
-        provider, is_server_or_timeout=is_server_or_timeout, reason=reason.value, model=model
-    )
+    is_pool_exhausted = bool(getattr(exc, "all_keys_exhausted", False))
+    if not is_pool_exhausted:
+        ProviderCircuitBreaker.record_provider_failure(
+            provider, is_server_or_timeout=is_server_or_timeout, reason=reason.value, model=model
+        )
     failure_scope = scope_for_failover_reason(reason)
     if failure_scope is not None:
         is_billing_only = reason in (
@@ -223,8 +226,12 @@ async def handle_slot_exception(
 
     from monika.infrastructure.providers.base_provider import extract_retry_after
 
+    earliest_ready = getattr(exc, "earliest_ready_in", None)
     retry_delay = extract_retry_after(exc)
-    if retry_delay and retry_delay > 0:
+    if is_pool_exhausted and earliest_ready is not None:
+        cd_duration = min(max(5.0, float(earliest_ready)), 1800.0)
+        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration)
+    elif retry_delay and retry_delay > 0:
         cd_duration = min(retry_delay, 1800.0)
         logger.info(
             f"[{wrapper.task_role}] Honoring upstream Retry-After delay of {cd_duration:.1f}s for {slot_name}/{model}"

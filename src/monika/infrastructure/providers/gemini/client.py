@@ -5,7 +5,10 @@ from __future__ import annotations
 import os
 from typing import Any, ClassVar, Optional
 
-from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import canonical_gemini_model_name
+from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
+    GeminiRateLimiter,
+    canonical_gemini_model_name,
+)
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, extract_and_parse_json
 from monika.infrastructure.providers.gemini.auth_cooldown import (
@@ -77,6 +80,8 @@ class GeminiProvider(BaseLLMClient):
 
         self.api_key = kwargs.get("api_key") or cfg_api_key or None
         self.paid_api_key = paid_key
+        if self.paid_api_key and self.paid_api_key in self.free_api_keys and len(self.free_api_keys) > 1:
+            self.free_api_keys = [k for k in self.free_api_keys if k != self.paid_api_key]
 
         if not self.free_api_keys and not self.paid_api_key and not self.api_key:
             logger.warning("No Gemini API keys set — Gemini tasks will be skipped")
@@ -96,6 +101,8 @@ class GeminiProvider(BaseLLMClient):
         """Clear all active cooldowns across models and keys."""
         cls._key_cooldowns.clear()
         cls._cooling_models.clear()
+        cls._key_index = 0
+        GeminiRateLimiter.clear_cooldowns()
 
     def _is_key_cooling(self, api_key: Optional[str], now: float) -> bool:
         return is_key_cooling(self, api_key, now)

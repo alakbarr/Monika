@@ -112,14 +112,21 @@ def try_rotate_api_key(
     is_hot_path: bool,
 ) -> bool:
     try:
+        from monika.core.config.antigravity_spec import base_provider_name, is_antigravity_provider
         from monika.infrastructure.credentials.credential_pool import CredentialPool
         from monika.infrastructure.providers.base_provider import extract_retry_after
 
         cred_pool = CredentialPool.get_instance()
         curr_key = getattr(client, "api_key", None) or getattr(client, "_api_key", None)
         prov_l = provider.lower()
-        if prov_l in _KEYLESS_OR_SESSION_PROVIDERS or (curr_key in _SENTINEL_API_KEYS):
-            if prov_l != "antigravity" or "antigravity_bridge" not in str(exc).lower():
+        if prov_l == "gemini":
+            return False
+        if (
+            prov_l in _KEYLESS_OR_SESSION_PROVIDERS
+            or is_antigravity_provider(prov_l)
+            or (curr_key in _SENTINEL_API_KEYS)
+        ):
+            if base_provider_name(prov_l) != "antigravity" or "antigravity_bridge" not in str(exc).lower():
                 pre_retry_delay = extract_retry_after(exc)
                 cred_pool.mark_model_rate_limited(provider, model, cooldown_seconds=pre_retry_delay or 60.0)
             return False

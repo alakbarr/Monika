@@ -33,12 +33,31 @@ class CredentialStatus(str, Enum):
     STATUS_DEAD = "dead"
 
 
+def _tier_matches(key_tier: str, requested_tier: Optional[str]) -> bool:
+    if requested_tier is None:
+        return True
+    if requested_tier == "free":
+        return key_tier in ("free", "default")
+    if requested_tier == "paid":
+        return key_tier in ("paid", "default")
+    return key_tier == requested_tier
+
+
+def _canonicalize_pool_model(provider: Optional[str], model: Optional[str]) -> Optional[str]:
+    if model and provider and provider.lower() == "gemini":
+        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import canonical_gemini_model_name
+
+        return canonical_gemini_model_name(model)
+    return model
+
+
 @dataclass
 class KeyHealth:
     """Tracks health, usage, rate limits, and financial metrics of an individual API key."""
 
     key: str
     provider: str
+    tier: str = "default"
     is_active: bool = True
     cooldown_until: float = 0.0
     consecutive_errors: int = 0
@@ -222,10 +241,7 @@ class KeyHealth:
                 FailoverReason.BILLING_UNVERIFIED,
                 FailoverReason.HARD_QUOTA_EXHAUSTED,
             )
-            or any(
-                m in reason_str
-                for m in ("invalid_api_key", "unauthorized", "quota exceeded", "billing", "insufficient_quota")
-            )
+            or any(m in reason_str for m in ("invalid_api_key", "unauthorized", "billing", "insufficient_quota"))
         ):
             self.is_active = False
             self.disabled_reason = reason_str or "Permanent credential rejection"
@@ -297,6 +313,12 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
             "typesafe": ["TYPESAFE_API_KEYS", "TYPESAFE_API_KEY"],
         }
 
+        gemini_tier_map = {
+            "GEMINI_API_KEYS": "free",
+            "GEMINI_PAID_API_KEY": "paid",
+            "GEMINI_API_KEY": "default",
+        }
+
         for prov, env_vars in provider_env_map.items():
             for var in env_vars:
                 # Query CredentialVault first (Windows Credential Manager / Encrypted File Vault / env)
@@ -306,10 +328,11 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
                 else:
                     val = val.strip()
                 if val:
+                    key_tier = gemini_tier_map.get(var, "default") if prov == "gemini" else "default"
                     for k in [k.strip() for k in val.split(",") if k.strip()]:
-                        self.add_key(prov, k)
+                        self.add_key(prov, k, tier=key_tier)
 
-    def add_key(self, provider: str, key: str) -> None:
+    def add_key(self, provider: str, key: str, tier: str = "default") -> None:
         """Add a key to the provider's pool if not already present."""
         clean_key = (key or "").strip()
         if not clean_key:
@@ -321,6 +344,8 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
 
             for kh in self._pools[prov]:
                 if kh.key == clean_key:
+                    if kh.tier == "default" and tier != "default":
+                        kh.tier = tier
                     return
 
             # Register secret in CredentialVault for dynamic exact-byte log redaction
@@ -331,15 +356,15 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-            self._pools[prov].append(KeyHealth(key=clean_key, provider=prov))
+            self._pools[prov].append(KeyHealth(key=clean_key, provider=prov, tier=tier))
             masked = mask_credential(clean_key)
             logger.debug(f"[CredentialPool] Registered key {masked} for provider '{prov}'")
 
-    def has_provider_keys(self, provider: str) -> bool:
+    def has_provider_keys(self, provider: str, *, tier: Optional[str] = None) -> bool:
         """Return True if at least one active (non-permanently-dead) key is registered for provider."""
         prov = provider.lower()
         with self._sync_lock:
-            return any(k.is_active for k in self._pools.get(prov, []))
+            return any(k.is_active and _tier_matches(k.tier, tier) for k in self._pools.get(prov, []))
 
     def total_keys(self, provider: Optional[str] = None) -> int:
         """Return total keys count for a provider or across all providers."""
@@ -348,28 +373,33 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
                 return len(self._pools.get(provider.lower(), []))
             return sum(len(keys) for keys in self._pools.values())
 
-    def is_model_available(self, model: str, provider: Optional[str] = None) -> bool:
+    def is_model_available(self, model: str, provider: Optional[str] = None, *, tier: Optional[str] = None) -> bool:
         """Check if at least one active key is available without active cooldown for the model (fail closed when empty)."""
         now = time.time()
+        canon_model = _canonicalize_pool_model(provider, model) or model
         with self._sync_lock:
             if provider:
                 prov = provider.lower()
-                cd_until = self._keyless_model_cooldowns.get((prov, model), 0.0)
+                cd_until = self._keyless_model_cooldowns.get((prov, canon_model), 0.0)
                 if cd_until > now:
                     return False
-                self._keyless_model_cooldowns.pop((prov, model), None)
+                self._keyless_model_cooldowns.pop((prov, canon_model), None)
                 keys = self._pools.get(prov, [])
-                return any(k.is_model_available(model) for k in keys) if keys else False
+                return (
+                    any(k.is_model_available(canon_model) and _tier_matches(k.tier, tier) for k in keys)
+                    if keys
+                    else False
+                )
 
             # Untagged provider lookup: check keyless cooldown across any provider for this model
             for (cd_prov, cd_model), cd_until in list(self._keyless_model_cooldowns.items()):
-                if cd_model == model and cd_until > now:
+                if cd_model == canon_model and cd_until > now:
                     return False
                 if cd_until <= now:
                     self._keyless_model_cooldowns.pop((cd_prov, cd_model), None)
 
             for keys in self._pools.values():
-                if any(k.is_model_available(model) for k in keys):
+                if any(k.is_model_available(canon_model) and _tier_matches(k.tier, tier) for k in keys):
                     return True
             return False
 
@@ -379,6 +409,8 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
         model: Optional[str] = None,
         is_hot_path: bool = False,
         task_role: Optional[str] = None,
+        *,
+        tier: Optional[str] = None,
     ) -> Optional[str]:
         """
         Get best available API key for provider according to rotation_strategy.
@@ -390,23 +422,31 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
         if not keys:
             return None
 
+        canon_model = _canonicalize_pool_model(prov, model)
+
         with self._sync_lock:
             # Clean expired no-recovery guard entries
             now = time.time()
             self._recently_exhausted = {k: exp for k, exp in list(self._recently_exhausted.items()) if exp > now}
 
             # Filter available keys (active & not in cooldown), prioritizing keys not in no-recovery window
-            eligible = [k for k in keys if k.is_model_available(model) and k.key not in self._recently_exhausted]
+            eligible = [
+                k
+                for k in keys
+                if _tier_matches(k.tier, tier)
+                and k.is_model_available(canon_model)
+                and k.key not in self._recently_exhausted
+            ]
             if not eligible:
-                eligible = [k for k in keys if k.is_model_available(model)]
+                eligible = [k for k in keys if _tier_matches(k.tier, tier) and k.is_model_available(canon_model)]
 
             if not eligible:
-                cooldown_keys = [k for k in keys if k.is_active]
+                cooldown_keys = [k for k in keys if k.is_active and _tier_matches(k.tier, tier)]
                 if cooldown_keys:
                     earliest = min(cooldown_keys, key=lambda x: x.cooldown_until)
                     rem = max(0.0, earliest.cooldown_until - time.time())
                     logger.warning(
-                        f"[CredentialPool] All keys for '{prov}' (model={model}) in cooldown. "
+                        f"[CredentialPool] All keys for '{prov}' (model={canon_model}) in cooldown. "
                         f"Earliest ready in {rem:.1f}s. "
                         f"{'Hot-path active: returning None for instant failover.' if is_hot_path else ''}"
                     )
@@ -466,6 +506,7 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
     ) -> float:
         """Report rate limit on key, arming exponential cooldown and propagating across sibling pools."""
         prov = provider.lower()
+        canon_model = _canonicalize_pool_model(prov, model)
         with self._sync_lock:
             # Arm no-recovery guard window (5 seconds)
             self._recently_exhausted[key] = time.time() + 5.0
@@ -480,7 +521,7 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
                     if kh.key == key:
                         eff = kh.mark_rate_limited(
                             cooldown_seconds=cooldown_seconds,
-                            model=model,
+                            model=canon_model,
                             retry_after=retry_after,
                             reset_at=reset_at,
                             base_seconds=self.base_cooldown_seconds,
@@ -585,14 +626,15 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
                     kh.mark_failure(reason=reason, is_permanent=is_permanent)
                     return
 
-    def all_exhausted(self, provider: str, model: Optional[str] = None) -> bool:
+    def all_exhausted(self, provider: str, model: Optional[str] = None, *, tier: Optional[str] = None) -> bool:
         """Check if all keys for a provider are in cooldown or disabled."""
         prov = provider.lower()
+        canon_model = _canonicalize_pool_model(prov, model)
         with self._sync_lock:
             keys = self._pools.get(prov, [])
             if not keys:
                 return True
-            return not any(k.is_model_available(model) for k in keys)
+            return not any(k.is_model_available(canon_model) and _tier_matches(k.tier, tier) for k in keys)
 
     def get_cumulative_cost(self, provider: Optional[str] = None) -> float:
         """Get total cost in USD tracked across keys."""

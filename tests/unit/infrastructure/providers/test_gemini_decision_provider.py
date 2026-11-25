@@ -368,11 +368,11 @@ async def test_decision_provider_403_permanent_cooldown_rotates_and_fails_closed
 def test_gemini_rate_limiter_per_key_decision_and_interactions_quotas(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GEMINI_API_KEYS", ",".join(f"AIzaTestKey{i:02d}00000000000000" for i in range(20)))
     q_dec_key = get_quota_for_model("gemini-decision-1", per_key=True)
-    assert q_dec_key == {"rpd": 1000, "rpm": 30}
+    assert q_dec_key == {"rpd": 10000, "rpm": 200}
     q_dec_agg = get_quota_for_model("gemini-decision-1", per_key=False)
-    assert q_dec_agg == {"rpd": 20000, "rpm": 600}
+    assert q_dec_agg == {"rpd": 200000, "rpm": 4000}
     q_int_key = get_quota_for_model("antigravity-preview-latest", per_key=True)
-    assert q_int_key == {"rpd": 50, "rpm": 5}
+    assert q_int_key == {"rpd": 100, "rpm": 60}
 
 
 @pytest.mark.asyncio

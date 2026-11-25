@@ -5,18 +5,28 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 import asyncio
 import json
+import sys
 import time
 from typing import Any, ClassVar, Optional
 
 import aiohttp
 
 from monika.infrastructure.database.db import get_session
-from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
+    GeminiRateLimiter,
+    estimate_gemini_payload_tokens,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError, format_api_error_summary
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 from monika.infrastructure.providers.base_provider import extract_and_parse_json
-from monika.infrastructure.providers.gemini.auth_cooldown import logger
+from monika.infrastructure.providers.gemini.auth_cooldown import (
+    execute_with_gemini_lease,
+    logger,
+    resolve_candidate_keys,
+)
 from monika.infrastructure.providers.gemini.client import GeminiProvider
+
+_LEGACY_GET_SESSION_COMPAT = get_session
 
 
 def _flatten_system_instruction(system: Any) -> str:
@@ -168,102 +178,76 @@ class GeminiInteractionsProvider(GeminiProvider):
         payload: dict[str, Any],
         http_session: aiohttp.ClientSession,
     ) -> tuple[str, str]:
-        """Submit POST /v1beta/interactions with Gemini key rotation; return (interaction_id, bound_api_key)."""
-        num_free = len(self.free_api_keys) if self.free_api_keys else 0
-        max_attempts = min(max(num_free + 2, 2), 6)
-        last_err: Optional[Exception] = None
+        """Submit POST /v1beta/interactions with leased Gemini key rotation; return (interaction_id, bound_api_key)."""
+        rl_cls = GeminiRateLimiter
+        candidate_keys, tier, preferred_key = resolve_candidate_keys(self)
+        est_tokens = estimate_gemini_payload_tokens(payload)
 
-        for _attempt in range(max_attempts):
-            api_key = self._get_api_key(sticky=False)
-            if not api_key:
-                raise APIStatusError(
-                    status=401,
-                    message=f"No eligible Gemini API key available for {self.model}.",
-                    status_name="Unauthorized",
-                )
-
-            async with get_session() as rl_session:
-                if not await GeminiRateLimiter(rl_session).try_acquire(self.model, api_key=api_key):
-                    last_err = RateLimitError(f"Gemini {self.model} per-key quota exhausted.", status=429)
-                    self._handle_rate_limit_error(api_key, last_err, "interactions_create", model_name=self.model)
-                    continue
-
+        async def _attempt(api_key: str, _lease: Any) -> tuple[tuple[str, str], int, int, int, int]:
             headers = {
                 "x-goog-api-key": api_key,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             }
             req_timeout = aiohttp.ClientTimeout(total=30.0, connect=10.0)
-            try:
-                async with asyncio.timeout(30.0):
-                    async with http_session.post(
-                        self.INTERACTIONS_URL,
-                        headers=headers,
-                        json=payload,
-                        timeout=req_timeout,
-                    ) as resp:
-                        raw_text = await resp.text()
-                        if resp.status in (200, 201):
-                            body = json.loads(raw_text) if raw_text.strip() else {}
-                            iid = str(body.get("id") or "").strip()
-                            if not iid:
-                                raise APIStatusError(
-                                    status=502,
-                                    message=f"Gemini Interactions API returned empty interaction id for {self.model}.",
-                                    body=raw_text,
-                                )
-                            return iid, api_key
-
-                        if resp.status == 429:
-                            err = RateLimitError(
-                                f"Gemini Interactions API rate limited (429): {format_api_error_summary(429, raw_text)}",
+            async with asyncio.timeout(30.0):
+                async with http_session.post(
+                    self.INTERACTIONS_URL,
+                    headers=headers,
+                    json=payload,
+                    timeout=req_timeout,
+                ) as resp:
+                    raw_text = await resp.text()
+                    if resp.status in (200, 201):
+                        body = json.loads(raw_text) if raw_text.strip() else {}
+                        iid = str(body.get("id") or "").strip()
+                        if not iid:
+                            raise APIStatusError(
+                                status=502,
+                                message=f"Gemini Interactions API returned empty interaction id for {self.model}.",
                                 body=raw_text,
-                                status=429,
                             )
-                            last_err = err
-                            self._handle_rate_limit_error(api_key, err, "interactions_create", model_name=self.model)
-                            continue
+                        return ((iid, api_key), 0, 0, 0, 0)
 
-                        err = APIStatusError(
-                            status=resp.status,
-                            message=f"Gemini Interactions API create failed ({resp.status}): {format_api_error_summary(resp.status, raw_text)}",
+                    resp_headers = getattr(resp, "headers", None) or {}
+                    raw_ra = resp_headers.get("Retry-After") or resp_headers.get("retry-after")
+                    parsed_ra: Optional[float] = None
+                    if raw_ra:
+                        try:
+                            parsed_ra = float(raw_ra)
+                        except ValueError, TypeError:
+                            parsed_ra = None
+
+                    if resp.status == 429:
+                        raise RateLimitError(
+                            f"Gemini Interactions API rate limited (429): {format_api_error_summary(429, raw_text)}",
                             body=raw_text,
-                            url=self.INTERACTIONS_URL,
+                            retry_after=parsed_ra,
+                            status=429,
                         )
-                        if self._is_forbidden_key_error(err):
-                            last_err = err
-                            self._mark_key_forbidden(api_key, err, method_name="interactions_create")
-                            continue
-                        if self._is_transient_error(err):
-                            last_err = err
-                            self._handle_rate_limit_error(api_key, err, "interactions_create", model_name=self.model)
-                            continue
-                        raise err
 
-            except asyncio.CancelledError:
-                raise
-            except RateLimitError, APIStatusError:
-                raise
-            except Exception as exc:
-                last_err = exc
-                if self._is_forbidden_key_error(exc):
-                    self._mark_key_forbidden(api_key, exc, method_name="interactions_create")
-                    continue
-                if self._is_transient_error(exc):
-                    self._handle_rate_limit_error(api_key, exc, "interactions_create", model_name=self.model)
-                    continue
-                raise APIStatusError(
-                    status=int(getattr(exc, "status", None) or getattr(exc, "status_code", None) or 502),
-                    message=f"Gemini Interactions API create error for {self.model}: {exc}",
-                ) from exc
+                    raise APIStatusError(
+                        status=resp.status,
+                        message=f"Gemini Interactions API create failed ({resp.status}): {format_api_error_summary(resp.status, raw_text)}",
+                        body=raw_text,
+                        url=self.INTERACTIONS_URL,
+                        retry_after=parsed_ra,
+                    )
 
-        if isinstance(last_err, (RateLimitError, APIStatusError)):
-            raise last_err
-        raise APIStatusError(
-            status=502,
-            message=f"Gemini Interactions API exhausted key rotation for {self.model}: {last_err}",
-            status_name="Bad Gateway",
+        res, _used_key = await execute_with_gemini_lease(
+            provider_obj=self,
+            model=self.model,
+            candidate_keys=candidate_keys,
+            tier=tier,
+            estimated_tokens=est_tokens,
+            task_role=getattr(self, "role", None),
+            method_name="interactions_create",
+            attempt_fn=_attempt,
+            rate_limiter_cls=rl_cls,
+            preferred_key=preferred_key,
+            timeout_seconds=30.0,
         )
+        return res
 
     async def generate(
         self,
@@ -332,6 +316,13 @@ class GeminiInteractionsProvider(GeminiProvider):
                                     body=raw_text,
                                     url=poll_url,
                                 )
+                                if resp.status == 403:
+                                    self._mark_key_forbidden(bound_api_key, err, method_name="interactions_poll")
+                                    raise err
+                                if resp.status == 429:
+                                    self._handle_rate_limit_error(
+                                        bound_api_key, err, "interactions_poll", model_name=self.model
+                                    )
                                 if resp.status in (429, 500, 502, 503, 504) and transient_poll_errors < 3:
                                     transient_poll_errors += 1
                                     continue

@@ -1,21 +1,42 @@
-"""Gemini API key rotation, cooldown isolation, error classification, and stream configuration."""
+"""Gemini API key rotation, cooldown isolation, RPC error classification, and lease execution."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import re
+import random
 import time
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from monika.core.security.log_redactor import mask_credential
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
+    GeminiKeyLease,
+    GeminiQuotaExhaustedError,
+    GeminiRateLimiter,
     canonical_gemini_model_name,
-    seconds_until_midnight_pt,
+    get_model_quota,
 )
-from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError, format_api_error_summary
-from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
+from monika.infrastructure.llm.rate_limiting.http_retry import (
+    APIStatusError,
+    RateLimitError,
+    format_api_error_summary,
+)
+from monika.infrastructure.llm.rate_limiting.streaming import (
+    StreamConfig,
+    StreamSafetyTimeoutError,
+    StreamTimeoutError,
+)
+from monika.infrastructure.providers.gemini.rpc_error_classifier import (
+    GeminiErrorKind,
+    ParsedGeminiError,
+    classify_gemini_rpc_error,
+    parse_google_duration,
+)
 
 logger = logging.getLogger("TradingAgent.GeminiProvider")
+
+_ORIGINAL_TRY_ACQUIRE = GeminiRateLimiter.try_acquire
+_ORIGINAL_LIMITER_CLS = GeminiRateLimiter
 
 
 def _state_owner_cls(provider_obj: Any) -> Any:
@@ -70,6 +91,41 @@ def is_paid_key(provider_obj: Any, api_key: Optional[str]) -> bool:
     if provider_obj.paid_api_key and api_key == provider_obj.paid_api_key:
         return api_key not in provider_obj.free_api_keys
     return False
+
+
+def resolve_candidate_keys(provider_obj: Any) -> tuple[list[str], str, Optional[str]]:
+    """Resolve (candidate_keys, tier, preferred_key) for a GeminiProvider instance, fail-closed on budget pause."""
+    try:
+        from monika.infrastructure.database.cost_tracker import CostTracker
+
+        budget_paused = bool(CostTracker.is_budget_paused_cached())
+    except Exception:
+        budget_paused = True
+
+    if getattr(provider_obj, "gemini_tier", "free") == "paid":
+        if budget_paused:
+            logger.warning(
+                f"[GeminiProvider] Global AI Budget is paused. Rejecting paid Gemini model/tier for '{provider_obj.model}'."
+            )
+            return ([], "paid", None)
+        if getattr(provider_obj, "paid_api_key", None):
+            return ([provider_obj.paid_api_key], "paid", provider_obj.paid_api_key)
+        if getattr(provider_obj, "free_api_keys", None):
+            return (list(provider_obj.free_api_keys), "free", getattr(provider_obj, "_sticky_session_key", None))
+        return ([], "paid", None)
+
+    free_keys = list(getattr(provider_obj, "free_api_keys", None) or [])
+    if free_keys:
+        return (free_keys, "free", getattr(provider_obj, "_sticky_session_key", None))
+
+    single = getattr(provider_obj, "api_key", None)
+    if single:
+        is_paid = bool(provider_obj._is_paid_key(single))
+        if is_paid and budget_paused:
+            return ([], "paid", None)
+        return ([single], "paid" if is_paid else "free", single)
+
+    return ([], "free", None)
 
 
 def get_api_key(provider_obj: Any, sticky: bool = False) -> Optional[str]:
@@ -262,44 +318,16 @@ def handle_rate_limit_error(
     method_name: str = "generate",
     model_name: str = "",
 ) -> None:
-    """Classify Gemini 429/5xx overload or RPD errors and record key/model cooldowns."""
-    body = getattr(error, "body", "") or str(error)
-    body_lower = body.lower()
-    status = getattr(error, "status", None) or getattr(error, "status_code", None)
+    """Classify Gemini 429/5xx overload or RPD errors and record model-isolated key cooldowns."""
+    parsed = classify_gemini_rpc_error(error, model_name=model_name)
     canon = canonical_gemini_model_name(model_name)
     now = time.time()
+    cooldown_sec = parsed.cooldown_seconds if parsed.cooldown_seconds > 0.0 else 65.0
+    until = now + cooldown_sec
 
-    is_rpd = any(
-        k in body_lower
-        for k in (
-            "requests per day",
-            "per day",
-            "rpd",
-            "daily quota",
-            "daily limit",
-            "generatecontent requests per day",
-            "exceeded your daily",
-        )
-    )
-    if is_rpd:
-        retry_after = getattr(error, "retry_after", None)
-        m_retry_delay = re.search(r'"retrydelay":\s*"([\d\.]+)s"', body_lower)
-        if m_retry_delay:
-            try:
-                cooldown_sec = float(m_retry_delay.group(1)) + 2.0
-            except ValueError, TypeError:
-                cooldown_sec = (seconds_until_midnight_pt() + 60.0) if canon else 86400.0
-        elif retry_after is not None and retry_after > 0:
-            cooldown_sec = float(retry_after) + 2.0
-        elif canon:
-            cooldown_sec = seconds_until_midnight_pt() + 60.0
-        else:
-            cooldown_sec = 86400.0
-
-        until = now + cooldown_sec
+    if parsed.is_rpd:
         if canon:
             cls._key_cooldowns[(canon, api_key)] = until
-            cls._key_cooldowns[api_key] = until
             cls._cooling_models.setdefault(api_key, set()).add(canon)
             cls.rotate_api_key()
             logger.error(
@@ -307,6 +335,8 @@ def handle_rate_limit_error(
                 f"Model cooldown {cooldown_sec / 3600.0:.1f}h until reset."
             )
         else:
+            cooldown_sec = 86400.0
+            until = now + cooldown_sec
             cls._key_cooldowns[api_key] = until
             cls._key_cooldowns[("ALL", api_key)] = until
             cls.rotate_api_key()
@@ -316,45 +346,6 @@ def handle_rate_limit_error(
             )
         return
 
-    is_overload = status in (500, 502, 503, 504, 529) or any(
-        k in body_lower
-        for k in (
-            "503",
-            "502",
-            "504",
-            "529",
-            "unavailable",
-            "high demand",
-            "spikes in demand",
-            "overloaded",
-            "service unavailable",
-            "temporarily unavailable",
-            "capacity",
-        )
-    )
-
-    retry_after = getattr(error, "retry_after", None)
-    m_retry_delay = re.search(r'"retrydelay":\s*"([\d\.]+)s"', body_lower)
-    if m_retry_delay:
-        try:
-            cooldown_sec = float(m_retry_delay.group(1)) + 2.0
-        except ValueError, TypeError:
-            cooldown_sec = 65.0
-    elif retry_after is not None and retry_after > 0:
-        cooldown_sec = float(retry_after) + 2.0
-    else:
-        match = re.search(r"try again in ([\d\.]+)s", body_lower) or re.search(r"retry after (\d+)", body_lower)
-        if match:
-            try:
-                cooldown_sec = float(match.group(1)) + 2.0
-            except ValueError, TypeError:
-                cooldown_sec = 30.0 if is_overload else 65.0
-        elif is_overload:
-            cooldown_sec = 30.0
-        else:
-            cooldown_sec = 65.0
-
-    until = now + cooldown_sec
     if canon:
         cls._key_cooldowns[(canon, api_key)] = until
         cls._key_cooldowns[api_key] = until
@@ -363,17 +354,216 @@ def handle_rate_limit_error(
         cls._key_cooldowns[api_key] = until
     cls.rotate_api_key()
 
-    clean_detail = format_api_error_summary(status or (503 if is_overload else 429), body)
-    if is_overload:
+    if parsed.kind == GeminiErrorKind.SERVER_OVERLOAD:
         logger.warning(
             f"Gemini key ({mask_credential(api_key)}) hit transient overload/high demand in {method_name} "
-            f"({clean_detail}). Cooldown {cooldown_sec:.1f}s, attempting next key/failover."
+            f"({parsed.detail}). Cooldown {cooldown_sec:.1f}s, attempting next key/failover."
         )
     else:
         logger.warning(
             f"Gemini key ({mask_credential(api_key)}) hit RPM/TPM limit in {method_name} "
-            f"({clean_detail}). Cooldown {cooldown_sec:.1f}s."
+            f"({parsed.detail}). Cooldown {cooldown_sec:.1f}s."
         )
+
+
+async def execute_with_gemini_lease(
+    *,
+    provider_obj: Optional[Any],
+    model: str,
+    candidate_keys: list[str],
+    tier: str,
+    estimated_tokens: int,
+    task_role: Optional[str],
+    method_name: str,
+    attempt_fn: Callable[[str, GeminiKeyLease], Awaitable[tuple[Any, int, int, int, int]]],
+    rate_limiter_cls: Any = GeminiRateLimiter,
+    preferred_key: Optional[str] = None,
+    prefer_sticky_cache: bool = False,
+    timeout_seconds: Optional[float] = None,
+    empty_keys_status: int = 401,
+    empty_keys_message: Optional[str] = None,
+    allow_cooling_sole_key: bool = False,
+    on_stream_timeout: Optional[Callable[[], Awaitable[Optional[Any]]]] = None,
+    legacy_max_attempts: Optional[int] = None,
+) -> tuple[Any, str]:
+    """Execute a Gemini API call under an atomic per-model, per-key lease with automatic rotation."""
+    limiter = rate_limiter_cls(None)
+    is_legacy = (
+        (not isinstance(limiter, _ORIGINAL_LIMITER_CLS))
+        or (not hasattr(limiter, "acquire_lease"))
+        or (
+            type(limiter) is _ORIGINAL_LIMITER_CLS
+            and getattr(GeminiRateLimiter, "try_acquire", None) is not _ORIGINAL_TRY_ACQUIRE
+        )
+    )
+
+    if is_legacy:
+        num_free = (
+            len(getattr(provider_obj, "free_api_keys", None) or []) if provider_obj is not None else len(candidate_keys)
+        )
+        max_legacy_attempts = legacy_max_attempts if legacy_max_attempts is not None else min(max(num_free + 2, 2), 6)
+        last_legacy_err: Optional[Exception] = None
+        for _legacy_attempt in range(max_legacy_attempts):
+            legacy_key = (
+                provider_obj._get_api_key(sticky=prefer_sticky_cache)
+                if provider_obj is not None
+                else (candidate_keys[0] if candidate_keys else None)
+            )
+            if not legacy_key:
+                raise APIStatusError(
+                    status=empty_keys_status,
+                    message=empty_keys_message or f"No Gemini API key available for {model}.",
+                )
+            if not await limiter.try_acquire(model, api_key=legacy_key):
+                raise RateLimitError(f"Gemini {model} quota exhausted.", status=429)
+            syn_lease = GeminiKeyLease(
+                api_key=legacy_key,
+                key_id=GeminiRateLimiter._resolve_key_id(legacy_key),
+                canon_model=canonical_gemini_model_name(model),
+                lease_id="legacy",
+                reserved_tokens=estimated_tokens,
+                acquired_at_mono=time.monotonic(),
+                is_paid=(tier == "paid"),
+                synthetic=True,
+            )
+            try:
+                res, _inp, _outp, _cached, _think = await attempt_fn(legacy_key, syn_lease)
+                return (res, legacy_key)
+            except asyncio.CancelledError:
+                raise
+            except (StreamTimeoutError, StreamSafetyTimeoutError) as exc:
+                last_legacy_err = exc
+                if provider_obj is not None:
+                    canon_m = getattr(provider_obj, "canonical_model", None) or canonical_gemini_model_name(model)
+                    provider_obj._key_cooldowns[(canon_m, legacy_key)] = time.time() + 15.0
+                    if canon_m:
+                        provider_obj._cooling_models.setdefault(legacy_key, set()).add(canon_m)
+                if on_stream_timeout is not None:
+                    fb_res = await on_stream_timeout()
+                    if fb_res is not None:
+                        return (fb_res, legacy_key)
+                if _legacy_attempt + 1 < max_legacy_attempts:
+                    continue
+                raise
+            except Exception as exc:
+                last_legacy_err = exc
+                parsed_leg = classify_gemini_rpc_error(exc, model_name=model)
+                if provider_obj is not None:
+                    if is_forbidden_key_error(exc):
+                        provider_obj._mark_key_forbidden(legacy_key, exc, method_name=method_name)
+                        continue
+                    if is_transient_error(exc):
+                        provider_obj._handle_rate_limit_error(
+                            legacy_key, exc, method_name=method_name, model_name=model
+                        )
+                        provider_obj._sticky_session_key = None
+                        continue
+                if parsed_leg.kind == GeminiErrorKind.CLIENT_ERROR:
+                    if method_name == "run_tool_agent" or isinstance(exc, APIStatusError):
+                        raise
+                    raise APIStatusError(
+                        status=int(getattr(exc, "status", None) or getattr(exc, "status_code", None) or 400),
+                        message=parsed_leg.detail or str(exc),
+                        body=str(getattr(exc, "body", "") or exc),
+                    ) from exc
+                if _legacy_attempt + 1 < max_legacy_attempts:
+                    continue
+                break
+        assert last_legacy_err is not None
+        if isinstance(last_legacy_err, (RateLimitError, APIStatusError)):
+            raise last_legacy_err
+        raise APIStatusError(
+            status=int(
+                getattr(last_legacy_err, "status", None) or getattr(last_legacy_err, "status_code", None) or 502
+            ),
+            message=(
+                f"Gemini API request failed for {model}: {last_legacy_err}"
+                if method_name == "run_tool_agent"
+                else f"Gemini {method_name} failed for {model}: {last_legacy_err}"
+            ),
+            body=str(getattr(last_legacy_err, "body", "") or last_legacy_err),
+        ) from last_legacy_err
+
+    if not candidate_keys:
+        raise APIStatusError(
+            status=empty_keys_status,
+            message=empty_keys_message or f"No Gemini API key available for {model}.",
+        )
+
+    max_attempts = min(max(len(candidate_keys), 1) + 2, 32)
+    tried_keys: set[str] = set()
+    last_err: Optional[Exception] = None
+
+    for _attempt in range(max_attempts):
+        lease = await limiter.acquire_lease(
+            model,
+            candidate_keys,
+            estimated_tokens=estimated_tokens,
+            task_role=task_role,
+            exclude_keys=tried_keys or None,
+            preferred_key=preferred_key,
+            prefer_sticky_cache=prefer_sticky_cache,
+            tier=tier,
+            timeout_seconds=timeout_seconds,
+            allow_cooling_sole_key=allow_cooling_sole_key,
+        )
+        try:
+            res, inp, outp, cached, think = await attempt_fn(lease.api_key, lease)
+            limiter.commit_lease(
+                lease,
+                actual_input_tokens=inp,
+                output_tokens=outp,
+                cached_tokens=cached,
+                thinking_tokens=think,
+            )
+            if provider_obj is not None and prefer_sticky_cache:
+                provider_obj._sticky_session_key = lease.api_key
+            return (res, lease.api_key)
+        except asyncio.CancelledError:
+            limiter.release_aborted(lease)
+            raise
+        except Exception as exc:
+            last_err = exc
+            parsed = classify_gemini_rpc_error(exc, model_name=model)
+            limiter.release_on_error(lease, exc, parsed, method_name=method_name)
+            if provider_obj is not None:
+                provider_obj._sticky_session_key = None
+
+            if parsed.kind == GeminiErrorKind.CLIENT_ERROR:
+                if isinstance(exc, APIStatusError):
+                    raise
+                raise APIStatusError(
+                    status=int(getattr(exc, "status", None) or getattr(exc, "status_code", None) or 400),
+                    body=str(getattr(exc, "body", "") or exc),
+                ) from exc
+
+            if parsed.kind == GeminiErrorKind.TPM_EXHAUSTED and estimated_tokens >= int(
+                get_model_quota(model, tier=tier).tpm * 0.90
+            ):
+                raise GeminiQuotaExhaustedError(
+                    f"Gemini {model} prompt ({estimated_tokens} tok) exceeded server TPM limit",
+                    model=canonical_gemini_model_name(model),
+                    all_keys_exhausted=True,
+                    reason="prompt_exceeds_tpm",
+                    body=str(getattr(exc, "body", "") or exc),
+                ) from exc
+
+            if parsed.kind == GeminiErrorKind.STREAM_TIMEOUT:
+                if on_stream_timeout is not None:
+                    fb_res = await on_stream_timeout()
+                    if fb_res is not None:
+                        return (fb_res, lease.api_key)
+                raise
+
+            if len(tried_keys) + 1 < len(candidate_keys):
+                tried_keys.add(lease.api_key)
+            elif parsed.kind != GeminiErrorKind.SERVER_OVERLOAD:
+                break
+        finally:
+            limiter.release_aborted(lease)
+
+    assert last_err is not None
+    raise last_err
 
 
 def build_stream_config(settings: Optional[dict[str, Any]], thinking_level: Any) -> StreamConfig:
@@ -420,7 +610,11 @@ def set_thinking_budget_and_level(provider_obj: Any, budget: int) -> None:
 
 
 __all__ = [
+    "GeminiErrorKind",
+    "ParsedGeminiError",
     "build_stream_config",
+    "classify_gemini_rpc_error",
+    "execute_with_gemini_lease",
     "get_api_key",
     "handle_rate_limit_error",
     "is_forbidden_key_error",
@@ -429,5 +623,7 @@ __all__ = [
     "is_transient_error",
     "logger",
     "mark_key_forbidden",
+    "parse_google_duration",
+    "resolve_candidate_keys",
     "set_thinking_budget_and_level",
 ]

@@ -123,6 +123,32 @@ async def transcribe_audio_bytes(
                         return res_text
 
                 elif "gemini" in m_lower and not m_lower.startswith("openrouter/"):
+                    gemini_audio_fn = voice_ctx.get("gemini_audio_fn")
+                    if callable(gemini_audio_fn):
+                        import inspect
+
+                        raw_res = gemini_audio_fn(
+                            http_session,
+                            model_name.removeprefix("google/"),
+                            prompt,
+                            audio,
+                            mime_type,
+                        )
+                        res_text = str(await raw_res) if inspect.isawaitable(raw_res) else str(raw_res or "")
+                        if res_text:
+                            return res_text
+                        if openrouter_key:
+                            res_text = await _post_whisper(
+                                http_session,
+                                "https://openrouter.ai/api/v1/audio/transcriptions",
+                                openrouter_key,
+                                "openai/whisper-large-v3-turbo",
+                                audio,
+                                mime_type,
+                            )
+                            if res_text:
+                                return res_text
+                        continue
                     if not gemini_key:
                         if openrouter_key:
                             res_text = await _post_whisper(

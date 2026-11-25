@@ -18,11 +18,20 @@ from monika.core.primitives.jev_primitives import (
     schema_to_jev_questions,
 )
 from monika.infrastructure.database.db import get_session
-from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
+    GeminiRateLimiter,
+    estimate_gemini_payload_tokens,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError, format_api_error_summary
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
-from monika.infrastructure.providers.gemini.auth_cooldown import logger
+from monika.infrastructure.providers.gemini.auth_cooldown import (
+    execute_with_gemini_lease,
+    logger,
+    resolve_candidate_keys,
+)
 from monika.infrastructure.providers.gemini.client import GeminiProvider
+
+_LEGACY_GET_SESSION_COMPAT = get_session
 
 
 def _is_valid_multimodal_blocks(value: Any) -> bool:
@@ -113,26 +122,12 @@ class GeminiDecisionProvider(GeminiProvider):
         db_session = kwargs.get("session")
         eff_timeout = max(1.0, float(timeout or 15.0))
 
-        num_free = len(self.free_api_keys) if self.free_api_keys else 0
-        max_attempts = min(max(num_free + 2, 2), 6)
+        rl_cls = GeminiRateLimiter
+        candidate_keys, tier, preferred_key = resolve_candidate_keys(self)
+        est_tokens = estimate_gemini_payload_tokens(payload)
         http_session = await HttpClientFactory.get_instance().get_session()
-        last_err: Optional[Exception] = None
 
-        for _attempt in range(max_attempts):
-            api_key = self._get_api_key(sticky=False)
-            if not api_key:
-                raise APIStatusError(
-                    status=401,
-                    message=f"No eligible Gemini API key available for {self.model}.",
-                    status_name="Unauthorized",
-                )
-
-            async with get_session() as rl_session:
-                if not await GeminiRateLimiter(rl_session).try_acquire(self.model, api_key=api_key):
-                    last_err = RateLimitError(f"Gemini {self.model} per-key quota exhausted.", status=429)
-                    self._handle_rate_limit_error(api_key, last_err, "system_one", model_name=self.model)
-                    continue
-
+        async def _attempt(api_key: str, _lease: Any) -> tuple[Any, int, int, int, int]:
             headers = {
                 "x-goog-api-key": api_key,
                 "Content-Type": "application/json",
@@ -173,63 +168,50 @@ class GeminiDecisionProvider(GeminiProvider):
                                 cost_source="gemini_paid_exact" if is_paid else "gemini_free_tier",
                                 exact_cost=0.0 if is_free else None,
                             )
-                            return parsed
+                            return (parsed, in_tok, 0, 0, 0)
+
+                        resp_headers = getattr(resp, "headers", None) or {}
+                        raw_ra = resp_headers.get("Retry-After") or resp_headers.get("retry-after")
+                        parsed_ra: Optional[float] = None
+                        if raw_ra:
+                            try:
+                                parsed_ra = float(raw_ra)
+                            except ValueError, TypeError:
+                                parsed_ra = None
 
                         if resp.status == 429:
-                            err = RateLimitError(
+                            raise RateLimitError(
                                 f"Gemini Decisions API rate limited (429): {format_api_error_summary(429, raw_text)}",
                                 body=raw_text,
+                                retry_after=parsed_ra,
                                 status=429,
                             )
-                            last_err = err
-                            self._sticky_session_key = None
-                            self._handle_rate_limit_error(api_key, err, "system_one", model_name=self.model)
-                            continue
 
-                        err = APIStatusError(
+                        raise APIStatusError(
                             status=resp.status,
                             message=f"Gemini Decisions API failed ({resp.status}): {format_api_error_summary(resp.status, raw_text)}",
                             body=raw_text,
                             url=self.DECISIONS_URL,
+                            retry_after=parsed_ra,
                         )
-                        if self._is_forbidden_key_error(err):
-                            last_err = err
-                            self._mark_key_forbidden(api_key, err, method_name="system_one")
-                            continue
-                        if self._is_transient_error(err):
-                            last_err = err
-                            self._handle_rate_limit_error(api_key, err, "system_one", model_name=self.model)
-                            continue
-                        raise err
-
-            except asyncio.CancelledError:
-                raise
-            except RateLimitError, APIStatusError:
-                raise
-            except TimeoutError as exc:
-                last_err = exc
+            except TimeoutError:
                 logger.warning(f"Gemini Decisions API timed out for {self.model} after {eff_timeout:.1f}s")
                 raise
-            except Exception as exc:
-                last_err = exc
-                if self._is_forbidden_key_error(exc):
-                    self._mark_key_forbidden(api_key, exc, method_name="system_one")
-                    continue
-                if self._is_transient_error(exc):
-                    self._handle_rate_limit_error(api_key, exc, "system_one", model_name=self.model)
-                    continue
-                raise APIStatusError(
-                    status=int(getattr(exc, "status", None) or getattr(exc, "status_code", None) or 502),
-                    message=f"Gemini Decisions API error for {self.model}: {exc}",
-                ) from exc
 
-        if isinstance(last_err, (RateLimitError, APIStatusError)):
-            raise last_err
-        raise APIStatusError(
-            status=502,
-            message=f"Gemini Decisions API exhausted key rotation for {self.model}: {last_err}",
-            status_name="Bad Gateway",
+        parsed, _used_key = await execute_with_gemini_lease(
+            provider_obj=self,
+            model=self.model,
+            candidate_keys=candidate_keys,
+            tier=tier,
+            estimated_tokens=est_tokens,
+            task_role=resolved_role,
+            method_name="system_one",
+            attempt_fn=_attempt,
+            rate_limiter_cls=rl_cls,
+            preferred_key=preferred_key,
+            timeout_seconds=eff_timeout,
         )
+        return parsed
 
     async def classify_json(
         self,

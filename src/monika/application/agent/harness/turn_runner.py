@@ -44,6 +44,8 @@ class TurnRunner:
         """Determine if an LLM or network error is transient and eligible for in-step retry."""
         if exc is None:
             return False
+        if getattr(exc, "all_keys_exhausted", False):
+            return False
         status_code = getattr(exc, "status_code", None)
         if status_code in (429, 500, 502, 503, 504, 529):
             return True
@@ -73,6 +75,8 @@ class TurnRunner:
     def is_billing_error(exc: Optional[Exception]) -> bool:
         """Determine if an error is a non-retryable billing/quota failure."""
         if exc is None:
+            return False
+        if getattr(exc, "all_keys_exhausted", False) or getattr(exc, "status_code", None) == 429:
             return False
         if getattr(exc, "status_code", None) == 402:
             return True

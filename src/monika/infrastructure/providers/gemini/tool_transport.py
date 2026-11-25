@@ -3,21 +3,16 @@
 from __future__ import annotations
 
 import functools
-import time
 import uuid
 from typing import Any, Optional
 
-from monika.core.security.log_redactor import mask_credential
-from monika.infrastructure.database.db import get_session
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
-    canonical_gemini_model_name,
+    estimate_gemini_payload_tokens,
 )
 from monika.infrastructure.llm.rate_limiting.http_retry import (
     APIStatusError,
-    RateLimitError,
     fetch_with_retry,
-    format_api_error_summary,
 )
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamSafetyTimeoutError,
@@ -25,7 +20,11 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
     streaming_request,
 )
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
-from monika.infrastructure.providers.gemini.auth_cooldown import logger
+from monika.infrastructure.providers.gemini.auth_cooldown import (
+    execute_with_gemini_lease,
+    logger,
+    resolve_candidate_keys,
+)
 from monika.infrastructure.providers.gemini.transport import _facade_attr
 from monika.infrastructure.providers.gemini_protocol import _check_gemini_block, _gemini_stream_parser
 
@@ -128,138 +127,147 @@ def _json_response_to_mock(
 
 
 async def execute_tool_agent_loop(provider_obj: Any, payload: dict[str, Any], eff_max_tokens: int) -> MockResponse:
-    """Execute Gemini run_tool_agent call with key rotation and streaming/non-streaming fallback."""
+    """Execute Gemini run_tool_agent call with leased key rotation and streaming/non-streaming fallback."""
     provider_cfg = (provider_obj.settings or {}).get("llm", {}).get("providers", {}).get("gemini", {})
     use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(provider_obj.settings))
     endpoint = "streamGenerateContent?alt=sse" if use_streaming else "generateContent"
     url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:{endpoint}"
+    fb_url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:generateContent"
 
-    get_sess_fn = _facade_attr("get_session", get_session)
     rate_limiter_cls = _facade_attr("GeminiRateLimiter", GeminiRateLimiter)
     stream_req_fn = _facade_attr("streaming_request", streaming_request)
     fetch_fn = _facade_attr("fetch_with_retry", fetch_with_retry)
     check_block_fn = _facade_attr("_check_gemini_block", _check_gemini_block)
     stream_parser_fn = _facade_attr("_gemini_stream_parser", _gemini_stream_parser)
 
-    preselected_key = provider_obj._get_api_key(sticky=True)
-    async with get_sess_fn() as session:
-        if not await rate_limiter_cls(session).try_acquire(provider_obj.model, api_key=preselected_key):
-            raise RateLimitError(f"Gemini {provider_obj.model} quota exhausted.", status=429)
-
-    data: Optional[dict[str, Any]] = None
-    stream_res: Optional[Any] = None
-    last_req_err: Any = None
-    api_key = ""
     stream_config = provider_obj._build_stream_config()
-    headers: dict[str, str] = {}
     timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
-    max_attempts = min(max(len(provider_obj.free_api_keys) if provider_obj.free_api_keys else 1, 1), 5)
+    resolved_role = getattr(provider_obj, "role", None)
 
-    for attempt in range(max_attempts):
-        api_key = preselected_key if attempt == 0 and preselected_key else provider_obj._get_api_key(sticky=True)
-        if not api_key:
-            break
-        try:
+    candidate_keys, tier, preferred_key = resolve_candidate_keys(provider_obj)
+    est_tokens = estimate_gemini_payload_tokens(payload)
+
+    async def _run_non_streaming(api_key: str) -> tuple[dict[str, Any], int, int, int, int]:
+        headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+        data = await fetch_fn(
+            fb_url if use_streaming else url,
+            method="POST",
+            json=payload,
+            headers=headers,
+            timeout=int(timeout_sec),
+            max_retries=1,
+            raise_on_429=True,
+            return_error_info=True,
+            use_circuit_breaker=False,
+        )
+        if isinstance(data, dict) and data.get("_error"):
+            raise APIStatusError(
+                status=int(data.get("_status") or 502),
+                message=f"Gemini run_tool_agent error ({data.get('_status')}): {data.get('_body')}",
+                body=str(data.get("_body") or ""),
+                retry_after=data.get("_retry_after"),
+            )
+        if not isinstance(data, dict):
+            raise APIStatusError(
+                status=502,
+                message=f"Gemini API request failed for {provider_obj.model}: empty response",
+            )
+        block = check_block_fn(data)
+        if block:
+            raise APIStatusError(
+                status=502, message=f"Gemini {provider_obj.model} run_tool_agent blocked/empty: {block}"
+            )
+        usage = data.get("usageMetadata", {}) or {}
+        return (
+            data,
+            int(usage.get("promptTokenCount", 0) or 0),
+            int(usage.get("candidatesTokenCount", 0) or 0),
+            int(usage.get("cachedContentTokenCount", 0) or 0),
+            int(usage.get("thoughtsTokenCount", 0) or 0),
+        )
+
+    async def _attempt_primary(api_key: str, _lease: Any) -> tuple[tuple[Any, bool], int, int, int, int]:
+        if use_streaming:
             headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
             active_wd = getattr(provider_obj, "_active_watchdog", None)
             adv_fn = getattr(active_wd, "advance_generation", None)
             touch_cb = functools.partial(adv_fn, 1) if callable(adv_fn) else None
-            if use_streaming:
-                stream_res = await stream_req_fn(
-                    url,
-                    payload=payload,
-                    headers=headers,
-                    config=stream_config,
-                    parser=stream_parser_fn,
-                    model_name=provider_obj.model,
-                    touch_callback=touch_cb,
-                )
-                break
-            data = await fetch_fn(
+            stream_res = await stream_req_fn(
                 url,
-                method="POST",
-                json=payload,
+                payload=payload,
                 headers=headers,
-                timeout=int(timeout_sec),
-                max_retries=1,
-                raise_on_429=True,
-                use_circuit_breaker=False,
+                config=stream_config,
+                parser=stream_parser_fn,
+                model_name=provider_obj.model,
+                touch_callback=touch_cb,
             )
-            if data and isinstance(data, dict):
-                block = check_block_fn(data)
-                if block:
-                    logger.warning(f"Gemini {provider_obj.model} run_tool_agent blocked/empty: {block}")
-                    continue
-                break
-            last_req_err = "Empty/failed response from Gemini API"
-        except RateLimitError as exc:
-            provider_obj._handle_rate_limit_error(api_key, exc, "run_tool_agent", model_name=provider_obj.model)
-            provider_obj._sticky_session_key = None
-            last_req_err = exc
-        except (StreamTimeoutError, StreamSafetyTimeoutError) as exc:
-            logger.warning(f"Gemini run_tool_agent streaming timeout on {provider_obj.model}: {exc}")
-            canon_m = getattr(provider_obj, "canonical_model", None) or canonical_gemini_model_name(provider_obj.model)
-            provider_obj._key_cooldowns[(canon_m, api_key)] = time.time() + 15.0
-            if canon_m:
-                provider_obj._cooling_models.setdefault(api_key, set()).add(canon_m)
-            last_req_err = exc
-            if use_streaming:
-                try:
-                    logger.info(f"Gemini {provider_obj.model} attempting non-streaming fallback for run_tool_agent...")
-                    fb_url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:generateContent"
-                    data = await fetch_fn(
-                        fb_url,
-                        method="POST",
-                        json=payload,
-                        headers=headers,
-                        timeout=int(timeout_sec),
-                        max_retries=1,
-                        raise_on_429=True,
-                        use_circuit_breaker=False,
-                    )
-                    if data and isinstance(data, dict):
-                        use_streaming = False
-                        break
-                except Exception as fb_err:
-                    logger.warning(f"Gemini run_tool_agent non-streaming fallback failed: {fb_err}")
-            if attempt + 1 < max_attempts:
-                continue
-            raise
-        except Exception as exc:
-            last_req_err = exc
-            if provider_obj._is_transient_error(exc):
-                provider_obj._handle_rate_limit_error(api_key, exc, "run_tool_agent", model_name=provider_obj.model)
-                provider_obj._sticky_session_key = None
-                continue
-            status_code = getattr(exc, "status", None) or getattr(exc, "status_code", None)
-            err_lower = str(getattr(exc, "body", "") or exc).lower()
-            clean_msg = format_api_error_summary(getattr(exc, "status", 500), getattr(exc, "body", "") or str(exc))
-            logger.warning(
-                f"Gemini run_tool_agent attempt {attempt + 1} failed with key ({mask_credential(api_key)}): {clean_msg}"
+            usage = stream_res.usage or {}
+            return (
+                (stream_res, True),
+                int(usage.get("promptTokenCount", 0) or 0),
+                int(usage.get("candidatesTokenCount", 0) or 0),
+                int(usage.get("cachedContentTokenCount", 0) or 0),
+                int(usage.get("thoughtsTokenCount", 0) or 0),
             )
-            if status_code in (400, 404, 422) or "invalid_argument" in err_lower or "thought_signature" in err_lower:
-                raise
+        data, inp, outp, cached, think = await _run_non_streaming(api_key)
+        return ((data, False), inp, outp, cached, think)
 
-    if use_streaming:
-        if stream_res is None:
-            if isinstance(last_req_err, (RateLimitError, APIStatusError)):
-                raise last_req_err
-            raise APIStatusError(
-                status=502,
-                message=f"Gemini API streaming request failed for {provider_obj.model}: {last_req_err or 'all attempts failed'}",
-                status_name="Bad Gateway",
-            )
-        return _stream_result_to_mock(provider_obj, stream_res, eff_max_tokens, api_key)
+    async def _on_stream_timeout() -> Optional[tuple[Any, bool]]:
+        try:
+            logger.info(f"Gemini {provider_obj.model} attempting non-streaming fallback for run_tool_agent...")
 
-    if not data or not isinstance(data, dict):
-        if isinstance(last_req_err, (RateLimitError, APIStatusError)):
-            raise last_req_err
-        raise APIStatusError(
-            status=502,
-            message=f"Gemini API request failed for {provider_obj.model}: {last_req_err or 'all attempts failed'}",
-            status_name="Bad Gateway",
-        )
-    return _json_response_to_mock(provider_obj, data, eff_max_tokens, api_key, check_block_fn)
+            async def _attempt_fb(api_key: str, _lease: Any) -> tuple[dict[str, Any], int, int, int, int]:
+                return await _run_non_streaming(api_key)
+
+            fb_data, _fb_key = await execute_with_gemini_lease(
+                provider_obj=provider_obj,
+                model=provider_obj.model,
+                candidate_keys=candidate_keys,
+                tier=tier,
+                estimated_tokens=est_tokens,
+                task_role=resolved_role,
+                method_name="run_tool_agent_fallback",
+                attempt_fn=_attempt_fb,
+                rate_limiter_cls=rate_limiter_cls,
+                preferred_key=preferred_key,
+                prefer_sticky_cache=True,
+                timeout_seconds=timeout_sec,
+                empty_keys_status=502,
+                allow_cooling_sole_key=(len(candidate_keys) == 1),
+            )
+            return (fb_data, False)
+        except Exception as fb_err:
+            logger.warning(f"Gemini run_tool_agent non-streaming fallback failed: {fb_err}")
+            return None
+
+    num_free = len(getattr(provider_obj, "free_api_keys", None) or [])
+    legacy_max = min(max(num_free if num_free else 1, 1), 5)
+
+    (res_obj, was_stream), used_key = await execute_with_gemini_lease(
+        provider_obj=provider_obj,
+        model=provider_obj.model,
+        candidate_keys=candidate_keys,
+        tier=tier,
+        estimated_tokens=est_tokens,
+        task_role=resolved_role,
+        method_name="run_tool_agent",
+        attempt_fn=_attempt_primary,
+        rate_limiter_cls=rate_limiter_cls,
+        preferred_key=preferred_key,
+        prefer_sticky_cache=True,
+        timeout_seconds=timeout_sec,
+        empty_keys_status=502,
+        empty_keys_message=(
+            f"Gemini API {'streaming ' if use_streaming else ''}request failed "
+            f"for {provider_obj.model}: all attempts failed"
+        ),
+        on_stream_timeout=_on_stream_timeout if use_streaming else None,
+        legacy_max_attempts=legacy_max,
+    )
+
+    if was_stream:
+        return _stream_result_to_mock(provider_obj, res_obj, eff_max_tokens, used_key)
+    return _json_response_to_mock(provider_obj, res_obj, eff_max_tokens, used_key, check_block_fn)
 
 
 __all__ = ["execute_tool_agent_loop"]

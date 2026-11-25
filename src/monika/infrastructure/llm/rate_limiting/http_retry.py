@@ -247,6 +247,10 @@ async def fetch_with_retry(
         "proxy": proxy,
     }
 
+    last_status: int = 0
+    last_body: str = "All retries exhausted"
+    last_retry_after: Optional[float] = None
+
     for attempt in range(max_retries):
         try:
             async with _http_request_context(session, timeout_obj, method, url, req_kwargs) as resp:
@@ -280,6 +284,12 @@ async def fetch_with_retry(
                     continue
 
                 if resp.status in (500, 502, 503, 504):  # Server errors
+                    last_status = resp.status
+                    try:
+                        last_body = await resp.text()
+                    except TypeError:
+                        last_body = ""
+                    last_retry_after = parsed_retry_after
                     if attempt < max_retries - 1:
                         wait = (
                             (_jitter_retry_after(parsed_retry_after) + 1.0)
@@ -297,7 +307,13 @@ async def fetch_with_retry(
                     err_summary = format_api_error_summary(resp.status, body, safe_url)
                     logger.log(error_log_level, f"{err_summary} [url: {safe_url}]")
                     if return_error_info:
-                        return {"_error": True, "_status": resp.status, "_body": body, "_url": safe_url}
+                        return {
+                            "_error": True,
+                            "_status": resp.status,
+                            "_body": body,
+                            "_url": safe_url,
+                            "_retry_after": parsed_retry_after,
+                        }
                     return None
 
                 if use_circuit_breaker:
@@ -332,5 +348,11 @@ async def fetch_with_retry(
                 f"Circuit breaker TRIPPED for {domain} after {_CIRCUIT_BREAKER_FAILURES[domain]} consecutive failures (open 60s)"
             )
     if return_error_info:
-        return {"_error": True, "_status": 0, "_body": "All retries exhausted", "_url": safe_url}
+        return {
+            "_error": True,
+            "_status": last_status,
+            "_body": last_body,
+            "_url": safe_url,
+            "_retry_after": last_retry_after,
+        }
     return None

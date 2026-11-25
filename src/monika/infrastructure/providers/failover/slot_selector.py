@@ -180,10 +180,23 @@ def resolve_slot_provider_if_usable(
                 logger.info(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — in keyless cooldown")
                 return None, None
             if total_prov_keys > 0:
-                try:
-                    avail = cred_pool.is_model_available(model, provider=provider)
-                except TypeError:
-                    avail = cred_pool.is_model_available(model)
+                if provider.lower() == "gemini":
+                    try:
+                        is_paid_slot = bool(
+                            wrapper.factory.is_model_paid(model, role_config=wrapper.role_config, slot_name=slot_name)
+                        )
+                    except Exception:
+                        is_paid_slot = False
+                    slot_tier = "paid" if is_paid_slot else "free"
+                    try:
+                        avail = cred_pool.is_model_available(model, provider=provider, tier=slot_tier)
+                    except TypeError:
+                        avail = cred_pool.is_model_available(model, provider=provider)
+                else:
+                    try:
+                        avail = cred_pool.is_model_available(model, provider=provider)
+                    except TypeError:
+                        avail = cred_pool.is_model_available(model)
                 if not avail:
                     logger.info(
                         f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — in CredentialPool model cooldown"

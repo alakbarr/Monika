@@ -49,6 +49,12 @@ class LLMFactory:
         self._providers = self._llm_config.get("providers", {})
         self._catalog = self._llm_config.get("model_catalog", {})
         self._task_roles = self._llm_config.get("task_roles", {})
+        try:
+            from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+            GeminiRateLimiter.configure_from_settings(settings)
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _log(self) -> logging.Logger:
         return _facade_attr("logger", logger)
@@ -238,8 +244,16 @@ class LLMFactory:
     def _create_client_instance(
         self, model_name: str, role_config: dict, slot_name: Optional[str] = None, task_role: Optional[str] = None
     ) -> Optional[BaseLLMClient]:
+        from monika.core.config.antigravity_spec import (
+            base_provider_name,
+            is_antigravity_provider,
+            parse_antigravity_provider_spec,
+            resolve_configured_antigravity_profiles,
+        )
+
         provider_name = self._resolve_provider(model_name, role_config=role_config, slot_name=slot_name)
-        provider_config = self._providers.get(provider_name)
+        base_prov = base_provider_name(provider_name)
+        provider_config = self._providers.get(base_prov)
         if provider_config is None and provider_name in ("9router", "ninerouter", "nine_router"):
             for alt in ("ninerouter", "9router", "nine_router"):
                 if alt in self._providers:
@@ -252,6 +266,14 @@ class LLMFactory:
                 self._log().warning(f"Provider {provider_name} is disabled.")
                 return None
 
+        if is_antigravity_provider(provider_name):
+            _, ag_pid = parse_antigravity_provider_spec(provider_name)
+            ag_profiles = resolve_configured_antigravity_profiles({"providers": self._providers})
+            prof_cfg = ag_profiles.get(ag_pid or "default")
+            if prof_cfg is None or not prof_cfg.enabled:
+                self._log().warning(f"Antigravity profile '{ag_pid}' is disabled or undefined.")
+                return None
+
         thinking_level = self._resolve_thinking_level(model_name, role_config, provider_name, slot_name=slot_name)
 
         _, lookup_model_name = self._split_provider_prefix(model_name)
@@ -261,22 +283,24 @@ class LLMFactory:
             mapped_model = cat_entry.get("model_name") or cat_entry.get("model") or cat_entry.get("remote_model")
             if mapped_model:
                 mapped_str = str(mapped_model)
-                if "/" in mapped_str and provider_name in (
-                    "gemini",
-                    "antigravity",
-                    "agy",
-                    "vertex",
-                    "anthropic",
-                    "claude_agent",
-                    "claude-agent",
-                    "ca",
-                    "openai",
-                    "codex",
-                    "deepseek",
-                    "zai",
-                    "glm",
-                    "z-ai",
-                    "z.ai",
+                if "/" in mapped_str and (
+                    is_antigravity_provider(provider_name)
+                    or provider_name
+                    in (
+                        "gemini",
+                        "vertex",
+                        "anthropic",
+                        "claude_agent",
+                        "claude-agent",
+                        "ca",
+                        "openai",
+                        "codex",
+                        "deepseek",
+                        "zai",
+                        "glm",
+                        "z-ai",
+                        "z.ai",
+                    )
                 ):
                     clean_model_name = mapped_str.split("/", 1)[1]
                 else:
@@ -284,12 +308,25 @@ class LLMFactory:
 
         _, clean_model_name = self._split_provider_prefix(clean_model_name)
 
+        slot_gemini_tier = (
+            role_config.get(f"{slot_name}_gemini_tier")
+            or role_config.get(f"{slot_name}_tier")
+            or (role_config.get("gemini_tier") if slot_name in (None, "primary") else None)
+        )
+
         try:
             from monika.infrastructure.credentials.credential_pool import get_credential_pool
 
             cred_pool = get_credential_pool()
-            if provider_name == "openrouter":
+            if provider_name == "openrouter" or is_antigravity_provider(provider_name):
                 pooled_key = None
+            elif provider_name == "gemini":
+                if slot_gemini_tier == "paid" or self.is_model_paid(
+                    clean_model_name, role_config=role_config, slot_name=slot_name, provider="gemini"
+                ):
+                    pooled_key = cred_pool.get_key("gemini", model=clean_model_name, tier="paid")
+                else:
+                    pooled_key = None
             else:
                 pooled_key = cred_pool.get_key(provider_name, model=clean_model_name)
         except Exception:
@@ -330,12 +367,6 @@ class LLMFactory:
         )
         role_cfg_effective = dict(role_config)
         role_cfg_effective["max_tokens"] = role_params.effective_max_tokens
-
-        slot_gemini_tier = (
-            role_config.get(f"{slot_name}_gemini_tier")
-            or role_config.get(f"{slot_name}_tier")
-            or (role_config.get("gemini_tier") if slot_name in (None, "primary") else None)
-        )
 
         client = ProviderRegistry.create_client(
             provider_name=provider_name,

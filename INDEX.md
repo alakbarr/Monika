@@ -12900,6 +12900,7 @@
     - `async get_health() -> Dict[str, Any]`
     - `async get_health_diagnostics() -> Dict[str, Any]`
     - `async get_gemini_quota_summary() -> Dict[str, Any]`
+    - `async get_antigravity_profiles_summary() -> Dict[str, Any]`
     - `async get_vix_history() -> List[Dict[str, Any]]`
     - `async get_latest_brief() -> Dict[str, Any]`
     - `async get_overview() -> Dict[str, Any]`
@@ -13828,7 +13829,7 @@
   - `cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None) -> None`: Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`.
   - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
   - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
-  - `probe_agy_cli_auth_status(timeout: float) -> dict[str, Any]`: Verify official OS-level Antigravity CLI login status via a zero-inference
+  - `probe_agy_cli_auth_status(timeout: float, profile: Any, profile_id: str) -> dict[str, Any]`: Verify official Antigravity CLI login status via a zero-inference
   - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
 #### `acp_protocol.py` - *Protocol constants, model normalization, sandbox helpers, and payload codecs for Antigravity ACP Bridge.*
@@ -13839,10 +13840,12 @@
   - `class BridgeState`: Mutable coordinator state for bounded concurrency, pacing, cooldowns, and health latch.
 - **Top-Level Functions**:
   - `resolve_model_with_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str]`: Resolve client model identifier + reasoning_effort into a valid `agy` ACP modelId.
+  - `resolve_model_family_and_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str, str]`: Return `(base_family, resolved_effort, legacy_model_id)` for ACP `set_config_option` / `set_model`.
   - `build_clean_agy_env() -> dict[str, str]`: Construct a strict allowlist environment for `agy.exe` with zero Monika secrets.
   - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
   - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
-  - `write_bridge_token(sandbox_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the isolated sandbox directory.
+  - `write_bridge_token(target_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the bridge runtime directory.
+  - `map_acp_rpc_error(err_obj: Any, model_id: str | None) -> tuple[BridgeUpstreamError, bool, bool]`: Classify an ACP JSON-RPC error object into `(error, mark_unauthenticated, trip_auth_halt)`.
 
 #### `acp_server.py` - *Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_server.py`](src/monika/infrastructure/auth/acp_server.py)
@@ -13860,6 +13863,7 @@
 - **Classes**:
   - `class AntigravityACPWorker`: Persistent stdio JSON-RPC 2.0 ACP worker wrapping `agy acp --sandbox --stdio --process-per-session`.
     - `__init__(state: BridgeState, max_requests: int) -> None`
+    - `update_profile_config(profile: AntigravityProfileConfig) -> None` - *Update profile configuration and schedule clean worker recycle when idle.*
     - `ensure_ready(probe_auth: bool) -> dict[str, Any]` - *Start/initialize persistent worker if needed and probe zero-token auth metadata.*
     - `active_turns_count() -> int`
     - `probe_auth_session() -> dict[str, Any]` - *Execute a zero-inference `session/new -> session/close` to verify auth & tier.*
@@ -13872,8 +13876,8 @@
 - **Top-Level Functions**:
   - `get_antigravity_home() -> Path`: Return the user's official Antigravity CLI config/auth directory.
   - `get_antigravity_run_dir() -> Path`: Return private runtime directory under DATA_DIR for Antigravity ACP bridge state.
-  - `get_antigravity_sandbox_dir() -> Path`: Return the isolated working directory used by the Monika Antigravity ACP bridge.
-  - `get_antigravity_gemini_dir() -> Path`: Return the isolated --gemini-dir used by the Monika Antigravity ACP bridge.
+  - `get_antigravity_sandbox_dir() -> Path`: Return the isolated working directory used by the default Antigravity ACP profile.
+  - `get_antigravity_gemini_dir() -> Path`: Return the isolated `--gemini-dir` used by the default Antigravity ACP profile.
   - `get_antigravity_bridge_token(sandbox_dir: Path | None) -> str | None`: Read the per-boot local bearer token written by the running Antigravity bridge.
   - `find_agy_binary() -> Path | None`: Locate the official Google Antigravity CLI binary (`agy` / `agy.exe`).
   - `is_antigravity_installed() -> bool`: Check whether the official Antigravity CLI (`agy`) binary is installed locally.
@@ -14405,7 +14409,7 @@
     - `get_instance() -> 'CredentialPool'`
     - `reset() -> None`
     - `__init__(base_cooldown_seconds: float, max_cooldown_seconds: float, auto_init_env: bool, ...)`
-    - `add_key(provider: str, key: str) -> None` - *Add a key to the provider's pool if not already present.*
+    - `add_key(provider: str, key: str, tier: str) -> None` - *Add a key to the provider's pool if not already present.*
     - `has_provider_keys(provider: str) -> bool` - *Return True if at least one active (non-permanently-dead) key is registered for provider.*
     - `total_keys(provider: Optional[str]) -> int` - *Return total keys count for a provider or across all providers.*
     - `is_model_available(model: str, provider: Optional[str]) -> bool` - *Check if at least one active key is available without active cooldown for the model (fail closed when empty).*
@@ -16728,21 +16732,45 @@
     - `async get_monthly_expense_summary(session) -> Dict[str, Any]` - *Menghitung akumulasi estimasi pengeluaran per provider sejak awal bulan berjalan.*
     - `async get_full_credit_report() -> Dict[str, Any]` - *Mengumpulkan seluruh metrik saldo live, sisa kuota, dan pengeluaran bulan berjalan.*
 
-#### `gemini_rate_limiter.py` - *GeminiRateLimiter — Fast-path in-memory rate limiter dengan persistensi DB berkala.*
+#### `gemini_quota_catalog.py` - *Gemini quota catalog, canonical model normalization, priority resolution, and token estimation.*
+- **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_quota_catalog.py`](src/monika/infrastructure/llm/rate_limiting/gemini_quota_catalog.py)
+- **Classes**:
+  - `class GeminiQuotaExhaustedError(RateLimitError)`: Raised when all candidate Gemini keys for a model are exhausted or exceed wait budget.
+    - `__init__(message: str) -> None`
+  - `class GeminiModelQuota`
+  - `class GeminiKeyLease`
+- **Top-Level Functions**:
+  - `get_today_pt() -> str`: Return today's date string in US/Pacific (aligned with Google AI Studio RPD reset).
+  - `seconds_until_midnight_pt() -> float`: Return seconds until next US/Pacific midnight.
+  - `canonical_gemini_model_name(model_name: str) -> str`: Normalize Gemini model name to canonical form (strip provider prefixes, -high, resolve aliases).
+  - `get_model_quota(model_name: str) -> GeminiModelQuota`: Resolve effective per-key GeminiModelQuota with catalog and self-calibration overlays.
+  - `get_quota_for_model(model_name: str) -> dict[str, int]`: Return backward-compatible {'rpd': ..., 'rpm': ...} quota dict.
+  - `configure_from_settings(settings: dict[str, Any]) -> None`: Load per-key Gemini quotas, model_catalog overrides, and wait budgets from settings.
+  - `estimate_gemini_payload_tokens(payload: Any) -> int`: Estimate Gemini input token count without double-counting raw base64 inlineData.
+  - `resolve_gemini_priority(task_role: Optional[str]) -> tuple[int, float]`: Map task_role to (priority_tier, max_wait_seconds).
+  - `load_disk_state(path: Any, daily_counts: dict[Any, dict[str, Any]], cooldowns_mono: dict[Any, float], ...) -> None`: Load persisted daily counts, calibrated limits, and long cooldowns from JSON.
+  - `save_disk_state(path: Any, daily_counts: dict[Any, dict[str, Any]], cooldowns_mono: dict[Any, float], ...) -> None`: Atomically snapshot and write rate-limit state JSON to disk.
+  - `async load_db_quota_counts(session: Any, daily_counts: dict[Any, dict[str, Any]]) -> None`: Load today's DB quota counts into daily_counts (legacy SystemConfig path).
+  - `async persist_db_quota_count(session: Any, model: str, key_id: str, ...) -> None`: Persist current daily count to DB (legacy best-effort).
+  - `compute_usage_snapshot(limiter_cls: Any, model: str) -> dict[str, Any]`: Compute daily and rolling-minute usage snapshot for a model or category.
+  - `try_acquire_locked(limiter: Any, canon: str, key_id: str, ...) -> bool`: Atomically check cooldowns/RPM/TPM/RPD and reserve a legacy slot under _STATE_LOCK.
+
+#### `gemini_rate_limiter.py` - *GeminiRateLimiter — Per-model, per-key RPM/TPM/RPD quota scheduler with 4-tier priority queue.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/gemini_rate_limiter.py)
 - **Classes**:
-  - `class GeminiRateLimiter`
-    - `__init__(session)`
-    - `async try_acquire(model: str, api_key: Optional[str]) -> bool` - *Ambil (acquire) satu slot kuota secara atomik. Return True jika sukses.*
-    - `async check_quota(model: str, api_key: Optional[str]) -> bool` - *Cek ketersediaan kuota tanpa mengurangi saldo.*
-    - `async consume_quota(model: str, api_key: Optional[str]) -> bool` - *Deprecated: gunakan try_acquire() saja.*
-    - `async get_usage(model: str) -> dict` - *Ambil statistik penggunaan harian terkini.*
-- **Top-Level Functions**:
-  - `get_today_pt() -> str`: Mengembalikan tanggal hari ini dalam zona waktu US/Pacific (sinkron dengan server Google AI Studio).
-  - `seconds_until_midnight_pt() -> float`: Mengembalikan durasi (detik) hingga tengah malam berikutnya di zona waktu US/Pacific (waktu reset kuota harian Google).
-  - `canonical_gemini_model_name(model_name: str) -> str`: Normalisasi nama model Gemini ke bentuk kanonikal (menghapus prefix gc/, ag/, google/, dll).
-  - `get_quota_for_model(model_name: str) -> dict`
-  - `configure_from_settings(settings: dict) -> None`
+  - `class GeminiRateLimiter`: Thread-safe and event-loop-safe Gemini per-(model, key_id) quota scheduler.
+    - `__init__(session: Any) -> None`
+    - `configure_from_settings(settings: dict[str, Any]) -> None`
+    - `async acquire_lease(model: str, candidate_keys: list[str]) -> GeminiKeyLease` - *Acquire an atomic per-(model, key) lease from the priority queue.*
+    - `commit_lease(lease: GeminiKeyLease) -> None` - *Finalize a successful Gemini call, reconciling TPM and releasing in_flight.*
+    - `release_on_error(lease: GeminiKeyLease, error: Exception, parsed: Any) -> None` - *Release lease on failure, rolling back reservations if unbilled and applying cooldowns.*
+    - `release_aborted(lease: GeminiKeyLease) -> None` - *Release an aborted/cancelled lease without applying error cooldowns.*
+    - `clear_cooldowns() -> None` - *Clear in-memory cooldowns and recent zero-usage 429 collision markers.*
+    - `reset_state() -> None` - *Reset all class-level state (used by unit tests).*
+    - `async try_acquire(model: str, api_key: Optional[str], estimated_tokens: int) -> bool` - *Atomically acquire a single RPM+TPM+RPD slot (legacy non-blocking API).*
+    - `async check_quota(model: str, api_key: Optional[str]) -> bool` - *Check remaining daily quota without consuming a slot.*
+    - `async consume_quota(model: str, api_key: Optional[str]) -> bool` - *Deprecated: use try_acquire() or acquire_lease().*
+    - `async get_usage(model: str) -> dict[str, Any]` - *Return current daily and rolling-minute usage stats for model or category.*
 
 #### `groq_rate_limiter.py` - *GroqRateLimiter — In-memory rate limiter untuk Groq API.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/groq_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/groq_rate_limiter.py)
@@ -17121,6 +17149,7 @@
     - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: str, ...)`
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
 
 #### `backend_identity.py` - *Backend Identity & Failure Scope Routing for Fast-Skip Failover Chains.*
 - **Path**: [`src/monika/infrastructure/providers/backend_identity.py`](src/monika/infrastructure/providers/backend_identity.py)
@@ -17585,16 +17614,18 @@
 #### `__init__.py` - *Modularized Gemini provider subpackage.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/__init__.py`](src/monika/infrastructure/providers/gemini/__init__.py)
 
-#### `auth_cooldown.py` - *Gemini API key rotation, cooldown isolation, error classification, and stream configuration.*
+#### `auth_cooldown.py` - *Gemini API key rotation, cooldown isolation, RPC error classification, and lease execution.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/auth_cooldown.py`](src/monika/infrastructure/providers/gemini/auth_cooldown.py)
 - **Top-Level Functions**:
   - `is_key_cooling(provider_obj: Any, api_key: Optional[str], now: float) -> bool`: Check model-isolated and global RPD key cooldown state.
   - `is_paid_key(provider_obj: Any, api_key: Optional[str]) -> bool`: Return True when the given key is an explicit paid key and not in the free pool.
+  - `resolve_candidate_keys(provider_obj: Any) -> tuple[list[str], str, Optional[str]]`: Resolve (candidate_keys, tier, preferred_key) for a GeminiProvider instance, fail-closed on budget pause.
   - `get_api_key(provider_obj: Any, sticky: bool) -> Optional[str]`: Select an eligible free or paid Gemini API key, failing closed when budget is paused.
   - `is_forbidden_key_error(error: Any) -> bool`: Return True when an error reflects a project/key-scoped HTTP 403 rejection.
   - `mark_key_forbidden(provider_obj: Any, api_key: str, error: Any, ...) -> None`: Permanently cool a 403-rejected Gemini key for 24h and sync CredentialPool.
   - `is_transient_error(error: Any) -> bool`: Return True if an error indicates transient Gemini rate-limit or capacity overload.
-  - `handle_rate_limit_error(api_key: str, error: Exception, method_name: str, ...) -> None`: Classify Gemini 429/5xx overload or RPD errors and record key/model cooldowns.
+  - `handle_rate_limit_error(api_key: str, error: Exception, method_name: str, ...) -> None`: Classify Gemini 429/5xx overload or RPD errors and record model-isolated key cooldowns.
+  - `async execute_with_gemini_lease() -> tuple[Any, str]`: Execute a Gemini API call under an atomic per-model, per-key lease with automatic rotation.
   - `build_stream_config(settings: Optional[dict[str, Any]], thinking_level: Any) -> StreamConfig`: Create StreamConfig with longer idle grace periods for thinking models.
   - `set_thinking_budget_and_level(provider_obj: Any, budget: int) -> None`: Set thinking budget and resolve corresponding Gemini thinking level.
 
@@ -17647,15 +17678,24 @@
   - `messages_to_gemini_contents(messages: list[Any], dynamic_note: str) -> list[dict[str, Any]]`: Convert OpenAI/Anthropic canonical messages into Gemini contents parts preserving thought signatures.
   - `build_tool_agent_payload(provider_obj: Any, messages: list[Any], tools: list[Any], ...) -> tuple[dict[str, Any], int]`: Assemble Gemini generateContent / streamGenerateContent payload for multi-turn tool agent.
 
+#### `rpc_error_classifier.py` - *Structured Google Gemini RPC / HTTP / stream error classification.*
+- **Path**: [`src/monika/infrastructure/providers/gemini/rpc_error_classifier.py`](src/monika/infrastructure/providers/gemini/rpc_error_classifier.py)
+- **Classes**:
+  - `class GeminiErrorKind(str, Enum)`
+  - `class ParsedGeminiError`
+- **Top-Level Functions**:
+  - `parse_google_duration(raw: str) -> Optional[float]`: Parse Google RPC duration strings like '42s', '42.5s', '1m30s', '2m'.
+  - `classify_gemini_rpc_error(error: Any) -> ParsedGeminiError`: Classify Gemini HTTP/RPC/stream error with strict precedence and accurate cooldowns.
+
 #### `tool_transport.py` - *Gemini run_tool_agent HTTP/SSE transport loop and MockResponse serialization.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/tool_transport.py`](src/monika/infrastructure/providers/gemini/tool_transport.py)
 - **Top-Level Functions**:
-  - `async execute_tool_agent_loop(provider_obj: Any, payload: dict[str, Any], eff_max_tokens: int) -> MockResponse`: Execute Gemini run_tool_agent call with key rotation and streaming/non-streaming fallback.
+  - `async execute_tool_agent_loop(provider_obj: Any, payload: dict[str, Any], eff_max_tokens: int) -> MockResponse`: Execute Gemini run_tool_agent call with leased key rotation and streaming/non-streaming fallback.
 
 #### `transport.py` - *Gemini generate / generateContent HTTP/SSE transport loop with MAX_TOKENS auto-recovery.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/transport.py`](src/monika/infrastructure/providers/gemini/transport.py)
 - **Top-Level Functions**:
-  - `async execute_generate_loop(provider_obj: Any, payload: dict[str, Any], eff_max_tokens: int, ...) -> Optional[str]`: Execute Gemini generate/generateContent HTTP call with key rotation and MAX_TOKENS recovery.
+  - `async execute_generate_loop(provider_obj: Any, payload: dict[str, Any], eff_max_tokens: int, ...) -> Optional[str]`: Execute Gemini generate/generateContent HTTP call with leased key rotation and MAX_TOKENS recovery.
 
 ### Folder: `src/monika/infrastructure/providers/openai` <a id="folder-srcmonikainfrastructureprovidersopenai"></a>
 
@@ -18303,8 +18343,11 @@
 - **Path**: [`src/monika/interfaces/cli/commands/auth_ctrl.py`](src/monika/interfaces/cli/commands/auth_ctrl.py)
 - **Top-Level Functions**:
   - `check_antigravity_bridge_health() -> Any`
+  - `clear_isolated_profile_tokens() -> Any`
   - `clear_oauth_accounts() -> Any`
+  - `cross_process_auth_lock() -> Any`
   - `delete_oauth_tokens() -> Any`
+  - `ensure_isolated_profile_dir() -> Any`
   - `exchange_codex_code() -> Any`
   - `find_agy_binary() -> Any`
   - `get_antigravity_home() -> Any`
@@ -18315,14 +18358,16 @@
   - `is_antigravity_installed() -> Any`
   - `is_token_expiring() -> Any`
   - `poll_codex_authorization() -> Any`
+  - `prepare_profile_environment() -> Any`
   - `probe_agy_cli_auth_status() -> Any`
   - `read_codex_cli_credentials() -> Any`
   - `request_codex_device_code() -> Any`
+  - `resolve_profile_paths() -> Any`
   - `save_oauth_tokens() -> Any`
   - `handle_auth_command(args) -> int`: Entrypoint dispatcher for 'monika auth' subcommands.
   - `show_auth_status() -> int`: Display comprehensive status table for all supported subscription & OAuth providers.
-  - `login_provider(provider: Optional[str], api_key: Optional[str], no_input: bool) -> int`: Authenticate with a specific subscription provider.
-  - `logout_provider(provider: Optional[str]) -> int`
+  - `login_provider(provider: Optional[str], api_key: Optional[str], no_input: bool, ...) -> int`: Authenticate with a specific subscription provider.
+  - `logout_provider(provider: Optional[str], profile: str) -> int`
 
 #### `auth_providers.py` - *Provider-Specific Login & Logout Flows for Monika Auth CLI.*
 - **Path**: [`src/monika/interfaces/cli/commands/auth_providers.py`](src/monika/interfaces/cli/commands/auth_providers.py)
@@ -18332,8 +18377,8 @@
   - `login_zai() -> int`: Interactive login for Z.AI / GLM Coding Plan.
   - `login_claude(api_key: Optional[str], no_input: bool) -> int`: Configure official Anthropic API key in CredentialVault.
   - `login_codex() -> int`: Interactive login for ChatGPT subscription via OpenAI Codex Device Code flow.
-  - `login_antigravity(no_input: bool) -> int`: Authenticate Google Antigravity via official `agy acp --login` CLI.
-  - `logout_provider(provider: Optional[str]) -> int`: Remove OAuth tokens or purge legacy Antigravity vault records for a provider.
+  - `login_antigravity(no_input: bool, profile: str) -> int`: Authenticate Google Antigravity via official `agy acp --login` CLI in isolated profile storage.
+  - `logout_provider(provider: Optional[str], profile: str) -> int`: Remove OAuth tokens or purge legacy Antigravity vault records for a provider.
 
 #### `benchmark_ctrl.py` - *Benchmark Suite and Model Evaluation Commands for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/benchmark_ctrl.py`](src/monika/interfaces/cli/commands/benchmark_ctrl.py)
@@ -18903,6 +18948,7 @@
   - `async get_health_diagnostics()`: Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API.
   - `async get_system_logs(request: Request, file: Optional[str], level: str, ...)`: Return read-only secret-redacted runtime log lines confined strictly to logs/.
   - `async get_gemini_quota()`: Cek kuota rate limiter API Gemini (harian).
+  - `async get_antigravity_profiles()`: Read-only status summary of isolated Antigravity ACP profiles.
   - `async get_vix(limit: int)`: Data historis VIX untuk chart sparkline.
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
   - `async get_auth_role(request: Request)`: Retrieve authenticated caller's current role and environment status.
@@ -19202,6 +19248,8 @@
   - `class DataFreshnessSummary(BaseSchema)`
   - `class HealthStatusResponse(BaseSchema)`
   - `class GeminiQuotaResponse(BaseSchema)`
+  - `class AntigravityProfileStatusItem(BaseSchema)`
+  - `class AntigravityProfilesResponse(BaseSchema)`
   - `class SystemLogLineItem(BaseSchema)`
   - `class SystemLogsResponse(BaseSchema)`
   - `class VixDataPoint(BaseSchema)`

@@ -709,6 +709,13 @@ llm:
         first_chunk_timeout_seconds: 300
         safety_timeout_seconds: 1200
       api_key_rotation: true
+      rate_limits:
+        hot_path_max_wait_seconds: 10.0
+        interactive_max_wait_seconds: 20.0
+        normal_max_wait_seconds: 65.0
+        max_concurrent_per_key: 2
+        tpm_safety_factor: 0.90
+        window_seconds: 62.0
       features:
         tool_calling: true
         reasoning: true
@@ -725,6 +732,13 @@ llm:
         first_chunk_timeout_seconds: 300
         safety_timeout_seconds: 1200
       api_key_rotation: true
+      rate_limits:
+        hot_path_max_wait_seconds: 10.0
+        interactive_max_wait_seconds: 20.0
+        normal_max_wait_seconds: 65.0
+        max_concurrent_per_key: 2
+        tpm_safety_factor: 0.90
+        window_seconds: 62.0
       features:
         tool_calling: true
         thinking_budget: true
@@ -863,6 +877,29 @@ llm:
         reasoning_effort: true
         thinking_budget: true
         json_mode: true
+      # Optional isolated multi-profile definitions (all profiles force storage_mode: isolated_file):
+      # profiles:
+      #   default:
+      #     auth_method: oauth-personal
+      #     storage_mode: isolated_file
+      #     enabled: true
+      #   enterprise:
+      #     auth_method: oauth-business
+      #     storage_mode: isolated_file
+      #     gcp_project: my-gcp-project
+      #     gcp_location: global
+      #     enabled: true
+      #   vertex:
+      #     auth_method: agent-platform
+      #     storage_mode: isolated_file
+      #     gcp_project: my-gcp-project
+      #     gcp_location: us-central1
+      #     enabled: true
+      #   apikey:
+      #     auth_method: gemini-api-key
+      #     storage_mode: isolated_file
+      #     api_key_env: ANTIGRAVITY_GEMINI_API_KEY
+      #     enabled: true
     codex:
       enabled: false
       api_style: openai_compatible
@@ -1942,8 +1979,9 @@ llm:
       supports_tool_calling: true
       cost_tier: free
       rate_limits:
-        rpm: 15
-        rpd: 500
+        rpm: 5
+        tpm: 250000
+        rpd: 20
     gemini-3.8-flash-openrouter:
       provider: openrouter
       model_name: google/gemini-3.8-flash
@@ -1987,8 +2025,9 @@ llm:
       supports_tool_calling: false
       cost_tier: free
       rate_limits:
-        rpm: 30
-        rpd: 1000
+        rpm: 200
+        tpm: 50000
+        rpd: 10000
     antigravity-preview-latest:
       provider: gemini
       context_window: 1048576
@@ -1996,8 +2035,9 @@ llm:
       supports_caching: true
       cost_tier: free
       rate_limits:
-        rpm: 5
-        rpd: 50
+        rpm: 60
+        tpm: 100000
+        rpd: 100
     antigravity-preview-09-2026:
       provider: gemini
       context_window: 1048576
@@ -2005,8 +2045,9 @@ llm:
       supports_caching: true
       cost_tier: free
       rate_limits:
-        rpm: 5
-        rpd: 50
+        rpm: 60
+        tpm: 100000
+        rpd: 100
     antigravity-preview-05-2026:
       provider: gemini
       context_window: 1048576
@@ -2014,8 +2055,9 @@ llm:
       supports_caching: true
       cost_tier: free
       rate_limits:
-        rpm: 5
-        rpd: 50
+        rpm: 60
+        tpm: 100000
+        rpd: 100
     gemini-3.7-flash:
       provider: gemini
       context_window: 1000000
@@ -2023,6 +2065,7 @@ llm:
       cost_tier: free
       rate_limits:
         rpm: 5
+        tpm: 250000
         rpd: 20
     gemini-3.6-flash:
       provider: gemini
@@ -2031,6 +2074,7 @@ llm:
       cost_tier: free
       rate_limits:
         rpm: 5
+        tpm: 250000
         rpd: 20
     gemini-3.5-flash:
       provider: gemini
@@ -2039,6 +2083,7 @@ llm:
       cost_tier: free
       rate_limits:
         rpm: 5
+        tpm: 250000
         rpd: 20
     gemini-3.0-flash-preview:
       provider: gemini
@@ -2046,8 +2091,9 @@ llm:
       supports_tool_calling: true
       cost_tier: free
       rate_limits:
-        rpm: 15
-        rpd: 500
+        rpm: 5
+        tpm: 250000
+        rpd: 20
     gemini-3.5-flash-lite:
       provider: gemini
       context_window: 1000000
@@ -2055,6 +2101,7 @@ llm:
       cost_tier: free
       rate_limits:
         rpm: 15
+        tpm: 250000
         rpd: 500
     gemini-3.1-flash-lite:
       provider: gemini
@@ -2063,6 +2110,7 @@ llm:
       cost_tier: free
       rate_limits:
         rpm: 15
+        tpm: 250000
         rpd: 500
     groq-compound:
       provider: groq
@@ -2174,8 +2222,9 @@ llm:
       supports_caching: true
       cost_tier: free
       rate_limits:
-        rpm: 15
-        rpd: 500
+        rpm: 5
+        tpm: 250000
+        rpd: 20
     gemini-2.5-flash-lite:
       provider: gemini
       context_window: 1000000
@@ -2183,8 +2232,18 @@ llm:
       supports_caching: true
       cost_tier: free
       rate_limits:
-        rpm: 15
-        rpd: 500
+        rpm: 10
+        tpm: 250000
+        rpd: 20
+    gemini-embedding-2:
+      provider: gemini
+      context_window: 8192
+      supports_tool_calling: false
+      cost_tier: free
+      rate_limits:
+        rpm: 100
+        tpm: 30000
+        rpd: 1000
   task_roles:
     stage1_shadow_check:
       primary: gemini-decision-1

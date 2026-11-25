@@ -1844,6 +1844,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── claude_rate_limiter.py
 │       │   │   │   ├── credit_balance_tracker.py
+│       │   │   │   ├── gemini_quota_catalog.py
 │       │   │   │   ├── gemini_rate_limiter.py
 │       │   │   │   ├── groq_rate_limiter.py
 │       │   │   │   ├── http_retry.py
@@ -1945,6 +1946,7 @@ Monika/
 │       │   │   │   ├── decision_provider.py
 │       │   │   │   ├── interactions_provider.py
 │       │   │   │   ├── request_builder.py
+│       │   │   │   ├── rpc_error_classifier.py
 │       │   │   │   ├── tool_transport.py
 │       │   │   │   └── transport.py
 │       │   │   ├── openai/
@@ -3097,6 +3099,7 @@ Monika/
 │   │   │   │   │   ├── test_prompt_cache_invariance_all_roles.py
 │   │   │   │   │   └── test_validators_full_coverage.py
 │   │   │   │   ├── test_agentic_architecture.py
+│   │   │   │   ├── test_ai_llm_edge_upgrades.py
 │   │   │   │   ├── test_analysis_root_eval_journal_full_coverage.py
 │   │   │   │   ├── test_browser_session_tools.py
 │   │   │   │   ├── test_computer_use_normalized.py
@@ -3659,6 +3662,7 @@ Monika/
 │   │   │   │   ├── test_data_dedup.py
 │   │   │   │   ├── test_embedding.py
 │   │   │   │   ├── test_fundamental_prefetch_compliance.py
+│   │   │   │   ├── test_gemini_multi_key_scheduler.py
 │   │   │   │   ├── test_groq_provider.py
 │   │   │   │   ├── test_http_retry.py
 │   │   │   │   ├── test_investigation_remediation.py
@@ -3958,6 +3962,7 @@ Monika/
 │   │   └── MASTER_REMEDIATION_ROADMAP.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
+│   │   ├── ai_llm_edge_and_intraday_intelligence.md
 │   │   ├── antigravity_bridge_acp_hardening.md
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
@@ -4081,4 +4086,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3610
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3615
