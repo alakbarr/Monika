@@ -188,9 +188,23 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     dealing_range_pos = 0.5
     h4_impulse_atr = 0.0
     try:
+        d1_rows = (
+            await port.get_ohlcv_bars(analysis.symbol, "D1", limit=20, as_of=as_of_fact) if port is not None else []
+        )
         h4_rows = (
             await port.get_ohlcv_bars(analysis.symbol, "H4", limit=20, as_of=as_of_fact) if port is not None else []
         )
+        dr_rows = d1_rows or h4_rows
+        if dr_rows:
+            if all(r.get("timestamp") is not None for r in dr_rows):
+                dr_rows = sorted(dr_rows, key=lambda r: r["timestamp"])
+            dr_highs = [float(r["high"]) for r in dr_rows if r.get("high") is not None]
+            dr_lows = [float(r["low"]) for r in dr_rows if r.get("low") is not None]
+            dr_closes = [float(r["close"]) for r in dr_rows if r.get("close") is not None]
+            ref_px_dr = curr_px if curr_px > 0 else (dr_closes[-1] if dr_closes else 0.0)
+            if dr_highs and dr_lows and max(dr_highs) > min(dr_lows) and ref_px_dr > 0:
+                raw_pos = (ref_px_dr - min(dr_lows)) / (max(dr_highs) - min(dr_lows))
+                dealing_range_pos = round(max(0.0, min(1.0, raw_pos)), 4)
         if h4_rows:
             if all(r.get("timestamp") is not None for r in h4_rows):
                 h4_rows = sorted(h4_rows, key=lambda r: r["timestamp"])
@@ -198,9 +212,6 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             lows = [float(r["low"]) for r in h4_rows if r.get("low") is not None]
             closes = [float(r["close"]) for r in h4_rows if r.get("close") is not None]
             ref_px = curr_px if curr_px > 0 else (closes[-1] if closes else 0.0)
-            if highs and lows and max(highs) > min(lows) and ref_px > 0:
-                raw_pos = (ref_px - min(lows)) / (max(highs) - min(lows))
-                dealing_range_pos = round(max(0.0, min(1.0, raw_pos)), 4)
             if atr_val <= 0 and highs and lows and len(highs) == len(lows):
                 atr_val = float(sum(h - l for h, l in zip(highs, lows)) / len(highs))
             if len(closes) >= 4 and atr_val > 0 and ref_px > 0:
@@ -301,7 +312,14 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     except Exception as s_err:
         logger.debug(f"FactSheet session fetch note: {s_err}")
 
-    spread_pips = None
+    from monika.domain.execution.market_friction import default_friction_for_symbol
+    from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+    friction_profile = default_friction_for_symbol(analysis.symbol)
+    spread_pips = round(float(friction_profile["spread_pips"]), 3)
+    inst_spec = get_instrument_spec(analysis.symbol)
+    spread_price = float(friction_profile["spread_pips"]) * float(inst_spec.pip_size) if inst_spec is not None else 0.0
+    spread_to_sl_pct = round((spread_price / sl_dist) * 100.0, 2) if (spread_price > 0.0 and sl_dist > 0.0) else None
 
     fact_sheet = {
         "symbol": analysis.symbol,
@@ -342,6 +360,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         "order_flow": order_flow_data,
         "active_market_session": active_market_session,
         "broker_spread_pips": spread_pips,
+        "spread_to_sl_pct": spread_to_sl_pct,
     }
 
     try:

@@ -184,26 +184,47 @@ class Stage2DataBundler(_Stage2FormattersComponent):
             except Exception as e:
                 fetch_errors.append(self._format_fetch_error(task_key, e))
 
-        # Compute H4 Dealing Range position for Sentiment Specialist & ContextBuilder
+        # D1 price history untuk seluruh aset (pola mingguan dan struktur makro)
         try:
-            h4_hist = data.get("get_price_history_H4", {})
-            raw_h4_bars: list = []
-            if isinstance(h4_hist, list):
-                raw_h4_bars = h4_hist
-            elif isinstance(h4_hist, dict):
-                cand_bars = h4_hist.get("bars") or h4_hist.get("candles") or h4_hist.get("data")
-                if isinstance(cand_bars, list):
-                    raw_h4_bars = cand_bars
-            valid_h4_bars = [
-                b
-                for b in raw_h4_bars
-                if isinstance(b, dict)
-                and b.get("high") is not None
-                and b.get("low") is not None
-                and b.get("close") is not None
-            ]
-            if valid_h4_bars:
-                bars_window = valid_h4_bars[-50:]
+            result = await self.executor.execute(
+                "get_price_history", {"symbol": symbol, "timeframe": "D1", "limit": 40}
+            )
+            if "error" not in result:
+                data["price_history_D1_recent"] = result
+        except Exception as e:
+            fetch_errors.append(self._format_fetch_error("price_history_D1", e))
+
+        # Compute 20-bar D1 Dealing Range SSoT (falling back to 50-bar H4 when D1 absent)
+        try:
+            from monika.core.config.risk_defaults import (
+                DEFAULT_DEALING_RANGE_DISCOUNT,
+                DEFAULT_DEALING_RANGE_PREMIUM,
+            )
+
+            def _extract_valid_bars(src: Any) -> list[dict]:
+                raw: list = []
+                if isinstance(src, list):
+                    raw = src
+                elif isinstance(src, dict):
+                    cand = src.get("bars") or src.get("candles") or src.get("data")
+                    if isinstance(cand, list):
+                        raw = cand
+                return [
+                    b
+                    for b in raw
+                    if isinstance(b, dict)
+                    and b.get("high") is not None
+                    and b.get("low") is not None
+                    and b.get("close") is not None
+                ]
+
+            valid_d1_bars = _extract_valid_bars(data.get("price_history_D1_recent", {}))
+            if valid_d1_bars:
+                valid_dr_bars, dr_window = valid_d1_bars, 20
+            else:
+                valid_dr_bars, dr_window = _extract_valid_bars(data.get("get_price_history_H4", {})), 50
+            if valid_dr_bars:
+                bars_window = valid_dr_bars[-dr_window:]
                 dr_high = max(float(b["high"]) for b in bars_window)
                 dr_low = min(float(b["low"]) for b in bars_window)
                 curr_close = float(bars_window[-1]["close"])
@@ -211,8 +232,10 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                     pos = round((curr_close - dr_low) / (dr_high - dr_low), 4)
                     zone = (
                         "DISCOUNT_ACCUMULATION_ZONE"
-                        if pos <= 0.38
-                        else ("PREMIUM_DISTRIBUTION_ZONE" if pos >= 0.62 else "EQUILIBRIUM_ZONE")
+                        if pos <= DEFAULT_DEALING_RANGE_DISCOUNT
+                        else (
+                            "PREMIUM_DISTRIBUTION_ZONE" if pos >= DEFAULT_DEALING_RANGE_PREMIUM else "EQUILIBRIUM_ZONE"
+                        )
                     )
                     data["dealing_range_pos"] = {
                         "position": pos,
@@ -223,16 +246,6 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                     }
         except Exception as e:
             logger.debug(f"[{symbol}] Failed to compute dealing_range_pos: {e}")
-
-        # D1 price history untuk seluruh aset (pola mingguan dan struktur makro)
-        try:
-            result = await self.executor.execute(
-                "get_price_history", {"symbol": symbol, "timeframe": "D1", "limit": 40}
-            )
-            if "error" not in result:
-                data["price_history_D1_recent"] = result
-        except Exception as e:
-            fetch_errors.append(self._format_fetch_error("price_history_D1", e))
 
         # IMP-3: Market regime detection
         try:

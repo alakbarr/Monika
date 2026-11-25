@@ -1710,7 +1710,9 @@ async def test_daily_range_economic_surprise_level_optimizer_sweep_volume(db_ses
         res_s_rej = await detect_liquidity_sweep(
             db_session, "EURUSD", asian_day_cfg, as_of=now_dt.replace(hour=0, minute=30, tzinfo=None)
         )
-        assert res_s_rej["confirming_structure"] == "Asian Range Rejection"
+        assert res_s_rej["structure_confirmed"] is False
+        assert res_s_rej["confirming_structure"] is None
+        assert "sweep_unconfirmed_awaiting_choch" in res_s_rej["reasons"]
         await detect_liquidity_sweep(db_session, "EURUSD", {}, as_of=now_dt.replace(hour=3))
 
     # Volume profile + Anchored VWAP

@@ -91,21 +91,28 @@ async def _collect_zones(session: Any, symbol: str, as_of: Optional[datetime] = 
             }
         )
 
-    try:
-        recent_bars_h1 = await repo.get_ohlcv_bars_window(
-            symbol, "H1", as_of=effective_as_of, limit=18, ascending=False
-        )
-        recent_bars_h4 = await repo.get_ohlcv_bars_window(
-            symbol, "H4", as_of=effective_as_of, limit=18, ascending=False
-        )
-        for b in [*recent_bars_h1, *recent_bars_h4]:
-            if b["high"] and b["low"]:
+    if not zones:
+        try:
+            recent_bars_h1 = await repo.get_ohlcv_bars_window(
+                symbol, "H1", as_of=effective_as_of, limit=18, ascending=False
+            )
+            recent_bars_h4 = await repo.get_ohlcv_bars_window(
+                symbol, "H4", as_of=effective_as_of, limit=18, ascending=False
+            )
+            valid_bars = [
+                b
+                for b in [*recent_bars_h1, *recent_bars_h4]
+                if b.get("high") and b.get("low") and float(b["high"]) > 0 and float(b["low"]) > 0
+            ]
+            if valid_bars:
+                ext_high = max(float(b["high"]) for b in valid_bars)
+                ext_low = min(float(b["low"]) for b in valid_bars)
                 zones.append(
                     {
                         "type": "swing_high",
                         "direction": "high",
-                        "low": float(b["high"]),
-                        "high": float(b["high"]),
+                        "low": ext_high,
+                        "high": ext_high,
                         "weight": ZONE_WEIGHTS["swing"],
                     }
                 )
@@ -113,13 +120,13 @@ async def _collect_zones(session: Any, symbol: str, as_of: Optional[datetime] = 
                     {
                         "type": "swing_low",
                         "direction": "low",
-                        "low": float(b["low"]),
-                        "high": float(b["low"]),
+                        "low": ext_low,
+                        "high": ext_low,
                         "weight": ZONE_WEIGHTS["swing"],
                     }
                 )
-    except Exception as bar_err:
-        logger.debug(f"[{symbol}] Failed collecting recent bar swings: {bar_err}")
+        except Exception as bar_err:
+            logger.debug(f"[{symbol}] Failed collecting recent bar swings: {bar_err}")
 
     return zones
 
@@ -148,7 +155,7 @@ async def compute_optimal_levels(
 
     eff_as_of = as_of or clock.now()
     direction = str(direction or "").strip().lower()
-    atr = await _get_atr(session, symbol)
+    atr = await _get_atr(session, symbol, as_of=eff_as_of)
     if not atr or atr <= 0:
         atr = 0.005 * entry_price
     try:
@@ -158,7 +165,7 @@ async def compute_optimal_levels(
     if "error" in adr_ctx:
         return {"error": adr_ctx["error"]}
     adr_ctx = dict(adr_ctx)
-    zones = await _collect_zones(session, symbol)
+    zones = await _collect_zones(session, symbol, as_of=eff_as_of)
     try:
         from monika.application.analysis.calculators.liquidity_sweep_detector import detect_liquidity_sweep
 

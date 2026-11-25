@@ -180,7 +180,11 @@ async def run_quant_arbitration(
                             tier = StrategyRegistry.get_tier(sid, symbol=sym)
                             is_ready = bool(decay_mon.is_live_ready(sid))
                             conf = float(getattr(s, "confidence", 0.0) or 0.0)
-                            return (1 if (tier == StrategyTier.VALIDATED or is_ready) else 0, conf)
+                            s_meta = getattr(s, "meta", None)
+                            rank_score = (
+                                float(s_meta.get("ranking_score", 0.0) or 0.0) if isinstance(s_meta, dict) else 0.0
+                            )
+                            return (1 if (tier == StrategyTier.VALIDATED or is_ready) else 0, conf, rank_score)
 
                         valid_sigs.sort(key=_sig_prio, reverse=True)
                         active_quant_signal = valid_sigs[0]
@@ -196,6 +200,7 @@ async def run_quant_arbitration(
                                 "asia_brk_metals",
                                 "metals_donchian_trend",
                                 "connors_rsi2_equity",
+                                "index_ibs_pullback",
                             )
                         )
                         tier = StrategyRegistry.get_tier(strat_id, symbol=sym)

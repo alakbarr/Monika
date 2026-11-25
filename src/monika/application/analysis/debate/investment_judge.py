@@ -519,9 +519,12 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
         bull_reb_str = int((active_rebuttal or {}).get("rebuttal_strength", 0) or 0) if active_rebuttal else 0
         proposer_rebuttal_score = max(bull_reb_str, pro_strength) if is_conflict_mode else bull_reb_str
 
-        # Effective counter threat is downgraded if strong factual defense was presented
+        # Effective counter threat is downgraded if strong factual defense was presented,
+        # but absolute fatal flaws (10/10) cannot be neutralized by rhetoric alone.
         effective_counter_threat = counter_threat
-        if (active_rebuttal and bull_reb_str >= 7) or (is_conflict_mode and proposer_rebuttal_score >= 7):
+        if counter_threat < 10 and (
+            (active_rebuttal and bull_reb_str >= 7) or (is_conflict_mode and proposer_rebuttal_score >= 7)
+        ):
             effective_counter_threat = max(1, counter_threat - 3)
 
         raw_multiplier = float(parsed.get("risk_multiplier", 1.0) or 1.0)

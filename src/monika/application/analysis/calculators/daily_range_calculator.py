@@ -214,7 +214,7 @@ async def compute_daily_range_context(
     if resolved_atr_h4 is None:
         resolved_atr_h4 = await _auto_fetch_h4_atr(session, symbol, effective_as_of, rows)
 
-    ref_adr = max(adr_raw_avg, effective_range, (resolved_atr_h4 or 0.0) * 2.5)
+    ref_adr = max(effective_range, (resolved_atr_h4 or 0.0) * 2.5)
 
     from monika.core.config.risk_defaults import (
         DEFAULT_INTRADAY_MAX_SL_ADR_PCT,
@@ -235,7 +235,7 @@ async def compute_daily_range_context(
     # Forward-looking ADR consumption: check net displacement and late NY horizon (strictly causal close)
     today_close = today_close_causal
     net_displacement = abs(today_close - today_open)
-    is_late_ny_session = (effective_as_of.hour >= 18) if effective_as_of else False
+    is_late_ny_session = now.hour >= 18
 
     if is_late_ny_session:
         # Next trading session horizon blend: room remaining reflects fresh session capacity

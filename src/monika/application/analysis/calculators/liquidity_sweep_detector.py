@@ -170,6 +170,7 @@ async def detect_liquidity_sweep(
         now_ref = now_ref.replace(tzinfo=timezone.utc)
 
     sweep_bar, sweep_direction = None, None
+    expired_sweep_ts = None
     for bar in post_bars:
         # Ensure candle is confirmed closed (candle start + 1 hour <= now_ref)
         bar_ts = bar["timestamp"]
@@ -177,27 +178,29 @@ async def detect_liquidity_sweep(
         if b_ts + timedelta(hours=1) > now_ref:
             continue
 
+        cand_dir = None
         if bar["high"] > asian["high"] and bar["close"] < asian["high"]:
-            sweep_bar, sweep_direction = bar, "sell_side"  # swept buy-stops -> bearish reversal expected
-            break
-        if bar["low"] < asian["low"] and bar["close"] > asian["low"]:
-            sweep_bar, sweep_direction = bar, "buy_side"  # swept sell-stops -> bullish reversal expected
-            break
+            cand_dir = "sell_side"  # swept buy-stops -> bearish reversal expected
+        elif bar["low"] < asian["low"] and bar["close"] > asian["low"]:
+            cand_dir = "buy_side"  # swept sell-stops -> bullish reversal expected
+
+        if cand_dir is not None:
+            if (now_ref - b_ts) <= timedelta(hours=12):
+                sweep_bar, sweep_direction = bar, cand_dir
+            else:
+                expired_sweep_ts = b_ts
 
     result["asian_high"], result["asian_low"] = asian["high"], asian["low"]
     if sweep_bar is None:
-        result["reasons"].append("no_confirmed_sweep_this_session")
+        if expired_sweep_ts is not None:
+            result["reasons"].append(
+                f"sweep_detected_but_expired ({((now_ref - expired_sweep_ts).total_seconds() / 3600):.1f}h old > 12.0h TTL)"
+            )
+        else:
+            result["reasons"].append("no_confirmed_sweep_this_session")
         return result
 
-    # 12-hour TTL expiry: liquidity sweeps remain actionable throughout the London/NY session overlap
     sweep_ts_raw = sweep_bar["timestamp"]
-    sweep_ts = sweep_ts_raw.replace(tzinfo=timezone.utc) if sweep_ts_raw.tzinfo is None else sweep_ts_raw
-    if (now_ref - sweep_ts) > timedelta(hours=12):
-        result["reasons"].append(
-            f"sweep_detected_but_expired ({((now_ref - sweep_ts).total_seconds() / 3600):.1f}h old > 12.0h TTL)"
-        )
-        return result
-
     sweep_price = sweep_bar["high"] if sweep_direction == "sell_side" else sweep_bar["low"]
     result.update(
         sweep_detected=True,
@@ -226,17 +229,36 @@ async def detect_liquidity_sweep(
     )
 
     if not confirming:
-        # Candle-based structural shift fallback (ensures robust operation without relying solely on async DB tables)
-        post_sweep_bars = [b for b in post_bars if b["timestamp"] >= sweep_ts_raw]
-        latest_bar = post_sweep_bars[-1]
+        # Candle-based structural shift fallback on closed candles only (fail closed if unconfirmed)
+        closed_post_sweep = [
+            b
+            for b in post_bars
+            if b["timestamp"] >= sweep_ts_raw
+            and (
+                (b["timestamp"].replace(tzinfo=timezone.utc) if b["timestamp"].tzinfo is None else b["timestamp"])
+                + timedelta(hours=1)
+                <= now_ref
+            )
+        ]
+        latest_bar = closed_post_sweep[-1]
         if sweep_direction == "sell_side" and latest_bar["close"] < sweep_bar["low"]:
+            confirming = True
             basis = "Candle ChoCH (Close Below Sweep Low)"
         elif sweep_direction == "buy_side" and latest_bar["close"] > sweep_bar["high"]:
+            confirming = True
             basis = "Candle ChoCH (Close Above Sweep High)"
-        else:
-            basis = "Asian Range Rejection"
 
     volume_confirmed = await _confirm_with_volume(session, symbol, sweep_bar)
+    if not confirming:
+        result.update(
+            structure_confirmed=False,
+            valid_for_direction=None,
+            confirming_structure=None,
+            volume_confirmed=volume_confirmed,
+        )
+        result["reasons"].append("sweep_unconfirmed_awaiting_choch")
+        return result
+
     result.update(
         structure_confirmed=True,
         valid_for_direction=expected_bias,

@@ -1192,7 +1192,8 @@ async def test_fact_sheet_all_branches(db_session) -> None:
                 fs = await build_fact_sheet(db_session, ana_ok)
                 assert fs["regime_classification"] == exp_regime
                 assert fs["user_chart_workspace_bias"] == "bullish"
-                assert fs["broker_spread_pips"] is None
+                assert fs["broker_spread_pips"] == pytest.approx(1.2)
+                assert fs["spread_to_sl_pct"] is not None and fs["spread_to_sl_pct"] > 0.0
 
         # Port is None + entry_zone is None + flat bars / empty bars / None order flow
         register_analysis_data_port_factory(lambda _s: None)

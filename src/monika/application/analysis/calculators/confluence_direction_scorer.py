@@ -53,6 +53,8 @@ def build_direction_confluence_scorer(
         near_ob = False
         near_sr = False
         in_ote = False
+        has_directional_anchor = False
+        context_bonus = 0
         test_direction = str(test_direction or "").strip().lower()
         test_dir = test_direction
         if (
@@ -60,6 +62,7 @@ def build_direction_confluence_scorer(
             and str(sweep_result.get("valid_for_direction", "")).lower() == test_dir
         ):
             score += 2
+            has_directional_anchor = True
 
         # Quant Alpha Strategy Edge Bonus (Directionally Separated)
         opp_dir = "sell" if test_dir == "buy" else "buy"
@@ -73,23 +76,25 @@ def build_direction_confluence_scorer(
                 s_conf = max(
                     float(getattr(s, "edge_strength", 0.0) or 0.0),
                     float(getattr(s, "confidence", 0.0) or 0.0),
-                    0.50,
                 )
                 if s_dir == test_dir and s_conf > best_dir_quant:
                     best_dir_quant = s_conf
                 elif s_dir == opp_dir and s_conf > best_opp_quant:
                     best_opp_quant = s_conf
-            if best_dir_quant > 0.0 and best_dir_quant >= best_opp_quant:
+            if best_dir_quant >= 0.50 and best_dir_quant >= best_opp_quant:
                 score += 2
+                has_directional_anchor = True
 
         # === MECHANICAL VERIFICATION: RSI ===
         if rsi_val is not None:
             if 40 <= rsi_val <= 60:
-                score += 1
+                context_bonus += 1
             elif test_dir == "buy" and (rsi_val < 30 or 60 < rsi_val <= 68):
                 score += 1  # Oversold bounce or bullish trend sweet spot
+                has_directional_anchor = True
             elif test_dir == "sell" and (rsi_val > 70 or 32 <= rsi_val < 40):
                 score += 1  # Overbought reversal or bearish trend sweet spot
+                has_directional_anchor = True
             elif test_dir == "buy" and rsi_val > 70:
                 issues.append(f"RSI overbought at {rsi_val:.1f} for BUY setup — invalidates rsi_neutral factor")
             elif test_dir == "sell" and rsi_val < 30:
@@ -105,7 +110,7 @@ def build_direction_confluence_scorer(
         is_overlap = 13.0 <= decimal_hour < 16.0
 
         if is_overlap or is_london_prime:
-            score += 1  # session_prime bonus (London Prime Open + London/NY Overlap)
+            context_bonus += 1  # session_prime bonus (London Prime Open + London/NY Overlap)
 
         # Ensure score doesn't go below 0
         score = max(0, score)
@@ -178,8 +183,10 @@ def build_direction_confluence_scorer(
         )
         if h4_aligned:
             score += 2
+            has_directional_anchor = True
         if d1_aligned and not h4_opposed:
             score += 1 if h4_aligned else 2
+            has_directional_anchor = True
 
         # FVG/OB Proximity (Directionally Aligned)
         if test_entry and atr_val > 0:
@@ -214,6 +221,7 @@ def build_direction_confluence_scorer(
                     break
             if near_fvg:
                 score += 2
+                has_directional_anchor = True
 
             near_ob = False
             for ob in obs:
@@ -238,6 +246,7 @@ def build_direction_confluence_scorer(
                     break
             if near_ob:
                 score += 2
+                has_directional_anchor = True
 
             if not near_fvg and not near_ob:
                 logger.debug(f"Entry {test_entry} not near any aligned H4 FVG or Order Block (optional confluence).")
@@ -257,6 +266,7 @@ def build_direction_confluence_scorer(
                     break
             if near_sr:
                 score += 1
+                has_directional_anchor = True
 
         # OTE Bonus
         if test_entry and len(recent_swings) >= 2:
@@ -287,6 +297,7 @@ def build_direction_confluence_scorer(
                             if 0.618 <= fib <= 0.786:
                                 score += 1
                                 in_ote = True
+                                has_directional_anchor = True
 
         # === MECHANICAL VERIFICATION: Regime B Breakout / Momentum Expansion ===
         breakout_ok = False
@@ -334,34 +345,40 @@ def build_direction_confluence_scorer(
                 momentum_ok = True
 
         zone_anchored = bool(near_fvg or near_ob or near_sr or in_ote)
+        dir_volume_ok = volume_ok and (breakout_ok or trend_ok or momentum_ok)
         if confluence_factors:
             if "breakout_expansion" in confluence_factors:
                 if breakout_ok:
                     score += 2
+                    has_directional_anchor = True
                 elif not zone_anchored:
                     issues.append(
                         f"breakout_expansion factor claimed but entry {test_entry} does not breach recent 20-period swing high/low"
                     )
             if "volume_expansion" in confluence_factors:
-                if volume_ok:
+                if dir_volume_ok:
                     score += 2
+                    has_directional_anchor = True
                 elif not zone_anchored:
-                    issues.append("volume_expansion factor claimed but RVOL < 1.15x average volume")
+                    issues.append(
+                        "volume_expansion factor claimed without directional confirmation or RVOL >= 1.15x average volume"
+                    )
             if "trend_continuation" in confluence_factors:
                 if trend_ok:
                     score += 2
+                    has_directional_anchor = True
                 elif not zone_anchored:
                     issues.append("trend_continuation factor claimed but EMA/D1 structure does not confirm trend")
             if "momentum_expansion" in confluence_factors:
                 if momentum_ok:
                     score += 1
+                    has_directional_anchor = True
                 elif not zone_anchored:
                     issues.append(
                         f"momentum_expansion factor claimed but RSI={rsi_val} does not indicate momentum expansion"
                     )
         else:
             zone_pts = (2 if near_fvg else 0) + (2 if near_ob else 0) + (1 if near_sr else 0) + (1 if in_ote else 0)
-            dir_volume_ok = volume_ok and (breakout_ok or trend_ok or momentum_ok)
             breakout_pts = (
                 (2 if breakout_ok else 0)
                 + (2 if dir_volume_ok else 0)
@@ -375,12 +392,13 @@ def build_direction_confluence_scorer(
                 target_pts = breakout_pts
             if target_pts > zone_pts:
                 score += target_pts - zone_pts
+                has_directional_anchor = True
 
         # VIX
         if vix_row:
             vix_close = float(vix_row["close"])
             if vix_close < 20:
-                score += 1
+                context_bonus += 1
             elif vix_close >= 30:
                 issues.append(f"VIX={vix_close:.1f} >= 30 (system-level pause threshold).")
 
@@ -405,11 +423,13 @@ def build_direction_confluence_scorer(
                     if test_direction == "buy":
                         if "bullish" in asset_bias:
                             score += 2
+                            has_directional_anchor = True
                             if "strong" in asset_bias:
                                 score += 1
                     else:
                         if "bearish" in asset_bias:
                             score += 2
+                            has_directional_anchor = True
                             if "strong" in asset_bias:
                                 score += 1
                 else:
@@ -451,13 +471,17 @@ def build_direction_confluence_scorer(
                     if test_direction == "buy":
                         if net_diff >= 2:
                             score += 3
+                            has_directional_anchor = True
                         elif net_diff >= 1:
                             score += 2
+                            has_directional_anchor = True
                     else:
                         if net_diff <= -2:
                             score += 3
+                            has_directional_anchor = True
                         elif net_diff <= -1:
                             score += 2
+                            has_directional_anchor = True
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -467,9 +491,11 @@ def build_direction_confluence_scorer(
         if dxy_trend == "strengthening":
             if (test_direction == "buy" and is_usd_base) or (test_direction == "sell" and is_usd_quote):
                 score += 1
+                has_directional_anchor = True
         elif dxy_trend == "weakening":
             if (test_direction == "buy" and is_usd_quote) or (test_direction == "sell" and is_usd_base):
                 score += 1
+                has_directional_anchor = True
 
         # cot_aligned scoring (uniformly require favorable alignment across both pre-hoc and directional calls)
         if cot_alignment_val is not None:
@@ -478,13 +504,14 @@ def build_direction_confluence_scorer(
             )
             if is_favor:
                 score += 1
+                has_directional_anchor = True
 
         # F11: Microstructure confirmation
         if of_data:
             vpin_val = of_data.get("vpin")
             if vpin_val is not None:
                 if vpin_val < 0.50:
-                    score += 1
+                    context_bonus += 1
                 elif vpin_val > 0.70:
                     score = max(0, score - 1)
                     issues.append(f"Toxic informed flow (VPIN={vpin_val:.2f} > 0.70)")
@@ -492,25 +519,28 @@ def build_direction_confluence_scorer(
                 bias = str(of_data.get("bias", "")).lower()
                 if (test_direction == "buy" and "bull" in bias) or (test_direction == "sell" and "bear" in bias):
                     score += 1
+                    has_directional_anchor = True
 
         # Historical Chart Pattern Similarity Alignment (+1 point)
         if pattern_row and pattern_row.get("confidence", "") in ("high", "medium"):
             p_bias = pattern_row.get("overall_bias", "neutral")
             if (test_direction == "buy" and p_bias == "bullish") or (test_direction == "sell" and p_bias == "bearish"):
                 score += 1
+                has_directional_anchor = True
 
-        # Quantitative Factor Zoo Consensus (+1 point, directionally separated)
+        # Quantitative Factor Zoo Consensus (+1 point ONLY when >= 2 distinct valid strategies agree)
         if quant_signals and best_dir_quant >= best_opp_quant:
-            concordant_edges = sum(
-                1
-                for sig in quant_signals
+            concordant_ids = {
+                str(getattr(sig, "strategy_id", None) or getattr(sig, "strategy", None) or f"__sig_{idx}")
+                for idx, sig in enumerate(quant_signals)
                 if getattr(sig, "valid", True)
                 and str(getattr(sig, "direction", "")).lower() == test_direction.lower()
                 and max(float(getattr(sig, "edge_strength", 0.0) or 0.0), float(getattr(sig, "confidence", 0.0) or 0.0))
                 >= 0.55
-            )
-            if concordant_edges >= 1:
+            }
+            if len(concordant_ids) >= 2:
                 score += 1
+                has_directional_anchor = True
 
         # 7. User Chart Workspace Indicator Alignment (±2 pts max)
         if ws_eval_result:
@@ -528,9 +558,11 @@ def build_direction_confluence_scorer(
                     if ws_bias == expected_bias:
                         if total_dir >= 3 and align_pct >= 75.0:
                             score += 2
+                            has_directional_anchor = True
                             factors.append(f"User Chart Workspace Strong Alignment ({ws_bias} {align_pct:.0f}%)")
                         elif align_pct >= 60.0:
                             score += 1
+                            has_directional_anchor = True
                             factors.append(f"User Chart Workspace Alignment ({ws_bias} {align_pct:.0f}%)")
                     else:
                         if total_dir >= 3 and align_pct >= 75.0:
@@ -577,14 +609,17 @@ def build_direction_confluence_scorer(
             if dom_bias in ("", expected_spec_bias):
                 if synergy_state == "uncrowded_institutional_synergy":
                     score += 2
+                    has_directional_anchor = True
                     factors.append(
                         "Specialist Council: Uncrowded Institutional Synergy (Tech == Macro != Sentiment, +2)"
                     )
                 elif synergy_state == "institutional_contrarian_synergy":
                     score += 2
+                    has_directional_anchor = True
                     factors.append("Specialist Council: Institutional Contrarian Synergy (Range Extreme Reversal, +2)")
                 elif synergy_state == "institutional_alignment":
                     score += 2
+                    has_directional_anchor = True
                     factors.append("Specialist Council: Institutional Alignment (Unanimous & Uncrowded, +2)")
                 elif synergy_state == "crowded_unanimous_exhaustion" or (
                     consensus_mode == "unanimous_agreement"
@@ -595,10 +630,19 @@ def build_direction_confluence_scorer(
                     factors.append("Specialist Council: crowded_tech_sent_trap_vs_macro (0 pts)")
                 elif consensus_mode in ("majority_agreement", "unanimous_institutional_reversal"):
                     score += 1
+                    has_directional_anchor = True
                     factors.append("Specialist Council: Majority Agreement (+1)")
-        elif confluence_factors and any(
-            f in [str(x).strip().lower() for x in confluence_factors]
-            for f in ("uncrowded_institutional_synergy", "institutional_contrarian_synergy", "institutional_alignment")
+        elif (
+            has_directional_anchor
+            and confluence_factors
+            and any(
+                f in [str(x).strip().lower() for x in confluence_factors]
+                for f in (
+                    "uncrowded_institutional_synergy",
+                    "institutional_contrarian_synergy",
+                    "institutional_alignment",
+                )
+            )
         ):
             score += 2
             if any("contrarian" in str(x).lower() for x in confluence_factors):
@@ -607,6 +651,9 @@ def build_direction_confluence_scorer(
                 factors.append("Specialist Council: Institutional Alignment (Unanimous & Uncrowded, +2)")
             else:
                 factors.append("Specialist Council: Uncrowded Institutional Synergy (Tech == Macro != Sentiment, +2)")
+
+        if has_directional_anchor:
+            score += context_bonus
 
         score = min(max(score, 0), 20)
         return score, issues, factors
