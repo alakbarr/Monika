@@ -31,7 +31,7 @@ def _resolve_store(store: Optional[CalibrationValidationStorePort] = None) -> Ca
 
 
 DEFAULT_OHLCV_AGE = {"M15": 1.0, "H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
-DEFAULT_IND_AGE = {"H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
+DEFAULT_IND_AGE = {"M15": 1.0, "H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
 DEFAULT_MACRO_AGE_DAYS = {
     "vix": 4.5,
     "treasury_yield": 4.5,
@@ -82,6 +82,8 @@ async def validate_data_freshness(
     log_warning: bool = True,
     *,
     store: Optional[CalibrationValidationStorePort] = None,
+    settings: dict[str, Any] | None = None,
+    as_of: datetime | None = None,
 ) -> dict:
     """
     Cek apakah data cukup baru untuk analisis (Timeframe duration & Market hours aware).
@@ -92,14 +94,25 @@ async def validate_data_freshness(
     errors = []
     from monika.core.primitives import clock
 
-    now = clock.now()
+    now = as_of if as_of is not None else clock.now()
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
     eod_cutoff = clock.get_eod_cutoff(now)
 
-    ohlcv_thresholds = max_ohlcv_age_hours or DEFAULT_OHLCV_AGE
-    ind_thresholds = max_indicator_age_hours or DEFAULT_IND_AGE
-    macro_thresholds = max_macro_age_days or DEFAULT_MACRO_AGE_DAYS
+    dq_cfg = settings.get("data_quality", {}) if isinstance(settings, dict) else {}
+    dq_cfg = dq_cfg if isinstance(dq_cfg, dict) else {}
+    raw_ohlcv = dq_cfg.get("max_ohlcv_age_hours")
+    raw_ind = dq_cfg.get("max_indicator_age_hours")
+    raw_macro = dq_cfg.get("max_macro_age_days")
+    ohlcv_thresholds: dict[str, Any] = max_ohlcv_age_hours or (
+        raw_ohlcv if isinstance(raw_ohlcv, dict) else DEFAULT_OHLCV_AGE
+    )
+    ind_thresholds: dict[str, Any] = max_indicator_age_hours or (
+        raw_ind if isinstance(raw_ind, dict) else DEFAULT_IND_AGE
+    )
+    macro_thresholds: dict[str, Any] = max_macro_age_days or (
+        raw_macro if isinstance(raw_macro, dict) else DEFAULT_MACRO_AGE_DAYS
+    )
 
     forex_closed = is_forex_market_closed(now)
     equity_closed = is_equity_market_closed(now)

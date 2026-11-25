@@ -83,7 +83,10 @@ async def run_macro_judge(
     try:
         from monika.application.skills.unified_runtime import get_skills_runtime
 
-        adj_skill = get_skills_runtime().load_skill_content("adjudication-framework")
+        skills_rt = get_skills_runtime()
+        adj_skill = skills_rt.load_skill_content("adjudication_framework") or skills_rt.load_skill_content(
+            "adjudication-framework"
+        )
         if adj_skill:
             adj_skill_text = f"\n\n[AUTHORITATIVE ADJUDICATION SKILL]\n{adj_skill[:3500]}\n"
     except Exception:

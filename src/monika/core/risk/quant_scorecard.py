@@ -274,11 +274,33 @@ def build_quant_scorecard(
     }
 
 
+def extract_confluence_factors(raw: Any) -> list[str]:
+    """Return normalized string confluence factors from list or wrapped dict JSON."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        try:
+            parsed: Any = json.loads(raw)
+        except TypeError, ValueError, json.JSONDecodeError:
+            return []
+    else:
+        parsed = raw
+    if isinstance(parsed, dict):
+        parsed = parsed.get("factors")
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, str)]
+
+
 def attach_quant_scorecard(analysis: Any, scorecard: dict[str, Any]) -> None:
-    """Persist a scorecard on an ``AssetAnalysis`` using the existing JSON column."""
+    """Persist a scorecard on an ``AssetAnalysis`` while preserving existing confluence factors."""
     if analysis is None:
         raise ValueError("analysis is required to attach a quant scorecard")
-    analysis.confluence_factors_json = json.dumps({QUANT_SCORECARD_KEY: scorecard}, sort_keys=True)
+    existing_factors = extract_confluence_factors(getattr(analysis, "confluence_factors_json", None))
+    payload: dict[str, Any] = {QUANT_SCORECARD_KEY: scorecard}
+    if existing_factors:
+        payload["factors"] = existing_factors
+    analysis.confluence_factors_json = json.dumps(payload, sort_keys=True)
 
 
 def extract_quant_scorecard(analysis: Any) -> dict[str, Any] | None:
@@ -354,6 +376,7 @@ __all__ = [
     "attach_quant_scorecard",
     "build_quant_scorecard",
     "evaluate_analysis_scorecard",
+    "extract_confluence_factors",
     "extract_quant_scorecard",
     "find_conflicting_exposure_row",
     "is_ai_discretionary_source",

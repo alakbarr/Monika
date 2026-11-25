@@ -9,6 +9,7 @@ Data freshness, VIX volatility, news window, rollover, and microstructure checks
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import math
 from datetime import datetime, timedelta, UTC
@@ -42,10 +43,20 @@ class RiskMarketChecks(RiskEvaluatorBase):
             if validate_data_freshness is None:
                 return False, "data_freshness_validator_not_configured"
 
-            trading_cfg = self._host_settings().get("trading", {})
+            host_settings = self._host_settings()
+            trading_cfg = host_settings.get("trading", {})
             mt5_cfg = trading_cfg.get("mt5", {}) if isinstance(trading_cfg, dict) else {}
             tfs = mt5_cfg.get("timeframes") or trading_cfg.get("timeframes") or ["M15", "H1", "H4", "D1"]
-            freshness = await validate_data_freshness(session, [symbol], tfs)
+            validator_kwargs: dict[str, Any] = {}
+            try:
+                sig_params = inspect.signature(validate_data_freshness).parameters
+            except TypeError, ValueError:
+                sig_params = {}
+            if "settings" in sig_params:
+                validator_kwargs["settings"] = host_settings
+            if "as_of" in sig_params and as_of is not None and clock.get_simulated_now() is not None:
+                validator_kwargs["as_of"] = as_of
+            freshness = await validate_data_freshness(session, [symbol], tfs, **validator_kwargs)
             if not freshness.get("ready", False):
                 errors = "; ".join(freshness.get("errors", []))
                 return False, f"Stale market data: {errors}"

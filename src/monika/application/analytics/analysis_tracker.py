@@ -262,22 +262,16 @@ async def compute_factor_effectiveness(
 
     factor_stats: dict[str, dict[str, int]] = {}
 
-    for row in records:
-        if not row.confluence_factors_json:
-            continue
+    from monika.core.risk.quant_scorecard import extract_confluence_factors
 
-        try:
-            factors = json.loads(row.confluence_factors_json)
-            if not isinstance(factors, list):
-                continue
-        except Exception:
+    for row in records:
+        factors = extract_confluence_factors(row.confluence_factors_json)
+        if not factors:
             continue
 
         was_profitable = (row.trade.pnl_pct or 0) > 0
 
         for factor in factors:
-            if not isinstance(factor, str):
-                continue
             if factor not in factor_stats:
                 factor_stats[factor] = {"wins": 0, "losses": 0, "total": 0}
 

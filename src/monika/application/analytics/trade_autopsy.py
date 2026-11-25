@@ -97,11 +97,11 @@ async def run_trade_autopsy(
             )
 
     if ctx.confluence_factors_json:
-        try:
-            factors = json.loads(ctx.confluence_factors_json)
+        from monika.core.risk.quant_scorecard import extract_confluence_factors
+
+        factors = extract_confluence_factors(ctx.confluence_factors_json)
+        if factors:
             await _update_factor_failure_stats(session, factors, str(trade.symbol), was_loss=was_loss, store=repo)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
 
     if patterns:
         key = f"autopsy_{trade.symbol}_{trade.id}"

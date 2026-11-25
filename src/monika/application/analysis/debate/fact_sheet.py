@@ -58,13 +58,14 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
 
     # Check FVG & OB proximity
     smc_zones = (
-        await port.get_active_smc_zones(analysis.symbol, ["H4"], as_of=as_of_fact, limit=5)
+        await port.get_active_smc_zones(analysis.symbol, ["H4", "H1"], as_of=as_of_fact, limit=5)
         if (entry_price and entry_price > 0 and port is not None)
-        else {"fvgs": [], "obs": []}
+        else {"fvg_zones": [], "order_blocks": []}
     )
     nearest_fvg = "NONE"
     fvg_distance = float("inf")
-    for fvg in smc_zones.get("fvgs", []):
+    fvg_list = smc_zones.get("fvg_zones") or smc_zones.get("fvgs") or []
+    for fvg in fvg_list:
         mid = (float(fvg["gap_high"]) + float(fvg["gap_low"])) / 2
         dist = abs(entry_price - mid)
         if dist < fvg_distance:
@@ -73,7 +74,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
 
     nearest_ob = "NONE"
     ob_distance = float("inf")
-    for ob in smc_zones.get("obs", []):
+    ob_list = smc_zones.get("order_blocks") or smc_zones.get("obs") or []
+    for ob in ob_list:
         mid = (float(ob["price_high"]) + float(ob["price_low"])) / 2
         dist = abs(entry_price - mid)
         if dist < ob_distance:
@@ -97,12 +99,9 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     if len(dxy_rows) >= 3:
         dxy_trend = "strengthening" if float(dxy_rows[0]["close"]) > float(dxy_rows[-1]["close"]) else "weakening"
 
-    confluence_factors = []
-    if analysis.confluence_factors_json:
-        try:
-            confluence_factors = json.loads(analysis.confluence_factors_json)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    from monika.core.risk.quant_scorecard import extract_confluence_factors
+
+    confluence_factors = extract_confluence_factors(analysis.confluence_factors_json)
 
     # Fetch historical win rate for this symbol
     historical_positions = (
@@ -193,6 +192,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             await port.get_ohlcv_bars(analysis.symbol, "H4", limit=20, as_of=as_of_fact) if port is not None else []
         )
         if h4_rows:
+            if all(r.get("timestamp") is not None for r in h4_rows):
+                h4_rows = sorted(h4_rows, key=lambda r: r["timestamp"])
             highs = [float(r["high"]) for r in h4_rows if r.get("high") is not None]
             lows = [float(r["low"]) for r in h4_rows if r.get("low") is not None]
             closes = [float(r["close"]) for r in h4_rows if r.get("close") is not None]
@@ -202,8 +203,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                 dealing_range_pos = round(max(0.0, min(1.0, raw_pos)), 4)
             if atr_val <= 0 and highs and lows and len(highs) == len(lows):
                 atr_val = float(sum(h - l for h, l in zip(highs, lows)) / len(highs))
-            if len(closes) >= 3 and atr_val > 0 and ref_px > 0:
-                h4_impulse_atr = round((ref_px - closes[-3]) / atr_val, 4)
+            if len(closes) >= 4 and atr_val > 0 and ref_px > 0:
+                h4_impulse_atr = round((ref_px - closes[-4]) / atr_val, 4)
             elif len(closes) >= 2 and atr_val > 0 and ref_px > 0:
                 h4_impulse_atr = round((ref_px - closes[0]) / atr_val, 4)
     except Exception as h4_err:

@@ -223,6 +223,8 @@ def mark_key_forbidden(
 
 def is_transient_error(error: Any) -> bool:
     """Return True if an error indicates transient Gemini rate-limit or capacity overload."""
+    if is_forbidden_key_error(error):
+        return False
     if isinstance(error, RateLimitError):
         return True
     status = getattr(error, "status", None) or getattr(error, "status_code", None)

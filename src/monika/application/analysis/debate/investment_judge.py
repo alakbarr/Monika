@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 from typing import Any, Dict, Optional
 
 from monika.application.analysis.debate.judge_harness import execute_two_phase_judge
@@ -118,6 +119,31 @@ def has_degraded_or_parse_error(payload: Any) -> bool:
     )
 
 
+def _resolve_brier_score(ctx: dict[str, Any], primary_key: str, fallback_key: str, default: float = 0.25) -> float:
+    """Resolve a non-negative finite Brier score while preserving exact 0.0 values."""
+    raw = ctx.get(primary_key)
+    if raw is None:
+        raw = ctx.get(fallback_key)
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        val = float(raw)
+    except TypeError, ValueError:
+        return default
+    return val if math.isfinite(val) and val >= 0.0 else default
+
+
+def _extract_active_rebuttal(rebuttal_payload: Any, is_sell: bool) -> dict[str, Any] | None:
+    """Unwrap nested round-2 bull/bear rebuttal dicts while staying compatible with flat dicts."""
+    if not isinstance(rebuttal_payload, dict) or not rebuttal_payload:
+        return None
+    nested_key = "bear_rebuttal" if is_sell else "bull_rebuttal"
+    nested = rebuttal_payload.get(nested_key)
+    if isinstance(nested, dict):
+        return nested
+    return rebuttal_payload
+
+
 async def evaluate_debate(
     client: BaseLLMClient,
     symbol: str,
@@ -182,8 +208,8 @@ async def evaluate_debate(
     regime_weights = resolve_regime_weights(original_context, fact_sheet=effective_fact_sheet)
     detected_regime = regime_weights["detected_regime"]
 
-    bull_brier = float(original_context.get("bull_brier_score") or original_context.get("bull_brier") or 0.25)
-    bear_brier = float(original_context.get("bear_brier_score") or original_context.get("bear_brier") or 0.25)
+    bull_brier = _resolve_brier_score(original_context, "bull_brier_score", "bull_brier")
+    bear_brier = _resolve_brier_score(original_context, "bear_brier_score", "bear_brier")
     bw_bull = 1.0 / max(0.01, bull_brier)
     bw_bear = 1.0 / max(0.01, bear_brier)
     tot_bw = bw_bull + bw_bear
@@ -489,12 +515,13 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             )
             pro_strength = int((bull_claim or {}).get("strength_score", 5) or 5)
 
-        bull_reb_str = int((bull_rebuttal or {}).get("rebuttal_strength", 0) or 0) if bull_rebuttal else 0
+        active_rebuttal = _extract_active_rebuttal(bull_rebuttal, is_sell=is_sell)
+        bull_reb_str = int((active_rebuttal or {}).get("rebuttal_strength", 0) or 0) if active_rebuttal else 0
         proposer_rebuttal_score = max(bull_reb_str, pro_strength) if is_conflict_mode else bull_reb_str
 
         # Effective counter threat is downgraded if strong factual defense was presented
         effective_counter_threat = counter_threat
-        if (bull_rebuttal and bull_reb_str >= 7) or (is_conflict_mode and proposer_rebuttal_score >= 7):
+        if (active_rebuttal and bull_reb_str >= 7) or (is_conflict_mode and proposer_rebuttal_score >= 7):
             effective_counter_threat = max(1, counter_threat - 3)
 
         raw_multiplier = float(parsed.get("risk_multiplier", 1.0) or 1.0)

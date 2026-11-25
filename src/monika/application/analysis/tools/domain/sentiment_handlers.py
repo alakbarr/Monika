@@ -171,7 +171,11 @@ class SentimentToolHandlers:
             target_symbol = raw_sym.strip().upper().replace("/", "")
 
         if session:
+            crypto_prefixes = ("BTC", "ETH", "SOL", "XRP", "BNB")
+            is_crypto_sym = target_symbol.startswith(crypto_prefixes)
             cache_keys = [f"sentiment_{target_symbol}"] if target_symbol else []
+            if is_crypto_sym or not target_symbol:
+                cache_keys.append("binance_sentiment_latest")
             cache_keys.extend(["myfxbook_sentiment_latest", "fxssi_sentiment_latest"])
 
             # 1. Try fast cache read from SystemConfig (< 4 hours)
@@ -185,7 +189,7 @@ class SentimentToolHandlers:
             # 2. Live fetch fallback if cache missing/stale
             runtime = _runtime_port()
             try:
-                if target_symbol.startswith("BTC") or target_symbol.startswith("ETH"):
+                if is_crypto_sym:
                     fetcher: Any = runtime.create_data_fetcher("binance_sentiment", tx=session)
                     return await _fetch_with_retry(fetcher)
                 else:
