@@ -1436,7 +1436,10 @@ async def test_gemini_rate_limiter_100_percent_branches(tmp_path: Path, monkeypa
 
 
 def test_sync_schedule_state_save_outside_loop() -> None:
+    GeminiRateLimiter.reset_state()
     GeminiRateLimiter._schedule_state_save(immediate=True)
+    assert GeminiRateLimiter._save_scheduled is False
+    assert not GeminiRateLimiter._BACKGROUND_TASKS
 
 
 @pytest.mark.asyncio
@@ -1756,4 +1759,8 @@ async def test_waiter_removed_and_transport_recovery_none() -> None:
     for w_obj in saved_waiters:
         w_obj.event.set()
     l_res = await waiter_task
+    assert l_res.api_key == "kw1"
+    assert l_res.canon_model == "gemini-w1"
+    assert not GeminiRateLimiter._waiters.get("gemini-w1")
     lim_w.release_aborted(l_res)
+    assert GeminiRateLimiter._in_flight.get(("gemini-w1", l_res.key_id), 0) == 0
