@@ -704,7 +704,13 @@ async def test_runner_post_verifications_full(monkeypatch: pytest.MonkeyPatch, d
             mp.setattr(
                 av_mod,
                 "verify_adjudication",
-                AsyncMock(return_value={"verdict": "CONTRADICTS_OWN_FRAMEWORK", "mismatch_explanation": "bad"}),
+                AsyncMock(
+                    return_value={
+                        "verdict": "CONTRADICTS_OWN_FRAMEWORK",
+                        "mismatch_explanation": "bad",
+                        "deterministic_fallback": True,
+                    }
+                ),
             )
 
             clock.reset_to_system_time()

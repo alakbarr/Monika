@@ -24,22 +24,13 @@ async def compute_anchored_vwap(
 ) -> dict:
     """Compute Anchored VWAP with flexible anchor points: session, weekly_low, weekly_high, swing_low, custom."""
     now = as_of or clock.now()
-    name = anchor_mode
-
-    if anchor_mode == "custom" and anchor_timestamp:
-        anchor = anchor_timestamp
-        name = f"custom_{anchor.strftime('%Y%m%d_%H%M')}"
-    elif anchor_mode == "daily":
-        anchor = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        name = "daily_open_00:00"
-    elif anchor_mode in ("weekly_low", "weekly_high"):
-        from datetime import timedelta
-
-        week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     port = get_analysis_data_port(session)
     if anchor_timestamp is not None:
         anchor = anchor_timestamp.replace(tzinfo=timezone.utc) if anchor_timestamp.tzinfo is None else anchor_timestamp
         name = f"custom_{anchor.strftime('%Y%m%d_%H:%M')}"
+    elif anchor_mode == "daily":
+        anchor = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        name = "daily_open_00:00"
     elif anchor_mode in ("weekly_low", "weekly_high"):
         from datetime import timedelta
 

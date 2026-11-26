@@ -433,7 +433,13 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                             f"and actual decision. {adj_check.get('mismatch_explanation', '')}]"
                         )
                         if analysis.decision in ("buy", "sell"):
-                            analysis.confidence = (analysis.confidence or 0.7) * 0.80
+                            if not adj_check.get("deterministic_fallback"):
+                                analysis.decision = "wait"
+                                decision = "wait"
+                                analysis.confidence = min(float(analysis.confidence or 0.7), 0.35)
+                                confidence = analysis.confidence
+                            else:
+                                analysis.confidence = (analysis.confidence or 0.7) * 0.80
                         await commit_session(session)
                     elif adj_check.get("verdict") == "CONFIRM":
                         if adj_check.get("is_conditional_wait"):

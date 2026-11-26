@@ -351,26 +351,40 @@ class VIXFetcher:
 
         if candidates:
             all_dates = [c[0] for c in candidates]
-            existing_res = await self.session.execute(select(VIXData.date).where(VIXData.date.in_(all_dates)))
-            existing_dates: set[datetime] = set()
+            existing_res = await self.session.execute(select(VIXData).where(VIXData.date.in_(all_dates)))
+            existing_by_date: dict[datetime, Optional[VIXData]] = {}
             if hasattr(existing_res, "scalars"):
                 vals = existing_res.scalars().all()
                 if isinstance(vals, (list, tuple, set)):
-                    existing_dates = {
-                        d.astimezone(timezone.utc) if getattr(d, "tzinfo", None) else d.replace(tzinfo=timezone.utc)
-                        for d in vals
-                        if isinstance(d, datetime)
-                    }
+                    for item in vals:
+                        if isinstance(item, datetime):
+                            dt = item.astimezone(timezone.utc) if item.tzinfo else item.replace(tzinfo=timezone.utc)
+                            existing_by_date[dt] = None
+                        elif isinstance(getattr(item, "date", None), datetime):
+                            raw_dt = item.date
+                            dt = (
+                                raw_dt.astimezone(timezone.utc)
+                                if raw_dt.tzinfo
+                                else raw_dt.replace(tzinfo=timezone.utc)
+                            )
+                            existing_by_date[dt] = item
 
+            seen_in_batch: set[datetime] = set()
             for record_dt, close_val in candidates:
                 norm_dt = (
                     record_dt.astimezone(timezone.utc) if record_dt.tzinfo else record_dt.replace(tzinfo=timezone.utc)
                 )
-                if norm_dt in existing_dates:
+                if norm_dt in seen_in_batch:
+                    continue
+                seen_in_batch.add(norm_dt)
+                if norm_dt in existing_by_date:
+                    existing_row = existing_by_date[norm_dt]
+                    if existing_row is not None and abs(float(existing_row.close) - close_val) > 1e-9:
+                        existing_row.close = close_val
+                        saved += 1
                     continue
                 record = VIXData(date=norm_dt, close=close_val)
                 self.session.add(record)
-                existing_dates.add(norm_dt)
                 saved += 1
 
         if saved:
@@ -389,7 +403,8 @@ class VIXFetcher:
             return 0
         from monika.infrastructure.database.safe_ops import safe_commit
 
-        norm_dt = record_dt.astimezone(timezone.utc) if record_dt.tzinfo else record_dt.replace(tzinfo=timezone.utc)
+        utc_dt = record_dt.astimezone(timezone.utc) if record_dt.tzinfo else record_dt.replace(tzinfo=timezone.utc)
+        norm_dt = datetime(utc_dt.year, utc_dt.month, utc_dt.day, tzinfo=timezone.utc)
         existing = (await self.session.execute(select(VIXData).where(VIXData.date == norm_dt))).scalar_one_or_none()
         if existing:
             existing.close = close_val

@@ -393,6 +393,7 @@ data_quality:
     D1: 48.0
     W1: 192.0
   max_indicator_age_hours:
+    M15: 1.0
     H1: 3.0
     H4: 8.0
     D1: 48.0

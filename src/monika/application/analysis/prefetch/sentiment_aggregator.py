@@ -1,4 +1,5 @@
 import logging
+import math
 from typing import Any, Dict, Optional
 
 from monika.application.analysis.schemas import ConfidenceLevel, SentimentAnalysisSchema, SentimentBand
@@ -107,7 +108,8 @@ class SentimentAggregator:
 
         # 2. Retail - 30% weight (or 25% for crypto, CONTRARIAN)
         retail_score = 5.0
-        if retail_data and not retail_data.get("error"):
+        retail_valid = False
+        if isinstance(retail_data, dict) and retail_data and not retail_data.get("error"):
             raw_long = (
                 retail_data.get("long_pct")
                 if retail_data.get("long_pct") is not None
@@ -115,68 +117,88 @@ class SentimentAggregator:
                 if retail_data.get("long_percent") is not None
                 else retail_data.get("long_percentage")
             )
-            if raw_long is None:
-                long_pct = 50.0
-            else:
+            long_pct: Optional[float] = None
+            if raw_long is not None and not isinstance(raw_long, bool):
                 try:
-                    long_pct = float(raw_long)
+                    cand_long = float(raw_long)
+                    if math.isfinite(cand_long) and 0.0 <= cand_long <= 100.0:
+                        long_pct = cand_long
                 except ValueError, TypeError:
-                    long_pct = 50.0
+                    long_pct = None
 
-            if long_pct > 70:
-                retail_score = 2.0  # Contrarian: heavily long retail -> bearish signal
-                narrative_parts.append("Retail is extremely long (contrarian bearish).")
-            elif long_pct < 30:
-                retail_score = 8.0
-                narrative_parts.append("Retail is extremely short (contrarian bullish).")
+            if long_pct is None:
+                narrative_parts.append("Retail positioning data unavailable.")
             else:
-                narrative_parts.append("Retail positioning is balanced.")
+                retail_valid = True
+                if long_pct > 70:
+                    retail_score = 2.0  # Contrarian: heavily long retail -> bearish signal
+                    narrative_parts.append("Retail is extremely long (contrarian bearish).")
+                elif long_pct < 30:
+                    retail_score = 8.0
+                    narrative_parts.append("Retail is extremely short (contrarian bullish).")
+                else:
+                    narrative_parts.append("Retail positioning is balanced.")
 
         # 3. Risk Appetite - 30% weight (or 20% for crypto, Safe-Haven aware)
         risk_score = 5.0
+        risk_valid = False
         sym_upper = (symbol or "").upper()
         is_safe_haven_asset = any(s in sym_upper for s in ["XAU", "GOLD", "XAG"])
         is_safe_haven_quote = any(sym_upper.endswith(s) for s in ["JPY", "CHF"])
 
-        if risk_data and not risk_data.get("error"):
+        if isinstance(risk_data, dict) and risk_data and not risk_data.get("error"):
             latest_obj = risk_data.get("latest", {}) if isinstance(risk_data.get("latest"), dict) else {}
-            raw_vix = latest_obj.get("close") or risk_data.get("close", 20)
-            try:
-                vix = float(raw_vix)
-            except ValueError, TypeError:
-                vix = 20.0
-            if vix > 30:
-                if is_safe_haven_asset:
-                    risk_score = 8.0
-                    narrative_parts.append("High VIX indicates risk-off environment (bullish safe-haven gold/silver).")
-                elif is_safe_haven_quote:
-                    risk_score = 2.0
-                    narrative_parts.append(
-                        "High VIX indicates risk-off environment (safe-haven inflows strengthen JPY/CHF, bearish pair)."
-                    )
-                else:
-                    risk_score = 2.0
-                    narrative_parts.append("High VIX indicates risk-off environment (bearish risk assets).")
-            elif vix < 15:
-                if is_safe_haven_asset:
-                    risk_score = 3.0
-                    narrative_parts.append("Low VIX indicates risk-on environment (soft safe-haven demand).")
-                elif is_safe_haven_quote:
-                    risk_score = 8.0
-                    narrative_parts.append(
-                        "Low VIX indicates risk-on environment (carry trade expansion, bullish USDJPY/crosses)."
-                    )
-                else:
-                    risk_score = 8.0
-                    narrative_parts.append("Low VIX indicates risk-on environment (bullish risk assets).")
+            raw_vix = latest_obj.get("close") if latest_obj.get("close") is not None else risk_data.get("close")
+            vix: Optional[float] = None
+            if raw_vix is not None and not isinstance(raw_vix, bool):
+                try:
+                    cand_vix = float(raw_vix)
+                    if math.isfinite(cand_vix) and cand_vix > 0.0:
+                        vix = cand_vix
+                except ValueError, TypeError:
+                    vix = None
+            if vix is None:
+                narrative_parts.append("VIX data unavailable.")
             else:
-                narrative_parts.append("VIX indicates moderate risk environment.")
+                risk_valid = True
+                if vix > 30:
+                    if is_safe_haven_asset:
+                        risk_score = 8.0
+                        narrative_parts.append(
+                            "High VIX indicates risk-off environment (bullish safe-haven gold/silver)."
+                        )
+                    elif is_safe_haven_quote:
+                        risk_score = 2.0
+                        narrative_parts.append(
+                            "High VIX indicates risk-off environment (safe-haven inflows strengthen JPY/CHF, bearish pair)."
+                        )
+                    else:
+                        risk_score = 2.0
+                        narrative_parts.append("High VIX indicates risk-off environment (bearish risk assets).")
+                elif vix < 15:
+                    if is_safe_haven_asset:
+                        risk_score = 3.0
+                        narrative_parts.append("Low VIX indicates risk-on environment (soft safe-haven demand).")
+                    elif is_safe_haven_quote:
+                        risk_score = 8.0
+                        narrative_parts.append(
+                            "Low VIX indicates risk-on environment (carry trade expansion, bullish USDJPY/crosses)."
+                        )
+                    else:
+                        risk_score = 8.0
+                        narrative_parts.append("Low VIX indicates risk-on environment (bullish risk assets).")
+                else:
+                    narrative_parts.append("VIX indicates moderate risk environment.")
 
         # 4. Crypto Perpetual Funding Rate (if crypto symbol and funding_data provided)
         funding_score: Optional[float] = None
         is_crypto = any(c in sym_upper for c in ["BTC", "ETH", "SOL", "CRYPTO"])
         if is_crypto and funding_data and not funding_data.get("error"):
-            fr_raw = funding_data.get("funding_rate") or funding_data.get("average_funding_rate")
+            fr_raw = (
+                funding_data.get("funding_rate")
+                if funding_data.get("funding_rate") is not None
+                else funding_data.get("average_funding_rate")
+            )
             if fr_raw is not None:
                 try:
                     fr_val = float(fr_raw)
@@ -218,11 +240,9 @@ class SentimentAggregator:
         else:
             band = SentimentBand.BEARISH
 
-        # Determine confidence based on data availability
-        check_sources = [cot_data, retail_data, risk_data]
-        if funding_data is not None:
-            check_sources.append(funding_data)
-        sources_avail = sum([1 for d in check_sources if d and not d.get("error")])
+        # Determine confidence based on genuinely available data
+        cot_valid = bool(isinstance(cot_data, dict) and cot_data and not cot_data.get("error"))
+        sources_avail = sum([int(cot_valid), int(retail_valid), int(risk_valid), int(funding_score is not None)])
 
         if sources_avail >= 3:
             confidence = ConfidenceLevel.HIGH

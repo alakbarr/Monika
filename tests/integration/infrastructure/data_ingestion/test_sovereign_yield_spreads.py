@@ -144,3 +144,61 @@ async def test_get_spreads_sync_fails_closed_inside_active_loop():
     assert res["status"] == "error"
     assert res["us_10y_yield"] is None
     assert "active event loop" in res["error"]
+
+
+def test_extract_yahoo_price_and_prev_close_prefers_true_1d_close():
+    """Verify helper extracts true 1-day prev_close instead of 5-day chartPreviousClose and fails closed on invalid input."""
+    from monika.infrastructure.data_ingestion.sources.gold_physical_radar import GoldPhysicalRadar
+    from monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads import (
+        _finite_pos_float,
+        extract_yahoo_price_and_prev_close,
+    )
+
+    assert _finite_pos_float("not_a_number") is None
+    assert _finite_pos_float(True) is None
+    assert _finite_pos_float(0.0) is None
+    assert _finite_pos_float(float("nan")) is None
+    assert extract_yahoo_price_and_prev_close({"meta": "invalid"}) is None
+    assert extract_yahoo_price_and_prev_close({"meta": {"regularMarketPrice": 0.0}}) is None
+
+    # Prefer explicit meta.previousClose when valid
+    assert extract_yahoo_price_and_prev_close(
+        {"meta": {"regularMarketPrice": 4.45, "previousClose": 4.42, "chartPreviousClose": 4.10}}
+    ) == (4.45, 4.42)
+
+    # Otherwise extract true 1-day close[-2] from indicators.quote[0].close (ignoring 5d chartPreviousClose)
+    assert extract_yahoo_price_and_prev_close(
+        {
+            "meta": {"regularMarketPrice": 252.0, "chartPreviousClose": 240.0},
+            "indicators": {"quote": [{"close": [240.0, None, 248.0, 250.0, 252.0]}]},
+        }
+    ) == (252.0, 250.0)
+
+    # Single valid close in indicators falls back to chartPreviousClose
+    assert extract_yahoo_price_and_prev_close(
+        {
+            "meta": {"regularMarketPrice": 252.0, "chartPreviousClose": 249.0},
+            "indicators": {"quote": [{"close": [None, 252.0]}]},
+        }
+    ) == (252.0, 249.0)
+
+    # GoldPhysicalRadar fails closed when regularMarketPrice is 0.0 / invalid
+    import json
+    from types import SimpleNamespace
+
+    class _ZeroGldClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def get(self, *_a, **_k):
+            body = json.dumps({"chart": {"result": [{"meta": {"regularMarketPrice": 0.0}}]}}).encode("utf-8")
+            return SimpleNamespace(status_code=200, content=body)
+
+    with patch(
+        "monika.infrastructure.data_ingestion.sources.gold_physical_radar.httpx.Client", return_value=_ZeroGldClient()
+    ):
+        snap = GoldPhysicalRadar.fetch_radar_sync()
+        assert snap.is_available is False

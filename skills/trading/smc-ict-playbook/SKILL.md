@@ -96,7 +96,7 @@ BASE STRUCTURAL SCORE: __ / 14
 [ ] QUANT_STRATEGY_EDGE: StrategyRegistry confirms alpha signal? YES(+2 core / +1 bonus)/NO(0) = __
 [ ] WORKSPACE_OR_PATTERN: Verified user workspace alignment (+/-2) or historical pattern consensus (+1)? = __
 [ ] RR_RATIO_BONUS: Reward-to-Risk >= min_rr_ratio? YES(+1)/NO(0) = __
-[ ] ADR_TARGET_BONUS: TP inside 50-80% ADR band? YES(+1)/NO(0) = __
+[ ] ADR_TARGET_BONUS: TP inside 40-90% ADR band? YES(+1)/NO(0) = __
 
 SESSION MODIFIER: London Prime Open (08:00-11:00 UTC) or NY-London Overlap (13:00-16:00 UTC)? +1. Off-peak (22:00-00:00 UTC)? 0.
 REGIME MODIFIER: ADX < 20 (ranging)? +1 to threshold. ADX > 40? -1 to threshold.
@@ -117,7 +117,7 @@ DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold with net R:R >
 6. **Contra-Macro Setup Adjudication**: When trading against Stage 1 macro ($conf \ge 0.55$), verify Engine 2 (Liquidity Sweep confirmed) and document structural invalidation in `specialist_adjudication` or rationale. High-confluence setups will be automatically routed to the Dialectical Debate Council for investment adjudication.
 
 ## Decision Thresholds & Intraday Range Rules
-- **Take Profit Target Band**: 50%–80% of 5-day ADR (or $\le 1.65\times\text{effective SL max}$), placed at a verified structural target ($R:R \ge 1.50$, target $\approx 1.55\times\text{SL}$).
+- **Take Profit Target Band**: 40%–90% of 5-day ADR (or $\le 1.65\times\text{effective SL max}$), placed at a verified structural target ($R:R \ge 1.50$, target $\approx 1.55\times\text{SL}$).
 - **Stop Loss Sizing & Placement**:
   - SL MUST be anchored to verified structural invalidation (swing high/low, order block boundary) or adopted directly via `adopted_bracket="LONG_OPTION_A"` / `"SHORT_OPTION_B"`.
   - SL Floor: $\ge 1.0\times\text{ ATR}(14, \text{H4})$ for Forex ($\ge 1.2\times\text{ ATR}(14, \text{H4})$ for Gold/Crypto/Oil) to prevent spread or micro-noise stop-outs.

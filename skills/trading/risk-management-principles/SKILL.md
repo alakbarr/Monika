@@ -25,8 +25,8 @@ $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} 
 ## 2. Mandatory Stop Loss & Take Profit Invariants
 - **Structural Placement**: SL MUST be placed strictly beyond a verified swing high/low, Order Block boundary, or FVG invalidation (with a 0.15–0.25x ATR buffer).
 - **ATR Distance Floor**: SL distance MUST be $\ge 1.0\times\text{ ATR}(14, \text{H4})$ (or ADR-harmonized floor $\ge 0.95\times\text{ATR}$ / $\le 50\%$ ADR) to ensure the position is not stopped out by spread or micro-noise.
-- **ADR Distance Ceiling**: Intraday SL distance MUST stay $\le 35\%$ of Daily ADR (or adaptive volatile ceiling $\le \max(50\%\text{ ADR}, 1.35\times\text{ATR}(14, \text{H4}))$).
-- **Take Profit Target Band**: TP must land inside $50\%\text{--}80\%$ of Daily ADR at a verified structural level.
+- **ADR Distance Ceiling**: Intraday SL distance MUST stay $\le 75\%$ of Daily ADR (or adaptive volatile ceiling $\le \max(75\%\text{ ADR}, 1.35\times\text{ATR}(14, \text{H4}))$).
+- **Take Profit Target Band**: TP must land inside $40\%\text{--}90\%$ of Daily ADR at a verified structural level.
 - **Reward-to-Risk (R:R)**: Minimum $1.50:1$ (hard floor for intraday execution); preferred target $1:2.00$ or higher.
 - **SL Tampering Prohibition**: NEVER widen or remove a stop loss post-execution.
 

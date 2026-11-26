@@ -62,7 +62,14 @@ async def _arbitration_conflicts__resolve_signal_conflict(
         "trending_bearish",
         "breakout_expansion",
     )
-    is_ranging_regime = market_regime in ("ranging", "mean_reverting", "choppy")
+    is_ranging_regime = market_regime in (
+        "ranging",
+        "range",
+        "mean_reverting",
+        "choppy",
+        "weak_trend",
+        "squeeze_consolidation",
+    )
     strat_id = quant_strat_id.lower()
     q_tags = set(
         getattr(quant_signal, "tags", []) or (quant_signal.get("tags", []) if isinstance(quant_signal, dict) else [])
@@ -144,9 +151,16 @@ async def _arbitration_conflicts__resolve_signal_conflict(
     is_incubating = _explicit_incubating
 
     is_orthogonal_core = (
-        q_pretrade_profile in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20", "london_gold_brk")
+        q_pretrade_profile in ("equity_d1_mr", "index_d1_ibs", "metals_m15_brk", "metals_h4_don20", "london_gold_brk")
         or (isinstance(q_meta, dict) and bool(q_meta.get("macro_gate_exempt")))
-        or quant_strat_id in ("london_gold_breakout", "asia_brk_metals", "metals_donchian_trend", "connors_rsi2_equity")
+        or quant_strat_id
+        in (
+            "london_gold_breakout",
+            "asia_brk_metals",
+            "metals_donchian_trend",
+            "connors_rsi2_equity",
+            "index_ibs_pullback",
+        )
     )
     is_validated_orthogonal = False
     if is_orthogonal_core and not _explicit_incubating:

@@ -4,7 +4,8 @@
 # ==============================================================================
 
 import logging
-from typing import Any, Tuple
+import math
+from typing import Any, Optional, Tuple
 
 from monika.application.analysis.stages.per_asset.runner_mixins.base import (
     _RunnerComponentBase,
@@ -34,7 +35,8 @@ class PrescreenComponent(_RunnerComponentBase):
         data_port = get_analysis_data_port(session)
         macro_port = get_macro_data_port(session)
         vix_row = None  # NEW: always initialized regardless of branch taken
-        adx_val = None  # NEW
+        adx_val: Optional[float] = None  # NEW
+        h4_atr_val: Optional[float] = None
         skip_qual: dict = {}
         risk_state: dict = {}
         # === NEW: FORCE-ANALYZE ON PRICE MOVEMENT ===
@@ -54,6 +56,8 @@ class PrescreenComponent(_RunnerComponentBase):
                     atr_val = (
                         atr_raw.get("atr", atr_raw.get("value", 0)) if isinstance(atr_raw, dict) else float(atr_raw)
                     )
+                    if atr_val and atr_val > 0:
+                        h4_atr_val = float(atr_val)
                     if atr_val and abs(price_now - price_then) / atr_val >= 0.75:
                         return (
                             True,
@@ -108,6 +112,7 @@ class PrescreenComponent(_RunnerComponentBase):
                                         else float(atr_raw)
                                     )
                                     if atr_val and atr_val > 0:
+                                        h4_atr_val = float(atr_val)
                                         price_delta = abs(float(price_now) - float(ref_price))
                                         if price_delta / atr_val < 0.25:
                                             return (
@@ -152,8 +157,12 @@ class PrescreenComponent(_RunnerComponentBase):
 
                 if adx_row:
                     adx_data = _j.loads(adx_row["value_json"])
-                    adx_val = adx_data.get("adx", 25) if isinstance(adx_data, dict) else float(adx_data)
-                    if adx_val < 10:  # Extremely flat
+                    raw_adx = adx_data.get("adx") if isinstance(adx_data, dict) else adx_data
+                    if raw_adx is not None and not isinstance(raw_adx, bool):
+                        cand_adx = float(raw_adx)
+                        if math.isfinite(cand_adx) and cand_adx >= 0.0:
+                            adx_val = cand_adx
+                    if adx_val is not None and adx_val < 10:  # Extremely flat
                         return (False, f"Quick local check: ADX={adx_val:.1f} < 10 (dead market, no signal value)")
             else:
                 logger.info(
@@ -280,13 +289,24 @@ class PrescreenComponent(_RunnerComponentBase):
             "required": ["reason", "decision"],
         }
 
+        from monika.domain.execution.market_friction import default_friction_for_symbol
+
+        est_spread_pips = float(default_friction_for_symbol(symbol)["spread_pips"])
+        adx_label = (
+            f"{adx_val:.1f} ({'ranging' if adx_val < 15 else ('trending' if adx_val > 25 else 'weak')})"
+            if adx_val is not None
+            else "unavailable"
+        )
+        atr_label = f"{h4_atr_val:.5f}" if h4_atr_val is not None else "unavailable"
+
         prompt = f"""Quick trading opportunity check for {symbol}. Evaluate whether we should proceed with full Stage 2 analysis.
 
 Context:
 - UTC time: {hour}:00, Day: {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][weekday]}
 - Asset type: {"24/7 crypto" if symbol in self.always_open_assets else "forex/commodity"}
 - VIX: {"normal" if not vix_row else (str(round(float(vix_row["close"]), 1)) + (" HIGH" if float(vix_row["close"]) > 22 else " NORMAL"))}
-- ADX: {"ranging" if adx_val is not None and adx_val < 15 else ("trending" if adx_val is not None and adx_val > 25 else "weak")}
+- ADX: {adx_label}
+- H4 ATR: {atr_label} | Est. Spread: {est_spread_pips:.2f} pips
 - Risk state: {"PAUSED" if risk_state and risk_state.get("trading_paused") else "ACTIVE"}
 - Proximity: {nearest_zone_note}
 

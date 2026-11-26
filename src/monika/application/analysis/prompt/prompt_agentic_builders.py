@@ -276,7 +276,7 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
 - Mandatory Queries: Call `get_institutional_data` (fetches precomputed COT signals, raw COT report, retail sentiment, pair-filtered economic calendar, pair-filtered breaking news, and cross-asset correlations).
 - Reasoning Checkpoint:
   * Measure H4 ATR to establish the minimum structural Stop Loss floor (>= 1.0x ATR).
-  * Inspect ADR boundaries for Take Profit ceiling (TP inside [50%, 80%] of 5-day ADR at a verified structural target with R:R >= min_rr_ratio).
+  * Inspect ADR boundaries for Take Profit ceiling (TP inside [40%, 90%] of 5-day ADR at a verified structural target with R:R >= min_rr_ratio).
   * Check institutional and retail positioning to identify crowded trades or contrarian squeezes.
 
 ### PHASE 4: Web Research Escalation Gate (Contradiction & Ambiguity Resolution)

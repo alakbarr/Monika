@@ -473,3 +473,36 @@ class TestVIXFetcher:
                 res = await fetcher.fetch()
             assert res == 0
             assert added == []
+
+    @pytest.mark.asyncio
+    async def test_save_upserts_existing_orm_row_and_normalizes_single_midnight(self):
+        """Verify VIX _save upserts changed ORM rows, ignores non-row scalars, and _save_single normalizes to midnight UTC."""
+        existing_dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        existing_row = VIXData(date=existing_dt, close=18.0)
+        session, added = _make_tracking_session(existing_dates=[existing_row, "ignored_non_row"])
+        fetcher = VIXFetcher(session)
+
+        df_updated = pd.DataFrame({"Close": [21.75]}, index=[pd.Timestamp("2024-01-01")])
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_mt5.MT5VIXFetcher.fetch_vix",
+                new=AsyncMock(return_value=None),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.vix_yfinance.fetch_with_retry",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.vix_yfinance.yf.download", return_value=df_updated),
+        ):
+            res = await fetcher.fetch("5d")
+
+        assert res == 1
+        assert added == []
+        assert existing_row.close == pytest.approx(21.75)
+
+        # _save_single normalizes intraday timestamp to UTC midnight
+        session2, added2 = _make_tracking_session(scalar_one=None)
+        fetcher2 = VIXFetcher(session2)
+        saved_single = await fetcher2._save_single(datetime(2024, 1, 2, 14, 35, 12, tzinfo=timezone.utc), 19.4)
+        assert saved_single == 1
+        assert added2[0].date == datetime(2024, 1, 2, 0, 0, 0, tzinfo=timezone.utc)

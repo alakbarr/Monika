@@ -29,6 +29,7 @@ from typing import Any, Dict, Optional, Tuple
 import httpx
 
 from monika.core.security.ssrf_guard import validate_request_url
+from monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads import extract_yahoo_price_and_prev_close
 
 logger = logging.getLogger("TradingAgent.GoldPhysicalRadar")
 
@@ -67,11 +68,12 @@ class GoldPhysicalRadar:
                     data = json.loads(resp.content.decode("utf-8"))
                     res = data.get("chart", {}).get("result")
                     if res:
-                        meta = res[0].get("meta", {})
-                        price = float(meta.get("regularMarketPrice", 0.0))
-                        prev_close = float(meta.get("chartPreviousClose", price))
-                        vol = float(meta.get("regularMarketVolume", 0.0))
-                        return price, prev_close, vol
+                        parsed = extract_yahoo_price_and_prev_close(res[0])
+                        if parsed is not None:
+                            price, prev_close = parsed
+                            meta = res[0].get("meta", {})
+                            vol = float(meta.get("regularMarketVolume", 0.0) or 0.0)
+                            return price, prev_close, vol
         except Exception as e:
             logger.debug(f"Failed to fetch GLD chart: {e}")
         return None

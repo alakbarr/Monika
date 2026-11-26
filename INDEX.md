@@ -8660,7 +8660,7 @@
 #### `index_ibs_pullback.py`
 - **Path**: [`src/monika/application/analysis/strategies/index_ibs_pullback.py`](src/monika/application/analysis/strategies/index_ibs_pullback.py)
 - **Classes**:
-  - `class IndexIbsPullbackStrategy(EdgeStrategy)`: US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100 & US500.
+  - `class IndexIbsPullbackStrategy(EdgeStrategy)`: US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100, US500 & US30.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
@@ -14953,6 +14953,8 @@
   - `class SovereignYieldSpreads`: Calculates macro sovereign bond yield differentials for FX pairs.
     - `get_spreads_sync() -> Dict[str, Any]` - *Synchronous wrapper around get_spreads().*
     - `async get_spreads(session: Optional[Any]) -> Dict[str, Any]` - *Asynchronously calculates macro yield spreads across core FX pairs.*
+- **Top-Level Functions**:
+  - `extract_yahoo_price_and_prev_close(result_item: dict[str, Any]) -> Optional[Tuple[float, float]]`: Extract (current_price, true_1d_prev_close) from a Yahoo Finance v8 chart result item.
 
 #### `validators.py` - *Backward-compatible re-export facade delegating to `monika.domain.market.feed_validators`.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/validators.py`](src/monika/infrastructure/data_ingestion/sources/validators.py)

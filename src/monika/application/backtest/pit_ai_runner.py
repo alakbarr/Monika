@@ -54,7 +54,7 @@ async def _pit_ai_runner__run_ai_confluence_step(
 
     cfg_settings = eff_settings if eff_settings is not None else self.settings
     cfg_sizer = eff_sizer if eff_sizer is not None else self.sizer
-    cfg_gate = eff_gate if eff_settings is not None else self.gate
+    cfg_gate = eff_gate if eff_gate is not None else self.gate
     ai_trading_cfg = cfg_settings.get("trading", {}) if isinstance(cfg_settings, dict) else {}
     ai_risk_cfg = ai_trading_cfg.get("risk", {}) if isinstance(ai_trading_cfg, dict) else {}
     allow_hedging = bool(ai_trading_cfg.get("allow_hedging", DEFAULT_ALLOW_HEDGING))

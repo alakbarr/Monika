@@ -19,8 +19,8 @@ class DummyRow:
 
 @pytest.mark.asyncio
 async def test_compute_daily_range_context_normal_fx():
-    # 5 days + today
-    now = datetime.now(timezone.utc)
+    # 5 days + today (pinned midday UTC so wall-clock late-NY session never flakes test)
+    now = datetime(2023, 10, 6, 12, 0, tzinfo=timezone.utc)
     today_str = now.isoformat()
     rows = [
         DummyRow(today_str, 1.0490, 1.0500, 1.0480, 1.0490),  # today: 0.0020
@@ -46,7 +46,7 @@ async def test_compute_daily_range_context_normal_fx():
         }
     }
 
-    res = await compute_daily_range_context(mock_session, "EURUSD", settings)
+    res = await compute_daily_range_context(mock_session, "EURUSD", settings, as_of=now)
     assert res["adr"] == pytest.approx(0.0100)
     assert res["target_tp_min_distance"] == pytest.approx(0.0050)
     assert res["target_tp_max_distance"] == pytest.approx(0.0080)

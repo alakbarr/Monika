@@ -42,6 +42,7 @@ DEFAULT_ROUND_TRIP_COSTS: dict[str, float] = {
     "US500": 0.60,
     "US100": 2.50,
     "USTEC": 2.50,
+    "US30": 4.50,
     "BTCUSD": 16.0,
     "ETHUSD": 2.50,
     "SOLUSD": 0.25,

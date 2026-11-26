@@ -130,3 +130,49 @@ async def test_prefetch_sentiment_tools_and_core_warnings(mock_async_session):
         bundle_xbr, res_xbr = await bundler.fetch_bundle("XBRUSD")
         assert not any(call[0] == "get_retail_sentiment" for call in executed_calls)
         assert any(call[0] == "get_fxssi_sentiment" and call[1] == {"symbol": "XBRUSD"} for call in executed_calls)
+
+
+@pytest.mark.asyncio
+async def test_prefetch_recent_news_includes_published_at(mock_async_session):
+    bundler = Stage2DataBundler(mock_async_session)
+
+    async def mock_execute(tool_name, inp):
+        if tool_name == "get_news_items":
+            return {
+                "news": [
+                    {
+                        "title": "Fed signals steady rates",
+                        "currency_tags": "USD",
+                        "source": "reuters",
+                        "published_at": "2026-11-25T14:00:00Z",
+                    }
+                ]
+            }
+        return {"data": "ok"}
+
+    bundler.executor.execute = AsyncMock(side_effect=mock_execute)
+    with (
+        patch(
+            "monika.application.analysis.validators.core_data_validator.CoreDataValidator.validate_and_fetch_core_data",
+            new_callable=AsyncMock,
+            return_value=(True, {}, []),
+        ),
+        patch(
+            "monika.application.validation.data_validator.validate_data_freshness",
+            new_callable=AsyncMock,
+            return_value={"ready": True, "errors": [], "warnings": []},
+        ),
+        patch(
+            "monika.application.validation.data_validator.check_data_coherence",
+            new_callable=AsyncMock,
+            return_value={"coherent": True, "issues": []},
+        ),
+        patch(
+            "monika.infrastructure.ml.timesfm_engine.TimesFMEngine.get_latest_forecast",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+    ):
+        _bundle, res = await bundler.fetch_bundle("EURUSD")
+
+    assert res["recent_news"]["items"][0]["published_at"] == "2026-11-25T14:00:00Z"

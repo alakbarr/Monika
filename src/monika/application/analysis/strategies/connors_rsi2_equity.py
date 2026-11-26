@@ -172,9 +172,18 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
 
         # 1. Causal market trend filter: US500 close > SMA(50)
         spx_closes = np.array([float(b.close) for b in closed_spx], dtype=float)
+        if not np.all(np.isfinite(spx_closes[-60:])) or np.any(spx_closes[-60:] <= 0.0):
+            return self._invalid(symbol, "Non-positive or non-finite US500 close price")
         spx_sma50 = float(np.mean(spx_closes[-50:]))
         if spx_closes[-1] <= spx_sma50:
             return self._invalid(symbol, f"US500 {spx_closes[-1]:.2f} <= SMA50 {spx_sma50:.2f}")
+        spx_rsi2_max = self.cfg.get("spx_rsi2_max")
+        if spx_rsi2_max is not None:
+            spx_rsi2 = _wilder_rsi(spx_closes[-60:], period=2)
+            if spx_rsi2 > float(spx_rsi2_max):
+                return self._invalid(
+                    symbol, f"US500 RSI(2)={spx_rsi2:.1f} > {float(spx_rsi2_max):.0f} (no index stress)"
+                )
 
         # 2. Split / anomaly & finite-price hygiene detector across full SMA150 window
         eq_closes = np.array([float(b.close) for b in closed_eq], dtype=float)
@@ -205,6 +214,9 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         max_atr_pct = float(self.cfg.get("max_atr_pct", 0.12))
         if (atr14 / prev_close) > max_atr_pct:
             return self._invalid(symbol, f"ATR14/Close {atr14 / prev_close:.2%} exceeds {max_atr_pct:.0%} cap")
+        min_atr_pct = float(self.cfg.get("min_atr_pct", 0.0))
+        if (atr14 / prev_close) < min_atr_pct:
+            return self._invalid(symbol, f"ATR14/Close {atr14 / prev_close:.2%} below {min_atr_pct:.0%} floor")
 
         # Pure 1-factor cross-sectional ranking score: 60-day risk-adjusted momentum (SharpeMom60)
         ret60 = float((eq_closes[-1] / eq_closes[-61]) - 1.0)
@@ -254,6 +266,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
                     tick_info = {"ask": ask_px, "bid": bid_px}
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
+        genuine_open = True
         if isinstance(tick_info, dict) and float(tick_info.get("ask", 0.0) or 0.0) > 0:
             open_quote = float(tick_info["ask"])
             bid_px = float(tick_info.get("bid", open_quote) or open_quote)
@@ -264,10 +277,18 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         else:
             open_quote = prev_close
             spread = float(self.cfg.get("assumed_spread_usd", 0.0))
+            genuine_open = False
 
         gap_dist = abs(open_quote - prev_close)
         if gap_dist > 1.5 * atr14:
             return self._invalid(symbol, f"NYSE opening gap {gap_dist:.2f} > 1.5*ATR14 ({1.5 * atr14:.2f})")
+        max_open_gap_atr = self.cfg.get("max_open_gap_atr")
+        if max_open_gap_atr is not None:
+            if not genuine_open:
+                return self._invalid(symbol, "Open-gap filter requires a genuine open quote (fail closed)")
+            gap_atr = (open_quote - prev_close) / atr14
+            if gap_atr > float(max_open_gap_atr):
+                return self._invalid(symbol, f"Open gap {gap_atr:+.2f} ATR > max {float(max_open_gap_atr):+.2f} ATR")
 
         # 6. Concrete bracket geometry: SL = 2.0*ATR14, TP >= 1.5R + 1 tick ($0.01)
         atr_sl_mult = float(self.cfg.get("atr_sl_mult", self.atr_sl_mult))
@@ -315,7 +336,9 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
                 "atr": round(atr14, 4),
                 "rsi2": round(rsi2, 2),
                 "sharpe_mom_60d": sharpe_mom_60d,
-                "ranking_score": sharpe_mom_60d,
+                "ranking_score": (
+                    round(atr14 / prev_close, 6) if self.cfg.get("ranking_mode") == "atr_pct" else sharpe_mom_60d
+                ),
                 "trailing_override": {
                     "mode": "equity_sma5_d1",
                     "max_hold_trading_days": hold_days,

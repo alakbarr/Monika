@@ -165,6 +165,14 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
                     f"currency_bias['USD']={norm_usd}. Contradiction detected -- escalated for adjudication.]"
                 )
                 brief.confidence = min(brief.confidence or 0.7, 0.70)
+            elif (
+                norm_usd in ("", "neutral")
+                and norm_dxy in ("bullish", "bearish")
+                and not judge.get("internal_hallucination_detected")
+                and abs(int(judge.get("bull_arguments_score", 5) or 5) - int(judge.get("bear_arguments_score", 5) or 5))
+                >= 2
+            ):
+                b_data.setdefault("currency_bias", {})["USD"] = norm_dxy
             brief.structured_json = json.dumps(b_data)
         await commit_session(session)
         logger.info(

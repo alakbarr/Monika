@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Optional, Protocol
 
 from monika.application.analytics.paper_position_book import PaperPositionBook, get_paper_initial_balance
+from monika.core.config.settings import get_paper_trading_config
 from monika.core.container import get_container
 from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop
 from monika.domain.market.currency_utils import get_symbol_currencies
@@ -32,6 +33,7 @@ SLIPPAGE_MODEL: dict[str, dict[str, float]] = {
     "XAGUSD": {"normal": 0.015, "news": 0.15, "weekend_open": 0.30, "off_peak": 0.04},
     "US500": {"normal": 0.25, "news": 1.50, "weekend_open": 3.00, "off_peak": 0.50},
     "US100": {"normal": 1.00, "news": 5.00, "weekend_open": 10.00, "off_peak": 2.00},
+    "US30": {"normal": 2.00, "news": 10.00, "weekend_open": 20.00, "off_peak": 4.00},
     "USTEC": {"normal": 1.00, "news": 5.00, "weekend_open": 10.00, "off_peak": 2.00},
     "EURUSD": {"normal": 0.00012, "news": 0.0010, "weekend_open": 0.0020, "off_peak": 0.0003},
     "GBPUSD": {"normal": 0.00018, "news": 0.0015, "weekend_open": 0.0025, "off_peak": 0.0005},
@@ -192,10 +194,10 @@ class PaperFillEvaluator:
         else:
             spread = base_spreads.get(symbol, 0.0003)
 
-        settings = self._settings()
-        pt_cfg = settings.get("trading", {}).get("paper_trading") or settings.get("paper_trading", {})
-        multipliers = pt_cfg.get("spread_multipliers", {}) if isinstance(pt_cfg, dict) else {}
-        multiplier = multipliers.get(symbol, multipliers.get("default", 1.5))
+        pt_cfg = get_paper_trading_config(self._settings())
+        multipliers = pt_cfg.get("spread_multipliers") or {}
+        base_mult = float(pt_cfg.get("spread_realistic_multiplier") or 1.5)
+        multiplier = multipliers.get(symbol, multipliers.get("default", base_mult))
         return float(spread * multiplier)
 
     async def is_news_environment(self, session: object, trade: PaperTradeView, bar_timestamp: datetime | None) -> bool:
@@ -222,12 +224,9 @@ class PaperFillEvaluator:
         """Simulate symmetrical BID/ASK SL and TP touch detection across bars."""
         spread = self._spread(trade.symbol)
         settings = self._settings()
-        try:
-            tp_method = settings.get("paper_trading", {}).get("tp_detection_method", "close_price")
-            sl_conflict = settings.get("paper_trading", {}).get("realistic_sl_tp_conflict", "sl_wins")
-        except Exception:
-            tp_method = "close_price"
-            sl_conflict = "sl_wins"
+        pt_cfg = get_paper_trading_config(settings)
+        tp_method = pt_cfg.get("tp_detection_method", "close_price")
+        sl_conflict = pt_cfg.get("realistic_sl_tp_conflict", "sl_wins")
 
         risk_pct = trade.initial_risk_pct if trade.initial_risk_pct is not None else trade.risk_pct
         if risk_pct is None or float(risk_pct) <= 0.0:

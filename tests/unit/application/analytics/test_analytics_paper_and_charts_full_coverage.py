@@ -1566,7 +1566,7 @@ async def test_paper_position_book_fill_evaluator_and_tracker_full_coverage(
         assert await fe_bare._resolve_init_sl(object(), _MutableTrade(initial_stop_loss=1990.0)) == 1990.0
         assert await fe_bare._bars_since_open(object(), tr_open, "H4") == []
 
-        assert fe.get_realistic_spread("AAPL.US") == pytest.approx(0.03)
+        assert fe.get_realistic_spread("AAPL.US") == pytest.approx(0.04)  # 0.02 x spread_realistic_multiplier 2.0
         assert fe.get_realistic_spread("UNKNOWN") > 0
 
         # is_news_environment
