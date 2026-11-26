@@ -7,6 +7,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
+from monika.core.native.rust_bridge import keltner_channels_f64, wma_f64
+
 
 def detect_rsi_divergence(
     high: pd.Series,
@@ -183,6 +185,15 @@ def compute_wma(close: pd.Series, period: int = 20) -> pd.Series:
     if len(close) < p:
         return pd.Series(np.nan, index=close.index, dtype=float)
 
+    c_arr = (
+        close.to_numpy(dtype=np.float64, copy=False)
+        if isinstance(close, pd.Series)
+        else np.asarray(close, dtype=np.float64)
+    )
+    fast = wma_f64(c_arr, p)
+    if fast is not None:
+        return pd.Series(fast, index=close.index, dtype=float)
+
     weights = np.arange(1, p + 1, dtype=float)
     w = weights / weights.sum()
 
@@ -346,6 +357,29 @@ def compute_keltner_channels(
     w = max(2, min(500, int(window)))
     w_atr = max(2, min(500, int(window_atr)))
     mult = max(0.1, min(20.0, float(multiplier)))
+
+    h_arr = (
+        high.to_numpy(dtype=np.float64, copy=False)
+        if isinstance(high, pd.Series)
+        else np.asarray(high, dtype=np.float64)
+    )
+    l_arr = (
+        low.to_numpy(dtype=np.float64, copy=False) if isinstance(low, pd.Series) else np.asarray(low, dtype=np.float64)
+    )
+    c_arr = (
+        close.to_numpy(dtype=np.float64, copy=False)
+        if isinstance(close, pd.Series)
+        else np.asarray(close, dtype=np.float64)
+    )
+    fast = keltner_channels_f64(h_arr, l_arr, c_arr, window=w, window_atr=w_atr, multiplier=mult)
+    if fast is not None:
+        upper_arr, mid_arr, lower_arr = fast
+        idx = close.index
+        return (
+            pd.Series(upper_arr, index=idx, dtype=float),
+            pd.Series(mid_arr, index=idx, dtype=float),
+            pd.Series(lower_arr, index=idx, dtype=float),
+        )
 
     ma_res = compute_moving_averages(close.astype(float), sma_periods=(), ema_periods=(w,))
     mid = ma_res.get(f"EMA_{w}", pd.Series(np.nan, index=close.index, dtype=float))

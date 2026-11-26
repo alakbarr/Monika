@@ -32,72 +32,19 @@ impl Default for SimulatedTradeOutcome {
     }
 }
 
-/// Simulates forward bar-by-bar execution for a single trade setup.
-///
-/// `future_opens`, `future_highs`, `future_lows`, `future_closes`, `future_timestamps`
-/// must contain the candles strictly AFTER the signal was generated (starting from bar i + 1).
-pub fn simulate_single_trade_outcome(
+fn simulate_single_trade_outcome_validated(
     direction: i32,
     entry_price: f64,
     sl: f64,
     tp: f64,
     slippage_cost: f64,
-    max_hold_bars: usize,
+    max_bars: usize,
     future_opens: &[f64],
     future_highs: &[f64],
     future_lows: &[f64],
     future_closes: &[f64],
     future_timestamps: &[i64],
-) -> Result<SimulatedTradeOutcome, MonikaError> {
-    let n = future_opens.len();
-    if n == 0
-        || n > i32::MAX as usize
-        || future_highs.len() != n
-        || future_lows.len() != n
-        || future_closes.len() != n
-        || future_timestamps.len() != n
-    {
-        return Err(MonikaError::InvalidDimensions(
-            "Future candle slices must have equal, non-zero length".to_string(),
-        ));
-    }
-
-    if direction != 1 && direction != -1 {
-        return Err(MonikaError::InvalidDimensions(
-            "Direction must be 1 (Buy) or -1 (Sell)".to_string(),
-        ));
-    }
-
-    if !entry_price.is_finite()
-        || entry_price <= 0.0
-        || !sl.is_finite()
-        || sl <= 0.0
-        || !tp.is_finite()
-        || tp <= 0.0
-        || !slippage_cost.is_finite()
-        || slippage_cost < 0.0
-    {
-        return Err(MonikaError::InvalidDimensions(
-            "Trade price parameters must be finite and strictly positive, slippage >= 0".to_string(),
-        ));
-    }
-
-    if !future_opens.iter().all(|v| v.is_finite() && *v > 0.0)
-        || !future_highs.iter().all(|v| v.is_finite() && *v > 0.0)
-        || !future_lows.iter().all(|v| v.is_finite() && *v > 0.0)
-        || !future_closes.iter().all(|v| v.is_finite() && *v > 0.0)
-    {
-        return Err(MonikaError::MathError(
-            "Future OHLC slices must contain finite positive prices".to_string(),
-        ));
-    }
-
-    let max_bars = if max_hold_bars == 0 {
-        n
-    } else {
-        std::cmp::min(max_hold_bars, n)
-    };
-
+) -> SimulatedTradeOutcome {
     let mut exit_price = entry_price;
     let mut exit_reason = 2i32; // Default to TimeExit
     let mut exit_time = future_timestamps[0];
@@ -173,16 +120,14 @@ pub fn simulate_single_trade_outcome(
     let risk_dist = (entry_price - sl).abs();
     let r_multiple = if risk_dist > 1e-7 {
         price_diff / risk_dist
-    } else if entry_price > 0.0 {
-        (price_diff / entry_price) * 100.0
     } else {
-        0.0
+        (price_diff / entry_price) * 100.0
     };
 
     let equity_return = r_multiple * 0.01;
     let pnl_pct = r_multiple * 1.0;
 
-    Ok(SimulatedTradeOutcome {
+    SimulatedTradeOutcome {
         exit_price,
         exit_reason,
         bars_held,
@@ -190,7 +135,88 @@ pub fn simulate_single_trade_outcome(
         r_multiple,
         equity_return,
         pnl_pct,
-    })
+    }
+}
+
+/// Simulates forward bar-by-bar execution for a single trade setup.
+///
+/// `future_opens`, `future_highs`, `future_lows`, `future_closes`, `future_timestamps`
+/// must contain the candles strictly AFTER the signal was generated (starting from bar i + 1).
+pub fn simulate_single_trade_outcome(
+    direction: i32,
+    entry_price: f64,
+    sl: f64,
+    tp: f64,
+    slippage_cost: f64,
+    max_hold_bars: usize,
+    future_opens: &[f64],
+    future_highs: &[f64],
+    future_lows: &[f64],
+    future_closes: &[f64],
+    future_timestamps: &[i64],
+) -> Result<SimulatedTradeOutcome, MonikaError> {
+    let n = future_opens.len();
+    if n == 0
+        || n > i32::MAX as usize
+        || future_highs.len() != n
+        || future_lows.len() != n
+        || future_closes.len() != n
+        || future_timestamps.len() != n
+    {
+        return Err(MonikaError::InvalidDimensions(
+            "Future candle slices must have equal, non-zero length".to_string(),
+        ));
+    }
+
+    if direction != 1 && direction != -1 {
+        return Err(MonikaError::InvalidDimensions(
+            "Direction must be 1 (Buy) or -1 (Sell)".to_string(),
+        ));
+    }
+
+    if !entry_price.is_finite()
+        || entry_price <= 0.0
+        || !sl.is_finite()
+        || sl <= 0.0
+        || !tp.is_finite()
+        || tp <= 0.0
+        || !slippage_cost.is_finite()
+        || slippage_cost < 0.0
+    {
+        return Err(MonikaError::InvalidDimensions(
+            "Trade price parameters must be finite and strictly positive, slippage >= 0".to_string(),
+        ));
+    }
+
+    let max_bars = if max_hold_bars == 0 {
+        n
+    } else {
+        std::cmp::min(max_hold_bars, n)
+    };
+
+    if !future_opens.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !future_highs.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !future_lows.iter().all(|v| v.is_finite() && *v > 0.0)
+        || !future_closes.iter().all(|v| v.is_finite() && *v > 0.0)
+    {
+        return Err(MonikaError::MathError(
+            "Future OHLC slices must contain finite positive prices".to_string(),
+        ));
+    }
+
+    Ok(simulate_single_trade_outcome_validated(
+        direction,
+        entry_price,
+        sl,
+        tp,
+        slippage_cost,
+        max_bars,
+        &future_opens[..max_bars],
+        &future_highs[..max_bars],
+        &future_lows[..max_bars],
+        &future_closes[..max_bars],
+        &future_timestamps[..max_bars],
+    ))
 }
 
 /// Batch execution of multiple simulated trades across a single price series.
@@ -278,25 +304,33 @@ pub fn simulate_batch_trade_outcomes(
             continue;
         }
 
-        let future_o = &opens[exec_start..];
-        let future_h = &highs[exec_start..];
-        let future_l = &lows[exec_start..];
-        let future_c = &closes[exec_start..];
-        let future_t = &timestamps[exec_start..];
+        let avail = total_candles - exec_start;
+        let max_bars = if max_hold_bars == 0 {
+            avail
+        } else {
+            std::cmp::min(max_hold_bars, avail)
+        };
 
-        let outcome = simulate_single_trade_outcome(
+        let end = exec_start + max_bars;
+        let future_o = &opens[exec_start..end];
+        let future_h = &highs[exec_start..end];
+        let future_l = &lows[exec_start..end];
+        let future_c = &closes[exec_start..end];
+        let future_t = &timestamps[exec_start..end];
+
+        let outcome = simulate_single_trade_outcome_validated(
             directions[k],
             entry_prices[k],
             sls[k],
             tps[k],
             slippage_cost,
-            max_hold_bars,
+            max_bars,
             future_o,
             future_h,
             future_l,
             future_c,
             future_t,
-        )?;
+        );
 
         outcomes.push(outcome);
     }
@@ -580,5 +614,20 @@ mod tests {
 
         assert!(simulate_batch_trade_outcomes(&[], &sigs, &eps, &sls, &tps, 0.0, 2, &o, &h, &l, &c, &t).is_err());
         assert!(simulate_batch_trade_outcomes(&dirs, &sigs, &eps, &sls, &tps, 0.0, 2, &[], &h, &l, &c, &t).is_err());
+
+        // Batch-vs-single exact equivalence + max_hold_bars=0 coverage
+        let o_eq = [1.10, 1.11, 1.12, 1.13];
+        let h_eq = [1.11, 1.12, 1.13, 1.14];
+        let l_eq = [1.09, 1.10, 1.11, 1.12];
+        let c_eq = [1.105, 1.115, 1.125, 1.135];
+        let t_eq = [1000i64, 1060, 1120, 1180];
+        let s_eq = simulate_single_trade_outcome(1, 1.10, 1.08, 1.15, 0.0, 2, &o_eq[1..], &h_eq[1..], &l_eq[1..], &c_eq[1..], &t_eq[1..]).unwrap();
+        let b_eq = simulate_batch_trade_outcomes(&[1], &[0], &[1.10], &[1.08], &[1.15], 0.0, 2, &o_eq, &h_eq, &l_eq, &c_eq, &t_eq).unwrap();
+        assert_eq!(s_eq.exit_reason, b_eq[0].exit_reason);
+        assert_eq!(s_eq.exit_price, b_eq[0].exit_price);
+        assert_eq!(s_eq.bars_held, b_eq[0].bars_held);
+        assert_eq!(s_eq.exit_timestamp, b_eq[0].exit_timestamp);
+        let b_all = simulate_batch_trade_outcomes(&[1], &[0], &[1.10], &[1.08], &[1.15], 0.0, 0, &o, &h, &l, &c, &t).unwrap();
+        assert_eq!(b_all[0].bars_held, 1);
     }
 }

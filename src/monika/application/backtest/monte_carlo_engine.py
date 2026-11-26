@@ -8,6 +8,7 @@ Menyediakan simulasi bootstrap permutasi trade, stress-test lonjakan slippage & 
 analisis klaster drawdown, serta estimasi probabilitas kebangkrutan (Probability of Ruin).
 """
 
+import math
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -56,6 +57,8 @@ class MonteCarloStressTester:
         # Normalize ruin_drawdown_pct if passed as percentage (e.g. 50.0 -> 0.50)
         if ruin_drawdown_pct > 1.0:
             ruin_drawdown_pct = ruin_drawdown_pct / 100.0
+        if not math.isfinite(ruin_drawdown_pct) or ruin_drawdown_pct < 0.0 or ruin_drawdown_pct > 1.0:
+            raise ValueError("ruin_drawdown_pct must be finite and within [0.0, 1.0] (or [0, 100]%)")
 
         returns_arr = np.array(trade_returns, dtype=float)
         if not np.all(np.isfinite(returns_arr)):
@@ -69,24 +72,34 @@ class MonteCarloStressTester:
         is_block = mode.lower() in ("block_bootstrap", "cbb")
         n = len(returns_arr)
         block_size = max(2, int(np.sqrt(n))) if is_block else 1
+        mode_code = 2 if is_block else (1 if use_replacement else 0)
+        seed_u64 = int(self.rng.integers(0, (1 << 63) - 1))
 
-        if is_block:
-            n_blocks = (n + block_size - 1) // block_size
-            starts = self.rng.integers(0, n, size=(num_simulations, n_blocks))
-            offsets = np.arange(block_size)
-            idx_mat = ((starts[:, :, None] + offsets) % n).reshape(num_simulations, -1)[:, :n]
-            sampled_matrix = returns_arr[idx_mat]
-        elif use_replacement:
-            sampled_matrix = self.rng.choice(returns_arr, size=(num_simulations, n), replace=True)
-        else:
-            sampled_matrix = self.rng.permuted(np.broadcast_to(returns_arr, (num_simulations, n)), axis=1)
+        from monika.core.native.rust_bridge import monte_carlo_simulate_f64
 
-        from monika.core.native.rust_bridge import eval_equity_paths_f64
-
-        fast_res = eval_equity_paths_f64(sampled_matrix, float(initial_equity), float(ruin_drawdown_pct))
+        fast_res = monte_carlo_simulate_f64(
+            returns_arr,
+            num_simulations,
+            float(initial_equity),
+            float(ruin_drawdown_pct),
+            mode_code=mode_code,
+            block_size=block_size,
+            seed=seed_u64,
+        )
         if fast_res is not None:
             simulated_max_dds, final_equities, ruin_count = fast_res
         else:
+            if is_block:
+                n_blocks = (n + block_size - 1) // block_size
+                starts = self.rng.integers(0, n, size=(num_simulations, n_blocks))
+                offsets = np.arange(block_size)
+                idx_mat = ((starts[:, :, None] + offsets) % n).reshape(num_simulations, -1)[:, :n]
+                sampled_matrix = returns_arr[idx_mat]
+            elif use_replacement:
+                sampled_matrix = self.rng.choice(returns_arr, size=(num_simulations, n), replace=True)
+            else:
+                sampled_matrix = self.rng.permuted(np.broadcast_to(returns_arr, (num_simulations, n)), axis=1)
+
             mult_matrix = np.maximum(0.0, 1.0 + sampled_matrix)
             equity_curves = initial_equity * np.cumprod(mult_matrix, axis=1)
             init_col = np.full((num_simulations, 1), initial_equity, dtype=np.float64)

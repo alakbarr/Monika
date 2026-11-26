@@ -14,6 +14,9 @@ import numpy as np
 
 import monika.core.native._ffi_loader as _ffi_loader
 
+_F64_P = ctypes.POINTER(ctypes.c_double)
+_I32_P = ctypes.POINTER(ctypes.c_int32)
+
 _ROLLING_1D_KERNELS: tuple[str, ...] = (
     "monika_ts_rank_f64",
     "monika_decay_linear_f64",
@@ -112,13 +115,12 @@ def _run_1d_window_kernel(
 
     inp_arr = np.ascontiguousarray(arr, dtype=np.float64)
     out_arr = np.full(n, np.nan, dtype=np.float64) if fill_nan else np.empty_like(inp_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
     fn = getattr(lib, fn_name)
     code = fn(
-        inp_arr.ctypes.data_as(f64_p),
+        inp_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(inp_arr)),
         ctypes.c_size_t(int(window) if fill_nan else window),
-        out_arr.ctypes.data_as(f64_p),
+        out_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -142,12 +144,10 @@ def vpin_fractional_f64(
 
     p_arr = np.ascontiguousarray(prices, dtype=np.float64)
     v_arr = np.ascontiguousarray(volumes, dtype=np.float64)
-    if not np.all(np.isfinite(p_arr)) or not np.all(np.isfinite(v_arr)):
-        return None
 
     res = lib.monika_vpin_fractional_f64(
-        p_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-        v_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        p_arr.ctypes.data_as(_F64_P),
+        v_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(p_arr)),
         ctypes.c_double(bucket_volume),
         ctypes.c_size_t(n_buckets),
@@ -176,13 +176,12 @@ def kyle_lambda_ols_f64(
         return None
 
     out_arr = np.zeros(n, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
     code = lib.monika_kyle_lambda_ols_f64(
-        y_arr.ctypes.data_as(f64_p),
-        x_arr.ctypes.data_as(f64_p),
+        y_arr.ctypes.data_as(_F64_P),
+        x_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(window),
-        out_arr.ctypes.data_as(f64_p),
+        out_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -203,16 +202,13 @@ def tick_rule_cvd_f64(
 
     p_arr = np.ascontiguousarray(prices, dtype=np.float64)
     v_arr = np.ascontiguousarray(volumes, dtype=np.float64)
-    if not np.all(np.isfinite(p_arr)) or not np.all(np.isfinite(v_arr)):
-        return None
 
     out_arr = np.zeros(n, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
     code = lib.monika_tick_rule_cvd_f64(
-        p_arr.ctypes.data_as(f64_p),
-        v_arr.ctypes.data_as(f64_p),
+        p_arr.ctypes.data_as(_F64_P),
+        v_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
-        out_arr.ctypes.data_as(f64_p),
+        out_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -252,14 +248,13 @@ def rolling_corr_f64(x: np.ndarray, y: np.ndarray, window: int) -> Optional[np.n
     x_arr = np.ascontiguousarray(x, dtype=np.float64)
     y_arr = np.ascontiguousarray(y, dtype=np.float64)
     out_arr = np.empty_like(x_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_rolling_corr_f64(
-        x_arr.ctypes.data_as(f64_p),
-        y_arr.ctypes.data_as(f64_p),
+        x_arr.ctypes.data_as(_F64_P),
+        y_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(x_arr)),
         ctypes.c_size_t(window),
-        out_arr.ctypes.data_as(f64_p),
+        out_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -306,15 +301,14 @@ def atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
     out_arr = np.empty_like(h_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_atr_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        c_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        c_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(period),
-        out_arr.ctypes.data_as(f64_p),
+        out_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -340,16 +334,15 @@ def bollinger_bands_f64(
     mid_arr = np.empty_like(inp_arr)
     upper_arr = np.empty_like(inp_arr)
     lower_arr = np.empty_like(inp_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_bollinger_bands_f64(
-        inp_arr.ctypes.data_as(f64_p),
+        inp_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(inp_arr)),
         ctypes.c_size_t(period),
         ctypes.c_double(num_std),
-        mid_arr.ctypes.data_as(f64_p),
-        upper_arr.ctypes.data_as(f64_p),
-        lower_arr.ctypes.data_as(f64_p),
+        mid_arr.ctypes.data_as(_F64_P),
+        upper_arr.ctypes.data_as(_F64_P),
+        lower_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -379,16 +372,15 @@ def yang_zhang_f64(
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
     out_arr = np.empty_like(o_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_yang_zhang_f64(
-        o_arr.ctypes.data_as(f64_p),
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        c_arr.ctypes.data_as(f64_p),
+        o_arr.ctypes.data_as(_F64_P),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        c_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(window),
-        out_arr.ctypes.data_as(f64_p),
+        out_arr.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -418,17 +410,16 @@ def stochastic_f64(
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
     out_k = np.empty_like(h_arr)
     out_d = np.empty_like(h_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_stochastic_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        c_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        c_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(k_period),
         ctypes.c_size_t(d_period),
-        out_k.ctypes.data_as(f64_p),
-        out_d.ctypes.data_as(f64_p),
+        out_k.ctypes.data_as(_F64_P),
+        out_d.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -456,17 +447,16 @@ def macd_f64(
     out_macd = np.empty_like(c_arr)
     out_signal = np.empty_like(c_arr)
     out_hist = np.empty_like(c_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_macd_f64(
-        c_arr.ctypes.data_as(f64_p),
+        c_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(fast_period),
         ctypes.c_size_t(slow_period),
         ctypes.c_size_t(signal_period),
-        out_macd.ctypes.data_as(f64_p),
-        out_signal.ctypes.data_as(f64_p),
-        out_hist.ctypes.data_as(f64_p),
+        out_macd.ctypes.data_as(_F64_P),
+        out_signal.ctypes.data_as(_F64_P),
+        out_hist.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -509,16 +499,15 @@ def donchian_f64(
     out_upper = np.empty_like(h_arr)
     out_lower = np.empty_like(l_arr)
     out_mid = np.empty_like(h_arr)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_donchian_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(h_arr)),
         ctypes.c_size_t(window),
-        out_upper.ctypes.data_as(f64_p),
-        out_lower.ctypes.data_as(f64_p),
-        out_mid.ctypes.data_as(f64_p),
+        out_upper.ctypes.data_as(_F64_P),
+        out_lower.ctypes.data_as(_F64_P),
+        out_mid.ctypes.data_as(_F64_P),
     )
     if code != 0:
         return None
@@ -558,17 +547,16 @@ def supertrend_f64(
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
     out_st = np.empty_like(c_arr)
     out_dir = np.empty(n, dtype=np.int32)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_supertrend_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        c_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        c_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(period),
         ctypes.c_double(multiplier),
-        out_st.ctypes.data_as(f64_p),
-        out_dir.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        out_st.ctypes.data_as(_F64_P),
+        out_dir.ctypes.data_as(_I32_P),
     )
     if code != 0:
         return None
@@ -632,13 +620,12 @@ def dtw_distance_f64(
 
     a_arr = np.ascontiguousarray(series_a, dtype=np.float64)
     b_arr = np.ascontiguousarray(series_b, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
     out_dist = ctypes.c_double(0.0)
 
     res = lib.monika_dtw_distance_f64(
-        a_arr.ctypes.data_as(f64_p),
+        a_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(a_arr)),
-        b_arr.ctypes.data_as(f64_p),
+        b_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(b_arr)),
         ctypes.c_size_t(int(radius)),
         ctypes.byref(out_dist),
@@ -681,17 +668,16 @@ def adx_f64(
     out_adx = np.full(n, np.nan, dtype=np.float64)
     out_plus_di = np.full(n, np.nan, dtype=np.float64)
     out_minus_di = np.full(n, np.nan, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     res = lib.monika_adx_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        c_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        c_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(int(period)),
-        out_adx.ctypes.data_as(f64_p),
-        out_plus_di.ctypes.data_as(f64_p),
-        out_minus_di.ctypes.data_as(f64_p),
+        out_adx.ctypes.data_as(_F64_P),
+        out_plus_di.ctypes.data_as(_F64_P),
+        out_minus_di.ctypes.data_as(_F64_P),
     )
     if res != 0:
         return None

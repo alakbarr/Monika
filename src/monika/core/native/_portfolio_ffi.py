@@ -15,6 +15,11 @@ import numpy as np
 import monika.core.native._ffi_loader as _ffi_loader
 from monika.core.native._ffi_loader import CPerformanceSummaryMetrics
 
+_F64_P = ctypes.POINTER(ctypes.c_double)
+_I64_P = ctypes.POINTER(ctypes.c_int64)
+_USIZE_P = ctypes.POINTER(ctypes.c_size_t)
+_CPERF_P = ctypes.POINTER(CPerformanceSummaryMetrics)
+
 
 def register_signatures(lib: ctypes.CDLL) -> None:
     """Register ctypes argtypes and restype for portfolio, market data, and ring-buffer kernels."""
@@ -162,23 +167,18 @@ def cscv_pbo_from_chunks_f64(
     if np.any(combos_arr >= n_partitions):
         return None
 
-    if not np.all(np.isfinite(sums_arr)) or not np.all(np.isfinite(sq_sums_arr)):
-        return None
-
     out_ranks = np.zeros(n_combos, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
-    usize_p = ctypes.POINTER(ctypes.c_size_t)
 
     underperforming = lib.monika_cscv_pbo_from_chunks_f64(
-        sums_arr.ctypes.data_as(f64_p),
-        sq_sums_arr.ctypes.data_as(f64_p),
-        counts_arr.ctypes.data_as(usize_p),
+        sums_arr.ctypes.data_as(_F64_P),
+        sq_sums_arr.ctypes.data_as(_F64_P),
+        counts_arr.ctypes.data_as(_USIZE_P),
         ctypes.c_size_t(n_partitions),
         ctypes.c_size_t(n_strats),
-        combos_arr.ctypes.data_as(usize_p),
+        combos_arr.ctypes.data_as(_USIZE_P),
         ctypes.c_size_t(n_combos),
         ctypes.c_size_t(half_s),
-        out_ranks.ctypes.data_as(f64_p),
+        out_ranks.ctypes.data_as(_F64_P),
     )
     if underperforming < 0:
         return None
@@ -204,13 +204,12 @@ def solve_risk_parity_f64(
     n = cov_matrix.shape[0]
     cov_arr = np.ascontiguousarray(cov_matrix, dtype=np.float64)
     out_weights = np.zeros(n, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     res = lib.monika_solve_risk_parity_f64(
-        cov_arr.ctypes.data_as(f64_p),
+        cov_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(int(max_iter)),
-        out_weights.ctypes.data_as(f64_p),
+        out_weights.ctypes.data_as(_F64_P),
     )
     if res != 0:
         return None
@@ -256,22 +255,19 @@ def solve_turnover_aware_f64(
     grp_caps_arr = np.ascontiguousarray(group_caps, dtype=np.float64)
     out_weights = np.zeros(n, dtype=np.float64)
 
-    f64_p = ctypes.POINTER(ctypes.c_double)
-    usize_p = ctypes.POINTER(ctypes.c_size_t)
-
     res = lib.monika_solve_turnover_aware_f64(
-        r_arr.ctypes.data_as(f64_p),
-        cov_arr.ctypes.data_as(f64_p),
-        w_prev_arr.ctypes.data_as(f64_p),
-        bounds_arr.ctypes.data_as(f64_p),
-        grp_idx_arr.ctypes.data_as(usize_p),
-        grp_caps_arr.ctypes.data_as(f64_p),
+        r_arr.ctypes.data_as(_F64_P),
+        cov_arr.ctypes.data_as(_F64_P),
+        w_prev_arr.ctypes.data_as(_F64_P),
+        bounds_arr.ctypes.data_as(_F64_P),
+        grp_idx_arr.ctypes.data_as(_USIZE_P),
+        grp_caps_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(grp_caps_arr)),
         ctypes.c_size_t(n),
         ctypes.c_double(float(churn_penalty)),
         ctypes.c_double(float(lambda_risk)),
         ctypes.c_size_t(int(max_iter)),
-        out_weights.ctypes.data_as(f64_p),
+        out_weights.ctypes.data_as(_F64_P),
     )
     if res != 0:
         return None
@@ -298,10 +294,9 @@ def correlation_edge_density_f64(
 
     mat_arr = np.ascontiguousarray(returns_matrix, dtype=np.float64)
     out_density = ctypes.c_double(0.0)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     res = lib.monika_correlation_edge_density_f64(
-        mat_arr.ctypes.data_as(f64_p),
+        mat_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(t_rows),
         ctypes.c_size_t(m_cols),
         ctypes.c_double(float(threshold)),
@@ -359,24 +354,21 @@ def resample_candles_f64(
     out_c = np.zeros(max_out, dtype=np.float64)
     out_v = np.zeros(max_out, dtype=np.float64)
 
-    i64_p = ctypes.POINTER(ctypes.c_int64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
-
     count = lib.monika_resample_candles_f64(
-        ts_arr.ctypes.data_as(i64_p),
-        o_arr.ctypes.data_as(f64_p),
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        c_arr.ctypes.data_as(f64_p),
-        v_arr.ctypes.data_as(f64_p),
+        ts_arr.ctypes.data_as(_I64_P),
+        o_arr.ctypes.data_as(_F64_P),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        c_arr.ctypes.data_as(_F64_P),
+        v_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(int(factor)),
-        out_ts.ctypes.data_as(i64_p),
-        out_o.ctypes.data_as(f64_p),
-        out_h.ctypes.data_as(f64_p),
-        out_l.ctypes.data_as(f64_p),
-        out_c.ctypes.data_as(f64_p),
-        out_v.ctypes.data_as(f64_p),
+        out_ts.ctypes.data_as(_I64_P),
+        out_o.ctypes.data_as(_F64_P),
+        out_h.ctypes.data_as(_F64_P),
+        out_l.ctypes.data_as(_F64_P),
+        out_c.ctypes.data_as(_F64_P),
+        out_v.ctypes.data_as(_F64_P),
         ctypes.c_size_t(max_out),
     )
     if count <= 0:
@@ -483,18 +475,16 @@ class NativeRingBufferHandle:
         out_l = np.empty(max_out, dtype=np.float64)
         out_c = np.empty(max_out, dtype=np.float64)
         out_v = np.empty(max_out, dtype=np.float64)
-        i64_p = ctypes.POINTER(ctypes.c_int64)
-        f64_p = ctypes.POINTER(ctypes.c_double)
         actual = int(
             self._lib.monika_ring_buffer_get_latest_arrays(
                 self._ptr,
                 ctypes.c_size_t(max_out),
-                out_ts.ctypes.data_as(i64_p),
-                out_o.ctypes.data_as(f64_p),
-                out_h.ctypes.data_as(f64_p),
-                out_l.ctypes.data_as(f64_p),
-                out_c.ctypes.data_as(f64_p),
-                out_v.ctypes.data_as(f64_p),
+                out_ts.ctypes.data_as(_I64_P),
+                out_o.ctypes.data_as(_F64_P),
+                out_h.ctypes.data_as(_F64_P),
+                out_l.ctypes.data_as(_F64_P),
+                out_c.ctypes.data_as(_F64_P),
+                out_v.ctypes.data_as(_F64_P),
                 ctypes.c_size_t(max_out),
             )
         )
@@ -535,13 +525,12 @@ def sim_align_timeframes_i64(
         p_arr = np.ascontiguousarray(primary_timestamps, dtype=np.int64)
         s_arr = np.ascontiguousarray(secondary_timestamps, dtype=np.int64)
         out = np.full(n_p, -1, dtype=np.int64)
-        i64_p = ctypes.POINTER(ctypes.c_int64)
         res = lib.monika_sim_align_timeframes_i64(
-            p_arr.ctypes.data_as(i64_p),
+            p_arr.ctypes.data_as(_I64_P),
             ctypes.c_size_t(n_p),
-            s_arr.ctypes.data_as(i64_p),
+            s_arr.ctypes.data_as(_I64_P),
             ctypes.c_size_t(n_s),
-            out.ctypes.data_as(i64_p),
+            out.ctypes.data_as(_I64_P),
         )
         if res == 0:
             return out
@@ -570,16 +559,13 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
     if n == 0:
         return None
     r_arr = np.asarray(returns, dtype=np.float64)
-    if not np.all(np.isfinite(r_arr)):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None and hasattr(lib, "monika_sim_performance_summary_f64"):
-        f64_p = ctypes.POINTER(ctypes.c_double)
         c_metrics = CPerformanceSummaryMetrics()
         r_arr_c = np.ascontiguousarray(r_arr, dtype=np.float64)
         res = lib.monika_sim_performance_summary_f64(
-            r_arr_c.ctypes.data_as(f64_p),
+            r_arr_c.ctypes.data_as(_F64_P),
             ctypes.c_size_t(n),
             ctypes.byref(c_metrics),
         )
@@ -600,6 +586,8 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
         return None
 
     # Python fallback
+    if not np.all(np.isfinite(r_arr)):
+        return None
     r_arr = np.asarray(returns, dtype=np.float64)
     wins = r_arr[r_arr > 0.0]
     losses = r_arr[r_arr < 0.0]
@@ -651,22 +639,19 @@ def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarra
     if n == 0:
         return None
     r_arr = np.asarray(returns, dtype=np.float64)
-    if not np.all(np.isfinite(r_arr)):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None and hasattr(lib, "monika_sim_equity_and_drawdown_f64"):
-        f64_p = ctypes.POINTER(ctypes.c_double)
         r_arr_c = np.ascontiguousarray(r_arr, dtype=np.float64)
         out_equity = np.zeros(n, dtype=np.float64)
         out_drawdown = np.zeros(n, dtype=np.float64)
         max_dd = ctypes.c_double(0.0)
 
         res = lib.monika_sim_equity_and_drawdown_f64(
-            r_arr_c.ctypes.data_as(f64_p),
+            r_arr_c.ctypes.data_as(_F64_P),
             ctypes.c_size_t(n),
-            out_equity.ctypes.data_as(f64_p),
-            out_drawdown.ctypes.data_as(f64_p),
+            out_equity.ctypes.data_as(_F64_P),
+            out_drawdown.ctypes.data_as(_F64_P),
             ctypes.byref(max_dd),
         )
         if res == 0:
@@ -674,6 +659,8 @@ def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarra
         return None
 
     # Python fallback
+    if not np.all(np.isfinite(r_arr)):
+        return None
     r_arr = np.asarray(returns, dtype=np.float64)
     out_equity = np.zeros(n, dtype=np.float64)
     out_drawdown = np.zeros(n, dtype=np.float64)

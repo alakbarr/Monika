@@ -61,21 +61,14 @@ class CandleRingBuffer:
         self._size: int = 0
         self._write_idx: int = 0
         self._lock = threading.RLock()
-        self._native_buf: Optional[Any] = None
-        try:
-            from monika.core.native.rust_bridge import create_native_ring_buffer
-
-            self._native_buf = create_native_ring_buffer(capacity)
-        except Exception:
-            self._native_buf = None
 
     def __len__(self) -> int:
         return self._size
 
     @property
     def is_native_accelerated(self) -> bool:
-        """Indicates if this buffer is backed by compiled Rust native ring buffer."""
-        return self._native_buf is not None
+        """Indicates if this buffer uses a separate native ring handle (False: single zero-copy NumPy buffer)."""
+        return False
 
     @property
     def size(self) -> int:
@@ -91,10 +84,6 @@ class CandleRingBuffer:
         with self._lock:
             if self._size == 0:
                 return None
-            if self._native_buf is not None:
-                native_ts = self._native_buf.latest_timestamp()
-                if native_ts is not None:
-                    return native_ts
             last_idx = (self._write_idx - 1) % self.capacity
             return int(self._buffer["timestamp"][last_idx])
 
@@ -102,8 +91,6 @@ class CandleRingBuffer:
         with self._lock:
             self._size = 0
             self._write_idx = 0
-            if self._native_buf is not None:
-                self._native_buf.clear()
             self._buffer.fill(0)
 
     def append_or_update(
@@ -135,23 +122,11 @@ class CandleRingBuffer:
             raise ValueError(f"Invalid candle OHLCV values: o={open_}, h={high}, l={low}, c={close}, v={volume}")
 
         with self._lock:
-            last_ts = self.latest_timestamp
-            if last_ts is not None and ts_sec < last_ts:
-                raise ValueError(f"Out-of-order candle timestamp {ts_sec} < latest {last_ts}")
-
-            if self._native_buf is not None:
-                effective_vol = float(volume)
-                if last_ts is not None and last_ts == ts_sec and effective_vol == 0.0:
-                    existing = np.empty(1, dtype=CANDLE_DTYPE)
-                    if self._native_buf.get_latest_candles(1, existing) == 1:
-                        effective_vol = float(existing["volume"][0])
-                self._native_buf.append_or_update(ts_sec, open_, high, low, close, effective_vol)
-                self._size = self._native_buf.size()
-                return
-
             if self._size > 0:
                 last_idx = (self._write_idx - 1) % self.capacity
                 last_buf_ts = int(self._buffer["timestamp"][last_idx])
+                if ts_sec < last_buf_ts:
+                    raise ValueError(f"Out-of-order candle timestamp {ts_sec} < latest {last_buf_ts}")
                 if last_buf_ts == ts_sec:
                     # In-place update of current forming bar; preserve positive volume on zero-volume ticks
                     self._buffer["high"][last_idx] = max(self._buffer["high"][last_idx], high)
@@ -217,11 +192,6 @@ class CandleRingBuffer:
             actual = min(count, self._size)
             if actual == 0:
                 return np.empty(0, dtype=CANDLE_DTYPE)
-
-            if self._native_buf is not None:
-                out = np.empty(actual, dtype=CANDLE_DTYPE)
-                read_count = self._native_buf.get_latest_candles(actual, out)
-                return out[:read_count].copy()
 
             if self._size < self.capacity:
                 # Buffer has not wrapped yet

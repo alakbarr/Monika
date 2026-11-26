@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from monika.core.native.rust_bridge import atr_f64
 from monika.domain.indicators.polars_indicators import compute_atr_polars
 
 logger = logging.getLogger(__name__)
@@ -83,12 +84,14 @@ def _causal_atr_array(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, p
             np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1])),
         )
 
-    out = np.asarray(pd.Series(tr, dtype=float).expanding(min_periods=1).mean(), dtype=np.float64).copy()
+    out = np.cumsum(tr) / np.arange(1, n + 1, dtype=np.float64)
     if n >= period:
-        import polars as pl
+        wilder = atr_f64(highs, lows, closes, period)
+        if wilder is None:
+            import polars as pl
 
-        pl_df = pl.DataFrame({"high": highs, "low": lows, "close": closes})
-        wilder = compute_atr_polars(pl_df, period=period).to_numpy()
+            pl_df = pl.DataFrame({"high": highs, "low": lows, "close": closes})
+            wilder = compute_atr_polars(pl_df, period=period).to_numpy()
         valid = np.isfinite(wilder)
         out[valid] = wilder[valid]
     return out

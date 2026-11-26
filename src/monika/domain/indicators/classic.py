@@ -23,6 +23,7 @@ from monika.core.native.rust_bridge import (
     bollinger_bands_f64,
     ema_f64,
     macd_f64,
+    rolling_corr_f64,
     rsi_f64,
     sma_f64,
     stochastic_f64,
@@ -94,6 +95,9 @@ def compute_lag1_autocorrelation(close: pd.Series, window: int = 20) -> pd.Serie
 
     returns = close.astype(float).pct_change(fill_method=None)
     r_lag = returns.shift(1)
+    fast = rolling_corr_f64(returns.to_numpy(dtype=np.float64), r_lag.to_numpy(dtype=np.float64), window)
+    if fast is not None:
+        return pd.Series(fast, index=close.index, dtype=float)
     ac1 = returns.rolling(window).corr(r_lag).clip(-1.0, 1.0)
     return pd.Series(ac1, index=close.index, dtype=float)
 

@@ -173,6 +173,94 @@ pub fn monte_carlo_simulate(
     })
 }
 
+struct McPathTracker {
+    eq: f64,
+    running_max: f64,
+    max_dd: f64,
+    min_eq: f64,
+    overflowed: bool,
+    log_eq: f64,
+    max_log_eq: f64,
+}
+
+impl McPathTracker {
+    #[inline]
+    fn new(initial_equity: f64) -> Self {
+        Self {
+            eq: initial_equity,
+            running_max: initial_equity,
+            max_dd: 0.0,
+            min_eq: initial_equity,
+            overflowed: false,
+            log_eq: 0.0,
+            max_log_eq: 0.0,
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, r: f64) {
+        let mult = (1.0 + r).max(0.0);
+        if mult == 0.0 {
+            self.eq = 0.0;
+            self.min_eq = 0.0;
+            self.max_dd = 1.0;
+            self.overflowed = false;
+            return;
+        }
+        if !self.overflowed {
+            let next_eq = self.eq * mult;
+            if next_eq.is_finite() {
+                self.eq = next_eq;
+                if self.eq > self.running_max {
+                    self.running_max = self.eq;
+                }
+                if self.eq < self.min_eq {
+                    self.min_eq = self.eq;
+                }
+                if self.running_max > 0.0 {
+                    let dd = (self.running_max - self.eq) / self.running_max;
+                    if dd > self.max_dd {
+                        self.max_dd = dd;
+                    }
+                }
+                return;
+            }
+            self.overflowed = true;
+            self.log_eq = self.eq.ln() + mult.ln();
+            self.max_log_eq = self.running_max.ln().max(self.log_eq);
+        } else {
+            self.log_eq += mult.ln();
+            if self.log_eq > self.max_log_eq {
+                self.max_log_eq = self.log_eq;
+            }
+        }
+        let dd = 1.0 - (self.log_eq - self.max_log_eq).exp();
+        if dd > self.max_dd {
+            self.max_dd = dd;
+        }
+        if self.log_eq < 709.78 {
+            let cur_eq = self.log_eq.exp();
+            if cur_eq < self.min_eq {
+                self.min_eq = cur_eq;
+            }
+        }
+    }
+
+    #[inline]
+    fn finish(&self) -> (f64, f64, f64) {
+        let final_eq = if self.overflowed {
+            if self.log_eq >= 709.78 {
+                f64::MAX
+            } else {
+                self.log_eq.exp()
+            }
+        } else {
+            self.eq
+        };
+        (final_eq, self.max_dd, self.min_eq)
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn monika_monte_carlo_simulate_f64(
     returns_ptr: *const f64,
@@ -218,10 +306,7 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
     let b_size = block_size.max(2).min(n_trades);
 
     for sim in 0..num_simulations {
-        let mut eq = initial_equity;
-        let mut running_max = initial_equity;
-        let mut max_dd = 0.0_f64;
-        let mut min_eq = initial_equity;
+        let mut tracker = McPathTracker::new(initial_equity);
 
         if mode_code == 0 {
             // Permutation (Fisher-Yates in-place shuffle)
@@ -230,45 +315,12 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
                 buf.swap(i, j);
             }
             for &r in &buf {
-                let mult = (1.0 + r).max(0.0);
-                eq *= mult;
-                if !eq.is_finite() {
-                    return -1;
-                }
-                if eq > running_max {
-                    running_max = eq;
-                }
-                if eq < min_eq {
-                    min_eq = eq;
-                }
-                if running_max > 0.0 {
-                    let dd = (running_max - eq) / running_max;
-                    if dd > max_dd {
-                        max_dd = dd;
-                    }
-                }
+                tracker.step(r);
             }
         } else if mode_code == 1 {
             // Bootstrap with replacement
             for _ in 0..n_trades {
-                let r = returns[rng.next_usize(n_trades)];
-                let mult = (1.0 + r).max(0.0);
-                eq *= mult;
-                if !eq.is_finite() {
-                    return -1;
-                }
-                if eq > running_max {
-                    running_max = eq;
-                }
-                if eq < min_eq {
-                    min_eq = eq;
-                }
-                if running_max > 0.0 {
-                    let dd = (running_max - eq) / running_max;
-                    if dd > max_dd {
-                        max_dd = dd;
-                    }
-                }
+                tracker.step(returns[rng.next_usize(n_trades)]);
             }
         } else {
             // Circular Block Bootstrap
@@ -279,30 +331,14 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
                     if generated >= n_trades {
                         break;
                     }
-                    let r = returns[(start_idx + b) % n_trades];
-                    let mult = (1.0 + r).max(0.0);
-                    eq *= mult;
-                    if !eq.is_finite() {
-                        return -1;
-                    }
-                    if eq > running_max {
-                        running_max = eq;
-                    }
-                    if eq < min_eq {
-                        min_eq = eq;
-                    }
-                    if running_max > 0.0 {
-                        let dd = (running_max - eq) / running_max;
-                        if dd > max_dd {
-                            max_dd = dd;
-                        }
-                    }
+                    tracker.step(returns[(start_idx + b) % n_trades]);
                     generated += 1;
                 }
             }
         }
 
-        out_final_eqs[sim] = eq;
+        let (final_eq, max_dd, min_eq) = tracker.finish();
+        out_final_eqs[sim] = final_eq;
         out_max_dds[sim] = max_dd * 100.0;
         if max_dd >= ruin_drawdown_pct || min_eq < ruin_barrier {
             ruin_count += 1;
@@ -378,10 +414,36 @@ mod tests {
             assert_eq!(monika_monte_carlo_simulate_f64(bad_rets.as_ptr(), 3, 2, 100.0, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
         }
 
-        // Eq overflow to Inf from huge initial_equity * return
+        // Eq overflow to Inf in eval_equity_paths_f64 -> -1; monte_carlo_simulate_f64 uses log-space overflow guard
         let huge_rets = [1e10, 1e10];
         assert_eq!(monika_eval_equity_paths_f64(huge_rets.as_ptr(), 1, 2, 1e300, 0.5, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
-        assert_eq!(monika_monte_carlo_simulate_f64(huge_rets.as_ptr(), 2, 1, 1e300, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), -1);
+        assert_eq!(monika_monte_carlo_simulate_f64(huge_rets.as_ptr(), 2, 1, 1e300, 0.5, 0, 2, 42, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), 0);
+        assert_eq!(eqs[0], f64::MAX);
+        assert!(dds[0].is_finite());
+
+        // Extreme compounding [0.99; 1000] and post-overflow drawdown + recovery below 709.78 + mult == 0 wipeout
+        let extreme = [0.99; 1000];
+        assert_eq!(monika_monte_carlo_simulate_f64(extreme.as_ptr(), extreme.len(), 2, 10000.0, 0.5, 0, 2, 7, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), 0);
+        assert!(eqs.iter().all(|v| v.is_finite()) && dds.iter().all(|v| v.is_finite()));
+
+        let overflow_recover = [1e10, 1e10, -0.5, -0.999999999999];
+        let mut dds_ov = [0.0; 24];
+        let mut eqs_ov = [0.0; 24];
+        assert_eq!(monika_monte_carlo_simulate_f64(overflow_recover.as_ptr(), overflow_recover.len(), 24, 1e300, 0.5, 0, 2, 9, dds_ov.as_mut_ptr(), eqs_ov.as_mut_ptr(), &mut ruin), 0);
+        // Deterministic McPathTracker unit assertions covering overflow, post-overflow step, recovery < 709.78, and wipeout
+        let mut tracker = McPathTracker::new(1e300);
+        tracker.step(1e10);
+        tracker.step(1e10);
+        tracker.step(-0.9999999999999999);
+        tracker.step(-0.999999);
+        let (rec_eq, rec_dd, rec_min) = tracker.finish();
+        assert!(rec_eq.is_finite() && rec_eq < f64::MAX && rec_dd > 0.0 && rec_min < 1e300);
+
+        let wipeout = [-1.0, 0.5];
+        assert_eq!(monika_monte_carlo_simulate_f64(wipeout.as_ptr(), wipeout.len(), 1, 100.0, 0.5, 1, 2, 11, dds.as_mut_ptr(), eqs.as_mut_ptr(), &mut ruin), 0);
+        assert_eq!(eqs[0], 0.0);
+        assert!((dds[0] - 100.0).abs() < 1e-9);
+        assert_eq!(ruin, 1);
 
         assert!(eval_equity_paths(&returns, usize::MAX, 2, 100.0, 0.5).is_err());
         assert!(eval_equity_paths(&returns, 0, 0, 100.0, 0.5).is_err());

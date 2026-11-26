@@ -1,28 +1,38 @@
 use std::slice;
 use crate::error::{MonikaError, Result};
 
-pub fn project_vector_bounded_simplex_rs(v: &[f64], upper_bounds: &[f64], out_w: &mut [f64]) {
+pub fn project_vector_bounded_simplex_rs(v: &[f64], upper_bounds: &[f64], out_w: &mut [f64]) -> Result<()> {
     let n = v.len();
     if n == 0 {
-        return;
+        return Ok(());
     }
-    let u_sum: f64 = upper_bounds.iter().sum();
+    if upper_bounds.len() < n || out_w.len() < n {
+        return Err(MonikaError::InvalidDimensions("Slice length mismatch in simplex projection".into()));
+    }
+    if v.iter().any(|x| !x.is_finite()) || upper_bounds[..n].iter().any(|x| !x.is_finite() || *x < 0.0) {
+        return Err(MonikaError::MathError("Non-finite or negative bound in simplex projection".into()));
+    }
+    let u_sum: f64 = upper_bounds[..n].iter().sum();
     if u_sum < 1.0 - 1e-9 {
         if u_sum > 0.0 {
             for i in 0..n {
                 out_w[i] = upper_bounds[i] / u_sum;
             }
         } else {
-            out_w.fill(1.0 / (n as f64));
+            out_w[..n].fill(1.0 / (n as f64));
         }
-        return;
+        return Ok(());
     }
 
     let mut min_v = f64::INFINITY;
     let mut max_v = f64::NEG_INFINITY;
     for &val in v {
-        if val < min_v { min_v = val; }
-        if val > max_v { max_v = val; }
+        if val < min_v {
+            min_v = val;
+        }
+        if val > max_v {
+            max_v = val;
+        }
     }
     let mut low = min_v - 2.0;
     let mut high = max_v + 2.0;
@@ -56,8 +66,9 @@ pub fn project_vector_bounded_simplex_rs(v: &[f64], upper_bounds: &[f64], out_w:
             out_w[i] /= sum_w;
         }
     } else {
-        out_w.fill(1.0 / (n as f64));
+        out_w[..n].fill(1.0 / (n as f64));
     }
+    Ok(())
 }
 
 pub fn project_with_groups_rs(
@@ -68,9 +79,9 @@ pub fn project_with_groups_rs(
     num_groups: usize,
     n: usize,
     out_w: &mut [f64],
-) {
+) -> Result<()> {
     let mut temp = vec![0.0; n];
-    project_vector_bounded_simplex_rs(w_in, asset_bounds, &mut temp);
+    project_vector_bounded_simplex_rs(w_in, asset_bounds, &mut temp)?;
 
     let mut headroom = vec![0.0; n];
     for _ in 0..20 {
@@ -129,7 +140,7 @@ pub fn project_with_groups_rs(
         }
     }
 
-    project_vector_bounded_simplex_rs(&temp, asset_bounds, out_w);
+    project_vector_bounded_simplex_rs(&temp, asset_bounds, out_w)
 }
 
 /// Turnover-Aware Quadratic Utility Optimizer.
@@ -175,7 +186,7 @@ pub fn solve_turnover_aware(
     }
 
     let mut w = vec![0.0; n];
-    project_with_groups_rs(w_prev, asset_bounds, group_indices, group_caps, num_groups, n, &mut w);
+    project_with_groups_rs(w_prev, asset_bounds, group_indices, group_caps, num_groups, n, &mut w)?;
 
     let mut grad = vec![0.0; n];
     let mut w_next = vec![0.0; n];
@@ -203,11 +214,11 @@ pub fn solve_turnover_aware(
             w_next[i] = w[i] - step_size * grad[i];
         }
 
-        project_with_groups_rs(&w_next, asset_bounds, group_indices, group_caps, num_groups, n, &mut w);
+        project_with_groups_rs(&w_next, asset_bounds, group_indices, group_caps, num_groups, n, &mut w)?;
     }
 
     let mut out_weights = vec![0.0; n];
-    project_with_groups_rs(&w, asset_bounds, group_indices, group_caps, num_groups, n, &mut out_weights);
+    project_with_groups_rs(&w, asset_bounds, group_indices, group_caps, num_groups, n, &mut out_weights)?;
 
     Ok(out_weights)
 }
@@ -281,13 +292,27 @@ mod tests {
         let v = [0.8, 0.4, 0.1];
         let bounds = [0.5, 0.5, 0.5];
         let mut out = [0.0; 3];
-        project_vector_bounded_simplex_rs(&v, &bounds, &mut out);
+        project_vector_bounded_simplex_rs(&v, &bounds, &mut out).unwrap();
         let sum: f64 = out.iter().sum();
         assert!((sum - 1.0).abs() < 1e-4);
         for i in 0..3 {
             assert!(out[i] <= bounds[i] + 1e-6);
             assert!(out[i] >= 0.0);
         }
+        // Empty, zero-bound fallback, mismatch, and NaN/negative fail-closed checks
+        let mut empty_out: [f64; 0] = [];
+        assert!(project_vector_bounded_simplex_rs(&[], &[], &mut empty_out).is_ok());
+        assert!(project_vector_bounded_simplex_rs(&v, &bounds[..2], &mut out).is_err());
+        assert!(project_vector_bounded_simplex_rs(&v, &bounds, &mut out[..2]).is_err());
+        assert!(project_vector_bounded_simplex_rs(&[0.5, f64::NAN, 0.5], &bounds, &mut out).is_err());
+        assert!(project_vector_bounded_simplex_rs(&v, &[0.5, f64::NAN, 0.5], &mut out).is_err());
+        assert!(project_vector_bounded_simplex_rs(&v, &[0.5, -0.1, 0.5], &mut out).is_err());
+        assert!(project_with_groups_rs(&[f64::NAN, 0.5, 0.5], &bounds, &[0, 0, 1], &[0.5, 0.5], 2, 3, &mut out).is_err());
+        project_vector_bounded_simplex_rs(&v, &[0.0, 0.0, 0.0], &mut out).unwrap();
+        assert!((out.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        // Trigger sum_w == 0 branch with negative values -> uniform fallback
+        project_vector_bounded_simplex_rs(&[-1e9, -1e9, -1e9], &[0.5, 0.5, 0.5], &mut out).unwrap();
+        assert!((out.iter().sum::<f64>() - 1.0).abs() < 1e-9);
     }
 
     #[test]

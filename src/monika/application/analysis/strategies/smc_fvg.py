@@ -2,9 +2,11 @@ from datetime import datetime
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
+from monika.core.native.rust_bridge import find_fvg_f64
 
 
 @StrategyRegistry.register
@@ -60,45 +62,82 @@ class SMCFairValueGapStrategy(EdgeStrategy):
         bullish_fvgs = []
         bearish_fvgs = []
 
-        for i in range(len(candles) - 3):
-            c1, c2, c3 = candles[i], candles[i + 1], candles[i + 2]
+        hist = candles[:-1]
+        n_hist = len(hist)
+        fvg_highs = np.array([float(c.high) for c in hist], dtype=np.float64)
+        fvg_lows = np.array([float(c.low) for c in hist], dtype=np.float64)
+        fvg_atr = np.zeros(n_hist, dtype=np.float64)
+        rust_fvg = find_fvg_f64(fvg_highs, fvg_lows, fvg_atr, min_atr_factor=0.0)
 
-            # Bullish FVG
-            if c3.low > c1.high:
-                gap_low = c1.high
-                gap_high = c3.low
-                gap_mid = (gap_low + gap_high) / 2.0
-                # Check mitigation in subsequent closed candles (excluding current active candle)
-                subsequent_candles = candles[i + 3 : -1]
-                mitigated = any(c.low <= gap_mid for c in subsequent_candles) if subsequent_candles else False
-                if not mitigated:
+        if rust_fvg is not None:
+            formed_indices, fvg_types, gap_highs, gap_lows, filled_indices = rust_fvg
+            for k in range(len(formed_indices)):
+                if int(filled_indices[k]) >= 0:
+                    continue
+                c1_idx = int(formed_indices[k]) - 2
+                g_low = float(gap_lows[k])
+                g_high = float(gap_highs[k])
+                g_mid = (g_low + g_high) / 2.0
+                if int(fvg_types[k]) == 1:
                     bullish_fvgs.append(
                         {
-                            "gap_low": gap_low,
-                            "gap_high": gap_high,
-                            "gap_mid": gap_mid,
-                            "c1_low": c1.low,
-                            "index": i,
+                            "gap_low": g_low,
+                            "gap_high": g_high,
+                            "gap_mid": g_mid,
+                            "c1_low": float(fvg_lows[c1_idx]),
+                            "index": c1_idx,
                         }
                     )
-
-            # Bearish FVG
-            elif c3.high < c1.low:
-                gap_high = c1.low
-                gap_low = c3.high
-                gap_mid = (gap_low + gap_high) / 2.0
-                subsequent_candles = candles[i + 3 : -1]
-                mitigated = any(c.high >= gap_mid for c in subsequent_candles) if subsequent_candles else False
-                if not mitigated:
+                else:
                     bearish_fvgs.append(
                         {
-                            "gap_low": gap_low,
-                            "gap_high": gap_high,
-                            "gap_mid": gap_mid,
-                            "c1_high": c1.high,
-                            "index": i,
+                            "gap_low": g_low,
+                            "gap_high": g_high,
+                            "gap_mid": g_mid,
+                            "c1_high": float(fvg_highs[c1_idx]),
+                            "index": c1_idx,
                         }
                     )
+        else:
+            for i in range(len(candles) - 3):
+                c1, c2, c3 = candles[i], candles[i + 1], candles[i + 2]
+
+                # Bullish FVG
+                if c3.low > c1.high:
+                    gap_low = c1.high
+                    gap_high = c3.low
+                    gap_mid = (gap_low + gap_high) / 2.0
+                    # Check mitigation in subsequent closed candles (excluding current active candle)
+                    subsequent_candles = candles[i + 3 : -1]
+                    mitigated = any(c.low <= gap_mid for c in subsequent_candles) if subsequent_candles else False
+                    if not mitigated:
+                        bullish_fvgs.append(
+                            {
+                                "gap_low": gap_low,
+                                "gap_high": gap_high,
+                                "gap_mid": gap_mid,
+                                "c1_low": c1.low,
+                                "index": i,
+                            }
+                        )
+
+                # Bearish FVG
+                elif c3.high < c1.low:
+                    gap_high = c1.low
+                    gap_low = c3.high
+                    gap_mid = (gap_low + gap_high) / 2.0
+                    subsequent_candles = candles[i + 3 : -1]
+                    mitigated = any(c.high >= gap_mid for c in subsequent_candles) if subsequent_candles else False
+                    if not mitigated:
+                        bearish_fvgs.append(
+                            {
+                                "gap_low": gap_low,
+                                "gap_high": gap_high,
+                                "gap_mid": gap_mid,
+                                "c1_high": c1.high,
+                                "index": i,
+                            }
+                        )
 
         # Evaluate if current price is within or testing the most recent unmitigated Bullish FVG
         # Robust ATR baseline to prevent microscopic stop losses

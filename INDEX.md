@@ -3666,7 +3666,7 @@
 - **Classes**:
   - `class CandleRingBuffer`: Fixed-capacity, lock-free/low-contention circular buffer for OHLCV bars.
     - `__init__(capacity: int)`
-    - `is_native_accelerated() -> bool` - *Indicates if this buffer is backed by compiled Rust native ring buffer.*
+    - `is_native_accelerated() -> bool` - *Indicates if this buffer uses a separate native ring handle (False: single zero-copy NumPy buffer).*
     - `size() -> int`
     - `has_sufficient_bars(min_bars: int) -> bool` - *Returns True if the buffer contains at least min_bars.*
     - `latest_timestamp() -> Optional[int]` - *Returns the UTC epoch second timestamp of the latest recorded bar, or None if empty.*

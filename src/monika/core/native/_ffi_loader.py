@@ -121,9 +121,13 @@ def _load_library() -> Optional[ctypes.CDLL]:
     Load the native library with shadow copying on Windows to prevent file-locking.
     Returns ctypes.CDLL handle or None if unavailable or disabled.
     """
-    if os.environ.get("MONIKA_DISABLE_RUST_ACCEL", "").strip().lower() in ("1", "true", "yes"):
+    disabled = os.environ.get("MONIKA_DISABLE_RUST_ACCEL")
+    if disabled is not None and disabled.strip().lower() in ("1", "true", "yes"):
         logger.debug("[RustBridge] Native Rust accelerator explicitly disabled via MONIKA_DISABLE_RUST_ACCEL.")
         return None
+
+    if _LIB_INITIALIZED:
+        return _LIB_INSTANCE
 
     with _LIB_LOAD_LOCK:
         if _LIB_INITIALIZED:
@@ -184,6 +188,7 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
 
 def is_rust_accelerator_available() -> bool:
     """Check if the native Rust accelerator is compiled, loadable, and enabled."""
-    if os.environ.get("MONIKA_DISABLE_RUST_ACCEL", "").strip().lower() in ("1", "true", "yes"):
+    disabled = os.environ.get("MONIKA_DISABLE_RUST_ACCEL")
+    if disabled is not None and disabled.strip().lower() in ("1", "true", "yes"):
         return False
     return _load_library() is not None

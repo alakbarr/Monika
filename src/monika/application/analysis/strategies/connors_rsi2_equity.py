@@ -43,6 +43,11 @@ def _wilder_rsi(closes: np.ndarray, period: int = 2) -> float:
     """Compute causal Connors / Wilder RSI on closed daily closes."""
     if len(closes) < period + 2:
         return 50.0
+    from monika.core.native.rust_bridge import rsi_f64
+
+    rsi_arr = rsi_f64(np.asarray(closes, dtype=np.float64), period)
+    if rsi_arr is not None:
+        return float(rsi_arr[-1])
     deltas = np.diff(closes)
     gains = np.maximum(deltas, 0.0)
     losses = np.maximum(-deltas, 0.0)
@@ -180,7 +185,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         spx_rsi2_max = self.cfg.get("spx_rsi2_max")
         if spx_rsi2_max is not None:
             spx_rsi2 = _wilder_rsi(spx_closes[-60:], period=2)
-            if spx_rsi2 > float(spx_rsi2_max):
+            if not math.isfinite(spx_rsi2) or spx_rsi2 > float(spx_rsi2_max):
                 return self._invalid(
                     symbol, f"US500 RSI(2)={spx_rsi2:.1f} > {float(spx_rsi2_max):.0f} (no index stress)"
                 )
@@ -205,7 +210,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         # 4. Short-term Connors RSI(2) capitulation filter
         rsi_entry_max = float(self.cfg.get("rsi_entry_max", self.rsi_entry_max))
         rsi2 = _wilder_rsi(eq_closes[-60:], period=2)
-        if rsi2 > rsi_entry_max:
+        if not math.isfinite(rsi2) or rsi2 > rsi_entry_max:
             return self._invalid(symbol, f"Connors RSI(2)={rsi2:.2f} > threshold {rsi_entry_max:.1f}")
 
         atr14 = EdgeStrategy.compute_atr(closed_eq[-30:], period=14)

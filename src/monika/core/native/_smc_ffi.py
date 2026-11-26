@@ -14,6 +14,11 @@ import numpy as np
 
 import monika.core.native._ffi_loader as _ffi_loader
 
+_F64_P = ctypes.POINTER(ctypes.c_double)
+_U8_P = ctypes.POINTER(ctypes.c_uint8)
+_USIZE_P = ctypes.POINTER(ctypes.c_size_t)
+_SSIZE_P = ctypes.POINTER(ctypes.c_ssize_t)
+
 
 def register_signatures(lib: ctypes.CDLL) -> None:
     """Register ctypes argtypes and restype for Smart Money Concepts kernels."""
@@ -107,21 +112,17 @@ def find_swings_f64(
 
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
-    if not np.all(np.isfinite(h_arr)) or not np.all(np.isfinite(l_arr)):
-        return None
 
     h_mask = np.zeros(n, dtype=np.uint8)
     l_mask = np.zeros(n, dtype=np.uint8)
-    f64_p = ctypes.POINTER(ctypes.c_double)
-    u8_p = ctypes.POINTER(ctypes.c_uint8)
 
     code = lib.monika_find_swings_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(w),
-        h_mask.ctypes.data_as(u8_p),
-        l_mask.ctypes.data_as(u8_p),
+        h_mask.ctypes.data_as(_U8_P),
+        l_mask.ctypes.data_as(_U8_P),
     )
     if code != 0:
         return None
@@ -147,22 +148,19 @@ def find_swing_pivots_f64(
 
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
-    if not np.all(np.isfinite(h_arr)) or not np.all(np.isfinite(l_arr)):
-        return None
 
     out_indices = np.zeros(n, dtype=np.uintp)
     out_types = np.zeros(n, dtype=np.uint8)
     out_prices = np.zeros(n, dtype=np.float64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     count = lib.monika_find_swing_pivots_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_size_t(ord_val),
-        out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
-        out_types.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        out_prices.ctypes.data_as(f64_p),
+        out_indices.ctypes.data_as(_USIZE_P),
+        out_types.ctypes.data_as(_U8_P),
+        out_prices.ctypes.data_as(_F64_P),
     )
     if count < 0:
         return None
@@ -207,30 +205,29 @@ def find_fvg_f64(
     out_gap_high = np.zeros(n, dtype=np.float64)
     out_gap_low = np.zeros(n, dtype=np.float64)
     out_filled_idx = np.zeros(n, dtype=np.int64)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     count = lib.monika_find_fvg_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
-        atr_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
+        atr_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_double(min_atr_factor),
-        out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
-        out_types.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-        out_gap_high.ctypes.data_as(f64_p),
-        out_gap_low.ctypes.data_as(f64_p),
-        out_filled_idx.ctypes.data_as(ctypes.POINTER(ctypes.c_ssize_t)),
+        out_indices.ctypes.data_as(_USIZE_P),
+        out_types.ctypes.data_as(_U8_P),
+        out_gap_high.ctypes.data_as(_F64_P),
+        out_gap_low.ctypes.data_as(_F64_P),
+        out_filled_idx.ctypes.data_as(_SSIZE_P),
     )
     if count < 0:
         return None
 
     k = int(count)
     return (
-        out_indices[:k],
-        out_types[:k],
-        out_gap_high[:k],
-        out_gap_low[:k],
-        out_filled_idx[:k],
+        out_indices[:k].copy(),
+        out_types[:k].copy(),
+        out_gap_high[:k].copy(),
+        out_gap_low[:k].copy(),
+        out_filled_idx[:k].copy(),
     )
 
 
@@ -266,15 +263,6 @@ def find_order_blocks_f64(
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
-    if not (
-        np.all(np.isfinite(o_arr))
-        and np.all(np.isfinite(h_arr))
-        and np.all(np.isfinite(l_arr))
-        and np.all(np.isfinite(c_arr))
-    ):
-        return None
-    if not is_scalar_atr and (np.isinf(atr_arr).any() or np.any(atr_arr < 0.0)):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None:
@@ -284,54 +272,59 @@ def find_order_blocks_f64(
         out_p_low = np.empty(n, dtype=np.float64)
         out_confirmed = np.empty(n, dtype=np.uintp)
         out_mitigated = np.empty(n, dtype=np.intp)
-        f64_p = ctypes.POINTER(ctypes.c_double)
-        usize_p = ctypes.POINTER(ctypes.c_size_t)
-        u8_p = ctypes.POINTER(ctypes.c_uint8)
-        ssize_p = ctypes.POINTER(ctypes.c_ssize_t)
 
         if hasattr(lib, "monika_find_order_blocks_causal_f64"):
             count = lib.monika_find_order_blocks_causal_f64(
-                o_arr.ctypes.data_as(f64_p),
-                h_arr.ctypes.data_as(f64_p),
-                l_arr.ctypes.data_as(f64_p),
-                c_arr.ctypes.data_as(f64_p),
+                o_arr.ctypes.data_as(_F64_P),
+                h_arr.ctypes.data_as(_F64_P),
+                l_arr.ctypes.data_as(_F64_P),
+                c_arr.ctypes.data_as(_F64_P),
                 ctypes.c_size_t(n),
-                atr_arr.ctypes.data_as(f64_p),
-                out_indices.ctypes.data_as(usize_p),
-                out_directions.ctypes.data_as(u8_p),
-                out_p_high.ctypes.data_as(f64_p),
-                out_p_low.ctypes.data_as(f64_p),
-                out_confirmed.ctypes.data_as(usize_p),
-                out_mitigated.ctypes.data_as(ssize_p),
+                atr_arr.ctypes.data_as(_F64_P),
+                out_indices.ctypes.data_as(_USIZE_P),
+                out_directions.ctypes.data_as(_U8_P),
+                out_p_high.ctypes.data_as(_F64_P),
+                out_p_low.ctypes.data_as(_F64_P),
+                out_confirmed.ctypes.data_as(_USIZE_P),
+                out_mitigated.ctypes.data_as(_SSIZE_P),
             )
         else:
             count = lib.monika_find_order_blocks_f64(
-                o_arr.ctypes.data_as(f64_p),
-                h_arr.ctypes.data_as(f64_p),
-                l_arr.ctypes.data_as(f64_p),
-                c_arr.ctypes.data_as(f64_p),
+                o_arr.ctypes.data_as(_F64_P),
+                h_arr.ctypes.data_as(_F64_P),
+                l_arr.ctypes.data_as(_F64_P),
+                c_arr.ctypes.data_as(_F64_P),
                 ctypes.c_size_t(n),
                 ctypes.c_double(float(atr_arr[-1])),
-                out_indices.ctypes.data_as(usize_p),
-                out_directions.ctypes.data_as(u8_p),
-                out_p_high.ctypes.data_as(f64_p),
-                out_p_low.ctypes.data_as(f64_p),
-                out_confirmed.ctypes.data_as(usize_p),
-                out_mitigated.ctypes.data_as(ssize_p),
+                out_indices.ctypes.data_as(_USIZE_P),
+                out_directions.ctypes.data_as(_U8_P),
+                out_p_high.ctypes.data_as(_F64_P),
+                out_p_low.ctypes.data_as(_F64_P),
+                out_confirmed.ctypes.data_as(_USIZE_P),
+                out_mitigated.ctypes.data_as(_SSIZE_P),
             )
         if count >= 0:
             c = int(count)
             return (
-                out_indices[:c],
-                out_directions[:c],
-                out_p_high[:c],
-                out_p_low[:c],
-                out_confirmed[:c],
-                out_mitigated[:c],
+                out_indices[:c].copy(),
+                out_directions[:c].copy(),
+                out_p_high[:c].copy(),
+                out_p_low[:c].copy(),
+                out_confirmed[:c].copy(),
+                out_mitigated[:c].copy(),
             )
         return None
 
     # Pure NumPy fallback matching causal Rust kernel
+    if not (
+        np.all(np.isfinite(o_arr))
+        and np.all(np.isfinite(h_arr))
+        and np.all(np.isfinite(l_arr))
+        and np.all(np.isfinite(c_arr))
+    ):
+        return None
+    if not is_scalar_atr and (np.isinf(atr_arr).any() or np.any(atr_arr < 0.0)):
+        return None
     indices_list: list[int] = []
     directions_list: list[int] = []
     p_high_list: list[float] = []
@@ -416,8 +409,6 @@ def find_sr_zones_f64(
 
     p_arr = np.ascontiguousarray(prices, dtype=np.float64)
     t_arr = np.ascontiguousarray(timestamps, dtype=np.float64)
-    if not np.all(np.isfinite(p_arr)) or not np.all(np.isfinite(t_arr)):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None:
@@ -425,25 +416,31 @@ def find_sr_zones_f64(
         out_p_low = np.empty(n, dtype=np.float64)
         out_touches = np.empty(n, dtype=np.uintp)
         out_last_ts = np.empty(n, dtype=np.float64)
-        f64_p = ctypes.POINTER(ctypes.c_double)
 
         count = lib.monika_find_sr_zones_f64(
-            p_arr.ctypes.data_as(f64_p),
-            t_arr.ctypes.data_as(f64_p),
+            p_arr.ctypes.data_as(_F64_P),
+            t_arr.ctypes.data_as(_F64_P),
             ctypes.c_size_t(n),
             ctypes.c_double(tolerance),
             ctypes.c_size_t(min_touches),
-            out_p_high.ctypes.data_as(f64_p),
-            out_p_low.ctypes.data_as(f64_p),
-            out_touches.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
-            out_last_ts.ctypes.data_as(f64_p),
+            out_p_high.ctypes.data_as(_F64_P),
+            out_p_low.ctypes.data_as(_F64_P),
+            out_touches.ctypes.data_as(_USIZE_P),
+            out_last_ts.ctypes.data_as(_F64_P),
         )
         if count >= 0:
             c = int(count)
-            return out_p_high[:c], out_p_low[:c], out_touches[:c], out_last_ts[:c]
+            return (
+                out_p_high[:c].copy(),
+                out_p_low[:c].copy(),
+                out_touches[:c].copy(),
+                out_last_ts[:c].copy(),
+            )
         return None
 
     # Pure NumPy fallback
+    if not np.all(np.isfinite(p_arr)) or not np.all(np.isfinite(t_arr)):
+        return None
     order = np.argsort(p_arr)
     sorted_p = p_arr[order]
     sorted_t = t_arr[order]
@@ -510,8 +507,6 @@ def detect_structure_breaks_f64(
     s_idx = np.ascontiguousarray(swing_indices, dtype=np.uintp)
     s_p = np.ascontiguousarray(swing_prices, dtype=np.float64)
     s_t = np.ascontiguousarray(swing_types, dtype=np.uint8)
-    if not np.all(np.isfinite(c_arr)) or not np.all(np.isfinite(s_p)) or np.any((s_t != 1) & (s_t != 2)):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None:
@@ -519,28 +514,27 @@ def detect_structure_breaks_f64(
         out_b_type = np.empty(n_swings, dtype=np.uint8)
         out_dir = np.empty(n_swings, dtype=np.uint8)
         out_prices = np.empty(n_swings, dtype=np.float64)
-        f64_p = ctypes.POINTER(ctypes.c_double)
-        usize_p = ctypes.POINTER(ctypes.c_size_t)
-        u8_p = ctypes.POINTER(ctypes.c_uint8)
 
         count = lib.monika_detect_structure_breaks_f64(
-            c_arr.ctypes.data_as(f64_p),
+            c_arr.ctypes.data_as(_F64_P),
             ctypes.c_size_t(n_closes),
-            s_idx.ctypes.data_as(usize_p),
-            s_p.ctypes.data_as(f64_p),
-            s_t.ctypes.data_as(u8_p),
+            s_idx.ctypes.data_as(_USIZE_P),
+            s_p.ctypes.data_as(_F64_P),
+            s_t.ctypes.data_as(_U8_P),
             ctypes.c_size_t(n_swings),
-            out_b_idx.ctypes.data_as(usize_p),
-            out_b_type.ctypes.data_as(u8_p),
-            out_dir.ctypes.data_as(u8_p),
-            out_prices.ctypes.data_as(f64_p),
+            out_b_idx.ctypes.data_as(_USIZE_P),
+            out_b_type.ctypes.data_as(_U8_P),
+            out_dir.ctypes.data_as(_U8_P),
+            out_prices.ctypes.data_as(_F64_P),
         )
         if count >= 0:
             c = int(count)
-            return out_b_idx[:c], out_b_type[:c], out_dir[:c], out_prices[:c]
+            return out_b_idx[:c].copy(), out_b_type[:c].copy(), out_dir[:c].copy(), out_prices[:c].copy()
         return None
 
     # Pure NumPy fallback
+    if not np.all(np.isfinite(c_arr)) or not np.all(np.isfinite(s_p)) or np.any((s_t != 1) & (s_t != 2)):
+        return None
     current_trend = 0  # 0 = ranging, 1 = bullish, 2 = bearish
     last_high = None
     last_high_idx = 0
@@ -635,20 +629,16 @@ def find_wick_fvg_f64(
     out_gap_highs = np.zeros(n, dtype=np.float64)
     out_midpoints = np.zeros(n, dtype=np.float64)
 
-    f64_p = ctypes.POINTER(ctypes.c_double)
-    usize_p = ctypes.POINTER(ctypes.c_size_t)
-    u8_p = ctypes.POINTER(ctypes.c_uint8)
-
     cnt = lib.monika_find_wick_fvg_f64(
-        h_arr.ctypes.data_as(f64_p),
-        l_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(_F64_P),
+        l_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
         ctypes.c_double(float(min_atr)),
-        out_indices.ctypes.data_as(usize_p),
-        out_types.ctypes.data_as(u8_p),
-        out_gap_lows.ctypes.data_as(f64_p),
-        out_gap_highs.ctypes.data_as(f64_p),
-        out_midpoints.ctypes.data_as(f64_p),
+        out_indices.ctypes.data_as(_USIZE_P),
+        out_types.ctypes.data_as(_U8_P),
+        out_gap_lows.ctypes.data_as(_F64_P),
+        out_gap_highs.ctypes.data_as(_F64_P),
+        out_midpoints.ctypes.data_as(_F64_P),
         ctypes.c_size_t(n),
     )
     if cnt < 0:

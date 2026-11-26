@@ -9,7 +9,8 @@ account with it instead of falling back to a permissive default.
 from __future__ import annotations
 
 import math
-from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from contextlib import nullcontext
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, localcontext
 
 from monika.domain.market.direction import try_normalize_direction
 
@@ -30,25 +31,21 @@ def round_lots_down(raw: float, step: float) -> float:
     ):
         return 0.0
 
-    try:
-        from monika.core.native.rust_bridge import risk_round_lot_down_f64
-
-        return risk_round_lot_down_f64(float(raw), float(step))
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
-
     d_raw = Decimal(str(raw))
     d_step = Decimal(str(step))
-    d_steps = (d_raw / d_step).to_integral_value(rounding=ROUND_FLOOR)
-    if d_steps <= 0:
+    if d_raw < d_step:
         return 0.0
 
     step_exp = d_step.as_tuple().exponent
     decimals = abs(int(step_exp)) if isinstance(step_exp, int) and step_exp < 0 else 0
-    rounded = (d_steps * d_step).quantize(Decimal(10) ** -decimals, rounding=ROUND_FLOOR)
-    return float(rounded)
+    needed_prec = (d_raw.adjusted() - d_step.adjusted()) + decimals + 20
+
+    with localcontext() if needed_prec > 28 else nullcontext() as ctx:
+        if ctx is not None:
+            ctx.prec = needed_prec
+        d_steps = (d_raw / d_step).to_integral_value(rounding=ROUND_FLOOR)
+        rounded = (d_steps * d_step).quantize(Decimal(10) ** -decimals, rounding=ROUND_FLOOR)
+        return float(rounded)
 
 
 def validated_stop_distance(

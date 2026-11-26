@@ -26,13 +26,13 @@ pub fn round_lot_down(raw_lots: f64, lot_step: f64) -> Result<f64, MonikaError> 
         return Ok(0.0);
     }
 
-    // Preserve full arbitrary step resolution (e.g. 0.25, 0.05, 0.0001) without rounding up
+    // Preserve full arbitrary step resolution (e.g. 0.25, 0.05, 0.0001) without EVER rounding up
     let scale = 1e8;
     let mut quantized = ((steps * lot_step) * scale).round() / scale;
     if !quantized.is_finite() {
         return Ok(0.0);
     }
-    if quantized > raw_lots + 1e-12 && steps >= 1.0 {
+    if quantized > raw_lots && steps >= 1.0 {
         quantized = (((steps - 1.0) * lot_step) * scale).round() / scale;
     }
     Ok(quantized.max(0.0))
@@ -261,9 +261,12 @@ mod tests {
         assert_eq!(round_lot_down(-0.5, 0.01).unwrap(), 0.0);
         assert_eq!(round_lot_down(f64::NAN, 0.01).unwrap(), 0.0);
         assert_eq!(round_lot_down(f64::INFINITY, 0.01).unwrap(), 0.0);
-        // Subtle non-decimal step (0.25) must never round UP
+        // Subtle non-decimal step (0.25) and exact binary-float multiples must never round UP
         assert_eq!(round_lot_down(0.49, 0.25).unwrap(), 0.25);
         assert_eq!(round_lot_down(0.50, 0.25).unwrap(), 0.50);
+        assert_eq!(round_lot_down(0.29, 0.01).unwrap(), 0.29);
+        assert_eq!(round_lot_down(0.0099999999999, 0.01).unwrap(), 0.0);
+        assert_eq!(round_lot_down(0.01 - 5e-13, 0.01).unwrap(), 0.0);
     }
 
     #[test]

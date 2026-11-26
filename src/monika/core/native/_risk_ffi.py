@@ -15,6 +15,11 @@ import numpy as np
 import monika.core.native._ffi_loader as _ffi_loader
 from monika.core.native._ffi_loader import CCircuitBreakerStatus, CSimulatedTradeOutcome
 
+_F64_P = ctypes.POINTER(ctypes.c_double)
+_I32_P = ctypes.POINTER(ctypes.c_int32)
+_I64_P = ctypes.POINTER(ctypes.c_int64)
+_USIZE_P = ctypes.POINTER(ctypes.c_size_t)
+
 _OUTCOME_REASONS: dict[int, str] = {0: "stop_loss", 1: "take_profit", 2: "time_exit"}
 
 
@@ -156,22 +161,19 @@ def eval_equity_paths_f64(
         return None
 
     mat_arr = np.ascontiguousarray(sampled_matrix, dtype=np.float64)
-    if not np.all(np.isfinite(mat_arr)):
-        return None
 
     out_max_dds = np.zeros(num_simulations, dtype=np.float64)
     out_final_eqs = np.zeros(num_simulations, dtype=np.float64)
     out_ruin_count = ctypes.c_size_t(0)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_eval_equity_paths_f64(
-        mat_arr.ctypes.data_as(f64_p),
+        mat_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(num_simulations),
         ctypes.c_size_t(n_trades),
         ctypes.c_double(initial_equity),
         ctypes.c_double(ruin_drawdown_pct),
-        out_max_dds.ctypes.data_as(f64_p),
-        out_final_eqs.ctypes.data_as(f64_p),
+        out_max_dds.ctypes.data_as(_F64_P),
+        out_final_eqs.ctypes.data_as(_F64_P),
         ctypes.byref(out_ruin_count),
     )
     if code != 0:
@@ -202,16 +204,13 @@ def monte_carlo_simulate_f64(
         return None
 
     ret_arr = np.ascontiguousarray(returns, dtype=np.float64)
-    if not np.all(np.isfinite(ret_arr)):
-        return None
 
     out_max_dds = np.zeros(num_simulations, dtype=np.float64)
     out_final_eqs = np.zeros(num_simulations, dtype=np.float64)
     out_ruin_count = ctypes.c_size_t(0)
-    f64_p = ctypes.POINTER(ctypes.c_double)
 
     code = lib.monika_monte_carlo_simulate_f64(
-        ret_arr.ctypes.data_as(f64_p),
+        ret_arr.ctypes.data_as(_F64_P),
         ctypes.c_size_t(len(ret_arr)),
         ctypes.c_size_t(num_simulations),
         ctypes.c_double(initial_equity),
@@ -219,8 +218,8 @@ def monte_carlo_simulate_f64(
         ctypes.c_uint32(mode_code),
         ctypes.c_size_t(block_size),
         ctypes.c_uint64(seed),
-        out_max_dds.ctypes.data_as(f64_p),
-        out_final_eqs.ctypes.data_as(f64_p),
+        out_max_dds.ctypes.data_as(_F64_P),
+        out_final_eqs.ctypes.data_as(_F64_P),
         ctypes.byref(out_ruin_count),
     )
     if code != 0:
@@ -273,13 +272,9 @@ def sim_trade_outcome_f64(
     l_arr = np.ascontiguousarray(future_lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(future_closes, dtype=np.float64)
     t_arr = np.ascontiguousarray(future_timestamps, dtype=np.int64)
-    if not _valid_pos_finite_arrays(o_arr, h_arr, l_arr, c_arr):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None and hasattr(lib, "monika_sim_trade_outcome_f64"):
-        f64_p = ctypes.POINTER(ctypes.c_double)
-        i64_p = ctypes.POINTER(ctypes.c_int64)
         c_outcome = CSimulatedTradeOutcome()
 
         res = lib.monika_sim_trade_outcome_f64(
@@ -289,11 +284,11 @@ def sim_trade_outcome_f64(
             ctypes.c_double(float(tp)),
             ctypes.c_double(float(slippage_cost)),
             ctypes.c_size_t(int(max_hold_bars)),
-            o_arr.ctypes.data_as(f64_p),
-            h_arr.ctypes.data_as(f64_p),
-            l_arr.ctypes.data_as(f64_p),
-            c_arr.ctypes.data_as(f64_p),
-            t_arr.ctypes.data_as(i64_p),
+            o_arr.ctypes.data_as(_F64_P),
+            h_arr.ctypes.data_as(_F64_P),
+            l_arr.ctypes.data_as(_F64_P),
+            c_arr.ctypes.data_as(_F64_P),
+            t_arr.ctypes.data_as(_I64_P),
             ctypes.c_size_t(n),
             ctypes.byref(c_outcome),
         )
@@ -302,6 +297,8 @@ def sim_trade_outcome_f64(
         return None
 
     # Pure Python fallback
+    if not _valid_pos_finite_arrays(o_arr, h_arr, l_arr, c_arr):
+        return None
     return _sim_trade_outcome_py(
         direction=direction,
         entry_price=entry_price,
@@ -456,32 +453,24 @@ def sim_batch_trade_outcomes_f64(
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
     t_arr = np.ascontiguousarray(timestamps, dtype=np.int64)
-    if np.any((dir_arr != 1) & (dir_arr != -1)) or not _valid_pos_finite_arrays(
-        ep_arr, sl_arr, tp_arr, o_arr, h_arr, l_arr, c_arr
-    ):
-        return None
 
     lib = _ffi_loader._load_library()
     if lib is not None and hasattr(lib, "monika_sim_batch_trade_outcomes_f64"):
-        i32_p = ctypes.POINTER(ctypes.c_int32)
-        usize_p = ctypes.POINTER(ctypes.c_size_t)
-        f64_p = ctypes.POINTER(ctypes.c_double)
-        i64_p = ctypes.POINTER(ctypes.c_int64)
         out_buf = (CSimulatedTradeOutcome * m)()
         res = lib.monika_sim_batch_trade_outcomes_f64(
-            dir_arr.ctypes.data_as(i32_p),
-            sig_arr.ctypes.data_as(usize_p),
-            ep_arr.ctypes.data_as(f64_p),
-            sl_arr.ctypes.data_as(f64_p),
-            tp_arr.ctypes.data_as(f64_p),
+            dir_arr.ctypes.data_as(_I32_P),
+            sig_arr.ctypes.data_as(_USIZE_P),
+            ep_arr.ctypes.data_as(_F64_P),
+            sl_arr.ctypes.data_as(_F64_P),
+            tp_arr.ctypes.data_as(_F64_P),
             ctypes.c_size_t(m),
             ctypes.c_double(float(slippage_cost)),
             ctypes.c_size_t(int(max_hold_bars)),
-            o_arr.ctypes.data_as(f64_p),
-            h_arr.ctypes.data_as(f64_p),
-            l_arr.ctypes.data_as(f64_p),
-            c_arr.ctypes.data_as(f64_p),
-            t_arr.ctypes.data_as(i64_p),
+            o_arr.ctypes.data_as(_F64_P),
+            h_arr.ctypes.data_as(_F64_P),
+            l_arr.ctypes.data_as(_F64_P),
+            c_arr.ctypes.data_as(_F64_P),
+            t_arr.ctypes.data_as(_I64_P),
             ctypes.c_size_t(n),
             out_buf,
         )
@@ -490,6 +479,10 @@ def sim_batch_trade_outcomes_f64(
         return None
 
     # Pure Python fallback
+    if np.any((dir_arr != 1) & (dir_arr != -1)) or not _valid_pos_finite_arrays(
+        ep_arr, sl_arr, tp_arr, o_arr, h_arr, l_arr, c_arr
+    ):
+        return None
     outcomes: list[dict[str, Any]] = []
     for k in range(m):
         exec_start = int(sig_arr[k]) + 1
@@ -552,7 +545,7 @@ def risk_round_lot_down_f64(raw: float, step: float) -> float:
         return 0.0
     scale = 1e8
     quantized = round((steps * step) * scale) / scale
-    if quantized > raw + 1e-12 and steps >= 1:
+    if quantized > raw and steps >= 1:
         quantized = round(((steps - 1) * step) * scale) / scale
     return max(quantized, 0.0)
 

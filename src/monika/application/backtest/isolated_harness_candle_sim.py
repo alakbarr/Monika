@@ -97,6 +97,32 @@ async def _isolated_harness_candle_sim__run_simulation_on_candles(
     h4_idx = 0
     d1_idx = 0
 
+    c_opens = np.array(
+        [float(c.get("open") or 0.0) if isinstance(c, dict) else float(c.open) for c in candles],
+        dtype=np.float64,
+    )
+    c_highs = np.array(
+        [float(c.get("high") or 0.0) if isinstance(c, dict) else float(c.high) for c in candles],
+        dtype=np.float64,
+    )
+    c_lows = np.array(
+        [float(c.get("low") or 0.0) if isinstance(c, dict) else float(c.low) for c in candles],
+        dtype=np.float64,
+    )
+    c_closes = np.array(
+        [float(c.get("close") or 0.0) if isinstance(c, dict) else float(c.close) for c in candles],
+        dtype=np.float64,
+    )
+    c_timestamps = np.array(
+        [
+            int(raw_t.timestamp())
+            if isinstance((raw_t := (c.get("time") if isinstance(c, dict) else getattr(c, "time", None))), datetime)
+            else 0
+            for c in candles
+        ],
+        dtype=np.int64,
+    )
+
     i = 15
     while i < len(candles) - 2:
         if i % 25 == 0:
@@ -225,65 +251,95 @@ async def _isolated_harness_candle_sim__run_simulation_on_candles(
                 continue
             parity_lots = float(sizing.recommended_lots)
 
-        exit_price = entry_price
-        exit_reason = "time_exit"
-        exit_time = cur_time
-        bars_held = 0
+        from monika.core.native.rust_bridge import sim_trade_outcome_f64
 
         max_eval_bar = min(i + 15, len(candles))
-        for f_idx in range(i + 1, max_eval_bar):
-            f_bar = candles[f_idx]
-            f_open = float(f_bar.get("open") or 0.0) if isinstance(f_bar, dict) else float(f_bar.open)
-            f_high = float(f_bar.get("high") or 0.0) if isinstance(f_bar, dict) else float(f_bar.high)
-            f_low = float(f_bar.get("low") or 0.0) if isinstance(f_bar, dict) else float(f_bar.low)
-            bars_held += 1
-            raw_time = f_bar.get("time") if isinstance(f_bar, dict) else getattr(f_bar, "time", cur_time)
-            exit_time = raw_time if isinstance(raw_time, datetime) else cur_time
-
-            if sig.direction == "buy":
-                if f_open <= sl:
-                    exit_price = f_open - self.slippage_cost
-                    exit_reason = "stop_loss"
-                    break
-                if f_low <= sl and f_high >= tp:
-                    exit_price = sl - self.slippage_cost
-                    exit_reason = "stop_loss"
-                    break
-                elif f_low <= sl:
-                    exit_price = sl - self.slippage_cost
-                    exit_reason = "stop_loss"
-                    break
-                elif f_high >= tp:
-                    exit_price = tp
-                    exit_reason = "take_profit"
-                    break
-            else:  # sell
-                if f_open >= sl:
-                    exit_price = f_open + self.slippage_cost
-                    exit_reason = "stop_loss"
-                    break
-                if f_high >= sl and f_low <= tp:
-                    exit_price = sl + self.slippage_cost
-                    exit_reason = "stop_loss"
-                    break
-                elif f_high >= sl:
-                    exit_price = sl + self.slippage_cost
-                    exit_reason = "stop_loss"
-                    break
-                elif f_low <= tp:
-                    exit_price = tp
-                    exit_reason = "take_profit"
-                    break
-        else:
-            last_bar = candles[max_eval_bar - 1]
-            exit_price = float(last_bar.get("close") or 0.0) if isinstance(last_bar, dict) else float(last_bar.close)
-
-        ret_equity, ret_pct, r_mult = self._calculate_trade_pnl(
-            direction=sig.direction,
+        fast_outcome = sim_trade_outcome_f64(
+            direction=1 if sig.direction == "buy" else -1,
             entry_price=entry_price,
-            exit_price=exit_price,
             sl=sl,
+            tp=tp,
+            future_opens=c_opens[i + 1 : max_eval_bar],
+            future_highs=c_highs[i + 1 : max_eval_bar],
+            future_lows=c_lows[i + 1 : max_eval_bar],
+            future_closes=c_closes[i + 1 : max_eval_bar],
+            future_timestamps=c_timestamps[i + 1 : max_eval_bar],
+            slippage_cost=self.slippage_cost,
+            max_hold_bars=14,
         )
+
+        if fast_outcome is not None:
+            exit_price = fast_outcome["exit_price"]
+            exit_reason = fast_outcome["exit_reason"]
+            bars_held = fast_outcome["bars_held"]
+            exit_idx = min(i + max(1, bars_held), max_eval_bar - 1)
+            exit_bar = candles[exit_idx]
+            raw_time = exit_bar.get("time") if isinstance(exit_bar, dict) else getattr(exit_bar, "time", cur_time)
+            exit_time = raw_time if isinstance(raw_time, datetime) else cur_time
+            ret_equity = round(fast_outcome["equity_return"], 5)
+            ret_pct = round(fast_outcome["pnl_pct"], 3)
+            r_mult = round(fast_outcome["r_multiple"], 3)
+        else:
+            exit_price = entry_price
+            exit_reason = "time_exit"
+            exit_time = cur_time
+            bars_held = 0
+
+            for f_idx in range(i + 1, max_eval_bar):
+                f_bar = candles[f_idx]
+                f_open = float(f_bar.get("open") or 0.0) if isinstance(f_bar, dict) else float(f_bar.open)
+                f_high = float(f_bar.get("high") or 0.0) if isinstance(f_bar, dict) else float(f_bar.high)
+                f_low = float(f_bar.get("low") or 0.0) if isinstance(f_bar, dict) else float(f_bar.low)
+                bars_held += 1
+                raw_time = f_bar.get("time") if isinstance(f_bar, dict) else getattr(f_bar, "time", cur_time)
+                exit_time = raw_time if isinstance(raw_time, datetime) else cur_time
+
+                if sig.direction == "buy":
+                    if f_open <= sl:
+                        exit_price = f_open - self.slippage_cost
+                        exit_reason = "stop_loss"
+                        break
+                    if f_low <= sl and f_high >= tp:
+                        exit_price = sl - self.slippage_cost
+                        exit_reason = "stop_loss"
+                        break
+                    elif f_low <= sl:
+                        exit_price = sl - self.slippage_cost
+                        exit_reason = "stop_loss"
+                        break
+                    elif f_high >= tp:
+                        exit_price = tp
+                        exit_reason = "take_profit"
+                        break
+                else:  # sell
+                    if f_open >= sl:
+                        exit_price = f_open + self.slippage_cost
+                        exit_reason = "stop_loss"
+                        break
+                    if f_high >= sl and f_low <= tp:
+                        exit_price = sl + self.slippage_cost
+                        exit_reason = "stop_loss"
+                        break
+                    elif f_high >= sl:
+                        exit_price = sl + self.slippage_cost
+                        exit_reason = "stop_loss"
+                        break
+                    elif f_low <= tp:
+                        exit_price = tp
+                        exit_reason = "take_profit"
+                        break
+            else:
+                last_bar = candles[max_eval_bar - 1]
+                exit_price = (
+                    float(last_bar.get("close") or 0.0) if isinstance(last_bar, dict) else float(last_bar.close)
+                )
+
+            ret_equity, ret_pct, r_mult = self._calculate_trade_pnl(
+                direction=sig.direction,
+                entry_price=entry_price,
+                exit_price=exit_price,
+                sl=sl,
+            )
         if self.parity_mode and parity_lots is not None:
             from monika.domain.execution.market_friction import MarketFrictionModel
 

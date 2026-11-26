@@ -411,16 +411,17 @@ async def _isolated_harness_simulation_run_simulation(
         # Forward bar-by-bar outcome simulation with conservative intra-bar sequencing and gap modeling
         from monika.core.native.rust_bridge import sim_trade_outcome_f64
 
+        end_eval_idx = (i + 1 + max_hold_bars) if max_hold_bars > 0 else len(primary_opens)
         fast_outcome = sim_trade_outcome_f64(
             direction=1 if sig.direction == "buy" else -1,
             entry_price=entry_price,
             sl=sl,
             tp=tp,
-            future_opens=primary_opens[i + 1 :],
-            future_highs=primary_highs[i + 1 :],
-            future_lows=primary_lows[i + 1 :],
-            future_closes=primary_closes[i + 1 :],
-            future_timestamps=primary_timestamps[i + 1 :],
+            future_opens=primary_opens[i + 1 : end_eval_idx],
+            future_highs=primary_highs[i + 1 : end_eval_idx],
+            future_lows=primary_lows[i + 1 : end_eval_idx],
+            future_closes=primary_closes[i + 1 : end_eval_idx],
+            future_timestamps=primary_timestamps[i + 1 : end_eval_idx],
             slippage_cost=self.slippage_cost,
             max_hold_bars=max_hold_bars,
         )

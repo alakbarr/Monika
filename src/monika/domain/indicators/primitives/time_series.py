@@ -96,8 +96,12 @@ def ts_zscore(df: Any, n: int) -> Any:
     if n < 2:
         raise ValueError(f"ts_zscore window must be >= 2, got {n}")
     df_f = _as_float(df) if isinstance(df, (pd.DataFrame, pd.Series)) else pd.Series(df, dtype=np.float64)
-    mean = df_f.rolling(window=n, min_periods=n).mean()
-    std = df_f.rolling(window=n, min_periods=n).std(ddof=1)
+    if isinstance(df_f, pd.Series) or (isinstance(df_f, pd.DataFrame) and df_f.shape[1] == 1):
+        mean = ts_mean(df_f, n)
+        std = ts_std(df_f, n)
+    else:
+        mean = df_f.rolling(window=n, min_periods=n).mean()
+        std = df_f.rolling(window=n, min_periods=n).std(ddof=1)
     res = (df_f - mean) / std.where(std > 0)
     return res.replace([np.inf, -np.inf], np.nan)
 
@@ -113,7 +117,10 @@ def ts_scale(df: Any, n: int, a: float = 1.0) -> Any:
     if n < 1:
         raise ValueError(f"ts_scale window must be >= 1, got {n}")
     df_f = _as_float(df) if isinstance(df, (pd.DataFrame, pd.Series)) else pd.Series(df, dtype=np.float64)
-    abs_sum = cast("pd.DataFrame | pd.Series", df_f.abs().rolling(window=n, min_periods=n).sum())
+    if isinstance(df_f, pd.Series) or (isinstance(df_f, pd.DataFrame) and df_f.shape[1] == 1):
+        abs_sum = ts_sum(df_f.abs(), n)
+    else:
+        abs_sum = cast("pd.DataFrame | pd.Series", df_f.abs().rolling(window=n, min_periods=n).sum())
     denom = abs_sum.where(abs_sum > 0)
     res = (df_f * a) / denom
     return res.replace([np.inf, -np.inf], np.nan)
@@ -140,6 +147,24 @@ def ts_corr(x: Any, y: Any, n: int) -> Any:
 
         corr = x.astype(float).rolling(window=n, min_periods=n).corr(y.astype(float))
         return corr.replace([np.inf, -np.inf], np.nan)
+
+    if (
+        isinstance(x, pd.DataFrame)
+        and isinstance(y, pd.DataFrame)
+        and x.shape[1] == 1
+        and y.shape[1] == 1
+        and x.columns.equals(y.columns)
+        and x.index.equals(y.index)
+    ):
+        from monika.core.native.rust_bridge import rolling_corr_f64
+
+        rust_corr = rolling_corr_f64(
+            x.iloc[:, 0].to_numpy(dtype=np.float64),
+            y.iloc[:, 0].to_numpy(dtype=np.float64),
+            n,
+        )
+        if rust_corr is not None:
+            return pd.DataFrame(rust_corr[:, None], index=x.index, columns=x.columns)
 
     x_df = x.to_frame() if isinstance(x, pd.Series) else (x if isinstance(x, pd.DataFrame) else pd.DataFrame(x))
     y_df = y.to_frame() if isinstance(y, pd.Series) else (y if isinstance(y, pd.DataFrame) else pd.DataFrame(y))
@@ -207,6 +232,12 @@ def _dispatch_rolling_1d(df: Any, n: int, op_name: str, rust_fn_name: str, ddof:
             return pd.Series(fast, index=df.index, name=df.name)
         roll = df.rolling(window=n, min_periods=n)
         return getattr(roll, op_name)(ddof=ddof) if ddof is not None else getattr(roll, op_name)()
+
+    if isinstance(df, pd.DataFrame) and df.shape[1] == 1:
+        arr = df.iloc[:, 0].to_numpy(dtype=np.float64)
+        fast = rust_fn(arr, n)
+        if fast is not None:
+            return pd.DataFrame(fast[:, None], index=df.index, columns=df.columns)
 
     if hasattr(df, "rolling"):
         roll = df.rolling(window=n, min_periods=n)
