@@ -999,6 +999,7 @@ Monika/
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   ├── monte_carlo.rs
 │       │   │   │   │   │   ├── prng.rs
+│       │   │   │   │   │   ├── rewiring.rs
 │       │   │   │   │   │   ├── risk_parity.rs
 │       │   │   │   │   │   └── turnover.rs
 │       │   │   │   │   ├── risk/
@@ -1021,6 +1022,7 @@ Monika/
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   ├── resampling.rs
 │       │   │   │   │   │   ├── rolling.rs
+│       │   │   │   │   │   ├── rolling_2d.rs
 │       │   │   │   │   │   └── volatility.rs
 │       │   │   │   │   ├── error.rs
 │       │   │   │   │   └── lib.rs
@@ -4097,4 +4099,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3626
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3628

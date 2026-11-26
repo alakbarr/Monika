@@ -781,7 +781,7 @@
   - `rolling_corr_f64(x: np.ndarray, y: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling Pearson correlation between two 1D series with min_periods=window.
   - `sma_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Simple Moving Average (SMA) using compiled Rust kernel.
   - `ema_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Exponential Moving Average (EMA) using compiled Rust kernel.
-  - `rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Relative Strength Index (RSI) using compiled Rust kernel.
+  - `rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]`: Relative Strength Index (RSI) in [0, 100] using compiled Rust kernel.
   - `atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[np.ndarray]`: Average True Range (ATR) using compiled Rust kernel.
   - `bollinger_bands_f64(arr: np.ndarray, period: int, num_std: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Bollinger Bands (middle, upper, lower) using compiled Rust kernel.
   - `yang_zhang_f64(opens: np.ndarray, highs: np.ndarray, lows: np.ndarray, ...) -> Optional[np.ndarray]`: Yang-Zhang historical volatility estimator using compiled Rust kernel.

@@ -16,6 +16,8 @@ import monika.core.native._ffi_loader as _ffi_loader
 
 _F64_P = ctypes.POINTER(ctypes.c_double)
 _I32_P = ctypes.POINTER(ctypes.c_int32)
+_C_SZ = ctypes.c_size_t
+_C_U32 = ctypes.c_uint32
 
 _ROLLING_1D_KERNELS: tuple[str, ...] = (
     "monika_ts_rank_f64",
@@ -274,34 +276,22 @@ def rolling_corr_f64(x: np.ndarray, y: np.ndarray, window: int) -> Optional[np.n
 
 
 def sma_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]:
-    """
-    Simple Moving Average (SMA) using compiled Rust kernel.
-    Returns 1D np.ndarray with leading NaNs, or None if unavailable.
-    """
+    """Simple Moving Average (SMA) using compiled Rust kernel."""
     return _run_1d_window_kernel("monika_sma_f64", arr, period)
 
 
 def ema_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]:
-    """
-    Exponential Moving Average (EMA) using compiled Rust kernel.
-    Returns 1D np.ndarray with leading NaNs, or None if unavailable.
-    """
+    """Exponential Moving Average (EMA) using compiled Rust kernel."""
     return _run_1d_window_kernel("monika_ema_f64", arr, period)
 
 
 def rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]:
-    """
-    Relative Strength Index (RSI) using compiled Rust kernel.
-    Returns 1D np.ndarray in [0, 100] with leading NaNs, or None if unavailable.
-    """
+    """Relative Strength Index (RSI) in [0, 100] using compiled Rust kernel."""
     return _run_1d_window_kernel("monika_rsi_f64", arr, period, extra_len=1)
 
 
 def atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int) -> Optional[np.ndarray]:
-    """
-    Average True Range (ATR) using compiled Rust kernel.
-    Returns 1D np.ndarray with leading NaNs during warmup, or None if unavailable.
-    """
+    """Average True Range (ATR) using compiled Rust kernel."""
     lib = _ffi_loader._load_library()
     if lib is None:
         return None
@@ -318,13 +308,11 @@ def atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int
         h_arr.ctypes.data_as(_F64_P),
         l_arr.ctypes.data_as(_F64_P),
         c_arr.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(n),
-        ctypes.c_size_t(period),
+        _C_SZ(n),
+        _C_SZ(period),
         out_arr.ctypes.data_as(_F64_P),
     )
-    if code != 0:
-        return None
-    return out_arr
+    return out_arr if code == 0 else None
 
 
 def bollinger_bands_f64(
@@ -332,33 +320,24 @@ def bollinger_bands_f64(
     period: int,
     num_std: float = 2.0,
 ) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """
-    Bollinger Bands (middle, upper, lower) using compiled Rust kernel.
-    Returns tuple of 3 1D np.ndarrays with leading NaNs, or None if unavailable.
-    """
+    """Bollinger Bands (middle, upper, lower) using compiled Rust kernel."""
     lib = _ffi_loader._load_library()
-    if lib is None:
-        return None
-    if arr.ndim != 1 or period < 1 or len(arr) < period:
+    if lib is None or arr.ndim != 1 or period < 1 or len(arr) < period:
         return None
 
     inp_arr = np.ascontiguousarray(arr, dtype=np.float64)
-    mid_arr = np.empty_like(inp_arr)
-    upper_arr = np.empty_like(inp_arr)
-    lower_arr = np.empty_like(inp_arr)
+    mid_arr, upper_arr, lower_arr = np.empty_like(inp_arr), np.empty_like(inp_arr), np.empty_like(inp_arr)
 
     code = lib.monika_bollinger_bands_f64(
         inp_arr.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(len(inp_arr)),
-        ctypes.c_size_t(period),
+        _C_SZ(len(inp_arr)),
+        _C_SZ(period),
         ctypes.c_double(num_std),
         mid_arr.ctypes.data_as(_F64_P),
         upper_arr.ctypes.data_as(_F64_P),
         lower_arr.ctypes.data_as(_F64_P),
     )
-    if code != 0:
-        return None
-    return mid_arr, upper_arr, lower_arr
+    return (mid_arr, upper_arr, lower_arr) if code == 0 else None
 
 
 def yang_zhang_f64(
@@ -368,10 +347,7 @@ def yang_zhang_f64(
     closes: np.ndarray,
     window: int = 14,
 ) -> Optional[np.ndarray]:
-    """
-    Yang-Zhang historical volatility estimator using compiled Rust kernel.
-    Returns 1D np.ndarray with leading NaNs, or None if unavailable.
-    """
+    """Yang-Zhang historical volatility estimator using compiled Rust kernel."""
     lib = _ffi_loader._load_library()
     if lib is None:
         return None
@@ -390,13 +366,11 @@ def yang_zhang_f64(
         h_arr.ctypes.data_as(_F64_P),
         l_arr.ctypes.data_as(_F64_P),
         c_arr.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(n),
-        ctypes.c_size_t(window),
+        _C_SZ(n),
+        _C_SZ(window),
         out_arr.ctypes.data_as(_F64_P),
     )
-    if code != 0:
-        return None
-    return out_arr
+    return out_arr if code == 0 else None
 
 
 def stochastic_f64(
@@ -406,10 +380,7 @@ def stochastic_f64(
     k_period: int = 14,
     d_period: int = 3,
 ) -> Optional[tuple[np.ndarray, np.ndarray]]:
-    """
-    Stochastic %K and %D using compiled Rust kernel.
-    Returns (out_k, out_d) with leading NaNs, or None if unavailable.
-    """
+    """Stochastic %K and %D using compiled Rust kernel."""
     lib = _ffi_loader._load_library()
     if lib is None:
         return None
@@ -420,22 +391,19 @@ def stochastic_f64(
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
     l_arr = np.ascontiguousarray(lows, dtype=np.float64)
     c_arr = np.ascontiguousarray(closes, dtype=np.float64)
-    out_k = np.empty_like(h_arr)
-    out_d = np.empty_like(h_arr)
+    out_k, out_d = np.empty_like(h_arr), np.empty_like(h_arr)
 
     code = lib.monika_stochastic_f64(
         h_arr.ctypes.data_as(_F64_P),
         l_arr.ctypes.data_as(_F64_P),
         c_arr.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(n),
-        ctypes.c_size_t(k_period),
-        ctypes.c_size_t(d_period),
+        _C_SZ(n),
+        _C_SZ(k_period),
+        _C_SZ(d_period),
         out_k.ctypes.data_as(_F64_P),
         out_d.ctypes.data_as(_F64_P),
     )
-    if code != 0:
-        return None
-    return out_k, out_d
+    return (out_k, out_d) if code == 0 else None
 
 
 def macd_f64(
@@ -735,49 +703,40 @@ _TS_OP_CODES: dict[str, int] = {
     "min": 8,
     "prod": 9,
 }
-
-_TS_PAIR_OP_CODES: dict[str, int] = {
-    "corr": 0,
-    "cov": 1,
-}
+_TS_PAIR_OP_CODES: dict[str, int] = {"corr": 0, "cov": 1}
 
 
 def ts_op_2d_f64(arr: np.ndarray, window: int, op: str) -> Optional[np.ndarray]:
     """Execute a unary rolling factor kernel over a 2D array in a single FFI call."""
     lib = _ffi_loader._load_library()
-    if lib is None or not hasattr(lib, "monika_ts_op_2d_f64"):
-        return None
     op_code = _TS_OP_CODES.get(op)
-    if op_code is None:
+    if lib is None or not hasattr(lib, "monika_ts_op_2d_f64") or op_code is None:
         return None
     min_w = 2 if op_code == 6 else 1
     if arr.ndim != 2 or arr.shape[1] == 0 or window < min_w or arr.shape[0] < window:
         return None
-
     n_rows, n_cols = arr.shape
     arr_f = np.asfortranarray(arr, dtype=np.float64)
     out_arr = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
     res = lib.monika_ts_op_2d_f64(
         arr_f.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(n_rows),
-        ctypes.c_size_t(n_cols),
-        ctypes.c_size_t(int(window)),
-        ctypes.c_uint32(op_code),
+        _C_SZ(n_rows),
+        _C_SZ(n_cols),
+        _C_SZ(int(window)),
+        _C_U32(op_code),
         out_arr.ctypes.data_as(_F64_P),
     )
-    if res != 0:
-        return None
-    return out_arr
+    return out_arr if res == 0 else None
 
 
 def ts_pair_2d_f64(x: np.ndarray, y: np.ndarray, window: int, op: str = "corr") -> Optional[np.ndarray]:
     """Execute a pairwise rolling correlation/covariance kernel over aligned 2D arrays."""
     lib = _ffi_loader._load_library()
-    if lib is None or not hasattr(lib, "monika_ts_pair_2d_f64"):
-        return None
     op_code = _TS_PAIR_OP_CODES.get(op)
     if (
-        op_code is None
+        lib is None
+        or not hasattr(lib, "monika_ts_pair_2d_f64")
+        or op_code is None
         or x.ndim != 2
         or y.ndim != 2
         or x.shape != y.shape
@@ -786,23 +745,19 @@ def ts_pair_2d_f64(x: np.ndarray, y: np.ndarray, window: int, op: str = "corr") 
         or x.shape[0] < window
     ):
         return None
-
     n_rows, n_cols = x.shape
-    x_f = np.asfortranarray(x, dtype=np.float64)
-    y_f = np.asfortranarray(y, dtype=np.float64)
+    x_f, y_f = np.asfortranarray(x, dtype=np.float64), np.asfortranarray(y, dtype=np.float64)
     out_arr = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
     res = lib.monika_ts_pair_2d_f64(
         x_f.ctypes.data_as(_F64_P),
         y_f.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(n_rows),
-        ctypes.c_size_t(n_cols),
-        ctypes.c_size_t(int(window)),
-        ctypes.c_uint32(op_code),
+        _C_SZ(n_rows),
+        _C_SZ(n_cols),
+        _C_SZ(int(window)),
+        _C_U32(op_code),
         out_arr.ctypes.data_as(_F64_P),
     )
-    if res != 0:
-        return None
-    return out_arr
+    return out_arr if res == 0 else None
 
 
 def ts_resi_rsqr_2d_f64(arr: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray]]:
@@ -812,19 +767,16 @@ def ts_resi_rsqr_2d_f64(arr: np.ndarray, window: int) -> Optional[tuple[np.ndarr
         return None
     if arr.ndim != 2 or arr.shape[1] == 0 or window < 2 or arr.shape[0] < window:
         return None
-
     n_rows, n_cols = arr.shape
     arr_f = np.asfortranarray(arr, dtype=np.float64)
     out_resi = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
     out_rsqr = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
     res = lib.monika_ts_resi_rsqr_f64(
         arr_f.ctypes.data_as(_F64_P),
-        ctypes.c_size_t(n_rows),
-        ctypes.c_size_t(n_cols),
-        ctypes.c_size_t(int(window)),
+        _C_SZ(n_rows),
+        _C_SZ(n_cols),
+        _C_SZ(int(window)),
         out_resi.ctypes.data_as(_F64_P),
         out_rsqr.ctypes.data_as(_F64_P),
     )
-    if res != 0:
-        return None
-    return out_resi, out_rsqr
+    return (out_resi, out_rsqr) if res == 0 else None
