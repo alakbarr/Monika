@@ -47,7 +47,7 @@ _ASSET_ANALYSIS_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
         "take_profit",
         (
             "Take profit price level. Required if decision is 'buy' or 'sell' (auto-populated when adopted_bracket='LONG_OPTION_A' or 'SHORT_OPTION_B' is set). "
-            "Must achieve R:R >= 1.50 (harmonized intraday target ~1.55x SL within 50%-80% ADR band or <= 1.65x effective SL max)."
+            "Must achieve R:R >= 1.50 (harmonized intraday target ~1.55x SL within 40%-90% ADR band or <= 1.65x effective SL max)."
         ),
     ),
     (

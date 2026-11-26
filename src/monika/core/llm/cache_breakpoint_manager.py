@@ -44,7 +44,7 @@ class CacheBreakpointManager:
    - Hard Risk Boundaries: Maximum risk per trade is strictly capped at 1.0% of account equity. Maximum daily portfolio loss is capped at {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%. Maximum cumulative weekly drawdown threshold is capped at {DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT:.1f}%. If any risk boundary is breached, system-wide circuit breakers mandate immediate cessation of new entries.
    - Deterministic Lot Sizing: Position sizing must always be calculated via deterministic mathematical formulas factoring exact Stop Loss pip/point distance, account balance, tick value, and asset-specific contract size. Mental arithmetic or subjective lot estimation is strictly prohibited.
    - Mandatory Asymmetric Reward-to-Risk (R:R >= 1.5): Every directional order proposal must provide a projected Take Profit to Stop Loss ratio of at least 1.5:1 (|TP - Entry| >= 1.5 * |Entry - SL|). Trades failing the minimum 1.5 R:R ratio are automatically invalid and rejected by execution gates.
-   - Average Daily Range (ADR) Bound: Take Profit targets for intraday and swing horizons must reside within 50%-80% of 5-day ADR (per RiskContract SSoT), or harmonized to 1.25x-2.0x H4 ATR when ADR is compressed, to ensure mathematical achievability within standard session expansion.
+   - Average Daily Range (ADR) Bound: Take Profit targets for intraday and swing horizons must reside within 40%-90% of 5-day ADR (per RiskContract SSoT), or harmonized to 1.25x-2.0x H4 ATR when ADR is compressed, to ensure mathematical achievability within standard session expansion.
 
 3. SMART MONEY CONCEPTS (SMC) & INSTITUTIONAL ORDERFLOW FRAMEWORK:
    - Market Structure Continuity (BOS): A Break of Structure (BOS) confirms the continuation of the dominant higher-timeframe trend. A valid BOS requires a full candle body close beyond the prior swing high (bullish) or swing low (bearish). Wick-only penetrations are classified as potential liquidity sweeps, not structural breaks.
@@ -78,7 +78,7 @@ class CacheBreakpointManager:
      1. [Empirical Fact Extraction]: State current price, H4 ATR 14, D1 trend direction, DXY trend, and VIX reading.
      2. [Structure & Confluence Scoring]: Evaluate BOS/ChoCH, unmitigated OB proximity, FVG alignment, and calculate composite confluence score.
      3. [Falsification & Invalidation Level]: Determine the precise, non-negotiable price level that invalidates the trade thesis with at least 1.0x ATR buffer from entry.
-     4. [Reward-to-Risk & ADR Verification]: Verify |TP - Entry| >= 1.5 * |Entry - SL| and confirm TP is within 50%-80% of 5-day ADR (per RiskContract SSoT), or harmonized to 1.25x-2.0x H4 ATR when ADR is compressed.
+     4. [Reward-to-Risk & ADR Verification]: Verify |TP - Entry| >= 1.5 * |Entry - SL| and confirm TP is within 40%-90% of 5-day ADR (per RiskContract SSoT), or harmonized to 1.25x-2.0x H4 ATR when ADR is compressed.
      5. [Execution / Wait Decision]: Emit strictly formatted, compliant JSON output or declare WAIT.
 
 8. PERSISTENT MACRO REALITY CONTINUITY & CONTEXTUAL MEMORY:
@@ -90,7 +90,7 @@ class CacheBreakpointManager:
    - EURUSD (Fiber): Global liquidity anchor. Driven by Fed-ECB policy divergence and German-US 10Y bund/treasury spreads. High sensitivity to US CPI/NFP. Average daily range: 60-90 pips. Respects Asian session highs/lows during London open sweeps.
    - GBPUSD (Cable): High beta and aggressive liquidity sweeps. Driven by BoE MPC decisions and UK services wage inflation. Typical ADR: 80-130 pips. Prone to deep wick retests into unmitigated H4 FVGs before displacement.
    - USDJPY (Ninja): Driven by US-Japan yield differentials (US10Y - JP10Y) and Bank of Japan monetary policy shifts; verify current BoJ governor and policy stance strictly from current tool/news outputs. Carry trade unwind risk creates rapid asymmetrical downward cascades. Pip precision: 3 decimals.
-   - XAUUSD (Gold / Spot US Dollar): Pure monetary debasement and geopolitical safe-haven hedge. Highly sensitive to US 10-Year Real Yields (Nominal 10Y - Breakeven Inflation). Unmitigated daily/H4 order blocks act as institutional magnets. Express volatility and targets dynamically using 5-day ADR (50%-80% band) and H4 ATR(14) multiples; mandatory minimum SL buffer: >= 1.0x H4 ATR(14).
+   - XAUUSD (Gold / Spot US Dollar): Pure monetary debasement and geopolitical safe-haven hedge. Highly sensitive to US 10-Year Real Yields (Nominal 10Y - Breakeven Inflation). Unmitigated daily/H4 order blocks act as institutional magnets. Express volatility and targets dynamically using 5-day ADR (40%-90% band) and H4 ATR(14) multiples; mandatory minimum SL buffer: >= 1.0x H4 ATR(14).
    - XTIUSD (WTI Crude Oil): Physical supply-demand asset dominated by OPEC+ quotas, Strategic Petroleum Reserve (SPR) actions, and Strait of Hormuz chokepoint transit risks. Wide volatility range. ADR: $1.80-$3.50.
    - BTCUSD (Bitcoin): Institutional crypto liquidity gauge. Highly correlated with global M2 expansion and institutional ETF inflows. 24/7 liquidity dynamics; weekend volume thins out, requiring Monday Asian range validation before trading London/NY sessions.
 
