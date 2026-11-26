@@ -12,11 +12,13 @@ Features:
 """
 
 import asyncio
+from collections.abc import Iterator, Sequence
+import itertools
 import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union, overload
 
 if TYPE_CHECKING:
     from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
@@ -67,6 +69,42 @@ from monika.application.backtest.isolated_harness_models import (
 from monika.application.backtest.isolated_harness_session import ZeroLookaheadSliceSession
 
 logger = logging.getLogger("TradingAgent.IsolatedHarness")
+
+
+class _CandlePrefixView(Sequence[CandleDict]):
+    """Zero-copy read-only prefix view over a candle sequence."""
+
+    __slots__ = ("_base", "_length")
+
+    def __init__(self, base: Sequence[CandleDict], length: int) -> None:
+        self._base = base
+        self._length = min(max(length, 0), len(base))
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __bool__(self) -> bool:
+        return self._length > 0
+
+    def __iter__(self) -> Iterator[CandleDict]:
+        return itertools.islice(self._base, self._length)
+
+    @overload
+    def __getitem__(self, idx: int) -> CandleDict: ...
+
+    @overload
+    def __getitem__(self, idx: slice) -> Sequence[CandleDict]: ...
+
+    def __getitem__(self, idx: int | slice) -> CandleDict | Sequence[CandleDict]:
+        if isinstance(idx, slice):
+            start, stop, step = idx.indices(self._length)
+            if step == 1:
+                return self._base[start:stop]
+            return [self._base[k] for k in range(start, stop, step)]
+        norm_idx = idx + self._length if idx < 0 else idx
+        if norm_idx < 0 or norm_idx >= self._length:
+            raise IndexError("candle prefix index out of range")
+        return self._base[norm_idx]
 
 
 async def _isolated_harness_candle_sim__run_simulation_on_candles(
@@ -135,11 +173,11 @@ async def _isolated_harness_candle_sim__run_simulation_on_candles(
         while d1_idx < len(d1_candles) and (d1_candles[d1_idx].get("time") or cur_time) <= cur_time:
             d1_idx += 1
 
-        h1_slice = candles[: i + 1]
-        h4_slice = h4_candles[:h4_idx]
-        d1_slice = d1_candles[:d1_idx]
+        h1_slice: Sequence[CandleDict] = _CandlePrefixView(candles, i + 1)
+        h4_slice: Sequence[CandleDict] = _CandlePrefixView(h4_candles, h4_idx)
+        d1_slice: Sequence[CandleDict] = _CandlePrefixView(d1_candles, d1_idx)
 
-        slice_cache: Dict[tuple[str, str], List[CandleDict]] = {
+        slice_cache: Dict[tuple[str, str], Sequence[CandleDict]] = {
             (self.symbol, "H1"): h1_slice,
             (self.symbol, "M15"): h1_slice,
             (self.symbol, "H4"): h4_slice if h4_slice else h1_slice,

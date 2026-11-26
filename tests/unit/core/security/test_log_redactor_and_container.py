@@ -145,6 +145,11 @@ def test_redact_sensitive_text_non_str_urls_and_vault_fallback():
 
     from monika.core.security import credential_vault
 
+    clean_line = "Order EURUSD checked at price 1.0850 without credentials"
+    with patch.object(credential_vault.vault, "redact", return_value="Order EURUSD [VAULT_REDACTED]") as mock_vault:
+        assert redact_sensitive_text(clean_line) == "Order EURUSD [VAULT_REDACTED]"
+        mock_vault.assert_called_once_with(clean_line)
+
     with patch.object(credential_vault.vault, "redact", side_effect=RuntimeError("vault failure")):
         fallback = redact_sensitive_text("secret=TopSecretValue42")
         assert "TopSecretValue42" not in fallback

@@ -817,3 +817,25 @@ async def test_isolated_harness_simulation_and_walkforward(monkeypatch: pytest.M
         assert "overall_wfe" in wf_opt_err
     finally:
         backtest_port_mod.register_backtest_data_port_factory(prev_bt)
+
+
+def test_candle_prefix_view_all_branches() -> None:
+    from monika.application.backtest.isolated_harness_candle_sim import _CandlePrefixView
+
+    candles = _make_candles(5)
+    view = _CandlePrefixView(candles, 3)
+    empty_view = _CandlePrefixView(candles, 0)
+
+    assert len(view) == 3
+    assert bool(view) is True
+    assert bool(empty_view) is False
+    assert view[0] is candles[0]
+    assert view[-1] is candles[2]
+    assert list(view) == candles[:3]
+    assert list(view[1:3]) == candles[1:3]
+    assert list(view[::-1]) == list(reversed(candles[:3]))
+
+    with pytest.raises(IndexError):
+        _ = view[3]
+    with pytest.raises(IndexError):
+        _ = view[-4]

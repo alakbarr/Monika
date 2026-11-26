@@ -220,14 +220,14 @@ class SessionDbWal:
             conn.row_factory = sqlite3.Row
             # Configure high-performance WAL pragmas via canonical helper
             apply_sqlite_pragmas_sync(conn, busy_timeout_ms=30000)
-            conn.execute("PRAGMA cache_size = -64000;")  # 64MB page cache
+            conn.execute("PRAGMA cache_size = -4000;")  # 4MB page cache
             if sys.platform == "darwin":
                 try:
                     conn.execute("PRAGMA fullfsync = ON;")
                 except sqlite3.OperationalError:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             try:
-                conn.execute("PRAGMA mmap_size = 268435456;")  # 256MB mmap
+                conn.execute("PRAGMA mmap_size = 0;")  # Disable 256MB mmap bloat
             except sqlite3.OperationalError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             self._local.conn = conn

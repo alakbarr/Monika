@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Type, Union
@@ -62,7 +63,7 @@ class ZeroLookaheadSliceSession:
 
     def __init__(
         self,
-        candle_cache: Dict[tuple[str, str], List[CandleDict]],
+        candle_cache: Mapping[tuple[str, str], Sequence[CandleDict]],
         as_of_time: datetime,
         symbol: str = "EURUSD",
     ):
@@ -70,7 +71,7 @@ class ZeroLookaheadSliceSession:
         self.candle_cache = candle_cache
         self.as_of_time = as_of_time
         self.symbol = symbol.upper()
-        full_cache: Dict[Any, List[CandleDict]] = dict(candle_cache)
+        full_cache: Dict[Any, Sequence[CandleDict]] = dict(candle_cache)
         as_of_str = str(as_of_time) if as_of_time is not None else None
         for (sym, tf), c_list in list(candle_cache.items()):
             if as_of_str is not None:
@@ -108,9 +109,9 @@ class ZeroLookaheadSliceSession:
                 h1 = self.candle_cache.get((candidate, "H1"))
                 if h1:
                     if tf == "H4":
-                        return resample_candles(h1, 4)
+                        return resample_candles(list(h1), 4)
                     if tf == "D1":
-                        return resample_candles(h1, 24)
+                        return resample_candles(list(h1), 24)
                     return list(h1)
         if allow_fallback:
             for alt_tf in ("H1", "M15", "H4", "D1"):

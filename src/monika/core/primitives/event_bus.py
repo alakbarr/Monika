@@ -205,6 +205,8 @@ class EventBus:
         self._worker_tasks: dict[str, asyncio.Task] = {}
         self._pending_tasks: set[asyncio.Task] = set()
         self._running: bool = True
+        self._dispatch_version: int = 0
+        self._dispatch_cache: dict[type[AppEvent], tuple[int, tuple[Subscription, ...]]] = {}
 
     # --------------------------------------------------------------------------
     # Subscription Management
@@ -240,6 +242,8 @@ class EventBus:
         self._subscribers[event_type].append(sub)
         # Sort descending by priority so high priority runs first
         self._subscribers[event_type].sort(key=lambda s: s.priority, reverse=True)
+        self._dispatch_version += 1
+        self._dispatch_cache.clear()
         logger.debug(
             f"[EventBus] Subscribed {getattr(handler, '__name__', str(handler))} "
             f"to {event_type.__name__} (priority={priority})"
@@ -266,6 +270,8 @@ class EventBus:
         ]
         removed = len(self._subscribers[event_type]) < initial_len
         if removed:
+            self._dispatch_version += 1
+            self._dispatch_cache.clear()
             logger.debug(
                 f"[EventBus] Unsubscribed {getattr(handler, '__name__', str(handler))} from {event_type.__name__}"
             )
@@ -273,6 +279,12 @@ class EventBus:
 
     def get_subscribers(self, event_type: type[AppEvent]) -> list[Subscription]:
         """Get all subscriptions matching the event type, including polymorphic bases."""
+        cached = self._dispatch_cache.get(event_type)
+        if cached is not None:
+            cached_ver, cached_subs = cached
+            if cached_ver == self._dispatch_version and all(sub.is_alive for sub in cached_subs):
+                return list(cached_subs)
+
         matching: list[Subscription] = []
 
         for registered_type, subs in self._subscribers.items():
@@ -295,6 +307,7 @@ class EventBus:
             if h is not None and h not in seen_handlers:
                 seen_handlers.add(h)
                 deduped.append(s)
+        self._dispatch_cache[event_type] = (self._dispatch_version, tuple(deduped))
         return deduped
 
     # --------------------------------------------------------------------------

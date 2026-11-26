@@ -10789,7 +10789,7 @@
 - **Path**: [`src/monika/application/backtest/isolated_harness_session.py`](src/monika/application/backtest/isolated_harness_session.py)
 - **Classes**:
   - `class ZeroLookaheadSliceSession`: Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
-    - `__init__(candle_cache: Dict[tuple[str, str], List[CandleDict]], as_of_time: datetime, symbol: str)`
+    - `__init__(candle_cache: Mapping[tuple[str, str], Sequence[CandleDict]], as_of_time: datetime, symbol: str)`
     - `info() -> Dict[str, Any]`
     - `async execute(stmt)`
     - `async commit()`

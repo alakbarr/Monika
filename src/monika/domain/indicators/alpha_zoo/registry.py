@@ -391,27 +391,37 @@ class FactorRegistry:
             else:
                 raise RegistryError(f"Factor '{name}' returned multi-column DataFrame instead of Series")
 
-        if not isinstance(res, pd.Series):
-            res = pd.Series(res, index=df.index, name=name)
+        if isinstance(res, pd.Series):
+            out_index = res.index
+            vals = res.to_numpy(dtype=np.float64, na_value=np.nan, copy=True)
         else:
-            res = res.copy()
-            res.name = name
+            res_s = pd.Series(res, index=df.index)
+            out_index = res_s.index
+            vals = res_s.to_numpy(dtype=np.float64, na_value=np.nan, copy=True)
 
-        res = res.replace([np.inf, -np.inf], np.nan)
+        vals[~np.isfinite(vals)] = np.nan
 
         if strict_masking:
-            valid_mask = pd.Series(True, index=df_eval.index)
-            for col in meta.columns_required:
-                valid_mask = valid_mask & df_eval[col].notna()
-            res = res.where(valid_mask, np.nan)
+            if len(vals) == len(df_eval) and out_index.equals(df_eval.index):
+                invalid = np.zeros(len(vals), dtype=bool)
+                for col in meta.columns_required:
+                    invalid |= pd.isna(df_eval[col].to_numpy(copy=False))
+                vals[invalid] = np.nan
+            else:
+                valid_mask = pd.Series(True, index=df_eval.index)
+                for col in meta.columns_required:
+                    valid_mask = valid_mask & df_eval[col].notna()
+                s_tmp = pd.Series(vals, index=out_index, name=name).where(valid_mask, np.nan)
+                vals = s_tmp.to_numpy(dtype=np.float64, na_value=np.nan, copy=True)
+                out_index = s_tmp.index
 
         if meta.min_warmup_bars > 0:
-            if len(res) < meta.min_warmup_bars:
-                res.iloc[:] = np.nan
+            if len(vals) < meta.min_warmup_bars:
+                vals[:] = np.nan
             elif meta.min_warmup_bars > 1:
-                res.iloc[: meta.min_warmup_bars - 1] = np.nan
+                vals[: meta.min_warmup_bars - 1] = np.nan
 
-        return res
+        return pd.Series(vals, index=out_index, name=name)
 
     @classmethod
     def compute_all(

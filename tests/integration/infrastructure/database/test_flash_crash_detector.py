@@ -398,3 +398,60 @@ async def test_protect_open_positions_sells_tighten_above_entry(db_session):
     assert rec_exec.modified_calls == [
         {"ticket": 333, "sl": 2005.0, "tp": 1990.0, "requested_by": "flash_crash_detector"}
     ]
+
+
+@pytest.mark.asyncio
+async def test_flash_crash_monotonic_deques_and_capacity_eviction():
+    """Verify O(1) monotonic tick extrema tracking across expiration, maxlen=600 eviction, and rebuild."""
+    from collections import deque
+    from types import SimpleNamespace
+
+    detector = FlashCrashDetector(_flash_crash_settings())
+    base_t = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    # 1. Pre-populated history triggers monotonic rebuild path including pops
+    detector._tick_history = {
+        "XAUUSD": deque(
+            [
+                (base_t, 2010.0),
+                (base_t + timedelta(seconds=1), 2000.0),
+                (base_t + timedelta(seconds=2), 2020.0),
+                (base_t + timedelta(seconds=3), 2015.0),
+            ],
+            maxlen=600,
+        )
+    }
+    # New tick triggers neither breach (< threshold) while updating cached extrema
+    await detector.on_tick(SimpleNamespace(symbol="XAUUSD", timestamp=base_t + timedelta(seconds=4), last=2012.0))
+    assert detector._tick_min_deques["XAUUSD"][0][1] == pytest.approx(2000.0)
+    assert detector._tick_max_deques["XAUUSD"][0][1] == pytest.approx(2020.0)
+
+    # 2. Cutoff expiration evicts old 2000.0 low and 2020.0 high from deques
+    later = base_t + timedelta(minutes=20)
+    await detector.on_tick(SimpleNamespace(symbol="XAUUSD", timestamp=later, last=2011.0))
+    assert len(detector._tick_history["XAUUSD"]) == 1
+    assert detector._tick_min_deques["XAUUSD"][0][1] == pytest.approx(2011.0)
+    assert detector._tick_max_deques["XAUUSD"][0][1] == pytest.approx(2011.0)
+
+    # 3. Capacity maxlen=600 eviction removes spike at tick 0 after 600 subsequent stable ticks
+    await detector.on_tick(
+        SimpleNamespace(symbol="EURUSD", timestamp=base_t, last=1.2000)
+    )  # initial high (below default 2% vs itself)
+    for k in range(1, 601):
+        px = 1.1900 + (0.0001 if k % 2 == 0 else -0.0001)
+        await detector.on_tick(SimpleNamespace(symbol="EURUSD", timestamp=base_t + timedelta(milliseconds=k), last=px))
+    assert len(detector._tick_history["EURUSD"]) == 600
+    assert detector._tick_max_deques["EURUSD"][0][1] < 1.2000
+
+    # 4. __new__ instance without __init__ attributes initializes deques lazily
+    bare = FlashCrashDetector.__new__(FlashCrashDetector)
+    bare.enabled = True
+    bare.settings = {}
+    bare.lookback_minutes = 15
+    bare.cooldown_minutes = 30
+    bare.symbol_rules = {}
+    bare.default_atr_multiplier = 5.0
+    bare.default_min_pct_move = 2.0
+    bare._blocked_symbols = {}
+    await bare.on_tick(SimpleNamespace(symbol="GBPUSD", timestamp=base_t, last=1.2500))
+    assert len(bare._tick_history["GBPUSD"]) == 1

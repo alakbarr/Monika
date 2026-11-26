@@ -54,13 +54,26 @@ REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
 ]
 
 
+def _build_static_prefilter() -> re.Pattern[str]:
+    """Compile one combined alternation regex covering all static redaction patterns."""
+    parts = [
+        f"(?i:{pat.pattern[4:]})" if pat.pattern.startswith("(?i)") else f"(?:{pat.pattern})"
+        for pat, _ in REDACTION_PATTERNS
+    ]
+    return re.compile("|".join(parts))
+
+
+_STATIC_PREFILTER_RE: re.Pattern[str] = _build_static_prefilter()
+
+
 def redact_sensitive_text(text: str) -> str:
     """Sanitize string by masking known secret patterns and registered vault secrets."""
     if not isinstance(text, str):
         return text
     sanitized = text
-    for pattern, replacement in REDACTION_PATTERNS:
-        sanitized = pattern.sub(replacement, sanitized)
+    if _STATIC_PREFILTER_RE.search(sanitized):
+        for pattern, replacement in REDACTION_PATTERNS:
+            sanitized = pattern.sub(replacement, sanitized)
     try:
         from monika.core.security.credential_vault import vault
 

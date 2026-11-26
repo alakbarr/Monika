@@ -607,6 +607,13 @@ def test_factor_registry_full_coverage():
                 name="failing_factor", category="momentum", lookback=2, columns_required=["close"], min_warmup_bars=2
             ),
         )
+        FactorRegistry.register_manual(
+            "short_idx_factor",
+            lambda df: pd.Series([1.0, 2.0], index=[0, 2]),
+            AlphaMeta(
+                name="short_idx_factor", category="momentum", lookback=2, columns_required=["close"], min_warmup_bars=1
+            ),
+        )
 
         # Trigger lazy manifest + _resolve_alias paths (with and without underscore)
         fn_lazy, _ = FactorRegistry.get("qlib_wvma_12")
@@ -638,6 +645,13 @@ def test_factor_registry_full_coverage():
 
         s_qlib = FactorRegistry.compute("custom_qlib", df_test)
         assert s_qlib.iloc[2] == pytest.approx(1.0)
+
+        df_nan_close = pd.DataFrame({"close": [10.0, np.nan, 12.0, 13.0]})
+        s_masked = FactorRegistry.compute("custom_qlib", df_nan_close, strict_masking=True)
+        assert np.isnan(s_masked.iloc[1]) and s_masked.iloc[2] == pytest.approx(1.0)
+
+        s_mismatched = FactorRegistry.compute("short_idx_factor", df_nan_close, strict_masking=True)
+        assert s_mismatched.iloc[0] == pytest.approx(1.0) and s_mismatched.loc[2] == pytest.approx(2.0)
 
         s_zero = FactorRegistry.compute("zero_warmup_duck", df_test, strict_masking=False)
         assert s_zero.iloc[0] == pytest.approx(0.0)

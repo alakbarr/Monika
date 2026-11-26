@@ -44,6 +44,61 @@ def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
     return _risk_store().open_tx(read_only=read_only)
 
 
+def _push_monotonic_window(
+    buf: deque[tuple[Any, float]],
+    min_dqs: dict[str, deque[tuple[Any, float, int]]],
+    max_dqs: dict[str, deque[tuple[Any, float, int]]],
+    seqs: dict[str, int],
+    sym_clean: str,
+    ts: Any,
+    price: float,
+    cutoff: Any,
+) -> Optional[tuple[float, float]]:
+    """Push a price sample into a bounded deque and return (min, max) in O(1) amortized."""
+    min_dq = min_dqs.get(sym_clean)
+    max_dq = max_dqs.get(sym_clean)
+    if min_dq is None or max_dq is None:
+        min_dq = deque()
+        max_dq = deque()
+        seq = 0
+        for item_ts, item_px in buf:
+            while min_dq and min_dq[-1][1] >= item_px:
+                min_dq.pop()
+            min_dq.append((item_ts, item_px, seq))
+            while max_dq and max_dq[-1][1] <= item_px:
+                max_dq.pop()
+            max_dq.append((item_ts, item_px, seq))
+            seq += 1
+        min_dqs[sym_clean] = min_dq
+        max_dqs[sym_clean] = max_dq
+    else:
+        seq = seqs[sym_clean]
+
+    buf.append((ts, price))
+    item_seq = seq
+    seq += 1
+    seqs[sym_clean] = seq
+
+    while min_dq and min_dq[-1][1] >= price:
+        min_dq.pop()
+    min_dq.append((ts, price, item_seq))
+    while max_dq and max_dq[-1][1] <= price:
+        max_dq.pop()
+    max_dq.append((ts, price, item_seq))
+
+    while buf and buf[0][0] < cutoff:
+        buf.popleft()
+    oldest_seq = seq - len(buf)
+    while min_dq and min_dq[0][2] < oldest_seq:
+        min_dq.popleft()
+    while max_dq and max_dq[0][2] < oldest_seq:
+        max_dq.popleft()
+
+    if len(buf) < 2:
+        return None
+    return min_dq[0][1], max_dq[0][1]
+
+
 # Baseline fallback thresholds per asset class
 DEFAULT_SYMBOL_RULES = {
     "BTCUSD": {"atr_multiplier": 6.0, "min_pct_move": 4.0},
@@ -89,6 +144,12 @@ class FlashCrashDetector:
         # Simpan waktu expiry blokir per simbol {symbol: datetime_utc}
         self._blocked_symbols: dict[str, datetime] = {}
         self._tick_windows: dict[str, deque[tuple[float, float]]] = {}
+        self._window_min_deques: dict[str, deque[tuple[float, float, int]]] = {}
+        self._window_max_deques: dict[str, deque[tuple[float, float, int]]] = {}
+        self._window_seqs: dict[str, int] = {}
+        self._tick_min_deques: dict[str, deque[tuple[datetime, float, int]]] = {}
+        self._tick_max_deques: dict[str, deque[tuple[datetime, float, int]]] = {}
+        self._tick_seqs: dict[str, int] = {}
         self._persisted_loaded: bool = False
 
     def set_breakeven_callback(self, callback: Any, mt5_client: Any = None) -> None:
@@ -189,14 +250,20 @@ class FlashCrashDetector:
         sym_clean = canonical_tick_symbol(symbol)
         ts = now_ts if now_ts is not None else clock.now().timestamp()
         buf = self._tick_windows.setdefault(sym_clean, deque(maxlen=600))
-        buf.append((ts, float(price)))
-        cutoff = ts - 30.0
-        while buf and buf[0][0] < cutoff:
-            buf.popleft()
-        if len(buf) < 2:
+        extrema = _push_monotonic_window(
+            buf,
+            self._window_min_deques,
+            self._window_max_deques,
+            self._window_seqs,
+            sym_clean,
+            ts,
+            float(price),
+            ts - 30.0,
+        )
+        if extrema is None:
             return False
-        prices = [p for _, p in buf]
-        move = max(prices) - min(prices)
+        min_price, max_price = extrema
+        move = max_price - min_price
         move_pct = (move / float(price)) * 100.0
         atr_mult_thresh, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
         if atr_h1 is not None and atr_h1 > 0.0:
@@ -483,6 +550,10 @@ class FlashCrashDetector:
 
         if not hasattr(self, "_tick_history"):
             self._tick_history = {}
+        if not hasattr(self, "_tick_min_deques"):
+            self._tick_min_deques = {}
+            self._tick_max_deques = {}
+            self._tick_seqs = {}
 
         now = getattr(event, "timestamp", None) or clock.now()
         if now.tzinfo is None:
@@ -492,18 +563,23 @@ class FlashCrashDetector:
         if history is None or not hasattr(history, "popleft"):
             history = deque(maxlen=600)
             self._tick_history[sym_clean] = history
+            self._tick_min_deques.pop(sym_clean, None)
+            self._tick_max_deques.pop(sym_clean, None)
 
-        history.append((now, current_price))
-
-        cutoff = now - timedelta(minutes=self.lookback_minutes)
-        while history and history[0][0] < cutoff:
-            history.popleft()
-
-        if len(history) < 2:
+        extrema = _push_monotonic_window(
+            history,
+            self._tick_min_deques,
+            self._tick_max_deques,
+            self._tick_seqs,
+            sym_clean,
+            now,
+            current_price,
+            now - timedelta(minutes=self.lookback_minutes),
+        )
+        if extrema is None:
             return
 
-        min_price = min(h[1] for h in history)
-        max_price = max(h[1] for h in history)
+        min_price, max_price = extrema
         range_move = max_price - min_price
         move_pct = (range_move / current_price) * 100.0
 

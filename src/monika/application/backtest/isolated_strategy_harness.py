@@ -14,6 +14,7 @@ Features:
 import asyncio
 import logging
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Type, Union
@@ -200,7 +201,7 @@ class IsolatedStrategyBacktestHarness:
                 )
         return candles
 
-    def _calculate_atr(self, candles: List[CandleDict], period: int = 14) -> float:
+    def _calculate_atr(self, candles: Sequence[CandleDict], period: int = 14) -> float:
         """Compute Wilder's ATR over a candle slice."""
         if len(candles) < period + 1:
             return float(candles[-1].close) * 0.005 if candles else 0.001

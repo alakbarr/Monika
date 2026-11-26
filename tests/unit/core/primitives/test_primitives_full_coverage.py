@@ -703,8 +703,14 @@ class TestEventBusFullCoverage:
         bus.subscribe(TickPriceEvent, slotted.on_evt)
         assert bus.get_subscribers(BarClosedEvent) == []
         bus.subscribe(AppEvent, slotted.on_evt)
-        assert len(bus.get_subscribers(TickPriceEvent)) == 2
+        ver_before = bus._dispatch_version
+        subs_first = bus.get_subscribers(TickPriceEvent)
+        subs_cached = bus.get_subscribers(TickPriceEvent)
+        assert len(subs_first) == 2
+        assert [s.handler for s in subs_first] == [s.handler for s in subs_cached]
+        assert bus._dispatch_version == ver_before
         assert bus.unsubscribe(TickPriceEvent, bad_sig) is True
+        assert bus._dispatch_version > ver_before
         assert bus.unsubscribe(TickPriceEvent, lambda _e: None) is False
 
         # Weakref dying before and during dispatch
