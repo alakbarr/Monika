@@ -213,6 +213,20 @@ def test_cross_sectional_primitives_full_coverage():
     assert np.isnan(sec_res.iloc[0, 2])
     assert sec_res.iloc[1, 2] == pytest.approx(0.0)
 
+    # Dynamic per-row sector changes + all-NaN row
+    df_dyn = pd.DataFrame(
+        {"A": [1.0, 2.0, np.nan], "B": [3.0, 4.0, np.nan], "C": [5.0, 6.0, np.nan]},
+        index=idx[:3],
+    )
+    sec_dyn = pd.DataFrame(
+        {"A": ["TECH", "FIN", "TECH"], "B": ["TECH", "TECH", "FIN"], "C": ["FIN", "FIN", "FIN"]},
+        index=idx[:3],
+    )
+    dyn_res = industry_neutralize(df_dyn, {"sector": sec_dyn})
+    assert dyn_res.iloc[0, 0] == pytest.approx(-1.0)
+    assert dyn_res.iloc[1, 0] == pytest.approx(-2.0)
+    assert np.isnan(dyn_res.iloc[2, 0])
+
     empty_df = pd.DataFrame({"A": pd.Series(dtype=float), "B": pd.Series(dtype=float)})
     empty_sec = pd.DataFrame({"A": pd.Series(dtype=object), "B": pd.Series(dtype=object)})
     assert industry_neutralize(empty_df, {"sector": empty_sec}).empty

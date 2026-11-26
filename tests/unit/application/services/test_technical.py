@@ -346,6 +346,8 @@ class TestTechnicalIndicatorCalculator:
         assert len(inds) == 100
         assert max(inds.keys()) == dates[-1].to_pydatetime()
         assert min(inds.keys()) == dates[-100].to_pydatetime()
+        inds_raw = calc._calculator._compute_all(df, include_json=False)
+        assert "value" in inds_raw[max(inds_raw.keys())][0] and "value_json" not in inds_raw[max(inds_raw.keys())][0]
 
         # _save harus membatasi ke maksimal 100 timestamp
         calc.session.execute.reset_mock()

@@ -179,6 +179,49 @@ def detect_judas_swing(
     return JudasSwingResult()
 
 
+def _cluster_equal_levels(
+    prices: np.ndarray,
+    tols: np.ndarray,
+    times: Any,
+    label: str,
+    min_touches: int,
+    pip_factor: float,
+    index_positions: Optional[np.ndarray] = None,
+) -> List[EqualPoolResult]:
+    """Greedily cluster sorted price levels within per-swing tolerance into EQH/EQL pools."""
+    k = len(prices)
+    pools: List[EqualPoolResult] = []
+    used = np.zeros(k, dtype=bool)
+    for i in range(k):
+        if used[i]:
+            continue
+        used[i] = True
+        rem_slice = slice(i + 1, k)
+        hits_rel = np.flatnonzero((~used[rem_slice]) & (np.abs(prices[i] - prices[rem_slice]) <= tols[rem_slice]))
+        if len(hits_rel) > 0:
+            hits = hits_rel + (i + 1)
+            used[hits] = True
+            if len(hits) + 1 >= min_touches:
+                members = np.concatenate(([i], hits))
+                avg_price = float(np.mean(prices[members]))
+                tol_final = float(tols[members[-1]])
+                swing_times = (
+                    [str(times[int(index_positions[m])]) for m in members]
+                    if index_positions is not None
+                    else [str(times[m]) for m in members]
+                )
+                pools.append(
+                    EqualPoolResult(
+                        pool_type=label,
+                        price_level=round(avg_price, 5),
+                        touch_count=len(members),
+                        tolerance_pips=round(tol_final * pip_factor, 2),
+                        swing_times=swing_times,
+                    )
+                )
+    return pools
+
+
 def detect_equal_highs_lows(
     data: Union[pd.DataFrame, List[Dict[str, Any]]],
     atr: float = 0.0,
@@ -195,25 +238,6 @@ def detect_equal_highs_lows(
     if data is None or len(data) < 2:
         return pools
 
-    causal_atr_by_idx: Optional[np.ndarray] = None
-    if isinstance(data, pd.DataFrame):
-        h_arr = np.asarray(data["high"], dtype=float)
-        l_arr = np.asarray(data["low"], dtype=float)
-        c_arr = np.asarray(data["close"], dtype=float) if "close" in data.columns else h_arr
-        swings = []
-        for i in range(1, len(data) - 1):
-            if h_arr[i] >= h_arr[i - 1] and h_arr[i] >= h_arr[i + 1]:
-                swings.append({"type": "high", "price": float(h_arr[i]), "time": str(data.index[i]), "_idx": i})
-            if l_arr[i] <= l_arr[i - 1] and l_arr[i] <= l_arr[i + 1]:
-                swings.append({"type": "low", "price": float(l_arr[i]), "time": str(data.index[i]), "_idx": i})
-        if atr <= 0:
-            causal_atr_by_idx = _causal_atr_array(h_arr, l_arr, c_arr, period=14)
-    else:
-        swings = data
-
-    if not swings:
-        return pools
-
     pip_size = 0.0001
     if symbol:
         clean = symbol.upper().replace(".M", "").replace("/", "")
@@ -224,43 +248,48 @@ def detect_equal_highs_lows(
         elif any(k in clean for k in ("BTC", "ETH", "US30", "NAS100", "SPX500")):
             pip_size = 1.0
     pip_factor = 1.0 / pip_size
+    default_tol = tolerance_pips * pip_size
 
-    def _tol_for_swing(sw: Dict[str, Any]) -> float:
-        if atr > 0:
-            return atr * tolerance_ratio
-        if causal_atr_by_idx is not None and "_idx" in sw:
-            val = float(causal_atr_by_idx[int(sw["_idx"])])
-            if np.isfinite(val) and val > 0:
-                return val * tolerance_ratio
-        return tolerance_pips * pip_size
-
-    for kind, label in (("high", "EQH"), ("low", "EQL")):
-        group = [s for s in swings if kind in s.get("type", "")]
-        used = [False] * len(group)
-        for i in range(len(group)):
-            if used[i]:
+    if isinstance(data, pd.DataFrame):
+        h_arr = data["high"].to_numpy(dtype=np.float64, copy=False)
+        l_arr = data["low"].to_numpy(dtype=np.float64, copy=False)
+        c_arr = data["close"].to_numpy(dtype=np.float64, copy=False) if "close" in data.columns else h_arr
+        hi_idx = np.flatnonzero((h_arr[1:-1] >= h_arr[:-2]) & (h_arr[1:-1] >= h_arr[2:])) + 1
+        lo_idx = np.flatnonzero((l_arr[1:-1] <= l_arr[:-2]) & (l_arr[1:-1] <= l_arr[2:])) + 1
+        if len(hi_idx) == 0 and len(lo_idx) == 0:
+            return pools
+        causal_atr = _causal_atr_array(h_arr, l_arr, c_arr, period=14) if atr <= 0 else None
+        for label, src_arr, idxs in (("EQH", h_arr, hi_idx), ("EQL", l_arr, lo_idx)):
+            if len(idxs) == 0:
                 continue
-            cluster = [group[i]]
-            used[i] = True
-            for j in range(i + 1, len(group)):
-                if used[j]:
-                    continue
-                tol = _tol_for_swing(group[j])
-                if abs(float(group[i]["price"]) - float(group[j]["price"])) <= tol:
-                    cluster.append(group[j])
-                    used[j] = True
-            if len(cluster) >= min_touches:
-                avg_price = sum(float(c["price"]) for c in cluster) / len(cluster)
-                tol_final = _tol_for_swing(cluster[-1])
-                pools.append(
-                    EqualPoolResult(
-                        pool_type=label,
-                        price_level=round(avg_price, 5),
-                        touch_count=len(cluster),
-                        tolerance_pips=round(tol_final * pip_factor, 2),
-                        swing_times=[str(c.get("time", "")) for c in cluster],
-                    )
+            if atr > 0:
+                tols = np.full(len(idxs), atr * tolerance_ratio, dtype=np.float64)
+            else:
+                assert causal_atr is not None
+                atr_vals = causal_atr[idxs]
+                tols = np.where(np.isfinite(atr_vals) & (atr_vals > 0), atr_vals * tolerance_ratio, default_tol)
+            pools.extend(
+                _cluster_equal_levels(
+                    prices=src_arr[idxs],
+                    tols=tols,
+                    times=data.index,
+                    label=label,
+                    min_touches=min_touches,
+                    pip_factor=pip_factor,
+                    index_positions=idxs,
                 )
+            )
+        return pools
+
+    tol_scalar = atr * tolerance_ratio if atr > 0 else default_tol
+    for kind, label in (("high", "EQH"), ("low", "EQL")):
+        group = [s for s in data if kind in s.get("type", "")]
+        if not group:
+            continue
+        prices = np.array([float(s["price"]) for s in group], dtype=np.float64)
+        tols = np.full(len(group), tol_scalar, dtype=np.float64)
+        times = [str(s.get("time", "")) for s in group]
+        pools.extend(_cluster_equal_levels(prices, tols, times, label, min_touches, pip_factor))
 
     return pools
 

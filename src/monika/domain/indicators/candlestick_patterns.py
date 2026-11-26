@@ -45,48 +45,73 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
             "bearish_patterns_count": 0,
         }
 
-    candle_list: List[Any]
-    if hasattr(candles, "to_dict") and callable(getattr(candles, "to_dict", None)):
-        raw_records = getattr(candles, "to_dict")(orient="records")
-        candle_list = list(raw_records) if isinstance(raw_records, (list, tuple)) else []
-    elif isinstance(candles, (list, tuple)):
-        candle_list = list(candles)
+    n_total = len(candles)
+    index_offset = 0
+    formatted_candles: List[Dict[str, Any]] = []
+    if hasattr(candles, "iloc"):
+        tail_len = min(n_total, max(2, lookback + 6))
+        index_offset = n_total - tail_len
+        tail_df = candles.iloc[index_offset:]
+        o_vals = tail_df["open"].tolist() if "open" in tail_df.columns else [0.0] * tail_len
+        h_vals = tail_df["high"].tolist() if "high" in tail_df.columns else [0.0] * tail_len
+        l_vals = tail_df["low"].tolist() if "low" in tail_df.columns else [0.0] * tail_len
+        c_vals = tail_df["close"].tolist() if "close" in tail_df.columns else [0.0] * tail_len
+        t_vals = (
+            tail_df["time"].tolist()
+            if "time" in tail_df.columns
+            else (tail_df["timestamp"].tolist() if "timestamp" in tail_df.columns else [""] * tail_len)
+        )
+        for o_v, h_v, l_v, c_v, t_v in zip(o_vals, h_vals, l_vals, c_vals, t_vals):
+            formatted_candles.append(
+                {
+                    "open": float(o_v),
+                    "high": float(h_v),
+                    "low": float(l_v),
+                    "close": float(c_v),
+                    "time": str(t_v or ""),
+                }
+            )
+        n = n_total
     else:
-        try:
+        candle_list: List[Any]
+        if isinstance(candles, (list, tuple)):
             candle_list = list(candles)
-        except TypeError:
-            candle_list = []
+        else:
+            try:
+                candle_list = list(candles)
+            except TypeError:
+                candle_list = []
 
-    formatted_candles = []
-    for c in candle_list:
-        try:
-            o = float(c.get("open", 0))
-            h = float(c.get("high", 0))
-            l = float(c.get("low", 0))
-            cl = float(c.get("close", 0))
-            t = c.get("time") or c.get("timestamp") or ""
-            formatted_candles.append({"open": o, "high": h, "low": l, "close": cl, "time": str(t)})
-        except ValueError, TypeError:
-            continue
+        for c in candle_list:
+            try:
+                o = float(c.get("open", 0))
+                h = float(c.get("high", 0))
+                l = float(c.get("low", 0))
+                cl = float(c.get("close", 0))
+                t = c.get("time") or c.get("timestamp") or ""
+                formatted_candles.append({"open": o, "high": h, "low": l, "close": cl, "time": str(t)})
+            except ValueError, TypeError:
+                continue
 
-    n = len(formatted_candles)
-    if n < 2:
-        return {
-            "detected_patterns": [],
-            "latest_pattern": None,
-            "overall_bias": "neutral",
-            "bullish_patterns_count": 0,
-            "bearish_patterns_count": 0,
-        }
+        n = len(formatted_candles)
+        if n < 2:
+            return {
+                "detected_patterns": [],
+                "latest_pattern": None,
+                "overall_bias": "neutral",
+                "bullish_patterns_count": 0,
+                "bearish_patterns_count": 0,
+            }
 
-    eval_start = max(1, n - lookback)
+    eval_start = max(1, n - lookback) - index_offset
     patterns = []
 
-    for i in range(eval_start, n):
-        cur = formatted_candles[i]
-        prev = formatted_candles[i - 1]
-        prev2 = formatted_candles[i - 2] if i >= 2 else None
-        trend_ctx = _trailing_trend_context(formatted_candles, i)
+    for local_i in range(eval_start, len(formatted_candles)):
+        i = local_i + index_offset
+        cur = formatted_candles[local_i]
+        prev = formatted_candles[local_i - 1]
+        prev2 = formatted_candles[local_i - 2] if local_i >= 2 else None
+        trend_ctx = _trailing_trend_context(formatted_candles, local_i)
 
         c_open, c_high, c_low, c_close = cur["open"], cur["high"], cur["low"], cur["close"]
         p_open, p_close = prev["open"], prev["close"]

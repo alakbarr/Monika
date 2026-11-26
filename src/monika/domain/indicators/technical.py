@@ -48,6 +48,13 @@ from monika.domain.indicators.classic import (
 logger = logging.getLogger(__name__)
 
 
+def _build_entry(name: str, value: Any, include_json: bool) -> dict[str, Any]:
+    """Build indicator record with optional eager JSON serialization."""
+    if include_json:
+        return {"name": name, "value_json": fast_json.dumps(value)}
+    return {"name": name, "value": value}
+
+
 def _append_scalar_series(
     result_map: dict[datetime, list[dict[str, Any]]],
     keys: list[datetime],
@@ -55,6 +62,7 @@ def _append_scalar_series(
     series: Optional[pd.Series],
     n_target: int,
     decimals: int,
+    include_json: bool = True,
 ) -> None:
     if series is None or len(series) == 0:
         return
@@ -62,7 +70,7 @@ def _append_scalar_series(
     for idx, ts in enumerate(keys):
         v = arr[idx]
         if not np.isnan(v):
-            result_map[ts].append({"name": name, "value_json": fast_json.dumps(round(float(v), decimals))})
+            result_map[ts].append(_build_entry(name, round(float(v), decimals), include_json))
 
 
 def _append_macd(
@@ -72,6 +80,7 @@ def _append_macd(
     signal_line: Optional[pd.Series],
     hist_line: Optional[pd.Series],
     n_target: int,
+    include_json: bool = True,
 ) -> None:
     if macd_line is None or len(macd_line) == 0:
         return
@@ -85,16 +94,15 @@ def _append_macd(
             s = s_arr[idx] if s_arr is not None else np.nan
             h = h_arr[idx] if h_arr is not None else np.nan
             result_map[ts].append(
-                {
-                    "name": "MACD",
-                    "value_json": fast_json.dumps(
-                        {
-                            "macd": round(float(m), 5),
-                            "signal": round(float(s), 5) if not np.isnan(s) else None,
-                            "histogram": round(float(h), 5) if not np.isnan(h) else None,
-                        }
-                    ),
-                }
+                _build_entry(
+                    "MACD",
+                    {
+                        "macd": round(float(m), 5),
+                        "signal": round(float(s), 5) if not np.isnan(s) else None,
+                        "histogram": round(float(h), 5) if not np.isnan(h) else None,
+                    },
+                    include_json,
+                )
             )
 
 
@@ -107,6 +115,7 @@ def _append_bollinger(
     pct_b: Optional[pd.Series],
     width: Optional[pd.Series],
     n_target: int,
+    include_json: bool = True,
 ) -> None:
     if upper is None or mid is None or lower is None or len(upper) == 0:
         return
@@ -122,18 +131,17 @@ def _append_bollinger(
             p = p_arr[idx] if p_arr is not None else np.nan
             w = w_arr[idx] if w_arr is not None else np.nan
             result_map[ts].append(
-                {
-                    "name": "BBANDS",
-                    "value_json": fast_json.dumps(
-                        {
-                            "upper": round(float(u), 5),
-                            "mid": round(float(m), 5),
-                            "lower": round(float(l_val), 5),
-                            "pct_b": round(float(p), 4) if not np.isnan(p) else None,
-                            "width": round(float(w), 4) if not np.isnan(w) else None,
-                        }
-                    ),
-                }
+                _build_entry(
+                    "BBANDS",
+                    {
+                        "upper": round(float(u), 5),
+                        "mid": round(float(m), 5),
+                        "lower": round(float(l_val), 5),
+                        "pct_b": round(float(p), 4) if not np.isnan(p) else None,
+                        "width": round(float(w), 4) if not np.isnan(w) else None,
+                    },
+                    include_json,
+                )
             )
 
 
@@ -143,6 +151,7 @@ def _append_stochastic(
     k_series: Optional[pd.Series],
     d_series: Optional[pd.Series],
     n_target: int,
+    include_json: bool = True,
 ) -> None:
     if k_series is None or len(k_series) == 0:
         return
@@ -154,15 +163,14 @@ def _append_stochastic(
         if not np.isnan(k_val):
             d_val = d_arr[idx] if d_arr is not None else np.nan
             result_map[ts].append(
-                {
-                    "name": "STOCH",
-                    "value_json": fast_json.dumps(
-                        {
-                            "k": round(float(k_val), 2),
-                            "d": round(float(d_val), 2) if not np.isnan(d_val) else None,
-                        }
-                    ),
-                }
+                _build_entry(
+                    "STOCH",
+                    {
+                        "k": round(float(k_val), 2),
+                        "d": round(float(d_val), 2) if not np.isnan(d_val) else None,
+                    },
+                    include_json,
+                )
             )
 
 
@@ -174,6 +182,7 @@ def _append_adx(
     plus_di: Optional[pd.Series],
     minus_di: Optional[pd.Series],
     n_target: int,
+    include_json: bool = True,
 ) -> None:
     if adx_series is None or len(adx_series) == 0:
         return
@@ -187,18 +196,17 @@ def _append_adx(
             pos = p_arr[idx] if p_arr is not None else np.nan
             neg = m_arr[idx] if m_arr is not None else np.nan
             result_map[ts].append(
-                {
-                    "name": f"ADX_{period}",
-                    "value_json": fast_json.dumps(
-                        {
-                            "adx": round(float(v), 2),
-                            "plus_di": round(float(pos), 2) if not np.isnan(pos) else None,
-                            "minus_di": round(float(neg), 2) if not np.isnan(neg) else None,
-                            "trending": bool(v > 25),
-                            "strong": bool(v > 40),
-                        }
-                    ),
-                }
+                _build_entry(
+                    f"ADX_{period}",
+                    {
+                        "adx": round(float(v), 2),
+                        "plus_di": round(float(pos), 2) if not np.isnan(pos) else None,
+                        "minus_di": round(float(neg), 2) if not np.isnan(neg) else None,
+                        "trending": bool(v > 25),
+                        "strong": bool(v > 40),
+                    },
+                    include_json,
+                )
             )
 
 
@@ -219,7 +227,13 @@ class TechnicalIndicatorCalculator:
         self.atr_period: int = cfg.get("atr_period", 14)
         self.adx_period: int = cfg.get("adx_period", 14)
 
-    def _compute_all(self, df: pd.DataFrame, is_final: bool = True) -> dict[datetime, list[dict[str, Any]]]:
+    def _compute_all(
+        self,
+        df: pd.DataFrame,
+        is_final: bool = True,
+        *,
+        include_json: bool = True,
+    ) -> dict[datetime, list[dict[str, Any]]]:
         """Compute canonical indicators across the trailing 100 bars of an OHLCV DataFrame."""
         if df is None or len(df) == 0:
             return {}
@@ -256,43 +270,47 @@ class TechnicalIndicatorCalculator:
             ema_periods=tuple(self.ma_periods),
         )
         for period in self.ma_periods:
-            _append_scalar_series(result, keys, f"SMA_{period}", ma_dict.get(f"SMA_{period}"), n_target, 5)
-            _append_scalar_series(result, keys, f"EMA_{period}", ma_dict.get(f"EMA_{period}"), n_target, 5)
+            _append_scalar_series(
+                result, keys, f"SMA_{period}", ma_dict.get(f"SMA_{period}"), n_target, 5, include_json
+            )
+            _append_scalar_series(
+                result, keys, f"EMA_{period}", ma_dict.get(f"EMA_{period}"), n_target, 5, include_json
+            )
 
         rsi_series = compute_rsi(close, period=self.rsi_period)
-        _append_scalar_series(result, keys, f"RSI_{self.rsi_period}", rsi_series, n_target, 2)
+        _append_scalar_series(result, keys, f"RSI_{self.rsi_period}", rsi_series, n_target, 2, include_json)
 
         macd_line, signal_line, hist = compute_macd(
             close, fast=self.macd_fast, slow=self.macd_slow, signal=self.macd_signal
         )
-        _append_macd(result, keys, macd_line, signal_line, hist, n_target)
+        _append_macd(result, keys, macd_line, signal_line, hist, n_target, include_json)
 
         bb_upper, bb_mid, bb_lower, bb_pct, bb_width = compute_bollinger_bands(
             close, period=self.bb_period, std_dev=float(self.bb_std)
         )
-        _append_bollinger(result, keys, bb_upper, bb_mid, bb_lower, bb_pct, bb_width, n_target)
+        _append_bollinger(result, keys, bb_upper, bb_mid, bb_lower, bb_pct, bb_width, n_target, include_json)
 
         stoch_k_series, stoch_d_series = compute_stochastic(
             high, low, close, k_period=self.stoch_k, d_period=self.stoch_d
         )
-        _append_stochastic(result, keys, stoch_k_series, stoch_d_series, n_target)
+        _append_stochastic(result, keys, stoch_k_series, stoch_d_series, n_target, include_json)
 
         volume = pd.Series(df["volume"]) if "volume" in df.columns else None
         if volume is not None and len(volume) > 0 and (volume > 0).any():
             obv_series = compute_obv(close, volume)
-            _append_scalar_series(result, keys, "OBV", obv_series, n_target, 2)
+            _append_scalar_series(result, keys, "OBV", obv_series, n_target, 2, include_json)
 
         atr_series = compute_atr(high, low, close, period=self.atr_period)
-        _append_scalar_series(result, keys, f"ATR_{self.atr_period}", atr_series, n_target, 5)
+        _append_scalar_series(result, keys, f"ATR_{self.atr_period}", atr_series, n_target, 5, include_json)
 
         adx_series, adx_pos, adx_neg = compute_adx(high, low, close, period=self.adx_period)
-        _append_adx(result, keys, self.adx_period, adx_series, adx_pos, adx_neg, n_target)
+        _append_adx(result, keys, self.adx_period, adx_series, adx_pos, adx_neg, n_target, include_json)
 
         yz_series = compute_yang_zhang_volatility(df, window=20)
-        _append_scalar_series(result, keys, "YANG_ZHANG_VOL_20", yz_series, n_target, 6)
+        _append_scalar_series(result, keys, "YANG_ZHANG_VOL_20", yz_series, n_target, 6, include_json)
 
         ac1_series = compute_lag1_autocorrelation(close, window=20)
-        _append_scalar_series(result, keys, "AC1_20", ac1_series, n_target, 4)
+        _append_scalar_series(result, keys, "AC1_20", ac1_series, n_target, 4, include_json)
 
         return result
 

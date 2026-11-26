@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from monika.domain.indicators.factor_primitives import (
+    industry_neutralize,
     decay_linear,
     delta,
     observed_over,
@@ -50,37 +51,7 @@ __alpha_meta__ = {
 }
 
 
-def _ind_neutralize(x: Any, panel: Any) -> Any:
-    """Industry/sector neutralize: subtract the row-wise sector group mean.
-
-    If panel has a 'sector' DataFrame (same shape as close), subtract the
-    per-sector cross-sectional mean per row. If absent, degrade to global
-    cross-sectional demean (subtract row mean). This is a degraded fallback
-    relative to the paper's industry/subindustry neutralization; see notes.
-    """
-    if isinstance(x, pd.Series) or (hasattr(x, "shape") and len(x.shape) > 1 and x.shape[1] <= 1):
-        return x
-    sector_df = panel.get("sector")
-    if sector_df is None:
-        row_mean = x.mean(axis=1, skipna=True)
-        return x.sub(row_mean, axis=0)
-    # Per-row group demean. Iterate rows; numpy-fast enough for small panels.
-    arr = x.to_numpy(dtype=np.float64, na_value=np.nan).copy()
-    sec_arr = sector_df.to_numpy()
-    n_rows = arr.shape[0]
-    for i in range(n_rows):
-        row = arr[i]
-        sec_row = sec_arr[i]
-        for tag in pd.unique(sec_row):
-            mask = sec_row == tag
-            vals = row[mask]
-            finite = vals[~np.isnan(vals)]
-            if finite.size == 0:
-                continue
-            mean = finite.mean()
-            row[mask] = vals - mean
-        arr[i] = row
-    return pd.DataFrame(arr, index=x.index, columns=x.columns)
+_ind_neutralize = industry_neutralize
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:

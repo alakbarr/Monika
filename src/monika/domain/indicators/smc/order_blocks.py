@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import bisect
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
 
 from monika.domain.indicators.smc.models import (
     BreakerBlockResult,
@@ -178,23 +180,40 @@ def detect_breaker_blocks(
     if df is None or df.empty or not order_blocks:
         return breakers
 
-    last_close = float(df["close"].iloc[-1])
+    highs_arr = df["high"].to_numpy(dtype=np.float64, copy=False)
+    lows_arr = df["low"].to_numpy(dtype=np.float64, copy=False)
+    closes_all = df["close"].to_numpy(dtype=np.float64, copy=False)
+    last_close = float(closes_all[-1])
+    highs_tail5_max = float(np.max(highs_arr[-5:]))
+    lows_tail5_min = float(np.min(lows_arr[-5:]))
 
+    has_dt_index = isinstance(df.index, pd.DatetimeIndex)
+    can_bisect = has_dt_index and bool(df.index.is_monotonic_increasing) and not df.index.hasnans
+    idx_dts: list[Any] = (
+        [ts.to_pydatetime() for ts in pd.to_datetime(df.index, utc=True)]
+        if can_bisect
+        else [_to_utc_datetime(x) for x in df.index]
+    )
+
+    low_swings: list[tuple[Optional[Any], float]] = []
+    high_swings: list[tuple[Optional[Any], float]] = []
     if swings is None:
-        swings = []
-        highs_arr = np.asarray(df["high"], dtype=float)
-        lows_arr = np.asarray(df["low"], dtype=float)
-        idx_list = list(df.index)
-        for i in range(2, len(df) - 2):
-            if highs_arr[i] == highs_arr[i - 2 : i + 3].max():
-                swings.append({"type": "high", "price": float(highs_arr[i]), "time": str(idx_list[i])})
-            if lows_arr[i] == lows_arr[i - 2 : i + 3].min():
-                swings.append({"type": "low", "price": float(lows_arr[i]), "time": str(idx_list[i])})
-
-    parsed_swings: list[tuple[Optional[Any], Dict[str, Any]]] = []
-    for s in swings:
-        s_ts = _to_utc_datetime(s.get("time") or s.get("timestamp") or s.get("formed_at"))
-        parsed_swings.append((s_ts, s))
+        if len(df) >= 5:
+            h_wins = sliding_window_view(highs_arr, 5).max(axis=1)
+            l_wins = sliding_window_view(lows_arr, 5).min(axis=1)
+            h_idx = np.flatnonzero(highs_arr[2:-2] == h_wins) + 2
+            l_idx = np.flatnonzero(lows_arr[2:-2] == l_wins) + 2
+            high_swings = [(idx_dts[int(pos)], float(highs_arr[int(pos)])) for pos in h_idx]
+            low_swings = [(idx_dts[int(pos)], float(lows_arr[int(pos)])) for pos in l_idx]
+    else:
+        for s in swings:
+            kind = str(s.get("type", ""))
+            s_ts = _to_utc_datetime(s.get("time") or s.get("timestamp") or s.get("formed_at"))
+            price = float(s["price"])
+            if "low" in kind:
+                low_swings.append((s_ts, price))
+            elif "high" in kind:
+                high_swings.append((s_ts, price))
 
     for ob in order_blocks:
         ob_type = str(
@@ -220,78 +239,62 @@ def detect_breaker_blocks(
         if not price_low or not price_high:
             continue
 
-        df_after_ob = _slice_after_timestamp(df, ob_time) if ob_time else df
-        if df_after_ob.empty:
+        if not ob_time:
+            start_pos = 0
+        elif can_bisect:
+            ob_dt = _to_utc_datetime(ob_time)
+            if ob_dt is None:
+                continue
+            start_pos = bisect.bisect_right(idx_dts, ob_dt)
+        else:
+            df_after_ob = _slice_after_timestamp(df, ob_time)
+            if df_after_ob.empty:
+                continue
+            start_pos = len(df) - len(df_after_ob)
+
+        if start_pos >= len(closes_all):
+            continue
+        close_arr = closes_all[start_pos:]
+        is_bull = "bull" in ob_type.lower()
+        is_bear = (not is_bull) and ("bear" in ob_type.lower())
+        if not is_bull and not is_bear:
             continue
 
-        close_arr = np.asarray(df_after_ob["close"], dtype=float)
+        hits = np.flatnonzero(close_arr < price_low) if is_bull else np.flatnonzero(close_arr > price_high)
+        if len(hits) == 0:
+            continue
 
-        if "bull" in ob_type.lower():
-            match_idx = np.where(close_arr < price_low)[0]
-            if len(match_idx) > 0:
-                first_broken_idx = int(match_idx[0])
-                broken_time = str(df_after_ob.index[first_broken_idx])
-                broken_dt = _to_utc_datetime(df_after_ob.index[first_broken_idx])
-                retested = bool(df["high"].iloc[-5:].max() >= price_low and last_close <= price_high)
+        first_broken_idx = start_pos + int(hits[0])
+        broken_time = str(df.index[first_broken_idx])
+        broken_dt = idx_dts[first_broken_idx]
+        retested = (
+            bool(highs_tail5_max >= price_low and last_close <= price_high)
+            if is_bull
+            else bool(lows_tail5_min <= price_high and last_close >= price_low)
+        )
 
-                swept = False
-                if parsed_swings:
-                    causal_lows = [
-                        float(s["price"])
-                        for s_dt, s in parsed_swings
-                        if "low" in s.get("type", "") and (s_dt is None or broken_dt is None or s_dt <= broken_dt)
-                    ]
-                    if len(causal_lows) >= 2 and causal_lows[-1] < causal_lows[-2]:
-                        swept = True
+        swept = False
+        src_swings = low_swings if is_bull else high_swings
+        if src_swings:
+            causal_vals = [p for s_dt, p in src_swings if s_dt is None or broken_dt is None or s_dt <= broken_dt]
+            if len(causal_vals) >= 2:
+                swept = (causal_vals[-1] < causal_vals[-2]) if is_bull else (causal_vals[-1] > causal_vals[-2])
 
-                b_type = "BREAKER_BLOCK" if swept else "MITIGATION_BLOCK"
-                breakers.append(
-                    BreakerBlockResult(
-                        breaker_detected=True,
-                        block_type=b_type,
-                        direction="BEARISH_RESISTANCE",
-                        price_low=round(price_low, 5),
-                        price_high=round(price_high, 5),
-                        original_ob_time=ob_time,
-                        broken_at=broken_time,
-                        retested=retested,
-                        liquidity_swept=swept,
-                        strength=(1.3 if swept else 1.0) * (1.2 if retested else 1.0),
-                    )
-                )
-        elif "bear" in ob_type.lower():
-            match_idx = np.where(close_arr > price_high)[0]
-            if len(match_idx) > 0:
-                first_broken_idx = int(match_idx[0])
-                broken_time = str(df_after_ob.index[first_broken_idx])
-                broken_dt = _to_utc_datetime(df_after_ob.index[first_broken_idx])
-                retested = bool(df["low"].iloc[-5:].min() <= price_high and last_close >= price_low)
-
-                swept = False
-                if parsed_swings:
-                    causal_highs = [
-                        float(s["price"])
-                        for s_dt, s in parsed_swings
-                        if "high" in s.get("type", "") and (s_dt is None or broken_dt is None or s_dt <= broken_dt)
-                    ]
-                    if len(causal_highs) >= 2 and causal_highs[-1] > causal_highs[-2]:
-                        swept = True
-
-                b_type = "BREAKER_BLOCK" if swept else "MITIGATION_BLOCK"
-                breakers.append(
-                    BreakerBlockResult(
-                        breaker_detected=True,
-                        block_type=b_type,
-                        direction="BULLISH_SUPPORT",
-                        price_low=round(price_low, 5),
-                        price_high=round(price_high, 5),
-                        original_ob_time=ob_time,
-                        broken_at=broken_time,
-                        retested=retested,
-                        liquidity_swept=swept,
-                        strength=(1.3 if swept else 1.0) * (1.2 if retested else 1.0),
-                    )
-                )
+        b_type = "BREAKER_BLOCK" if swept else "MITIGATION_BLOCK"
+        breakers.append(
+            BreakerBlockResult(
+                breaker_detected=True,
+                block_type=b_type,
+                direction="BEARISH_RESISTANCE" if is_bull else "BULLISH_SUPPORT",
+                price_low=round(price_low, 5),
+                price_high=round(price_high, 5),
+                original_ob_time=ob_time,
+                broken_at=broken_time,
+                retested=retested,
+                liquidity_swept=swept,
+                strength=(1.3 if swept else 1.0) * (1.2 if retested else 1.0),
+            )
+        )
 
     return breakers
 

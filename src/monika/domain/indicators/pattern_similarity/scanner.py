@@ -11,6 +11,7 @@ Zero external library dependencies.
 from typing import List
 
 import numpy as np
+from scipy.signal import correlate
 
 from .models import PatternMatch
 from .normalizer import PriceNormalizer
@@ -41,22 +42,38 @@ class SimilarityScanner:
 
         curr_z = PriceNormalizer.z_normalize(close_curr)
         curr_std = float(np.std(close_curr))
+        n_windows = n_hist - window_size + 1
 
-        # Vectorized sliding window view (zero-copy strided array)
-        windows = np.lib.stride_tricks.sliding_window_view(close_hist, window_size)
-        n_windows = len(windows)
+        if np.all(np.isfinite(close_hist)) and np.all(np.isfinite(curr_z)):
+            x = close_hist - float(np.mean(close_hist))
+            cs = np.empty(n_hist + 1, dtype=np.float64)
+            cs[0] = 0.0
+            np.cumsum(x, out=cs[1:])
+            cs2 = np.empty(n_hist + 1, dtype=np.float64)
+            cs2[0] = 0.0
+            np.cumsum(x * x, out=cs2[1:])
 
-        # Batch Z-normalization across all sliding windows
-        means = windows.mean(axis=1, keepdims=True)
-        stds = windows.std(axis=1, keepdims=True)
-        stds_safe = np.where(stds < 1e-8, 1.0, stds)
-        windows_z = (windows - means) / stds_safe
+            means_s = (cs[window_size:] - cs[:-window_size]) / float(window_size)
+            sq_means_s = (cs2[window_size:] - cs2[:-window_size]) / float(window_size)
+            stds = np.sqrt(np.maximum(0.0, sq_means_s - means_s * means_s))
+            stds_safe = np.where(stds < 1e-8, 1.0, stds)
 
-        # Vectorized Euclidean distance calculation (broadcasts curr_z)
-        diff = windows_z - curr_z[np.newaxis, :]
-        # Normalized Euclidean distance scaled to [0, 1] range: dist / (2 * sqrt(W))
-        # Matches engine.py invariant: identical = 1.0, orthogonal = ~0.293, inverted = 0.0
-        norm_dist = np.sqrt(np.sum(diff**2, axis=1)) / (2.0 * np.sqrt(window_size))
+            dots = correlate(x, curr_z, mode="valid", method="fft")
+            dots_z = (dots - means_s * float(np.sum(curr_z))) / stds_safe
+            win_norm2 = float(window_size) * (stds / stds_safe) ** 2
+            curr_norm2 = float(np.dot(curr_z, curr_z))
+            sq_dist = np.maximum(0.0, win_norm2 + curr_norm2 - 2.0 * dots_z)
+            norm_dist = np.sqrt(sq_dist) / (2.0 * np.sqrt(window_size))
+        else:
+            windows = np.lib.stride_tricks.sliding_window_view(close_hist, window_size)
+            means = windows.mean(axis=1, keepdims=True)
+            stds_2d = windows.std(axis=1, keepdims=True)
+            stds_safe = np.where(stds_2d < 1e-8, 1.0, stds_2d)
+            windows_z = (windows - means) / stds_safe
+            diff = windows_z - curr_z[np.newaxis, :]
+            norm_dist = np.sqrt(np.sum(diff**2, axis=1)) / (2.0 * np.sqrt(window_size))
+            stds = stds_2d.squeeze(axis=1)
+
         similarities = np.clip(1.0 - norm_dist, 0.0, 1.0)
         similarities = np.where(np.isfinite(similarities), similarities, 0.0)
 
@@ -69,7 +86,7 @@ class SimilarityScanner:
 
         # 2. Flat Window Filter: Ignore windows with negligible volatility
         flat_threshold = curr_std * 0.30 if curr_std > 1e-6 else 1e-4
-        flat_mask = stds.squeeze() < flat_threshold
+        flat_mask = stds < flat_threshold
         similarities[flat_mask] = 0.0
 
         # 3. Minimum Similarity Threshold Filter

@@ -158,8 +158,8 @@ class TechnicalIndicatorService:
         calc.adx_period = self.adx_period
         return calc
 
-    def _compute_all(self, df: pd.DataFrame) -> dict[datetime, list[dict[str, Any]]]:
-        return self._sync_calculator_params()._compute_all(df)
+    def _compute_all(self, df: pd.DataFrame, *, include_json: bool = True) -> dict[datetime, list[dict[str, Any]]]:
+        return self._sync_calculator_params()._compute_all(df, include_json=include_json)
 
     async def compute_and_save(self, symbol: str, timeframe: str) -> int:
         if self.session is None:
@@ -187,10 +187,10 @@ class TechnicalIndicatorService:
                 return 0
             local_calc = copy.copy(self._sync_calculator_params())
             local_calc.ma_periods = computable_periods
-            indicators = await asyncio.to_thread(local_calc._compute_all, df)
+            indicators = await asyncio.to_thread(local_calc._compute_all, df, include_json=False)
             saved = await self._save(symbol, timeframe, indicators)
         else:
-            indicators = await asyncio.to_thread(self._compute_all, df)
+            indicators = await asyncio.to_thread(self._compute_all, df, include_json=False)
             saved = await self._save(symbol, timeframe, indicators)
 
         if not is_equity_cfd_symbol(symbol):

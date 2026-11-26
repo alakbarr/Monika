@@ -30,12 +30,16 @@ import numpy as np
 import pandas as pd
 
 try:
+    from scipy.cluster.hierarchy import linkage as _scipy_linkage
     from scipy.optimize import minimize
+    from scipy.spatial.distance import squareform as _scipy_squareform
 
     _HAS_SCIPY = True
 except ImportError:
     _HAS_SCIPY = False
     minimize = None
+    _scipy_linkage = None
+    _scipy_squareform = None
 
 logger = logging.getLogger(__name__)
 
@@ -254,19 +258,28 @@ class PortfolioOptimizer:
         converged = True
         if _HAS_SCIPY and minimize is not None:
 
-            def _neg_sharpe(w: np.ndarray) -> float:
-                r = np.dot(w, self.expected_returns) - risk_free_rate
-                vol = np.sqrt(w @ self.cov_matrix @ w)
-                return -(r / vol) if vol > 1e-9 else 0.0
+            def _neg_sharpe_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
+                cov_w = self.cov_matrix @ w
+                vol = float(np.sqrt(max(0.0, float(np.dot(w, cov_w)))))
+                r = float(np.dot(w, self.expected_returns)) - risk_free_rate
+                obj = -(r / vol) if vol > 1e-9 else 0.0
+                grad = (
+                    -(self.expected_returns / vol) + (r / (vol**3)) * cov_w
+                    if vol > 1e-9
+                    else np.zeros(n, dtype=np.float64)
+                )
+                return obj, grad
 
             init_w = np.full(n, 1.0 / n)
             bounds = [(0.0, effective_max) for _ in range(n)]
-            constraints = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}]
+            eq_jac = np.ones(n, dtype=np.float64)
+            constraints = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0, "jac": lambda _w: eq_jac}]
 
             opt = minimize(
-                _neg_sharpe,
+                _neg_sharpe_and_grad,
                 init_w,
                 method="SLSQP",
+                jac=True,
                 bounds=bounds,
                 constraints=constraints,
                 options={"maxiter": 200, "ftol": 1e-7},
@@ -615,8 +628,26 @@ def correlation_distance_matrix(corr: np.ndarray) -> np.ndarray:
 
 def _hrp_hierarchical_linkage(dist_matrix: np.ndarray) -> _HrpClusterNode:
     n = dist_matrix.shape[0]
-    clusters: list[_HrpClusterNode] = [_HrpClusterNode(cluster_id=i, leaf_id=i) for i in range(n)]
     current_dist = np.nan_to_num(dist_matrix.copy(), nan=1.0, posinf=1.0, neginf=0.0)
+    if (
+        _HAS_SCIPY
+        and _scipy_linkage is not None
+        and _scipy_squareform is not None
+        and n >= 2
+        and float(np.max(current_dist)) < 1e150
+    ):
+        np.fill_diagonal(current_dist, 0.0)
+        sym = 0.5 * (current_dist + current_dist.T)
+        condensed = _scipy_squareform(sym, checks=False)
+        z_mat = _scipy_linkage(condensed, method="weighted")
+        nodes: list[_HrpClusterNode] = [_HrpClusterNode(cluster_id=i, leaf_id=i) for i in range(n)]
+        for row_idx in range(z_mat.shape[0]):
+            left_id = int(z_mat[row_idx, 0])
+            right_id = int(z_mat[row_idx, 1])
+            nodes.append(_HrpClusterNode(cluster_id=n + row_idx, left=nodes[left_id], right=nodes[right_id]))
+        return nodes[-1]
+
+    clusters: list[_HrpClusterNode] = [_HrpClusterNode(cluster_id=i, leaf_id=i) for i in range(n)]
     node_id_counter = n
 
     while len(clusters) > 1:

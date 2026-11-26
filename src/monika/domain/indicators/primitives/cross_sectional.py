@@ -92,16 +92,34 @@ def industry_neutralize(x: pd.DataFrame | pd.Series, panel: Any) -> pd.DataFrame
         row_mean = x.mean(axis=1, skipna=True)
         return x.sub(row_mean, axis=0)
     arr = x.to_numpy(dtype=np.float64, copy=True)
+    n_rows, n_cols = arr.shape
+    if n_rows == 0 or n_cols == 0:
+        return pd.DataFrame(arr, index=x.index, columns=x.columns)
+
     sec_arr = sector_df.to_numpy()
-    for i in range(arr.shape[0]):
+    if n_rows == 1 or bool(np.all(sec_arr == sec_arr[0:1])):
+        codes, _ = pd.factorize(sec_arr[0], sort=False)
+        n_grp = int(codes.max()) + 1 if codes.size > 0 else 0
+        for g in range(n_grp):
+            mask = codes == g
+            grp_vals = arr[:, mask]
+            valid = ~np.isnan(grp_vals)
+            cnt = valid.sum(axis=1)
+            sums = np.where(valid, grp_vals, 0.0).sum(axis=1)
+            means = np.divide(sums, cnt, out=np.zeros(n_rows, dtype=np.float64), where=cnt > 0)
+            arr[:, mask] = np.where(cnt[:, None] > 0, grp_vals - means[:, None], grp_vals)
+        return pd.DataFrame(arr, index=x.index, columns=x.columns)
+
+    for i in range(n_rows):
         row = arr[i]
-        sec_row = sec_arr[i]
-        for tag in pd.unique(sec_row):
-            mask = sec_row == tag
-            vals = row[mask]
-            finite = vals[~np.isnan(vals)]
-            if finite.size == 0:
-                continue
-            row[mask] = vals - finite.mean()
-        arr[i] = row
+        codes, _ = pd.factorize(sec_arr[i], sort=False)
+        n_grp = int(codes.max()) + 1 if codes.size > 0 else 0
+        valid = (codes >= 0) & (~np.isnan(row))
+        if n_grp <= 0 or not np.any(valid):
+            continue
+        counts = np.bincount(codes[valid], minlength=n_grp)
+        sums = np.bincount(codes[valid], weights=row[valid], minlength=n_grp)
+        means = np.divide(sums, counts, out=np.zeros(n_grp, dtype=np.float64), where=counts > 0)
+        apply_mask = (codes >= 0) & (counts[np.maximum(codes, 0)] > 0)
+        row[apply_mask] -= means[codes[apply_mask]]
     return pd.DataFrame(arr, index=x.index, columns=x.columns)

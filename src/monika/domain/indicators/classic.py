@@ -58,27 +58,25 @@ def compute_yang_zhang_volatility(df: pd.DataFrame, window: int = 20) -> pd.Seri
         return pd.Series(index=df.index if df is not None else [], dtype=float)
 
     n = max(2, window)
-    open_p = df["open"].astype(float).clip(lower=1e-6)
-    high_p = df["high"].astype(float).clip(lower=open_p)
-    low_p = df["low"].astype(float).clip(lower=1e-6)
-    close_p = df["close"].astype(float)
+    o_raw = df["open"].to_numpy(dtype=np.float64, copy=False)
+    h_raw = df["high"].to_numpy(dtype=np.float64, copy=False)
+    l_raw = df["low"].to_numpy(dtype=np.float64, copy=False)
+    c_raw = df["close"].to_numpy(dtype=np.float64, copy=False)
+    open_p = np.maximum(o_raw, 1e-6)
+    high_p = np.maximum(h_raw, open_p)
+    low_p = np.maximum(l_raw, 1e-6)
+    close_p = c_raw
 
-    yz_arr = yang_zhang_f64(
-        open_p.to_numpy(dtype=np.float64),
-        high_p.to_numpy(dtype=np.float64),
-        low_p.to_numpy(dtype=np.float64),
-        close_p.to_numpy(dtype=np.float64),
-        n,
-    )
+    yz_arr = yang_zhang_f64(open_p, high_p, low_p, close_p, n)
     if yz_arr is not None:
         return pd.Series(yz_arr, index=df.index, dtype=float)
 
     pl_df = pl.DataFrame(
         {
-            "open": open_p.to_numpy(dtype=np.float64),
-            "high": high_p.to_numpy(dtype=np.float64),
-            "low": low_p.to_numpy(dtype=np.float64),
-            "close": close_p.to_numpy(dtype=np.float64),
+            "open": open_p,
+            "high": high_p,
+            "low": low_p,
+            "close": close_p,
         }
     )
     yz_pl = compute_yang_zhang_polars(pl_df, window=n)

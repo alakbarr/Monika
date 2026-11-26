@@ -414,6 +414,10 @@ def test_classic_extended_wma_vwap_obv_cvd_ichimoku_keltner() -> None:
     assert len(compute_vwap(h_m, l_m, c_m, v_zero, window=3)) == 10
     assert len(compute_vwap(h_m, l_m, c_m, v_pos, window=None)) == 10
     assert len(compute_vwap(h_m, l_m, c_m, v_zero, window=None)) == 10
+    # Non-monotonic DatetimeIndex fallback (with and without volume)
+    h_rev, l_rev, c_rev = h_m.iloc[::-1], l_m.iloc[::-1], c_m.iloc[::-1]
+    assert len(compute_vwap(h_rev, l_rev, c_rev, v_pos.iloc[::-1], window=None)) == 10
+    assert len(compute_vwap(h_rev, l_rev, c_rev, v_zero.iloc[::-1], window=None)) == 10
 
     # Single-day DatetimeIndex falls through multi-day branch to cumulative VWAP
     dates_one = pd.date_range("2026-01-01 09:00", periods=5, freq="1h", tz=timezone.utc)

@@ -526,11 +526,41 @@ def test_smc_breaker_blocks_and_confluence() -> None:
         {"type": "low", "price": 93.0, "time": str(dates[3])},
         {"type": "high", "price": 105.0, "time": str(dates[1])},
         {"type": "high", "price": 107.0, "time": str(dates[7])},
+        {"type": "neutral", "price": 99.0, "time": str(dates[2])},
     ]
     breakers_swept = detect_breaker_blocks(df, obs, swings=explicit_swings)
     assert any(b.liquidity_swept and b.block_type == "BREAKER_BLOCK" for b in breakers_swept)
     breakers_empty_swings = detect_breaker_blocks(df, obs, swings=[])
     assert all(not b.liquidity_swept for b in breakers_empty_swings)
+
+    # Edge branches: <5 bars with swings=None, unparseable ob_time with DatetimeIndex, non-DatetimeIndex fallback
+    assert (
+        detect_breaker_blocks(
+            df.iloc[:4],
+            [{"direction": "bullish", "price_low": 95.0, "price_high": 98.0, "time": ""}],
+            swings=None,
+        )
+        == []
+    )
+    assert (
+        detect_breaker_blocks(
+            df,
+            [{"direction": "bullish", "price_low": 98.0, "price_high": 100.0, "time": "not-a-timestamp"}],
+            swings=[],
+        )
+        == []
+    )
+    df_str_idx = df.copy()
+    df_str_idx.index = pd.Index([d.isoformat() for d in dates])
+    str_breakers = detect_breaker_blocks(
+        df_str_idx,
+        [
+            {"direction": "bullish", "price_low": 98.0, "price_high": 100.0, "time": dates[1].isoformat()},
+            {"direction": "bullish", "price_low": 98.0, "price_high": 100.0, "time": "2099-01-01T00:00:00Z"},
+        ],
+        swings=[],
+    )
+    assert len(str_breakers) >= 1
 
     # Confluence: scalar kwargs & list mode (dict and dataclass)
     kw_res = compute_ob_fvg_confluence(ob_high=110.0, ob_low=100.0, fvg_high=108.0, fvg_low=104.0)
@@ -777,6 +807,15 @@ def test_smc_advanced_all_branches() -> None:
     ]
     pools_list = detect_equal_highs_lows(swing_list, atr=0.0, tolerance_pips=3.0, min_touches=2, symbol="EURUSD")
     assert len(pools_list) == 1 and pools_list[0].pool_type == "EQH"
+    assert detect_equal_highs_lows(swing_list, atr=0.0, tolerance_pips=3.0, min_touches=3, symbol="EURUSD") == []
+    assert (
+        len(detect_equal_highs_lows(swing_list[:3], atr=0.0, tolerance_pips=3.0, min_touches=2, symbol="EURUSD")) == 1
+    )
+    highs_only_df = pd.DataFrame(
+        {"high": [101.0, 103.0, 101.0, 103.0, 100.0], "low": [100.0, 99.0, 98.0, 97.0, 96.0]},
+        index=dates[:5],
+    )
+    assert all(p.pool_type == "EQH" for p in detect_equal_highs_lows(highs_only_df, atr=5.0, min_touches=2))
 
     # SMT Divergence: short, aligned >= 20, < 20, inverse True/False (bullish/bearish/none), KeyError fallback
     assert detect_smt_divergence(df_idx.iloc[:5], df_idx.iloc[:5])["smt_detected"] is False
@@ -994,6 +1033,26 @@ def test_pattern_outcome_analyzer_and_scanner(monkeypatch: pytest.MonkeyPatch) -
         method="hybrid",
     )
     assert len(hybrid_matches) == 1
+    exhausted_matches = scanner.find_similar_patterns(
+        current_bars=bars_pat[100:120],
+        historical_bars=bars_pat,
+        window_size=20,
+        top_k=50,
+        min_similarity=0.5,
+        method="euclidean",
+    )
+    assert 1 <= len(exhausted_matches) < 50
+    bars_nan = bars_pat.copy()
+    bars_nan[5, 4] = float("nan")
+    nan_matches = scanner.find_similar_patterns(
+        current_bars=bars_nan[100:120],
+        historical_bars=bars_nan,
+        window_size=20,
+        top_k=1,
+        min_similarity=0.5,
+        method="euclidean",
+    )
+    assert len(nan_matches) == 1
 
     # Passing Python lists triggers AttributeError in Rust FFI wrapper -> hits except Exception fallback cleanly
     dtw_list = scanner.compute_dtw_distance([1.0, 2.0, 3.0], [1.0, 2.5, 3.0], sakoe_chiba_radius=2)

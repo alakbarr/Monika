@@ -238,10 +238,37 @@ def compute_vwap(
             return pd.Series(vwap_arr, index=close.index, dtype=float).fillna(tp)
         return pd.Series(tp.rolling(w).mean(), index=close.index, dtype=float).fillna(tp)
 
-    if isinstance(close.index, pd.DatetimeIndex):
-        date_labels = [str(ts)[:10] for ts in close.index]
-        if len(set(date_labels)) > 1:
-            dates = pd.Index(date_labels)
+    if isinstance(close.index, pd.DatetimeIndex) and not close.index.hasnans:
+        dt_s = pd.Series(close.index)
+        day_codes = (
+            dt_s.dt.year.to_numpy(dtype=np.int64) * 10000
+            + dt_s.dt.month.to_numpy(dtype=np.int64) * 100
+            + dt_s.dt.day.to_numpy(dtype=np.int64)
+        )
+        n_rows = len(day_codes)
+        day_changed = np.empty(n_rows, dtype=bool)
+        day_changed[0] = True
+        day_changed[1:] = day_codes[1:] != day_codes[:-1]
+        starts = np.flatnonzero(day_changed)
+        if len(starts) > 1:
+            tp_arr = tp.to_numpy(dtype=np.float64, copy=False)
+            if close.index.is_monotonic_increasing and not bool(np.isnan(tp_arr).any()):
+                lengths = np.diff(np.append(starts, n_rows))
+                seg_starts = np.repeat(starts, lengths)
+                c_tp = np.cumsum(tp_arr)
+                tp_off = np.where(seg_starts > 0, c_tp[seg_starts - 1], 0.0)
+                seg_counts = np.arange(1, n_rows + 1, dtype=np.float64) - seg_starts
+                fallback_tp = (c_tp - tp_off) / seg_counts
+                if has_vol:
+                    vol_arr = vol.to_numpy(dtype=np.float64, copy=False)
+                    c_pv = np.cumsum(tp_arr * vol_arr)
+                    c_vol = np.cumsum(vol_arr)
+                    cum_pv = c_pv - np.where(seg_starts > 0, c_pv[seg_starts - 1], 0.0)
+                    cum_vol = c_vol - np.where(seg_starts > 0, c_vol[seg_starts - 1], 0.0)
+                    vwap_arr = np.where(cum_vol > 1e-12, cum_pv / np.maximum(cum_vol, 1e-12), fallback_tp)
+                    return pd.Series(vwap_arr, index=close.index, dtype=float)
+                return pd.Series(fallback_tp, index=close.index, dtype=float)
+            dates = pd.Index(day_codes)
             if has_vol:
                 pv = tp * vol
                 cum_pv = pv.groupby(dates).cumsum()

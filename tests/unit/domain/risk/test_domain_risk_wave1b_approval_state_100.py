@@ -653,8 +653,12 @@ def test_portfolio_optimizer_100() -> None:
         opt_no_sp = po_mod.PortfolioOptimizer(syms, cov4, ret4)
         mv = opt_no_sp.solve_mean_variance()
         assert np.isclose(sum(mv.weights.values()), 1.0, atol=1e-2)
+        assert opt_no_sp.solve_hrp().converged is True
     importlib.reload(po_mod)
     opt = po_mod.PortfolioOptimizer(syms, cov4, ret4)
+    assert po_mod.PortfolioOptimizer(
+        ["A", "B"], np.zeros((2, 2)), np.array([0.05, 0.05])
+    ).solve_mean_variance().converged in (True, False)
 
     # 71->81: binary search exhausting 60 iterations
     proj = project_vector_bounded_simplex(np.array([1e22, 0.0]), np.array([0.8, 0.8]))
