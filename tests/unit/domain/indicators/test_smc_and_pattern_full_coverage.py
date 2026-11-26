@@ -106,7 +106,7 @@ def _make_bars_array(n_bars: int = 120, base: float = 100.0, seed: int = 7) -> n
 # ==============================================================================
 
 
-def test_smc_models_helpers_and_fvg_distances() -> None:
+def test_smc_models_helpers_and_fvg_distances(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _to_utc_datetime(None) is None
     assert _to_utc_datetime("") is None
     assert _to_utc_datetime(pd.NaT) is None
@@ -144,6 +144,15 @@ def test_smc_models_helpers_and_fvg_distances() -> None:
         period=14,
     )
     assert len(atr_short) == 3
+    with monkeypatch.context() as mp:
+        mp.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        atr_fb = _causal_atr_array(
+            np.linspace(12.0, 30.0, 20),
+            np.linspace(10.0, 28.0, 20),
+            np.linspace(11.0, 29.0, 20),
+            period=14,
+        )
+        assert len(atr_fb) == 20 and np.all(np.isfinite(atr_fb))
 
     assert _resolve_reference_time(None, as_of=t_naive).tzinfo == timezone.utc
     assert _resolve_reference_time(None, as_of=t1) == t1

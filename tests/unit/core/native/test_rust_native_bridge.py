@@ -134,6 +134,23 @@ class TestRustNativeBridgeAvailability:
         assert rb._load_library() is None
         assert is_rust_accelerator_available() is False
 
+        # Cover double-checked locking inner initialized return
+        sentinel = object()
+
+        class _LockEnterInit:
+            def __enter__(self):
+                ffi_loader._LIB_INITIALIZED = True
+                ffi_loader._LIB_INSTANCE = sentinel
+
+            def __exit__(self, *_args):
+                pass
+
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        ffi_loader._LIB_INITIALIZED = False
+        ffi_loader._LIB_INSTANCE = None
+        monkeypatch.setattr(ffi_loader, "_LIB_LOAD_LOCK", _LockEnterInit())
+        assert ffi_loader._load_library() is sentinel
+
 
 class TestRustNumericalParity:
     def test_vpin_fractional_parity(self, monkeypatch):
@@ -256,42 +273,75 @@ class TestRustNumericalParity:
         assert pivots_rust == pivots_fallback
 
     def test_monte_carlo_stress_tester_parity(self, monkeypatch):
-        """Verify Monte Carlo simulation metrics parity between Rust path evaluation and NumPy fallback."""
+        """Verify direct eval_equity_paths_f64 exact parity and MonteCarloStressTester distribution parity."""
         rng = np.random.default_rng(505)
         returns = rng.normal(0.002, 0.02, size=80).tolist()
 
+        # 0. Direct eval_equity_paths_f64 exact parity against NumPy formula
+        sampled = rng.choice(np.asarray(returns, dtype=np.float64), size=(64, len(returns)), replace=True)
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        direct_res = eval_equity_paths_f64(sampled, 10000.0, 0.30)
+        assert direct_res is not None
+        d_dds, d_eqs, d_ruin = direct_res
+        mult = np.maximum(0.0, 1.0 + sampled)
+        curves = np.hstack([np.full((64, 1), 10000.0), 10000.0 * np.cumprod(mult, axis=1)])
+        rmax = np.maximum.accumulate(curves, axis=1)
+        np.testing.assert_allclose(d_dds, np.max((rmax - curves) / rmax, axis=1) * 100.0, rtol=1e-12)
+        np.testing.assert_allclose(d_eqs, curves[:, -1], rtol=1e-12)
+        assert d_ruin == int(np.sum((d_dds / 100.0 >= 0.30) | (np.min(curves, axis=1) < 7000.0)))
+
+        # 1. End-to-end statistical distribution parity for monte_carlo_simulate_f64 vs NumPy fallback
         for test_mode in ("permutation", "bootstrap", "block_bootstrap"):
-            # 1. Rust mode
             monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
             rb._LIB_INITIALIZED = False
             rb._LIB_INSTANCE = None
-            mc_rust = MonteCarloStressTester(seed=42).simulate_trade_sequence(
+            mc_rust_1 = MonteCarloStressTester(seed=42).simulate_trade_sequence(
                 returns,
-                num_simulations=500,
+                num_simulations=4000,
+                initial_equity=10000.0,
+                ruin_drawdown_pct=0.30,
+                mode=test_mode,
+            )
+            mc_rust_2 = MonteCarloStressTester(seed=42).simulate_trade_sequence(
+                returns,
+                num_simulations=4000,
                 initial_equity=10000.0,
                 ruin_drawdown_pct=0.30,
                 mode=test_mode,
             )
 
-            # 2. NumPy fallback mode
             monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
             rb._LIB_INITIALIZED = False
             rb._LIB_INSTANCE = None
             mc_fallback = MonteCarloStressTester(seed=42).simulate_trade_sequence(
                 returns,
-                num_simulations=500,
+                num_simulations=4000,
                 initial_equity=10000.0,
                 ruin_drawdown_pct=0.30,
                 mode=test_mode,
             )
 
-            assert mc_rust["is_valid"] is True
-            assert mc_rust["num_simulations"] == 500
-            assert mc_rust["var_95_drawdown_pct"] == mc_fallback["var_95_drawdown_pct"]
-            assert mc_rust["var_99_drawdown_pct"] == mc_fallback["var_99_drawdown_pct"]
-            assert mc_rust["median_drawdown_pct"] == mc_fallback["median_drawdown_pct"]
-            assert mc_rust["ruin_probability_pct"] == mc_fallback["ruin_probability_pct"]
-            assert mc_rust["final_equity_distribution"] == mc_fallback["final_equity_distribution"]
+            assert mc_rust_1 == mc_rust_2
+            assert mc_rust_1["is_valid"] is True
+            assert mc_rust_1["num_simulations"] == 4000
+            assert abs(mc_rust_1["median_drawdown_pct"] - mc_fallback["median_drawdown_pct"]) <= 2.5
+            assert abs(mc_rust_1["var_95_drawdown_pct"] - mc_fallback["var_95_drawdown_pct"]) <= 3.0
+            assert abs(mc_rust_1["var_99_drawdown_pct"] - mc_fallback["var_99_drawdown_pct"]) <= 4.0
+            assert abs(mc_rust_1["ruin_probability_pct"] - mc_fallback["ruin_probability_pct"]) <= 2.5
+            assert math.isclose(
+                mc_rust_1["final_equity_distribution"]["median_p50"],
+                mc_fallback["final_equity_distribution"]["median_p50"],
+                rel_tol=0.03,
+            )
+
+        # seed=None produces independent fresh stream runs
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        unseeded = MonteCarloStressTester(seed=None)
+        r_a = unseeded.simulate_trade_sequence(returns, num_simulations=200, mode="bootstrap")
+        r_b = unseeded.simulate_trade_sequence(returns, num_simulations=200, mode="bootstrap")
+        assert r_a["final_equity_distribution"] != r_b["final_equity_distribution"]
 
     def test_probability_of_backtest_overfitting_parity(self, monkeypatch):
         """Verify CSCV PBO calculation parity between Rust and Python fallback."""
@@ -804,9 +854,9 @@ class TestNativeCandleRingBufferBridge:
         assert out["timestamp"][1] == 1060
         assert out["close"][1] == 12.5
 
-        # Test through CandleRingBuffer high-level class
+        # Test through CandleRingBuffer high-level class (single zero-copy NumPy buffer)
         buf = CandleRingBuffer(capacity=5)
-        assert buf.is_native_accelerated
+        assert not buf.is_native_accelerated
         buf.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0)
         buf.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0)
         assert len(buf) == 2
@@ -1367,6 +1417,20 @@ def test_portfolio_and_smc_wrappers_fallback_parity_and_fail_closed(monkeypatch)
     bear_h[18] = 22.0
     bear_ob = find_order_blocks_f64(bear_o, bear_h, bear_l, bear_c, 1.0)
     assert bear_ob is not None and any(d == 2 for d in bear_ob[1])
+
+    # Fallback non-finite / negative guards moved out of pre-FFI fast path
+    bad_o = bo.copy()
+    bad_o[0] = float("nan")
+    assert find_order_blocks_f64(bad_o, bh, bl, bc, 1.0) is None
+    bad_atr = np.ones(20)
+    bad_atr[1] = -0.5
+    assert find_order_blocks_f64(bo, bh, bl, bc, bad_atr) is None
+    bad_sr = sr_p.copy()
+    bad_sr[0] = float("nan")
+    assert find_sr_zones_f64(bad_sr, sr_t, tolerance=0.01, min_touches=2) is None
+    bad_closes = closes.copy()
+    bad_closes[0] = float("nan")
+    assert detect_structure_breaks_f64(bad_closes, s_idx, s_p, s_t) is None
 
     assert find_swings_f64(highs, lows, 1) is None
     assert find_swing_pivots_f64(highs, lows, 1) is None

@@ -10,11 +10,14 @@ import pandas as pd
 import pytest
 
 from monika.domain.indicators.factor_primitives import (
+    ts_corr,
     ts_mean,
     ts_sum,
     ts_std,
+    ts_scale,
     ts_max,
     ts_min,
+    ts_zscore,
 )
 from monika.core.native.rust_bridge import (
     ts_mean_f64,
@@ -99,3 +102,22 @@ def test_factor_primitives_nan_fail_closed():
     assert np.isnan(mean[2])
     assert np.isnan(mean[3])
     assert np.isclose(mean[4], 40.0)
+
+
+def test_factor_primitives_single_col_dataframe_fast_path():
+    np.random.seed(99)
+    df1 = pd.DataFrame({"A": np.random.randn(40) + 50.0})
+    df2 = pd.DataFrame({"A": np.random.randn(40) + 50.0}, index=df1.index)
+
+    pd.testing.assert_frame_equal(ts_mean(df1, 5), df1.rolling(5, min_periods=5).mean())
+    pd.testing.assert_frame_equal(ts_sum(df1, 5), df1.rolling(5, min_periods=5).sum())
+    pd.testing.assert_frame_equal(ts_std(df1, 5), df1.rolling(5, min_periods=5).std(ddof=1))
+    pd.testing.assert_frame_equal(ts_max(df1, 5), df1.rolling(5, min_periods=5).max())
+    pd.testing.assert_frame_equal(ts_min(df1, 5), df1.rolling(5, min_periods=5).min())
+    pd.testing.assert_frame_equal(ts_corr(df1, df2, 5), df1.rolling(5, min_periods=5).corr(df2))
+    assert isinstance(ts_zscore(df1, 5), pd.DataFrame)
+    assert isinstance(ts_scale(df1, 5), pd.DataFrame)
+
+    multi = pd.DataFrame({"A": df1["A"], "B": df2["A"]}, index=df1.index)
+    assert isinstance(ts_zscore(multi, 5), pd.DataFrame)
+    assert isinstance(ts_scale(multi, 5), pd.DataFrame)

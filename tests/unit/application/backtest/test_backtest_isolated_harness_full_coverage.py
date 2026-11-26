@@ -586,6 +586,13 @@ async def test_isolated_strategy_harness_core_and_candle_sim(monkeypatch: pytest
     assert any(t.exit_reason == "take_profit" for t in m_sell.trades) and any(
         t.exit_reason == "time_exit" for t in m_sell.trades
     )
+    with monkeypatch.context() as mp:
+        mp.setattr("monika.core.native.rust_bridge.sim_trade_outcome_f64", lambda *a, **kw: None)
+        m_buy_fb = await IsolatedStrategyBacktestHarness(
+            strategy=_FlexStrategy(sig_mode="buy_ok"), symbol="EURUSD", parity_mode=False
+        )._run_simulation_on_candles(c_sim)
+        m_sell_fb = await h_sell._run_simulation_on_candles(c_sell)
+        assert m_buy_fb.total_trades >= 4 and m_sell_fb.total_trades >= 4
 
     # Bad sizing & gate rejection in _run_simulation_on_candles parity_mode
     class _BadSizer:

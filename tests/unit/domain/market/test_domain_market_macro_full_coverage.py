@@ -710,19 +710,19 @@ def test_candle_ring_buffer_and_market_data_bus_all_branches(monkeypatch: pytest
     with pytest.raises(ValueError, match="capacity must be >= 2"):
         crb.CandleRingBuffer(capacity=1)
 
-    # Native accelerated mode: len, is_native_accelerated, has_sufficient_bars, empty getters, volume preservation
+    # Single zero-copy NumPy buffer mode: len, is_native_accelerated, has_sufficient_bars, empty getters, volume preservation
     nbuf = crb.CandleRingBuffer(capacity=4)
-    if nbuf.is_native_accelerated:
-        assert len(nbuf) == 0
-        assert nbuf.latest_timestamp is None
-        assert nbuf.get_latest_dicts() == []
-        assert nbuf.to_dataframe().empty
-        assert nbuf.to_polars().height == 0
-        nbuf.append_or_update(1700000000, 10.0, 12.0, 9.0, 11.0, 50.0)
-        nbuf.append_or_update(1700000000, 10.0, 13.0, 9.0, 12.0, 0.0)
-        assert nbuf.get_latest(1)["volume"][0] == 50.0
-        nbuf.clear()
-        assert len(nbuf) == 0
+    assert nbuf.is_native_accelerated is False
+    assert len(nbuf) == 0
+    assert nbuf.latest_timestamp is None
+    assert nbuf.get_latest_dicts() == []
+    assert nbuf.to_dataframe().empty
+    assert nbuf.to_polars().height == 0
+    nbuf.append_or_update(1700000000, 10.0, 12.0, 9.0, 11.0, 50.0)
+    nbuf.append_or_update(1700000000, 10.0, 13.0, 9.0, 12.0, 0.0)
+    assert nbuf.get_latest(1)["volume"][0] == 50.0
+    nbuf.clear()
+    assert len(nbuf) == 0
 
     # Force pure-Python fallback via MONIKA_DISABLE_RUST_ACCEL=1
     monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
@@ -793,45 +793,6 @@ def test_candle_ring_buffer_and_market_data_bus_all_branches(monkeypatch: pytest
     pbuf.clear()
     assert pbuf.size == 0
 
-    # Exception in create_native_ring_buffer and stub native buffer edge paths
-    class _EdgeNativeBuf:
-        def __init__(self, cap: int) -> None:
-            self._sz = 0
-            self._ts: int | None = None
-
-        def size(self) -> int:
-            return self._sz
-
-        def latest_timestamp(self) -> int | None:
-            return self._ts
-
-        def append_or_update(self, ts: int, o: float, h: float, l: float, c: float, v: float) -> None:
-            self._sz = 1
-            self._ts = ts
-
-        def get_latest_candles(self, count: int, out: np.ndarray) -> int:
-            return 0
-
-        def clear(self) -> None:
-            self._sz = 0
-            self._ts = None
-
-    edge_stub = _EdgeNativeBuf(4)
-    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "0")
-    monkeypatch.setattr("monika.core.native.rust_bridge.create_native_ring_buffer", lambda cap: edge_stub)
-    stub_buf = crb.CandleRingBuffer(capacity=4)
-    stub_buf.append_or_update(1700000000, 10.0, 11.0, 9.0, 10.5, 5.0)
-    stub_buf.append_or_update(1700000000, 10.0, 11.5, 9.0, 11.0, 0.0)
-    edge_stub._ts = None
-    assert stub_buf.latest_timestamp == 0
-
-    monkeypatch.setattr(
-        "monika.core.native.rust_bridge.create_native_ring_buffer",
-        lambda cap: (_ for _ in ()).throw(RuntimeError("native fail")),
-    )
-    ebuf = crb.CandleRingBuffer(capacity=4)
-    assert ebuf.is_native_accelerated is False
-
     # RingBufferHub & MarketDataBus edge methods
     crb.RingBufferHub.reset()
     hub = crb.RingBufferHub.get_instance()
@@ -858,6 +819,7 @@ def test_candle_ring_buffer_and_market_data_bus_all_branches(monkeypatch: pytest
     hub.on_tick("EURUSD", bid=1.05, ask=1.06, last=1.055, timestamp=datetime.fromtimestamp(base, tz=UTC))
 
     bus = MarketDataBus.get_instance()
+    assert hub.get_latest_dataframe("EURUSD", "M1") is not None
     assert bus.get_candles_polars("EURUSD", "M1") is not None
     assert bus.get_latest_timestamp("EURUSD", "M1") == base + 600
     assert bus.has_sufficient_bars("EURUSD", "M1", min_bars=1) is True

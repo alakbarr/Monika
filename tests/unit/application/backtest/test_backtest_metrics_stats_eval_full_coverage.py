@@ -202,10 +202,14 @@ def test_monte_carlo_engine_modes_validation_fallback_and_shock(monkeypatch: pyt
     with pytest.raises(ValueError, match="fractional equity returns"):
         tester.simulate_trade_sequence([1.5, 0.01, -0.01, 0.01, 0.01])
 
+    with pytest.raises(ValueError, match="ruin_drawdown_pct"):
+        tester.simulate_trade_sequence([0.01, -0.02, 0.015, -0.005, 0.01], ruin_drawdown_pct=-0.1)
+
     boot = tester.simulate_trade_sequence([0.01, -0.02, 0.015, -0.005, 0.01], num_simulations=25, mode="bootstrap")
     assert boot["is_valid"] is True
 
     monkeypatch.setattr("monika.core.native.rust_bridge.eval_equity_paths_f64", lambda *a: None)
+    monkeypatch.setattr("monika.core.native.rust_bridge.monte_carlo_simulate_f64", lambda *a, **kw: None)
     fb = MonteCarloStressTester(seed=7).simulate_trade_sequence(
         [-0.35, -0.35, 0.05, -0.35, -0.10],
         num_simulations=40,
@@ -214,6 +218,22 @@ def test_monte_carlo_engine_modes_validation_fallback_and_shock(monkeypatch: pyt
     )
     assert fb["is_valid"] is True
     assert fb["ruin_probability_pct"] > 0.0
+    assert (
+        MonteCarloStressTester(seed=7).simulate_trade_sequence(
+            [0.01, -0.02, 0.015, -0.005, 0.01],
+            num_simulations=25,
+            mode="bootstrap",
+        )["is_valid"]
+        is True
+    )
+    assert (
+        MonteCarloStressTester(seed=7).simulate_trade_sequence(
+            [0.01, -0.02, 0.015, -0.005, 0.01],
+            num_simulations=25,
+            mode="block_bootstrap",
+        )["is_valid"]
+        is True
+    )
 
     with pytest.raises(ValueError, match="non-finite"):
         tester.run_slippage_spread_shock_test([0.01, float("inf"), 0.01, 0.01, 0.01])

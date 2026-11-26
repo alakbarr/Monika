@@ -394,6 +394,17 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     monkeypatch.setattr(fvg, "get_historical_candles", AsyncMock(return_value=bear_zero_risk))
     assert (await fvg.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
 
+    with monkeypatch.context() as mp:
+        mp.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        monkeypatch.setattr(fvg, "get_historical_candles", AsyncMock(return_value=bull_fvg_bars))
+        assert (await fvg.evaluate(db_session, "EURUSD", {}, as_of=now)).direction == "buy"
+        monkeypatch.setattr(fvg, "get_historical_candles", AsyncMock(return_value=bear_fvg_bars))
+        assert (await fvg.evaluate(db_session, "EURUSD", {}, as_of=now)).direction == "sell"
+        monkeypatch.setattr(fvg, "get_historical_candles", AsyncMock(return_value=mit_bull))
+        assert (await fvg.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
+        monkeypatch.setattr(fvg, "get_historical_candles", AsyncMock(return_value=mit_bear))
+        assert (await fvg.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
+
     # 8. smt_divergence
     assert smt_atr(_bars(5)) == 0.0
     assert smt_rsi([1.0, 2.0]) == [50.0, 50.0]
@@ -689,6 +700,10 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     connors_mod._load_equity_universe_symbols.cache_clear()
 
     assert _wilder_rsi(np.array([1.0, 2.0]), period=2) == 50.0
+    with monkeypatch.context() as mp:
+        mp.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        assert 0.0 < _wilder_rsi(np.array([10.0, 11.0, 10.5, 11.5, 12.0]), period=2) <= 100.0
+        assert _wilder_rsi(np.array([10.0, 10.0, 10.0, 10.0, 10.0]), period=2) == 50.0
     assert _bar_et_date(CandleDict({"timestamp": "bad-ts"})) is None
 
     c_dis = ConnorsRsi2EquityStrategy({"trading": {"edge_strategy": {"connors_rsi2_equity": {"enabled": False}}}})
@@ -702,6 +717,7 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     assert ConnorsRsi2EquityStrategy({"trading": {"decision_mode": "ai_only"}}).is_enabled("AAPL.US") is False
 
     cr = ConnorsRsi2EquityStrategy({})
+    assert cr.is_enabled("AAPL.US") is True
     nyse_open = datetime(2026, 5, 11, 13, 35, tzinfo=timezone.utc)  # Monday 09:35 EDT
     weekend = datetime(2026, 5, 10, 13, 35, tzinfo=timezone.utc)
     assert (await cr.evaluate(db_session, "EURUSD", {}, as_of=nyse_open)).valid is False

@@ -193,8 +193,32 @@ def test_classic_short_and_polars_fallback(monkeypatch: pytest.MonkeyPatch) -> N
     bu, bm, bl, bpb, bwb = compute_bollinger_bands(close_s, period=20, std_dev=2.0)
     atr_fb = compute_atr(high_s, low_s, close_s, period=14)
     adx_fb, pdi_fb, ndi_fb = compute_adx(high_s, low_s, close_s, period=14)
+    ac1_fb = compute_lag1_autocorrelation(close_s, window=10)
+    wma_fb = compute_wma(close_s, period=10)
+    kcu_fb, kcm_fb, kcl_fb = compute_keltner_channels(high_s, low_s, close_s, window=10, window_atr=10)
 
-    for arr in (rsi_fb, sk_fb, sd_fb, macd_fb, msig_fb, mhist_fb, bu, bm, bl, bpb, bwb, atr_fb, adx_fb, pdi_fb, ndi_fb):
+    for arr in (
+        rsi_fb,
+        sk_fb,
+        sd_fb,
+        macd_fb,
+        msig_fb,
+        mhist_fb,
+        bu,
+        bm,
+        bl,
+        bpb,
+        bwb,
+        atr_fb,
+        adx_fb,
+        pdi_fb,
+        ndi_fb,
+        ac1_fb,
+        wma_fb,
+        kcu_fb,
+        kcm_fb,
+        kcl_fb,
+    ):
         assert np.isfinite(float(arr.iloc[-1]))
 
 
