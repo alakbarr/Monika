@@ -996,7 +996,7 @@ async def test_pit_ai_and_langgraph_runners(pit_ports, monkeypatch: pytest.Monke
     # Empty next bar on XAGUSD (has past bar, no future bar)
     await eng_ai._run_ai_confluence_step(sess, ["XAGUSD"], t0, {})
 
-    # ADR with adr == 0.0 -> 0.75% fallback (178->181), invalid sizing (208), eff_gate=None + eval error (210->244, 261-266)
+    # ADR with adr == 0.0 -> 0.75% fallback (178->181), invalid sizing (208), enforce_risk_gate=False + eval error (210->244, 261-266)
     async def _zero_adr(*a, **kw):
         return {"adr": 0.0}
 
@@ -1008,7 +1008,7 @@ async def test_pit_ai_and_langgraph_runners(pit_ports, monkeypatch: pytest.Monke
         ["EURUSD"],
         t0,
         {},
-        eff_settings={"trading": {"allow_hedging": True}, "backtest": {"enforce_risk_gate": True}},
+        eff_settings={"trading": {"allow_hedging": True}, "backtest": {"enforce_risk_gate": False}},
         eff_sizer=_FakeSizer(valid=False),
         eff_gate=None,
     )
@@ -1023,7 +1023,7 @@ async def test_pit_ai_and_langgraph_runners(pit_ports, monkeypatch: pytest.Monke
         ["EURUSD"],
         t0,
         {},
-        eff_settings={"trading": {"allow_hedging": True}},
+        eff_settings={"trading": {"allow_hedging": True}, "backtest": {"enforce_risk_gate": False}},
         eff_sizer=_FakeSizer(valid=True),
         eff_gate=None,
     )
@@ -1036,7 +1036,7 @@ async def test_pit_ai_and_langgraph_runners(pit_ports, monkeypatch: pytest.Monke
         ["EURUSD"],
         t0,
         {},
-        eff_settings={"trading": {"allow_hedging": True}},
+        eff_settings={"trading": {"allow_hedging": True}, "backtest": {"enforce_risk_gate": False}},
         eff_sizer=_FakeSizer(valid=True),
         eff_gate=None,
     )

@@ -117,6 +117,8 @@ class PositionExitReviewer:
                 logging.getLogger("monika.suppressed").debug("suppressed")
         if getattr(position, "source_strategy_id", None) in (
             "connors_rsi2_equity",
+            "index_ibs_pullback",
+            "cta_d1_trend",
             "asia_brk_metals",
             "metals_donchian_trend",
             "london_gold_breakout",
@@ -136,7 +138,7 @@ class PositionExitReviewer:
                 if position.opened_at.tzinfo is None
                 else position.opened_at
             )
-            holding_hours_so_far = (datetime.now(timezone.utc) - opened).total_seconds() / 3600
+            holding_hours_so_far = (clock.now() - opened).total_seconds() / 3600
         max_intraday_hours = (
             self.settings.get("trading", {}).get("risk", {}).get("max_position_holding_hours_intraday", 30)
         )
@@ -144,7 +146,7 @@ class PositionExitReviewer:
         if holding_hours_so_far > max_intraday_hours:
             intraday_overdue_note = (
                 f"\n[WAKTU] INTRADAY TIMEOUT NOTICE: This position was opened as an INTRADAY RANGE-EDGE trade "
-                f"(target: 50-80% of daily ADR), expected to resolve within ~1 trading day. It has now been "
+                f"(target: 40-90% of daily ADR), expected to resolve within ~1 trading day. It has now been "
                 f"open {holding_hours_so_far:.1f}h — beyond the {max_intraday_hours}h expected window — "
                 f"without hitting SL or TP. This is a strong signal the original thesis likely stalled or "
                 f"the day's range was exhausted without reaching target. Default toward recommending EXIT "
@@ -173,7 +175,7 @@ class PositionExitReviewer:
                                 if bar_ts is not None:
                                     if bar_ts.tzinfo is None:
                                         bar_ts = bar_ts.replace(tzinfo=timezone.utc)
-                                    age_sec = abs((datetime.now(timezone.utc) - bar_ts).total_seconds())
+                                    age_sec = abs((clock.now() - bar_ts).total_seconds())
                                     if age_sec <= 7200:
                                         cur_price = float(bar_close)
                     except Exception:
@@ -244,7 +246,7 @@ class PositionExitReviewer:
                     if position.opened_at.tzinfo is None
                     else position.opened_at
                 )
-                holding_hours = (datetime.now(timezone.utc) - opened).total_seconds() / 3600
+                holding_hours = (clock.now() - opened).total_seconds() / 3600
             current_pnl_pct = 0.0
             has_verified_pnl = False
             try:

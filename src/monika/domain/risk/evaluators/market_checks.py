@@ -543,7 +543,12 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
                 if not math.isfinite(adv) or adv <= 0:
-                    is_cfd_equity_or_idx = is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) == "US500"
+                    is_cfd_equity_or_idx = is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) in {
+                        "US500",
+                        "US100",
+                        "USTEC",
+                        "US30",
+                    }
                     if adv == 0 and is_cfd_equity_or_idx:
                         mt5_c = getattr(self._host(), "_mt5", None)
                         if mt5_c is not None and hasattr(mt5_c, "get_spread"):

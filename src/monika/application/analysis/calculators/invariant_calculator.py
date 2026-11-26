@@ -163,7 +163,7 @@ def compute_trade_invariants(
     buy_sl_max = round(curr_px - (1.0 * atr_val), prec)
     buy_sl_min = round(curr_px - max_sl_dist, prec)
 
-    # TP must be within 50-80% of ADR, expanded when ATR noise floor requires wider targets
+    # TP must be within 40-90% of ADR, expanded when ATR noise floor requires wider targets
     tp_min_dist = max(tp_adr_min_pct * adr_val if adr_val > 0 else 1.5 * atr_val, 1.0 * atr_val * min_rr)
     tp_max_dist = max(
         tp_adr_max_pct * adr_val if adr_val > 0 else 3.0 * atr_val,
@@ -189,7 +189,7 @@ def compute_trade_invariants(
     sell_sl_min = round(curr_px + (1.0 * atr_val), prec)
     sell_sl_max = round(curr_px + max_sl_dist, prec)
 
-    # TP must be within 50-80% of ADR below entry, expanded when ATR noise floor requires wider targets
+    # TP must be within 40-90% of ADR below entry, expanded when ATR noise floor requires wider targets
     sell_tp_max = round(curr_px - tp_min_dist, prec)
     sell_tp_min = round(curr_px - tp_max_dist, prec)
 

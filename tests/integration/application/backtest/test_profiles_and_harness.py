@@ -527,11 +527,11 @@ async def test_point_in_time_engine_hybrid_optimal_alias_london_gold_and_eff_set
     eff = engine._effective_quant_settings()
     assert eff["trading"]["strategy_profile"] == "hybrid_optimal"
     assert eff["trading"]["decision_mode"] == "hybrid"
-    assert eff["trading"]["auto_execute_min_confluence"] == 10
-    assert eff["trading"]["risk"]["ai_risk_multiplier"] == 0.75
+    assert eff["trading"]["auto_execute_min_confluence"] == 12
+    assert eff["trading"]["risk"]["ai_risk_multiplier"] == 0.50
     assert "gap_fade" not in eff["trading"]["edge_strategy"]
     assert eff["trading"]["edge_strategy"]["strategies"]["gap_fade"]["enabled"] is False
-    assert eff["trading"]["edge_strategy"]["strategies"]["london_gold_breakout"]["enabled"] is True
+    assert eff["trading"]["edge_strategy"]["strategies"]["london_gold_breakout"]["enabled"] is False
 
     marks = engine._build_quant_checkpoints({"london_gold_breakout"}, include_ai_steps=False)
     met_hours = {dt.hour for dt, _eq, met, _ai in marks if met}

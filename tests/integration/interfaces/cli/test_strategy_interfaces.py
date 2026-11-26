@@ -121,7 +121,7 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         profile_map = {p["profile_id"]: p for p in body["profiles"]}
         assert "hybrid_optimal" in profile_map
         assert profile_map["hybrid_optimal"]["decision_mode"] == "hybrid"
-        assert profile_map["hybrid_optimal"]["auto_execute_min_confluence"] == 10
+        assert profile_map["hybrid_optimal"]["auto_execute_min_confluence"] == 12
         assert body["paper_trading_enabled"] is True
 
         # Operator forbidden from switching strategy profile (Admin only)

@@ -1019,9 +1019,18 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
     await rev2._review_single_position(pos_sell)
 
     # Fresh naive bar -> Jev prescreen skips full Stage 2
-    risk_ports.risk.price_bars["EURUSD"] = (1.12, datetime.now(timezone.utc).replace(tzinfo=None))
+    import monika.core.primitives.clock as _clk
+
+    risk_ports.risk.price_bars["EURUSD"] = (1.12, _clk.now().replace(tzinfo=None))
     kept = await rev2._review_single_position(pos_buy)
     assert kept == {"position_id": 10, "action": "kept", "reason": "jev_prescreen_intact"}
+
+    # Jev pre-screen port resolution failure -> bypassed, falls through to full review (no crash)
+    from unittest.mock import patch as _patch
+
+    with _patch("monika.core.primitives.jev_primitives.build_exit_review_prescreen", side_effect=RuntimeError("no q")):
+        bypass = await rev2._review_single_position(pos_buy)
+    assert bypass != kept
 
     # review_open_positions full happy path persisting review time & cleanup
     risk_ports.risk.configs.clear()

@@ -122,7 +122,7 @@ RULES, OPPORTUNITY & ADR BOUNDS:
   (d) Spatial Anti-Chasing Bounds (`[0.15 .. 0.85]`): Forbid chasing `BUY` at `pos > 0.85` or `SELL` at `pos < 0.15` unless price has decisively broken out of the 20-day dealing range.
 - SQUEEZE & COMPRESSION DISCIPLINE: If Bollinger Band Width is in the lower 25th percentile (BB Squeeze) OR Volume Profile shows thin liquidity/squeeze without confirmed breakout expansion: DO NOT submit an aggressive market order. Instead, adopt the pre-computed pending LIMIT order bracket option at the outer range boundary (OTE / unmitigated FVG / Order Block zone). Only submit WAIT if the chart is purely erratic with NO identifiable structural POI.
 - Intraday Range Strategy: resolve within 1 trading day using ADR bounds.
-- TP MUST fall within 50-80% of 5-day ADR (get_daily_range_context) and satisfy minimum R:R >= 1.50 (target 1.55x-1.80x R:R within ADR room; adopt pre-computed bracket option).
+- TP MUST fall within 40-90% of 5-day ADR (get_daily_range_context) and satisfy minimum R:R >= 1.50 (target 1.55x-1.80x R:R within ADR room; adopt pre-computed bracket option).
 - TimesFM Statistical Bound: TP MUST NOT exceed Q90 (for BUY) or fall below Q10 (for SELL) when TimesFM block is loaded.
 - SL HIERARCHY & BOUNDS:
   (a) Structural Invalidation Anchor: Place SL beyond structural swing level or protected order block/FVG boundary.

@@ -10,7 +10,7 @@ import numpy as np
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
-from monika.application.analysis.strategies.connors_rsi2_equity import _bar_et_date
+from monika.application.analysis.strategies.connors_rsi2_equity import _bar_et_date, _wilder_rsi
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.validation.data_validator import _is_nyse_holiday
 from monika.domain.market.instrument_identity import resolve_instrument_identity
@@ -22,13 +22,13 @@ _NY_TZ = ZoneInfo("America/New_York")
 @StrategyRegistry.register
 class IndexIbsPullbackStrategy(EdgeStrategy):
     """
-    US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100 & US500.
+    US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100, US500 & US30.
     Causal rules: Close > SMA(200), down day (Close < PrevClose), IBS = (Close - Low) / (High - Low) <= 0.20,
     evaluated at NYSE Cash Open (09:30-09:40 ET), SL = 2.0*ATR14, TP = 3.0*SL, managed via D1 SMA(5) / max 7d exit.
     """
 
     strategy_id: str = "index_ibs_pullback"
-    applicable_symbols: set[str] = {"US100", "US500"}
+    applicable_symbols: set[str] = {"US100", "US500", "US30"}
     compatible_regimes: set[str] = {"ALL"}
     factor_family: str = "mean_reversion_index"
     entry_timeframe: str = "D1"
@@ -119,14 +119,27 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
         ibs_max = float(self.cfg.get("ibs_max", self.ibs_max))
         if ibs > ibs_max:
             return self._invalid(symbol, f"IBS={ibs:.3f} > threshold {ibs_max:.2f}")
+        rsi2_max = self.cfg.get("rsi2_max")
+        if rsi2_max is not None:
+            rsi2 = _wilder_rsi(closes[-60:], period=2)
+            if rsi2 > float(rsi2_max):
+                return self._invalid(symbol, f"Index RSI(2)={rsi2:.1f} > threshold {float(rsi2_max):.0f}")
 
         atr14 = EdgeStrategy.compute_atr(closed_d1[-30:], period=14)
         if not math.isfinite(atr14) or atr14 <= 0.0:
             return self._invalid(symbol, "Zero or non-finite D1 ATR14")
 
-        open_quote = float(today_bar.open) if (today_bar is not None and float(today_bar.open) > 0.0) else prev_close
+        genuine_open = today_bar is not None and float(today_bar.open) > 0.0
+        open_quote = float(today_bar.open) if (today_bar is not None and genuine_open) else prev_close
         if abs(open_quote - prev_close) > 1.5 * atr14:
             return self._invalid(symbol, f"Opening gap {abs(open_quote - prev_close):.2f} > 1.5*ATR14")
+        max_open_gap_atr = self.cfg.get("max_open_gap_atr")
+        if max_open_gap_atr is not None:
+            if not genuine_open:
+                return self._invalid(symbol, "Open-gap filter requires a genuine open quote (fail closed)")
+            gap_atr = (open_quote - prev_close) / atr14
+            if gap_atr > float(max_open_gap_atr):
+                return self._invalid(symbol, f"Open gap {gap_atr:+.2f} ATR > max {float(max_open_gap_atr):+.2f} ATR")
 
         sl_atr_mult = float(self.cfg.get("sl_atr_mult", self.sl_atr_mult))
         tp_rr_mult = float(self.cfg.get("tp_rr_mult", self.tp_rr_mult))

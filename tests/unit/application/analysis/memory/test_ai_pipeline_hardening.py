@@ -314,4 +314,4 @@ def test_skill_crystallizer_and_context_helpers_rubric_consistency() -> None:
     assert "10 / 20" in md
     assert "7.5 / 14.0" not in md
     assert "1.50" in SYSTEM_PROMPT_STATIC
-    assert "50-80% of 5-day ADR" in SYSTEM_PROMPT_STATIC
+    assert "40-90% of 5-day ADR" in SYSTEM_PROMPT_STATIC

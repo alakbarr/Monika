@@ -284,7 +284,7 @@ GET_DAILY_RANGE_CONTEXT = _tool(
     name="get_daily_range_context",
     description=(
         "Get Average Daily Range (ADR) context for the intraday strategy. "
-        "Returns the required TP band (50-80% of ADR) and max SL (35% of ADR). "
+        "Returns the required TP band (40-90% of ADR) and max SL (35% of ADR). "
         "Use this to find a mathematically sound structural target. "
         "If today's range is already >85% of ADR, it will warn you to wait."
     ),
@@ -297,7 +297,7 @@ GET_OPTIMAL_INTRADAY_LEVELS = _tool(
     name="get_optimal_intraday_levels",
     description=(
         "Computes the best structurally-validated Stop Loss and Take Profit candidates for a "
-        "proposed trade, constrained to the intraday ADR target band (50-80% ADR for TP, <=35% "
+        "proposed trade, constrained to the intraday ADR target band (40-90% ADR for TP, <=35% "
         "ADR for SL, dynamically scaled by current volatility regime). Scans Order Blocks, FVGs, "
         "S/R zones, liquidity pools, and swing points for real structural levels inside the "
         "mathematically-valid band, ranked by composite score. MANDATORY: call this AFTER "

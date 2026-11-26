@@ -34,6 +34,7 @@ DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
     "US500": 200.0,
     "US100": 80.0,
     "USTEC": 80.0,
+    "US30": 150.0,
     "XTIUSD": 150.0,
     "XBRUSD": 150.0,
 }

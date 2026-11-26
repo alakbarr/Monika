@@ -224,15 +224,17 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     assert len(profiles) == 5
     spec = StrategyProfileService.get_profile("hybrid_optimal")
     assert spec.decision_mode == "hybrid"
-    assert spec.auto_execute_min_confluence == 10
+    assert spec.auto_execute_min_confluence == 12
     assert spec.risk["metals_risk_multiplier"] == 1.0
-    assert spec.risk["ai_risk_multiplier"] == 0.75
-    assert spec.risk["us_equity_max_concurrent"] == 4
-    assert spec.risk["slot_decay_weights"] == [0.50, 0.40, 0.30, 0.25]
-    assert spec.strategies["london_gold_breakout"]["enabled"] is True
+    assert spec.risk["ai_risk_multiplier"] == 0.50
+    assert spec.risk["risk_percent_per_trade"] == 1.5
+    assert spec.risk["max_daily_drawdown_percent"] == 5.0
+    assert spec.risk["us_equity_max_concurrent"] == 6
+    assert spec.risk["slot_decay_weights"] == [1.0, 0.80, 0.65, 0.55, 0.45, 0.40]
+    assert spec.strategies["london_gold_breakout"]["enabled"] is False
 
     patch = StrategyProfileService.build_settings_patch("hybrid_optimal")
-    assert patch["trading"]["auto_execute_min_confluence"] == 10
+    assert patch["trading"]["auto_execute_min_confluence"] == 12
     assert patch["trading"]["allow_hedging"] is False
     for known_sid in KNOWN_BUILTIN_STRATEGY_IDS:
         assert known_sid in patch["trading"]["edge_strategy"]["strategies"]
@@ -261,9 +263,9 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     persisted = yaml.safe_load(target_yaml.read_text(encoding="utf-8"))
     assert persisted["paper_trading"]["enabled"] is True
     assert persisted["trading"]["allow_hedging"] is False
-    assert persisted["trading"]["auto_execute_min_confluence"] == 10
+    assert persisted["trading"]["auto_execute_min_confluence"] == 12
     strats_on_disk = persisted["trading"]["edge_strategy"]["strategies"]
-    assert strats_on_disk["london_gold_breakout"]["enabled"] is True
+    assert strats_on_disk["london_gold_breakout"]["enabled"] is False
     assert strats_on_disk["connors_rsi2_equity"]["enabled"] is True
     assert strats_on_disk["gap_fade"]["enabled"] is False
     assert strats_on_disk["tsm_momentum"]["enabled"] is False

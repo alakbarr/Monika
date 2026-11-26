@@ -96,7 +96,7 @@ BASE STRUCTURAL SCORE: __ / 14
 [ ] QUANT_STRATEGY_EDGE: StrategyRegistry confirms alpha signal? YES(+2 core / +1 bonus)/NO(0) = __
 [ ] WORKSPACE_OR_PATTERN: Verified user workspace alignment (+/-2) or historical pattern consensus (+1)? = __
 [ ] RR_RATIO_BONUS: Reward-to-Risk >= min_rr_ratio? YES(+1)/NO(0) = __
-[ ] ADR_TARGET_BONUS: TP inside 50-80% ADR band? YES(+1)/NO(0) = __
+[ ] ADR_TARGET_BONUS: TP inside 40-90% ADR band? YES(+1)/NO(0) = __
 
 SESSION MODIFIER: London Prime Open (08:00-11:00 UTC) or NY-London Overlap (13:00-16:00 UTC)? +1. Off-peak (22:00-00:00 UTC)? 0.
 REGIME MODIFIER: ADX < 20 (ranging)? +1 to threshold. ADX > 40? -1 to threshold.

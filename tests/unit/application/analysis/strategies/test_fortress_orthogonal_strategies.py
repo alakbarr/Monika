@@ -108,10 +108,12 @@ def test_instrument_friction_spread_and_profile_parity() -> None:
 
     assert StrategyProfileService.resolve_profile_id("fortress") == "hybrid_optimal"
     spec = StrategyProfileService.get_profile("fortress")
-    assert spec.strategies["cta_d1_trend"]["enabled"] is True
+    assert spec.strategies["cta_d1_trend"]["enabled"] is False
     assert spec.strategies["index_ibs_pullback"]["enabled"] is True
-    assert spec.strategies["connors_rsi2_equity"]["atr_sl_mult"] == pytest.approx(2.5)
-    assert spec.strategies["asia_brk_metals"]["applicable_symbols"] == ["XAUUSD"]
+    assert spec.strategies["index_ibs_pullback"]["applicable_symbols"] == ["US100", "US500", "US30"]
+    assert spec.strategies["connors_rsi2_equity"]["atr_sl_mult"] == pytest.approx(3.0)
+    assert spec.strategies["connors_rsi2_equity"]["ranking_mode"] == "atr_pct"
+    assert spec.strategies["asia_brk_metals"]["enabled"] is False
 
     # Verify realistic fallback swap & small-notional 24/7 crypto commission cap (prevents 600bps SOLUSD distortion)
     from monika.domain.market.swap_estimator import FALLBACK_SWAP
