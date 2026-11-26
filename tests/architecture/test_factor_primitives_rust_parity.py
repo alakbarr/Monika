@@ -10,13 +10,20 @@ import pandas as pd
 import pytest
 
 from monika.domain.indicators.factor_primitives import (
+    _calc_resi_rsqr,
+    decay_linear,
+    ts_argmax,
+    ts_argmin,
     ts_corr,
-    ts_mean,
-    ts_sum,
-    ts_std,
-    ts_scale,
+    ts_cov,
     ts_max,
+    ts_mean,
     ts_min,
+    ts_prod,
+    ts_rank,
+    ts_scale,
+    ts_std,
+    ts_sum,
     ts_zscore,
 )
 from monika.core.native.rust_bridge import (
@@ -121,3 +128,54 @@ def test_factor_primitives_single_col_dataframe_fast_path():
     multi = pd.DataFrame({"A": df1["A"], "B": df2["A"]}, index=df1.index)
     assert isinstance(ts_zscore(multi, 5), pd.DataFrame)
     assert isinstance(ts_scale(multi, 5), pd.DataFrame)
+
+
+def test_factor_primitives_2d_rust_parity_and_prod(monkeypatch: pytest.MonkeyPatch):
+    rng = np.random.default_rng(314)
+    df_a = pd.DataFrame(rng.normal(10.0, 1.5, size=(60, 4)), columns=["A", "B", "C", "D"])
+    df_b = pd.DataFrame(rng.normal(20.0, 2.0, size=(60, 4)), columns=["A", "B", "C", "D"])
+    df_a.iloc[12, 1] = np.nan
+
+    rust_ops = (
+        ts_mean(df_a, 7),
+        ts_sum(df_a, 7),
+        ts_std(df_a, 7),
+        ts_max(df_a, 7),
+        ts_min(df_a, 7),
+        ts_prod(df_a / 10.0, 5),
+        ts_rank(df_a, 7),
+        ts_argmax(df_a, 7),
+        ts_argmin(df_a, 7),
+        decay_linear(df_a, 7),
+        ts_corr(df_a, df_b, 7),
+        ts_cov(df_a, df_b, 7),
+        ts_cov(df_a["A"], df_b["A"], 7),
+        *_calc_resi_rsqr(df_a.rename(columns={"A": "close"}), 7),
+    )
+
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    py_ops = (
+        ts_mean(df_a, 7),
+        ts_sum(df_a, 7),
+        ts_std(df_a, 7),
+        ts_max(df_a, 7),
+        ts_min(df_a, 7),
+        ts_prod(df_a / 10.0, 5),
+        ts_rank(df_a, 7),
+        ts_argmax(df_a, 7),
+        ts_argmin(df_a, 7),
+        decay_linear(df_a, 7),
+        ts_corr(df_a, df_b, 7),
+        ts_cov(df_a, df_b, 7),
+        ts_cov(df_a["A"], df_b["A"], 7),
+        *_calc_resi_rsqr(df_a.rename(columns={"A": "close"}), 7),
+    )
+    for r_res, p_res in zip(rust_ops, py_ops):
+        np.testing.assert_allclose(r_res.to_numpy(), p_res.to_numpy(), rtol=1e-9, atol=1e-12, equal_nan=True)
+
+    # Mismatched DataFrame shape fallback parity
+    mis = ts_corr(df_a, df_a[["A"]], 5)
+    assert list(mis.columns) == ["A", "B", "C", "D"]
+
+    with pytest.raises(ValueError, match="ts_prod"):
+        ts_prod(df_a, 0)

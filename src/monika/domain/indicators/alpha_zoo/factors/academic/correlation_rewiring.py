@@ -120,6 +120,13 @@ def _rewiring_scores(
         wherever coverage is insufficient).
     """
     n_bars, n_assets = returns.shape
+
+    from monika.core.native.rust_bridge import correlation_rewiring_f64
+
+    rust_scores = correlation_rewiring_f64(returns, event_window, calm_window, min_coverage, min_peers)
+    if rust_scores is not None:
+        return rust_scores
+
     scores = np.full((n_bars, n_assets), np.nan)
     warmup = calm_window + event_window
     min_obs_event = int(np.ceil(min_coverage * event_window))

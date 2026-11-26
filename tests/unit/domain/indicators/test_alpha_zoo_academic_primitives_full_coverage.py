@@ -45,6 +45,7 @@ from monika.domain.indicators.primitives import (
     ts_max,
     ts_mean,
     ts_min,
+    ts_prod,
     ts_rank,
     ts_scale,
     ts_std,
@@ -79,7 +80,7 @@ def _make_academic_panel(n_bars: int = 290, seed: int = 202) -> dict[str, pd.Dat
     }
 
 
-def test_academic_factors_full_coverage_and_causality():
+def test_academic_factors_full_coverage_and_causality(monkeypatch: pytest.MonkeyPatch):
     academic_dir = Path("src/monika/domain/indicators/alpha_zoo/factors/academic")
     mod_names = sorted(p.stem for p in academic_dir.glob("*.py") if p.name != "__init__.py")
     assert len(mod_names) == 13
@@ -115,6 +116,13 @@ def test_academic_factors_full_coverage_and_causality():
     corr_mod = importlib.import_module("monika.domain.indicators.alpha_zoo.factors.academic.correlation_rewiring")
     gap_res = corr_mod.compute(panel_with_gaps)
     assert np.isnan(gap_res.iloc[180, 0])
+    rust_corr = corr_mod.compute(panel)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    py_corr = corr_mod.compute(panel)
+    py_gap = corr_mod.compute(panel_with_gaps)
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    np.testing.assert_allclose(rust_corr.to_numpy(), py_corr.to_numpy(), rtol=1e-9, atol=1e-12, equal_nan=True)
+    np.testing.assert_allclose(gap_res.to_numpy(), py_gap.to_numpy(), rtol=1e-9, atol=1e-12, equal_nan=True)
 
     split = 265
     shocked = {k: v.copy() for k, v in panel.items()}
@@ -387,6 +395,14 @@ def test_time_series_primitives_full_coverage(monkeypatch):
 
     # Pure-Python/NumPy fallback paths with Rust disabled
     monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    assert isinstance(ts_prod(s, 3), pd.Series)
+    assert isinstance(ts_prod(df, 3), pd.DataFrame)
+    assert isinstance(ts_cov(s, s * 2.0, 3), pd.Series)
+    assert isinstance(ts_cov(df, df * 2.0, 3), pd.DataFrame)
+    resi_py, rsqr_py = _calc_resi_rsqr(pd.DataFrame({"close": [1.0, 2.5, 2.0, 4.0, 5.0]}), 3)
+    assert np.isfinite(resi_py.iloc[2]) and 0.0 <= rsqr_py.iloc[2] <= 1.0
+    resi_nan_py, rsqr_nan_py = _calc_resi_rsqr(pd.DataFrame({"close": [np.nan, np.nan, np.nan, np.nan]}), 3)
+    assert resi_nan_py.isna().all() and rsqr_nan_py.isna().all()
     assert ts_rank(s.iloc[:2], 5).isna().all()
     assert ts_rank(df.iloc[:2], 5).isna().all().all()
     assert ts_rank(s_nan, 3).iloc[4] >= 0.0

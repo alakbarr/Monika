@@ -1,4 +1,5 @@
 from monika.core.native.rust_bridge import (
+    correlation_rewiring_f64,
     cscv_pbo_from_chunks_f64,
     donchian_f64,
     eval_equity_paths_f64,
@@ -12,12 +13,16 @@ from monika.core.native.rust_bridge import (
     tick_rule_cvd_f64,
     ts_argmax_f64,
     ts_argmin_f64,
+    ts_op_2d_f64,
+    ts_pair_2d_f64,
+    ts_resi_rsqr_2d_f64,
     vpin_fractional_f64,
     yang_zhang_f64,
 )
 
 __all__ = [
     "is_rust_accelerator_available",
+    "correlation_rewiring_f64",
     "vpin_fractional_f64",
     "kyle_lambda_ols_f64",
     "tick_rule_cvd_f64",
@@ -30,6 +35,9 @@ __all__ = [
     "macd_f64",
     "ts_argmax_f64",
     "ts_argmin_f64",
+    "ts_op_2d_f64",
+    "ts_pair_2d_f64",
+    "ts_resi_rsqr_2d_f64",
     "donchian_f64",
     "supertrend_f64",
 ]

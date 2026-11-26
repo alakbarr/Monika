@@ -93,6 +93,18 @@ def register_signatures(lib: ctypes.CDLL) -> None:
             fn.argtypes = [f64_p, c_sz, c_sz, f64_p]
             fn.restype = c_i32
 
+    c_u32 = ctypes.c_uint32
+    optional_2d = (
+        ("monika_ts_op_2d_f64", [f64_p, c_sz, c_sz, c_sz, c_u32, f64_p]),
+        ("monika_ts_pair_2d_f64", [f64_p, f64_p, c_sz, c_sz, c_sz, c_u32, f64_p]),
+        ("monika_ts_resi_rsqr_f64", [f64_p, c_sz, c_sz, c_sz, f64_p, f64_p]),
+    )
+    for fn_name, argtypes in optional_2d:
+        if hasattr(lib, fn_name):
+            fn = getattr(lib, fn_name)
+            fn.argtypes = argtypes
+            fn.restype = c_i32
+
 
 def _run_1d_window_kernel(
     fn_name: str,
@@ -709,3 +721,110 @@ def ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
 def ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
     """Rolling minimum with strict warmup -> NaN."""
     return _run_1d_window_kernel("monika_ts_min_f64", arr, window, check_ndim=False, fill_nan=True, require_attr=True)
+
+
+_TS_OP_CODES: dict[str, int] = {
+    "rank": 0,
+    "decay_linear": 1,
+    "argmax": 2,
+    "argmin": 3,
+    "mean": 4,
+    "sum": 5,
+    "std": 6,
+    "max": 7,
+    "min": 8,
+    "prod": 9,
+}
+
+_TS_PAIR_OP_CODES: dict[str, int] = {
+    "corr": 0,
+    "cov": 1,
+}
+
+
+def ts_op_2d_f64(arr: np.ndarray, window: int, op: str) -> Optional[np.ndarray]:
+    """Execute a unary rolling factor kernel over a 2D array in a single FFI call."""
+    lib = _ffi_loader._load_library()
+    if lib is None or not hasattr(lib, "monika_ts_op_2d_f64"):
+        return None
+    op_code = _TS_OP_CODES.get(op)
+    if op_code is None:
+        return None
+    min_w = 2 if op_code == 6 else 1
+    if arr.ndim != 2 or arr.shape[1] == 0 or window < min_w or arr.shape[0] < window:
+        return None
+
+    n_rows, n_cols = arr.shape
+    arr_f = np.asfortranarray(arr, dtype=np.float64)
+    out_arr = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
+    res = lib.monika_ts_op_2d_f64(
+        arr_f.ctypes.data_as(_F64_P),
+        ctypes.c_size_t(n_rows),
+        ctypes.c_size_t(n_cols),
+        ctypes.c_size_t(int(window)),
+        ctypes.c_uint32(op_code),
+        out_arr.ctypes.data_as(_F64_P),
+    )
+    if res != 0:
+        return None
+    return out_arr
+
+
+def ts_pair_2d_f64(x: np.ndarray, y: np.ndarray, window: int, op: str = "corr") -> Optional[np.ndarray]:
+    """Execute a pairwise rolling correlation/covariance kernel over aligned 2D arrays."""
+    lib = _ffi_loader._load_library()
+    if lib is None or not hasattr(lib, "monika_ts_pair_2d_f64"):
+        return None
+    op_code = _TS_PAIR_OP_CODES.get(op)
+    if (
+        op_code is None
+        or x.ndim != 2
+        or y.ndim != 2
+        or x.shape != y.shape
+        or x.shape[1] == 0
+        or window < 2
+        or x.shape[0] < window
+    ):
+        return None
+
+    n_rows, n_cols = x.shape
+    x_f = np.asfortranarray(x, dtype=np.float64)
+    y_f = np.asfortranarray(y, dtype=np.float64)
+    out_arr = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
+    res = lib.monika_ts_pair_2d_f64(
+        x_f.ctypes.data_as(_F64_P),
+        y_f.ctypes.data_as(_F64_P),
+        ctypes.c_size_t(n_rows),
+        ctypes.c_size_t(n_cols),
+        ctypes.c_size_t(int(window)),
+        ctypes.c_uint32(op_code),
+        out_arr.ctypes.data_as(_F64_P),
+    )
+    if res != 0:
+        return None
+    return out_arr
+
+
+def ts_resi_rsqr_2d_f64(arr: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """Compute rolling OLS residual and R-squared over a 2D array in Rust."""
+    lib = _ffi_loader._load_library()
+    if lib is None or not hasattr(lib, "monika_ts_resi_rsqr_f64"):
+        return None
+    if arr.ndim != 2 or arr.shape[1] == 0 or window < 2 or arr.shape[0] < window:
+        return None
+
+    n_rows, n_cols = arr.shape
+    arr_f = np.asfortranarray(arr, dtype=np.float64)
+    out_resi = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
+    out_rsqr = np.empty((n_rows, n_cols), dtype=np.float64, order="F")
+    res = lib.monika_ts_resi_rsqr_f64(
+        arr_f.ctypes.data_as(_F64_P),
+        ctypes.c_size_t(n_rows),
+        ctypes.c_size_t(n_cols),
+        ctypes.c_size_t(int(window)),
+        out_resi.ctypes.data_as(_F64_P),
+        out_rsqr.ctypes.data_as(_F64_P),
+    )
+    if res != 0:
+        return None
+    return out_resi, out_rsqr

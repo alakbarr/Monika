@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 from typing import Any, Optional
 
 import numpy as np
@@ -133,6 +134,10 @@ def register_signatures(lib: ctypes.CDLL) -> None:
     if hasattr(lib, "monika_sim_equity_and_drawdown_f64"):
         lib.monika_sim_equity_and_drawdown_f64.argtypes = [f64_p, c_sz, f64_p, f64_p, f64_p]
         lib.monika_sim_equity_and_drawdown_f64.restype = c_i32
+
+    if hasattr(lib, "monika_correlation_rewiring_f64"):
+        lib.monika_correlation_rewiring_f64.argtypes = [f64_p, c_sz, c_sz, c_sz, c_sz, c_f64, c_sz, f64_p]
+        lib.monika_correlation_rewiring_f64.restype = c_i32
 
 
 def cscv_pbo_from_chunks_f64(
@@ -678,3 +683,45 @@ def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarra
         out_drawdown[i] = dd
 
     return out_equity, out_drawdown, max_dd
+
+
+def correlation_rewiring_f64(
+    returns: np.ndarray,
+    event_window: int,
+    calm_window: int,
+    min_coverage: float,
+    min_peers: int,
+) -> Optional[np.ndarray]:
+    """Compute causal rolling correlation-rewiring scores in Rust; returns None if unavailable."""
+    lib = _ffi_loader._load_library()
+    if lib is None or not hasattr(lib, "monika_correlation_rewiring_f64"):
+        return None
+    if (
+        returns.ndim != 2
+        or returns.shape[0] == 0
+        or returns.shape[1] == 0
+        or event_window < 1
+        or calm_window < 1
+        or not math.isfinite(min_coverage)
+        or min_coverage < 0.0
+        or min_coverage > 1.0
+        or min_peers < 0
+    ):
+        return None
+
+    n_rows, n_cols = returns.shape
+    rets_c = np.ascontiguousarray(returns, dtype=np.float64)
+    out = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
+    res = lib.monika_correlation_rewiring_f64(
+        rets_c.ctypes.data_as(_F64_P),
+        ctypes.c_size_t(n_rows),
+        ctypes.c_size_t(n_cols),
+        ctypes.c_size_t(int(event_window)),
+        ctypes.c_size_t(int(calm_window)),
+        ctypes.c_double(float(min_coverage)),
+        ctypes.c_size_t(int(min_peers)),
+        out.ctypes.data_as(_F64_P),
+    )
+    if res != 0:
+        return None
+    return out

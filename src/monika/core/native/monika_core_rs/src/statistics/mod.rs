@@ -1,9 +1,11 @@
 pub mod distance;
 pub mod resampling;
 pub mod rolling;
+pub mod rolling_2d;
 pub mod volatility;
 
 pub use distance::*;
 pub use resampling::*;
 pub use rolling::*;
+pub use rolling_2d::*;
 pub use volatility::*;

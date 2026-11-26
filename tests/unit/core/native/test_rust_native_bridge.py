@@ -1455,3 +1455,96 @@ def test_portfolio_and_smc_wrappers_fallback_parity_and_fail_closed(monkeypatch)
         )
         is None
     )
+
+
+def test_wave3_2d_rolling_and_correlation_rewiring_ffi(monkeypatch):
+    """Verify Wave 3 2D rolling and correlation rewiring FFI bindings and fail-closed guards."""
+    from monika.core.native.rust_bridge import (
+        correlation_rewiring_f64,
+        ts_argmax_f64,
+        ts_argmin_f64,
+        ts_op_2d_f64,
+        ts_pair_2d_f64,
+        ts_rank_f64,
+        ts_resi_rsqr_2d_f64,
+    )
+    import monika.core.native._ffi_loader as ffi_loader
+
+    arr_2d = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0], [4.0, 40.0]], dtype=np.float64)
+    y_2d = np.array([[2.0, 5.0], [4.0, 10.0], [6.0, 15.0], [8.0, 20.0]], dtype=np.float64)
+
+    assert ts_rank_f64(arr_2d[:, 0], 2) is not None
+    assert ts_argmax_f64(arr_2d[:, 0], 2) is not None
+    assert ts_argmin_f64(arr_2d[:, 0], 2) is not None
+
+    for op in ("rank", "decay_linear", "argmax", "argmin", "mean", "sum", "std", "max", "min", "prod"):
+        out = ts_op_2d_f64(arr_2d, 2, op)
+        assert out is not None and out.shape == (4, 2)
+
+    assert np.isnan(ts_op_2d_f64(arr_2d, 2, "prod")[0, 0])
+    assert ts_op_2d_f64(arr_2d, 2, "prod")[3, 0] == pytest.approx(12.0)
+
+    corr_out = ts_pair_2d_f64(arr_2d, y_2d, 3, "corr")
+    cov_out = ts_pair_2d_f64(arr_2d, y_2d, 3, "cov")
+    assert corr_out is not None and cov_out is not None
+    assert corr_out[3, 0] == pytest.approx(1.0)
+    assert cov_out[3, 0] == pytest.approx(2.0)
+
+    resi_rsqr = ts_resi_rsqr_2d_f64(arr_2d, 3)
+    assert resi_rsqr is not None
+    resi_2d, rsqr_2d = resi_rsqr
+    assert abs(resi_2d[3, 0]) < 1e-12 and rsqr_2d[3, 0] == pytest.approx(1.0)
+
+    rets = np.array(
+        [
+            [0.01, 0.02, -0.01],
+            [-0.01, -0.02, 0.01],
+            [0.02, -0.02, 0.02],
+            [-0.02, 0.02, -0.02],
+        ],
+        dtype=np.float64,
+    )
+    rw = correlation_rewiring_f64(rets, event_window=2, calm_window=2, min_coverage=0.9, min_peers=1)
+    assert rw is not None and rw[3, 0] == pytest.approx(2.0)
+
+    # Validation fail-closed guards
+    assert ts_op_2d_f64(arr_2d[:, 0], 2, "mean") is None
+    assert ts_op_2d_f64(arr_2d, 2, "invalid_op") is None
+    assert ts_op_2d_f64(arr_2d, 1, "std") is None
+    assert ts_op_2d_f64(arr_2d, 10, "mean") is None
+    assert ts_pair_2d_f64(arr_2d, y_2d, 3, "invalid") is None
+    assert ts_pair_2d_f64(arr_2d, y_2d[:2], 2, "corr") is None
+    assert ts_pair_2d_f64(arr_2d, y_2d, 1, "cov") is None
+    assert ts_resi_rsqr_2d_f64(arr_2d, 1) is None
+    assert ts_resi_rsqr_2d_f64(arr_2d[:1], 3) is None
+    assert correlation_rewiring_f64(rets[:, 0], 2, 2, 0.9, 1) is None
+    assert correlation_rewiring_f64(rets, 0, 2, 0.9, 1) is None
+    assert correlation_rewiring_f64(rets, 2, 2, 1.5, 1) is None
+    assert correlation_rewiring_f64(rets, 2, 2, 0.9, -1) is None
+
+    # Fake lib returning -1 and lib missing symbols
+    class _Err2dLib:
+        def monika_ts_op_2d_f64(self, *_a):
+            return -1
+
+        def monika_ts_pair_2d_f64(self, *_a):
+            return -1
+
+        def monika_ts_resi_rsqr_f64(self, *_a):
+            return -1
+
+        def monika_correlation_rewiring_f64(self, *_a):
+            return -1
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ffi_loader, "_load_library", lambda: _Err2dLib())
+        assert ts_op_2d_f64(arr_2d, 2, "mean") is None
+        assert ts_pair_2d_f64(arr_2d, y_2d, 3, "cov") is None
+        assert ts_resi_rsqr_2d_f64(arr_2d, 3) is None
+        assert correlation_rewiring_f64(rets, 2, 2, 0.9, 1) is None
+
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    assert ts_op_2d_f64(arr_2d, 2, "mean") is None
+    assert ts_pair_2d_f64(arr_2d, y_2d, 3, "corr") is None
+    assert ts_resi_rsqr_2d_f64(arr_2d, 3) is None
+    assert correlation_rewiring_f64(rets, 2, 2, 0.9, 1) is None

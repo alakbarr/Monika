@@ -26,6 +26,7 @@ from monika.domain.indicators.factor_primitives import (
     ts_max,
     ts_mean,
     ts_min,
+    ts_prod,
     ts_rank,
     ts_std,
 )
@@ -57,9 +58,7 @@ def _rolling_sum(df: Any, n: int) -> Any:
     return df.rolling(window=n, min_periods=n).sum()
 
 
-def _rolling_prod(df: Any, n: int) -> Any:
-    """Rolling window product; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).apply(np.prod, raw=True)
+_rolling_prod = ts_prod
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:

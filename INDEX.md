@@ -799,6 +799,9 @@
   - `ts_std_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling sample standard deviation (ddof=1) with strict warmup -> NaN.
   - `ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling maximum with strict warmup -> NaN.
   - `ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling minimum with strict warmup -> NaN.
+  - `ts_op_2d_f64(arr: np.ndarray, window: int, op: str) -> Optional[np.ndarray]`: Execute a unary rolling factor kernel over a 2D array in a single FFI call.
+  - `ts_pair_2d_f64(x: np.ndarray, y: np.ndarray, window: int, ...) -> Optional[np.ndarray]`: Execute a pairwise rolling correlation/covariance kernel over aligned 2D arrays.
+  - `ts_resi_rsqr_2d_f64(arr: np.ndarray, window: int) -> Optional[tuple[np.ndarray, np.ndarray]]`: Compute rolling OLS residual and R-squared over a 2D array in Rust.
 
 #### `_portfolio_ffi.py`
 - **Path**: [`src/monika/core/native/_portfolio_ffi.py`](src/monika/core/native/_portfolio_ffi.py)
@@ -822,6 +825,7 @@
   - `sim_align_timeframes_i64(primary_timestamps: np.ndarray, secondary_timestamps: np.ndarray) -> Optional[np.ndarray]`: Monotonic multi-timeframe timestamp alignment for zero-lookahead backtesting.
   - `sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]`: Computes performance summary metrics: win rate, profit factor, max drawdown,
   - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
+  - `correlation_rewiring_f64(returns: np.ndarray, event_window: int, calm_window: int, ...) -> Optional[np.ndarray]`: Compute causal rolling correlation-rewiring scores in Rust; returns None if unavailable.
 
 #### `_risk_ffi.py`
 - **Path**: [`src/monika/core/native/_risk_ffi.py`](src/monika/core/native/_risk_ffi.py)
@@ -3525,6 +3529,10 @@
   - `ts_min(df: pd.DataFrame, n: int) -> pd.DataFrame`
   - `ts_min(df: Any, n: int) -> Any`
   - `ts_min(df: Any, n: int) -> Any`: Rolling minimum with warmup -> NaN.
+  - `ts_prod(df: pd.Series, n: int) -> pd.Series`
+  - `ts_prod(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_prod(df: Any, n: int) -> Any`
+  - `ts_prod(df: Any, n: int) -> Any`: Rolling causal product over n bars with strict warmup/NaN propagation.
   - `ts_argmax(df: pd.Series, n: int) -> pd.Series`
   - `ts_argmax(df: pd.DataFrame, n: int) -> pd.DataFrame`
   - `ts_argmax(df: Any, n: int) -> Any`

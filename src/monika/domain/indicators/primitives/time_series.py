@@ -43,21 +43,13 @@ def ts_rank(df: Any, n: int) -> Any:
     arr = input_df.to_numpy(dtype=np.float64)
     T, C = arr.shape
 
-    from monika.core.native.rust_bridge import ts_rank_f64
+    from monika.core.native.rust_bridge import ts_op_2d_f64
 
-    rust_cols = []
-    rust_ok = True
-    for c in range(C):
-        col_res = ts_rank_f64(arr[:, c], n)
-        if col_res is None:
-            rust_ok = False
-            break
-        rust_cols.append(col_res)
-    if rust_ok and len(rust_cols) == C:
-        res_arr = np.column_stack(rust_cols)
+    rust_arr = ts_op_2d_f64(arr, n, "rank")
+    if rust_arr is not None:
         if is_series:
-            return pd.Series(res_arr[:, 0], index=input_df.index, name=s_name)
-        return pd.DataFrame(res_arr, index=input_df.index, columns=input_df.columns)
+            return pd.Series(rust_arr[:, 0], index=input_df.index, name=s_name)
+        return pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
 
     if T < n:
         nan_df = pd.DataFrame(np.nan, index=input_df.index, columns=input_df.columns)
@@ -96,12 +88,8 @@ def ts_zscore(df: Any, n: int) -> Any:
     if n < 2:
         raise ValueError(f"ts_zscore window must be >= 2, got {n}")
     df_f = _as_float(df) if isinstance(df, (pd.DataFrame, pd.Series)) else pd.Series(df, dtype=np.float64)
-    if isinstance(df_f, pd.Series) or (isinstance(df_f, pd.DataFrame) and df_f.shape[1] == 1):
-        mean = ts_mean(df_f, n)
-        std = ts_std(df_f, n)
-    else:
-        mean = df_f.rolling(window=n, min_periods=n).mean()
-        std = df_f.rolling(window=n, min_periods=n).std(ddof=1)
+    mean = ts_mean(df_f, n)
+    std = ts_std(df_f, n)
     res = (df_f - mean) / std.where(std > 0)
     return res.replace([np.inf, -np.inf], np.nan)
 
@@ -117,13 +105,58 @@ def ts_scale(df: Any, n: int, a: float = 1.0) -> Any:
     if n < 1:
         raise ValueError(f"ts_scale window must be >= 1, got {n}")
     df_f = _as_float(df) if isinstance(df, (pd.DataFrame, pd.Series)) else pd.Series(df, dtype=np.float64)
-    if isinstance(df_f, pd.Series) or (isinstance(df_f, pd.DataFrame) and df_f.shape[1] == 1):
-        abs_sum = ts_sum(df_f.abs(), n)
-    else:
-        abs_sum = cast("pd.DataFrame | pd.Series", df_f.abs().rolling(window=n, min_periods=n).sum())
+    abs_sum = ts_sum(df_f.abs(), n)
     denom = abs_sum.where(abs_sum > 0)
     res = (df_f * a) / denom
     return res.replace([np.inf, -np.inf], np.nan)
+
+
+def _dispatch_pair_2d(x: Any, y: Any, n: int, op: str) -> Any:
+    """Shared causal rolling pairwise corr/cov dispatcher with 1D/2D Rust C-ABI fast path."""
+    if isinstance(x, pd.Series) and isinstance(y, pd.Series):
+        from monika.core.native.rust_bridge import rolling_corr_f64, ts_pair_2d_f64
+
+        x_vals = x.to_numpy(dtype=np.float64)
+        y_vals = y.to_numpy(dtype=np.float64)
+        if op == "corr":
+            rust_res = rolling_corr_f64(x_vals, y_vals, n)
+        else:
+            pair_2d = (
+                ts_pair_2d_f64(x_vals[:, None], y_vals[:, None], n, "cov")
+                if len(x_vals) > 0 and len(x_vals) == len(y_vals)
+                else None
+            )
+            rust_res = pair_2d[:, 0] if pair_2d is not None else None
+        if rust_res is not None:
+            return pd.Series(rust_res, index=x.index, name=x.name)
+
+        roll = x.astype(float).rolling(window=n, min_periods=n)
+        res_s = roll.corr(y.astype(float)) if op == "corr" else roll.cov(y.astype(float))
+        return res_s.replace([np.inf, -np.inf], np.nan)
+
+    if (
+        isinstance(x, pd.DataFrame)
+        and isinstance(y, pd.DataFrame)
+        and x.shape == y.shape
+        and x.columns.equals(y.columns)
+        and x.index.equals(y.index)
+    ):
+        from monika.core.native.rust_bridge import ts_pair_2d_f64
+
+        rust_pair = ts_pair_2d_f64(x.to_numpy(dtype=np.float64), y.to_numpy(dtype=np.float64), n, op)
+        if rust_pair is not None:
+            return pd.DataFrame(rust_pair, index=x.index, columns=x.columns)
+
+    x_df = x.to_frame() if isinstance(x, pd.Series) else (x if isinstance(x, pd.DataFrame) else pd.DataFrame(x))
+    y_df = y.to_frame() if isinstance(y, pd.Series) else (y if isinstance(y, pd.DataFrame) else pd.DataFrame(y))
+    x_f = _as_float(x_df)
+    y_f = _as_float(y_df)
+    cols = x_f.columns.union(y_f.columns)
+    xa = x_f.reindex(columns=cols)
+    ya = y_f.reindex(columns=cols)
+    roll_df = xa.rolling(window=n, min_periods=n)
+    res_df = roll_df.corr(ya) if op == "corr" else roll_df.cov(ya)
+    return res_df.replace([np.inf, -np.inf], np.nan)
 
 
 @overload
@@ -136,46 +169,7 @@ def ts_corr(x: Any, y: Any, n: int) -> Any:
     """Rolling Pearson correlation with min_periods=n; constant windows -> NaN."""
     if n < 2:
         raise ValueError(f"ts_corr window must be >= 2, got {n}")
-    if isinstance(x, pd.Series) and isinstance(y, pd.Series):
-        from monika.core.native.rust_bridge import rolling_corr_f64
-
-        x_vals = x.to_numpy(dtype=np.float64)
-        y_vals = y.to_numpy(dtype=np.float64)
-        rust_corr = rolling_corr_f64(x_vals, y_vals, n)
-        if rust_corr is not None:
-            return pd.Series(rust_corr, index=x.index, name=x.name)
-
-        corr = x.astype(float).rolling(window=n, min_periods=n).corr(y.astype(float))
-        return corr.replace([np.inf, -np.inf], np.nan)
-
-    if (
-        isinstance(x, pd.DataFrame)
-        and isinstance(y, pd.DataFrame)
-        and x.shape[1] == 1
-        and y.shape[1] == 1
-        and x.columns.equals(y.columns)
-        and x.index.equals(y.index)
-    ):
-        from monika.core.native.rust_bridge import rolling_corr_f64
-
-        rust_corr = rolling_corr_f64(
-            x.iloc[:, 0].to_numpy(dtype=np.float64),
-            y.iloc[:, 0].to_numpy(dtype=np.float64),
-            n,
-        )
-        if rust_corr is not None:
-            return pd.DataFrame(rust_corr[:, None], index=x.index, columns=x.columns)
-
-    x_df = x.to_frame() if isinstance(x, pd.Series) else (x if isinstance(x, pd.DataFrame) else pd.DataFrame(x))
-    y_df = y.to_frame() if isinstance(y, pd.Series) else (y if isinstance(y, pd.DataFrame) else pd.DataFrame(y))
-    x_f = _as_float(x_df)
-    y_f = _as_float(y_df)
-    cols = x_f.columns.union(y_f.columns)
-    xa = x_f.reindex(columns=cols)
-    ya = y_f.reindex(columns=cols)
-    corr = xa.rolling(window=n, min_periods=n).corr(ya)
-    res = corr.replace([np.inf, -np.inf], np.nan)
-    return res
+    return _dispatch_pair_2d(x, y, n, "corr")
 
 
 @overload
@@ -188,20 +182,7 @@ def ts_cov(x: Any, y: Any, n: int) -> Any:
     """Rolling sample covariance with min_periods=n."""
     if n < 2:
         raise ValueError(f"ts_cov window must be >= 2, got {n}")
-    if isinstance(x, pd.Series) and isinstance(y, pd.Series):
-        cov = x.astype(float).rolling(window=n, min_periods=n).cov(y.astype(float))
-        return cov.replace([np.inf, -np.inf], np.nan)
-
-    x_df = x.to_frame() if isinstance(x, pd.Series) else (x if isinstance(x, pd.DataFrame) else pd.DataFrame(x))
-    y_df = y.to_frame() if isinstance(y, pd.Series) else (y if isinstance(y, pd.DataFrame) else pd.DataFrame(y))
-    x_f = _as_float(x_df)
-    y_f = _as_float(y_df)
-    cols = x_f.columns.union(y_f.columns)
-    xa = x_f.reindex(columns=cols)
-    ya = y_f.reindex(columns=cols)
-    cov = xa.rolling(window=n, min_periods=n).cov(ya)
-    res = cov.replace([np.inf, -np.inf], np.nan)
-    return res
+    return _dispatch_pair_2d(x, y, n, "cov")
 
 
 def _dispatch_rolling_1d(df: Any, n: int, op_name: str, rust_fn_name: str, ddof: int | None = None) -> Any:
@@ -233,11 +214,10 @@ def _dispatch_rolling_1d(df: Any, n: int, op_name: str, rust_fn_name: str, ddof:
         roll = df.rolling(window=n, min_periods=n)
         return getattr(roll, op_name)(ddof=ddof) if ddof is not None else getattr(roll, op_name)()
 
-    if isinstance(df, pd.DataFrame) and df.shape[1] == 1:
-        arr = df.iloc[:, 0].to_numpy(dtype=np.float64)
-        fast = rust_fn(arr, n)
-        if fast is not None:
-            return pd.DataFrame(fast[:, None], index=df.index, columns=df.columns)
+    if isinstance(df, pd.DataFrame):
+        rust_2d = rust_bridge.ts_op_2d_f64(df.to_numpy(dtype=np.float64), n, op_name)
+        if rust_2d is not None:
+            return pd.DataFrame(rust_2d, index=df.index, columns=df.columns)
 
     if hasattr(df, "rolling"):
         roll = df.rolling(window=n, min_periods=n)
@@ -313,6 +293,35 @@ def ts_min(df: Any, n: int) -> Any:
 
 
 @overload
+def ts_prod(df: pd.Series, n: int) -> pd.Series: ...
+@overload
+def ts_prod(df: pd.DataFrame, n: int) -> pd.DataFrame: ...
+@overload
+def ts_prod(df: Any, n: int) -> Any: ...
+def ts_prod(df: Any, n: int) -> Any:
+    """Rolling causal product over n bars with strict warmup/NaN propagation."""
+    if n < 1:
+        raise ValueError(f"ts_prod window must be >= 1, got {n}")
+    is_series = isinstance(df, pd.Series)
+    s_name = df.name if is_series else None
+    input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
+    arr = input_df.to_numpy(dtype=np.float64)
+
+    from monika.core.native.rust_bridge import ts_op_2d_f64
+
+    rust_arr = ts_op_2d_f64(arr, n, "prod")
+    if rust_arr is not None:
+        return (
+            pd.Series(rust_arr[:, 0], index=input_df.index, name=s_name)
+            if is_series
+            else pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
+        )
+
+    res_df = input_df.rolling(window=n, min_periods=n).apply(np.prod, raw=True)
+    return res_df.iloc[:, 0].rename(s_name) if is_series else res_df
+
+
+@overload
 def ts_argmax(df: pd.Series, n: int) -> pd.Series: ...
 @overload
 def ts_argmax(df: pd.DataFrame, n: int) -> pd.DataFrame: ...
@@ -326,24 +335,15 @@ def ts_argmax(df: Any, n: int) -> Any:
     s_name = df.name if is_series else None
     input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
     arr = input_df.to_numpy(dtype=np.float64)
-    _, C = arr.shape
 
-    from monika.core.native.rust_bridge import ts_argmax_f64
+    from monika.core.native.rust_bridge import ts_op_2d_f64
 
-    rust_cols = []
-    rust_ok = True
-    for c in range(C):
-        col_res = ts_argmax_f64(arr[:, c], n)
-        if col_res is None:
-            rust_ok = False
-            break
-        rust_cols.append(col_res)
-    if rust_ok and len(rust_cols) == C:
-        res_arr = np.column_stack(rust_cols)
+    rust_arr = ts_op_2d_f64(arr, n, "argmax")
+    if rust_arr is not None:
         return (
-            pd.Series(res_arr[:, 0], index=input_df.index, name=s_name)
+            pd.Series(rust_arr[:, 0], index=input_df.index, name=s_name)
             if is_series
-            else pd.DataFrame(res_arr, index=input_df.index, columns=input_df.columns)
+            else pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
         )
 
     if HAS_BOTTLENECK and bn is not None:
@@ -372,24 +372,15 @@ def ts_argmin(df: Any, n: int) -> Any:
     s_name = df.name if is_series else None
     input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
     arr = input_df.to_numpy(dtype=np.float64)
-    _, C = arr.shape
 
-    from monika.core.native.rust_bridge import ts_argmin_f64
+    from monika.core.native.rust_bridge import ts_op_2d_f64
 
-    rust_cols = []
-    rust_ok = True
-    for c in range(C):
-        col_res = ts_argmin_f64(arr[:, c], n)
-        if col_res is None:
-            rust_ok = False
-            break
-        rust_cols.append(col_res)
-    if rust_ok and len(rust_cols) == C:
-        res_arr = np.column_stack(rust_cols)
+    rust_arr = ts_op_2d_f64(arr, n, "argmin")
+    if rust_arr is not None:
         return (
-            pd.Series(res_arr[:, 0], index=input_df.index, name=s_name)
+            pd.Series(rust_arr[:, 0], index=input_df.index, name=s_name)
             if is_series
-            else pd.DataFrame(res_arr, index=input_df.index, columns=input_df.columns)
+            else pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
         )
 
     if HAS_BOTTLENECK and bn is not None:
@@ -442,22 +433,14 @@ def decay_linear(df: Any, n: int) -> Any:
     arr = input_df.to_numpy(dtype=np.float64)
     T, C = arr.shape
 
-    from monika.core.native.rust_bridge import decay_linear_f64
+    from monika.core.native.rust_bridge import ts_op_2d_f64
 
-    rust_cols = []
-    rust_ok = True
-    for c in range(C):
-        col_res = decay_linear_f64(arr[:, c], n)
-        if col_res is None:
-            rust_ok = False
-            break
-        rust_cols.append(col_res)
-    if rust_ok and len(rust_cols) == C:
-        res_arr = np.column_stack(rust_cols)
+    rust_arr = ts_op_2d_f64(arr, n, "decay_linear")
+    if rust_arr is not None:
         return (
-            pd.Series(res_arr[:, 0], index=input_df.index, name=s_name)
+            pd.Series(rust_arr[:, 0], index=input_df.index, name=s_name)
             if is_series
-            else pd.DataFrame(res_arr, index=input_df.index, columns=input_df.columns)
+            else pd.DataFrame(rust_arr, index=input_df.index, columns=input_df.columns)
         )
 
     if T < n:
@@ -478,6 +461,16 @@ def _calc_resi_rsqr(df: pd.DataFrame, window: int) -> tuple[pd.Series, pd.Series
     """Calculates rolling linear regression residual and R-squared of close on time t=0..window-1."""
     y = df["close"].to_numpy(dtype=np.float64, copy=False)
     n = len(y)
+    if n >= window >= 2:
+        from monika.core.native.rust_bridge import ts_resi_rsqr_2d_f64
+
+        rust_pair = ts_resi_rsqr_2d_f64(y[:, None], window)
+        if rust_pair is not None:
+            return (
+                pd.Series(rust_pair[0][:, 0], index=df.index),
+                pd.Series(rust_pair[1][:, 0], index=df.index),
+            )
+
     resi = np.full(n, np.nan, dtype=np.float64)
     rsqr = np.full(n, np.nan, dtype=np.float64)
 
