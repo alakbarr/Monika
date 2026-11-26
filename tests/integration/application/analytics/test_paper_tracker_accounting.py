@@ -75,11 +75,12 @@ async def test_trailing_stop_profit_is_measured_against_initial_risk(db_session)
     closed = await tracker.check_and_close_trades(db_session)
 
     assert len(closed) == 1
-    # spread = 0.00012 * 1.5 = 0.00018; exit = min(entry, stop + spread/2)
-    # move = 1.33444 - 1.334356 = 0.000084; R = 0.000084 / 0.00306
-    # Stored with 4-decimal precision -> 0.0275, not the old 0.48 from the
+    # spread = 0.00012 * 2.0 (default spread_realistic_multiplier) = 0.00024;
+    # exit = min(entry, stop + spread/2) = 1.334386
+    # move = 1.33444 - 1.334386 = 0.000054; R = 0.000054 / 0.00306 = 0.017647
+    # Stored with 4-decimal precision -> 0.0176, not the old 0.48 from the
     # shrunken trailing-stop denominator.
-    assert trade.pnl_pct == pytest.approx(0.0275, abs=1e-4)
+    assert trade.pnl_pct == pytest.approx(0.0176, abs=1e-4)
     assert trade.exit_reason == "trailing_sl"
     assert trade.accounting_status == "ok"
     assert trade.initial_stop_loss == pytest.approx(1.33750)
