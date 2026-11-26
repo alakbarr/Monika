@@ -2985,6 +2985,7 @@ Monika/
 │   │   │   │   │   ├── test_promoted_empirical_strategies.py
 │   │   │   │   │   ├── test_promotion_evidence_source.py
 │   │   │   │   │   ├── test_quant_discovery_pipeline.py
+│   │   │   │   │   ├── test_quant_edge_upgrades.py
 │   │   │   │   │   ├── test_strategies_classic_part1_full_coverage.py
 │   │   │   │   │   ├── test_strategies_classic_part2_full_coverage.py
 │   │   │   │   │   ├── test_strategies_infra_and_core_full_coverage.py
@@ -3109,6 +3110,7 @@ Monika/
 │   │   │   │   ├── test_debate_prefix_cache_sharing.py
 │   │   │   │   ├── test_forked_subagent_cache.py
 │   │   │   │   ├── test_lsp_tool.py
+│   │   │   │   ├── test_pipeline_audit_commit2_fixes.py
 │   │   │   │   ├── test_plan_mode_guard.py
 │   │   │   │   ├── test_prompt_section_registry.py
 │   │   │   │   ├── test_ptc_dynamic_sdk_and_inspect.py
@@ -3979,6 +3981,7 @@ Monika/
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
+│   │   ├── main_pipeline_edge_optimization_v2.md
 │   │   ├── modular_refactor_of_god_modules.md
 │   │   ├── monika_autonomous_agent_harness_evolution.md
 │   │   ├── monika_performance_and_architecture_hardening.md
@@ -4093,4 +4096,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3622
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3625
