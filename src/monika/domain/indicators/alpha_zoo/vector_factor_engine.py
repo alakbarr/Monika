@@ -27,6 +27,7 @@ from monika.core.container import (
     clear_container_singleton,
     resolve_container_singleton,
 )
+from monika.core.native.rust_bridge import QLIB158_FACTOR_INDEX, qlib158_batch_f64
 import pandas as pd
 
 from monika.domain.indicators.alpha_zoo.meta import AlphaCategory, AlphaMeta
@@ -174,13 +175,86 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
         if len(candidate_metas) < top_k:
             candidate_metas = registered_metas
 
-        base_panel = {c: pd.DataFrame({"asset": df_eval[c]}) for c in df_eval.columns}
+        eligible_metas = [
+            m
+            for m in candidate_metas
+            if len(df_eval) >= m.min_warmup_bars and all(col in df_eval.columns for col in m.columns_required)
+        ]
+
+        qlib_row_map: Dict[str, np.ndarray] = {}
+        qlib_metas = [m for m in eligible_metas if m.name in QLIB158_FACTOR_INDEX]
+        if qlib_metas:
+            n_rows = len(df_eval)
+            nan_placeholder: Optional[np.ndarray] = None
+
+            def _col_array(col: str) -> np.ndarray:
+                nonlocal nan_placeholder
+                if col in df_eval.columns:
+                    return df_eval[col].to_numpy(dtype=np.float64, na_value=np.nan, copy=False)
+                if nan_placeholder is None:
+                    nan_placeholder = np.full(n_rows, np.nan, dtype=np.float64)
+                return nan_placeholder
+
+            batch_res = qlib158_batch_f64(
+                _col_array("open"),
+                _col_array("high"),
+                _col_array("low"),
+                _col_array("close"),
+                _col_array("volume"),
+                [m.name for m in qlib_metas],
+            )
+            if batch_res is not None:
+                ordered_names, batch_matrix = batch_res
+                qlib_row_map = {name: batch_matrix[idx] for idx, name in enumerate(ordered_names)}
+
+        base_panel: Optional[Dict[str, pd.DataFrame]] = None
+
+        def _build_signal_from_array(meta: AlphaMeta, series_vals: np.ndarray) -> Optional[FactorSignal]:
+            if len(series_vals) == 0:
+                return None
+            latest_val = float(series_vals[-1])
+            # Fail closed on stale/NaN latest bar: never carry over older bars
+            if not np.isfinite(latest_val):
+                return None
+
+            tail = series_vals[-lookback_window:] if lookback_window > 0 else series_vals[:0]
+            finite_recent = tail[np.isfinite(tail)]
+            if len(finite_recent) < 3:
+                return None
+
+            mean_val = float(np.mean(finite_recent))
+            std_val = float(np.std(finite_recent, ddof=1))
+            if not np.isfinite(std_val) or std_val <= 1e-12:
+                return None
+
+            z_score = float(np.clip((latest_val - mean_val) / std_val, -3.0, 3.0))
+
+            if meta.direction == "positive_bearish":
+                signal = float(-np.tanh(z_score / 1.5))
+            elif meta.direction == "neutral_volatility":
+                signal = float(np.abs(np.tanh(z_score / 1.5)))
+            else:
+                signal = float(np.tanh(z_score / 1.5))
+
+            return FactorSignal(
+                factor_id=meta.name,
+                name=meta.name,
+                category=meta.category,
+                raw_value=latest_val,
+                z_score=z_score,
+                signal=signal,
+                direction=meta.direction,
+                formula_latex=meta.formula_latex,
+                description=meta.description,
+            )
 
         def _eval_single(meta: AlphaMeta) -> Optional[FactorSignal]:
-            if len(df_eval) < meta.min_warmup_bars:
-                return None
-            if not all(col in df_eval.columns for col in meta.columns_required):
-                return None
+            nonlocal base_panel
+            batched = qlib_row_map.get(meta.name)
+            if batched is not None:
+                return _build_signal_from_array(meta, batched)
+            if base_panel is None:
+                base_panel = {c: pd.DataFrame({"asset": df_eval[c]}) for c in df_eval.columns}
             try:
                 series = FactorRegistry.compute(
                     meta.name,
@@ -188,50 +262,12 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
                     strict_masking=True,
                     precomputed_panel=base_panel,
                 )
-                if series.empty:
-                    return None
-                latest_raw = series.iloc[-1]
-                # Fail closed on stale/NaN latest bar: never carry over older bars
-                if pd.isna(latest_raw) or not np.isfinite(float(latest_raw)):
-                    return None
-                latest_val = float(latest_raw)
-
-                recent_window = series.tail(lookback_window).dropna()
-                if len(recent_window) < 3:
-                    return None
-
-                mean_raw = recent_window.mean()
-                std_raw = recent_window.std(ddof=1)
-                mean_val = float(mean_raw.iloc[0]) if isinstance(mean_raw, pd.Series) else float(mean_raw)
-                std_val = float(std_raw.iloc[0]) if isinstance(std_raw, pd.Series) else float(std_raw)
-                if not np.isfinite(std_val) or std_val <= 1e-12:
-                    return None
-
-                z_score = float(np.clip((latest_val - mean_val) / std_val, -3.0, 3.0))
-
-                if meta.direction == "positive_bearish":
-                    signal = float(-np.tanh(z_score / 1.5))
-                elif meta.direction == "neutral_volatility":
-                    signal = float(np.abs(np.tanh(z_score / 1.5)))
-                else:
-                    signal = float(np.tanh(z_score / 1.5))
-
-                return FactorSignal(
-                    factor_id=meta.name,
-                    name=meta.name,
-                    category=meta.category,
-                    raw_value=latest_val,
-                    z_score=z_score,
-                    signal=signal,
-                    direction=meta.direction,
-                    formula_latex=meta.formula_latex,
-                    description=meta.description,
-                )
+                return _build_signal_from_array(meta, series.to_numpy(dtype=np.float64, na_value=np.nan, copy=False))
             except Exception as exc:
                 logger.debug("Factor %s evaluation failed: %s", meta.name, exc)
                 return None
 
-        factor_signals = [sig for sig in (_eval_single(m) for m in candidate_metas) if sig is not None]
+        factor_signals = [sig for sig in (_eval_single(m) for m in eligible_metas) if sig is not None]
 
         # Separate directional signals from unsigned volatility signals
         directional_signals = [s for s in factor_signals if s.direction != "neutral_volatility"]

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import monika.core.native._ffi_loader as _ffi_loader
 import monika.core.native._indicators_ffi as _indicators_ffi
 import monika.core.native._portfolio_ffi as _portfolio_ffi
+import monika.core.native._qlib_ffi as _qlib_ffi
 import monika.core.native._risk_ffi as _risk_ffi
 import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
@@ -70,6 +71,13 @@ from monika.core.native._portfolio_ffi import (
     solve_risk_parity_f64,
     solve_turnover_aware_f64,
 )
+from monika.core.native._qlib_ffi import (
+    QLIB158_FACTOR_COUNT,
+    QLIB158_FACTOR_INDEX,
+    QLIB158_FACTOR_NAMES,
+    qlib158_batch_f64,
+    qlib158_factor_count,
+)
 from monika.core.native._risk_ffi import (
     eval_equity_paths_f64,
     monte_carlo_simulate_f64,
@@ -102,13 +110,16 @@ if TYPE_CHECKING:
     )
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
-_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi)
+_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi, _qlib_ffi)
 
 __all__ = [
     "CCircuitBreakerStatus",
     "CPerformanceSummaryMetrics",
     "CSimulatedTradeOutcome",
     "NativeRingBufferHandle",
+    "QLIB158_FACTOR_COUNT",
+    "QLIB158_FACTOR_INDEX",
+    "QLIB158_FACTOR_NAMES",
     "_get_shared_lib_path",
     "_load_library",
     "_load_library_unlocked",
@@ -139,6 +150,8 @@ __all__ = [
     "logger",
     "macd_f64",
     "monte_carlo_simulate_f64",
+    "qlib158_batch_f64",
+    "qlib158_factor_count",
     "resample_candles_f64",
     "risk_calculate_lots_f64",
     "risk_drawdown_breaker_f64",
