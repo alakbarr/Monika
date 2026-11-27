@@ -161,7 +161,8 @@ class TrailingStopManager:
 
                 if self._is_forex_blocked and not is_crypto_symbol(pos.symbol):
                     continue
-                price_override = mt5_price_map.get(pos.mt5_ticket) if getattr(pos, "mt5_ticket", None) else None
+                ticket = getattr(pos, "mt5_ticket", None)
+                price_override = mt5_price_map.get(int(ticket)) if ticket else None
                 result = await self._check_position(session, pos, current_price_override=price_override)
                 if result:
                     adjustments.append(result)
