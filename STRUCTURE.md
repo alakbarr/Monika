@@ -1018,22 +1018,27 @@ Monika/
 │       │   │   │   │   │   ├── structure.rs
 │       │   │   │   │   │   └── swings.rs
 │       │   │   │   │   ├── statistics/
+│       │   │   │   │   │   ├── copula.rs
 │       │   │   │   │   │   ├── distance.rs
 │       │   │   │   │   │   ├── mod.rs
+│       │   │   │   │   │   ├── qlib158.rs
 │       │   │   │   │   │   ├── resampling.rs
 │       │   │   │   │   │   ├── rolling.rs
 │       │   │   │   │   │   ├── rolling_2d.rs
 │       │   │   │   │   │   └── volatility.rs
 │       │   │   │   │   ├── error.rs
 │       │   │   │   │   └── lib.rs
+│       │   │   │   ├── build.rs
 │       │   │   │   ├── Cargo.lock
 │       │   │   │   └── Cargo.toml
 │       │   │   ├── __init__.py
 │       │   │   ├── _ffi_loader.py
 │       │   │   ├── _indicators_ffi.py
 │       │   │   ├── _portfolio_ffi.py
+│       │   │   ├── _qlib_ffi.py
 │       │   │   ├── _risk_ffi.py
 │       │   │   ├── _smc_ffi.py
+│       │   │   ├── _stats_ffi.py
 │       │   │   └── rust_bridge.py
 │       │   ├── primitives/
 │       │   │   ├── __init__.py
@@ -3311,7 +3316,11 @@ Monika/
 │   │   │   │   ├── test_data_validator.py
 │   │   │   │   └── test_validation_full_coverage.py
 │   │   │   ├── test_bulkhead_isolation.py
-│   │   │   └── test_root_wiring_full_coverage.py
+│   │   │   ├── test_root_wiring_full_coverage.py
+│   │   │   ├── test_wave0_cold_start_and_caching.py
+│   │   │   ├── test_wave1_optimizations.py
+│   │   │   ├── test_wave2_async_db_and_ws.py
+│   │   │   └── test_wave3_copula_and_ffi.py
 │   │   ├── core/
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analytics_full_coverage.py
@@ -3451,6 +3460,7 @@ Monika/
 │   │   │   │   ├── test_microstructure.py
 │   │   │   │   ├── test_pattern_similarity.py
 │   │   │   │   ├── test_polars_indicators.py
+│   │   │   │   ├── test_qlib158_rust_parity.py
 │   │   │   │   ├── test_qlib_and_wq_factors.py
 │   │   │   │   ├── test_regime_detector.py
 │   │   │   │   ├── test_regression.py
@@ -4099,4 +4109,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3628
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3638

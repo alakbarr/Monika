@@ -282,6 +282,7 @@
   - `get_platform_info() -> Dict[str, Any]`: Return normalized host platform and shell environment details for LLM prompting and tools.
   - `normalize_shell_command_for_platform(command: str) -> str`: Normalizes shell command strings across host operating systems.
   - `set_thread_execution_state(prevent_sleep: bool) -> bool`: Prevent Windows from entering sleep / Modern Standby during active trading cycles.
+  - `is_optional_package_available(package_name: str) -> bool`: Return True if package_name can be imported without executing or importing it.
   - `prevent_system_sleep() -> SystemSleepGuard`: Return a sync/async context manager that prevents Windows sleep / Modern Standby.
 
 #### `process_compat.py` - *Cross-platform subprocess stdio compatibility helpers for Windows SelectorEventLoopPolicy.*
@@ -829,6 +830,13 @@
   - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
   - `correlation_rewiring_f64(returns: np.ndarray, event_window: int, calm_window: int, ...) -> Optional[np.ndarray]`: Compute causal rolling correlation-rewiring scores in Rust; returns None if unavailable.
 
+#### `_qlib_ffi.py`
+- **Path**: [`src/monika/core/native/_qlib_ffi.py`](src/monika/core/native/_qlib_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes signatures for fused Qlib-158 batch factor evaluation.
+  - `qlib158_factor_count() -> Optional[int]`: Query native Rust kernel for compiled Qlib-158 factor slot count.
+  - `qlib158_batch_f64(open_arr: np.ndarray, high_arr: np.ndarray, low_arr: np.ndarray, ...) -> Optional[Tuple[Tuple[str, ...], np.ndarray]]`: Evaluate selected (or all 154) Qlib-158 factors in one native C-ABI call.
+
 #### `_risk_ffi.py`
 - **Path**: [`src/monika/core/native/_risk_ffi.py`](src/monika/core/native/_risk_ffi.py)
 - **Top-Level Functions**:
@@ -853,6 +861,13 @@
   - `find_sr_zones_f64(prices: np.ndarray | Sequence[float], timestamps: np.ndarray | Sequence[float], tolerance: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds S/R zones from swing points via native Rust C-ABI with 100% NumPy fallback.
   - `detect_structure_breaks_f64(closes: np.ndarray | Sequence[float], swing_indices: np.ndarray | Sequence[int], swing_prices: np.ndarray | Sequence[float], ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detects BOS and CHoCH breaks via native Rust C-ABI with 100% NumPy fallback.
   - `find_wick_fvg_f64(highs: np.ndarray, lows: np.ndarray, min_atr: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds Wick-to-Wick / Implied Fair Value Gaps using compiled Rust SIMD kernel.
+
+#### `_stats_ffi.py`
+- **Path**: [`src/monika/core/native/_stats_ffi.py`](src/monika/core/native/_stats_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for copula and rank statistics kernels.
+  - `kendall_tau_f64(x: np.ndarray, y: np.ndarray) -> Optional[float]`: Compute exact Kendall's tau-a `(C - D) / (n * (n - 1) / 2)` via native Rust kernel.
+  - `average_ranks_f64(arr: np.ndarray) -> Optional[np.ndarray]`: Compute 1-based average ranks via native Rust kernel (NaN-free finite 1D array).
 
 #### `rust_bridge.py`
 - **Path**: [`src/monika/core/native/rust_bridge.py`](src/monika/core/native/rust_bridge.py)
@@ -1506,7 +1521,7 @@
   - `class TradingCycleEventLog`: Append-only monotonic event-sourced store for trading cycles.
     - `get_instance() -> 'TradingCycleEventLog'`
     - `reset() -> None`
-    - `__init__(storage_dir: Path | None)`
+    - `__init__(storage_dir: Path | None, max_cached_cycles: int)`
     - `record_event(cycle_id: str, event_type: str, payload: dict[str, Any], ...) -> CycleEvent` - *Record an event with contiguous monotonic sequence numbering for the cycle.*
     - `get_events_for_cycle(cycle_id: str) -> list[CycleEvent]` - *Return all contiguous events for a given cycle.*
     - `trace_decision_lineage(cycle_id: str, target_seq: int) -> list[CycleEvent]` - *Recursively trace ancestor events that influenced target_seq (Phase 7.2 Provenance).*
@@ -5950,6 +5965,8 @@
 #### `bootstrap.py` - *Composition Root & Process Bootstrap for Monika.*
 - **Path**: [`src/monika/application/bootstrap.py`](src/monika/application/bootstrap.py)
 - **Top-Level Functions**:
+  - `get_infra_runtime_bindings() -> dict[str, Any]`: Lazily import and resolve concrete infrastructure runtime bindings.
+  - `register_canonical_infrastructure_ports(container: Any) -> None`: Lazily import and register canonical infrastructure ports into `container`.
   - `bootstrap_runtime() -> None`: One-shot idempotent runtime bootstrapper.
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
@@ -10946,7 +10963,7 @@
   - `class ArenaCompetitor`
   - `class ArenaMatchResult`
   - `class AlphaArenaTournament`: Manages head-to-head evaluation of LLM trading models or strategy variations.
-    - `__init__(k_factor: float)`
+    - `__init__(k_factor: float, max_match_history: int)`
     - `register_competitor(name: str, initial_elo: float) -> ArenaCompetitor`
     - `record_match(name_a: str, name_b: str, metrics_a: dict, ...) -> ArenaMatchResult` - *Record head-to-head match outcome on identical evaluation interval.*
     - `get_leaderboard() -> List[Dict[str, Any]]` - *Return leaderboard ranked by Elo rating.*
@@ -11105,7 +11122,7 @@
     - `from_prompts(stage_name: str, system_prompt: str, user_prompt: str, ...) -> 'PromptSnapshot'`
   - `class DriftReport`: Audit report comparing current prompt footprint against baseline.
   - `class TokenDriftTracker`: Tracks prompt token evolution and detects prompt bloat or cache breaks.
-    - `__init__(max_drift_pct: float)`
+    - `__init__(max_drift_pct: float, max_history_per_stage: int)`
     - `set_baseline(snapshot: PromptSnapshot) -> None` - *Establishes golden ground-truth baseline for a stage.*
     - `record_run(snapshot: PromptSnapshot) -> DriftReport` - *Records a new prompt snapshot and checks against baseline.*
     - `get_summary() -> Dict[str, Any]` - *Returns overall token drift summary across tracked stages.*
@@ -12749,7 +12766,7 @@
 - **Classes**:
   - `class TrailingStopManager`: Mengelola trailing stop otomatis untuk setiap posisi terbuka.
     - `__init__(settings: dict, execution_service, recovery_event, ...)`
-    - `async run_once(prefetched_positions: Optional[List[Any]], prefetched_account: Optional[Any]) -> dict` - *Cek semua posisi terbuka, update stop loss (BE/Trailing) bila memenuhi syarat.*
+    - `async run_once(prefetched_positions: Optional[List[Any]], prefetched_account: Optional[Any], prefetched_mt5_positions: Optional[List[Dict[str, Any]]]) -> dict` - *Cek semua posisi terbuka, update stop loss (BE/Trailing) bila memenuhi syarat.*
     - `async start() -> None` - *Looping pemantauan trailing stop (continuous).*
     - `stop() -> None`
     - `async on_tick(event: Any) -> None` - *EventBus subscriber handler for TickPriceEvent.*
@@ -13539,7 +13556,7 @@
 #### `di_registry.py` - *Canonical Infrastructure Port & Binding Registry for Monika.*
 - **Path**: [`src/monika/infrastructure/di_registry.py`](src/monika/infrastructure/di_registry.py)
 - **Top-Level Functions**:
-  - `register_canonical_infrastructure_ports(container: Any) -> None`: Wire all canonical repository stores and infrastructure adapter ports into `ServiceContainer`.
+  - `register_canonical_infrastructure_ports(container: Any) -> None`: Wire all canonical repository stores and infrastructure adapter ports lazily into `ServiceContainer`.
   - `get_infra_runtime_bindings() -> dict[str, Any]`: Return concrete infrastructure callbacks, adapters, and factories for runtime port wiring.
 
 ### Folder: `src/monika/infrastructure/adapters` <a id="folder-srcmonikainfrastructureadapters"></a>
@@ -13596,7 +13613,7 @@
     - `discover_factor_sources(factors_dir: Path) -> list[tuple[Path, str]]`
     - `load_factor_compute(module_name: str, file_path: Path) -> object`
   - `class DurableGraphCheckpointAdapter(GraphCheckpointPort)`: Concrete GraphCheckpointPort encapsulating durable SQLite graph checkpoint persistence.
-    - `__init__(saver: Optional[SqliteCheckpointSaver]) -> None`
+    - `__init__(saver: Optional['_SqliteCheckpointSaverType']) -> None`
     - `async prune_checkpoints() -> int`
     - `async has_checkpoint(thread_id: str) -> bool`
   - `class InfrastructureAuthMcpAdapter(AuthAndMcpPort)`: Concrete typed AuthAndMcpPort wrapping OAuth store, MCP, checkpoints, browser, LSP, HTTP, and catalogs.
@@ -18807,6 +18824,9 @@
 
 #### `api.py` - *Dashboard API: FastAPI Backend for Observability and Control Dashboard.*
 - **Path**: [`src/monika/interfaces/dashboard/api.py`](src/monika/interfaces/dashboard/api.py)
+- **Classes**:
+  - `class SafeORJSONResponse(JSONResponse)`: High-throughput ORJSON response backed by fast_json.dumps_bytes (NaN/Decimal/datetime safe).
+    - `render(content: Any) -> bytes`
 - **Top-Level Functions**:
   - `async add_security_headers(request: Request, call_next)`
   - `async verify_api_key(request: Request, call_next)`
