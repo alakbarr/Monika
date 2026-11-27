@@ -405,6 +405,13 @@ async def test_benchmark_ctrl_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_
     # mock_llm dry run (without models/tier, tier with defaults, and tier with explicit models/tasks)
     await bench_mod._cmd_benchmark(SimpleNamespace(bench_action="run", mock_llm=True))
     await bench_mod._cmd_benchmark(SimpleNamespace(bench_action="run", mock_llm=True, tier="t1"))
+    monkeypatch.setattr(
+        cli_main,
+        "load_all_config",
+        lambda: {"benchmark": {"tiers": {"decision_model": {"target_tasks": ["jev_news_realtime"]}}}},
+        raising=False,
+    )
+    await bench_mod._cmd_benchmark(SimpleNamespace(bench_action="run", mock_llm=True, tier="system_one"))
     await bench_mod._cmd_benchmark(
         SimpleNamespace(bench_action="run", mock_llm=True, tier="t1", models=["m1"], tasks=["task1"])
     )
@@ -463,7 +470,7 @@ async def test_benchmark_ctrl_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_
         ts_mod,
         "TASKS",
         {
-            "t1": SimpleNamespace(task_id="t1", category="risk", mode="system_one"),
+            "t1": SimpleNamespace(task_id="t1", category="risk", mode="decision_model"),
             "t2": SimpleNamespace(task_id="t2", category="macro", mode="standard"),
         },
     )
@@ -471,7 +478,15 @@ async def test_benchmark_ctrl_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr(ts_mod, "TASKS", {})
     await bench_mod._cmd_benchmark(SimpleNamespace(bench_action="tasks"))
 
-    # models: populated & empty
+    # models: populated (including non-dict tier entry) & empty
+    monkeypatch.setattr(
+        cli_main,
+        "load_all_config",
+        lambda: {
+            "benchmark": {"tiers": {"decision_model": {"name": "Decision Model", "models": ["m"]}, "bad": "skip"}}
+        },
+        raising=False,
+    )
     await bench_mod._cmd_benchmark(SimpleNamespace(bench_action="models"))
     monkeypatch.setattr(cli_main, "load_all_config", lambda: {"benchmark": {"tiers": {}}}, raising=False)
     await bench_mod._cmd_benchmark(SimpleNamespace(bench_action="models"))

@@ -1,6 +1,6 @@
 """OpenRouter canonical model alias lookup table."""
 
-from monika.infrastructure.providers.capabilities import SYSTEM_ONE_OPENROUTER_ALIASES
+from monika.infrastructure.providers.capabilities import DECISION_MODEL_OPENROUTER_ALIASES
 
 OPENROUTER_MODEL_ALIASES: dict[str, str] = {
     # --- Anthropic ---
@@ -201,7 +201,7 @@ OPENROUTER_MODEL_ALIASES: dict[str, str] = {
     "jev-router": "typesafe/jev-router",
     "jev-latest": "typesafe/jev-router",
     "typesafe/jev-latest": "typesafe/jev-router",
-    **SYSTEM_ONE_OPENROUTER_ALIASES,
+    **DECISION_MODEL_OPENROUTER_ALIASES,
 }
 
 __all__ = ["OPENROUTER_MODEL_ALIASES"]

@@ -1,4 +1,4 @@
-"""Pure trigger condition evaluators and Jev trigger validation helpers."""
+"""Pure trigger condition evaluators and Decision Model trigger validation helpers."""
 
 import json
 import logging
@@ -320,21 +320,20 @@ def trigger_age_exceeded(trigger: Any, max_hours: float) -> bool:
     return age > timedelta(hours=max_hours)
 
 
-async def validate_trigger_with_jev(
+async def validate_trigger_with_decision_model(
     checker: Any,
     trigger: Any,
     current_price: Optional[float] = None,
     symbol: Optional[str] = None,
     macro_context: Optional[str] = None,
 ) -> dict:
-    """Evaluates whether a pending trade trigger remains valid using TypeSafe Jev System One."""
+    """Evaluates whether a pending trade trigger remains valid using a Decision Model."""
     try:
-        from typesafe_sdk import Noul, Score
-
         from monika.application.bootstrap import resolve_port
+        from monika.core.primitives.decision_primitives import Noul, Score
 
         client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
-            "jev_trigger_validator", checker.settings
+            "decision_trigger_validator", checker.settings
         )
 
         created = trigger.created_at
@@ -372,8 +371,8 @@ async def validate_trigger_with_jev(
             ),
         }
 
-        res = await client.classify_json(prompt="", state=state, jev_questions=questions)
+        res = await client.classify_json(prompt="", state=state, decision_questions=questions)
         return res or {}
     except Exception as e:
-        logger.debug(f"Trigger Jev validation bypassed: {e}")
+        logger.debug(f"Trigger Decision Model validation bypassed: {e}")
         return {}

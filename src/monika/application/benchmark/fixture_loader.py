@@ -29,7 +29,7 @@ def load_fixture_json(filename: str, default: Any = None) -> Any:
         fname = Path(filename).name
         if not fname.endswith(".json"):
             fname = f"{fname}.json"
-        for sub in ["macro", "per_asset", "specialists", "debate", "risk", "news", "system1_jev", "omnichannel"]:
+        for sub in ["macro", "per_asset", "specialists", "debate", "risk", "news", "decision_model", "omnichannel"]:
             sub_path = FIXTURES_DIR / sub / fname
             if sub_path.exists():
                 path = sub_path
@@ -372,9 +372,9 @@ def get_golden_adjudication_case() -> dict:
     return load_fixture_json("debate/stage2_adjudication_conflict.json")
 
 
-def get_golden_jev_debate_clash() -> dict:
-    """Returns the micro debate clash for JEV."""
-    return load_fixture_json("debate/jev_debate_micro_clash.json")
+def get_golden_decision_debate_clash() -> dict:
+    """Returns the micro debate clash for the Decision Model."""
+    return load_fixture_json("debate/decision_debate_micro_clash.json")
 
 
 def get_synthetic_debate_claims(symbol: str = "EURUSD") -> Tuple[dict, dict]:
@@ -514,23 +514,23 @@ def get_synthetic_news_items() -> List[dict]:
 
 
 # ==============================================================================
-# Layer 7: System 1 Fast-Path Reflexes (JEV) Loaders
+# Layer 7: Decision Model Fast-Path Reflexes Loaders
 # ==============================================================================
 
 
-def get_golden_jev_reflexes() -> dict:
-    """Returns the JEV reflex suite (news, trigger, position guard)."""
-    return load_fixture_json("system1_jev/jev_reflex_suite.json")
+def get_golden_decision_reflexes() -> dict:
+    """Returns the Decision Model reflex suite (news, trigger, position guard)."""
+    return load_fixture_json("decision_model/decision_reflex_suite.json")
 
 
-def get_golden_jev_confluence() -> dict:
-    """Returns the JEV confluence gate state."""
-    return load_fixture_json("system1_jev/jev_confluence_gate_state.json")
+def get_golden_decision_confluence() -> dict:
+    """Returns the Decision Model confluence gate state."""
+    return load_fixture_json("decision_model/decision_confluence_gate_state.json")
 
 
-def get_golden_jev_timing() -> dict:
-    """Returns the JEV session timing gate state."""
-    return load_fixture_json("system1_jev/jev_session_timing_state.json")
+def get_golden_decision_timing() -> dict:
+    """Returns the Decision Model session timing gate state."""
+    return load_fixture_json("decision_model/decision_session_timing_state.json")
 
 
 # ==============================================================================

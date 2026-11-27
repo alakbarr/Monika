@@ -46,15 +46,15 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 # ------------------------------------------------------------------------------
 
 EXEMPT_ROLES = {
-    # System 1 / JEV Reflex Models (8 roles) — Sub-100ms non-caching by design
+    # Decision Model Reflex Roles (8 roles) — Sub-100ms non-caching by design
     "stage1_shadow_check",
     "pattern_context_verifier",
-    "jev_debate_evaluator",
-    "jev_news_realtime",
-    "jev_trigger_validator",
-    "jev_position_guard",
-    "jev_exit_prescreen",
-    "jev_telegram_intent",
+    "decision_debate_evaluator",
+    "decision_news_realtime",
+    "decision_trigger_validator",
+    "decision_position_guard",
+    "decision_exit_prescreen",
+    "decision_telegram_intent",
     # Audio Role (1 role) — Audio ingestion via Whisper Large v3
     "voice_transcription",
 }
@@ -698,8 +698,8 @@ async def test_subsystem_g8_chat_turn_0_invariance_and_snapshot_placement():
 def test_exempt_roles_explicitly_documented_and_non_caching():
     """Verify that all 9 exempt roles are documented and confirmed non-caching by architectural design."""
     assert len(EXEMPT_ROLES) == 9
-    # 8 JEV System 1 reflex roles
-    jev_roles = [r for r in EXEMPT_ROLES if r.startswith("jev_") or "shadow" in r or "pattern" in r]
-    assert len(jev_roles) == 8
+    # 8 Decision Model reflex roles
+    decision_roles = [r for r in EXEMPT_ROLES if r.startswith("decision_") or "shadow" in r or "pattern" in r]
+    assert len(decision_roles) == 8
     # 1 Audio role
     assert "voice_transcription" in EXEMPT_ROLES

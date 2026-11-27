@@ -321,11 +321,11 @@ Respond JSON array of objects:
                 force_anchor_for_capable=True,
             )
             try:
-                is_typesafe = getattr(self._classification_verifier, "provider_name", None) == "typesafe" or (
+                is_native_decision = getattr(self._classification_verifier, "provider_name", None) == "typesafe" or (
                     getattr(self._classification_verifier, "supports_native_decisions", False) is True
                 )
-                if is_typesafe:
-                    from typesafe_sdk import Choice
+                if is_native_decision:
+                    from monika.core.primitives.decision_primitives import Choice
 
                     chunk_questions = {}
                     for j, item in enumerate(chunk):
@@ -338,14 +338,14 @@ Respond JSON array of objects:
                             },
                         )
                     chunk_res = await self._classification_verifier.classify_json(
-                        prompt="", state=text, jev_questions=chunk_questions
+                        prompt="", state=text, decision_questions=chunk_questions
                     )
                     if chunk_res and isinstance(chunk_res, dict):
                         result = [
                             {
                                 "index": j + 1,
                                 "target_impact": str(chunk_res.get(f"item_{j + 1}_impact", chunk[j].impact)).upper(),
-                                "reason": f"System One classified as {chunk_res.get(f'item_{j + 1}_impact', chunk[j].impact)}",
+                                "reason": f"Decision Model classified as {chunk_res.get(f'item_{j + 1}_impact', chunk[j].impact)}",
                             }
                             for j in range(len(chunk))
                         ]

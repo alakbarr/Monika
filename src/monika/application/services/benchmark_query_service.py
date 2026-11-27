@@ -42,7 +42,7 @@ class BenchmarkQueryService:
                 "id": spec.task_id,
                 "category": spec.category,
                 "mode": spec.mode,
-                "is_system_one": spec.mode == "system_one",
+                "is_decision_model": spec.mode == "decision_model",
             }
             for spec in TASKS.values()
         ]
@@ -158,11 +158,18 @@ class BenchmarkQueryService:
                 flat.extend(group)
             eff_models = list(dict.fromkeys(flat))
         elif tier:
-            tier_cfg = bench_cfg.get("tiers", {}).get(tier, {})
+            from monika.core.config.role_profiles import (
+                resolve_benchmark_tier_name,
+                resolve_canonical_task_role,
+            )
+
+            canonical_tier = resolve_benchmark_tier_name(tier) or tier
+            tiers_dict = bench_cfg.get("tiers", {})
+            tier_cfg = tiers_dict.get(canonical_tier) or tiers_dict.get(tier) or {}
             if not eff_models:
                 eff_models = store.get_tier_models(tier, settings)
             if not eff_tasks and isinstance(tier_cfg, dict) and tier_cfg.get("target_tasks"):
-                eff_tasks = list(tier_cfg["target_tasks"])
+                eff_tasks = [resolve_canonical_task_role(t, warn=False) for t in tier_cfg["target_tasks"]]
 
         if not eff_models:
             eff_models = candidates

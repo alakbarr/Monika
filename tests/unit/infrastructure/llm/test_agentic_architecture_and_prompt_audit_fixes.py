@@ -109,7 +109,7 @@ def test_role_ssot_aliases_and_min_answer_tokens() -> None:
     assert get_role_capability_profile("coding_agent").min_answer_tokens >= 2048
     assert get_role_capability_profile("deep_research").min_answer_tokens >= 2048
     assert get_role_capability_profile("stage2_per_asset_primary").min_answer_tokens >= 2048
-    assert get_role_capability_profile("jev_debate_evaluator").min_answer_tokens == 256
+    assert get_role_capability_profile("decision_debate_evaluator").min_answer_tokens == 256
 
 
 def test_profile_applicator_all_six_profiles_headroom() -> None:

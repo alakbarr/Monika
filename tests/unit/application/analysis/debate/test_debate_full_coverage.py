@@ -414,7 +414,7 @@ async def test_risk_llms_and_pm_all_branches() -> None:
     ]:
         client.generate_content = AsyncMock(
             return_value={
-                "_jev_model": True,
+                "_decision_model": True,
                 "veto_trade": veto,
                 "recommended_multiplier_bucket": bucket,
                 "risk_profile_assessment": "YES",
@@ -425,7 +425,7 @@ async def test_risk_llms_and_pm_all_branches() -> None:
 
     # Non-empty custom assessment + out-of-range warning + non-dict parse fail
     client.generate_content = AsyncMock(
-        return_value={"_jev_model": True, "veto_trade": False, "risk_profile_assessment": "Kept text"}
+        return_value={"_decision_model": True, "veto_trade": False, "risk_profile_assessment": "Kept text"}
     )
     assert (await analyze_risk_aggressive_llm(client, "EURUSD", {}))["risk_profile_assessment"] == "Kept text"
     client.generate_content = AsyncMock(return_value={"veto_trade": False, "recommended_multiplier": 3.0})
@@ -433,17 +433,21 @@ async def test_risk_llms_and_pm_all_branches() -> None:
     client.generate_content = AsyncMock(return_value=[1, 2])
     assert (await analyze_risk_aggressive_llm(client, "EURUSD", {}))["parse_error"] is True
 
-    # Conservative Jev & fail-closed
+    # Conservative Decision Model & fail-closed
     for resp, exp_mult, exp_veto in [
-        ({"_jev_model": True, "risk_level": "CRITICAL", "veto_trade": False}, 0.0, True),
-        ({"_jev_model": True, "recommended_multiplier_bucket": "MINIMAL", "risk_profile_assessment": "NO"}, 0.4, False),
+        ({"_decision_model": True, "risk_level": "CRITICAL", "veto_trade": False}, 0.0, True),
         (
-            {"_jev_model": True, "recommended_multiplier_bucket": "STANDARD", "risk_profile_assessment": "Valid"},
+            {"_decision_model": True, "recommended_multiplier_bucket": "MINIMAL", "risk_profile_assessment": "NO"},
+            0.4,
+            False,
+        ),
+        (
+            {"_decision_model": True, "recommended_multiplier_bucket": "STANDARD", "risk_profile_assessment": "Valid"},
             0.7,
             False,
         ),
-        ({"_jev_model": True, "recommended_multiplier_bucket": "NORMAL"}, 1.0, False),
-        ({"_jev_model": True, "recommended_multiplier_bucket": "OTHER"}, 0.5, False),
+        ({"_decision_model": True, "recommended_multiplier_bucket": "NORMAL"}, 1.0, False),
+        ({"_decision_model": True, "recommended_multiplier_bucket": "OTHER"}, 0.5, False),
         ({"veto_trade": False, "recommended_multiplier": 2.5}, 2.5, False),
     ]:
         client.generate_content = AsyncMock(return_value=resp)
@@ -455,11 +459,11 @@ async def test_risk_llms_and_pm_all_branches() -> None:
         client.generate_content = AsyncMock(return_value=bad_resp)
         assert (await analyze_risk_conservative_llm(client, "EURUSD", {}))["parse_error"] is True
 
-    # Neutral Jev & fail-closed
+    # Neutral Decision Model & fail-closed
     for resp, exp_mult, exp_veto in [
         (
             {
-                "_jev_model": True,
+                "_decision_model": True,
                 "overall_approval": "approve",
                 "timing_acceptable": True,
                 "position_sizing_appropriate": True,
@@ -469,7 +473,7 @@ async def test_risk_llms_and_pm_all_branches() -> None:
         ),
         (
             {
-                "_jev_model": True,
+                "_decision_model": True,
                 "overall_approval": "approve",
                 "timing_acceptable": True,
                 "position_sizing_appropriate": False,
@@ -478,9 +482,13 @@ async def test_risk_llms_and_pm_all_branches() -> None:
             0.85,
             False,
         ),
-        ({"_jev_model": True, "overall_approval": "approve_with_reduced_size", "timing_acceptable": True}, 0.70, False),
-        ({"_jev_model": True, "overall_approval": "defer", "timing_acceptable": True}, 0.50, False),
-        ({"_jev_model": True, "overall_approval": "reject", "timing_acceptable": True}, 0.40, True),
+        (
+            {"_decision_model": True, "overall_approval": "approve_with_reduced_size", "timing_acceptable": True},
+            0.70,
+            False,
+        ),
+        ({"_decision_model": True, "overall_approval": "defer", "timing_acceptable": True}, 0.50, False),
+        ({"_decision_model": True, "overall_approval": "reject", "timing_acceptable": True}, 0.40, True),
         ({"veto_trade": False, "recommended_multiplier": 2.5}, 2.5, False),
     ]:
         client.generate_content = AsyncMock(return_value=resp)

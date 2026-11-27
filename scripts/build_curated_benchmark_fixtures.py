@@ -53,7 +53,7 @@ def get_conn():
 
 
 def ensure_dirs():
-    for sub in ["news", "macro", "per_asset", "specialists", "risk", "debate", "system1_jev", "omnichannel"]:
+    for sub in ["news", "macro", "per_asset", "specialists", "risk", "debate", "decision_model", "omnichannel"]:
         (FIXTURES_DIR / sub).mkdir(parents=True, exist_ok=True)
 
 

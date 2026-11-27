@@ -11,7 +11,7 @@
 
 ## 1. Executive Context, Architectural Conflict Resolution & Goldfish Audit Closures
 
-Monika operates concurrently as an **institutional algorithmic trading harness** (macro analysis, SMC microstructure, dialectical multi-agent debate, JEV, deterministic `RiskGate`, execution/guardian) and an **omnichannel general-purpose autonomous harness** (coding engineering, terminal/PTY execution, desktop Computer Use, web research, and institutional reporting).
+Monika operates concurrently as an **institutional algorithmic trading harness** (macro analysis, SMC microstructure, dialectical multi-agent debate, Decision Model fast-reflex triage, deterministic `RiskGate`, execution/guardian) and an **omnichannel general-purpose autonomous harness** (coding engineering, terminal/PTY execution, desktop Computer Use, web research, and institutional reporting).
 
 ### 1.1 Prior Harness Conflict & Four-Reviewer Audit Closures
 

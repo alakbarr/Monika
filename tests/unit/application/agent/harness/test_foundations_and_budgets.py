@@ -38,7 +38,7 @@ def test_domain_ports_and_64_task_roles() -> None:
     assert ALL_49_ROLES is ALL_TASK_ROLES
     for role in (
         "adjudication_verifier",
-        "jev_debate_evaluator",
+        "decision_debate_evaluator",
         "coding_agent",
         "code_reviewer",
         "repo_researcher",

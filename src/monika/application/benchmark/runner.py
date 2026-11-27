@@ -11,9 +11,17 @@ from monika.domain.ports.runtime_ports import check_db_connectivity, commit_sess
 from .config import SCORE_BLEND_DETERMINISTIC_WEIGHT, SCORE_BLEND_JUDGE_WEIGHT
 from .db_access import BenchmarkToolExecutor, guarded_tool_executor
 from .deterministic import score_trade_payload
-from .invoker import InvokeResult, invoke_agent, invoke_chat, invoke_custom, invoke_json, invoke_system_one, invoke_text
+from .invoker import (
+    InvokeResult,
+    invoke_agent,
+    invoke_chat,
+    invoke_custom,
+    invoke_decision_model,
+    invoke_json,
+    invoke_text,
+)
 from .judge import judge_output
-from .system_one_scorer import score_system_one
+from .decision_model_scorer import score_decision_model
 from .task_specs import TASKS
 from .token_drift_tracker import PromptSnapshot, TokenDriftTracker
 
@@ -71,7 +79,10 @@ async def _save_result_row(session, row: dict) -> None:
 
 
 async def _build_case_once(task_id, symbol, base_settings):
-    task = TASKS[task_id]
+    from monika.core.config.role_profiles import resolve_canonical_task_role
+
+    canonical_id = resolve_canonical_task_role(task_id, warn=False)
+    task = TASKS[canonical_id]
     per_settings = dict(base_settings)
     if symbol:
         per_settings["_benchmark_symbol"] = symbol
@@ -157,7 +168,7 @@ async def run_one_model_for_case(
                                 output_tokens=500,
                                 latency_s=0.06,
                             )
-                        elif mode == "system_one":
+                        elif mode == "decision_model":
                             inv = InvokeResult(
                                 model_name=model_name,
                                 provider="mock",
@@ -223,8 +234,8 @@ async def run_one_model_for_case(
                         inv = await invoke_custom(
                             model_name, settings, case.custom_fn, *case.custom_args, **role_kwargs
                         )
-                    elif mode == "system_one":
-                        inv = await invoke_system_one(
+                    elif mode == "decision_model":
+                        inv = await invoke_decision_model(
                             model_name,
                             settings,
                             state=case.state,
@@ -269,18 +280,18 @@ async def run_one_model_for_case(
                     judge_scores = {"overall": None, "mock_evaluation": True}
                     judge_overall = None
                     det_pass = None
-                elif mode == "system_one" and inv.error is None and case.expected_answers:
-                    # System One deterministic evaluation (Zero LLM judge call)
-                    s1_res = score_system_one(
+                elif mode == "decision_model" and inv.error is None and case.expected_answers:
+                    # Decision Model deterministic evaluation (Zero Generation Model judge call)
+                    decision_res = score_decision_model(
                         output=inv.raw_output if isinstance(inv.raw_output, dict) else {},
                         expected=case.expected_answers,
                         latency_s=inv.latency_s,
                         questions=case.questions,
                         target_latency_ms=case.latency_target_ms,
                     )
-                    judge_scores = s1_res
-                    judge_overall = s1_res["overall_score"]
-                elif inv.error is None and output_for_judge and mode != "system_one":
+                    judge_scores = decision_res
+                    judge_overall = decision_res["overall_score"]
+                elif inv.error is None and output_for_judge and mode != "decision_model":
                     try:
                         active_judges = judge_models or [judge_model]
                         if len(active_judges) > 1:
@@ -301,12 +312,12 @@ async def run_one_model_for_case(
                     if deterministic
                     else (
                         judge_scores.get("accuracy_score", 0.0) / 10.0
-                        if mode == "system_one" and judge_scores
+                        if mode == "decision_model" and judge_scores
                         else None
                     )
                 )
                 overall = None
-                if mode == "system_one" and judge_overall is not None:
+                if mode == "decision_model" and judge_overall is not None:
                     overall = judge_overall
                 elif judge_overall is not None and det_pass is not None:
                     overall = SCORE_BLEND_JUDGE_WEIGHT * judge_overall + SCORE_BLEND_DETERMINISTIC_WEIGHT * (

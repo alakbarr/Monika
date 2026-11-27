@@ -1,17 +1,17 @@
 """
-Deterministic scorer for System One models — evaluates accuracy, latency, calibration, and schema adherence.
-Zero LLM Judge cost — 100% reproducible and fast.
+Deterministic scorer for Decision Models — evaluates accuracy, latency, calibration, and schema adherence.
+Zero Generation Model Judge cost — 100% reproducible and fast.
 """
 
 from typing import Any, Dict, List, Optional
 
 from monika.application.benchmark.config import (
-    S1_LATENCY_CEILING_MS,
-    S1_LATENCY_TARGET_MS,
-    S1_WEIGHT_ACCURACY,
-    S1_WEIGHT_CALIBRATION,
-    S1_WEIGHT_LATENCY,
-    S1_WEIGHT_SCHEMA,
+    DECISION_LATENCY_CEILING_MS,
+    DECISION_LATENCY_TARGET_MS,
+    DECISION_WEIGHT_ACCURACY,
+    DECISION_WEIGHT_CALIBRATION,
+    DECISION_WEIGHT_LATENCY,
+    DECISION_WEIGHT_SCHEMA,
 )
 
 IMPACT_ORDINAL_RANKS = {
@@ -70,7 +70,7 @@ def _score_accuracy(
 
 
 def _score_latency(
-    latency_s: float, target_ms: float = S1_LATENCY_TARGET_MS, ceiling_ms: float = S1_LATENCY_CEILING_MS
+    latency_s: float, target_ms: float = DECISION_LATENCY_TARGET_MS, ceiling_ms: float = DECISION_LATENCY_CEILING_MS
 ) -> float:
     """
     Evaluates sub-second latency performance (0.0 - 10.0).
@@ -147,17 +147,17 @@ def _score_schema(output: Dict[str, Any], questions: Optional[List[Dict[str, Any
     return max(0.0, round(score, 2))
 
 
-def score_system_one(
+def score_decision_model(
     output: Dict[str, Any],
     expected: Dict[str, Any],
     latency_s: float,
     questions: Optional[List[Dict[str, Any]]] = None,
-    target_latency_ms: float = S1_LATENCY_TARGET_MS,
-    ceiling_latency_ms: float = S1_LATENCY_CEILING_MS,
+    target_latency_ms: float = DECISION_LATENCY_TARGET_MS,
+    ceiling_latency_ms: float = DECISION_LATENCY_CEILING_MS,
     allow_ordinal_grace: bool = True,
 ) -> Dict[str, Any]:
     """
-    Complete composite evaluation for System One decision-making outputs.
+    Complete composite evaluation for Decision Model outputs.
     """
     acc = _score_accuracy(output, expected, questions, allow_ordinal_grace=allow_ordinal_grace)
     exact_acc = _score_accuracy(output, expected, questions, allow_ordinal_grace=False)
@@ -165,7 +165,12 @@ def score_system_one(
     cal = _score_calibration(output, expected)
     sch = _score_schema(output, questions)
 
-    overall = S1_WEIGHT_ACCURACY * acc + S1_WEIGHT_LATENCY * lat + S1_WEIGHT_CALIBRATION * cal + S1_WEIGHT_SCHEMA * sch
+    overall = (
+        DECISION_WEIGHT_ACCURACY * acc
+        + DECISION_WEIGHT_LATENCY * lat
+        + DECISION_WEIGHT_CALIBRATION * cal
+        + DECISION_WEIGHT_SCHEMA * sch
+    )
 
     # Compute ordinal tier distance if applicable
     ord_dist = 0

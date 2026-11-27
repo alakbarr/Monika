@@ -1,6 +1,6 @@
 {
-  "fixture_id": "s1_news_iran_hormuz_2026_09",
-  "mode": "system_one",
+  "fixture_id": "decision_news_iran_hormuz_2026_09",
+  "mode": "decision_model",
   "latency_target_ms": 100.0,
   "state": {
     "title": "BREAKING: Iran IRGC launches cruise missile strike on oil tankers in Strait of Hormuz",

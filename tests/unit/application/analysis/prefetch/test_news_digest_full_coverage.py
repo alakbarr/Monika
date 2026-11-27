@@ -505,7 +505,8 @@ async def test_news_digest_classification_verification_and_escalation(db_session
         )
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev", side_effect=RuntimeError("no jev")
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
+                side_effect=RuntimeError("no decision"),
             ),
             patch(
                 "monika.application.analytics.news_classification_tracker.snapshot_classification_for_tracking",
@@ -692,7 +693,7 @@ async def test_news_digest_classification_verification_and_escalation(db_session
             lambda role, _s=None: ver_ts if role == "news_classification_verifier" else _NoTempCls()
         )
         with patch(
-            "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+            "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
             new_callable=AsyncMock,
             return_value=[
                 "non-dict",
@@ -1111,8 +1112,8 @@ async def test_news_digest_generation_all_branches(db_session) -> None:
 
         fake_llm.generate = AsyncMock(side_effect=_full_gen)
         with patch(
-            "monika.core.primitives.jev_primitives.build_digest_consistency_questions",
-            side_effect=RuntimeError("no jev"),
+            "monika.core.primitives.decision_primitives.build_digest_consistency_questions",
+            side_effect=RuntimeError("no decision"),
         ):
             dig = await proc.create_news_digest(db_session)
             assert dig is not None and "[RECONCILED:" in dig
@@ -1755,7 +1756,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_cls.classify_json = AsyncMock(side_effect=[[{"index": 1, "impact": "NONE"}]])
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1774,7 +1775,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_ver2.classify_json = AsyncMock(side_effect=[[], []])
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1803,7 +1804,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
                 "monika.application.analysis.prefetch.news_digest.classification.get_notifier", return_value=bad_notif
             ),
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1854,7 +1855,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_ver2.classify_json = AsyncMock(side_effect=RuntimeError("brk verify fail"))
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1875,7 +1876,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         )
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1932,7 +1933,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_ver2.classify_json = AsyncMock(side_effect=[[{"index": 1, "verdict": "DOWNGRADE_TO_MEDIUM"}], []])
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1967,7 +1968,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_ver2.classify_json = AsyncMock(side_effect=[[], []])
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -1980,7 +1981,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_ver2.classify_json = AsyncMock(side_effect=[[], []])
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -2029,7 +2030,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_ver2.classify_json = AsyncMock(side_effect=["not-a-list", []])
         with (
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -2046,7 +2047,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         with (
             patch("monika.application.analysis.prefetch.news_digest.classification.get_notifier", return_value=None),
             patch(
-                "monika.core.primitives.jev_primitives.classify_news_batch_with_jev",
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
                 new_callable=AsyncMock,
                 return_value=None,
             ),
@@ -2241,8 +2242,8 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
                 return_value=ts_gate,
             ),
             patch(
-                "monika.core.primitives.jev_primitives.build_digest_consistency_questions",
-                side_effect=RuntimeError("no jev"),
+                "monika.core.primitives.decision_primitives.build_digest_consistency_questions",
+                side_effect=RuntimeError("no decision"),
             ),
         ):
             chk_err = await proc_ts._check_digest_internal_consistency("digest")
@@ -2253,7 +2254,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
                 return_value=ts_gate,
             ),
             patch(
-                "monika.core.primitives.jev_primitives.build_digest_consistency_questions",
+                "monika.core.primitives.decision_primitives.build_digest_consistency_questions",
                 return_value={"has_contradictions": "q"},
             ),
         ):
@@ -2264,7 +2265,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
                 "monika.application.analysis.prefetch.news_digest.generation_helpers.get_client_for_task",
                 return_value=non_ts,
             ),
-            patch("monika.core.primitives.jev_primitives.build_digest_consistency_questions", return_value={}),
+            patch("monika.core.primitives.decision_primitives.build_digest_consistency_questions", return_value={}),
         ):
             chk2 = await proc_ts._check_digest_internal_consistency("digest")
             assert chk2 == {"has_contradictions": False, "contradictions": []}
@@ -2274,7 +2275,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
                 "monika.application.analysis.prefetch.news_digest.generation_helpers.get_client_for_task",
                 return_value=ts_gate,
             ),
-            patch("monika.core.primitives.jev_primitives.build_digest_consistency_questions", return_value={}),
+            patch("monika.core.primitives.decision_primitives.build_digest_consistency_questions", return_value={}),
         ):
             chk3 = await proc_ts._check_digest_internal_consistency("digest")
             assert chk3 == {"has_contradictions": False, "contradictions": []}

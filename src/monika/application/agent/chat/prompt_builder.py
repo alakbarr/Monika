@@ -386,20 +386,20 @@ class PromptBuilderComponent(_ChatAgentBase):
         ):
             return "simple"
 
-        # Jev System One Intent & Model Tier Routing
+        # Decision Model Intent & Model Tier Routing
         try:
-            from monika.core.primitives.jev_primitives import build_telegram_intent_questions
+            from monika.core.primitives.decision_primitives import build_telegram_intent_questions
 
-            jev_client = getattr(self, "_client_intent", None) or self._client_lite
-            if hasattr(jev_client, "classify_json"):
-                jev_res = await jev_client.classify_json(
+            decision_client = getattr(self, "_client_intent", None) or self._client_lite
+            if hasattr(decision_client, "classify_json"):
+                decision_res = await decision_client.classify_json(
                     prompt="",
                     state={"user_message": msg[:500]},
-                    jev_questions=build_telegram_intent_questions(),
+                    decision_questions=build_telegram_intent_questions(),
                     timeout=2.0,
                 )
-                if jev_res and isinstance(jev_res, dict):
-                    tier = jev_res.get("model_tier")
+                if decision_res and isinstance(decision_res, dict):
+                    tier = decision_res.get("model_tier")
                     choice_val = tier.get("choice") if isinstance(tier, dict) else tier
                     tier_str = str(choice_val or "").lower()
                     if tier_str in ("none", "light"):
@@ -408,8 +408,8 @@ class PromptBuilderComponent(_ChatAgentBase):
                         return "medium"
                     elif tier_str == "heavy":
                         return "complex"
-        except Exception as jev_intent_err:
-            logger.debug(f"[ChatAgent] Jev intent routing fallback to heuristics: {jev_intent_err}")
+        except Exception as decision_intent_err:
+            logger.debug(f"[ChatAgent] Decision Model intent routing fallback to heuristics: {decision_intent_err}")
 
         if len(msg) > 150:
             return "medium"

@@ -1,5 +1,5 @@
 """
-Core Jev System One Question Builders for News, Macro, Adjudication, and Position Protection.
+Core Decision Model Question Builders for News, Macro, Adjudication, and Position Protection.
 """
 
 from typing import Union

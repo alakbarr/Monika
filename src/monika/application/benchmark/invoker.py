@@ -361,7 +361,7 @@ async def invoke_custom(model_name, settings, fn, *args, **role_kwargs) -> Invok
         )
 
 
-async def invoke_system_one(
+async def invoke_decision_model(
     model_name: str,
     settings: dict,
     state: Optional[dict],
@@ -371,8 +371,8 @@ async def invoke_system_one(
     **role_kwargs,
 ) -> InvokeResult:
     """
-    Invokes a fast decision-making model (<100ms target).
-    Supports TypeSafe JEV natively, or fast generative LLMs in strict JSON classification mode.
+    Invokes a fast Decision Model (<100ms target).
+    Supports native Decision Models (Gemini Decision 1 / TypeSafe), or fast Generation Models in strict JSON classification mode.
     """
     import json
 
@@ -389,11 +389,11 @@ async def invoke_system_one(
             or "typesafe" in client.__class__.__name__.lower()
             or "jev" in model_name.lower()
         ):
-            # Native TypeSafe JEV System One path
+            # Native Decision Model path
             out = await client.classify_json(
                 prompt=prompt or "Evaluate state against questions",
                 state=state or {},
-                jev_questions=questions or [],
+                decision_questions=questions or [],
             )
         elif hasattr(client, "classify_json") and schema:
             # Standard classify_json with json schema
@@ -403,8 +403,8 @@ async def invoke_system_one(
                 schema=schema,
             )
         elif hasattr(client, "generate_content"):
-            # Generative LLM fallback
-            sys_p = "You are an ultra-fast deterministic System One decision evaluator. Output ONLY valid JSON."
+            # Generation Model fallback
+            sys_p = "You are an ultra-fast deterministic Decision Model evaluator. Output ONLY valid JSON."
             user_msg = (
                 f"STATE:\n{json.dumps(state or {}, indent=2)}\n\n"
                 f"QUESTIONS:\n{json.dumps(questions or [], indent=2)}\n\n"

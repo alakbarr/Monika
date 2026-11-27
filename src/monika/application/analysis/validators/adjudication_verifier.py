@@ -180,9 +180,9 @@ Final decision: {final_decision}
 Rationale: {rationale[:1500]}"""
 
     try:
-        from monika.core.primitives.jev_primitives import build_adjudication_questions
+        from monika.core.primitives.decision_primitives import build_adjudication_questions
 
-        adjudication_jev_q = build_adjudication_questions()
+        adjudication_decision_q = build_adjudication_questions()
         padded_system_prompt = PromptCompiler.compile_role_system_prompt(
             ADJUDICATION_SYSTEM_PROMPT,
             task_role="adjudication_verifier",
@@ -195,7 +195,7 @@ Rationale: {rationale[:1500]}"""
             prompt=user_prompt,
             system_prompt=padded_system_prompt,
             schema=ADJUDICATION_VERIFY_SCHEMA,
-            jev_questions=adjudication_jev_q,
+            decision_questions=adjudication_decision_q,
             temperature=0.0,
             task_role="adjudication_verifier",
             subsystem="stage2",
@@ -228,7 +228,7 @@ Rationale: {rationale[:1500]}"""
             }
 
         mismatch_expl = str(result.get("mismatch_explanation", "") or "")
-        # Handle Jev categorical fallback if string was empty or YES/NO
+        # Handle Decision Model categorical fallback if string was empty or YES/NO
         if mismatch_expl in ("", "YES", "NO", "None"):
             mismatch_cat = result.get("mismatch_category")
             if mismatch_cat and mismatch_cat != "none":

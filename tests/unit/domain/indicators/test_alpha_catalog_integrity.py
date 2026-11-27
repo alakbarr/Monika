@@ -85,7 +85,7 @@ def test_domain_indicators_ast_and_lf_hygiene():
         "monika.application",
         "monika.infrastructure",
         "monika.interfaces",
-        "monika.core.primitives.jev_primitives",
+        "monika.core.primitives.decision_primitives",
     }
     py_files = sorted(root.rglob("*.py"))
     assert len(py_files) > 250

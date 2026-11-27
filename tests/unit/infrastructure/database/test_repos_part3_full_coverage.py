@@ -1759,6 +1759,19 @@ async def test_service_benchmark_and_cli_store_repositories(
                     cost_usd=0.0,
                     error="timeout",
                 ),
+                BenchmarkResult(
+                    run_id=bm_run1.id,
+                    task_id="jev_news_realtime",
+                    category="news",
+                    model_name="m1",
+                    provider="typesafe",
+                    context_key="ctx",
+                    overall_score=0.90,
+                    latency_s=0.1,
+                    cost_usd=0.0001,
+                    judge_scores_json='{"a":1}',
+                    error=None,
+                ),
             ]
         )
         await sess.commit()
@@ -1773,6 +1786,9 @@ async def test_service_benchmark_and_cli_store_repositories(
     assert (await bench_repo.list_benchmark_runs())["total"] == 3
     assert (await bench_repo.get_benchmark_run_detail_rows(run_id=bm_id, tx_opener=tx_opener))["total_results"] == 4
     assert (await bench_repo.compare_benchmark_task(task_id="t1", tx_opener=tx_opener))["total_evaluations"] == 2
+    assert (await bench_repo.compare_benchmark_task(task_id="decision_news_realtime", tx_opener=tx_opener))[
+        "total_evaluations"
+    ] == 1
     quad = await bench_repo.get_benchmark_quadrant(run_id=bm_id, tx_opener=tx_opener)
     assert len(quad["points"]) == 3
     assert len((await bench_repo.get_benchmark_leaderboard(run_id=bm_id, tx_opener=tx_opener))["leaderboard"]) == 3

@@ -18,7 +18,7 @@ from typing import Any, AsyncContextManager, Optional
 
 from monika.application.scheduler._guardian_threat_friday import (
     check_friday_close_protection as _check_friday_close_protection_helper,
-    evaluate_position_threat_with_jev as _evaluate_position_threat_with_jev_helper,
+    evaluate_position_threat_with_decision_model as _evaluate_position_threat_with_decision_model_helper,
     handle_threat_policy as _handle_threat_policy_helper,
     on_tick as _on_tick_helper,
 )
@@ -205,7 +205,7 @@ class PositionGuardian:
 
             actions_taken = []
 
-            # Fast-path Jev Threat Assessment for active positions (sub-100ms)
+            # Fast-path Decision Model Threat Assessment for active positions (sub-100ms)
             for pos in open_positions:
                 raw_ov = getattr(pos, "trailing_override_json", None)
                 if isinstance(raw_ov, str) and raw_ov:
@@ -263,10 +263,10 @@ class PositionGuardian:
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
 
-                    threat = await self.evaluate_position_threat_with_jev(pos, current_price=cur_px)
+                    threat = await self.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
                     if threat and (threat.get("sl_threat_level", 0) >= 3 or threat.get("adverse_momentum") is True):
                         logger.warning(
-                            f"[PositionGuardian] Jev flagged elevated adverse threat on {pos.symbol} "
+                            f"[PositionGuardian] Decision Model flagged elevated adverse threat on {pos.symbol} "
                             f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
                         )
                         threat_policy = (
@@ -276,8 +276,10 @@ class PositionGuardian:
                         )
                         if threat_policy in ("approval_then_tighten", "auto_tighten_sl") and cur_px is not None:
                             await self._handle_threat_policy(pos, float(cur_px), str(threat_policy), actions_taken)
-                except Exception as jev_threat_err:
-                    logger.debug(f"[PositionGuardian] Jev position threat check skipped: {jev_threat_err}")
+                except Exception as decision_threat_err:
+                    logger.debug(
+                        f"[PositionGuardian] Decision Model position threat check skipped: {decision_threat_err}"
+                    )
 
             if upcoming_events:
                 import json as _json
@@ -538,9 +540,11 @@ class PositionGuardian:
         """EventBus subscriber handler for TickPriceEvent."""
         await _on_tick_helper(self, event)
 
-    async def evaluate_position_threat_with_jev(self, position: Any, current_price: Optional[float] = None) -> dict:
-        """Sub-100ms real-time position threat assessment via TypeSafe Jev System One."""
-        return await _evaluate_position_threat_with_jev_helper(self, position, current_price=current_price)
+    async def evaluate_position_threat_with_decision_model(
+        self, position: Any, current_price: Optional[float] = None
+    ) -> dict:
+        """Sub-100ms real-time position threat assessment via Decision Model."""
+        return await _evaluate_position_threat_with_decision_model_helper(self, position, current_price=current_price)
 
     async def _handle_threat_policy(
         self,

@@ -553,9 +553,13 @@ Monika/
 │       │   ├── benchmark/
 │       │   │   ├── fixtures/
 │       │   │   │   ├── debate/
+│       │   │   │   │   ├── decision_debate_micro_clash.json
 │       │   │   │   │   ├── eurusd_dialectical_clash.json
-│       │   │   │   │   ├── jev_debate_micro_clash.json
 │       │   │   │   │   └── stage2_adjudication_conflict.json
+│       │   │   │   ├── decision_model/
+│       │   │   │   │   ├── decision_confluence_gate_state.json
+│       │   │   │   │   ├── decision_reflex_suite.json
+│       │   │   │   │   └── decision_session_timing_state.json
 │       │   │   │   ├── macro/
 │       │   │   │   │   ├── cot_institutional_report.json
 │       │   │   │   │   ├── economic_calendar_week.json
@@ -593,11 +597,12 @@ Monika/
 │       │   │   │   │   ├── pattern_historical_match_case.json
 │       │   │   │   │   ├── sentiment_cot_retail_matrix.json
 │       │   │   │   │   └── technical_multi_tf_indicators.json
-│       │   │   │   ├── system1_jev/
-│       │   │   │   │   ├── jev_confluence_gate_state.json
-│       │   │   │   │   ├── jev_reflex_suite.json
-│       │   │   │   │   └── jev_session_timing_state.json
 │       │   │   │   ├── _market_snapshot_2026_09.json
+│       │   │   │   ├── decision_exit_prescreen_gbpusd.json
+│       │   │   │   ├── decision_news_breaking_iran.json
+│       │   │   │   ├── decision_position_guard_xauusd.json
+│       │   │   │   ├── decision_stage2_prescreen_eurusd.json
+│       │   │   │   ├── decision_trigger_stale_eurusd.json
 │       │   │   │   ├── macro_dxy_eur_divergence.json
 │       │   │   │   ├── macro_fomc_blackout.json
 │       │   │   │   ├── metadata.json
@@ -615,11 +620,6 @@ Monika/
 │       │   │   │   ├── risk_eurusd_spread_spike.json
 │       │   │   │   ├── risk_portfolio_max_heat.json
 │       │   │   │   ├── risk_xauusd_high_vix_defensive.json
-│       │   │   │   ├── s1_exit_prescreen_gbpusd.json
-│       │   │   │   ├── s1_news_breaking_iran.json
-│       │   │   │   ├── s1_position_guard_xauusd.json
-│       │   │   │   ├── s1_stage2_prescreen_eurusd.json
-│       │   │   │   ├── s1_trigger_stale_eurusd.json
 │       │   │   │   ├── smc_eurusd_h1_bull_displacement.json
 │       │   │   │   ├── smc_gbpusd_h1_choppy_trap.json
 │       │   │   │   └── smc_xauusd_m15_bear_sweep.json
@@ -639,6 +639,7 @@ Monika/
 │       │   │   ├── alpha_arena.py
 │       │   │   ├── config.py
 │       │   │   ├── db_access.py
+│       │   │   ├── decision_model_scorer.py
 │       │   │   ├── deterministic.py
 │       │   │   ├── fixture_loader.py
 │       │   │   ├── invoker.py
@@ -647,7 +648,6 @@ Monika/
 │       │   │   ├── prompt_evolution.py
 │       │   │   ├── report.py
 │       │   │   ├── runner.py
-│       │   │   ├── system_one_scorer.py
 │       │   │   ├── token_drift_tracker.py
 │       │   │   └── trade_trajectory_logger.py
 │       │   ├── calibration/
@@ -1037,18 +1037,18 @@ Monika/
 │       │   │   └── rust_bridge.py
 │       │   ├── primitives/
 │       │   │   ├── __init__.py
-│       │   │   ├── _jev_batch.py
-│       │   │   ├── _jev_builders_core.py
-│       │   │   ├── _jev_builders_risk.py
+│       │   │   ├── _decision_batch.py
+│       │   │   ├── _decision_builders_core.py
+│       │   │   ├── _decision_builders_risk.py
 │       │   │   ├── bounded_lru_cache.py
 │       │   │   ├── clock.py
 │       │   │   ├── compaction.py
 │       │   │   ├── constants.py
 │       │   │   ├── content_distiller.py
 │       │   │   ├── currency_tags.py
+│       │   │   ├── decision_primitives.py
 │       │   │   ├── event_bus.py
 │       │   │   ├── file_lock.py
-│       │   │   ├── jev_primitives.py
 │       │   │   ├── prompt_primitives.py
 │       │   │   ├── retry.py
 │       │   │   ├── tick_coalescer.py
@@ -3249,13 +3249,13 @@ Monika/
 │   │   │   │   ├── test_alpha_discovery_scheduler.py
 │   │   │   │   ├── test_backtest_ground_truth_and_synthesis.py
 │   │   │   │   ├── test_cron_nlp_and_worker.py
+│   │   │   │   ├── test_decision_news_classifier.py
 │   │   │   │   ├── test_digest_slice_scheduler.py
 │   │   │   │   ├── test_emergency_kill_switch_remediation.py
 │   │   │   │   ├── test_event_driven_harness.py
 │   │   │   │   ├── test_execution_broker_routing.py
 │   │   │   │   ├── test_execution_orchestration.py
 │   │   │   │   ├── test_friday_gap_protection.py
-│   │   │   │   ├── test_jev_news_classifier.py
 │   │   │   │   ├── test_macro_data_scheduler.py
 │   │   │   │   ├── test_market_data_scheduler.py
 │   │   │   │   ├── test_news_watcher.py
@@ -3364,12 +3364,12 @@ Monika/
 │   │   │   │   └── test_event_loop_and_shutdown.py
 │   │   │   ├── primitives/
 │   │   │   │   ├── test_2_remediation.py
+│   │   │   │   ├── test_decision_schema_invariance.py
+│   │   │   │   ├── test_decision_verifiers_and_builders.py
 │   │   │   │   ├── test_event_bus.py
 │   │   │   │   ├── test_event_bus_enhancements.py
 │   │   │   │   ├── test_execution_remediation_invariants.py
 │   │   │   │   ├── test_fuzzy_and_confirm.py
-│   │   │   │   ├── test_jev_schema_invariance.py
-│   │   │   │   ├── test_jev_verifiers_and_builders.py
 │   │   │   │   ├── test_multiagent_and_delegation.py
 │   │   │   │   ├── test_pretrade_gate.py
 │   │   │   │   ├── test_primitives_full_coverage.py

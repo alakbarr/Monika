@@ -178,29 +178,29 @@ HISTORICAL MATCH ATTRIBUTES:
         )
 
         try:
-            from monika.core.primitives.jev_primitives import build_pattern_context_questions
+            from monika.core.primitives.decision_primitives import build_pattern_context_questions
 
-            jev_q = build_pattern_context_questions(symbol=symbol, match_date_str=match_date_str)
+            decision_q = build_pattern_context_questions(symbol=symbol, match_date_str=match_date_str)
 
             async with asyncio.timeout(12.0):
                 resp = await llm_client.classify_json(
                     prompt=prompt,
                     system_prompt=PATTERN_VERIFIER_SYSTEM_PROMPT,
                     schema=VERDICT_JSON_SCHEMA,
-                    jev_questions=jev_q,
+                    decision_questions=decision_q,
                 )
 
             if not resp or not isinstance(resp, dict):
                 raise ValueError("Empty or invalid response from context verifier")
 
             relevance = str(resp.get("relevance", "medium"))
-            if "adjustment_level" in resp or "_jev_model" in resp:
+            if "adjustment_level" in resp or "_decision_model" in resp:
                 lvl = str(resp.get("adjustment_level", "standard_weight")).lower()
                 weight_map = {"full_weight": 1.0, "standard_weight": 0.8, "reduced_weight": 0.5, "minimal_weight": 0.2}
                 adj = weight_map.get(lvl, 0.8)
                 is_sim = resp.get("is_macro_driver_similar", True)
                 reason = (
-                    f"Jev System One macro comparability: relevance={relevance}, macro_similar={is_sim}, weight={adj}"
+                    f"Decision Model macro comparability: relevance={relevance}, macro_similar={is_sim}, weight={adj}"
                 )
             else:
                 adj = float(resp.get("adjustment_factor", 0.8))

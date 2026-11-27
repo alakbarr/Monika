@@ -2,9 +2,9 @@ import pytest
 from unittest import mock
 from datetime import datetime, timezone
 
-from typesafe_sdk import SystemOneResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer, Usage
-from monika.core.primitives.jev_primitives import (
-    parse_jev_response_to_dict,
+from typesafe_sdk import SystemOneResponse as DecisionResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer, Usage
+from monika.core.primitives.decision_primitives import (
+    parse_decision_response_to_dict,
     build_fundamental_verifier_questions,
     build_news_classification_verify_questions,
     build_digest_consistency_questions,
@@ -16,12 +16,12 @@ from monika.core.primitives.jev_primitives import (
     build_adversarial_check_questions,
     build_shadow_check_questions,
     build_adjudication_questions,
-    classify_news_batch_with_jev,
+    classify_news_batch_with_decision_model,
 )
 
 
 def test_all_new_question_builders():
-    """Verify all newly created Jev question builders construct expected primitives."""
+    """Verify all newly created Decision Model question builders construct expected primitives."""
     fund_q = build_fundamental_verifier_questions()
     assert "internally_consistent" in fund_q
     assert "contradiction_bias_vs_narrative" in fund_q
@@ -92,7 +92,7 @@ def test_shadow_and_adjudication_updated_builders():
 
 def test_dynamic_agreement_pct_not_hardcoded():
     """Verify agreement_pct is computed dynamically from confidence distribution, not hardcoded 85.0."""
-    resp = SystemOneResponse(
+    resp = DecisionResponse(
         model="jev-1.13.0",
         usage=Usage(input_tokens=100, output_tokens=0),
         answers={
@@ -101,7 +101,7 @@ def test_dynamic_agreement_pct_not_hardcoded():
             "bias_GBP": ChoiceAnswer(choice="neutral", confidence=0.60, probabilities={"neutral": 0.60}),
         },
     )
-    result = parse_jev_response_to_dict(resp)
+    result = parse_decision_response_to_dict(resp)
     assert "currency_bias" in result
     assert result["currency_bias"]["USD"] == "bullish"
     # Average of (0.50 + 0.40 + 0.60) / 3 = 0.50 -> 50.0%
@@ -121,7 +121,7 @@ async def test_classify_news_batch_with_key_asset_classes():
     mock_item.fetched_at = datetime.now(timezone.utc)
 
     mock_client = mock.AsyncMock()
-    mock_client.system_one.return_value = SystemOneResponse(
+    mock_client.decide.return_value = DecisionResponse(
         model="jev-1.13.0",
         usage=Usage(input_tokens=80, output_tokens=0),
         answers={
@@ -135,7 +135,7 @@ async def test_classify_news_batch_with_key_asset_classes():
         },
     )
 
-    results = await classify_news_batch_with_jev(
+    results = await classify_news_batch_with_decision_model(
         client=mock_client, batch=[mock_item], now_utc=datetime.now(timezone.utc)
     )
 
@@ -145,18 +145,18 @@ async def test_classify_news_batch_with_key_asset_classes():
     assert item_res["impact"] == "BREAKING"
     assert item_res["key_asset_class"] == "forex"
     assert "RISK_ON" in item_res["sentiments"]
-    assert item_res["_is_jev"] is True
+    assert item_res["_is_decision_model"] is True
 
 
 @pytest.mark.asyncio
-async def test_position_guardian_jev_threat():
-    """Verify PositionGuardian evaluate_position_threat_with_jev evaluates threat without errors."""
+async def test_position_guardian_decision_threat():
+    """Verify PositionGuardian evaluate_position_threat_with_decision_model evaluates threat without errors."""
     from monika.application.scheduler.position_guardian import PositionGuardian
 
     settings = {
         "llm": {
             "task_roles": {
-                "jev_position_guard": {
+                "decision_position_guard": {
                     "primary": "jev-latest",
                     "fallback_1": "gemini-3.5-flash-lite",
                 }
@@ -182,7 +182,114 @@ async def test_position_guardian_jev_threat():
         }
         mock_factory.return_value = mock_client
 
-        threat = await guardian.evaluate_position_threat_with_jev(mock_pos, current_price=2655.0)
+        threat = await guardian.evaluate_position_threat_with_decision_model(mock_pos, current_price=2655.0)
         assert threat.get("adverse_momentum") is False
         assert threat.get("sl_threat_level") == 1
         assert threat.get("should_tighten_stop") is False
+
+
+def test_decision_primitives_normalization_parsing_and_criteria_edge_cases():
+    """Cover criteria extraction, strict normalization validation, score bounds, and response parsing fallbacks."""
+    from types import SimpleNamespace
+
+    from monika.core.primitives.decision_primitives import (
+        Choice,
+        DecisionResponse,
+        Noul,
+        Score,
+        ScoreAnswer,
+        Usage,
+        _extract_noul_criteria_pair,
+        normalize_decisions_questions,
+        parse_decision_response_to_dict,
+        parse_decisions_json_response,
+    )
+
+    class _Omit:
+        pass
+
+    # Rename class dynamically so type(val).__name__.lower() == "omit"
+    _Omit.__name__ = "Omit"
+    assert _extract_noul_criteria_pair(SimpleNamespace(true=True, false=_Omit())) == (None, None)
+
+    # Dict score with non-int mapping keys and list/tuple range
+    norm_dict = normalize_decisions_questions(
+        {
+            "score_bad_keys": {"type": "score", "instructions": "Rate", "criteria": {"high": "Strong", "low": "Weak"}},
+            "score_range": {"type": "score", "instructions": "Band", "range": [1, 3]},
+            "noul_no_fold": {"type": "noul", "instructions": "No fold"},
+        },
+        fold_noul_criteria=False,
+    )
+    assert norm_dict["score_bad_keys"]["criteria"] == ["Strong", "Weak"]
+    assert norm_dict["score_range"]["criteria"] == ["Level 1", "Level 2", "Level 3"]
+    assert norm_dict["noul_no_fold"] == {"type": "noul", "instructions": "No fold"}
+
+    # Folded noul criteria combinations + duck-typed object without non-noul criteria
+    norm_folded = normalize_decisions_questions(
+        {
+            "noul_none": {"type": "noul", "instructions": "No crit"},
+            "noul_false_only": {"type": "noul", "instructions": "Only false", "criteria": {"false": "Invalid"}},
+            "noul_true_only": {"type": "noul", "instructions": "Only true", "criteria": {"true": "Valid"}},
+            "sdk_noul_true": Noul(instructions="SDK T", criteria={"true": "Yes T"}),
+            "sdk_noul_false": Noul(instructions="SDK F", criteria={"false": "No F"}),
+            "duck_noul": SimpleNamespace(instructions="Duck", type="noul", criteria={"true": "Ignored"}),
+        },
+        fold_noul_criteria=True,
+    )
+    assert norm_folded["noul_none"]["instructions"] == "No crit"
+    assert "False/No criteria: Invalid" in norm_folded["noul_false_only"]["instructions"]
+    assert "True/Yes criteria: Valid" in norm_folded["noul_true_only"]["instructions"]
+    assert "True/Yes criteria: Yes T" in norm_folded["sdk_noul_true"]["instructions"]
+    assert "False/No criteria: No F" in norm_folded["sdk_noul_false"]["instructions"]
+    assert norm_folded["duck_noul"] == {"type": "noul", "instructions": "Duck"}
+
+    # Strict validation for Choice and Score SDK primitives + non-int Score criteria mapping
+    with pytest.raises(ValueError, match="at least 2 criteria options"):
+        normalize_decisions_questions({"bad_c": Choice(instructions="Pick", criteria={"a": "only"})}, strict=True)
+    with pytest.raises(ValueError, match="at least 2 rubric levels"):
+        normalize_decisions_questions({"bad_s": Score(instructions="Rate", criteria=["only"])}, strict=True)
+    score_map_sdk = Score(instructions="Rate", criteria={"alpha": "First", "beta": "Second"})
+    assert normalize_decisions_questions({"s_map": score_map_sdk})["s_map"]["criteria"] == ["First", "Second"]
+
+    # Score offset without maximum bound in schema
+    resp = DecisionResponse(
+        model="gemini-decision-1",
+        answers={
+            "conviction": ScoreAnswer(
+                score=2.0, confidence=0.88, legend={0: "low", 1: "high"}, probabilities={0: 0.1, 1: 0.9}
+            ),
+        },
+        usage=Usage(input_tokens=10, output_tokens=1),
+    )
+    parsed_dict = parse_decision_response_to_dict(
+        resp,
+        schema={"type": "object", "properties": {"conviction": {"type": "number", "minimum": 1}}},
+    )
+    assert parsed_dict["conviction"] == pytest.approx(3.0)
+
+    # Raw JSON response error & fallback branches
+    with pytest.raises(ValueError, match="missing valid 'answers'"):
+        parse_decisions_json_response({"answers": "bad"}, default_model="fallback-m")
+
+    parsed_json = parse_decisions_json_response(
+        {
+            "answers": {
+                "skip_me": "not-a-dict",
+                "s_nonmap": {"type": "score", "score": 1.0, "confidence": 0.9, "legend": "bad", "probabilities": "bad"},
+                "s_badkeys": {
+                    "type": "score",
+                    "score": 2.0,
+                    "confidence": 0.75,
+                    "legend": {"bad": "x", "1": "ok"},
+                    "probabilities": {"bad": 0.2, "1": 0.8},
+                },
+            },
+            "usage": "not-a-mapping",
+        },
+        default_model="fallback-m",
+    )
+    assert isinstance(parsed_json.answers["s_badkeys"], ScoreAnswer)
+    assert parsed_json.answers["s_badkeys"].legend == {1: "ok"}
+    assert parsed_json.answers["s_badkeys"].probabilities == {1: 0.8}
+    assert parsed_json.usage.input_tokens == 0

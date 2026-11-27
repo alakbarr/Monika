@@ -92,8 +92,8 @@ class ChatAgent(
         role_research = "chat_interactive_pro" if is_cli else "deep_research"
         self._client_research = get_client_for_task(role_research, settings)
 
-        # Client for quick intent tier routing (Jev System One sub-100ms)
-        self._client_intent = get_client_for_task("jev_telegram_intent", settings)
+        # Client for quick intent tier routing (Decision Model sub-100ms)
+        self._client_intent = get_client_for_task("decision_telegram_intent", settings)
 
         # Backward compatibility aliases
         self._gemini_lite = self._client_lite

@@ -395,16 +395,16 @@ class OpenRouterProvider(OpenAIProvider):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[dict]:
-        jev_questions = kwargs.get("jev_questions")
-        if jev_questions and not schema:
-            from monika.core.primitives.jev_primitives import (
-                jev_questions_to_schema,
-                list_to_jev_questions,
+        decision_questions = kwargs.get("decision_questions")
+        if decision_questions and not schema:
+            from monika.core.primitives.decision_primitives import (
+                decision_questions_to_schema,
+                list_to_decision_questions,
             )
 
-            if isinstance(jev_questions, list):
-                jev_questions = list_to_jev_questions(jev_questions)
-            schema = jev_questions_to_schema(jev_questions)
+            if isinstance(decision_questions, list):
+                decision_questions = list_to_decision_questions(decision_questions)
+            schema = decision_questions_to_schema(decision_questions)
             state = kwargs.get("state")
             if not prompt and state:
                 state_str = json.dumps(state, default=str)

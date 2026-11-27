@@ -106,16 +106,17 @@ class FallbackClientWrapper(BaseLLMClient):
 
     @property
     def supports_native_decisions(self) -> bool:
-        """Return True when the configured primary slot is a native System One decision engine."""
+        """Return True when the configured primary slot is a native Decision Model engine."""
         from monika.core.analytics.gemini_model_families import is_gemini_decision_model
         from monika.infrastructure.providers.capabilities import get_model_capabilities
 
-        primary_model = self.primary or self.model
-        if is_gemini_decision_model(primary_model):
+        target_model = self.primary or self.model
+        if is_gemini_decision_model(target_model):
             return True
-        if self.provider_name == "typesafe":
-            return True
-        return bool(get_model_capabilities(primary_model).supports_native_decisions)
+        lowered = str(target_model or "").lower()
+        if lowered.startswith("openrouter/"):
+            return "gpt-6-luna-decisions" in lowered
+        return bool(get_model_capabilities(target_model).supports_native_decisions)
 
     @property
     def provider_name(self) -> str:
@@ -368,10 +369,8 @@ class FallbackClientWrapper(BaseLLMClient):
             call_kwargs["max_tokens"] = max_tokens
         return await self._execute_with_fallback("classify_json", prompt, **call_kwargs)
 
-    async def system_one(self, state: Any, questions: dict, timeout: float = 15.0, **kwargs: Any) -> Any:
-        return await self._execute_with_fallback(
-            "system_one", state=state, questions=questions, timeout=timeout, **kwargs
-        )
+    async def decide(self, state: Any, questions: dict, timeout: float = 15.0, **kwargs: Any) -> Any:
+        return await self._execute_with_fallback("decide", state=state, questions=questions, timeout=timeout, **kwargs)
 
     async def run_tool_agent(
         self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None, **kwargs

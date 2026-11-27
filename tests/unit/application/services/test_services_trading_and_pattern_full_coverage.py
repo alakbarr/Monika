@@ -1383,7 +1383,7 @@ async def test_pattern_similarity_suite_full_coverage(monkeypatch: pytest.Monkey
                 if self.idx == 1:
                     return {
                         "relevance": "high",
-                        "_jev_model": "sys1",
+                        "_decision_model": "sys1",
                         "adjustment_level": "reduced_weight",
                         "is_macro_driver_similar": True,
                     }
@@ -1396,7 +1396,9 @@ async def test_pattern_similarity_suite_full_coverage(monkeypatch: pytest.Monkey
                     }
                 return "not-a-dict"
 
-        monkeypatch.setattr("monika.core.primitives.jev_primitives.build_pattern_context_questions", lambda **kw: ["q"])
+        monkeypatch.setattr(
+            "monika.core.primitives.decision_primitives.build_pattern_context_questions", lambda **kw: ["q"]
+        )
         monkeypatch.setattr(
             "monika.core.security.prompt_injection_scanner.PromptInjectionScanner.scan",
             lambda txt: SimpleNamespace(is_threat=True, score=0.9),

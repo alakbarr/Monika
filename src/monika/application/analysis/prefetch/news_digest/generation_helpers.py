@@ -241,22 +241,28 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
             "If none, return has_contradictions=false with empty list."
         )
         try:
-            # Jev System One fast gating: check if digest is clean in sub-100ms
+            # Decision Model fast gating: check if digest is clean in sub-100ms
             try:
-                from monika.core.primitives.jev_primitives import build_digest_consistency_questions
+                from monika.core.primitives.decision_primitives import build_digest_consistency_questions
 
-                jev_client = None
-                if getattr(self._verifier, "provider_name", None) == "typesafe":
-                    jev_client = self._verifier
+                decision_client = None
+                if (
+                    getattr(self._verifier, "supports_native_decisions", False) is True
+                    or getattr(self._verifier, "provider_name", None) == "typesafe"
+                ):
+                    decision_client = self._verifier
                 elif isinstance(self.settings, dict) and self.settings.get("typesafe", {}).get("enabled"):
                     cand = get_client_for_task("news_classification_verifier", self.settings)
-                    if getattr(cand, "provider_name", None) == "typesafe":
-                        jev_client = cand
+                    if (
+                        getattr(cand, "supports_native_decisions", False) is True
+                        or getattr(cand, "provider_name", None) == "typesafe"
+                    ):
+                        decision_client = cand
 
-                if jev_client and hasattr(jev_client, "classify_json"):
+                if decision_client and hasattr(decision_client, "classify_json"):
                     gating_q = build_digest_consistency_questions()
-                    gate_res = await jev_client.classify_json(
-                        prompt="", state=digest_text[:3000], jev_questions=gating_q
+                    gate_res = await decision_client.classify_json(
+                        prompt="", state=digest_text[:3000], decision_questions=gating_q
                     )
                     if (
                         isinstance(gate_res, dict)
@@ -264,11 +270,11 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
                         and gate_res.get("contradiction_severity") in ("none", "low", None)
                     ):
                         logger.info(
-                            "[NewsDigest] Jev System One verified digest consistency (no contradictions) — skipping LLM verifier"
+                            "[NewsDigest] Decision Model verified digest consistency (no contradictions) — skipping Generation Model verifier"
                         )
                         return {"has_contradictions": False, "contradictions": []}
-            except Exception as jev_gate_err:
-                logger.debug(f"Digest Jev gating check bypassed: {jev_gate_err}")
+            except Exception as decision_gate_err:
+                logger.debug(f"Digest Decision Model gating check bypassed: {decision_gate_err}")
 
             verifier_sys = PromptCompiler.compile_role_system_prompt(
                 NEWS_DIGEST_VERIFIER_SYSTEM_PROMPT,

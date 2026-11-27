@@ -20,7 +20,7 @@ from monika.application.analysis.validators.adjudication_verifier import (
     ADJUDICATION_SYSTEM_PROMPT,
 )
 from monika.application.analysis.validators.output_verifier import OutputVerifier
-from monika.core.primitives.jev_primitives import build_adjudication_questions
+from monika.core.primitives.decision_primitives import build_adjudication_questions
 from monika.infrastructure.database.models import FundamentalBrief
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
@@ -230,7 +230,7 @@ async def test_resolve_adopted_bracket_persists_in_entry_condition_and_skips_che
 
 
 def test_canonical_tier0_anchor_and_context_builder_calibration() -> None:
-    """Verify CANONICAL_TIER0_ANCHOR, ContextBuilder, AdjudicationVerifier, and jev_primitives calibration."""
+    """Verify CANONICAL_TIER0_ANCHOR, ContextBuilder, AdjudicationVerifier, and decision_primitives calibration."""
     anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR
     assert "unanimous specialist consensus" not in anchor.lower()
     assert "Institutional Synergy" in anchor
@@ -250,7 +250,7 @@ def test_canonical_tier0_anchor_and_context_builder_calibration() -> None:
     assert "UNCROWDED_INSTITUTIONAL_SYNERGY" in ADJUDICATION_SYSTEM_PROMPT
     assert "CROWDED_TECH_SENT_TRAP_VS_MACRO" in ADJUDICATION_SYSTEM_PROMPT
 
-    jev_q = build_adjudication_questions()
-    verdict_q = jev_q["verdict"]
+    decision_q = build_adjudication_questions()
+    verdict_q = decision_q["verdict"]
     assert "UNCROWDED_INSTITUTIONAL_SYNERGY" in verdict_q.instructions
     assert "CROWDED_TECH_SENT_TRAP_VS_MACRO" in verdict_q.instructions

@@ -1,22 +1,31 @@
 """
-TypeSafe Jev Primitives & Question Builders for Quantitative Trading Agent.
+Decision Model Primitives & Question Builders for Quantitative Trading Agent.
 
-Bridges existing JSON schemas and agent workflows into TypeSafe Jev System One
-decision primitives (Choice, Score, Noul).
+Bridges existing JSON schemas and agent workflows into structured Decision Model
+primitives (Choice, Score, Noul).
 """
 
 from collections.abc import Mapping
 import logging
 from typing import Any, Union
 
-from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score, ScoreAnswer, SystemOneResponse, Usage
+from typesafe_sdk import (
+    Choice,
+    ChoiceAnswer,
+    Noul,
+    NoulAnswer,
+    Score,
+    ScoreAnswer,
+    SystemOneResponse as DecisionResponse,
+    Usage,
+)
 
-from monika.core.primitives._jev_batch import (
+from monika.core.primitives._decision_batch import (
     _DATA_POINT_REGEX,
     _MONIKA_ASSETS,
-    classify_news_batch_with_jev,
+    classify_news_batch_with_decision_model,
 )
-from monika.core.primitives._jev_builders_core import (
+from monika.core.primitives._decision_builders_core import (
     build_adjudication_questions,
     build_digest_consistency_questions,
     build_fundamental_verifier_questions,
@@ -31,7 +40,7 @@ from monika.core.primitives._jev_builders_core import (
     build_shadow_check_questions,
     build_telegram_intent_questions,
 )
-from monika.core.primitives._jev_builders_risk import (
+from monika.core.primitives._decision_builders_risk import (
     build_adversarial_check_questions,
     build_aggressive_risk_questions,
     build_confluence_gate_questions,
@@ -50,13 +59,13 @@ from monika.core.primitives._jev_builders_risk import (
     build_trigger_validator_questions,
 )
 
-logger = logging.getLogger("TradingAgent.JevPrimitives")
+logger = logging.getLogger("TradingAgent.DecisionPrimitives")
 
 
-def schema_to_jev_questions(schema: dict, base_prompt: str = "") -> dict[str, Union[Choice, Score, Noul]]:
+def schema_to_decision_questions(schema: dict, base_prompt: str = "") -> dict[str, Union[Choice, Score, Noul]]:
     """
     Dynamically converts a JSON Schema (commonly passed to classify_json)
-    into a dictionary of TypeSafe Jev Questions (Choice, Score, Noul).
+    into a dictionary of Decision Model Questions (Choice, Score, Noul).
     """
     questions: dict[str, Union[Choice, Score, Noul]] = {}
     if not isinstance(schema, dict):
@@ -134,16 +143,16 @@ def schema_to_jev_questions(schema: dict, base_prompt: str = "") -> dict[str, Un
     return questions
 
 
-def jev_questions_to_schema(
+def decision_questions_to_schema(
     questions: Mapping[str, Any],
     *,
     include_reasoning_trace: bool = False,
 ) -> dict:
     """
-    Reverse schema synthesis: transforms a dictionary of TypeSafe Jev Questions (Choice, Score, Noul)
-    into a strictly validated JSON Schema suitable for fallback LLMs (Gemini, Groq, Anthropic).
+    Reverse schema synthesis: transforms a dictionary of Decision Model Questions (Choice, Score, Noul)
+    into a strictly validated JSON Schema suitable for fallback Generation Models (Gemini, Groq, Anthropic).
 
-    When include_reasoning_trace=True (used for non-TypeSafe thinking=0 / COMPACT fallbacks),
+    When include_reasoning_trace=True (used for Generation Model thinking=0 / COMPACT fallbacks),
     prepends an `evidence_trace` array field before boolean/enum decision fields so models cite
     verified observations before committing to a verdict.
     """
@@ -201,8 +210,8 @@ def jev_questions_to_schema(
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
 
-def list_to_jev_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]:
-    """Convert a list of question specifications into a dictionary of Jev Questions."""
+def list_to_decision_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]:
+    """Convert a list of question specifications into a dictionary of Decision Model Questions."""
     q_dict: dict[str, Union[Choice, Score, Noul]] = {}
     if not isinstance(questions_list, list):
         return q_dict
@@ -230,11 +239,11 @@ def list_to_jev_questions(questions_list: list) -> dict[str, Union[Choice, Score
     return q_dict
 
 
-def parse_jev_response_to_dict(
-    response: SystemOneResponse, schema: dict | None = None, default_confidence_threshold: float = 0.7
+def parse_decision_response_to_dict(
+    response: DecisionResponse, schema: dict | None = None, default_confidence_threshold: float = 0.7
 ) -> dict[str, Any]:
     """
-    Transforms a Jev SystemOneResponse into the standard dict expected by classify_json callers.
+    Transforms a DecisionResponse into the standard dict expected by classify_json callers.
     Preserves confidence scores and probabilities under metadata keys.
     """
     result: dict[str, Any] = {}
@@ -313,7 +322,7 @@ def parse_jev_response_to_dict(
     result["_confidences"] = confidences
     result["_probabilities"] = probabilities
     result["_is_high_confidence"] = overall_confidence >= default_confidence_threshold
-    result["_jev_model"] = response.model
+    result["_decision_model"] = response.model
 
     return result
 
@@ -451,8 +460,8 @@ def parse_decisions_json_response(
     data: Mapping[str, Any],
     *,
     default_model: str,
-) -> SystemOneResponse:
-    """Parse Google / OpenRouter Decisions API JSON into a canonical SystemOneResponse."""
+) -> DecisionResponse:
+    """Parse Google / OpenRouter Decisions API JSON into a canonical DecisionResponse."""
     raw_answers = data.get("answers")
     if not isinstance(raw_answers, Mapping):
         raise ValueError("Decisions API response missing valid 'answers' object.")
@@ -502,7 +511,7 @@ def parse_decisions_json_response(
         usage_data = {}
     in_tok = int(usage_data.get("total_input_tokens", usage_data.get("input_tokens", 0)) or 0)
     out_tok = int(usage_data.get("total_output_tokens", usage_data.get("output_tokens", 0)) or 0)
-    return SystemOneResponse(
+    return DecisionResponse(
         model=str(data.get("model") or default_model),
         answers=answers,
         usage=Usage(input_tokens=in_tok, output_tokens=out_tok),
@@ -510,7 +519,7 @@ def parse_decisions_json_response(
 
 
 def is_high_confidence(result: dict[str, Any], min_confidence: float = 0.70) -> bool:
-    """Helper to check if a Jev result satisfies a confidence threshold."""
+    """Helper to check if a Decision Model result satisfies a confidence threshold."""
     if not isinstance(result, dict):
         return False
     conf = result.get("_confidence", 1.0)
@@ -520,11 +529,12 @@ def is_high_confidence(result: dict[str, Any], min_confidence: float = 0.70) -> 
 __all__ = [
     "Choice",
     "ChoiceAnswer",
+    "DecisionResponse",
     "Noul",
     "NoulAnswer",
     "Score",
     "ScoreAnswer",
-    "SystemOneResponse",
+    "Usage",
     "_DATA_POINT_REGEX",
     "_MONIKA_ASSETS",
     "build_adjudication_questions",
@@ -556,12 +566,12 @@ __all__ = [
     "build_thinking_tier_questions",
     "build_trade_risk_questions",
     "build_trigger_validator_questions",
-    "classify_news_batch_with_jev",
+    "classify_news_batch_with_decision_model",
+    "decision_questions_to_schema",
     "is_high_confidence",
-    "jev_questions_to_schema",
-    "list_to_jev_questions",
+    "list_to_decision_questions",
     "normalize_decisions_questions",
+    "parse_decision_response_to_dict",
     "parse_decisions_json_response",
-    "parse_jev_response_to_dict",
-    "schema_to_jev_questions",
+    "schema_to_decision_questions",
 ]

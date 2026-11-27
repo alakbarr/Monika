@@ -1,5 +1,5 @@
 """
-Batch News Classification with TypeSafe Jev System One.
+Batch News Classification with Decision Models.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from typesafe_sdk import Choice, Noul, Score
 
 from monika.core.primitives.currency_tags import extract_currency_tags
 
-logger = logging.getLogger("TradingAgent.JevPrimitives")
+logger = logging.getLogger("TradingAgent.DecisionPrimitives")
 
 _DATA_POINT_REGEX = re.compile(
     r"(?:"
@@ -30,7 +30,7 @@ _DATA_POINT_REGEX = re.compile(
 _MONIKA_ASSETS = ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC"]
 
 
-async def classify_news_batch_with_jev(
+async def classify_news_batch_with_decision_model(
     client: Any,
     batch: list,
     now_utc: Any,
@@ -39,34 +39,37 @@ async def classify_news_batch_with_jev(
     min_confidence: float = 0.60,
 ) -> list[dict[str, Any]] | None:
     """
-    Classifies a batch of NewsItem instances using TypeSafe Jev System One in parallel.
-    Option C: Hybrid Jev System 1 Triage + Gemini Escalation.
+    Classifies a batch of NewsItem instances using a Decision Model in parallel.
+    Hybrid Decision Model triage + Generation Model escalation.
     Returns list of dicts conforming to NEWS_CLASSIFICATION_SCHEMA for items meeting min_confidence.
-    Returns None only if Jev is unavailable or 0 items pass (triggering full LLM fallback).
+    Returns None only if Decision Model is unavailable or 0 items pass (triggering full Generation Model fallback).
     Partial successes (e.g. 8/10 items) are returned directly so Monika micro-retry escalates
-    only the omitted items to Gemini Flash Lite.
+    only the omitted items to a fast Generation Model.
     """
     calendar_priors = calendar_priors or {}
 
     client_dict = getattr(client, "__dict__", {})
-    if "classify_json" in client_dict and "system_one" not in client_dict:
+    if "classify_json" in client_dict and "decide" not in client_dict:
         return None
 
-    raw_jev = client
+    if getattr(client, "supports_native_decisions", None) is False:
+        return None
+
+    raw_decision_client = client
     is_double = hasattr(client, "_mock_children") or hasattr(client, "_mock_return_value")
     use_wrapper_directly = (
-        not is_double and hasattr(client, "system_one") and getattr(client, "supports_native_decisions", False) is True
+        not is_double and hasattr(client, "decide") and getattr(client, "supports_native_decisions", False) is True
     )
     if not is_double and not use_wrapper_directly:
         try:
             if hasattr(type(client), "_get_client"):
                 resolved_c = client._get_client()
                 if resolved_c is not None:
-                    raw_jev = resolved_c
-                    if hasattr(type(raw_jev), "_get_client"):
-                        further = raw_jev._get_client()
+                    raw_decision_client = resolved_c
+                    if not hasattr(raw_decision_client, "decide") and hasattr(type(raw_decision_client), "_get_client"):
+                        further = raw_decision_client._get_client()
                         if further is not None:
-                            raw_jev = further
+                            raw_decision_client = further
             elif hasattr(client, "factory") and hasattr(client, "primary"):
                 inst = client.factory._create_client_instance(
                     client.primary,
@@ -75,11 +78,16 @@ async def classify_news_batch_with_jev(
                     task_role=getattr(client, "task_role", None),
                 )
                 if inst:
-                    raw_jev = getattr(inst, "_get_client", lambda: inst)() or inst
+                    raw_decision_client = (
+                        inst if hasattr(inst, "decide") else (getattr(inst, "_get_client", lambda: inst)() or inst)
+                    )
         except Exception as res_err:
-            logger.debug(f"[classify_news_batch_with_jev] Client unwrapping bypassed: {res_err}")
+            logger.debug(f"[classify_news_batch_with_decision_model] Client unwrapping bypassed: {res_err}")
 
-    if not hasattr(raw_jev, "system_one"):
+    if (
+        not hasattr(raw_decision_client, "decide")
+        or getattr(raw_decision_client, "supports_native_decisions", None) is False
+    ):
         return None
 
     async def _classify_item(idx: int, item: Any) -> dict[str, Any] | None:
@@ -176,7 +184,7 @@ async def classify_news_batch_with_jev(
             )
 
         try:
-            resp = await raw_jev.system_one(state=state, questions=questions, timeout=15.0)
+            resp = await raw_decision_client.decide(state=state, questions=questions, timeout=15.0)
             if resp is None or not getattr(resp, "answers", None):
                 return None
 
@@ -259,7 +267,7 @@ async def classify_news_batch_with_jev(
                     key_data = match.group(0).strip()[:200]
 
             reasoning = (
-                f"TypeSafe Jev System One: impact={impact_val} (conf={impact_conf:.2f}), "
+                f"Decision Model: impact={impact_val} (conf={impact_conf:.2f}), "
                 f"surprise={surprise_val}, sentiments=[{', '.join(sentiments)}]"
             )
             if key_data:
@@ -276,10 +284,10 @@ async def classify_news_batch_with_jev(
                 "currencies": currencies,
                 "sentiments": sentiments,
                 "key_data_point": key_data,
-                "_is_jev": True,
+                "_is_decision_model": True,
             }
         except Exception as e:
-            logger.debug(f"[JevNewsBatch] Item {idx} classification error: {e}")
+            logger.debug(f"[DecisionNewsBatch] Item {idx} classification error: {e}")
             return None
 
     sem = asyncio.Semaphore(10)
@@ -296,18 +304,18 @@ async def classify_news_batch_with_jev(
         if isinstance(r, dict) and r.get("confidence", 0) >= min_confidence:
             classified_items.append(r)
         elif isinstance(r, Exception):
-            logger.debug(f"[JevNewsBatch] Item task exception: {r}")
+            logger.debug(f"[DecisionNewsBatch] Item task exception: {r}")
 
     if not classified_items:
         logger.info(
-            f"[JevNewsBatch] All items in batch failed or below min_confidence ({min_confidence}) — falling back to LLM chain"
+            f"[DecisionNewsBatch] All items in batch failed or below min_confidence ({min_confidence}) — falling back to Generation Model chain"
         )
         return None
 
     if len(classified_items) < len(batch):
         logger.info(
-            f"[JevNewsBatch] Partial Jev classification: {len(classified_items)}/{len(batch)} items passed "
-            f"(remaining {len(batch) - len(classified_items)} will escalate to Gemini micro-retry)"
+            f"[DecisionNewsBatch] Partial Decision Model classification: {len(classified_items)}/{len(batch)} items passed "
+            f"(remaining {len(batch) - len(classified_items)} will escalate to fast Generation Model micro-retry)"
         )
 
     return classified_items

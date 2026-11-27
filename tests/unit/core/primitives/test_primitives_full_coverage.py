@@ -18,10 +18,10 @@ from typing import Any
 import pytest
 from typesafe_sdk._core.response_types import Usage
 
-from monika.core.primitives import _jev_batch, compaction as compaction_mod, file_lock as file_lock_mod
-from monika.core.primitives._jev_batch import classify_news_batch_with_jev
-from monika.core.primitives._jev_builders_core import build_macro_bias_questions
-from monika.core.primitives._jev_builders_risk import build_thinking_tier_questions
+from monika.core.primitives import _decision_batch, compaction as compaction_mod, file_lock as file_lock_mod
+from monika.core.primitives._decision_batch import classify_news_batch_with_decision_model
+from monika.core.primitives._decision_builders_core import build_macro_bias_questions
+from monika.core.primitives._decision_builders_risk import build_thinking_tier_questions
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 from monika.core.primitives.clock import clock
 from monika.core.primitives.compaction import (
@@ -42,19 +42,19 @@ from monika.core.primitives.event_bus import (
     reset_event_bus,
 )
 from monika.core.primitives.file_lock import FileLockGuard
-from monika.core.primitives.jev_primitives import (
+from monika.core.primitives.decision_primitives import (
     Choice,
     ChoiceAnswer,
+    DecisionResponse,
     Noul,
     NoulAnswer,
     Score,
     ScoreAnswer,
-    SystemOneResponse,
+    decision_questions_to_schema,
     is_high_confidence,
-    jev_questions_to_schema,
-    list_to_jev_questions,
-    parse_jev_response_to_dict,
-    schema_to_jev_questions,
+    list_to_decision_questions,
+    parse_decision_response_to_dict,
+    schema_to_decision_questions,
 )
 from monika.core.primitives.prompt_primitives import _flatten_system_prompt, estimate_tokens
 from monika.core.primitives.retry import _calculate_delay, retryable
@@ -63,7 +63,7 @@ from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
 from monika.core.primitives.worktree import SubagentWorktree
 
 
-class TestJevBatchAndBuilders:
+class TestDecisionBatchAndBuilders:
     def test_builders_smoke(self) -> None:
         macro = build_macro_bias_questions()
         assert "bias_USD" in macro and "confidence" in macro
@@ -73,22 +73,26 @@ class TestJevBatchAndBuilders:
     async def test_classify_news_batch_unwrapping_and_branches(self, monkeypatch: pytest.MonkeyPatch) -> None:
         now_utc = dt.datetime(2026, 1, 1, 12, 0, tzinfo=dt.UTC)
 
-        class NoSystemOne:
+        class NoDecisionMethod:
             pass
+
+        class NonNativeDecision:
+            supports_native_decisions = False
 
         class RaisingGetClient:
             def _get_client(self) -> Any:
                 raise RuntimeError("boom")
 
-        assert await classify_news_batch_with_jev(NoSystemOne(), [], now_utc) is None
-        assert await classify_news_batch_with_jev(RaisingGetClient(), [], now_utc) is None
+        assert await classify_news_batch_with_decision_model(NoDecisionMethod(), [], now_utc) is None
+        assert await classify_news_batch_with_decision_model(NonNativeDecision(), [], now_utc) is None
+        assert await classify_news_batch_with_decision_model(RaisingGetClient(), [], now_utc) is None
 
         class InnerClient:
-            def __init__(self, responses: list[SystemOneResponse]) -> None:
+            def __init__(self, responses: list[DecisionResponse]) -> None:
                 self._responses = responses
                 self._idx = 0
 
-            async def system_one(self, state: dict, questions: dict, timeout: float = 15.0) -> SystemOneResponse:
+            async def decide(self, state: dict, questions: dict, timeout: float = 15.0) -> DecisionResponse:
                 resp = self._responses[self._idx]
                 self._idx += 1
                 return resp
@@ -114,18 +118,18 @@ class TestJevBatchAndBuilders:
                 self.factory = SimpleNamespace(_create_client_instance=lambda *a, **kw: inner)
 
         none_wrapper = OuterWrapper(NestedWrapper(None))
-        assert await classify_news_batch_with_jev(none_wrapper, [], now_utc) is None
+        assert await classify_news_batch_with_decision_model(none_wrapper, [], now_utc) is None
 
         empty_factory = FactoryClient(None)
-        assert await classify_news_batch_with_jev(empty_factory, [], now_utc) is None
+        assert await classify_news_batch_with_decision_model(empty_factory, [], now_utc) is None
 
         null_first_wrapper = SimpleNamespace()
-        assert await classify_news_batch_with_jev(OuterWrapper(None), [], now_utc) is None
+        assert await classify_news_batch_with_decision_model(OuterWrapper(None), [], now_utc) is None
         assert null_first_wrapper is not None
 
         u = Usage(input_tokens=1, output_tokens=0)
         responses = [
-            SystemOneResponse(
+            DecisionResponse(
                 model="jev",
                 usage=u,
                 answers={
@@ -145,7 +149,7 @@ class TestJevBatchAndBuilders:
                     "bias_EUR": ChoiceAnswer(choice="neutral", confidence=0.9, probabilities={"neutral": 0.9}),
                 },
             ),
-            SystemOneResponse(
+            DecisionResponse(
                 model="jev",
                 usage=u,
                 answers={
@@ -161,7 +165,7 @@ class TestJevBatchAndBuilders:
                     "key_asset_classes": ChoiceAnswer(choice="none", confidence=0.9, probabilities={"none": 0.9}),
                 },
             ),
-            SystemOneResponse(
+            DecisionResponse(
                 model="jev",
                 usage=u,
                 answers={
@@ -169,12 +173,12 @@ class TestJevBatchAndBuilders:
                     "surprise_magnitude": ChoiceAnswer(choice="none", confidence=0.9, probabilities={"none": 0.9}),
                 },
             ),
-            SystemOneResponse(model="jev", usage=u, answers={}),
+            DecisionResponse(model="jev", usage=u, answers={}),
         ]
 
         inner = InnerClient(responses)
         wrapped = OuterWrapper(NestedWrapper(inner))
-        monkeypatch.setattr(_jev_batch, "extract_currency_tags", lambda _txt: "USD,USD,UNKNOWN,EUR")
+        monkeypatch.setattr(_decision_batch, "extract_currency_tags", lambda _txt: "USD,USD,UNKNOWN,EUR")
 
         batch = [
             SimpleNamespace(
@@ -203,7 +207,7 @@ class TestJevBatchAndBuilders:
             ),
             object(),  # Raises AttributeError outside try block in _classify_item
         ]
-        res = await classify_news_batch_with_jev(
+        res = await classify_news_batch_with_decision_model(
             wrapped,
             batch,
             now_utc,
@@ -222,9 +226,9 @@ class TestJevBatchAndBuilders:
         assert res[2]["impact"] == "MEDIUM"
 
         # Test FactoryClient unwrapping with all items failing -> returns None
-        fail_inner = InnerClient([SystemOneResponse(model="jev", usage=u, answers={})])
+        fail_inner = InnerClient([DecisionResponse(model="jev", usage=u, answers={})])
         fac = FactoryClient(fail_inner)
-        assert await classify_news_batch_with_jev(fac, [batch[3]], now_utc) is None
+        assert await classify_news_batch_with_decision_model(fac, [batch[3]], now_utc) is None
 
 
 class TestBoundedLRUCache:
@@ -564,12 +568,12 @@ class TestFileLock:
         assert file_lock_mod is not None
 
 
-class TestJevPrimitives:
+class TestDecisionPrimitives:
     def test_schema_list_reverse_and_parse(self) -> None:
         bad_schema: Any = "not-dict"
-        assert schema_to_jev_questions(bad_schema) == {}
+        assert schema_to_decision_questions(bad_schema) == {}
         obj_schema = {"type": "object", "flag": {"type": "boolean"}, "bad": "skip"}
-        assert "flag" in schema_to_jev_questions(obj_schema)
+        assert "flag" in schema_to_decision_questions(obj_schema)
 
         arr_schema = {
             "type": "array",
@@ -582,14 +586,14 @@ class TestJevPrimitives:
                 }
             },
         }
-        q_arr = schema_to_jev_questions(arr_schema)
+        q_arr = schema_to_decision_questions(arr_schema)
         assert isinstance(q_arr["big_num"], Noul)
         assert isinstance(q_arr["is_valid_input"], Noul)
         assert isinstance(q_arr["notes"], Noul)
 
         bad_questions: Any = "bad"
-        assert jev_questions_to_schema(bad_questions) == {"type": "object", "properties": {}, "required": []}
-        rev = jev_questions_to_schema(
+        assert decision_questions_to_schema(bad_questions) == {"type": "object", "properties": {}, "required": []}
+        rev = decision_questions_to_schema(
             {
                 "c": {"type": "choice", "options": {"a": "A", "b": "B"}},
                 "s": {"type": "score", "range": [1, 4]},
@@ -603,8 +607,8 @@ class TestJevPrimitives:
         assert "ignored" not in rev["properties"]
 
         bad_list: Any = "not-list"
-        assert list_to_jev_questions(bad_list) == {}
-        lq = list_to_jev_questions(
+        assert list_to_decision_questions(bad_list) == {}
+        lq = list_to_decision_questions(
             [
                 "not-dict",
                 {"type": "noul"},
@@ -624,7 +628,7 @@ class TestJevPrimitives:
         }
         u = Usage(input_tokens=1, output_tokens=0)
         legend = {1: "low", 5: "high"}
-        resp = SystemOneResponse(
+        resp = DecisionResponse(
             model="m",
             usage=u,
             answers={
@@ -640,7 +644,7 @@ class TestJevPrimitives:
             },
         )
         schema["properties"]["yn_no"] = {"type": "string", "enum": ["YES", "NO"]}
-        parsed = parse_jev_response_to_dict(resp, schema=schema)
+        parsed = parse_decision_response_to_dict(resp, schema=schema)
         assert parsed["yn"] == "YES"
         assert parsed["yn_no"] == "NO"
         assert parsed["flt"] == 0.3
@@ -650,12 +654,12 @@ class TestJevPrimitives:
         assert parsed["sc_num"] == 2.5
         assert parsed["agreement_pct"] == 85.0
 
-        empty_resp = SystemOneResponse(model="m", usage=u, answers={})
-        parsed_empty = parse_jev_response_to_dict(empty_resp)
+        empty_resp = DecisionResponse(model="m", usage=u, answers={})
+        parsed_empty = parse_decision_response_to_dict(empty_resp)
         assert parsed_empty["_confidence"] == 0.0
 
         unknown_ans_resp: Any = SimpleNamespace(model="m", answers={"other": object()})
-        assert parse_jev_response_to_dict(unknown_ans_resp)["_confidence"] == 0.0
+        assert parse_decision_response_to_dict(unknown_ans_resp)["_confidence"] == 0.0
 
         bad_res: Any = "not-dict"
         assert is_high_confidence(bad_res) is False

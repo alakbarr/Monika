@@ -557,6 +557,8 @@
 - **Classes**:
   - `class RoleCapabilityProfile`: Immutable capability, budget, and safety policy for a task role.
 - **Top-Level Functions**:
+  - `resolve_benchmark_tier_name(tier: Optional[str]) -> Optional[str]`: Resolve deprecated benchmark tier names (e.g. 'system_one') to canonical names.
+  - `normalize_task_roles_dict(task_roles: Dict[str, object]) -> List[str]`: Translate deprecated task_role keys inside a task_roles mapping to canonical names.
   - `resolve_canonical_task_role(role_name: str) -> str`: Resolve legacy task_role aliases to their canonical name, emitting a deprecation warning.
   - `get_role_capability_profile(role_name: str) -> RoleCapabilityProfile`: Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading.
   - `validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all canonical task roles, zero broker write authority, and strictly acyclic legacy aliases.
@@ -860,13 +862,13 @@
 #### `__init__.py` - *Pure Core Primitives.*
 - **Path**: [`src/monika/core/primitives/__init__.py`](src/monika/core/primitives/__init__.py)
 
-#### `_jev_batch.py` - *Batch News Classification with TypeSafe Jev System One.*
-- **Path**: [`src/monika/core/primitives/_jev_batch.py`](src/monika/core/primitives/_jev_batch.py)
+#### `_decision_batch.py` - *Batch News Classification with Decision Models.*
+- **Path**: [`src/monika/core/primitives/_decision_batch.py`](src/monika/core/primitives/_decision_batch.py)
 - **Top-Level Functions**:
-  - `async classify_news_batch_with_jev(client: Any, batch: list, now_utc: Any, ...) -> list[dict[str, Any]] | None`: Classifies a batch of NewsItem instances using TypeSafe Jev System One in parallel.
+  - `async classify_news_batch_with_decision_model(client: Any, batch: list, now_utc: Any, ...) -> list[dict[str, Any]] | None`: Classifies a batch of NewsItem instances using a Decision Model in parallel.
 
-#### `_jev_builders_core.py` - *Core Jev System One Question Builders for News, Macro, Adjudication, and Position Protection.*
-- **Path**: [`src/monika/core/primitives/_jev_builders_core.py`](src/monika/core/primitives/_jev_builders_core.py)
+#### `_decision_builders_core.py` - *Core Decision Model Question Builders for News, Macro, Adjudication, and Position Protection.*
+- **Path**: [`src/monika/core/primitives/_decision_builders_core.py`](src/monika/core/primitives/_decision_builders_core.py)
 - **Top-Level Functions**:
   - `build_news_classification_questions() -> dict[str, Union[Choice, Score, Noul]]`: Speculative fan-out question set for financial news categorization & market impact.
   - `build_prescreen_questions(symbol: str) -> dict[str, Union[Noul, Score]]`: Fast prescreen check determining whether an asset setup warrants full Stage 2 analysis.
@@ -880,20 +882,20 @@
   - `build_position_guard_questions(symbol: str, direction: str) -> dict[str, Union[Noul, Score]]`: Real-time position threat assessment questions for PositionGuardian.
   - `build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]`: Routes Telegram chat messages to appropriate model tier or direct handler.
 
-#### `_jev_builders_risk.py` - *Risk Gate, Confluence, Session Timing, and Execution Jev Question Builders.*
-- **Path**: [`src/monika/core/primitives/_jev_builders_risk.py`](src/monika/core/primitives/_jev_builders_risk.py)
+#### `_decision_builders_risk.py` - *Risk Gate, Confluence, Session Timing, and Execution Decision Model Question Builders.*
+- **Path**: [`src/monika/core/primitives/_decision_builders_risk.py`](src/monika/core/primitives/_decision_builders_risk.py)
 - **Top-Level Functions**:
-  - `build_risk_gate_neutral_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for neutral/balanced risk gate evaluation.
-  - `build_risk_gate_conservative_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for conservative risk evaluation (capital preservation priority).
-  - `build_risk_gate_aggressive_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: System One questions for aggressive risk persona (alpha capture & asymmetric upside).
-  - `build_pattern_context_questions(symbol: str, match_date_str: str) -> dict[str, Union[Choice, Noul, Score]]`: Fast System One verification of macroeconomic comparability for historical chart pattern matches.
+  - `build_risk_gate_neutral_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: Decision Model questions for neutral/balanced risk gate evaluation.
+  - `build_risk_gate_conservative_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: Decision Model questions for conservative risk evaluation (capital preservation priority).
+  - `build_risk_gate_aggressive_questions(symbol: str, direction: str) -> dict[str, Union[Score, Noul, Choice]]`: Decision Model questions for aggressive risk persona (alpha capture & asymmetric upside).
+  - `build_pattern_context_questions(symbol: str, match_date_str: str) -> dict[str, Union[Choice, Noul, Score]]`: Fast Decision Model verification of macroeconomic comparability for historical chart pattern matches.
   - `build_confluence_gate_questions(symbol: str, setup_type: str) -> dict[str, Union[Noul, Choice, Score]]`: Sub-100ms multi-factor confluence gate before committing compute or capital to a setup.
   - `build_session_timing_questions(session: str, minutes_to_close: int) -> dict[str, Union[Noul, Choice, Score]]`: Session timing and execution window evaluation for liquidity and slippage protection.
-  - `build_debate_evaluator_questions() -> dict[str, Union[Noul, Choice, Score]]`: Structured System One evaluation of specialist debate coherence and consensus stability.
+  - `build_debate_evaluator_questions() -> dict[str, Union[Noul, Choice, Score]]`: Structured Decision Model evaluation of specialist debate coherence and consensus stability.
   - `build_exit_review_prescreen(symbol: str, direction: str, thesis: str) -> dict[str, Union[Noul, Score]]`: Pre-screen questions for PositionExitReviewer to avoid full Stage 2 runs if thesis remains intact.
   - `build_scenario_branch_questions() -> dict[str, Union[Choice, Score]]`: Scenario Tree branch classifier for dominant market path and conviction.
-  - `build_adversarial_check_questions(symbol: str) -> dict[str, Union[Choice, Noul, Score]]`: Structured System One questions for adversarial trade checks.
-  - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: System One validation questions for trade triggers before execution.
+  - `build_adversarial_check_questions(symbol: str) -> dict[str, Union[Choice, Noul, Score]]`: Structured Decision Model questions for adversarial trade checks.
+  - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: Decision Model validation questions for trade triggers before execution.
   - `build_thinking_tier_questions(symbol: str) -> dict[str, Union[Choice, Score]]`: Evaluates required reasoning complexity ceiling (low, medium, high)
 
 #### `bounded_lru_cache.py`
@@ -956,6 +958,17 @@
 - **Top-Level Functions**:
   - `extract_currency_tags(text: str) -> str | None`: Extract comma-separated currency/asset tags from text using compiled word-boundary patterns.
 
+#### `decision_primitives.py` - *Decision Model Primitives & Question Builders for Quantitative Trading Agent.*
+- **Path**: [`src/monika/core/primitives/decision_primitives.py`](src/monika/core/primitives/decision_primitives.py)
+- **Top-Level Functions**:
+  - `schema_to_decision_questions(schema: dict, base_prompt: str) -> dict[str, Union[Choice, Score, Noul]]`: Dynamically converts a JSON Schema (commonly passed to classify_json)
+  - `decision_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis: transforms a dictionary of Decision Model Questions (Choice, Score, Noul)
+  - `list_to_decision_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]`: Convert a list of question specifications into a dictionary of Decision Model Questions.
+  - `parse_decision_response_to_dict(response: DecisionResponse, schema: dict | None, default_confidence_threshold: float) -> dict[str, Any]`: Transforms a DecisionResponse into the standard dict expected by classify_json callers.
+  - `normalize_decisions_questions(questions: Mapping[str, Any]) -> dict[str, dict[str, Any]]`: Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
+  - `parse_decisions_json_response(data: Mapping[str, Any]) -> DecisionResponse`: Parse Google / OpenRouter Decisions API JSON into a canonical DecisionResponse.
+  - `is_high_confidence(result: dict[str, Any], min_confidence: float) -> bool`: Helper to check if a Decision Model result satisfies a confidence threshold.
+
 #### `event_bus.py` - *File: src/monika/core/primitives/event_bus.py*
 - **Path**: [`src/monika/core/primitives/event_bus.py`](src/monika/core/primitives/event_bus.py)
 - **Classes**:
@@ -1007,17 +1020,6 @@
 - **Classes**:
   - `class FileLockGuard`: Cross-platform file locking guard for exclusive file/database operations.
     - `__init__(lock_path: Path | str, timeout: float)`
-
-#### `jev_primitives.py` - *TypeSafe Jev Primitives & Question Builders for Quantitative Trading Agent.*
-- **Path**: [`src/monika/core/primitives/jev_primitives.py`](src/monika/core/primitives/jev_primitives.py)
-- **Top-Level Functions**:
-  - `schema_to_jev_questions(schema: dict, base_prompt: str) -> dict[str, Union[Choice, Score, Noul]]`: Dynamically converts a JSON Schema (commonly passed to classify_json)
-  - `jev_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis: transforms a dictionary of TypeSafe Jev Questions (Choice, Score, Noul)
-  - `list_to_jev_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]`: Convert a list of question specifications into a dictionary of Jev Questions.
-  - `parse_jev_response_to_dict(response: SystemOneResponse, schema: dict | None, default_confidence_threshold: float) -> dict[str, Any]`: Transforms a Jev SystemOneResponse into the standard dict expected by classify_json callers.
-  - `normalize_decisions_questions(questions: Mapping[str, Any]) -> dict[str, dict[str, Any]]`: Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
-  - `parse_decisions_json_response(data: Mapping[str, Any]) -> SystemOneResponse`: Parse Google / OpenRouter Decisions API JSON into a canonical SystemOneResponse.
-  - `is_high_confidence(result: dict[str, Any], min_confidence: float) -> bool`: Helper to check if a Jev result satisfies a confidence threshold.
 
 #### `prompt_primitives.py`
 - **Path**: [`src/monika/core/primitives/prompt_primitives.py`](src/monika/core/primitives/prompt_primitives.py)
@@ -10974,6 +10976,11 @@
   - `async latest_user_message(session: Any) -> str | None`
   - `entry_context(analysis: Any) -> dict`
 
+#### `decision_model_scorer.py` - *Deterministic scorer for Decision Models — evaluates accuracy, latency, calibration, and schema adherence.*
+- **Path**: [`src/monika/application/benchmark/decision_model_scorer.py`](src/monika/application/benchmark/decision_model_scorer.py)
+- **Top-Level Functions**:
+  - `score_decision_model(output: Dict[str, Any], expected: Dict[str, Any], latency_s: float, ...) -> Dict[str, Any]`: Complete composite evaluation for Decision Model outputs.
+
 #### `deterministic.py` - *Check objektif & reproducible -- independen dari LLM judge -- dihitung*
 - **Path**: [`src/monika/application/benchmark/deterministic.py`](src/monika/application/benchmark/deterministic.py)
 - **Top-Level Functions**:
@@ -10999,7 +11006,7 @@
   - `get_golden_pattern_case() -> dict`: Returns the historical pattern match case (2024 EURUSD match vs 2026-10-01).
   - `get_golden_debate_case(symbol: str) -> dict`: Returns real Bull vs Bear dialectical clash.
   - `get_golden_adjudication_case() -> dict`: Returns the Technical vs Macro conflict case for stage2_adjudicator.
-  - `get_golden_jev_debate_clash() -> dict`: Returns the micro debate clash for JEV.
+  - `get_golden_decision_debate_clash() -> dict`: Returns the micro debate clash for the Decision Model.
   - `get_synthetic_debate_claims(symbol: str) -> Tuple[dict, dict]`: Backwards-compatible helper returning bull and bear claims.
   - `get_golden_risk_state(scenario: str) -> dict`: Returns risk state: 'baseline' or 'defensive'.
   - `get_golden_adversarial_case() -> dict`: Returns the adversarial liquidity trap case.
@@ -11013,9 +11020,9 @@
   - `get_golden_news_digest() -> dict`: Returns the full curated production news digest (Digest ID 406, 12,702 chars).
   - `get_synthetic_news_digest() -> str`: Returns full realistic news digest text string (~12,700 chars).
   - `get_synthetic_news_items() -> List[dict]`: Returns curated authentic news items (1,000 items daily cycle).
-  - `get_golden_jev_reflexes() -> dict`: Returns the JEV reflex suite (news, trigger, position guard).
-  - `get_golden_jev_confluence() -> dict`: Returns the JEV confluence gate state.
-  - `get_golden_jev_timing() -> dict`: Returns the JEV session timing gate state.
+  - `get_golden_decision_reflexes() -> dict`: Returns the Decision Model reflex suite (news, trigger, position guard).
+  - `get_golden_decision_confluence() -> dict`: Returns the Decision Model confluence gate state.
+  - `get_golden_decision_timing() -> dict`: Returns the Decision Model session timing gate state.
   - `get_golden_telegram_dialogues() -> dict`: Returns telegram dialogues (fast, medium, complex).
   - `get_golden_voice_transcripts() -> List[dict]`: Returns voice command transcripts in Indonesian and English.
   - `get_golden_reasoning_prompts() -> List[dict]`: Returns mathematical and quantitative reasoning prompts.
@@ -11036,7 +11043,7 @@
   - `async invoke_agent(model_name, settings, session, ...) -> InvokeResult`
   - `async invoke_chat(model_name, settings, system_prompt, ...) -> InvokeResult`
   - `async invoke_custom(model_name, settings, fn) -> InvokeResult`: Untuk task yang fungsi produksinya SUDAH menerima `client` sebagai
-  - `async invoke_system_one(model_name: str, settings: dict, state: Optional[dict], ...) -> InvokeResult`: Invokes a fast decision-making model (<100ms target).
+  - `async invoke_decision_model(model_name: str, settings: dict, state: Optional[dict], ...) -> InvokeResult`: Invokes a fast Decision Model (<100ms target).
 
 #### `judge.py`
 - **Path**: [`src/monika/application/benchmark/judge.py`](src/monika/application/benchmark/judge.py)
@@ -11089,11 +11096,6 @@
   - `async run_one_model_for_case(run_id, task_id, category, ...)`
   - `async run_benchmark(task_ids: list[str], model_names: list[str], symbols: list[str] | None, ...) -> int`
 
-#### `system_one_scorer.py` - *Deterministic scorer for System One models — evaluates accuracy, latency, calibration, and schema adherence.*
-- **Path**: [`src/monika/application/benchmark/system_one_scorer.py`](src/monika/application/benchmark/system_one_scorer.py)
-- **Top-Level Functions**:
-  - `score_system_one(output: Dict[str, Any], expected: Dict[str, Any], latency_s: float, ...) -> Dict[str, Any]`: Complete composite evaluation for System One decision-making outputs.
-
 #### `token_drift_tracker.py` - *Prompt Regression Benchmark & Token Drift Tracker.*
 - **Path**: [`src/monika/application/benchmark/token_drift_tracker.py`](src/monika/application/benchmark/token_drift_tracker.py)
 - **Classes**:
@@ -11140,7 +11142,7 @@
 #### `news_cases.py` - *News classification, digest synthesis, consistency verification, and COT precompute task specs.*
 - **Path**: [`src/monika/application/benchmark/task_specs/news_cases.py`](src/monika/application/benchmark/task_specs/news_cases.py)
 
-#### `reflex_cases.py` - *System One JEV reflexes, trade reflection, and harness auditing probes.*
+#### `reflex_cases.py` - *Decision Model reflexes, trade reflection, and harness auditing probes.*
 - **Path**: [`src/monika/application/benchmark/task_specs/reflex_cases.py`](src/monika/application/benchmark/task_specs/reflex_cases.py)
 
 #### `registry.py` - *Benchmark task specification registry mapping all task roles.*
@@ -12297,16 +12299,16 @@
 - **Top-Level Functions**:
   - `async check_friday_close_protection(guardian: Any) -> dict`: Executed between 20:00-21:30 UTC every Friday.
   - `async on_tick(guardian: Any, event: Any) -> None`: EventBus subscriber handler for TickPriceEvent.
-  - `async evaluate_position_threat_with_jev(guardian: Any, position: Any, current_price: Optional[float]) -> dict`: Sub-100ms real-time position threat assessment via TypeSafe Jev System One.
+  - `async evaluate_position_threat_with_decision_model(guardian: Any, position: Any, current_price: Optional[float]) -> dict`: Sub-100ms real-time position threat assessment via Decision Model.
   - `async handle_threat_policy(guardian: Any, position: Any, current_price: float, ...) -> None`: Apply defensive SL tightening per scheduler.position_guardian_threat_policy.
 
-#### `_news_responder.py` - *Breaking-news reanalysis, Jev shock evaluation, and SL-tightening responder helpers.*
+#### `_news_responder.py` - *Breaking-news reanalysis, Decision Model shock evaluation, and SL-tightening responder helpers.*
 - **Path**: [`src/monika/application/scheduler/_news_responder.py`](src/monika/application/scheduler/_news_responder.py)
 - **Top-Level Functions**:
   - `async trigger_reanalysis(watcher: Any, high_items: list[Any], affected_symbols: list[str], ...) -> None`
   - `async run_targeted_reanalysis_and_route(watcher: Any, symbols: list[str], context: str) -> None`: Run targeted per-asset reanalysis and route actionable trades to execution.
   - `async tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str]) -> None`: Tighten SL to breakeven (+ spread buffer) for open positions on affected symbols.
-  - `async evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positions: Optional[list]) -> dict`: Instant sub-100ms news impact & position threat assessment via TypeSafe Jev System One.
+  - `async evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positions: Optional[list]) -> dict`: Instant sub-100ms news impact & position threat assessment via Decision Model.
 
 #### `_news_state_filter.py` - *Persistent state management, news fetching, and rule-based impact filtering helpers.*
 - **Path**: [`src/monika/application/scheduler/_news_state_filter.py`](src/monika/application/scheduler/_news_state_filter.py)
@@ -12357,14 +12359,14 @@
 #### `_trigger_actions.py` - *Trigger execution handlers, invalidation checking, and reanalysis routing.*
 - **Path**: [`src/monika/application/scheduler/_trigger_actions.py`](src/monika/application/scheduler/_trigger_actions.py)
 - **Top-Level Functions**:
-  - `async validate_non_exit_trigger_with_jev(checker: Any, trigger: Any, store: Any) -> bool`: Return True if trigger remains valid (or Jev validation bypassed), False if invalidated.
+  - `async validate_non_exit_trigger_with_decision_model(checker: Any, trigger: Any, store: Any) -> bool`: Return True if trigger remains valid (or Decision Model validation bypassed), False if invalidated.
   - `async dispatch_fired_trigger_actions(checker: Any, trigger: Any, symbol: Optional[str], ...) -> None`: Handle notifications, preplanned order execution, and Stage 2 reanalysis after trigger firing.
   - `async check_invalidation_conditions(checker: Any) -> list[dict]`
   - `async handle_force_close(checker: Any, trigger: Any) -> bool`: Execute time-based force close and return True only when broker and paper state are closed.
   - `async handle_cancel_pending_order(checker: Any, trigger: Any) -> bool`: Batalkan pending live order atau pending paper trade yang telah melewati TTL.
   - `async fire_trigger(session: Any, trigger: Any) -> Optional[str]`: Update status menjadi 'fired' & log ke activity_log.
 
-#### `_trigger_evaluators.py` - *Pure trigger condition evaluators and Jev trigger validation helpers.*
+#### `_trigger_evaluators.py` - *Pure trigger condition evaluators and Decision Model trigger validation helpers.*
 - **Path**: [`src/monika/application/scheduler/_trigger_evaluators.py`](src/monika/application/scheduler/_trigger_evaluators.py)
 - **Top-Level Functions**:
   - `async evaluate_trigger(checker: Any, trigger: Any) -> 'bool | str'`: Evaluasi apakah kondisi terpenuhi (True), belum (False), kedaluwarsa ('expired'), atau cacat ('invalid').
@@ -12373,7 +12375,7 @@
   - `async check_indicator(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi nilai indikator crossing threshold.
   - `check_time(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi waktu tercapai (time-based).
   - `trigger_age_exceeded(trigger: Any, max_hours: float) -> bool`: Safety net: True jika usia trigger melebihi `max_hours`.
-  - `async validate_trigger_with_jev(checker: Any, trigger: Any, current_price: Optional[float], ...) -> dict`: Evaluates whether a pending trade trigger remains valid using TypeSafe Jev System One.
+  - `async validate_trigger_with_decision_model(checker: Any, trigger: Any, current_price: Optional[float], ...) -> dict`: Evaluates whether a pending trade trigger remains valid using a Decision Model.
 
 #### `active_calendar_poller.py`
 - **Path**: [`src/monika/application/scheduler/active_calendar_poller.py`](src/monika/application/scheduler/active_calendar_poller.py)
@@ -12633,7 +12635,7 @@
     - `async check_and_protect(emergency: bool, prefetched_positions: Optional[list[Any]], prefetched_account: Optional[Any]) -> dict` - *Cek kalender dan eksekusi proteksi posisi terbuka.*
     - `async check_friday_close_protection() -> dict` - *Executed between 20:00-21:30 UTC every Friday.*
     - `async on_tick(event: Any) -> None` - *EventBus subscriber handler for TickPriceEvent.*
-    - `async evaluate_position_threat_with_jev(position: Any, current_price: Optional[float]) -> dict` - *Sub-100ms real-time position threat assessment via TypeSafe Jev System One.*
+    - `async evaluate_position_threat_with_decision_model(position: Any, current_price: Optional[float]) -> dict` - *Sub-100ms real-time position threat assessment via Decision Model.*
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort.
 
@@ -12764,7 +12766,7 @@
     - `async check_invalidation_conditions() -> list[dict]`
     - `async start() -> None` - *Looping trigger check (continuous).*
     - `stop() -> None`
-    - `async validate_trigger_with_jev(trigger: Any, current_price: Optional[float], symbol: Optional[str], ...) -> dict`
+    - `async validate_trigger_with_decision_model(trigger: Any, current_price: Optional[float], symbol: Optional[str], ...) -> dict`
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTriggerStorePort.
   - `async safe_commit(session: Any, label: str) -> None`: Commit transaction safely via SchedulerTriggerStorePort.
@@ -17429,16 +17431,17 @@
   - `async invoke_validated_json_with_repair(client: Any, prompt: str, system_prompt: str) -> Dict[str, Any]`: Invoke structured or free-text LLM generation with unified JSON extraction
   - `async invoke_structured_or_freetext(client: Any, prompt: str, system_prompt: str, ...) -> Dict[str, Any]`: Attempts structured output generation via client.classify_json first with 1x diagnostic
 
-#### `typesafe_provider.py` - *TypeSafe (Jev) Provider: System One Decision-Making Engine.*
+#### `typesafe_provider.py` - *TypeSafe Decision Provider: Native Decision-Making Engine Adapter.*
 - **Path**: [`src/monika/infrastructure/providers/typesafe_provider.py`](src/monika/infrastructure/providers/typesafe_provider.py)
 - **Classes**:
-  - `class TypeSafeProvider(BaseLLMClient)`: BaseLLMClient adapter for TypeSafe Jev System One model.
+  - `class TypeSafeProvider(BaseLLMClient)`: BaseLLMClient adapter for TypeSafe Decision Model variants.
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `async system_one(state: Any, questions: dict, timeout: float) -> Any` - *Direct pass-through to underlying client or OpenRouter decisions / JSON translation.*
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Executes System One evaluation using Jev primitives or OpenRouter completion.*
-    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Jev is a System One decision model and does not generate free text.*
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any` - *Jev does not support tool-calling agent loops.*
-    - `async ping() -> bool` - *Pings TypeSafe Jev API with a minimal test evaluation.*
+    - `supports_native_decisions() -> bool` - *Return True when this instance uses a native Decision Model endpoint (direct TypeSafe or luna-decision).*
+    - `async decide(state: Any, questions: dict, timeout: float) -> Any` - *Execute a native closed-set Decision Model evaluation via TypeSafe SDK or OpenRouter Decisions.*
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Executes Decision Model evaluation using typed decision questions or OpenRouter completion.*
+    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *TypeSafe is a Decision Model adapter and does not generate free text.*
+    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any` - *TypeSafe does not support tool-calling agent loops.*
+    - `async ping() -> bool` - *Pings TypeSafe or OpenRouter Decision endpoint with a minimal test evaluation.*
 
 #### `zai_provider.py` - *Z.AI / GLM Provider Client for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/providers/zai_provider.py`](src/monika/infrastructure/providers/zai_provider.py)
@@ -17572,10 +17575,10 @@
   - `resolve_effective_role_params() -> EffectiveRoleParams`: Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens.
   - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.
 
-#### `lookup.py` - *Model capability lookup, prefix normalization, and System One aliases.*
+#### `lookup.py` - *Model capability lookup, prefix normalization, and Decision Model aliases.*
 - **Path**: [`src/monika/infrastructure/providers/capability_resolution/lookup.py`](src/monika/infrastructure/providers/capability_resolution/lookup.py)
 - **Top-Level Functions**:
-  - `normalize_system_one_model_alias(model_name: str) -> str`: Normalize System One model aliases to canonical OpenRouter IDs across all layers.
+  - `normalize_decision_model_alias(model_name: str) -> str`: Normalize Decision Model aliases to canonical OpenRouter IDs across all layers.
   - `get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities`: Look up capabilities for a model with prefix/substring matching and graceful default fallback.
 
 ### Folder: `src/monika/infrastructure/providers/factory` <a id="folder-srcmonikainfrastructureprovidersfactory"></a>
@@ -17620,7 +17623,7 @@
 #### `payload_adapter.py` - *Per-slot call preparation, capacity tier adaptation, signature hygiene, and timeouts.*
 - **Path**: [`src/monika/infrastructure/providers/failover/payload_adapter.py`](src/monika/infrastructure/providers/failover/payload_adapter.py)
 - **Top-Level Functions**:
-  - `adapt_non_typesafe_payload(method_name: str, safe_args: list[Any], safe_kwargs: dict[str, Any]) -> None`
+  - `adapt_generation_model_payload(method_name: str, safe_args: list[Any], safe_kwargs: dict[str, Any]) -> None`
   - `async emit_plugin_hook(hook_name: str) -> None`
   - `apply_prompt_sections(task_role: str, model: str, safe_kwargs: dict[str, Any]) -> None`
   - `async prepare_slot_call(wrapper: Any, client: Any, method: Any, ...) -> tuple[list[Any], dict[str, Any]]`
@@ -17650,7 +17653,7 @@
 - **Classes**:
   - `class FallbackClientWrapper(BaseLLMClient)`: Wrapper that tries primary model, and if it fails, tries fallback models.
     - `__init__(factory: LLMFactory, primary: str, fallbacks: list[str], ...)`
-    - `supports_native_decisions() -> bool` - *Return True when the configured primary slot is a native System One decision engine.*
+    - `supports_native_decisions() -> bool` - *Return True when the configured primary slot is a native Decision Model engine.*
     - `provider_name() -> str` - *Return the provider name of the currently active model slot.*
     - `provider_name(value: str) -> None`
     - `set_thinking_budget(budget: int) -> None`
@@ -17659,7 +17662,7 @@
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-    - `async system_one(state: Any, questions: dict, timeout: float) -> Any`
+    - `async decide(state: Any, questions: dict, timeout: float) -> Any`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict`
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict`
@@ -17697,14 +17700,14 @@
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
 
-#### `decision_provider.py` - *GeminiDecisionProvider: Native Google Gemini Decisions API (/v1beta/decisions) System One client.*
+#### `decision_provider.py` - *GeminiDecisionProvider: Native Google Gemini Decisions API (/v1beta/decisions) Decision Model client.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/decision_provider.py`](src/monika/infrastructure/providers/gemini/decision_provider.py)
 - **Classes**:
-  - `class GeminiDecisionProvider(GeminiProvider)`: Native System One client for Google Gemini Decision 1 (`POST /v1beta/decisions`).
+  - `class GeminiDecisionProvider(GeminiProvider)`: Native Decision Model client for Google Gemini Decision 1 (`POST /v1beta/decisions`).
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `async system_one(state: Any, questions: dict[str, Any] | list[dict[str, Any]], timeout: float) -> Any` - *Execute a native closed-set System One evaluation via POST /v1beta/decisions.*
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Execute native System One classification and return standard Monika dict payload.*
-    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]` - *Support callers (e.g. risk_gate_*) invoking generate_content with jev_questions or schema.*
+    - `async decide(state: Any, questions: dict[str, Any] | list[dict[str, Any]], timeout: float) -> Any` - *Execute a native closed-set Decision Model evaluation via POST /v1beta/decisions.*
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Execute native Decision Model classification and return standard Monika dict payload.*
+    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]` - *Support callers (e.g. risk_gate_*) invoking generate_content with decision_questions or schema.*
     - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
     - `async run_agent() -> dict`

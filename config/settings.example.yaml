@@ -2550,7 +2550,7 @@ llm:
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-3.5-flash-lite
       fallback_7: openrouter/free
-    jev_news_realtime:
+    decision_news_realtime:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
@@ -2561,7 +2561,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
-    jev_trigger_validator:
+    decision_trigger_validator:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
@@ -2572,7 +2572,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
-    jev_position_guard:
+    decision_position_guard:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
@@ -2583,7 +2583,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
-    jev_telegram_intent:
+    decision_telegram_intent:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
       max_tokens: 512
@@ -2594,7 +2594,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
-    jev_exit_prescreen:
+    decision_exit_prescreen:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
@@ -3122,7 +3122,7 @@ llm:
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-2.5-flash-lite
       fallback_7: openrouter/free
-    jev_debate_evaluator:
+    decision_debate_evaluator:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
       thinking:
@@ -3564,15 +3564,15 @@ benchmark:
         - "z-ai/glm-5.2:free"
         - "google/gemma-4-31b:free"
         - "groq:groq-gpt-oss-20b"
-    system_one:
-      name: "System One Fast Deciders (<100ms)"
+    decision_model:
+      name: "Decision Model Fast Deciders (<100ms)"
       description: "Sub-100ms deterministic classification for realtime market shocks
         and stop guards"
       target_tasks:
-        - "jev_news_realtime"
-        - "jev_trigger_validator"
-        - "jev_position_guard"
-        - "jev_exit_prescreen"
+        - "decision_news_realtime"
+        - "decision_trigger_validator"
+        - "decision_position_guard"
+        - "decision_exit_prescreen"
         - "stage2_prescreen"
         - "stage1_shadow_check"
       models:

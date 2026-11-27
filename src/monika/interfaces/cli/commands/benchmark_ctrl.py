@@ -78,11 +78,18 @@ async def _cmd_benchmark_run(args: Any) -> None:
             models.extend(group)
         models = list(dict.fromkeys(models))
     elif tier:
-        tier_cfg = bench_cfg.get("tiers", {}).get(tier, {})
+        from monika.core.config.role_profiles import (
+            resolve_benchmark_tier_name,
+            resolve_canonical_task_role,
+        )
+
+        canonical_tier = resolve_benchmark_tier_name(tier) or tier
+        tiers_dict = bench_cfg.get("tiers", {})
+        tier_cfg = tiers_dict.get(canonical_tier) or tiers_dict.get(tier) or {}
         if not models:
             models = get_tier_models(tier, settings)
         if not tasks and isinstance(tier_cfg, dict) and tier_cfg.get("target_tasks"):
-            tasks = tier_cfg["target_tasks"]
+            tasks = [resolve_canonical_task_role(t, warn=False) for t in tier_cfg["target_tasks"]]
     if mock_llm and not models:
         models = ["mock-model"]
     elif not models:
@@ -382,7 +389,7 @@ async def _cmd_benchmark_tasks(args: Any) -> None:
     tbl.add_column("Mode", justify="center")
 
     for spec in TASKS.values():
-        mode_badge = stamp_err("S1") if spec.mode == "system_one" else stamp_ok(spec.mode.upper())
+        mode_badge = stamp_err("DECISION") if spec.mode == "decision_model" else stamp_ok(spec.mode.upper())
         tbl.add_row(spec.task_id, spec.category, mode_badge)
 
     console.print()

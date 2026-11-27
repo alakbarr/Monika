@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Terminology Standardization (`Decision Model` vs `Generation Model`)**: Replaced legacy model-tier naming across code, config, CLI, API, and docs with **Decision Model** and **Generation Model** (`Hybrid Decision & Generation Architecture`), and generalized vendor-specific task roles (`decision_*`), primitives (`core/primitives/decision_primitives.py`), scorers (`decision_model_scorer.py`), and methods (`decide()`) into vendor-neutral symbols while preserving legacy aliases for backward compatibility.
+
+---
+
 ## [1.1.0] - 2026-11-10
 
 ### Performance, Stability, Native Rust Acceleration & 24/7 Endurance
@@ -41,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Google Antigravity Desktop OAuth & Gemini 3.8 Flash**:
   - Native PKCE authentication flow and seamless proxy bridge.
   - Zero-cost classification in token expenditure logging for Antigravity-routed calls.
-  - Synchronized `jev_thinking_router` and `gemini-3.8-flash` task roles.
+  - Synchronized `stage1_shadow_check` and `gemini-3.8-flash` task roles.
 - **Dual-Tier Database Modernization**:
   - Canonical SQLite (WAL mode, connection pooling) for Trial package and PostgreSQL 16+ for Production.
   - Consolidated Alembic initial migration (`0001_initial_schema`, squashed from historical `0001`–`0023`).

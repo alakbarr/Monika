@@ -1,14 +1,14 @@
 """
-Unit tests for TypeSafeProvider and Jev System One decision engine.
+Unit tests for TypeSafeProvider and native Decision Model engines.
 Tests schema translation, choice/score/noul answers, confidence gating, and provider failover.
 """
 
 import pytest
 import unittest.mock as mock
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
-from monika.core.primitives.jev_primitives import (
-    schema_to_jev_questions,
-    parse_jev_response_to_dict,
+from monika.core.primitives.decision_primitives import (
+    schema_to_decision_questions,
+    parse_decision_response_to_dict,
     build_news_classification_questions,
     build_prescreen_questions,
     build_shadow_check_questions,
@@ -44,7 +44,7 @@ async def test_run_tool_agent_raises_not_implemented(dummy_provider):
         await dummy_provider.run_tool_agent([], [], "sys")
 
 
-def test_schema_to_jev_questions_conversion():
+def test_schema_to_decision_questions_conversion():
     schema = {
         "type": "object",
         "properties": {
@@ -54,7 +54,7 @@ def test_schema_to_jev_questions_conversion():
             "direction": {"type": "string", "enum": ["YES", "NO"], "description": "Should buy?"},
         },
     }
-    questions = schema_to_jev_questions(schema)
+    questions = schema_to_decision_questions(schema)
     assert "is_valid" in questions
     assert "impact" in questions
     assert "rating" in questions
@@ -66,7 +66,7 @@ def test_currency_bias_expansion_and_reassembly():
         "type": "object",
         "properties": {"currency_bias": {"type": "object", "description": "Macro currency bias"}},
     }
-    questions = schema_to_jev_questions(schema)
+    questions = schema_to_decision_questions(schema)
     assert "bias_USD" in questions
     assert "bias_EUR" in questions
     assert "bias_JPY" in questions
@@ -87,7 +87,7 @@ def test_currency_bias_expansion_and_reassembly():
             "bias_XAU": ChoiceAnswer(choice="neutral", confidence=0.70, probabilities={"neutral": 0.70}),
         },
     )
-    result = parse_jev_response_to_dict(mock_resp, schema=schema)
+    result = parse_decision_response_to_dict(mock_resp, schema=schema)
     assert "currency_bias" in result
     assert result["currency_bias"]["USD"] == "bullish"
     assert result["currency_bias"]["EUR"] == "bearish"
@@ -119,7 +119,7 @@ async def test_classify_json_with_mocked_client(dummy_provider):
     assert result["action"] == "BUY"
     assert result["is_risky"] is False  # 0.15 < 0.50 -> False
     assert result["_is_high_confidence"] is True
-    assert result["_jev_model"] == "jev-1.13.0"
+    assert result["_decision_model"] == "jev-1.13.0"
 
 
 @pytest.mark.asyncio
@@ -168,13 +168,13 @@ def test_question_builders():
 
 
 @pytest.mark.asyncio
-async def test_typesafe_provider_system_one_passthrough(dummy_provider):
+async def test_typesafe_provider_decide_passthrough(dummy_provider):
     mock_client = mock.AsyncMock()
     mock_resp = mock.MagicMock()
     mock_client.system_one.return_value = mock_resp
     dummy_provider._client = mock_client
 
-    res = await dummy_provider.system_one(state={"test": 1}, questions={"q": 1}, timeout=10.0)
+    res = await dummy_provider.decide(state={"test": 1}, questions={"q": 1}, timeout=10.0)
     assert res is mock_resp
     mock_client.system_one.assert_awaited_once_with(
         state={"test": 1}, questions={"q": 1}, model="jev-latest", timeout=10.0
@@ -193,8 +193,8 @@ async def test_typesafe_provider_classify_json_rejects_array_schema(dummy_provid
 
 
 @pytest.mark.asyncio
-async def test_classify_news_batch_with_jev_supports_fallback_wrapper():
-    from monika.core.primitives.jev_primitives import classify_news_batch_with_jev
+async def test_classify_news_batch_with_decision_model_supports_fallback_wrapper():
+    from monika.core.primitives.decision_primitives import classify_news_batch_with_decision_model
     from datetime import datetime, timezone
 
     class MockItem:
@@ -222,7 +222,7 @@ async def test_classify_news_batch_with_jev_supports_fallback_wrapper():
         }
 
     class MockRawClient:
-        async def system_one(self, state, questions, timeout=15.0):
+        async def decide(self, state, questions, timeout=15.0):
             return MockResp()
 
     # Emulate FallbackClientWrapper
@@ -232,12 +232,12 @@ async def test_classify_news_batch_with_jev_supports_fallback_wrapper():
 
     wrapper = MockFallbackWrapper()
     items = [MockItem(101, "US CPI soars 4.5% vs 3.2% exp", "Inflation surprised high")]
-    res = await classify_news_batch_with_jev(client=wrapper, batch=items, now_utc=datetime.now(timezone.utc))
+    res = await classify_news_batch_with_decision_model(client=wrapper, batch=items, now_utc=datetime.now(timezone.utc))
     assert res is not None
     assert len(res) == 1
     assert res[0]["news_id"] == 101
     assert res[0]["impact"] == "HIGH"
-    assert res[0]["_is_jev"] is True
+    assert res[0]["_is_decision_model"] is True
     assert "4.5% vs 3.2% exp" in res[0]["key_data_point"]
 
     # Missing required surprise_magnitude answer fails closed to None
@@ -245,24 +245,28 @@ async def test_classify_news_batch_with_jev_supports_fallback_wrapper():
         answers = {"impact": MockAnswer("HIGH", 0.95)}
 
     class IncompleteClient:
-        async def system_one(self, state, questions, timeout=15.0):
+        async def decide(self, state, questions, timeout=15.0):
             return IncompleteResp()
 
     assert (
-        await classify_news_batch_with_jev(client=IncompleteClient(), batch=items, now_utc=datetime.now(timezone.utc))
+        await classify_news_batch_with_decision_model(
+            client=IncompleteClient(), batch=items, now_utc=datetime.now(timezone.utc)
+        )
         is None
     )
 
-    # Instance-level classify_json override without system_one override yields None so caller override runs
+    # Instance-level classify_json override without decide override yields None so caller override runs
     setattr(wrapper, "classify_json", lambda *_a, **_kw: None)
-    res_override = await classify_news_batch_with_jev(client=wrapper, batch=items, now_utc=datetime.now(timezone.utc))
+    res_override = await classify_news_batch_with_decision_model(
+        client=wrapper, batch=items, now_utc=datetime.now(timezone.utc)
+    )
     assert res_override is None
 
 
 @pytest.mark.asyncio
 async def test_jev_option_c_asset_bias_and_sentiments():
     """Verify Option C dynamic probing extracts directional biases, CB stance, and inflation tags."""
-    from monika.core.primitives.jev_primitives import classify_news_batch_with_jev
+    from monika.core.primitives.decision_primitives import classify_news_batch_with_decision_model
     from datetime import datetime, timezone
 
     class MockItem:
@@ -283,7 +287,7 @@ async def test_jev_option_c_asset_bias_and_sentiments():
             self.answers = answers
 
     class MockClient:
-        async def system_one(self, state, questions, timeout=15.0):
+        async def decide(self, state, questions, timeout=15.0):
             title = state.get("title", "")
             answers = {
                 "impact": MockAnswer("HIGH", 0.92),
@@ -315,7 +319,7 @@ async def test_jev_option_c_asset_bias_and_sentiments():
         MockItem(2, "Gold and Bitcoin rally as oil supplies tighten", "WTI crude jumps, XAU surges, BTC hits high"),
     ]
 
-    res = await classify_news_batch_with_jev(client=client, batch=items, now_utc=datetime.now(timezone.utc))
+    res = await classify_news_batch_with_decision_model(client=client, batch=items, now_utc=datetime.now(timezone.utc))
 
     assert res is not None
     assert len(res) == 2
@@ -329,7 +333,7 @@ async def test_jev_option_c_asset_bias_and_sentiments():
     assert "HAWKISH" in item1["sentiments"]
     assert "INFLATIONARY" in item1["sentiments"]
     assert item1["key_data_point"] == "actual 3.8% vs forecast 3.1%"
-    assert "TypeSafe Jev System One" in item1["reasoning"]
+    assert "Decision Model:" in item1["reasoning"]
 
     # Item 2: Commodities (XAU, XTI) and Crypto (BTC)
     item2 = res[1]
@@ -340,7 +344,7 @@ async def test_jev_option_c_asset_bias_and_sentiments():
 @pytest.mark.asyncio
 async def test_jev_option_c_data_point_empty_on_none_surprise():
     """Verify key_data_point remains empty when surprise_magnitude is none."""
-    from monika.core.primitives.jev_primitives import classify_news_batch_with_jev
+    from monika.core.primitives.decision_primitives import classify_news_batch_with_decision_model
     from datetime import datetime, timezone
 
     class MockItem:
@@ -370,11 +374,13 @@ async def test_jev_option_c_data_point_empty_on_none_surprise():
         }
 
     class MockClient:
-        async def system_one(self, state, questions, timeout=15.0):
+        async def decide(self, state, questions, timeout=15.0):
             return MockResp()
 
     items = [MockItem(10, "Fed Powell speaks on economic outlook at 2:00 PM vs earlier timing", "General speech")]
-    res = await classify_news_batch_with_jev(client=MockClient(), batch=items, now_utc=datetime.now(timezone.utc))
+    res = await classify_news_batch_with_decision_model(
+        client=MockClient(), batch=items, now_utc=datetime.now(timezone.utc)
+    )
 
     assert res is not None
     assert len(res) == 1
@@ -385,7 +391,7 @@ async def test_jev_option_c_data_point_empty_on_none_surprise():
 @pytest.mark.asyncio
 async def test_jev_option_c_partial_gather_triage():
     """Verify non-blocking partial gather: items with low confidence are omitted for Gemini micro-retry."""
-    from monika.core.primitives.jev_primitives import classify_news_batch_with_jev
+    from monika.core.primitives.decision_primitives import classify_news_batch_with_decision_model
     from datetime import datetime, timezone
 
     class MockItem:
@@ -414,7 +420,7 @@ async def test_jev_option_c_partial_gather_triage():
             }
 
     class MockClient:
-        async def system_one(self, state, questions, timeout=15.0):
+        async def decide(self, state, questions, timeout=15.0):
             title = state.get("title", "")
             if "Item 1" in title:
                 return MockResp("HIGH", 0.90)  # Confident
@@ -429,7 +435,7 @@ async def test_jev_option_c_partial_gather_triage():
         MockItem(3, "Item 3: Routine Statistical Update", "High confidence"),
     ]
 
-    res = await classify_news_batch_with_jev(
+    res = await classify_news_batch_with_decision_model(
         client=MockClient(), batch=batch, now_utc=datetime.now(timezone.utc), min_confidence=0.60
     )
 
@@ -444,7 +450,7 @@ async def test_jev_option_c_partial_gather_triage():
 @pytest.mark.asyncio
 async def test_jev_option_c_all_fail_returns_none():
     """Verify that if all items fail or fall below min_confidence, returns None to trigger full LLM fallback."""
-    from monika.core.primitives.jev_primitives import classify_news_batch_with_jev
+    from monika.core.primitives.decision_primitives import classify_news_batch_with_decision_model
     from datetime import datetime, timezone
 
     class MockItem:
@@ -455,21 +461,21 @@ async def test_jev_option_c_all_fail_returns_none():
             self.fetched_at = datetime.now(timezone.utc)
 
     class MockClient:
-        async def system_one(self, state, questions, timeout=15.0):
+        async def decide(self, state, questions, timeout=15.0):
             raise ConnectionError("Jev API unreachable")
 
     batch = [MockItem(1, "Item A"), MockItem(2, "Item B")]
-    res = await classify_news_batch_with_jev(
+    res = await classify_news_batch_with_decision_model(
         client=MockClient(), batch=batch, now_utc=datetime.now(timezone.utc), min_confidence=0.60
     )
 
     assert res is None
 
 
-def test_jev_questions_to_schema_synthesis():
-    """Verify that jev_questions_to_schema synthesizes valid JSON Schema from Jev primitives."""
-    from monika.core.primitives.jev_primitives import (
-        jev_questions_to_schema,
+def test_decision_questions_to_schema_synthesis():
+    """Verify that decision_questions_to_schema synthesizes valid JSON Schema from Decision Model primitives."""
+    from monika.core.primitives.decision_primitives import (
+        decision_questions_to_schema,
         build_risk_gate_conservative_questions,
         build_risk_gate_aggressive_questions,
         build_pattern_context_questions,
@@ -484,7 +490,7 @@ def test_jev_questions_to_schema_synthesis():
         "severity": Choice(instructions="Select severity", criteria={"LOW": "Low", "HIGH": "High"}),
         "urgency_score": Score(instructions="Rate urgency", criteria=["1", "2", "3", "4", "5"]),
     }
-    schema = jev_questions_to_schema(custom_q)
+    schema = decision_questions_to_schema(custom_q)
     assert schema["type"] == "object"
     assert "properties" in schema
     assert schema["properties"]["is_active"]["type"] == "boolean"
@@ -504,7 +510,7 @@ def test_jev_questions_to_schema_synthesis():
         build_debate_evaluator_questions(),
     ]
     for b in builders:
-        s = jev_questions_to_schema(b)
+        s = decision_questions_to_schema(b)
         assert s["type"] == "object"
         assert len(s["properties"]) >= 3
         assert s["required"] == list(b.keys())
@@ -512,7 +518,7 @@ def test_jev_questions_to_schema_synthesis():
 
 @pytest.mark.asyncio
 async def test_conservative_and_aggressive_risk_llm_jev_mapping():
-    """Verify that conservative and aggressive risk LLM helpers correctly map Jev outputs."""
+    """Verify that conservative and aggressive risk LLM helpers correctly map Decision Model outputs."""
     from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
     from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
 
@@ -528,7 +534,7 @@ async def test_conservative_and_aggressive_risk_llm_jev_mapping():
     # 1. Conservative normal approval
     mock_cons = MockJevClient(
         {
-            "_jev_model": "jev-latest",
+            "_decision_model": "jev-latest",
             "veto_trade": False,
             "risk_level": "LOW",
             "recommended_multiplier_bucket": "STANDARD",
@@ -537,12 +543,12 @@ async def test_conservative_and_aggressive_risk_llm_jev_mapping():
     res_c = await analyze_risk_conservative_llm(mock_cons, "EURUSD", {"direction": "BUY"})
     assert res_c["veto_trade"] is False
     assert res_c["recommended_multiplier"] == 0.7
-    assert "Jev Conservative Evaluation" in res_c["risk_profile_assessment"]
+    assert "Decision Model Conservative Evaluation" in res_c["risk_profile_assessment"]
 
     # 2. Conservative critical veto
     mock_cons_veto = MockJevClient(
         {
-            "_jev_model": "jev-latest",
+            "_decision_model": "jev-latest",
             "veto_trade": False,
             "risk_level": "CRITICAL",
             "recommended_multiplier_bucket": "STANDARD",
@@ -555,7 +561,7 @@ async def test_conservative_and_aggressive_risk_llm_jev_mapping():
     # 3. Aggressive normal approval
     mock_agg = MockJevClient(
         {
-            "_jev_model": "jev-latest",
+            "_decision_model": "jev-latest",
             "veto_trade": False,
             "reward_asymmetry": 3,
             "recommended_multiplier_bucket": "AGGRESSIVE",
@@ -564,11 +570,16 @@ async def test_conservative_and_aggressive_risk_llm_jev_mapping():
     res_a = await analyze_risk_aggressive_llm(mock_agg, "EURUSD", {"direction": "BUY"})
     assert res_a["veto_trade"] is False
     assert res_a["recommended_multiplier"] == 1.5
-    assert "Jev Aggressive Evaluation" in res_a["risk_profile_assessment"]
+    assert "Decision Model Aggressive Evaluation" in res_a["risk_profile_assessment"]
 
     # 4. Aggressive structural veto
     mock_agg_veto = MockJevClient(
-        {"_jev_model": "jev-latest", "veto_trade": True, "reward_asymmetry": 1, "recommended_multiplier_bucket": "ZERO"}
+        {
+            "_decision_model": "jev-latest",
+            "veto_trade": True,
+            "reward_asymmetry": 1,
+            "recommended_multiplier_bucket": "ZERO",
+        }
     )
     res_a_veto = await analyze_risk_aggressive_llm(mock_agg_veto, "EURUSD", {"direction": "BUY"})
     assert res_a_veto["veto_trade"] is True
@@ -577,7 +588,7 @@ async def test_conservative_and_aggressive_risk_llm_jev_mapping():
 
 @pytest.mark.asyncio
 async def test_context_verifier_jev_mapping():
-    """Verify that PatternContextVerifier correctly processes Jev System One responses."""
+    """Verify that PatternContextVerifier correctly processes Decision Model responses."""
     from monika.application.services.pattern_similarity.context_verifier import PatternContextVerifier
     from monika.domain.indicators.pattern_similarity.models import ContextVerdict, MarketContext, PatternMatch
     from datetime import datetime, timezone
@@ -586,9 +597,9 @@ async def test_context_verifier_jev_mapping():
 
     class MockContextClient:
         async def classify_json(self, **kwargs):
-            assert "jev_questions" in kwargs
+            assert "decision_questions" in kwargs
             return {
-                "_jev_model": "jev-latest",
+                "_decision_model": "jev-latest",
                 "relevance": "high",
                 "is_macro_driver_similar": True,
                 "adjustment_level": "full_weight",
@@ -625,7 +636,7 @@ async def test_context_verifier_jev_mapping():
     assert isinstance(verdict, ContextVerdict)
     assert verdict.relevance == "high"
     assert verdict.adjustment_factor == 1.0
-    assert "Jev System One macro comparability" in verdict.reason
+    assert "Decision Model macro comparability" in verdict.reason
 
 
 @pytest.mark.asyncio
@@ -657,9 +668,9 @@ async def test_fallback_wrapper_jev_adaptation():
         "verdict": Choice(instructions="Verdict", criteria={"APPROVE": "Approve", "REJECT": "Reject"}),
     }
 
-    res = await wrapper.classify_json(prompt="Evaluate setup", jev_questions=jev_q)
+    res = await wrapper.classify_json(prompt="Evaluate setup", decision_questions=jev_q)
 
-    # 1. Verify schema was automatically synthesized from jev_questions
+    # 1. Verify schema was automatically synthesized from decision_questions
     assert "schema" in captured_kwargs
     schema = captured_kwargs["schema"]
     assert schema["type"] == "object"
@@ -848,7 +859,7 @@ async def test_openrouter_luna_decisions_provider():
         "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
         return_value=mock_factory,
     ):
-        res = await provider.system_one(state="Gold market state", questions={"bias": {"type": "choice"}})
+        res = await provider.decide(state="Gold market state", questions={"bias": {"type": "choice"}})
         assert res.answers["bias"].choice == "bullish"
         assert mock_http_session.post.called
         posted_json = mock_http_session.post.call_args.kwargs["json"]
@@ -873,6 +884,6 @@ async def test_openrouter_luna_decisions_provider():
         assert res_json is not None
         assert res_json["bias"] == "bullish"
         assert res_json["_confidence"] == 0.95
-        assert res_json["_jev_model"] == "openai/gpt-6-luna-decisions"
+        assert res_json["_decision_model"] == "openai/gpt-6-luna-decisions"
         assert mock_http_session.post.called
         mock_save.assert_awaited_once()

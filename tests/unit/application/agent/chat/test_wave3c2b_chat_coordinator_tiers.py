@@ -682,7 +682,7 @@ async def test_prompt_builder_full_branches(monkeypatch: pytest.MonkeyPatch) -> 
                 {"model_tier": "heavy"},
                 None,
                 {"model_tier": "unknown_tier"},
-                RuntimeError("jev"),
+                RuntimeError("decision"),
             ]
         )
     )

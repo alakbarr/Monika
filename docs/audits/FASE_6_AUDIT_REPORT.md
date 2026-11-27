@@ -19,7 +19,7 @@ Ibarat sebuah rumah mewah yang baru dicat ulang bagian depannya, tetapi pipa gas
 1. **Flag `--dry-run` Bisa Terabaikan di Mode Live (Risiko Uang Nyata!)**: Jika Monika dijalankan via `python -m monika.application.main --dry-run` saat konfigurasi `paper_trading.enabled: false`, `ServiceContainer` sudah telanjur mendaftarkan `dry_run=False` sebelum `TradingAgent` dibuat — sehingga `ExecutionService` tetap menerima `dry_run=False` dan **mengeksekusi order live sungguhan** meski operator meminta simulasi!
 2. **Penjaga Posisi & Pengumpul Berita Rusak Diam-Diam di Runtime**:
    - **`ScraperRunner` Mati Permanen Setelah Siklus Pertama**: `scraper_loop.py` membuat satu objek `ScraperRunner` lalu memanggil `.stop()` di blok `finally` pada akhir siklus ke-1. Mulai jam ke-2 dan seterusnya, seluruh pengambilan berita/kalender ekonomi/FedWatch berhenti total tanpa suara!
-   - **Pelindung Stop-Loss JEV 100% Kode Mati**: `PositionGuardian` mencari atribut `self.mt5` yang **tidak pernah ada** di kelas tersebut, sehingga seluruh mekanisme pengetatan SL otomatis saat bahaya pasar terdeteksi tidak pernah berjalan sama sekali.
+   - **Pelindung Stop-Loss Decision Model 100% Kode Mati**: `PositionGuardian` mencari atribut `self.mt5` yang **tidak pernah ada** di kelas tersebut, sehingga seluruh mekanisme pengetatan SL otomatis saat bahaya pasar terdeteksi tidak pernah berjalan sama sekali.
    - **Balapan Modifikasi SL (`TrailingStopManager` vs `ClientOrderEmulator`)**: `TrailingStopManager` membaca atribut `tracked_positions` yang salah nama (seharusnya `_positions`), sehingga kunci anti-bentrok `is_modifying` tidak pernah aktif dan kedua subsistem saling memodifikasi SL dengan rumus berbeda!
    - **Kalender Ekonomi Mengembalikan Berita Tahun Lalu**: `MarketIntelService.get_upcoming_economic_events()` lupa memberi filter tanggal `event_time >= sekarang`, sehingga justru mengembalikan 20 peristiwa paling tua di database!
 3. **Benteng Eksekusi (`Mechanical Fortress`) Bocor di 5 dari 6 Jalur**:
@@ -327,11 +327,11 @@ Ibarat sebuah rumah mewah yang baru dicat ulang bagian depannya, tetapi pipa gas
 - **Dampak bagi Pemilik & Teknis**: Modifikasi SL ganda yang saling balapan ke broker MT5 dan ketidakkonsistenan level trailing/breakeven.
 - **Blueprint Perbaikan Konkret**: Gunakan `self.order_emulator.get_tracked_position(ticket)` di bawah lock, satukan rumus trailing lewat `core/risk/trailing_math.py`, dan baca ulang `pos.sl` segar di dalam `ticket_lock` (atau jadikan `ClientOrderEmulator` satu-satunya eksekutor trailing untuk tiket yang teregistrasi).
 
-#### `[F6-CRIT-16]` Jalur Pengetatan SL Darurat JEV di `PositionGuardian` 100% Kode Mati (Non-Existent `self.mt5`)
+#### `[F6-CRIT-16]` Jalur Pengetatan SL Darurat Decision Model di `PositionGuardian` 100% Kode Mati (Non-Existent `self.mt5`)
 - **Tingkat Keparahan & Dimensi**: `CRITICAL | Dimensi A3, A4 & A7`
 - **Lokasi Eksak**: [`position_guardian.py`](file:///D:/monika/src/monika/application/scheduler/position_guardian.py#L36-L59), [`position_guardian.py`](file:///D:/monika/src/monika/application/scheduler/position_guardian.py#L217-L236), [`position_guardian.py`](file:///D:/monika/src/monika/application/scheduler/position_guardian.py#L819-L860)
 - **Bukti Kode & Akar Masalah**: `PositionGuardian.__init__` hanya menyimpan `self.execution_service`, tidak pernah memiliki `self.mt5`. Baris 218 membaca `getattr(self, "mt5", None)` -> selalu `None` -> `cur_px` selalu `None` -> baris 235 `and cur_px is not None:` selalu `False` -> `_handle_threat_policy()` tidak pernah tereksekusi! Selain itu, `_handle_threat_policy()` sendiri mengabaikan parameter `threat_policy` (`"approval_then_tighten"` langsung mengeksekusi auto-tighten).
-- **Dampak bagi Pemilik & Teknis**: Sistem 1 (JEV) yang diklaim melindungi posisi terbuka dalam <100ms saat ancaman pasar muncul sebenarnya 100% mati.
+- **Dampak bagi Pemilik & Teknis**: Decision Model yang diklaim melindungi posisi terbuka dalam <100ms saat ancaman pasar muncul sebenarnya 100% mati.
 - **Blueprint Perbaikan Konkret**: Ambil harga live dari `prefetched_positions` / `self.execution_service.broker_adapter` / `MarketSnapshotService`, hapus referensi `self.mt5`, dan tegakkan perbedaan `"approval_then_tighten"` vs `"auto_tighten_sl"`.
 
 #### `[F6-CRIT-17]` `ActivePositionStateCache.update_snapshot()` Menyebabkan Starvation Refresh DB Kill-Switch
@@ -567,7 +567,7 @@ Untuk mencegah pelanggaran Clean Architecture terulang diam-diam:
    - Jalankan `bootstrap_application(overrides={"dry_run": True})` pada config `paper_trading.enabled: false` dan buktikan `ExecutionService.dry_run is True` (0 order live).
    - Uji seluruh 6 jalur order (`analysis`, `preplanned`, `proposal`, `paired`, `tranche`, `multi-account`) di bawah `asyncio.gather` konkuren dengan real SQLite WAL + `SimulatedBrokerAdapter` + `RiskGate` + `IdempotencyGuard` + `EffectGate` -> buktikan **0 double order**, **0 bypass RiskGate/EffectGate**, **0 ROUND_UP**, dan **0 orphan order** saat simulasi timeout/DB failure.
 2. **Simulasi Konkurensi 24/7 Guardian + Trailing + Reconciler + Scraper**:
-   - Uji `PositionSupervisor` + `EventBus TickPriceEvent` + `PositionGuardian` + `TrailingStopManager` + `ClientOrderEmulator` bersamaan -> buktikan 0 SL race, JEV threat tightening berjalan nyata, dan DB kill-switch tidak pernah tercekik cache.
+   - Uji `PositionSupervisor` + `EventBus TickPriceEvent` + `PositionGuardian` + `TrailingStopManager` + `ClientOrderEmulator` bersamaan -> buktikan 0 SL race, Decision Model threat tightening berjalan nyata, dan DB kill-switch tidak pernah tercekik cache.
    - Uji `ScraperRunner` + `scraper_loop` untuk 3 siklus berturut-turut -> buktikan siklus 2 & 3 tetap berjalan normal.
    - Uji `OrderReconciler` saat `transactional_advisory_lock` mengembalikan `False` -> buktikan fail-closed (`skipped=True`).
 3. **Suite Keamanan Negatif (`tests/security/test_fase6_security_hardening.py`)**:

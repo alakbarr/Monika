@@ -900,7 +900,7 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
             close_position_by_ticket=lambda *a, **k: _err_coro(RuntimeError("ac fail")),
         ),
     )
-    risk_ports.provider.role_clients["jev_exit_prescreen"] = SimpleNamespace()  # lacks classify_json (`164->209`)
+    risk_ports.provider.role_clients["decision_exit_prescreen"] = SimpleNamespace()  # lacks classify_json (`164->209`)
     p_none_open = SimpleNamespace(
         id=20,
         symbol="EURUSD",
@@ -916,7 +916,7 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
     await rev_edge._review_single_position(p_none_open)  # opened_at=None + current_price preset + current=0 + ac raises
 
     # current_price preset WITH jev classify_json (`167->181`) + SELL with decision='sell' (`233->235`)
-    risk_ports.provider.role_clients["jev_exit_prescreen"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_exit_prescreen"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"thesis_still_valid": False})
     )
     rev_edge._per_asset = SimpleNamespace(
@@ -938,7 +938,7 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
     assert res_sell_hold["should_exit"] is False
     rev_edge._per_asset = pa_avoid
 
-    risk_ports.provider.role_clients["jev_exit_prescreen"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_exit_prescreen"] = SimpleNamespace(
         classify_json=lambda **_k: _err_coro(RuntimeError("jev fail"))
     )
     risk_ports.risk.price_bars.pop("MISSING", None)
@@ -983,7 +983,7 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
         mt5_ticket=101,
         trailing_override_json="{bad",
     )
-    risk_ports.provider.role_clients["jev_exit_prescreen"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_exit_prescreen"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"thesis_still_valid": True, "exit_urgency": 1})
     )
     res_auto_close = await rev2._review_single_position(pos_buy)
@@ -1023,12 +1023,14 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
 
     risk_ports.risk.price_bars["EURUSD"] = (1.12, _clk.now().replace(tzinfo=None))
     kept = await rev2._review_single_position(pos_buy)
-    assert kept == {"position_id": 10, "action": "kept", "reason": "jev_prescreen_intact"}
+    assert kept == {"position_id": 10, "action": "kept", "reason": "decision_prescreen_intact"}
 
-    # Jev pre-screen port resolution failure -> bypassed, falls through to full review (no crash)
+    # Decision pre-screen port resolution failure -> bypassed, falls through to full review (no crash)
     from unittest.mock import patch as _patch
 
-    with _patch("monika.core.primitives.jev_primitives.build_exit_review_prescreen", side_effect=RuntimeError("no q")):
+    with _patch(
+        "monika.core.primitives.decision_primitives.build_exit_review_prescreen", side_effect=RuntimeError("no q")
+    ):
         bypass = await rev2._review_single_position(pos_buy)
     assert bypass != kept
 
@@ -1039,7 +1041,7 @@ async def test_position_exit_reviewer_full_coverage(risk_ports, monkeypatch):
     assert len(rev_full) == 1
 
     # Jev returns valid=False, auto-close disabled -> warning + pnl fail branch + close raises
-    risk_ports.provider.role_clients["jev_exit_prescreen"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_exit_prescreen"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"thesis_still_valid": False})
     )
     rev2._per_asset = SimpleNamespace(
@@ -1238,7 +1240,7 @@ async def test_position_guardian_and_friday_threat_full_coverage(risk_ports, mon
         ),
         SimpleNamespace(id=2, event_name="JPY BOJ", currency="JPY", impact="high", event_time=None),
     ]
-    risk_ports.provider.role_clients["jev_position_guard"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_position_guard"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"sl_threat_level": 3})
     )
 
@@ -1327,7 +1329,7 @@ async def test_position_guardian_and_friday_threat_full_coverage(risk_ports, mon
         )
     ]
     risk_ports.trade.calendar_events = []
-    risk_ports.provider.role_clients["jev_position_guard"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_position_guard"] = SimpleNamespace(
         classify_json=lambda **_k: _err_coro(RuntimeError("jev boom"))
     )
     await g.check_and_protect(emergency=True)
@@ -1512,9 +1514,9 @@ async def test_position_guardian_and_friday_threat_full_coverage(risk_ports, mon
     )
     await g.on_tick(SimpleNamespace(symbol="EURUSD", timestamp=now + timedelta(seconds=14)))
 
-    # evaluate_position_threat_with_jev & handle_threat_policy direct edge cases
-    risk_ports.provider.role_clients["jev_position_guard"] = SimpleNamespace()  # missing classify_json
-    assert await g.evaluate_position_threat_with_jev(p_bad_ov) == {}
+    # evaluate_position_threat_with_decision_model & handle_threat_policy direct edge cases
+    risk_ports.provider.role_clients["decision_position_guard"] = SimpleNamespace()  # missing classify_json
+    assert await g.evaluate_position_threat_with_decision_model(p_bad_ov) == {}
 
     actions: list[Any] = []
     await g._handle_threat_policy(SimpleNamespace(entry_price=0.0, direction="buy"), 1.2, "auto_tighten_sl", actions)
@@ -1631,7 +1633,7 @@ async def test_position_guardian_and_friday_threat_full_coverage(risk_ports, mon
         classmethod(lambda cls: SimpleNamespace(get_snapshot=lambda _s: None)),
     )
     monkeypatch.setattr(
-        g_extra, "evaluate_position_threat_with_jev", lambda *_a, **_k: _const_coro({"sl_threat_level": 4})
+        g_extra, "evaluate_position_threat_with_decision_model", lambda *_a, **_k: _const_coro({"sl_threat_level": 4})
     )
     await g_extra.check_and_protect(emergency=True)  # cur_px=None & threat_policy=ignore
 
@@ -1641,7 +1643,9 @@ async def test_position_guardian_and_friday_threat_full_coverage(risk_ports, mon
         close_position_by_ticket=lambda *a, **k: _const_coro({"success": False}),
     )
     monkeypatch.setattr(
-        g_extra, "evaluate_position_threat_with_jev", lambda *_a, **_k: _err_coro(RuntimeError("threat direct boom"))
+        g_extra,
+        "evaluate_position_threat_with_decision_model",
+        lambda *_a, **_k: _err_coro(RuntimeError("threat direct boom")),
     )
     await g_extra.check_and_protect(emergency=True)
 
@@ -3419,12 +3423,12 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
     )
     assert _trigger_evaluators.check_time(SimpleNamespace(created_at=now), {"fire_at": "bad"}) == "invalid"
 
-    # validate_trigger_with_jev naive created_at + exception
-    risk_ports.provider.role_clients["jev_trigger_validator"] = SimpleNamespace(
+    # validate_trigger_with_decision_model naive created_at + exception
+    risk_ports.provider.role_clients["decision_trigger_validator"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"is_still_valid": False, "invalidation_risk": 3})
     )
     assert (
-        await _trigger_evaluators.validate_trigger_with_jev(
+        await _trigger_evaluators.validate_trigger_with_decision_model(
             tc1,
             SimpleNamespace(
                 id=1,
@@ -3435,11 +3439,11 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
             ),
         )
     )["invalidation_risk"] == 3
-    risk_ports.provider.role_clients["jev_trigger_validator"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_trigger_validator"] = SimpleNamespace(
         classify_json=lambda **_k: _err_coro(RuntimeError("jev boom"))
     )
     assert (
-        await _trigger_evaluators.validate_trigger_with_jev(
+        await _trigger_evaluators.validate_trigger_with_decision_model(
             tc1, SimpleNamespace(id=1, trigger_type="price_level", condition_json="{}", created_at=None)
         )
         == {}
@@ -3549,11 +3553,11 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
         "get_instance",
         classmethod(lambda cls: SimpleNamespace(get_snapshot=lambda *_a: SimpleNamespace(close=1.15))),
     )
-    risk_ports.provider.role_clients["jev_trigger_validator"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_trigger_validator"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"is_still_valid": False, "invalidation_risk": 4})
     )
     assert (
-        await _trigger_actions.validate_non_exit_trigger_with_jev(
+        await _trigger_actions.validate_non_exit_trigger_with_decision_model(
             tc1,
             SimpleNamespace(id=10, symbol="EURUSD", trigger_type="price_level", condition_json="{}", created_at=now),
             risk_ports.trigger,
@@ -3571,11 +3575,11 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
         "get_instance",
         classmethod(lambda cls: SimpleNamespace(get_latest_candles=lambda *_a: [{"close": 1.15}])),
     )
-    risk_ports.provider.role_clients["jev_trigger_validator"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_trigger_validator"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"is_still_valid": True})
     )
     assert (
-        await _trigger_actions.validate_non_exit_trigger_with_jev(
+        await _trigger_actions.validate_non_exit_trigger_with_decision_model(
             tc1,
             SimpleNamespace(id=11, symbol="EURUSD", trigger_type="price_level", condition_json="{}", created_at=now),
             risk_ports.trigger,
@@ -3587,9 +3591,11 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
         rbh_mod.RingBufferHub, "get_instance", classmethod(lambda cls: (_ for _ in ()).throw(RuntimeError("rbh fail")))
     )
     risk_ports.trigger.price_bar_error = RuntimeError("px err")
-    monkeypatch.setattr(tc1, "validate_trigger_with_jev", lambda *a, **k: _err_coro(RuntimeError("jev outer")))
+    monkeypatch.setattr(
+        tc1, "validate_trigger_with_decision_model", lambda *a, **k: _err_coro(RuntimeError("jev outer"))
+    )
     assert (
-        await _trigger_actions.validate_non_exit_trigger_with_jev(
+        await _trigger_actions.validate_non_exit_trigger_with_decision_model(
             tc1,
             SimpleNamespace(id=12, symbol="EURUSD", trigger_type="price_level", condition_json="{}", created_at=now),
             risk_ports.trigger,
@@ -3597,7 +3603,7 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
         is True
     )
     assert (
-        await _trigger_actions.validate_non_exit_trigger_with_jev(
+        await _trigger_actions.validate_non_exit_trigger_with_decision_model(
             tc1,
             SimpleNamespace(
                 id=13, analysis=None, symbol=None, trigger_type="price_level", condition_json="{}", created_at=now
@@ -3609,10 +3615,12 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
     risk_ports.trigger.price_bar_error = None
     risk_ports.trigger.price_bars["EURUSD"] = SimpleNamespace(timestamp=now, close=1.18, volume=10.0)
     monkeypatch.setattr(
-        tc1, "validate_trigger_with_jev", lambda *a, **k: tc_mod.TriggerChecker.validate_trigger_with_jev(tc1, *a, **k)
+        tc1,
+        "validate_trigger_with_decision_model",
+        lambda *a, **k: tc_mod.TriggerChecker.validate_trigger_with_decision_model(tc1, *a, **k),
     )
     assert (
-        await _trigger_actions.validate_non_exit_trigger_with_jev(
+        await _trigger_actions.validate_non_exit_trigger_with_decision_model(
             tc1,
             SimpleNamespace(id=14, symbol="EURUSD", trigger_type="price_level", condition_json="{}", created_at=now),
             risk_ports.trigger,
@@ -4035,7 +4043,7 @@ async def test_trigger_checker_actions_and_evaluators_full_coverage(risk_ports, 
     ]
     risk_ports.trigger.open_positions_by_status["open"] = []
     risk_ports.trigger.open_positions_by_status["pending"] = [SimpleNamespace(mt5_ticket=91, is_paper=False)]
-    risk_ports.provider.role_clients["jev_trigger_validator"] = SimpleNamespace(
+    risk_ports.provider.role_clients["decision_trigger_validator"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"is_still_valid": False, "invalidation_risk": 4})
     )
     tc_run = tc_mod.TriggerChecker(

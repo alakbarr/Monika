@@ -547,15 +547,15 @@ async def test_structured_fallback_and_openrouter_async_and_opencode_full(monkey
 
         p_paid_or._get_client_for_key = lambda _k: object()
         monkeypatch.setattr(OpenRouterProvider.__mro__[1], "classify_json", AsyncMock(return_value={"ok": 1}))
-        assert await p_paid_or.classify_json("", jev_questions=[{"name": "x", "type": "boolean"}], state={"k": 1}) == {
-            "ok": 1
-        }
+        assert await p_paid_or.classify_json(
+            "", decision_questions=[{"name": "x", "type": "boolean"}], state={"k": 1}
+        ) == {"ok": 1}
         assert await p_paid_or.classify_json("p", schema={"type": "object"}) == {"ok": 1}
         assert await p_paid_or.classify_json(
-            "p", jev_questions={"x": SimpleNamespace(name="x", instructions="i", type="boolean")}, state={"k": 1}
+            "p", decision_questions={"x": SimpleNamespace(name="x", instructions="i", type="boolean")}, state={"k": 1}
         ) == {"ok": 1}
         assert await p_paid_or.classify_json(
-            "", jev_questions={"x": SimpleNamespace(name="x", instructions="i", type="boolean")}, state=None
+            "", decision_questions={"x": SimpleNamespace(name="x", instructions="i", type="boolean")}, state=None
         ) == {"ok": 1}
 
         monkeypatch.setattr(

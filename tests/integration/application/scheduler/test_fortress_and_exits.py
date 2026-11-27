@@ -531,7 +531,7 @@ async def test_position_exit_reviewer_skips_llm_for_deterministic_modes() -> Non
 
 
 @pytest.mark.asyncio
-async def test_trigger_checker_force_close_is_jev_free_and_retryable(db_session) -> None:
+async def test_trigger_checker_force_close_is_decision_free_and_retryable(db_session) -> None:
     now = datetime(2026, 5, 11, 18, 0, tzinfo=timezone.utc)
     ana = AssetAnalysis(
         symbol="XAUUSD",
@@ -610,10 +610,10 @@ async def test_trigger_checker_force_close_is_jev_free_and_retryable(db_session)
     with (
         clock.frozen_time(now),
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=_NoCloseSessionCtx()),
-        patch.object(checker, "validate_trigger_with_jev", new=AsyncMock()) as mock_jev,
+        patch.object(checker, "validate_trigger_with_decision_model", new=AsyncMock()) as mock_decision,
     ):
         res1 = await checker.run_once()
-        mock_jev.assert_not_called()
+        mock_decision.assert_not_called()
         assert res1["fired"] == 0
         await db_session.refresh(trig)
         assert trig.status == "pending"

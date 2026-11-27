@@ -81,12 +81,12 @@ class PerSymbolAdaptiveThinkingAllocator:
         "news_digest",
         "news_digest_macro_overview",
         "pattern_context_verifier",
-        "jev_news_realtime",
-        "jev_trigger_validator",
-        "jev_position_guard",
-        "jev_telegram_intent",
-        "jev_exit_prescreen",
-        "jev_debate_evaluator",
+        "decision_news_realtime",
+        "decision_trigger_validator",
+        "decision_position_guard",
+        "decision_telegram_intent",
+        "decision_exit_prescreen",
+        "decision_debate_evaluator",
         "chat_interactive_fast",
         "summarizer",
         "context_compaction",
@@ -314,7 +314,7 @@ def resolve_turn_thinking_budget(
     - Phase 2 (Follow-up / Risk verification):
       Uses MEDIUM budget (4096) to evaluate confluence and verify sizing/risk parameters.
     - Phase 3 (Terminal Synthesis & Submission):
-      Uses high/ceiling budget (4096 - 16000) calibrated by Jev complexity router.
+      Uses high/ceiling budget (4096 - 16000) calibrated by Decision Model complexity router.
     """
     canonical_role = resolve_canonical_task_role(task_role, warn=False).lower() if task_role else ""
     if canonical_role in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:

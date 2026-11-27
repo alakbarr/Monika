@@ -41,7 +41,7 @@ from monika.application.bootstrap import ensure_infra_ports_registered
 import monika.application.calibration.confidence_calibrator as cc_mod
 import monika.application.calibration.prescreen_calibrator as pcal_mod
 import monika.core.primitives.clock as clock
-import monika.core.primitives.jev_primitives as jev_mod
+import monika.core.primitives.decision_primitives as decision_mod
 import monika.domain.market.currency_utils as cu_mod
 import monika.domain.market.instrument_identity as ii_mod
 import monika.domain.market.session_info as si_mod
@@ -394,7 +394,7 @@ async def test_runner_prescreen_full(monkeypatch: pytest.MonkeyPatch, db_session
                 ),
             )
             mp.setattr(pc_mod.PromptCompiler, "compile_role_system_prompt", lambda p, **_kw: p)
-            mp.setattr(jev_mod, "build_prescreen_questions", lambda _sym: "Q")
+            mp.setattr(decision_mod, "build_prescreen_questions", lambda _sym: "Q")
 
             # Force analyze on >= 0.75x ATR M15 move + < 0.75x small move + missing M15 + missing ATR + exception
             runner._last_analysis_time = {"EURUSD": now - timedelta(minutes=20)}

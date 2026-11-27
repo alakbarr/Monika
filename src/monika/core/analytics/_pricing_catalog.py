@@ -142,11 +142,11 @@ PRICING: dict[str, Price] = {
     "deepseek-v4-flash-0731": Price(0.22, 0.007, 0.66),
     "deepseek-chat": Price(0.14, 0.014, 0.28),
     # --- TypeSafe Models ---
-    "jev-latest": Price(0.042, 0.042, 0.0, "TypeSafe Jev System One - output free"),
+    "jev-latest": Price(0.042, 0.042, 0.0, "TypeSafe Jev Decision Model - output free"),
     "jev-1.13.0": Price(0.042, 0.042, 0.0, "TypeSafe Jev 1.13 - output free"),
     "jev-1.13": Price(0.042, 0.042, 0.0, "TypeSafe Jev 1.13 - output free"),
     "jev-preview": Price(0.042, 0.042, 0.0, "TypeSafe Jev Preview - output free"),
-    "typesafe/jev-router": Price(0.042, 0.042, 0.0, "TypeSafe Jev System One - output free"),
+    "typesafe/jev-router": Price(0.042, 0.042, 0.0, "TypeSafe Jev Decision Model - output free"),
     "mercury-decide": Price(0.10, 0.01, 0.50),
     "inception/mercury-2.5": Price(0.10, 0.01, 0.50),
     "liquid-d1": Price(0.0, 0.0, 0.0, "Liquid LFM Free"),
@@ -271,7 +271,7 @@ OPENROUTER_PRICING_MAP: dict[str, str] = {
     "muse-spark-1.3-contributor-openrouter": "muse-spark-1.3-contributor",
     "muse-spark-1.2-openrouter": "muse-spark-1.2",
     "muse-spark-1.3-openrouter": "muse-spark-1.3",
-    # System One Models on OpenRouter
+    # Decision Models on OpenRouter
     "typesafe/jev-router": "typesafe/jev-router",
     "inception/mercury-2.5": "mercury-decide",
     "inception/mercury-2": "mercury-decide",
@@ -280,7 +280,7 @@ OPENROUTER_PRICING_MAP: dict[str, str] = {
 
 # Daftar eksplisit model Free Tier ($0)
 FREE_TIER_MODELS = {
-    # System One Free Models
+    # Free Decision Models
     "liquid-d1",
     # Stealth
     "ox-alpha",

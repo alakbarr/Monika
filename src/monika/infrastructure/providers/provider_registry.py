@@ -293,7 +293,7 @@ def _register_builtins():
 
     def _create_typesafe(model_name, settings, role_config, task_role="default", **kwargs):
         from monika.core.security.credential_vault import vault
-        from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
+        from monika.infrastructure.providers.capabilities import normalize_decision_model_alias
         from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
 
         provider_config = kwargs.get("provider_config", {})
@@ -307,7 +307,7 @@ def _register_builtins():
         if is_openrouter:
             default_base = "https://openrouter.ai/api"
             default_key = vault.get_secret("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEY")
-            clean_model = normalize_system_one_model_alias(model_name, strip_openrouter_prefix=True)
+            clean_model = normalize_decision_model_alias(model_name, strip_openrouter_prefix=True)
         else:
             default_base = "https://api.typesafe.ai"
             default_key = vault.get_secret("TYPESAFE_API_KEY") or os.getenv("TYPESAFE_API_KEY")

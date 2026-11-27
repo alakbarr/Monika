@@ -1,4 +1,4 @@
-"""Unit & contract tests for GeminiDecisionProvider (/v1beta/decisions) and System One integration."""
+"""Unit & contract tests for GeminiDecisionProvider (/v1beta/decisions) and Decision Model integration."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score, ScoreAns
 
 from monika.core.analytics.gemini_model_families import is_gemini_decision_model, strip_gemini_prefix
 from monika.core.analytics.pricing import cost_usd, get_price, infer_provider_from_model, is_paid_model
-from monika.core.primitives._jev_batch import classify_news_batch_with_jev
-from monika.core.primitives.jev_primitives import (
+from monika.core.primitives._decision_batch import classify_news_batch_with_decision_model
+from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     parse_decisions_json_response,
-    parse_jev_response_to_dict,
+    parse_decision_response_to_dict,
 )
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter, get_quota_for_model
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
@@ -195,17 +195,17 @@ def test_normalize_questions_folds_noul_criteria_and_parses_score_int_keys():
             "urgency": {"type": "integer", "minimum": 1, "maximum": 5},
         },
     }
-    as_dict_shifted = parse_jev_response_to_dict(parsed, schema=schema_1_to_5)
+    as_dict_shifted = parse_decision_response_to_dict(parsed, schema=schema_1_to_5)
     assert as_dict_shifted["is_fresh"] is True
     assert as_dict_shifted["urgency"] == 4
 
     # Without schema, score stays raw 0-indexed (3.0)
-    as_dict_raw = parse_jev_response_to_dict(parsed, schema=None)
+    as_dict_raw = parse_decision_response_to_dict(parsed, schema=None)
     assert as_dict_raw["urgency"] == 3.0
 
 
 @pytest.mark.asyncio
-async def test_decision_provider_system_one_classify_json_and_generate_content():
+async def test_decision_provider_decide_classify_json_and_generate_content():
     fake_session = _FakeSession(
         [
             _FakeResponse(
@@ -257,7 +257,7 @@ async def test_decision_provider_system_one_classify_json_and_generate_content()
         res = await provider.classify_json(
             prompt="",
             state={"symbol": "XAUUSD", "spread": 12},
-            jev_questions={
+            decision_questions={
                 "veto_trade": Noul(instructions="Veto?", criteria={"true": "Tail risk", "false": "Safe"}),
                 "risk_level": Choice(instructions="Risk?", criteria={"LOW": "Safe", "HIGH": "Danger"}),
             },
@@ -273,12 +273,12 @@ async def test_decision_provider_system_one_classify_json_and_generate_content()
         assert provider._save_token_usage.call_args.kwargs["output_tokens"] == 0
         assert provider._save_token_usage.call_args.kwargs["cost_source"] == "gemini_free_tier"
 
-        # 2. generate_content with jev_questions and response_schema=None (Goldfish P0.1!)
+        # 2. generate_content with decision_questions and response_schema=None (Goldfish P0.1!)
         gc_str = await provider.generate_content(
             system_prompt="Risk check",
             user_message="XAUUSD clean setup",
             response_schema=None,
-            jev_questions={"veto_trade": Noul(instructions="Veto?")},
+            decision_questions={"veto_trade": Noul(instructions="Veto?")},
         )
         assert gc_str is not None
         gc_parsed = json.loads(gc_str)
@@ -341,7 +341,7 @@ async def test_decision_provider_403_permanent_cooldown_rotates_and_fails_closed
         patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False),
         patch("monika.infrastructure.credentials.credential_pool.get_credential_pool", return_value=mock_pool),
     ):
-        resp = await provider.system_one("XAUUSD bullish", {"ok": Noul(instructions="Bullish?")})
+        resp = await provider.decide("XAUUSD bullish", {"ok": Noul(instructions="Bullish?")})
         assert resp.answers["ok"].noul == pytest.approx(0.99)
         assert ("FORBIDDEN", key_bad) in GeminiProvider._key_cooldowns
         assert ("ALL", key_bad) in GeminiProvider._key_cooldowns
@@ -361,7 +361,7 @@ async def test_decision_provider_403_permanent_cooldown_rotates_and_fails_closed
 
     # When ALL keys are 403-forbidden, _get_api_key fails closed (returns None)
     with patch("monika.infrastructure.credentials.credential_pool.get_credential_pool", return_value=mock_pool):
-        provider._mark_key_forbidden(key_good, err_403, "system_one")
+        provider._mark_key_forbidden(key_good, err_403, "decide")
     assert provider._get_api_key(sticky=False) is None
 
 
@@ -376,7 +376,7 @@ def test_gemini_rate_limiter_per_key_decision_and_interactions_quotas(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_fallback_wrapper_timeout_slot_selector_and_jev_batch_integration():
+async def test_fallback_wrapper_timeout_slot_selector_and_decision_batch_integration():
     settings = {
         "llm": {
             "providers": {"gemini": {"enabled": True}},
@@ -408,7 +408,7 @@ async def test_fallback_wrapper_timeout_slot_selector_and_jev_batch_integration(
     # Timeout short-circuits <= 30s even when per_model_timeout is 360s
     assert compute_slot_timeout(wrapper, dec_client, "classify_json", "gemini-decision-1", None, 360.0, {}) == 30.0
 
-    # 1. Native classify_json passes jev_questions untouched and does NOT set _is_fallback=True
+    # 1. Native classify_json passes decision_questions untouched and does NOT set _is_fallback=True
     captured_kwargs: dict = {}
 
     async def fake_dec_classify(prompt, **kw):
@@ -429,12 +429,12 @@ async def test_fallback_wrapper_timeout_slot_selector_and_jev_batch_integration(
 
     res = await wrapper.classify_json(
         prompt="XAUUSD breakout",
-        jev_questions={"decision": Noul(instructions="Proceed?")},
+        decision_questions={"decision": Noul(instructions="Proceed?")},
     )
     assert res["decision"] == "YES"
     assert res.get("_is_fallback") is not True
     assert res["_confidence"] == pytest.approx(0.96)
-    assert "jev_questions" in captured_kwargs
+    assert "decision_questions" in captured_kwargs
     assert "schema" not in captured_kwargs or captured_kwargs["schema"] is None
 
     # 2. Schemaless classify_json (output_verifier pattern) and generate() skip gemini-decision-1 cleanly to fallback_1
@@ -443,8 +443,8 @@ async def test_fallback_wrapper_timeout_slot_selector_and_jev_batch_integration(
     prose = await wrapper.generate("Summarize market")
     assert prose == "fallback-prose"
 
-    # 3. _jev_batch invokes wrapper.system_one() directly (does NOT bypass FallbackClientWrapper!)
-    wrapper.system_one = AsyncMock(
+    # 3. _decision_batch invokes wrapper.decide() directly (does NOT bypass FallbackClientWrapper!)
+    wrapper.decide = AsyncMock(
         return_value=SystemOneResponse(
             model="gemini-decision-1",
             answers={
@@ -474,7 +474,106 @@ async def test_fallback_wrapper_timeout_slot_selector_and_jev_batch_integration(
         summary="Hot core CPI pushes Fed hike expectations higher",
         fetched_at=datetime.now(timezone.utc),
     )
-    batch_out = await classify_news_batch_with_jev(wrapper, [news_item], datetime.now(timezone.utc))
+    batch_out = await classify_news_batch_with_decision_model(wrapper, [news_item], datetime.now(timezone.utc))
     assert batch_out is not None and len(batch_out) == 1
     assert batch_out[0]["impact"] == "HIGH"
-    wrapper.system_one.assert_awaited_once()
+    wrapper.decide.assert_awaited_once()
+
+
+def test_normalize_decision_input_fail_closed_and_multimodal():
+    """Verify _normalize_decision_input rejects empty values and preserves multimodal blocks."""
+    from monika.infrastructure.providers.gemini.decision_provider import _normalize_decision_input
+
+    with pytest.raises(ValueError, match="non-empty input state"):
+        _normalize_decision_input(None)
+    with pytest.raises(ValueError, match="non-empty input string"):
+        _normalize_decision_input("   \n\t ")
+    with pytest.raises(ValueError, match="serialized empty input state"):
+        _normalize_decision_input({})
+
+    blocks = [{"type": "text", "text": "Market snapshot"}, {"type": "image_url", "url": "https://example.com/a.png"}]
+    assert _normalize_decision_input(blocks) == blocks
+
+
+@pytest.mark.asyncio
+async def test_gemini_decision_provider_edge_paths_timeout_and_rejects():
+    """Cover empty questions guard, TimeoutError path, classify_json modes, low-conf rejection, and run_agent_from_messages."""
+    from unittest.mock import patch
+
+    from monika.core.primitives.decision_primitives import DecisionResponse, Noul, NoulAnswer, Usage
+
+    from monika.infrastructure.providers.gemini.decision_provider import GeminiDecisionProvider
+
+    provider = GeminiDecisionProvider(
+        model="gemini-decision-1", free_api_keys=["AIzaTestEdgeKey1"], confidence_threshold=0.80
+    )
+
+    # Empty questions fails closed
+    with pytest.raises(ValueError, match="non-empty typed questions"):
+        await provider.decide("market state", {})
+
+    # run_agent_from_messages is unsupported
+    with pytest.raises(NotImplementedError, match="run_agent_from_messages"):
+        await provider.run_agent_from_messages([])
+
+    # TimeoutError inside HTTP post propagates cleanly after logging
+    class _TimeoutPostCtx:
+        async def __aenter__(self):
+            raise TimeoutError("simulated timeout")
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    fake_http_session = MagicMock()
+    fake_http_session.post = MagicMock(return_value=_TimeoutPostCtx())
+    fake_http_factory = MagicMock()
+    fake_http_factory.get_session = AsyncMock(return_value=fake_http_session)
+
+    async def _direct_lease(**kw):
+        res, *_ = await kw["attempt_fn"]("AIzaTestEdgeKey1", None)
+        return res, "AIzaTestEdgeKey1"
+
+    with (
+        patch(
+            "monika.infrastructure.providers.gemini.decision_provider.HttpClientFactory.get_instance",
+            return_value=fake_http_factory,
+        ),
+        patch(
+            "monika.infrastructure.providers.gemini.decision_provider.execute_with_gemini_lease",
+            side_effect=_direct_lease,
+        ),
+        pytest.raises(TimeoutError),
+    ):
+        await provider.decide("state", {"ok": Noul(instructions="Proceed?")}, timeout=2.0)
+
+    # classify_json returning empty question map from schema converter -> returns None without calling decide
+    with patch(
+        "monika.infrastructure.providers.gemini.decision_provider.schema_to_decision_questions",
+        return_value={},
+    ):
+        assert await provider.classify_json("prompt", schema={"type": "object", "properties": {}}) is None
+
+    # classify_json with list decision_questions + prompt-only state + low confidence handling
+    low_resp = DecisionResponse(
+        model="gemini-decision-1",
+        answers={"ok": NoulAnswer(noul=0.60)},
+        usage=Usage(input_tokens=5, output_tokens=0),
+    )
+    provider.decide = AsyncMock(return_value=low_resp)
+
+    kept_low = await provider.classify_json(
+        "Check setup",
+        decision_questions=[{"name": "ok", "type": "noul", "instructions": "Proceed?"}],
+        min_confidence=0.80,
+        reject_low_confidence=False,
+    )
+    assert kept_low is not None and kept_low["ok"] == "YES"
+    assert provider.decide.call_args.kwargs["state"] == "Check setup"
+
+    rejected_low = await provider.classify_json(
+        "Check setup",
+        schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+        min_confidence=0.80,
+        reject_low_confidence=True,
+    )
+    assert rejected_low is None

@@ -2,7 +2,7 @@
 # File: infrastructure/providers/capability_resolution/lookup.py
 # ==============================================================================
 
-"""Model capability lookup, prefix normalization, and System One aliases."""
+"""Model capability lookup, prefix normalization, and Decision Model aliases."""
 
 import re
 from typing import Optional
@@ -13,9 +13,9 @@ from monika.infrastructure.providers.capabilities_catalog import (
     ModelCapabilities,
 )
 
-# Canonical OpenRouter slug mapping for System One decision models (SSoT).
+# Canonical OpenRouter slug mapping for Decision Model variants (SSoT).
 # Keeps distinct models separate (e.g. gpt-6-luna-decision stays separate from luna-decision).
-SYSTEM_ONE_OPENROUTER_ALIASES: dict[str, str] = {
+DECISION_MODEL_OPENROUTER_ALIASES: dict[str, str] = {
     "kev": "jaredpalmer/kev-4b",
     "kev-4b": "jaredpalmer/kev-4b",
     "jaredpalmer/kev-4b": "jaredpalmer/kev-4b",
@@ -34,20 +34,20 @@ SYSTEM_ONE_OPENROUTER_ALIASES: dict[str, str] = {
 }
 
 
-def normalize_system_one_model_alias(
+def normalize_decision_model_alias(
     model_name: str,
     *,
     strip_openrouter_prefix: bool = True,
-    route_jev_to_openrouter: bool = False,
+    route_typesafe_to_openrouter: bool = False,
 ) -> str:
-    """Normalize System One model aliases to canonical OpenRouter IDs across all layers."""
+    """Normalize Decision Model aliases to canonical OpenRouter IDs across all layers."""
     clean = (model_name or "").strip()
     if strip_openrouter_prefix and clean.lower().startswith("openrouter/"):
         clean = clean[len("openrouter/") :]
     lowered = clean.lower()
-    if lowered in SYSTEM_ONE_OPENROUTER_ALIASES:
-        return SYSTEM_ONE_OPENROUTER_ALIASES[lowered]
-    if route_jev_to_openrouter and lowered in (
+    if lowered in DECISION_MODEL_OPENROUTER_ALIASES:
+        return DECISION_MODEL_OPENROUTER_ALIASES[lowered]
+    if route_typesafe_to_openrouter and lowered in (
         "jev-latest",
         "jev-router",
         "typesafe/jev-latest",
@@ -321,6 +321,7 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
             context_window=64000,
             supports_caching=False,
             supports_native_thinking=False,
+            supports_native_decisions=("kev" not in clean_name),
         )
 
     if ":free" in raw_clean or raw_clean.endswith("-free") or clean_name == "free":
@@ -332,8 +333,8 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
 get_capabilities = get_model_capabilities
 
 __all__ = [
-    "SYSTEM_ONE_OPENROUTER_ALIASES",
+    "DECISION_MODEL_OPENROUTER_ALIASES",
     "get_capabilities",
     "get_model_capabilities",
-    "normalize_system_one_model_alias",
+    "normalize_decision_model_alias",
 ]

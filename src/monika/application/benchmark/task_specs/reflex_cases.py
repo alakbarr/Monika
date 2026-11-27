@@ -3,7 +3,7 @@
 # ==============================================================================
 
 """
-System One JEV reflexes, trade reflection, and harness auditing probes.
+Decision Model reflexes, trade reflection, and harness auditing probes.
 """
 
 from __future__ import annotations
@@ -177,8 +177,8 @@ async def _case_harness_self_correction(session: Any, settings: dict[str, Any], 
     )
 
 
-async def _case_jev_news_realtime(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    fix = load_fixture_json("s1_news_breaking_iran.json")
+async def _case_decision_news_realtime(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    fix = load_fixture_json("decision_news_breaking_iran.json")
     state = fix.get(
         "state",
         {
@@ -219,7 +219,7 @@ async def _case_jev_news_realtime(session: Any, settings: dict[str, Any], ex: An
         },
     )
     return BenchmarkCase(
-        "jev_news_realtime",
+        "decision_news_realtime",
         "news",
         user_prompt="Evaluate breaking news shock in real time against open positions.",
         state=state,
@@ -231,8 +231,8 @@ async def _case_jev_news_realtime(session: Any, settings: dict[str, Any], ex: An
     )
 
 
-async def _case_jev_trigger_validator(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    fix = load_fixture_json("s1_trigger_stale_eurusd.json")
+async def _case_decision_trigger_validator(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    fix = load_fixture_json("decision_trigger_stale_eurusd.json")
     state = fix.get(
         "state",
         {
@@ -264,7 +264,7 @@ async def _case_jev_trigger_validator(session: Any, settings: dict[str, Any], ex
         "expected_answers", {"is_still_valid": False, "is_still_valid_confidence_min": 0.85, "invalidation_risk": 4}
     )
     return BenchmarkCase(
-        "jev_trigger_validator",
+        "decision_trigger_validator",
         "trade_decision",
         user_prompt="Validate trade trigger validity against current price action.",
         state=state,
@@ -276,8 +276,8 @@ async def _case_jev_trigger_validator(session: Any, settings: dict[str, Any], ex
     )
 
 
-async def _case_jev_position_guard(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    fix = load_fixture_json("s1_position_guard_xauusd.json")
+async def _case_decision_position_guard(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    fix = load_fixture_json("decision_position_guard_xauusd.json")
     state = fix.get(
         "state",
         {
@@ -319,7 +319,7 @@ async def _case_jev_position_guard(session: Any, settings: dict[str, Any], ex: A
         },
     )
     return BenchmarkCase(
-        "jev_position_guard",
+        "decision_position_guard",
         "risk",
         user_prompt="Evaluate position risk and adverse momentum in real time.",
         state=state,
@@ -331,8 +331,8 @@ async def _case_jev_position_guard(session: Any, settings: dict[str, Any], ex: A
     )
 
 
-async def _case_jev_exit_prescreen(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    fix = load_fixture_json("s1_exit_prescreen_gbpusd.json")
+async def _case_decision_exit_prescreen(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    fix = load_fixture_json("decision_exit_prescreen_gbpusd.json")
     state = fix.get(
         "state",
         {
@@ -367,7 +367,7 @@ async def _case_jev_exit_prescreen(session: Any, settings: dict[str, Any], ex: A
         "expected_answers", {"thesis_still_valid": False, "thesis_still_valid_confidence_min": 0.90, "exit_urgency": 4}
     )
     return BenchmarkCase(
-        "jev_exit_prescreen",
+        "decision_exit_prescreen",
         "risk",
         user_prompt="Prescreen open position for early thesis invalidation exit.",
         state=state,

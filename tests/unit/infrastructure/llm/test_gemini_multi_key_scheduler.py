@@ -1105,7 +1105,7 @@ async def test_remaining_branch_coverage_lease_and_transports() -> None:
         "monika.infrastructure.providers.gemini.decision_provider.HttpClientFactory.get_instance",
         return_value=SimpleNamespace(get_session=AsyncMock(return_value=dec_sess)),
     ):
-        dec_out = await asyncio.wait_for(dec.system_one("XAUUSD", {"ok": Noul(instructions="?")}), timeout=2.0)
+        dec_out = await asyncio.wait_for(dec.decide("XAUUSD", {"ok": Noul(instructions="?")}), timeout=2.0)
         assert dec_out.answers["ok"].noul == pytest.approx(0.9)
 
     # interactions_provider poll 429 then 403

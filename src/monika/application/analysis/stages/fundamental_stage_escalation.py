@@ -349,7 +349,7 @@ INSTRUCTIONS:
                                         prompt=cross_prompt,
                                         system_prompt=cross_sys,
                                         schema=cross_schema,
-                                        jev_questions=None,
+                                        decision_questions=None,
                                         task_role="stage1_shadow_check",
                                     )
                                     if cross_client

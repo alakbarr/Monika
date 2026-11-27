@@ -72,12 +72,23 @@ def test_provider_registry_gemini_specialized_subclasses():
         model_name="gemini-decision-1",
         settings={},
         role_config={"confidence_threshold": 0.85},
-        task_role="jev_news_realtime",
+        task_role="decision_news_realtime",
     )
     assert isinstance(dec, GeminiDecisionProvider)
     assert isinstance(dec, GeminiProvider)
     assert dec.confidence_threshold == pytest.approx(0.85)
     assert dec.supports_native_decisions is True
+
+    dec_kwarg = ProviderRegistry.create_client(
+        provider_name="gemini",
+        model_name="gemini-decision-1",
+        settings={},
+        role_config={"confidence_threshold": 0.85},
+        task_role="decision_news_realtime",
+        confidence_threshold=0.91,
+    )
+    assert isinstance(dec_kwarg, GeminiDecisionProvider)
+    assert dec_kwarg.confidence_threshold == pytest.approx(0.91)
 
     inter = ProviderRegistry.create_client(
         provider_name="gemini",
@@ -99,4 +110,4 @@ def test_provider_registry_gemini_specialized_subclasses():
         task_role="debate_judge",
     )
     assert type(std) is GeminiProvider
-    assert not hasattr(std, "system_one")
+    assert not hasattr(std, "decide")

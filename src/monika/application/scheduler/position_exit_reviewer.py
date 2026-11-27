@@ -155,15 +155,15 @@ class PositionExitReviewer:
 
         exit_context = f"\nPOSITION EXIT REVIEW MODE:\nYou are reviewing an EXISTING OPEN position, NOT looking for new entries.\n{intraday_overdue_note}\nCurrent Position:\n- Symbol: {position.symbol}\n- Direction: {position.direction.upper()}\n- Entry Price: {position.entry_price}\n- Current SL: {position.sl}\n- Current TP: {position.tp}\n- Opened: {position.opened_at}\n- Position Ticket: {position.mt5_ticket}\n\nYOUR TASK:\n1. Analyze current market conditions for {position.symbol}\n2. Determine if the ORIGINAL THESIS is still valid\n3. Submit your decision as:\n   - decision='wait': Position still valid, keep holding\n   - decision='avoid': Original thesis invalidated → PROPOSE closing position\n   \nIf you recommend closing (decision='avoid'), provide:\n- Clear reason WHY the thesis is invalidated\n- Specific price evidence\n- Estimated pnl impact if closed now vs held\n\nDO NOT look for new entry signals. Focus only on whether to KEEP or EXIT the existing position.\n"
 
-        # Jev System One Pre-Screen: Check if thesis is clearly intact to save expensive Stage 2 run
+        # Decision Model Pre-Screen: Check if thesis is clearly intact to save expensive Stage 2 run
         try:
             from monika.application.bootstrap import resolve_port
-            from monika.core.primitives.jev_primitives import build_exit_review_prescreen
+            from monika.core.primitives.decision_primitives import build_exit_review_prescreen
 
-            jev_exit_client: Any = resolve_port(
+            decision_exit_client: Any = resolve_port(
                 "model_provider_port", ModelProviderGatewayPort
-            ).resolve_client_for_role("jev_exit_prescreen", self.settings)
-            if hasattr(jev_exit_client, "classify_json"):
+            ).resolve_client_for_role("decision_exit_prescreen", self.settings)
+            if hasattr(decision_exit_client, "classify_json"):
                 exit_q = build_exit_review_prescreen(position.symbol, position.direction)
                 cur_price = getattr(position, "current_price", None)
                 if cur_price is None:
@@ -182,7 +182,7 @@ class PositionExitReviewer:
                         cur_price = None
                 if cur_price is None or float(cur_price) <= 0.0:
                     logger.warning(
-                        f"[PositionExitReviewer] Live bid/ask missing for {position.symbol} — rejecting Jev exit skip (fail-closed)."
+                        f"[PositionExitReviewer] Live bid/ask missing for {position.symbol} — rejecting Decision Model exit skip (fail-closed)."
                     )
                 else:
                     state = {
@@ -194,19 +194,21 @@ class PositionExitReviewer:
                         "tp": position.tp,
                         "holding_hours": round(holding_hours_so_far, 1),
                     }
-                    prescreen_res = await jev_exit_client.classify_json(prompt="", state=state, jev_questions=exit_q)
+                    prescreen_res = await decision_exit_client.classify_json(
+                        prompt="", state=state, decision_questions=exit_q
+                    )
                     if (
                         prescreen_res
                         and prescreen_res.get("thesis_still_valid") in (True, "YES")
                         and prescreen_res.get("exit_urgency", 0) <= 1
                     ):
                         logger.info(
-                            f"[PositionExitReviewer] Jev pre-screen verified thesis intact for {position.symbol} "
+                            f"[PositionExitReviewer] Decision Model pre-screen verified thesis intact for {position.symbol} "
                             f"(urgency={prescreen_res.get('exit_urgency')}) — skipping full Stage 2 review."
                         )
-                        return {"position_id": position.id, "action": "kept", "reason": "jev_prescreen_intact"}
-        except Exception as jev_prescreen_err:
-            logger.debug(f"[PositionExitReviewer] Jev exit pre-screen bypassed: {jev_prescreen_err}")
+                        return {"position_id": position.id, "action": "kept", "reason": "decision_prescreen_intact"}
+        except Exception as decision_prescreen_err:
+            logger.debug(f"[PositionExitReviewer] Decision Model exit pre-screen bypassed: {decision_prescreen_err}")
 
         async with get_session() as session:
             try:

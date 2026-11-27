@@ -14,9 +14,9 @@ from monika.infrastructure.providers.capabilities_catalog import (
     ModelCapabilities,
 )
 from monika.infrastructure.providers.capability_resolution import (
+    DECISION_MODEL_OPENROUTER_ALIASES,
     EFFORT_TO_BUDGET,
     EFFORT_TO_MAX_TOKENS_FLOOR,
-    SYSTEM_ONE_OPENROUTER_ALIASES,
     EffectiveRoleParams,
     budget_to_thinking_level,
     clamp_reasoning_effort,
@@ -26,7 +26,7 @@ from monika.infrastructure.providers.capability_resolution import (
     headroom_already_resolved,
     is_max_tokens_headroom_resolved,
     map_effort_for_model,
-    normalize_system_one_model_alias,
+    normalize_decision_model_alias,
     resolve_effective_context_window,
     resolve_effective_max_tokens,
     resolve_effective_role_params,
@@ -35,11 +35,11 @@ from monika.infrastructure.providers.capability_resolution import (
 )
 
 __all__ = [
+    "DECISION_MODEL_OPENROUTER_ALIASES",
     "DEFAULT_CAPABILITIES",
     "EFFORT_TO_BUDGET",
     "EFFORT_TO_MAX_TOKENS_FLOOR",
     "MODEL_CAPABILITIES",
-    "SYSTEM_ONE_OPENROUTER_ALIASES",
     "EffectiveRoleParams",
     "ModelCapabilities",
     "budget_to_thinking_level",
@@ -50,7 +50,7 @@ __all__ = [
     "headroom_already_resolved",
     "is_max_tokens_headroom_resolved",
     "map_effort_for_model",
-    "normalize_system_one_model_alias",
+    "normalize_decision_model_alias",
     "resolve_effective_context_window",
     "resolve_effective_max_tokens",
     "resolve_effective_role_params",

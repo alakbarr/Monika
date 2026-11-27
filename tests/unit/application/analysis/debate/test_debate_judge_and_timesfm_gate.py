@@ -88,10 +88,10 @@ async def test_position_exit_reviewer_rejects_skip_without_live_price():
         mt5_ticket=123,
         execution_status="executed",
     )
-    fake_jev = MagicMock()
-    fake_jev.classify_json = AsyncMock(return_value={"thesis_still_valid": True, "exit_urgency": 0})
+    fake_decision = MagicMock()
+    fake_decision.classify_json = AsyncMock(return_value={"thesis_still_valid": True, "exit_urgency": 0})
     fake_provider_gateway = MagicMock()
-    fake_provider_gateway.resolve_client_for_role.return_value = fake_jev
+    fake_provider_gateway.resolve_client_for_role.return_value = fake_decision
 
     fake_sess = MagicMock()
     fake_sess.__aenter__ = AsyncMock(return_value=fake_sess)
@@ -107,10 +107,10 @@ async def test_position_exit_reviewer_rejects_skip_without_live_price():
         return fake_provider_gateway
 
     with patch("monika.application.bootstrap.resolve_port", side_effect=_resolve_port):
-        # Should NOT call Jev classify_json with fake entry_price; must proceed past pre-screen to full review
+        # Should NOT call Decision Model classify_json with fake entry_price; must proceed past pre-screen to full review
         res = await reviewer._review_single_position(pos)
 
-    fake_jev.classify_json.assert_not_awaited()
+    fake_decision.classify_json.assert_not_awaited()
     mock_per_asset.run_one.assert_awaited_once()
     assert res == {
         "position_id": 1,

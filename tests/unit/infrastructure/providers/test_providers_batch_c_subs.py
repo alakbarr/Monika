@@ -734,6 +734,8 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     ts_direct = ts_mod.TypeSafeProvider(model="jev-latest", api_key="ts-k", base_url="https://custom.typesafe.example")
     assert ts_direct.base_url == "https://custom.typesafe.example"
     assert ts_direct._get_client() is ts_direct._get_typesafe_client()
+    assert ts_direct.supports_native_decisions is True
+    assert ts_or.supports_native_decisions is False
 
     ts_dec = ts_mod.TypeSafeProvider(model="openai/gpt-6-luna-decisions", api_key=None)
     with pytest.raises(APIStatusError):
@@ -794,14 +796,17 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
         "monika.infrastructure.providers.typesafe_provider.HttpClientFactory.get_instance",
         lambda: SimpleNamespace(get_session=AsyncMock(return_value=fake_session_200)),
     )
-    dec_res = await ts_dec.system_one("state", {"q": "x"})
+    assert ts_dec.supports_native_decisions is True
+    dec_res = await ts_dec.decide("state", {"q": "x"})
     assert isinstance(dec_res.answers["c"], ChoiceAnswer) and isinstance(dec_res.answers["n"], NoulAnswer)
 
     ts_dec._save_token_usage = AsyncMock()
     assert await ts_dec.classify_json("p") is None
     assert await ts_dec.classify_json("p", schema={"type": "array"}) is None
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.providers.typesafe_provider.schema_to_jev_questions", lambda *_a, **_kw: {})
+        mp.setattr(
+            "monika.infrastructure.providers.typesafe_provider.schema_to_decision_questions", lambda *_a, **_kw: {}
+        )
         assert await ts_dec.classify_json("p", schema={"type": "object"}) is None
     dec_sys_res = SystemOneResponse(
         model="m",
@@ -813,7 +818,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     ts_dec._call_openrouter_decisions = AsyncMock(return_value=dec_sys_res)
     assert (
         await ts_dec.classify_json(
-            "p", system_prompt="sys", jev_questions=[{"name": "ans", "type": "choice", "choices": ["a", "b"]}]
+            "p", system_prompt="sys", decision_questions=[{"name": "ans", "type": "choice", "choices": ["a", "b"]}]
         )
         is not None
     )
@@ -828,7 +833,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     ts_dec._call_openrouter_decisions = AsyncMock(return_value=dec_sys_res_c)
     assert (
         await ts_dec.classify_json(
-            "p", jev_questions={"ans": Choice(instructions="i", criteria={"a": "a"})}, state={"s": 1}
+            "p", decision_questions={"ans": Choice(instructions="i", criteria={"a": "a"})}, state={"s": 1}
         )
         is not None
     )
@@ -840,21 +845,26 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
         await ts_dec.classify_json("p", schema={"type": "object", "properties": {"x": {"type": "boolean"}}})
 
     ts_or._or_client = SimpleNamespace(classify_json=AsyncMock(return_value={"r": 1}))
-    assert await ts_or.system_one({"k": 1}, {}) == {"r": 1}
-    assert await ts_or.classify_json("", jev_questions=[{"name": "x", "type": "boolean"}], state={"ctx": 1}) == {"r": 1}
-    assert await ts_or.classify_json("prompt", schema={"type": "object"}, state={"ctx": 2}) == {"r": 1}
-    assert await ts_or.classify_json(
-        "prompt {'ctx': 2}", jev_questions={"x": Choice(instructions="i", criteria={"a": "a"})}, state={"ctx": 2}
-    ) == {"r": 1}
-    assert await ts_or.classify_json("prompt", jev_questions={"x": Choice(instructions="i", criteria={"a": "a"})}) == {
+    with pytest.raises(NotImplementedError):
+        await ts_or.decide({"k": 1}, {})
+    assert await ts_or.classify_json("", decision_questions=[{"name": "x", "type": "boolean"}], state={"ctx": 1}) == {
         "r": 1
     }
+    assert await ts_or.classify_json("prompt", schema={"type": "object"}, state={"ctx": 2}) == {"r": 1}
+    assert await ts_or.classify_json(
+        "prompt {'ctx': 2}", decision_questions={"x": Choice(instructions="i", criteria={"a": "a"})}, state={"ctx": 2}
+    ) == {"r": 1}
+    assert await ts_or.classify_json(
+        "prompt", decision_questions={"x": Choice(instructions="i", criteria={"a": "a"})}
+    ) == {"r": 1}
 
     ts_direct._save_token_usage = AsyncMock()
     assert await ts_direct.classify_json("p") is None
     assert await ts_direct.classify_json("p", schema={"type": "array"}) is None
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.providers.typesafe_provider.schema_to_jev_questions", lambda *_a, **_kw: {})
+        mp.setattr(
+            "monika.infrastructure.providers.typesafe_provider.schema_to_decision_questions", lambda *_a, **_kw: {}
+        )
         assert await ts_direct.classify_json("p", schema={"type": "object"}) is None
 
     fake_ts_cli = SimpleNamespace(
@@ -872,12 +882,12 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
         )
     )
     ts_direct._ts_client = fake_ts_cli
-    assert (await ts_direct.system_one("s", {})) is not None
+    assert (await ts_direct.decide("s", {})) is not None
     assert (
         await ts_direct.classify_json(
             "p",
             system_prompt="sys",
-            jev_questions=[{"name": "x", "type": "choice", "choices": ["a"]}],
+            decision_questions=[{"name": "x", "type": "choice", "choices": ["a"]}],
             min_confidence=0.8,
             reject_low_confidence=True,
         )
@@ -900,7 +910,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert (
         await ts_direct.classify_json(
-            "p", jev_questions={"x": Choice(instructions="i", criteria={"a": "a"})}, state="s", min_confidence=0.0
+            "p", decision_questions={"x": Choice(instructions="i", criteria={"a": "a"})}, state="s", min_confidence=0.0
         )
         is not None
     )
@@ -928,3 +938,5 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     assert await ts_direct.ping() is True
     ts_direct._ts_client = SimpleNamespace(system_one=AsyncMock(side_effect=RuntimeError("ping err")))
     assert await ts_direct.ping() is False
+    ts_or._or_client = SimpleNamespace(classify_json=AsyncMock(return_value={"status": True}))
+    assert await ts_or.ping() is True

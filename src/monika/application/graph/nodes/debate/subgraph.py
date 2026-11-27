@@ -346,14 +346,14 @@ class DebateOrchestrator:
             claim_dict=bear_dissent,
         )
 
-        jev_evaluation: Optional[dict[str, Any]] = None
+        decision_evaluation: Optional[dict[str, Any]] = None
         try:
-            jev_eval_client = get_client_for_task("jev_debate_evaluator", self.settings)
-            classify_fn = getattr(jev_eval_client, "classify_json", None) if jev_eval_client else None
+            decision_eval_client = get_client_for_task("decision_debate_evaluator", self.settings)
+            classify_fn = getattr(decision_eval_client, "classify_json", None) if decision_eval_client else None
             if callable(classify_fn):
-                from monika.core.primitives.jev_primitives import build_debate_evaluator_questions
+                from monika.core.primitives.decision_primitives import build_debate_evaluator_questions
 
-                jev_q = build_debate_evaluator_questions()
+                decision_q = build_debate_evaluator_questions()
                 eval_prompt = (
                     f"Symbol: {clean_symbol} | Initial Stance: {initial_decision} | "
                     f"Regime: {original_context['market_regime']}\n"
@@ -367,17 +367,17 @@ class DebateOrchestrator:
                         "between bull advocacy and bear dissent."
                     ),
                     schema=_DEBATE_EVAL_SCHEMA,
-                    jev_questions=jev_q,
+                    decision_questions=decision_q,
                     temperature=0.0,
                 )
                 raw_eval = await asyncio.wait_for(call_res, timeout=5.0) if inspect.isawaitable(call_res) else None
                 if isinstance(raw_eval, dict) and raw_eval:
-                    jev_evaluation = raw_eval
-                    original_context["jev_evaluation"] = jev_evaluation
+                    decision_evaluation = raw_eval
+                    original_context["decision_evaluation"] = decision_evaluation
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            logger.debug(f"[{clean_symbol}] Non-fatal jev_debate_evaluator skipped: {e}")
+            logger.debug(f"[{clean_symbol}] Non-fatal decision_debate_evaluator skipped: {e}")
 
         executor = None
         if session is not None:
@@ -445,7 +445,7 @@ class DebateOrchestrator:
                         "vix": vix_val,
                         "initial_decision": initial_decision,
                         "divergence": round(divergence, 3),
-                        **({"jev_evaluation": jev_evaluation} if jev_evaluation else {}),
+                        **({"decision_evaluation": decision_evaluation} if decision_evaluation else {}),
                         **({"bull_rebuttal": bull_rebuttal} if bull_rebuttal else {}),
                         **({"bear_rebuttal": bear_rebuttal} if bear_rebuttal else {}),
                     },
@@ -488,7 +488,7 @@ class DebateOrchestrator:
             "entry_zone": judge_verdict.get("recommended_entry_zone"),
             "stop_loss": judge_verdict.get("recommended_sl"),
             "take_profit": judge_verdict.get("recommended_tp"),
-            "jev_evaluation": jev_evaluation,
+            "decision_evaluation": decision_evaluation,
             **({"bull_rebuttal": bull_rebuttal} if bull_rebuttal else {}),
             **({"bear_rebuttal": bear_rebuttal} if bear_rebuttal else {}),
             "transcript_id": transcript_id,

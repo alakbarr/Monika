@@ -275,20 +275,20 @@ async def on_tick(guardian: Any, event: Any) -> None:
         _pg.logger.debug(f"[PositionGuardian] on_tick error for {sym_clean}: {e}")
 
 
-async def evaluate_position_threat_with_jev(
+async def evaluate_position_threat_with_decision_model(
     guardian: Any,
     position: Any,
     current_price: Optional[float] = None,
 ) -> dict:
-    """Sub-100ms real-time position threat assessment via TypeSafe Jev System One."""
+    """Sub-100ms real-time position threat assessment via Decision Model."""
     from monika.application.scheduler import position_guardian as _pg
 
     try:
         from monika.application.bootstrap import resolve_port
-        from monika.core.primitives.jev_primitives import build_position_guard_questions
+        from monika.core.primitives.decision_primitives import build_position_guard_questions
 
         client: Any = resolve_port("model_provider_port", _pg.ModelProviderGatewayPort).resolve_client_for_role(
-            "jev_position_guard", guardian.settings
+            "decision_position_guard", guardian.settings
         )
         if not hasattr(client, "classify_json"):
             return {}
@@ -305,10 +305,10 @@ async def evaluate_position_threat_with_jev(
             "volume": getattr(position, "volume", None),
         }
         questions = build_position_guard_questions(symbol, direction)
-        res = await client.classify_json(prompt="", state=state, jev_questions=questions)
+        res = await client.classify_json(prompt="", state=state, decision_questions=questions)
         return res or {}
     except Exception as e:
-        _pg.logger.debug(f"[PositionGuardian] Jev position threat assessment bypassed: {e}")
+        _pg.logger.debug(f"[PositionGuardian] Decision Model position threat assessment bypassed: {e}")
         return {}
 
 

@@ -58,7 +58,7 @@ ADVERSARIAL_SCHEMA = {
 
 
 def _normalize_adversarial_result(result: dict, default_result: dict) -> dict:
-    """Normalize Jev categories, quality aliases, and block reasons on parsed adversarial verdict."""
+    """Normalize Decision Model categories, quality aliases, and block reasons on parsed adversarial verdict."""
     normalized = dict(result)
     primary_risk = normalized.get("primary_risk_category")
     if primary_risk and primary_risk != "none":
@@ -99,7 +99,7 @@ async def _invoke_adversarial_llm(
     client: Any,
     prompt: str,
     padded_sys: str,
-    adv_jev_q: Any,
+    adv_decision_q: Any,
 ) -> dict:
     """Invoke adversarial reviewer LLM via unified repair harness and raise fail-closed on empty/unparseable output."""
     prefer_gc = callable(getattr(client, "generate_content", None))
@@ -112,7 +112,7 @@ async def _invoke_adversarial_llm(
         temperature=0.0,
         prefer_generate_content=prefer_gc,
         validate_schema_required=False,
-        extra_kwargs={"jev_questions": adv_jev_q},
+        extra_kwargs={"decision_questions": adv_decision_q},
     )
     if not isinstance(parsed, dict) or not parsed or ("error" in parsed and "approve" not in parsed):
         raise RuntimeError(str(parsed.get("error") or "Unparseable response received from adversarial check LLM"))
@@ -258,9 +258,9 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             return {**default_result, **json.loads(cached_val)}
 
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-        from monika.core.primitives.jev_primitives import build_adversarial_check_questions
+        from monika.core.primitives.decision_primitives import build_adversarial_check_questions
 
-        adv_jev_q = build_adversarial_check_questions(analysis.symbol)
+        adv_decision_q = build_adversarial_check_questions(analysis.symbol)
 
         padded_sys = PromptCompiler.compile_role_system_prompt(
             ADVERSARIAL_BASE_SYSTEM_PROMPT,
@@ -275,7 +275,7 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             client,
             prompt=prompt,
             padded_sys=padded_sys,
-            adv_jev_q=adv_jev_q,
+            adv_decision_q=adv_decision_q,
         )
         merged = _normalize_adversarial_result(result, default_result)
 
@@ -309,9 +309,9 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             )
             client = get_client_for_task("adversarial_check", settings)
             from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-            from monika.core.primitives.jev_primitives import build_adversarial_check_questions
+            from monika.core.primitives.decision_primitives import build_adversarial_check_questions
 
-            retry_jev_q = build_adversarial_check_questions(analysis.symbol)
+            retry_decision_q = build_adversarial_check_questions(analysis.symbol)
             padded_sys = PromptCompiler.compile_role_system_prompt(
                 ADVERSARIAL_BASE_SYSTEM_PROMPT,
                 task_role="adversarial_check",
@@ -325,7 +325,7 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                 client,
                 prompt=retry_prompt,
                 padded_sys=padded_sys,
-                adv_jev_q=retry_jev_q,
+                adv_decision_q=retry_decision_q,
             )
             return _normalize_adversarial_result(result, default_result)
         except Exception as retry_err:

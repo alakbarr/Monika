@@ -371,3 +371,41 @@ async def test_flat_market_does_not_crash_on_invalid_atr(runner):
     should_run, reason = await runner._run_prescreen(mock_session, "EURUSD")
 
     assert "Quick flat-market check" not in reason
+
+
+@pytest.mark.asyncio
+async def test_prescreen_zero_atr_and_invalid_adx_branches(runner):
+    """Cover non-positive H4 ATR and bool/negative ADX branches in _run_prescreen."""
+    mock_session = create_mock_async_session()
+    now_utc = datetime.now(timezone.utc)
+    runner._last_analysis_time["EURUSD"] = now_utc - timedelta(minutes=10)
+
+    for adx_raw in (True, -5.0):
+        base_exec = _build_mock_execute(
+            open_position=None,
+            last_analysis=None,
+            price_now=1.1000,
+            atr_h4=0.0,
+        )
+
+        async def _exec_with_adx(query, *args, _base=base_exec, _adx=adx_raw, **kwargs):
+            res = await _base(query, *args, **kwargs)
+            qs = str(query).lower()
+            compiled_vals = []
+            with contextlib.suppress(AttributeError, TypeError, SQLAlchemyError):
+                compiled = query.compile()
+                if hasattr(compiled, "params"):
+                    compiled_vals = list(compiled.params.values())
+            if "from technical_indicators" in qs and ("adx_14" in qs or "ADX_14" in compiled_vals):
+                res.scalar_one_or_none.return_value = TechnicalIndicator(
+                    symbol="EURUSD",
+                    timeframe="D1",
+                    indicator_name="ADX_14",
+                    value_json=json.dumps({"adx": _adx}),
+                    timestamp=now_utc,
+                )
+            return res
+
+        mock_session.execute.side_effect = _exec_with_adx
+        should_run, _reason = await runner._run_prescreen(mock_session, "EURUSD")
+        assert isinstance(should_run, bool)

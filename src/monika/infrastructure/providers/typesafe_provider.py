@@ -1,8 +1,8 @@
 """
-TypeSafe (Jev) Provider: System One Decision-Making Engine.
+TypeSafe Decision Provider: Native Decision-Making Engine Adapter.
 
 Integrates TypeSafe's Jev model family (jev-latest, jev-1.13) into Monika's
-multi-provider LLM fabric. Unlike generative models, Jev evaluates unstructured state
+multi-provider LLM fabric. Unlike generative models, native decision models evaluate unstructured state
 against typed questions (Choice, Score, Noul) returning deterministic decisions and
 calibrated probabilities in sub-100ms without prose hallucinations.
 """
@@ -17,18 +17,18 @@ if TYPE_CHECKING:
     from typesafe_sdk import AsyncTypeSafeClient
     from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
 
-from monika.core.primitives.jev_primitives import (
-    list_to_jev_questions,
+from monika.core.primitives.decision_primitives import (
+    list_to_decision_questions,
     normalize_decisions_questions,
+    parse_decision_response_to_dict,
     parse_decisions_json_response,
-    parse_jev_response_to_dict,
-    schema_to_jev_questions,
+    schema_to_decision_questions,
 )
 from monika.core.security.credential_vault import vault
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 from monika.infrastructure.providers.base_provider import BaseLLMClient
-from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
+from monika.infrastructure.providers.capabilities import normalize_decision_model_alias
 from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.TypeSafeProvider")
@@ -36,7 +36,7 @@ logger = logging.getLogger("TradingAgent.TypeSafeProvider")
 
 class TypeSafeProvider(BaseLLMClient):
     """
-    BaseLLMClient adapter for TypeSafe Jev System One model.
+    BaseLLMClient adapter for TypeSafe Decision Model variants.
     Specialized for fast, typed classification, scoring, and boolean decision-making.
     """
 
@@ -54,7 +54,7 @@ class TypeSafeProvider(BaseLLMClient):
         **kwargs: Any,
     ):
         # Normalize model aliases via SSoT helper in capabilities.py
-        clean_model = normalize_system_one_model_alias(model, strip_openrouter_prefix=True)
+        clean_model = normalize_decision_model_alias(model, strip_openrouter_prefix=True)
 
         kwargs.setdefault("provider_name", "typesafe")
         super().__init__(
@@ -104,6 +104,11 @@ class TypeSafeProvider(BaseLLMClient):
         self._or_client: Optional[Any] = None
         self._ts_client: Optional[Any] = None
 
+    @property
+    def supports_native_decisions(self) -> bool:
+        """Return True when this instance uses a native Decision Model endpoint (direct TypeSafe or luna-decision)."""
+        return (not self.is_openrouter) or self.model == "openai/gpt-6-luna-decisions"
+
     def _get_openrouter_client(self) -> "OpenRouterProvider":
         """Lazy initialization of OpenRouterProvider for OpenRouter-routed models."""
         if self._or_client is None:
@@ -111,7 +116,7 @@ class TypeSafeProvider(BaseLLMClient):
                 return self._client
             from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
 
-            or_model = normalize_system_one_model_alias(self.model, route_jev_to_openrouter=True)
+            or_model = normalize_decision_model_alias(self.model, route_typesafe_to_openrouter=True)
 
             self._or_client = OpenRouterProvider(
                 model=or_model,
@@ -187,17 +192,17 @@ class TypeSafeProvider(BaseLLMClient):
             return self._get_openrouter_client()
         return self._get_typesafe_client()
 
-    async def system_one(self, state: Any, questions: dict, timeout: float = 15.0, **kwargs: Any) -> Any:
-        """Direct pass-through to underlying client or OpenRouter decisions / JSON translation."""
+    async def decide(self, state: Any, questions: dict, timeout: float = 15.0, **kwargs: Any) -> Any:
+        """Execute a native closed-set Decision Model evaluation via TypeSafe SDK or OpenRouter Decisions."""
         if self.model == "openai/gpt-6-luna-decisions":
             return await self._call_openrouter_decisions(state=state, questions=questions, timeout=timeout)
         if self.is_openrouter:
-            from monika.core.primitives.jev_primitives import jev_questions_to_schema
-
-            schema = jev_questions_to_schema(questions)
-            state_str = str(state) if not isinstance(state, str) else state
-            return await self.classify_json(prompt=state_str, schema=schema, timeout=timeout, **kwargs)
+            raise NotImplementedError(
+                f"Model '{self.model}' is routed via OpenRouter JSON mode and does not support native decide(). "
+                "Use classify_json() instead."
+            )
         client = self._get_typesafe_client()
+        # External typesafe_sdk v0.6.0 method name
         return await client.system_one(
             state=state, questions=questions, model=kwargs.get("model", self.model), timeout=timeout
         )
@@ -212,23 +217,23 @@ class TypeSafeProvider(BaseLLMClient):
         **kwargs: Any,
     ) -> Optional[dict]:
         """
-        Executes System One evaluation using Jev primitives or OpenRouter completion.
-        Accepts explicit `jev_questions` in kwargs or automatically translates JSON Schema.
+        Executes Decision Model evaluation using typed decision questions or OpenRouter completion.
+        Accepts explicit `decision_questions` in kwargs or automatically translates JSON Schema.
         """
         if self.model == "openai/gpt-6-luna-decisions":
             t0 = time.perf_counter()
-            jev_questions = kwargs.get("jev_questions")
-            if isinstance(jev_questions, list):
-                jev_questions = list_to_jev_questions(jev_questions)
-            elif not jev_questions:
+            decision_questions = kwargs.get("decision_questions")
+            if isinstance(decision_questions, list):
+                decision_questions = list_to_decision_questions(decision_questions)
+            elif not decision_questions:
                 if not schema:
-                    logger.warning(f"[{self.model}] Neither jev_questions nor schema provided to classify_json")
+                    logger.warning(f"[{self.model}] Neither decision_questions nor schema provided to classify_json")
                     return None
                 if schema.get("type") == "array":
                     return None
-                jev_questions = schema_to_jev_questions(schema, base_prompt=prompt)
+                decision_questions = schema_to_decision_questions(schema, base_prompt=prompt)
 
-            if not jev_questions:
+            if not decision_questions:
                 return None
 
             state = kwargs.get("state")
@@ -241,7 +246,7 @@ class TypeSafeProvider(BaseLLMClient):
             task_name = kwargs.get("task_name", self.role or "classify_json")
             try:
                 response = await self._call_openrouter_decisions(
-                    state=state, questions=jev_questions, timeout=kwargs.get("timeout", 15.0)
+                    state=state, questions=decision_questions, timeout=kwargs.get("timeout", 15.0)
                 )
                 latency_ms = int((time.perf_counter() - t0) * 1000)
                 input_tokens = getattr(response.usage, "input_tokens", 0)
@@ -263,7 +268,7 @@ class TypeSafeProvider(BaseLLMClient):
                     execution_time_ms=latency_ms,
                     session=kwargs.get("session"),
                 )
-                return parse_jev_response_to_dict(response, schema=schema)
+                return parse_decision_response_to_dict(response, schema=schema)
             except RateLimitError, APIStatusError:
                 raise
             except Exception as e:
@@ -275,13 +280,13 @@ class TypeSafeProvider(BaseLLMClient):
 
         if self.is_openrouter:
             or_client = self._get_openrouter_client()
-            jev_questions = kwargs.get("jev_questions")
-            if jev_questions and not schema:
-                from monika.core.primitives.jev_primitives import jev_questions_to_schema
+            decision_questions = kwargs.get("decision_questions")
+            if decision_questions and not schema:
+                from monika.core.primitives.decision_primitives import decision_questions_to_schema
 
-                if isinstance(jev_questions, list):
-                    jev_questions = list_to_jev_questions(jev_questions)
-                schema = jev_questions_to_schema(jev_questions)
+                if isinstance(decision_questions, list):
+                    decision_questions = list_to_decision_questions(decision_questions)
+                schema = decision_questions_to_schema(decision_questions)
             state = kwargs.get("state")
             final_prompt = prompt
             if state and not prompt:
@@ -300,23 +305,23 @@ class TypeSafeProvider(BaseLLMClient):
         t0 = time.perf_counter()
         client = self._get_typesafe_client()
 
-        # 1. Resolve Questions: explicit Jev primitives or schema-converted
-        jev_questions = kwargs.get("jev_questions")
-        if isinstance(jev_questions, list):
-            jev_questions = list_to_jev_questions(jev_questions)
-        elif not jev_questions:
+        # 1. Resolve Questions: explicit decision primitives or schema-converted
+        decision_questions = kwargs.get("decision_questions")
+        if isinstance(decision_questions, list):
+            decision_questions = list_to_decision_questions(decision_questions)
+        elif not decision_questions:
             if not schema:
-                logger.warning(f"[{self.model}] Neither jev_questions nor schema provided to classify_json")
+                logger.warning(f"[{self.model}] Neither decision_questions nor schema provided to classify_json")
                 return None
             if schema.get("type") == "array":
                 logger.debug(
-                    f"[{self.model}] TypeSafe Jev does not support array schemas directly in classify_json. "
-                    f"Returning None to trigger failover to next LLM fallback."
+                    f"[{self.model}] TypeSafe Decision Model does not support array schemas directly in classify_json. "
+                    f"Returning None to trigger failover to next fallback."
                 )
                 return None
-            jev_questions = schema_to_jev_questions(schema, base_prompt=prompt)
+            decision_questions = schema_to_decision_questions(schema, base_prompt=prompt)
 
-        if not jev_questions:
+        if not decision_questions:
             logger.warning(f"[{self.model}] No questions could be resolved for schema: {schema}")
             return None
 
@@ -332,9 +337,9 @@ class TypeSafeProvider(BaseLLMClient):
         session = kwargs.get("session")
 
         try:
-            # 3. Invoke Jev System One API
+            # 3. Invoke TypeSafe Decision API (External typesafe_sdk v0.6.0 method name)
             response = await client.system_one(
-                state=state, questions=jev_questions, model=self.model, timeout=kwargs.get("timeout", 15.0)
+                state=state, questions=decision_questions, model=self.model, timeout=kwargs.get("timeout", 15.0)
             )
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
@@ -362,8 +367,8 @@ class TypeSafeProvider(BaseLLMClient):
                 status="success",
             )
 
-            # 5. Transform SystemOneResponse to standard dict
-            result = parse_jev_response_to_dict(
+            # 5. Transform DecisionResponse to standard dict
+            result = parse_decision_response_to_dict(
                 response, schema=schema, default_confidence_threshold=self.confidence_threshold
             )
 
@@ -372,7 +377,7 @@ class TypeSafeProvider(BaseLLMClient):
             if min_conf and result.get("_confidence", 1.0) < min_conf:
                 if kwargs.get("reject_low_confidence", False):
                     logger.info(
-                        f"[{self.model}] Jev decision confidence {result.get('_confidence', 0):.2f} "
+                        f"[{self.model}] Decision confidence {result.get('_confidence', 0):.2f} "
                         f"below required {min_conf:.2f} — escalating to fallback chain"
                     )
                     return None
@@ -383,7 +388,7 @@ class TypeSafeProvider(BaseLLMClient):
             raise
         except Exception as e:
             latency_ms = int((time.perf_counter() - t0) * 1000)
-            logger.warning(f"[{self.model}] Jev evaluation failed ({latency_ms}ms): {e}")
+            logger.warning(f"[{self.model}] TypeSafe decision evaluation failed ({latency_ms}ms): {e}")
             await self._save_token_usage(
                 model_name=self.model,
                 task_name=task_name,
@@ -399,7 +404,7 @@ class TypeSafeProvider(BaseLLMClient):
             )
             raise APIStatusError(
                 status=int(getattr(e, "status", None) or getattr(e, "status_code", None) or 502),
-                message=f"TypeSafe Jev evaluation failed: {e}",
+                message=f"TypeSafe decision evaluation failed: {e}",
             ) from e
 
     async def generate(
@@ -410,9 +415,9 @@ class TypeSafeProvider(BaseLLMClient):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[str]:
-        """Jev is a System One decision model and does not generate free text."""
+        """TypeSafe is a Decision Model adapter and does not generate free text."""
         raise NotImplementedError(
-            f"Model '{self.model}' (TypeSafe Jev) is a pure decision engine and does not support free-text generation. "
+            f"Model '{self.model}' (TypeSafe) is a decision engine and does not support free-text generation. "
             "Use classify_json() for structured evaluation."
         )
 
@@ -424,22 +429,27 @@ class TypeSafeProvider(BaseLLMClient):
         tool_choice: Optional[Any] = None,
         **kwargs: Any,
     ) -> Any:
-        """Jev does not support tool-calling agent loops."""
-        raise NotImplementedError(f"Model '{self.model}' (TypeSafe Jev) does not support tool-calling loops.")
+        """TypeSafe does not support tool-calling agent loops."""
+        raise NotImplementedError(f"Model '{self.model}' (TypeSafe) does not support tool-calling loops.")
 
     async def ping(self) -> bool:
-        """Pings TypeSafe Jev API with a minimal test evaluation."""
+        """Pings TypeSafe or OpenRouter Decision endpoint with a minimal test evaluation."""
         try:
-            from typesafe_sdk import Noul
+            from monika.core.primitives.decision_primitives import Noul
 
-            client = self._get_typesafe_client()
-            res = await client.system_one(
-                state="Health check",
-                questions={"status": Noul(instructions="Is system alive?")},
-                model=self.model,
+            if self.supports_native_decisions:
+                res = await self.decide(
+                    state="Health check",
+                    questions={"status": Noul(instructions="Is system alive?")},
+                    timeout=5.0,
+                )
+                return bool(res and res.answers)
+            res = await self.classify_json(
+                prompt="Health check",
+                schema={"type": "object", "properties": {"status": {"type": "boolean"}}},
                 timeout=5.0,
             )
-            return bool(res and res.answers)
+            return isinstance(res, dict)
         except Exception as e:
             logger.warning(f"[{self.model}] TypeSafe ping failed: {e}")
             return False

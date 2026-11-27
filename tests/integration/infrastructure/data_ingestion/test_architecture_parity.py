@@ -340,11 +340,11 @@ def test_core_foundation_identity_and_parity():
 
     assert shim_eb.EventBus is canon_eb.EventBus
 
-    import monika.core.primitives.jev_primitives as shim_jev
-    import monika.core.primitives.jev_primitives as canon_jev
+    import monika.core.primitives.decision_primitives as shim_dec
+    import monika.core.primitives.decision_primitives as canon_dec
 
-    assert shim_jev.Choice is canon_jev.Choice
-    assert shim_jev.Score is canon_jev.Score
+    assert shim_dec.Choice is canon_dec.Choice
+    assert shim_dec.Score is canon_dec.Score
 
 
 def test_interface_layer_identity_and_parity():

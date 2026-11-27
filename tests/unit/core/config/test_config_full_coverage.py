@@ -899,6 +899,32 @@ def test_role_profiles_all_remaining_branches(tmp_path: Path, monkeypatch: pytes
         role_profiles.validate_all_role_profiles()
     monkeypatch.undo()
 
+    # resolve_benchmark_tier_name & normalize_task_roles_dict branches
+    assert role_profiles.resolve_benchmark_tier_name(None) is None
+    assert role_profiles.resolve_benchmark_tier_name("") == ""
+    assert role_profiles.resolve_benchmark_tier_name("system_one") == "decision_model"
+    assert role_profiles.resolve_benchmark_tier_name("decision_model") == "decision_model"
+    assert role_profiles.resolve_benchmark_tier_name("cheap_smart") == "cheap_smart"
+
+    roles_preserve: dict[str, object] = {
+        "jev_news_realtime": {"primary": "m1"},
+        "jev_position_guard": {"primary": "old"},
+        "decision_position_guard": {"primary": "canon"},
+    }
+    msgs_preserve = role_profiles.normalize_task_roles_dict(roles_preserve, pop_legacy=False)
+    assert "jev_news_realtime" in roles_preserve and "decision_news_realtime" in roles_preserve
+    assert roles_preserve["decision_position_guard"] == {"primary": "canon"}
+    assert len(msgs_preserve) == 1
+
+    roles_pop: dict[str, object] = {
+        "jev_news_realtime": {"primary": "m1"},
+        "jev_position_guard": {"primary": "old"},
+        "decision_position_guard": {"primary": "canon"},
+    }
+    msgs_pop = role_profiles.normalize_task_roles_dict(roles_pop, pop_legacy=True)
+    assert "jev_news_realtime" not in roles_pop and "jev_position_guard" not in roles_pop
+    assert len(msgs_pop) == 2
+
     # AST scanner validate_literal_task_roles_in_src
     broken_py = tmp_path / "broken.py"
     broken_py.write_text("def bad(:\n", encoding="utf-8")

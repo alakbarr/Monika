@@ -50,7 +50,7 @@ def test_p2_64_role_ssot_bijection_and_partition() -> None:
     assert len(ALL_TASK_ROLES) == 61
     assert len(canonical) == 61, "Duplicate roles detected in ALL_TASK_ROLES"
     assert "adjudication_verifier" in canonical
-    assert "jev_debate_evaluator" in canonical
+    assert "decision_debate_evaluator" in canonical
     for g9_role in (
         "coding_agent",
         "code_reviewer",
@@ -152,7 +152,7 @@ def test_p2_yaml_zero_starvation_and_zero_thinking_consistency() -> None:
 def test_p2_legacy_settings_backfills_new_canonical_roles() -> None:
     base_cfg = _load_example_settings()
     stale_cfg = deepcopy(base_cfg)
-    for role in ("adjudication_verifier", "jev_debate_evaluator", "coding_agent", "plan_architect"):
+    for role in ("adjudication_verifier", "decision_debate_evaluator", "coding_agent", "plan_architect"):
         stale_cfg["llm"]["task_roles"].pop(role, None)
 
     reloaded = load_settings(stale_cfg)

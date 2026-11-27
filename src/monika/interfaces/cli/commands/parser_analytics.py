@@ -95,7 +95,7 @@ def register_analytics_subparsers(subparsers: Any) -> None:
     brun_p.add_argument("--models", nargs="*", default=None, help="Subset model IDs")
     brun_p.add_argument(
         "--tier",
-        choices=["small_free_local", "system_one", "cheap_efficient", "cheap_smart", "high_intelligence"],
+        choices=["small_free_local", "decision_model", "cheap_efficient", "cheap_smart", "high_intelligence"],
         default=None,
         help="Model tier filter",
     )

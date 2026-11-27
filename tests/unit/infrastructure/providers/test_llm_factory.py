@@ -864,3 +864,11 @@ def test_same_model_cross_provider_fallback_chain():
             c_fallback = wrapper._get_client("fallback_1")
             assert isinstance(c_fallback, OpenRouterProvider)
             assert c_fallback.model == "google/gemini-3.8-flash"
+
+    # Legacy task_roles normalization & non-dict fallback in LLMFactory.__init__
+    fac_legacy = LLMFactory({"llm": {"task_roles": {"jev_news_realtime": {"primary": "gemini-3.8-flash"}}}})
+    assert "decision_news_realtime" in fac_legacy._task_roles
+    assert "jev_news_realtime" in fac_legacy._task_roles
+
+    fac_nondict = LLMFactory({"llm": {"task_roles": "invalid"}})
+    assert fac_nondict._task_roles == {}

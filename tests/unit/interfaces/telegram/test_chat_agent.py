@@ -23,7 +23,7 @@ class TestChatAgent:
         mock_get_client.assert_any_call("chat_telegram_medium", settings)
         mock_get_client.assert_any_call("chat_telegram_complex", settings)
         mock_get_client.assert_any_call("deep_research", settings)
-        mock_get_client.assert_any_call("jev_telegram_intent", settings)
+        mock_get_client.assert_any_call("decision_telegram_intent", settings)
 
     def test_pending_action_expiry(self):
         action = PendingAction("123", "test", {}, "desc")

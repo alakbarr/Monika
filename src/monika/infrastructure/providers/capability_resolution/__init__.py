@@ -23,16 +23,16 @@ from monika.infrastructure.providers.capability_resolution.headroom import (
     validate_role_token_headroom,
 )
 from monika.infrastructure.providers.capability_resolution.lookup import (
-    SYSTEM_ONE_OPENROUTER_ALIASES,
+    DECISION_MODEL_OPENROUTER_ALIASES,
     get_capabilities,
     get_model_capabilities,
-    normalize_system_one_model_alias,
+    normalize_decision_model_alias,
 )
 
 __all__ = [
+    "DECISION_MODEL_OPENROUTER_ALIASES",
     "EFFORT_TO_BUDGET",
     "EFFORT_TO_MAX_TOKENS_FLOOR",
-    "SYSTEM_ONE_OPENROUTER_ALIASES",
     "EffectiveRoleParams",
     "budget_to_thinking_level",
     "clamp_reasoning_effort",
@@ -42,7 +42,7 @@ __all__ = [
     "headroom_already_resolved",
     "is_max_tokens_headroom_resolved",
     "map_effort_for_model",
-    "normalize_system_one_model_alias",
+    "normalize_decision_model_alias",
     "resolve_effective_context_window",
     "resolve_effective_max_tokens",
     "resolve_effective_role_params",

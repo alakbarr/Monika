@@ -79,7 +79,7 @@ async def test_task_specs_base_and_all_cases_full_coverage(monkeypatch: pytest.M
     )
     assert (await chat_cases._case_chat_telegram_complex(object(), {}, None)).category == "chat"
     for chat_fn in (
-        chat_cases._case_jev_telegram_intent,
+        chat_cases._case_decision_telegram_intent,
         chat_cases._case_chat_interactive_fast,
         chat_cases._case_chat_interactive_balanced,
         chat_cases._case_chat_interactive_reasoning,
@@ -131,8 +131,12 @@ async def test_task_specs_base_and_all_cases_full_coverage(monkeypatch: pytest.M
     assert (await debate_cases._case_stage2_adjudicator(object(), {"_use_fixtures": False}, None)).category == "debate"
     monkeypatch.setattr(debate_cases, "pick_asset_analysis", lambda s, sym: asyncio.sleep(0, result=fake_analysis))
     assert (await debate_cases._case_stage2_adjudicator(object(), {"_use_fixtures": False}, None)).category == "debate"
-    assert (await debate_cases._case_jev_debate_evaluator(None, {"_use_fixtures": True}, None)).category == "debate"
-    assert (await debate_cases._case_jev_debate_evaluator(None, {"_use_fixtures": False}, None)).category == "debate"
+    assert (
+        await debate_cases._case_decision_debate_evaluator(None, {"_use_fixtures": True}, None)
+    ).category == "debate"
+    assert (
+        await debate_cases._case_decision_debate_evaluator(None, {"_use_fixtures": False}, None)
+    ).category == "debate"
     assert (await debate_cases._case_adjudication_verifier(None, {"_use_fixtures": True}, None)).category == "debate"
 
     # 4. macro_cases.py
@@ -262,10 +266,10 @@ async def test_task_specs_base_and_all_cases_full_coverage(monkeypatch: pytest.M
         reflex_cases._case_harness_hallucination_detect,
         reflex_cases._case_harness_context_efficiency,
         reflex_cases._case_harness_self_correction,
-        reflex_cases._case_jev_news_realtime,
-        reflex_cases._case_jev_trigger_validator,
-        reflex_cases._case_jev_position_guard,
-        reflex_cases._case_jev_exit_prescreen,
+        reflex_cases._case_decision_news_realtime,
+        reflex_cases._case_decision_trigger_validator,
+        reflex_cases._case_decision_position_guard,
+        reflex_cases._case_decision_exit_prescreen,
     ):
         assert isinstance(await ref_fn(None, {"_use_fixtures": True}, None), BenchmarkCase)
 

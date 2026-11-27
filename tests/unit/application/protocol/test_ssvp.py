@@ -81,12 +81,12 @@ def test_cross_agent_sync_no_cascade_suppression():
     assert updated["GBPUSD"]["decision"] == "wait"
 
 
-def test_jev_primitives_empty_answers_zero_confidence():
+def test_decision_primitives_empty_answers_zero_confidence():
     from typesafe_sdk import Usage
-    from monika.core.primitives.jev_primitives import SystemOneResponse, parse_jev_response_to_dict
+    from monika.core.primitives.decision_primitives import DecisionResponse, parse_decision_response_to_dict
 
-    empty_resp = SystemOneResponse(answers={}, model="jev-mock", usage=Usage(input_tokens=0, output_tokens=0))
-    parsed = parse_jev_response_to_dict(empty_resp)
+    empty_resp = DecisionResponse(answers={}, model="jev-mock", usage=Usage(input_tokens=0, output_tokens=0))
+    parsed = parse_decision_response_to_dict(empty_resp)
 
     assert parsed["_confidence"] == 0.0
     assert parsed["_is_high_confidence"] is False

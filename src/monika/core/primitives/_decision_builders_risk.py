@@ -1,5 +1,5 @@
 """
-Risk Gate, Confluence, Session Timing, and Execution Jev Question Builders.
+Risk Gate, Confluence, Session Timing, and Execution Decision Model Question Builders.
 """
 
 from typing import Union
@@ -9,7 +9,7 @@ from typesafe_sdk import Choice, Noul, Score
 
 def build_risk_gate_neutral_questions(symbol: str = "", direction: str = "") -> dict[str, Union[Score, Noul, Choice]]:
     """
-    System One questions for neutral/balanced risk gate evaluation.
+    Decision Model questions for neutral/balanced risk gate evaluation.
     Replaces generative LLM with structured score & confidence gating.
     """
     return {
@@ -62,7 +62,7 @@ def build_risk_gate_conservative_questions(
     symbol: str = "", direction: str = ""
 ) -> dict[str, Union[Score, Noul, Choice]]:
     """
-    System One questions for conservative risk evaluation (capital preservation priority).
+    Decision Model questions for conservative risk evaluation (capital preservation priority).
     """
     return {
         "veto_trade": Noul(
@@ -109,7 +109,7 @@ def build_risk_gate_aggressive_questions(
     symbol: str = "", direction: str = ""
 ) -> dict[str, Union[Score, Noul, Choice]]:
     """
-    System One questions for aggressive risk persona (alpha capture & asymmetric upside).
+    Decision Model questions for aggressive risk persona (alpha capture & asymmetric upside).
     """
     return {
         "veto_trade": Noul(
@@ -152,7 +152,7 @@ def build_pattern_context_questions(
     symbol: str = "", match_date_str: str = ""
 ) -> dict[str, Union[Choice, Noul, Score]]:
     """
-    Fast System One verification of macroeconomic comparability for historical chart pattern matches.
+    Fast Decision Model verification of macroeconomic comparability for historical chart pattern matches.
     """
     return {
         "relevance": Choice(
@@ -250,7 +250,7 @@ def build_session_timing_questions(
 
 def build_debate_evaluator_questions() -> dict[str, Union[Noul, Choice, Score]]:
     """
-    Structured System One evaluation of specialist debate coherence and consensus stability.
+    Structured Decision Model evaluation of specialist debate coherence and consensus stability.
     """
     return {
         "consensus_reached": Noul(
@@ -338,7 +338,7 @@ def build_scenario_branch_questions() -> dict[str, Union[Choice, Score]]:
 
 def build_adversarial_check_questions(symbol: str = "") -> dict[str, Union[Choice, Noul, Score]]:
     """
-    Structured System One questions for adversarial trade checks.
+    Structured Decision Model questions for adversarial trade checks.
     Avoids free-text fields and evaluates risks via typed primitives.
     """
     return {
@@ -387,7 +387,7 @@ def build_adversarial_check_questions(symbol: str = "") -> dict[str, Union[Choic
 
 def build_trigger_validator_questions(symbol: str = "", trigger_type: str = "") -> dict[str, Union[Noul, Score]]:
     """
-    System One validation questions for trade triggers before execution.
+    Decision Model validation questions for trade triggers before execution.
     Decoupled from asset-specific dynamic variables for invariant schema caching.
     """
     return {

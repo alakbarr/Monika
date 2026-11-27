@@ -2719,7 +2719,7 @@ async def test_news_watcher_and_post_release_analyzer_full_coverage(ops_ports, m
     ops_ports.market.open_pos_count = 1
     ops_ports.market.open_pos_symbols = ["EURUSD"]
     # first non-threatening, then exception, then threatening
-    ops_ports.provider.role_clients["jev_news_realtime"] = SimpleNamespace(
+    ops_ports.provider.role_clients["decision_news_realtime"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"threatens_positions": False})
     )
     ops_ports.market.budget_paused = True
@@ -2752,7 +2752,7 @@ async def test_news_watcher_and_post_release_analyzer_full_coverage(ops_ports, m
         ["GBPUSD"],
     )
     monkeypatch.delattr(nw, "evaluate_realtime_news_shock")
-    ops_ports.provider.role_clients["jev_news_realtime"] = SimpleNamespace(
+    ops_ports.provider.role_clients["decision_news_realtime"] = SimpleNamespace(
         classify_json=lambda **_k: _const_coro({"threatens_positions": True})
     )
     await _news_responder.trigger_reanalysis(
@@ -3044,7 +3044,7 @@ async def test_news_watcher_and_post_release_analyzer_full_coverage(ops_ports, m
     await _news_responder.tighten_sl_on_breaking_news(nw, ["USDJPY"])
     ops_ports.market.open_positions_error = None
 
-    ops_ports.provider.role_clients["jev_news_realtime"] = RuntimeError("jev err")
+    ops_ports.provider.role_clients["decision_news_realtime"] = RuntimeError("decision err")
     assert await _news_responder.evaluate_realtime_news_shock(nw, n_item) == {}
     ops_ports.provider.role_clients.clear()
 

@@ -20,7 +20,7 @@ from monika.interfaces.telegram.bot import TelegramBot as TelegramCallbackHandle
 from monika.interfaces.telegram.voice_handler import VoiceHandler
 
 
-def test_system_one_model_aliases_unified_across_all_providers() -> None:
+def test_decision_model_aliases_unified_across_all_providers() -> None:
     """liquid-d1, mercury-decide, kev-4b, luna-decision must normalize identically across every layer."""
     expected = {
         "kev-4b": "jaredpalmer/kev-4b",

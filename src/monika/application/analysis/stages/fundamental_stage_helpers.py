@@ -86,7 +86,7 @@ async def _classify_stage1_with_prompt(
     prompt: str,
     system_prompt: Any,
     schema: dict,
-    jev_questions: Any,
+    decision_questions: Any,
     task_role: str,
     state: Optional[str] = None,
 ) -> Any:
@@ -95,7 +95,7 @@ async def _classify_stage1_with_prompt(
         "prompt": prompt,
         "system_prompt": system_prompt,
         "schema": schema,
-        "jev_questions": jev_questions,
+        "decision_questions": decision_questions,
         "temperature": 0.0,
         "task_role": task_role,
     }
@@ -107,7 +107,7 @@ async def _classify_stage1_with_prompt(
         fallback_kwargs: Dict[str, Any] = {
             "prompt": prompt,
             "schema": schema,
-            "jev_questions": jev_questions,
+            "decision_questions": decision_questions,
             "temperature": 0.0,
         }
         if state is not None:

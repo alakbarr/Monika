@@ -20,7 +20,7 @@ from .chat_cases import (
     _case_code_reviewer,
     _case_coding_agent,
     _case_cua_desktop_operator,
-    _case_jev_telegram_intent,
+    _case_decision_telegram_intent,
     _case_plan_architect,
     _case_repo_researcher,
     _case_voice_transcription,
@@ -30,7 +30,7 @@ from .debate_cases import (
     _case_debate_bear,
     _case_debate_bull,
     _case_debate_judge,
-    _case_jev_debate_evaluator,
+    _case_decision_debate_evaluator,
     _case_stage2_adjudicator,
 )
 from .macro_cases import (
@@ -61,10 +61,10 @@ from .reflex_cases import (
     _case_harness_context_efficiency,
     _case_harness_hallucination_detect,
     _case_harness_self_correction,
-    _case_jev_exit_prescreen,
-    _case_jev_news_realtime,
-    _case_jev_position_guard,
-    _case_jev_trigger_validator,
+    _case_decision_exit_prescreen,
+    _case_decision_news_realtime,
+    _case_decision_position_guard,
+    _case_decision_trigger_validator,
     _case_trade_reflection,
 )
 from .risk_cases import (
@@ -127,7 +127,9 @@ TASKS: dict[str, TaskSpec] = {
     "debate_judge": TaskSpec("debate_judge", "debate", "custom", _case_debate_judge),
     "stage2_adjudicator": TaskSpec("stage2_adjudicator", "debate", "json", _case_stage2_adjudicator),
     "adjudication_verifier": TaskSpec("adjudication_verifier", "debate", "json", _case_adjudication_verifier),
-    "jev_debate_evaluator": TaskSpec("jev_debate_evaluator", "debate", "system_one", _case_jev_debate_evaluator),
+    "decision_debate_evaluator": TaskSpec(
+        "decision_debate_evaluator", "debate", "decision_model", _case_decision_debate_evaluator
+    ),
     # 5. Risk Fortress & Portfolio Management
     "risk_gate": TaskSpec("risk_gate", "risk", "json", _case_risk_gate_task),
     "risk_gate_conservative": TaskSpec("risk_gate_conservative", "risk", "custom", _case_risk_gate_conservative),
@@ -153,14 +155,20 @@ TASKS: dict[str, TaskSpec] = {
     ),
     "news_digest_verifier": TaskSpec("news_digest_verifier", "news", "json", _case_news_digest_verifier),
     "cot_precompute": TaskSpec("cot_precompute", "news", "text", _case_cot_precompute),
-    # 7. System One High-Speed Reflexes
-    "jev_news_realtime": TaskSpec("jev_news_realtime", "news", "system_one", _case_jev_news_realtime),
-    "jev_trigger_validator": TaskSpec(
-        "jev_trigger_validator", "trade_decision", "system_one", _case_jev_trigger_validator
+    # 7. Decision Model High-Speed Reflexes
+    "decision_news_realtime": TaskSpec(
+        "decision_news_realtime", "news", "decision_model", _case_decision_news_realtime
     ),
-    "jev_position_guard": TaskSpec("jev_position_guard", "risk", "system_one", _case_jev_position_guard),
-    "jev_exit_prescreen": TaskSpec("jev_exit_prescreen", "risk", "system_one", _case_jev_exit_prescreen),
-    "jev_telegram_intent": TaskSpec("jev_telegram_intent", "chat", "json", _case_jev_telegram_intent),
+    "decision_trigger_validator": TaskSpec(
+        "decision_trigger_validator", "trade_decision", "decision_model", _case_decision_trigger_validator
+    ),
+    "decision_position_guard": TaskSpec(
+        "decision_position_guard", "risk", "decision_model", _case_decision_position_guard
+    ),
+    "decision_exit_prescreen": TaskSpec(
+        "decision_exit_prescreen", "risk", "decision_model", _case_decision_exit_prescreen
+    ),
+    "decision_telegram_intent": TaskSpec("decision_telegram_intent", "chat", "json", _case_decision_telegram_intent),
     # 8. Interactive Assistants & Omnichannel
     "chat_telegram": TaskSpec("chat_telegram", "chat", "chat", _case_chat_telegram),
     "chat_telegram_medium": TaskSpec("chat_telegram_medium", "chat", "chat", _case_chat_telegram_medium),

@@ -5,7 +5,7 @@
 **Primary System Role:** Domain-Specific Trading Agent Harness & Multi-Agent Execution Framework for MetaTrader 5 (MT5)
 **Execution Runtime:** MetaTrader 5 (Windows Native IPC & Linux Wine/Docker RPC Bridge)
 **Database Backend:** Dual-Tier: PostgreSQL 16+ (Asyncpg + SQLAlchemy 2.0 + Alembic Migrations) & Canonical SQLite (WAL Mode via aiosqlite)
-**Cognitive Architecture:** Dual-System Cognitive Engine (System 1 JEV Fast-Reflex + System 2 LangGraph StateGraph Synthesis)
+**Cognitive Architecture:** Hybrid Decision & Generation Engine (Decision Model Fast-Reflex + Generation Model LangGraph StateGraph Synthesis)
 **Author & Maintainer:** Saiful Akbar & Contributors
 
 ---
@@ -18,9 +18,9 @@
 Rather than relying on naive single-prompt LLM execution or rigid, static indicator-based Expert Advisors, Monika implements a decoupled, multi-stage architecture:
 1. **Perception & Macro Ingestion:** Automated scraping and structured parsing of macroeconomic calendars, central bank communications (Federal Reserve, ECB, BOJ, BOE, Bank Indonesia), breaking news feeds, and sentiment matrices.
 2. **Deterministic Microstructure & Alpha Zoo:** Exact mathematical computation of Classical Indicators, Smart Money Concepts (SMC), Liquidity Sweeps, Order Blocks, Fair Value Gaps (FVG), Extreme Value Theory (EVT) tail risk, and 272 curated quantitative factor formulas (WorldQuant 101, active Qlib 154, 13 Academic & 4 Microstructure alphas), supplemented by optional Google TimesFM 3.0 deep forecasting.
-3. **Dual-System Reasoning Architecture:**
-   - **System 1 (JEV Fast-Reflex):** Sub-second rule-based reflex filters, session timing gates, realtime news escalations, and position safety guards.
-   - **System 2 (Cognitive Synthesis):** Multi-agent dialectical adversarial debates (Bull vs. Bear specialists) adjudicated by an impartial Investment Judge on a stateful LangGraph StateGraph.
+3. **Hybrid Decision & Generation Reasoning Architecture:**
+   - **Decision Model (Fast-Reflex):** Sub-second rule-based and categorical reflex filters, session timing gates, realtime news escalations, and position safety guards.
+   - **Generation Model (Cognitive Synthesis):** Multi-agent dialectical adversarial debates (Bull vs. Bear specialists) adjudicated by an impartial Investment Judge on a stateful LangGraph StateGraph.
 4. **Mechanical Capital Fortress (`RiskGate`):** An unbypassable mathematical validation layer enforcing over 30 non-negotiable deterministic risk checks across execution, portfolio, market, and intelligence dimensions, position sizing (Kelly / Volatility Parity), slippage budgets, and emergency circuit breakers.
 5. **Resilient Execution & Dead-Man's Switch:** Dual-layer broker bridge pairing native Python IPC with a compiled MQL5 Expert Advisor (`AIAgent_EA.mq5`) monitoring independent heartbeat pulses to guarantee emergency position protection in the event of Python runtime failure.
 6. **Continuous Learning & Model Benchmarking:** Closed-loop crystallization of winning strategies into executable playbooks, accompanied by the **Alpha Arena** tournament engine and multi-layer benchmark harness.
@@ -49,7 +49,7 @@ Monika is engineered around five immutable pillars:
 │  2. Strict Separation of Concerns (Cognitive Reasoning vs. Exact Math)      │
 │  3. Capital Preservation as the Primary Directive (Survival > Profit)       │
 │  4. Comprehensive Auditability & Persistent Memory (Every Token & Ticket)   │
-│  5. Dual-System Cognition (System 1 Reflexes + System 2 Dialectical Debate) │
+│  5. Hybrid Architecture (Decision Model Reflexes + Generation Debate)      │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -57,7 +57,7 @@ Monika is engineered around five immutable pillars:
 2. **Separation of Concerns**: Indicators (ATR, RSI, Moving Averages), structural zones (Fair Value Gaps, Swing Pivots), microstructure toxicity/impact metrics (VPIN, Kyle's Lambda, Tick CVD), and position lot sizes are computed strictly by deterministic Python/NumPy modules and the zero-dependency Native Rust C-ABI Accelerator (`monika_core_rs` via `src/monika/core/native/rust_bridge.py`, with 100% parity vectorized NumPy fallback). The LLM is never permitted to calculate lot sizes or pip measurements mentally.
 3. **Capital Preservation Above All**: Protecting trading capital takes precedence over generating alpha. If market conditions are ambiguous, volatile, or anomalous, the correct and praised action is `WAIT` or `NO TRADE`.
 4. **Comprehensive Auditability**: Every prompt payload, tool execution, token expenditure, debate argument, judicial verdict, and broker order ticket is permanently logged into PostgreSQL.
-5. **Dual-System Cognition**: High-frequency reflexive responses (fast news reaction, hard session cutoffs) are handled by System 1 (JEV), freeing System 2 (LangGraph) for deliberate, multi-turn macroeconomic and technical synthesis.
+5. **Hybrid Decision & Generation Architecture**: High-frequency reflexive responses (fast news reaction, hard session cutoffs) are handled by Decision Models, freeing Generation Models (LangGraph) for deliberate, multi-turn macroeconomic and technical synthesis.
 
 ---
 
@@ -71,8 +71,8 @@ flowchart TD
         DataSources --> MicroCalc[Deterministic Microstructure & Alpha Zoo]
     end
 
-    subgraph DualCognitionTier ["2. Dual-System Cognitive Reasoning Tier"]
-        MicroCalc --> System1[System 1: JEV Fast-Reflex Engine]
+    subgraph HybridCognitionTier ["2. Hybrid Decision & Generation Reasoning Tier"]
+        MicroCalc --> DecisionEngine[Decision Model: Fast-Reflex Engine]
         MacroIngest --> Stage1[Stage 1: Macroeconomic Grounding]
         MicroCalc --> Stage2[Stage 2: Tactical Asset Synthesis]
         Stage1 --> Stage2
@@ -84,7 +84,7 @@ flowchart TD
 
     subgraph FortressTier ["3. Deterministic Safety Fortress Tier"]
         OutputVerifier --> RiskGate{Deterministic RiskGate}
-        System1 -. Quick Guard .-> RiskGate
+        DecisionEngine -. Quick Guard .-> RiskGate
         QuantRunner[Quantitative Edge Strategy Runner] --> SignalArb[Signal Arbitrator]
         SignalArb --> RiskGate
         RiskGate -- Breached --> Reject[Proposal Rejected & Audit Logged]
@@ -207,7 +207,7 @@ flowchart TD
   - *Layer 3 (Episodic Reflection):* Post-trade reflections evaluating thesis vs. reality.
 - **FR-8.2 (Skill Crystallization Engine):** Autonomously transforms repeatedly successful trading strategies into permanent markdown skills (`continuous_learning.py`, `skills/crystallized/`), audited by `SkillsGuard` (with `PlaybookLinter` enforced on trading playbooks and structured Trigger/Invalidation templates on crystallized skills) and persisted via `MemoryStorePort`.
 
-### FR-9: System 1 (JEV) Fast-Reflex Architecture
+### FR-9: Decision Model Fast-Reflex Architecture
 - **FR-9.1 (Sub-Second Reflex Trigger):** Fast-path evaluation pipeline executing rule-based triggers without invoking multi-turn LLM debates.
 - **FR-9.2 (Session Timing & Confluence Gates):** Validates killzones (London Open, New York Open, Asian session) and confluence filters.
 - **FR-9.3 (Real-Time Position Guard):** Monitors active floating positions against sudden liquidity grabs, triggering emergency trailing stops or partial exits. Uses an event-driven `ActivePositionStateCache` (`EventBus` subscription + 5-second TTL fallback) so `TrailingStopManager.on_tick` and `PositionGuardian.on_tick` incur zero database queries when flat.

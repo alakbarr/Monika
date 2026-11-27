@@ -1,6 +1,6 @@
 {
-  "fixture_id": "s1_trigger_stale_eurusd_2026_09",
-  "mode": "system_one",
+  "fixture_id": "decision_trigger_stale_eurusd_2026_09",
+  "mode": "decision_model",
   "latency_target_ms": 100.0,
   "state": {
     "symbol": "EURUSD",

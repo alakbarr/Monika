@@ -303,7 +303,7 @@ async def test_fundamental_stage_compiles_subrole_prompts_and_honors_toggle() ->
         prompt="Assess bias",
         system_prompt=compact_compiled[0],
         schema={"type": "object"},
-        jev_questions=[],
+        decision_questions=[],
         task_role="stage1_shadow_check",
     )
     call_kwargs = compact_client.classify_json.call_args.kwargs

@@ -8,6 +8,7 @@ import logging
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
+from monika.core.config.role_profiles import LEGACY_BENCHMARK_TIER_ALIASES, resolve_benchmark_tier_name
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
@@ -132,7 +133,7 @@ DEFAULT_TIER_MODELS: Dict[str, List[str]] = {
         "groq-compound-mini",
         "groq-qwen3.6-27b",
     ],
-    "system_one": [
+    "decision_model": [
         "gemini-decision-1",
         "jev-latest",
         "kev-4b",
@@ -161,15 +162,19 @@ DEFAULT_TIER_MODELS: Dict[str, List[str]] = {
 
 def get_candidate_models(settings: Optional[dict[str, Any]] = None, tier: Optional[str] = None) -> list[str]:
     """Return active candidate models for benchmark by tier or settings.yaml."""
+    canonical_tier = resolve_benchmark_tier_name(tier)
     if settings:
         bench_cfg = settings.get("benchmark", {})
-        if tier and "tiers" in bench_cfg and tier in bench_cfg["tiers"]:
-            tier_cfg = bench_cfg["tiers"][tier]
+        tiers_cfg = bench_cfg.get("tiers")
+        if canonical_tier and isinstance(tiers_cfg, dict):
+            tier_cfg = tiers_cfg.get(canonical_tier)
+            if not isinstance(tier_cfg, dict) and tier != canonical_tier:
+                tier_cfg = tiers_cfg.get(tier)
             if isinstance(tier_cfg, dict) and "models" in tier_cfg:
                 return list(tier_cfg["models"])
 
-    if tier and tier in DEFAULT_TIER_MODELS:
-        return list(DEFAULT_TIER_MODELS[tier])
+    if canonical_tier and canonical_tier in DEFAULT_TIER_MODELS:
+        return list(DEFAULT_TIER_MODELS[canonical_tier])
 
     if not settings:
         return CANDIDATE_MODELS

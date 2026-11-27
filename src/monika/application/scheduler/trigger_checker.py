@@ -139,7 +139,9 @@ class TriggerChecker:
                         "cancel_pending_order",
                     )
                     if not is_exit_or_cancel_trigger:
-                        still_valid = await _trigger_actions.validate_non_exit_trigger_with_jev(self, trigger, store)
+                        still_valid = await _trigger_actions.validate_non_exit_trigger_with_decision_model(
+                            self, trigger, store
+                        )
                         if not still_valid:
                             continue
 
@@ -293,14 +295,14 @@ class TriggerChecker:
     def _trigger_age_exceeded(trigger: Any, max_hours: float) -> bool:
         return _trigger_evaluators.trigger_age_exceeded(trigger, max_hours)
 
-    async def validate_trigger_with_jev(
+    async def validate_trigger_with_decision_model(
         self,
         trigger: Any,
         current_price: Optional[float] = None,
         symbol: Optional[str] = None,
         macro_context: Optional[str] = None,
     ) -> dict:
-        return await _trigger_evaluators.validate_trigger_with_jev(
+        return await _trigger_evaluators.validate_trigger_with_decision_model(
             self,
             trigger,
             current_price=current_price,

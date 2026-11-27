@@ -61,7 +61,7 @@ async def _case_chat_telegram_complex(session: Any, settings: dict[str, Any], ex
     return await _build_chat_case(session, settings, ex, 2)
 
 
-async def _case_jev_telegram_intent(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+async def _case_decision_telegram_intent(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
     prompt = "Tolong analisis apakah posisi EURUSD kita masih aman setelah lonjakan inflasi flash CPI Jerman tadi?"
     schema = {
         "type": "object",
@@ -77,7 +77,7 @@ async def _case_jev_telegram_intent(session: Any, settings: dict[str, Any], ex: 
         "required": ["intent", "requires_agent_loop", "urgency"],
     }
     return BenchmarkCase(
-        "jev_telegram_intent",
+        "decision_telegram_intent",
         "chat",
         system_prompt="You are a high-speed Telegram intent classifier for trading assistant.",
         user_prompt=prompt,

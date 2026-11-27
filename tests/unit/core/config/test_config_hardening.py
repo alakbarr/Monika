@@ -202,7 +202,7 @@ def test_profile_applicator_uses_active_groq_models():
             assert "groq-compound" not in primary, f"{profile}/{role_name} used deprecated primary {primary}"
             assert "groq-compound" not in str(fb1), f"{profile}/{role_name} used deprecated fallback {fb1}"
         assert roles["stage1_fundamental"]["primary"] == "groq-qwen3.8-27b"
-        assert roles["jev_news_realtime"]["primary"] == "groq-gpt-oss-20b"
+        assert roles["decision_news_realtime"]["primary"] == "groq-gpt-oss-20b"
 
 
 def test_wave4a_risk_and_paper_config_ssot_fields_and_migrations():

@@ -47,7 +47,7 @@ class BenchmarkCase:
 class TaskSpec:
     task_id: str
     category: str
-    mode: str  # "agent" | "json" | "text" | "chat" | "custom" | "system_one"
+    mode: str  # "agent" | "json" | "text" | "chat" | "custom" | "decision_model"
     build_case: Callable[[Any, dict[str, Any], Any], Awaitable[BenchmarkCase]]
 
 

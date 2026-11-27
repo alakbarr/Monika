@@ -44,17 +44,17 @@ Return JSON with 'risk_profile_assessment' (terse qualitative breakdown of heat,
     )
     user_msg = f"Symbol: {symbol} | Minimum Required R:R Ratio: {min_rr}\nContext: {json.dumps(strict_context, sort_keys=True)}"
     try:
-        from monika.core.primitives.jev_primitives import build_risk_gate_neutral_questions
+        from monika.core.primitives.decision_primitives import build_risk_gate_neutral_questions
 
         direction = strict_context.get("direction") or strict_context.get("decision", "buy")
-        jev_q = build_risk_gate_neutral_questions(symbol, direction=direction)
+        decision_q = build_risk_gate_neutral_questions(symbol, direction=direction)
 
         resp = await client.generate_content(
             system_prompt=sys_prompt,
             user_message=user_msg,
             temperature=0.1,
             response_schema=RISK_SCHEMA,
-            jev_questions=jev_q,
+            decision_questions=decision_q,
             task_role="risk_gate_neutral",
         )
         if not resp:
@@ -63,8 +63,8 @@ Return JSON with 'risk_profile_assessment' (terse qualitative breakdown of heat,
         if not isinstance(data, dict):
             raise ValueError(f"Invalid JSON response format: {resp}")
 
-        # If evaluated via Jev System One, map typed fields to expected schema
-        if "overall_approval" in data or "_jev_model" in data:
+        # If evaluated via Decision Model, map typed fields to expected schema
+        if "overall_approval" in data or "_decision_model" in data:
             approval = data.get("overall_approval", "defer")
             timing_ok = data.get("timing_acceptable", False)
             sizing_ok = data.get("position_sizing_appropriate", False)
@@ -84,7 +84,7 @@ Return JSON with 'risk_profile_assessment' (terse qualitative breakdown of heat,
             data["recommended_multiplier"] = mult
             if not data.get("risk_profile_assessment") or data.get("risk_profile_assessment") in ("YES", "NO"):
                 data["risk_profile_assessment"] = (
-                    f"Jev Neutral Evaluation: verdict={approval}, rr_score={rr_score}, "
+                    f"Decision Model Neutral Evaluation: verdict={approval}, rr_score={rr_score}, "
                     f"timing_ok={timing_ok}, sizing_ok={sizing_ok}, multiplier={mult}"
                 )
 

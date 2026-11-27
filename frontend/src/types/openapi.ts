@@ -257,7 +257,7 @@ export interface BenchmarkRunsResponse {
 export interface BenchmarkTaskItem {
   category: string;
   id: string;
-  is_system_one?: boolean;
+  is_decision_model?: boolean;
   mode: string;
 }
 

@@ -1,6 +1,6 @@
 """
 Unit and Integration Tests for LLM Benchmark System Overhaul.
-Tests fixture loading, System One deterministic scoring, Model Registry tiers/routers,
+Tests fixture loading, Decision Model deterministic scoring, Model Registry tiers/routers,
 All 45 Task Specs creation (offline fixture fallback), and Dashboard REST Endpoints.
 """
 
@@ -21,8 +21,8 @@ from monika.application.benchmark.fixture_loader import (
     get_synthetic_news_items,
     get_synthetic_risk_context,
 )
-from monika.application.benchmark.system_one_scorer import (
-    score_system_one,
+from monika.application.benchmark.decision_model_scorer import (
+    score_decision_model,
     _score_accuracy,
     _score_latency,
     _score_calibration,
@@ -71,11 +71,11 @@ def test_fixture_loader_smc_and_bundles():
     news_items = get_synthetic_news_items()
     assert len(news_items) >= 2
 
-    # S1 news fixture direct load
-    s1_news = load_fixture_json("s1_news_breaking_iran.json")
-    assert "questions" in s1_news
-    assert len(s1_news["questions"]) >= 2
-    assert s1_news["expected_answers"]["threatens_positions"] is True
+    # Decision news fixture direct load
+    dec_news = load_fixture_json("decision_news_breaking_iran.json")
+    assert "questions" in dec_news
+    assert len(dec_news["questions"]) >= 2
+    assert dec_news["expected_answers"]["threatens_positions"] is True
 
 
 def test_fixture_loader_fallback_on_unknown():
@@ -84,11 +84,11 @@ def test_fixture_loader_fallback_on_unknown():
 
 
 # ==========================================
-# 2. System One Deterministic Scorer Tests
+# 2. Decision Model Deterministic Scorer Tests
 # ==========================================
 
 
-def test_system_one_calibration_calculation():
+def test_decision_model_calibration_calculation():
     # Perfect high confidence matches True
     output_good = {"should_run": True, "confidence": 0.95}
     expected_good = {"should_run": True, "should_run_confidence_min": 0.8}
@@ -102,7 +102,7 @@ def test_system_one_calibration_calculation():
     assert score_bad < 2.0
 
 
-def test_system_one_latency_scoring():
+def test_decision_model_latency_scoring():
     # Ultra fast: <= 100ms (0.1s) -> score 10.0
     assert _score_latency(0.045, target_ms=100.0, ceiling_ms=1000.0) == 10.0
     assert _score_latency(0.100, target_ms=100.0, ceiling_ms=1000.0) == 10.0
@@ -115,7 +115,7 @@ def test_system_one_latency_scoring():
     assert _score_latency(1.200, target_ms=100.0, ceiling_ms=1000.0) == 0.0
 
 
-def test_system_one_full_scoring_perfect():
+def test_decision_model_full_scoring_perfect():
     output = {"should_run": True, "confidence": 0.95, "bias": "BULLISH"}
     expected = {
         "should_run": True,
@@ -123,7 +123,7 @@ def test_system_one_full_scoring_perfect():
         "should_run_confidence_min": 0.80,
     }
 
-    score_result = score_system_one(
+    score_result = score_decision_model(
         output=output,
         expected=expected,
         latency_s=0.075,
@@ -138,14 +138,14 @@ def test_system_one_full_scoring_perfect():
     assert score_result["latency_ms"] == 75.0
 
 
-def test_system_one_full_scoring_mismatch():
+def test_decision_model_full_scoring_mismatch():
     output = {"should_run": False, "confidence": 0.80, "bias": "BEARISH"}
     expected = {
         "should_run": True,
         "bias": "BULLISH",
     }
 
-    score_result = score_system_one(
+    score_result = score_decision_model(
         output=output,
         expected=expected,
         latency_s=0.800,
@@ -157,9 +157,9 @@ def test_system_one_full_scoring_mismatch():
     assert score_result["overall_score"] < 4.0
 
 
-def test_system_one_ordinal_proximity_scoring():
+def test_decision_model_ordinal_proximity_scoring():
     # 1. Exact match on impact
-    exact_res = score_system_one(
+    exact_res = score_decision_model(
         output={"impact": "HIGH"},
         expected={"impact": "HIGH"},
         latency_s=0.200,
@@ -171,7 +171,7 @@ def test_system_one_ordinal_proximity_scoring():
     assert exact_res["exact_accuracy_score"] == 10.0
 
     # 2. Adjacent tier match: HIGH vs MEDIUM (diff = 1) -> 75% credit
-    adjacent_res = score_system_one(
+    adjacent_res = score_decision_model(
         output={"impact": "MEDIUM"},
         expected={"impact": "HIGH"},
         latency_s=0.200,
@@ -183,7 +183,7 @@ def test_system_one_ordinal_proximity_scoring():
     assert adjacent_res["exact_accuracy_score"] == 0.0
 
     # 3. Distant tier: BREAKING vs NONE (diff = 4) -> 0% credit
-    distant_res = score_system_one(
+    distant_res = score_decision_model(
         output={"impact": "NONE"},
         expected={"impact": "BREAKING"},
         latency_s=0.200,
@@ -211,15 +211,16 @@ def test_model_registry_candidates_and_tiers():
     mock_settings = {
         "benchmark": {
             "tiers": {
-                "system_one": {"models": ["jev-latest", "jev-1.13"]},
+                "decision_model": {"models": ["jev-latest", "jev-1.13"]},
                 "cheap_efficient": {"models": ["gemini-3.5-flash-lite", "groq-compound-mini"]},
                 "high_intelligence": {"models": ["claude-opus-5", "gemini-3.1-pro-preview"]},
             }
         }
     }
 
-    s1_models = get_tier_models("system_one", settings=mock_settings)
-    assert s1_models == ["jev-latest", "jev-1.13"]
+    dec_models = get_tier_models("decision_model", settings=mock_settings)
+    assert dec_models == ["jev-latest", "jev-1.13"]
+    assert get_tier_models("system_one", settings=mock_settings) == ["jev-latest", "jev-1.13"]
 
     high_models = get_tier_models("high_intelligence", settings=mock_settings)
     assert "claude-opus-5" in high_models
@@ -254,16 +255,16 @@ async def test_all_task_specs_and_fixture_cases():
     settings = {"_use_fixtures": True, "trading": {"asset_universe": ["EURUSD"]}}
 
     # Test key categories
-    # 1. System One tasks
-    assert "jev_news_realtime" in TASKS
-    assert "jev_trigger_validator" in TASKS
-    assert "jev_position_guard" in TASKS
-    assert "jev_exit_prescreen" in TASKS
+    # 1. Decision Model tasks
+    assert "decision_news_realtime" in TASKS
+    assert "decision_trigger_validator" in TASKS
+    assert "decision_position_guard" in TASKS
+    assert "decision_exit_prescreen" in TASKS
 
-    case_jev = await TASKS["jev_news_realtime"].build_case(session=None, settings=settings, ex=None)
-    assert isinstance(case_jev, BenchmarkCase)
-    assert case_jev.expected_answers is not None
-    assert case_jev.questions is not None
+    case_dec = await TASKS["decision_news_realtime"].build_case(session=None, settings=settings, ex=None)
+    assert isinstance(case_dec, BenchmarkCase)
+    assert case_dec.expected_answers is not None
+    assert case_dec.questions is not None
 
     # 2. Stage 1 Macro task
     case_s1 = await TASKS["stage1_fundamental"].build_case(session=None, settings=settings, ex=None)
@@ -322,7 +323,7 @@ def test_api_get_models(benchmark_api_client):
     assert "candidates" in data
     assert "tiers" in data
     assert len(data["candidates"]) >= 4
-    assert "system_one" in data["tiers"]
+    assert "decision_model" in data["tiers"]
     assert "cheap_efficient" in data["tiers"]
 
 

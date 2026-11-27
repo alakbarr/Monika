@@ -54,16 +54,16 @@ def test_dynamic_general_budget_roles_derive_from_role_profiles() -> None:
 
 
 def test_tightened_role_capabilities_and_fail_closed_dynamic_tool_filter() -> None:
-    """Jev, verifier, memory internal, and voice roles enforce tight tool/turn/cost caps."""
-    for jev_role in (
-        "jev_news_realtime",
-        "jev_trigger_validator",
-        "jev_position_guard",
-        "jev_telegram_intent",
-        "jev_exit_prescreen",
-        "jev_debate_evaluator",
+    """Decision, verifier, memory internal, and voice roles enforce tight tool/turn/cost caps."""
+    for decision_role in (
+        "decision_news_realtime",
+        "decision_trigger_validator",
+        "decision_position_guard",
+        "decision_telegram_intent",
+        "decision_exit_prescreen",
+        "decision_debate_evaluator",
     ):
-        prof = get_role_capability_profile(jev_role)
+        prof = get_role_capability_profile(decision_role)
         assert prof.allowed_tool_categories == ()
         assert prof.max_turns == 1
         assert prof.default_thinking_budget == 0

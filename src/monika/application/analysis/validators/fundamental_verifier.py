@@ -81,9 +81,9 @@ Overall Confidence: {structured.get("confidence")}
 Invalidation Conditions: {json.dumps(structured.get("invalidation_conditions", {}))}
 Strongest Counter Thesis: {structured.get("strongest_counter_thesis")}"""
 
-        from monika.core.primitives.jev_primitives import build_fundamental_verifier_questions
+        from monika.core.primitives.decision_primitives import build_fundamental_verifier_questions
 
-        jev_q = build_fundamental_verifier_questions()
+        decision_q = build_fundamental_verifier_questions()
         sys_prompt = PromptCompiler.compile_role_system_prompt(
             FUNDAMENTAL_VERIFIER_SYSTEM_PROMPT,
             task_role="fundamental_verifier",
@@ -96,14 +96,14 @@ Strongest Counter Thesis: {structured.get("strongest_counter_thesis")}"""
             prompt=user_prompt,
             system_prompt=sys_prompt,
             schema=VERIFIER_SCHEMA,
-            jev_questions=jev_q,
+            decision_questions=decision_q,
             temperature=0.0,
         )
         if not result or not isinstance(result, dict):
             return default
 
         contradictions = list(result.get("contradictions_found", []))
-        # Map typed contradiction checks from Jev System One into contradictions_found list
+        # Map typed contradiction checks from Decision Model into contradictions_found list
         for ctype, cdesc in [
             ("contradiction_bias_vs_narrative", "Narrative tone contradicts currency bias"),
             ("contradiction_risk_vs_bias", "Risk sentiment contradicts currency bias"),

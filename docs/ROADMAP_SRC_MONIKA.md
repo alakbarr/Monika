@@ -301,7 +301,7 @@ Shared primitives murni dari root `trading-agent/utils/`:
 - `utils/content_distiller.py` → `core/primitives/content_distiller.py`
 - `utils/worktree.py` → `core/primitives/worktree.py`
 - `utils/protocol/event_bus.py` → `core/primitives/event_bus.py`
-- `utils/typesafe/jev_primitives.py` → `core/primitives/jev_primitives.py`
+- legacy TypeSafe decision primitives → `core/primitives/decision_primitives.py`
 
 ### 5.5 Verifikasi Gate PR-3
 
@@ -517,7 +517,7 @@ Komponen orkestrasi eksekusi dari `trading-agent/execution/`:
 
 ### 9.3 `src/monika/application/benchmark/` (19 file — PR-7c COMPLETE ✅)
 
-`alpha_arena.py`, `config.py`, `db_access.py`, `db_models.py`, `deterministic.py`, `fixture_loader.py`, `invoker.py`, `judge.py`, `model_registry.py`, `paired_evaluator.py`, `pricing.py`, `prompt_evolution.py`, `report.py`, `runner.py`, `system_one_scorer.py`, `task_specs.py`, `token_drift_tracker.py`, `trade_trajectory_logger.py`, `__init__.py`.
+`alpha_arena.py`, `config.py`, `db_access.py`, `db_models.py`, `deterministic.py`, `fixture_loader.py`, `invoker.py`, `judge.py`, `model_registry.py`, `paired_evaluator.py`, `pricing.py`, `prompt_evolution.py`, `report.py`, `runner.py`, `decision_model_scorer.py`, `task_specs.py`, `token_drift_tracker.py`, `trade_trajectory_logger.py`, `__init__.py`.
 
 ### 9.4 `src/monika/application/evals/` (12 file — PR-7b COMPLETE ✅)
 

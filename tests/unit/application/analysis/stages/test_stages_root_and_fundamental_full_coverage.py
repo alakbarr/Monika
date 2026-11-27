@@ -304,7 +304,7 @@ async def test_fundamental_stage_helpers_and_debate_and_fallback(
             prompt="p",
             system_prompt="s",
             schema={},
-            jev_questions=None,
+            decision_questions=None,
             task_role="role",
             state="S1",
         )
@@ -314,7 +314,7 @@ async def test_fundamental_stage_helpers_and_debate_and_fallback(
             prompt="p",
             system_prompt="s",
             schema={},
-            jev_questions=None,
+            decision_questions=None,
             task_role="role",
             state=None,
         )

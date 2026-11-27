@@ -123,23 +123,32 @@ def resolve_slot_provider_if_usable(
     from monika.infrastructure.providers.capabilities import get_model_capabilities
 
     slot_caps = get_model_capabilities(model)
-    is_native_decision_only = (
+    is_decision_only_adapter = (
         provider == "typesafe"
         or is_gemini_decision_model(model)
         or (slot_caps.supports_native_decisions and not slot_caps.supports_tool_choice)
     )
-    if is_native_decision_only:
-        if method_name not in ("classify_json", "system_one", "generate_content"):
+    if is_decision_only_adapter:
+        if method_name not in ("classify_json", "decide", "generate_content"):
             skip_err = f"Decision model '{model}' ({slot_name}) does not support '{method_name}' (decision-only engine)"
             logger.debug(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — {skip_err}")
             return None, skip_err
-        if method_name == "generate_content" and not (kwargs.get("jev_questions") or kwargs.get("response_schema")):
-            skip_err = (
-                f"Decision model '{model}' ({slot_name}) requires jev_questions or response_schema for generate_content"
-            )
+        lowered_model = str(model or "").lower()
+        is_native_decide_model = is_gemini_decision_model(model) or (
+            slot_caps.supports_native_decisions
+            and (not lowered_model.startswith("openrouter/") or "gpt-6-luna-decisions" in lowered_model)
+        )
+        if method_name == "decide" and not is_native_decide_model:
+            skip_err = f"Model '{model}' ({slot_name}) does not support native decide()"
             logger.debug(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — {skip_err}")
             return None, skip_err
-        if method_name == "classify_json" and not kwargs.get("jev_questions"):
+        if method_name == "generate_content" and not (
+            kwargs.get("decision_questions") or kwargs.get("response_schema")
+        ):
+            skip_err = f"Decision model '{model}' ({slot_name}) requires decision_questions or response_schema for generate_content"
+            logger.debug(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — {skip_err}")
+            return None, skip_err
+        if method_name == "classify_json" and not kwargs.get("decision_questions"):
             sch = kwargs.get("schema") or (args[2] if len(args) > 2 and isinstance(args[2], dict) else None)
             if isinstance(sch, dict) and sch.get("type") == "array":
                 skip_err = (
@@ -153,7 +162,7 @@ def resolve_slot_provider_if_usable(
                 return None, skip_err
 
     if provider == "gemini" and is_gemini_interactions_agent_model(model):
-        if method_name in ("run_tool_agent", "run_agent", "run_agent_from_messages", "system_one"):
+        if method_name in ("run_tool_agent", "run_agent", "run_agent_from_messages", "decide"):
             skip_err = f"Cloud Antigravity Interactions model '{model}' ({slot_name}) does not support '{method_name}'"
             logger.debug(f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — {skip_err}")
             return None, skip_err

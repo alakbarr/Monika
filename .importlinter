@@ -81,7 +81,7 @@ forbidden_modules =
     monika.application
     monika.infrastructure
     monika.interfaces
-    monika.core.primitives.jev_primitives
+    monika.core.primitives.decision_primitives
 
 [importlinter:contract:8]
 name = Infrastructure Must Never Import unittest

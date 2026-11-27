@@ -247,10 +247,18 @@ class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort):
         limit: int = 50,
         tx_opener: Optional[object] = None,
     ) -> dict[str, object]:
+        from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES, resolve_canonical_task_role
+
+        canonical_task_id = resolve_canonical_task_role(task_id, warn=False)
+        matching_ids = {task_id, canonical_task_id}
+        for legacy_k, target_v in LEGACY_ROLE_ALIASES.items():
+            if target_v == canonical_task_id:
+                matching_ids.add(legacy_k)
+
         async with _open_tx(tx_opener) as session:
             stmt = (
                 select(BenchmarkResult)
-                .where(BenchmarkResult.task_id == task_id)
+                .where(BenchmarkResult.task_id.in_(sorted(matching_ids)))
                 .order_by(desc(BenchmarkResult.overall_score), BenchmarkResult.latency_s.asc())
                 .limit(limit)
             )

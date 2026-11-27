@@ -48,6 +48,12 @@ LEGACY_ROLE_ALIASES: Dict[str, str] = {
     "jev_thinking_router": "stage1_shadow_check",
     "jev_confluence_gate": "stage2_prescreen",
     "jev_session_timing_gate": "stage2_session_trigger",
+    "jev_news_realtime": "decision_news_realtime",
+    "jev_trigger_validator": "decision_trigger_validator",
+    "jev_position_guard": "decision_position_guard",
+    "jev_telegram_intent": "decision_telegram_intent",
+    "jev_exit_prescreen": "decision_exit_prescreen",
+    "jev_debate_evaluator": "decision_debate_evaluator",
     "moa_proposer": "specialist_macro",
     "moa_aggregator": "debate_judge",
     "subagent_macro": "specialist_macro",
@@ -57,6 +63,33 @@ LEGACY_ROLE_ALIASES: Dict[str, str] = {
     "subagent_web_researcher": "deep_research",
     "subagent_verifier": "code_reviewer",
 }
+
+
+LEGACY_BENCHMARK_TIER_ALIASES: Dict[str, str] = {"system_one": "decision_model"}
+
+
+def resolve_benchmark_tier_name(tier: Optional[str]) -> Optional[str]:
+    """Resolve deprecated benchmark tier names (e.g. 'system_one') to canonical names."""
+    if not tier:
+        return tier
+    return LEGACY_BENCHMARK_TIER_ALIASES.get(tier, tier)
+
+
+def normalize_task_roles_dict(task_roles: Dict[str, object], *, pop_legacy: bool = True) -> List[str]:
+    """Translate deprecated task_role keys inside a task_roles mapping to canonical names."""
+    migrated: List[str] = []
+    for legacy_role, canonical_role in LEGACY_ROLE_ALIASES.items():
+        if legacy_role not in task_roles:
+            continue
+        legacy_val = task_roles.pop(legacy_role) if pop_legacy else task_roles[legacy_role]
+        if canonical_role not in task_roles:
+            task_roles[canonical_role] = legacy_val
+            migrated.append(f"Migrated 'llm.task_roles.{legacy_role}' -> 'llm.task_roles.{canonical_role}'")
+        elif pop_legacy:
+            migrated.append(
+                f"Removed redundant legacy 'llm.task_roles.{legacy_role}' (canonical '{canonical_role}' already present)"
+            )
+    return migrated
 
 
 def resolve_canonical_task_role(role_name: str, *, warn: bool = True) -> str:
@@ -102,12 +135,12 @@ _ZERO_THINKING_SET = frozenset(
         "news_digest_macro_overview",
         "stage1_shadow_check",
         "stage2_prescreen",
-        "jev_news_realtime",
-        "jev_trigger_validator",
-        "jev_position_guard",
-        "jev_telegram_intent",
-        "jev_exit_prescreen",
-        "jev_debate_evaluator",
+        "decision_news_realtime",
+        "decision_trigger_validator",
+        "decision_position_guard",
+        "decision_telegram_intent",
+        "decision_exit_prescreen",
+        "decision_debate_evaluator",
         "pattern_context_verifier",
         "summarizer",
         "context_compaction",
@@ -170,14 +203,14 @@ _MEMORY_INTERNAL_ROLES = frozenset(
     }
 )
 
-_JEV_SYSTEM1_ROLES = frozenset(
+_DECISION_MODEL_ROLES = frozenset(
     {
-        "jev_news_realtime",
-        "jev_trigger_validator",
-        "jev_position_guard",
-        "jev_telegram_intent",
-        "jev_exit_prescreen",
-        "jev_debate_evaluator",
+        "decision_news_realtime",
+        "decision_trigger_validator",
+        "decision_position_guard",
+        "decision_telegram_intent",
+        "decision_exit_prescreen",
+        "decision_debate_evaluator",
     }
 )
 
@@ -388,7 +421,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             min_answer_tokens=2048 if budget > 0 else 1024,
         )
 
-    if role_name in _JEV_SYSTEM1_ROLES:
+    if role_name in _DECISION_MODEL_ROLES:
         return RoleCapabilityProfile(
             role_name=role_name,
             domain_profile="trading",

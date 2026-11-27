@@ -48,7 +48,15 @@ class LLMFactory:
         self._llm_config = settings.get("llm", {})
         self._providers = self._llm_config.get("providers", {})
         self._catalog = self._llm_config.get("model_catalog", {})
-        self._task_roles = self._llm_config.get("task_roles", {})
+        raw_roles = self._llm_config.get("task_roles", {})
+        if isinstance(raw_roles, dict):
+            from monika.core.config.role_profiles import normalize_task_roles_dict
+
+            normalized_roles = dict(raw_roles)
+            normalize_task_roles_dict(normalized_roles, pop_legacy=False)
+            self._task_roles = normalized_roles
+        else:
+            self._task_roles = {}
         try:
             from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
 
@@ -342,7 +350,7 @@ class LLMFactory:
                 or provider_config.get("use_openrouter", False)
             )
             if is_openrouter_route:
-                from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
+                from monika.infrastructure.providers.capabilities import normalize_decision_model_alias
 
                 if cred_pool:
                     pooled_key = cred_pool.get_key("openrouter") or pooled_key
@@ -351,7 +359,7 @@ class LLMFactory:
                 provider_config = dict(provider_config)
                 provider_config["base_url"] = provider_config.get("base_url") or "https://openrouter.ai/api"
                 provider_config["use_openrouter"] = True
-                clean_model_name = normalize_system_one_model_alias(clean_model_name, strip_openrouter_prefix=True)
+                clean_model_name = normalize_decision_model_alias(clean_model_name, strip_openrouter_prefix=True)
 
         from monika.infrastructure.providers.capabilities import resolve_effective_role_params
         from monika.infrastructure.providers.provider_registry import ProviderRegistry

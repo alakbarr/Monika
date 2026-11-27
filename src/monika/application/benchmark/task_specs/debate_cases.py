@@ -19,7 +19,7 @@ from monika.application.analysis.debate.investment_judge import evaluate_debate
 from ..db_access import entry_context, pick_asset_analysis
 from ..fixture_loader import (
     get_golden_adjudication_case,
-    get_golden_jev_debate_clash,
+    get_golden_decision_debate_clash,
     get_synthetic_debate_claims,
     load_fixture_json,
 )
@@ -264,9 +264,9 @@ async def _case_stage2_adjudicator(session: Any, settings: dict[str, Any], ex: A
     )
 
 
-async def _case_jev_debate_evaluator(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+async def _case_decision_debate_evaluator(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
     use_fixtures = settings.get("_use_fixtures", False)
-    clash = get_golden_jev_debate_clash() if use_fixtures else {}
+    clash = get_golden_decision_debate_clash() if use_fixtures else {}
     state = {
         "symbol": clash.get("symbol", "EURUSD"),
         "bull_score": clash.get("bull_score", 8),
@@ -296,7 +296,7 @@ async def _case_jev_debate_evaluator(session: Any, settings: dict[str, Any], ex:
         "consensus_conviction": clash.get("consensus_conviction", 4),
     }
     return BenchmarkCase(
-        "jev_debate_evaluator",
+        "decision_debate_evaluator",
         "debate",
         user_prompt="Arbitrate debate clash and determine winner based on structural refutations.",
         state=state,

@@ -1,6 +1,6 @@
 import json
-from monika.core.primitives.jev_primitives import (
-    jev_questions_to_schema,
+from monika.core.primitives.decision_primitives import (
+    decision_questions_to_schema,
     build_position_guardian_questions,
     build_trade_risk_questions,
     build_conservative_risk_questions,
@@ -18,8 +18,8 @@ def test_position_guardian_schema_invariance():
     q_eur = build_position_guardian_questions("EURUSD", "buy")
     q_xau = build_position_guardian_questions("XAUUSD", "sell")
 
-    schema_eur = jev_questions_to_schema(q_eur)
-    schema_xau = jev_questions_to_schema(q_xau)
+    schema_eur = decision_questions_to_schema(q_eur)
+    schema_xau = decision_questions_to_schema(q_xau)
 
     assert schema_eur == schema_xau
     # Check that descriptions contain no asset-specific names
@@ -68,8 +68,8 @@ def test_all_builders_schema_invariance():
     ]
 
     for q1, q2 in pairs:
-        s1 = jev_questions_to_schema(q1)
-        s2 = jev_questions_to_schema(q2)
+        s1 = decision_questions_to_schema(q1)
+        s2 = decision_questions_to_schema(q2)
         assert s1 == s2, f"Schema mismatch between {q1} and {q2}"
 
 
@@ -95,16 +95,16 @@ def test_no_dynamic_interpolations_in_instructions():
                 assert token not in instructions, f"Found '{token}' in {q_name} instructions: {instructions}"
 
 
-def test_llm_factory_list_jev_questions_to_schema():
-    """Verify that a list of jev_questions is converted to a valid schema."""
-    from monika.core.primitives.jev_primitives import list_to_jev_questions
+def test_llm_factory_list_decision_questions_to_schema():
+    """Verify that a list of decision_questions is converted to a valid schema."""
+    from monika.core.primitives.decision_primitives import list_to_decision_questions
 
     q_list = [
         {"name": "is_valid", "type": "Noul", "description": "Is setup valid?"},
         {"name": "score", "type": "Score", "range": [1, 4], "description": "Confidence score"},
     ]
-    q_dict = list_to_jev_questions(q_list)
-    schema = jev_questions_to_schema(q_dict)
+    q_dict = list_to_decision_questions(q_list)
+    schema = decision_questions_to_schema(q_dict)
 
     assert schema["type"] == "object"
     assert "is_valid" in schema["properties"]

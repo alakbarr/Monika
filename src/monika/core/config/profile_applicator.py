@@ -41,11 +41,11 @@ ALL_TASK_ROLES = [
     "portfolio_manager_per_trade",
     "adversarial_check",
     "news_classification",
-    "jev_news_realtime",
-    "jev_trigger_validator",
-    "jev_position_guard",
-    "jev_telegram_intent",
-    "jev_exit_prescreen",
+    "decision_news_realtime",
+    "decision_trigger_validator",
+    "decision_position_guard",
+    "decision_telegram_intent",
+    "decision_exit_prescreen",
     "news_classification_escalation",
     "news_classification_verifier",
     "news_digest",
@@ -73,7 +73,7 @@ ALL_TASK_ROLES = [
     "summarizer",
     "report_synthesizer",
     "pattern_context_verifier",
-    "jev_debate_evaluator",
+    "decision_debate_evaluator",
     "strategy_discovery",
     "voice_transcription",
     "coding_agent",
@@ -352,9 +352,9 @@ class ProfileApplicator:
             fast_primary = "gemini-3.1-flash-lite"
             fast_fallback = "gemini-3.5-flash-lite"
 
-        # System One Micro-Gates (Jev)
-        jev_primary = "gemini-3.1-flash-lite" if has_gemini else fast_primary
-        jev_fallback = fast_fallback
+        # Decision Model Micro-Gates
+        decision_primary = "gemini-3.1-flash-lite" if has_gemini else fast_primary
+        decision_fallback = fast_fallback
 
         # Group classification of canonical task roles
         heavy_roles = {
@@ -402,13 +402,13 @@ class ProfileApplicator:
             "risk_gate_neutral",
         }
 
-        jev_micro_roles = {
-            "jev_news_realtime",
-            "jev_trigger_validator",
-            "jev_position_guard",
-            "jev_telegram_intent",
-            "jev_exit_prescreen",
-            "jev_debate_evaluator",
+        decision_micro_roles = {
+            "decision_news_realtime",
+            "decision_trigger_validator",
+            "decision_position_guard",
+            "decision_telegram_intent",
+            "decision_exit_prescreen",
+            "decision_debate_evaluator",
         }
 
         task_roles_config: dict[str, Any] = {}
@@ -471,9 +471,9 @@ class ProfileApplicator:
                     else 4096
                 )
                 temp = 0.1 if "debate" in role else 0.0
-            elif role in jev_micro_roles:
-                p_mod = jev_primary
-                fb_mod = jev_fallback
+            elif role in decision_micro_roles:
+                p_mod = decision_primary
+                fb_mod = decision_fallback
                 tokens = 1024
                 temp = 0.0
             else:

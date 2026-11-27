@@ -69,6 +69,50 @@ def test_migrations_all_remaining_branches(tmp_path: Path, monkeypatch: pytest.M
     assert existing_risk_cfg["risk"]["max_weekly_drawdown_percent"] == 12.0
     assert existing_risk_cfg["risk"]["max_lot_per_symbol"] == 1.5
 
+    # _cleanup_legacy_keys Decision Model role & benchmark tier migrations (100% branch sweep)
+    assert migrations._cleanup_legacy_keys({"llm": "bad", "benchmark": "bad"}) == []
+    assert migrations._cleanup_legacy_keys({"llm": {"task_roles": "bad"}, "benchmark": {"tiers": "bad"}}) == []
+    dec_mig_cfg: dict[str, Any] = {
+        "llm": {
+            "task_roles": {
+                "jev_news_realtime": {"primary": "gemini-decision-1"},
+                "jev_exit_prescreen": {"primary": "old"},
+                "decision_exit_prescreen": {"primary": "new"},
+            }
+        },
+        "benchmark": {
+            "tiers": {
+                "system_one": {
+                    "models": ["gemini-decision-1"],
+                    "target_tasks": ["jev_news_realtime", "jev_news_realtime"],
+                },
+                "cheap_efficient": {"target_tasks": ["stage1_fundamental"]},
+                "non_dict": "skip",
+            }
+        },
+    }
+    dec_cleaned = migrations._cleanup_legacy_keys(dec_mig_cfg)
+    assert "decision_news_realtime" in dec_mig_cfg["llm"]["task_roles"]
+    assert "jev_news_realtime" not in dec_mig_cfg["llm"]["task_roles"]
+    assert dec_mig_cfg["llm"]["task_roles"]["decision_exit_prescreen"]["primary"] == "new"
+    assert "decision_model" in dec_mig_cfg["benchmark"]["tiers"]
+    assert "system_one" not in dec_mig_cfg["benchmark"]["tiers"]
+    assert dec_mig_cfg["benchmark"]["tiers"]["decision_model"]["target_tasks"] == ["decision_news_realtime"]
+    assert len(dec_cleaned) >= 4
+
+    dec_dup_tier_cfg: dict[str, Any] = {
+        "benchmark": {
+            "tiers": {
+                "system_one": {"models": ["old"]},
+                "decision_model": {"models": ["new"], "target_tasks": ["jev_position_guard"]},
+            }
+        }
+    }
+    dup_cleaned = migrations._cleanup_legacy_keys(dec_dup_tier_cfg)
+    assert dec_dup_tier_cfg["benchmark"]["tiers"]["decision_model"]["models"] == ["new"]
+    assert dec_dup_tier_cfg["benchmark"]["tiers"]["decision_model"]["target_tasks"] == ["decision_position_guard"]
+    assert any("Removed redundant legacy 'benchmark.tiers.system_one'" in msg for msg in dup_cleaned)
+
     # migrate_config v1 -> v3 hitting _apply_v1_to_v2 and _apply_v2_to_v3 branches
     v1_empty, mod1 = migrations.migrate_config({"_config_version": 1})
     assert mod1 is True and v1_empty["_config_version"] == migrations.CURRENT_CONFIG_VERSION

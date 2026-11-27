@@ -945,6 +945,23 @@ async def test_backtest_and_benchmark_query_services_full_coverage(monkeypatch: 
             use_fixtures=None,
         )
         assert p3["models"] == ["tier-model"] and p3["tasks"] == ["t_fast"]
+        monkeypatch.setattr(
+            bq_mod,
+            "load_all_config",
+            lambda: {"benchmark": {"tiers": {"decision_model": {"target_tasks": ["jev_news_realtime"]}}}},
+        )
+        p3_legacy_tier = BenchmarkQueryService.prepare_run_params(
+            tasks=None,
+            task_id=None,
+            models=None,
+            provider_route=None,
+            tier="system_one",
+            compare_routers=False,
+            judge_model=None,
+            reference_model=None,
+            use_fixtures=None,
+        )
+        assert p3_legacy_tier["models"] == ["tier-model"] and p3_legacy_tier["tasks"] == ["decision_news_realtime"]
         p4 = BenchmarkQueryService.prepare_run_params(
             tasks=None,
             task_id=None,

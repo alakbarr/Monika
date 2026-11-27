@@ -1,4 +1,4 @@
-"""Breaking-news reanalysis, Jev shock evaluation, and SL-tightening responder helpers."""
+"""Breaking-news reanalysis, Decision Model shock evaluation, and SL-tightening responder helpers."""
 
 import asyncio
 import logging
@@ -46,14 +46,14 @@ async def trigger_reanalysis(
                         shock = await watcher.evaluate_realtime_news_shock(h_item, open_positions=active_syms)
                         if shock and (shock.get("threatens_positions") or shock.get("requires_circuit_breaker")):
                             logger.warning(
-                                f"[NewsWatcher JevShock] Critical headline threat to positions {active_syms} "
+                                f"[NewsWatcher DecisionShock] Critical headline threat to positions {active_syms} "
                                 f"(threatens={shock.get('threatens_positions')}, breaker={shock.get('requires_circuit_breaker')}). "
                                 f"Tightening stops immediately."
                             )
                             await watcher._tighten_sl_on_breaking_news(active_syms)
                             break
                 except Exception as shock_err:
-                    logger.debug(f"NewsWatcher Jev shock check error (non-fatal): {shock_err}")
+                    logger.debug(f"NewsWatcher Decision Model shock check error (non-fatal): {shock_err}")
 
             try:
                 if await store.is_ai_budget_paused(settings=watcher.settings, tx=session_inner):
@@ -455,13 +455,13 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
 
 
 async def evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positions: Optional[list] = None) -> dict:
-    """Instant sub-100ms news impact & position threat assessment via TypeSafe Jev System One."""
+    """Instant sub-100ms news impact & position threat assessment via Decision Model."""
     try:
         from monika.application.bootstrap import resolve_port
-        from monika.core.primitives.jev_primitives import build_realtime_news_questions
+        from monika.core.primitives.decision_primitives import build_realtime_news_questions
 
         client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
-            "jev_news_realtime", watcher.settings
+            "decision_news_realtime", watcher.settings
         )
         questions = build_realtime_news_questions(open_positions=open_positions)
         state = {
@@ -469,7 +469,7 @@ async def evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positi
             "summary": str(getattr(news_item, "summary", "") or "")[:1000],
             "open_positions": open_positions or [],
         }
-        res = await client.classify_json(prompt="", state=state, jev_questions=questions)
+        res = await client.classify_json(prompt="", state=state, decision_questions=questions)
         return res or {}
     except Exception as e:
         logger.debug(f"Realtime news shock evaluation bypassed: {e}")

@@ -81,8 +81,8 @@ async def test_pattern_context_verifier_routes_to_role_client_with_executor_fall
 
 
 @pytest.mark.asyncio
-async def test_debate_orchestrator_wires_jev_debate_evaluator():
-    """DebateOrchestrator calls jev_debate_evaluator before judge adjudication and persists output."""
+async def test_debate_orchestrator_wires_decision_debate_evaluator():
+    """DebateOrchestrator calls decision_debate_evaluator before judge adjudication and persists output."""
     session = create_mock_async_session()
     orchestrator = DebateOrchestrator()
 
@@ -94,9 +94,9 @@ async def test_debate_orchestrator_wires_jev_debate_evaluator():
     bear_mock.generate_content = AsyncMock(
         return_value='{"bear_dissent": "DXY resistance nearby", "risk_severity": 4, "evidence_cited": ["DXY"]}'
     )
-    jev_mock = MagicMock()
-    jev_eval_payload = {"consensus_reached": True, "dominant_stance": "BULLISH", "debate_quality": 4}
-    jev_mock.classify_json = AsyncMock(return_value=jev_eval_payload)
+    decision_mock = MagicMock()
+    decision_eval_payload = {"consensus_reached": True, "dominant_stance": "BULLISH", "debate_quality": 4}
+    decision_mock.classify_json = AsyncMock(return_value=decision_eval_payload)
     judge_mock = MagicMock()
     del judge_mock.classify_json
     judge_mock.generate_content = AsyncMock(
@@ -107,7 +107,7 @@ async def test_debate_orchestrator_wires_jev_debate_evaluator():
         "debate_bull": bull_mock,
         "debate_bear": bear_mock,
         "debate_judge": judge_mock,
-        "jev_debate_evaluator": jev_mock,
+        "decision_debate_evaluator": decision_mock,
     }
     captured_contexts: list[dict] = []
 
@@ -133,12 +133,12 @@ async def test_debate_orchestrator_wires_jev_debate_evaluator():
     ):
         res = await orchestrator.run_symbol_debate("EURUSD", market_data={"vix": 17.0}, session=session)
 
-    jev_mock.classify_json.assert_awaited_once()
-    assert res["jev_evaluation"] == jev_eval_payload
-    assert captured_contexts and captured_contexts[0]["jev_evaluation"] == jev_eval_payload
+    decision_mock.classify_json.assert_awaited_once()
+    assert res["decision_evaluation"] == decision_eval_payload
+    assert captured_contexts and captured_contexts[0]["decision_evaluation"] == decision_eval_payload
     added_record = session.add.call_args[0][0]
     assert isinstance(added_record, DebateTranscript)
-    assert added_record.meta["jev_evaluation"] == jev_eval_payload
+    assert added_record.meta["decision_evaluation"] == decision_eval_payload
 
 
 def test_profile_applicator_61_roles_and_standalone_provider_configs():

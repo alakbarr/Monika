@@ -108,7 +108,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                 if terminal_dash
                 else (prefetched_json[:4000] if prefetched_json else (brief.content_markdown or "")[:4000])
             )
-            from monika.core.primitives.jev_primitives import build_macro_bias_questions
+            from monika.core.primitives.decision_primitives import build_macro_bias_questions
 
             shadow_questions = build_macro_bias_questions()
             shadow_prompt = (
@@ -131,7 +131,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                     prompt=shadow_prompt,
                     system_prompt=shadow_sys,
                     schema=shadow_schema,
-                    jev_questions=shadow_questions,
+                    decision_questions=shadow_questions,
                     task_role="stage1_shadow_check",
                     state=shadow_context,
                 )
@@ -188,7 +188,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                 if terminal_dash
                 else (prefetched_json[:4000] if prefetched_json else (brief.content_markdown or "")[:4000])
             )
-            from monika.core.primitives.jev_primitives import build_macro_bias_questions
+            from monika.core.primitives.decision_primitives import build_macro_bias_questions
 
             shadow_questions = build_macro_bias_questions()
             shadow_prompt = (
@@ -216,7 +216,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                     prompt=shadow_prompt,
                     system_prompt=always_shadow_sys,
                     schema=shadow_schema,
-                    jev_questions=shadow_questions,
+                    decision_questions=shadow_questions,
                     task_role="stage1_shadow_check",
                     state=shadow_context,
                 )

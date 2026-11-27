@@ -12,8 +12,8 @@ from monika.domain.ports.notification_port import NotificationPort
 logger = logging.getLogger("TradingAgent.TriggerChecker")
 
 
-async def validate_non_exit_trigger_with_jev(checker: Any, trigger: Any, store: Any) -> bool:
-    """Return True if trigger remains valid (or Jev validation bypassed), False if invalidated."""
+async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: Any, store: Any) -> bool:
+    """Return True if trigger remains valid (or Decision Model validation bypassed), False if invalidated."""
     from monika.application.scheduler import trigger_checker as _tc
 
     try:
@@ -55,19 +55,23 @@ async def validate_non_exit_trigger_with_jev(checker: Any, trigger: Any, store: 
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
         macro_ctx = getattr(getattr(trigger, "analysis", None), "rationale", None) or ""
-        jev_val = await checker.validate_trigger_with_jev(
+        decision_val = await checker.validate_trigger_with_decision_model(
             trigger, symbol=resolved_sym, current_price=cur_px, macro_context=macro_ctx
         )
-        if jev_val and jev_val.get("is_still_valid") is False and jev_val.get("invalidation_risk", 0) >= 3:
+        if (
+            decision_val
+            and decision_val.get("is_still_valid") is False
+            and decision_val.get("invalidation_risk", 0) >= 3
+        ):
             logger.info(
-                f"Trigger {trigger.id} price condition met, but invalidated by Jev System One check (risk={jev_val.get('invalidation_risk')})"
+                f"Trigger {trigger.id} price condition met, but invalidated by Decision Model check (risk={decision_val.get('invalidation_risk')})"
             )
             async with _tc.get_session() as session:
                 await store.update_trigger_status(trigger_id=trigger.id, status="invalid", tx=session)
-                await _tc.safe_commit(session, label="trigger_jev_invalidated")
+                await _tc.safe_commit(session, label="trigger_decision_invalidated")
             return False
-    except Exception as jev_err:
-        logger.debug(f"Trigger Jev pre-fire validation bypassed: {jev_err}")
+    except Exception as decision_err:
+        logger.debug(f"Trigger Decision Model pre-fire validation bypassed: {decision_err}")
     return True
 
 

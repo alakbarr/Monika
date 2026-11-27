@@ -90,7 +90,14 @@ def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyP
             }
         }
         assert rmr_mod.get_candidate_models(s_bench, tier="t1") == ["m1"]
-        assert rmr_mod.get_candidate_models(s_bench, tier="system_one") == rmr_mod.DEFAULT_TIER_MODELS["system_one"]
+        assert (
+            rmr_mod.get_candidate_models(s_bench, tier="decision_model")
+            == rmr_mod.DEFAULT_TIER_MODELS["decision_model"]
+        )
+        assert rmr_mod.get_candidate_models(s_bench, tier="system_one") == rmr_mod.DEFAULT_TIER_MODELS["decision_model"]
+        assert rmr_mod.get_candidate_models(
+            {"benchmark": {"tiers": {"system_one": {"models": ["legacy-dec"]}}}}, tier="system_one"
+        ) == ["legacy-dec"]
         assert rmr_mod.get_candidate_models(None) == rmr_mod.CANDIDATE_MODELS
         assert rmr_mod.get_candidate_models(s_bench) == ["c1", "c2", "c3"]
         assert rmr_mod.get_candidate_models({"benchmark": {}}) == rmr_mod.CANDIDATE_MODELS
@@ -578,19 +585,19 @@ async def test_failover_components_and_wrapper_full(monkeypatch: pytest.MonkeyPa
 
         # payload_adapter
         skw: dict[str, Any] = {
-            "jev_questions": [{"name": "ok", "type": "boolean", "instructions": "Check"}],
+            "decision_questions": [{"name": "ok", "type": "boolean", "instructions": "Check"}],
             "state": {"x": 1},
             "system": "Custom sys",
         }
         sargs: list[Any] = [""]
-        pa_mod.adapt_non_typesafe_payload("classify_json", sargs, skw)
+        pa_mod.adapt_generation_model_payload("classify_json", sargs, skw)
         assert "Evaluate the following state" in sargs[0] and "[EVIDENCE ORDER]" in skw["system"]
         skw2: dict[str, Any] = {
-            "jev_questions": {"q": SimpleNamespace(instructions="i")},
+            "decision_questions": {"q": SimpleNamespace(instructions="i")},
             "state": "raw",
             "user_message": None,
         }
-        pa_mod.adapt_non_typesafe_payload("generate_content", [], skw2)
+        pa_mod.adapt_generation_model_payload("generate_content", [], skw2)
         assert "RUBRIC" in skw2["system_prompt"] and "raw" in skw2["user_message"]
 
         monkeypatch.setattr("monika.domain.ports.llm_hooks.get_llm_plugin_hook_emitter", lambda: AsyncMock())
@@ -619,7 +626,7 @@ async def test_failover_components_and_wrapper_full(monkeypatch: pytest.MonkeyPa
             generate=AsyncMock(return_value="ok-gen"),
             generate_content=AsyncMock(return_value='{"ok": 1}'),
             classify_json=AsyncMock(return_value={"ok": 1}),
-            system_one=AsyncMock(return_value={"ans": 1}),
+            decide=AsyncMock(return_value={"ans": 1}),
             run_tool_agent=AsyncMock(return_value=SimpleNamespace(content=[])),
             run_agent=AsyncMock(return_value={"success": True}),
             run_agent_from_messages=AsyncMock(return_value={"success": True}),
@@ -652,14 +659,14 @@ async def test_failover_components_and_wrapper_full(monkeypatch: pytest.MonkeyPa
         )
         assert await w.generate("hi", max_tokens=2048) == "ok-gen"
         assert await w.generate_content("s", "u", max_tokens=2048) == '{"ok": 1}'
-        assert await w.classify_json("p", jev_questions=[{"name": "ok", "type": "boolean"}]) == {
+        assert await w.classify_json("p", decision_questions=[{"name": "ok", "type": "boolean"}]) == {
             "ok": 1,
             "_is_fallback": True,
             "_confidence": None,
             "_is_high_confidence": False,
             "model_used": "gpt-4o",
         }
-        assert (await w.system_one("s", {}))["ans"] == 1
+        assert (await w.decide("s", {}))["ans"] == 1
         assert await w.run_tool_agent([{"role": "user", "content": "hi"}], [], "sys") is not None
         assert (await w.run_agent(None, ("st", "t" * 2500), "hi", [{"name": "t"}], stage_name="fundamental"))[
             "success"
@@ -783,19 +790,19 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
             assert cs_mod.try_rotate_api_key("r", bare_cli, "p", "m", "openai", RuntimeError("429"), False) is False
 
         # payload_adapter remaining branches
-        sk_other: dict[str, Any] = {"jev_questions": {"q": SimpleNamespace(instructions="")}, "state": "s"}
-        pa_mod.adapt_non_typesafe_payload("generate", [], sk_other)
+        sk_other: dict[str, Any] = {"decision_questions": {"q": SimpleNamespace(instructions="")}, "state": "s"}
+        pa_mod.adapt_generation_model_payload("generate", [], sk_other)
         sk_gc: dict[str, Any] = {
-            "jev_questions": [{"name": "ok", "type": "boolean", "instructions": ""}],
+            "decision_questions": [{"name": "ok", "type": "boolean", "instructions": ""}],
             "state": "s",
             "user_message": "u",
             "system": "evidence_trace present",
         }
-        pa_mod.adapt_non_typesafe_payload("generate_content", [], sk_gc)
+        pa_mod.adapt_generation_model_payload("generate_content", [], sk_gc)
         sk_cj: dict[str, Any] = {"prompt": "", "state": "s", "schema": {"type": "object"}}
-        pa_mod.adapt_non_typesafe_payload("classify_json", [], sk_cj)
+        pa_mod.adapt_generation_model_payload("classify_json", [], sk_cj)
         assert "Evaluate the following state" in sk_cj["prompt"]
-        pa_mod.adapt_non_typesafe_payload("classify_json", [], {"prompt": "kept", "state": "s"})
+        pa_mod.adapt_generation_model_payload("classify_json", [], {"prompt": "kept", "state": "s"})
 
         with monkeypatch.context() as mp:
             mp.setattr("monika.domain.ports.llm_hooks.get_llm_plugin_hook_emitter", lambda: None)
@@ -1046,7 +1053,7 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
         w_sel = wr_mod.FallbackClientWrapper(
             SimpleNamespace(
                 _settings={},
-                _resolve_provider=lambda m, **_kw: "typesafe" if "ts" in m else "openai",
+                _resolve_provider=lambda m, **_kw: "typesafe" if ("ts" in m or "kev" in m) else "openai",
                 _resolve_thinking_level=lambda *_a, **_kw: "high",
                 is_model_paid=lambda *_a, **_kw: True,
                 _create_client_instance=lambda m, *_a, **_kw: cli_no_tb,
@@ -1076,7 +1083,7 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
                 "ts-m",
                 "classify_json",
                 (),
-                {"jev_questions": None, "schema": {"type": "array"}},
+                {"decision_questions": None, "schema": {"type": "array"}},
                 False,
             )[0]
             is None
@@ -1088,7 +1095,7 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
                 "ts-m",
                 "classify_json",
                 (),
-                {"jev_questions": None, "schema": {"type": "object"}},
+                {"decision_questions": None, "schema": {"type": "object"}},
                 False,
             )[0]
             is None
@@ -1098,6 +1105,34 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
             ss_mod.resolve_slot_provider_if_usable(w_one_arg, "primary", "gpt-4o", "generate", (), {}, False)[0]
             == "openai"
         )
+        assert (
+            ss_mod.resolve_slot_provider_if_usable(
+                w_sel, "primary", "openrouter/jaredpalmer/kev-4b", "decide", (), {}, False
+            )[0]
+            is None
+        )
+        assert (
+            ss_mod.resolve_slot_provider_if_usable(
+                w_sel, "primary", "openrouter/jaredpalmer/kev-4b", "generate_content", (), {}, False
+            )[0]
+            is None
+        )
+        assert (
+            wr_mod.FallbackClientWrapper(w_sel.factory, "gemini-decision-1", [], {}).supports_native_decisions is True
+        )
+        assert (
+            wr_mod.FallbackClientWrapper(
+                w_sel.factory, "openrouter/openai/gpt-6-luna-decisions", [], {}
+            ).supports_native_decisions
+            is True
+        )
+        assert (
+            wr_mod.FallbackClientWrapper(
+                w_sel.factory, "openrouter/jaredpalmer/kev-4b", [], {}
+            ).supports_native_decisions
+            is False
+        )
+        assert wr_mod.FallbackClientWrapper(w_sel.factory, "gpt-4o", [], {}).supports_native_decisions is False
         assert ss_mod.resolve_slot_provider_if_usable(w_sel, "primary", "gpt-4o", "generate", (), {}, True)[0] is None
         w_sel._slot_cooldowns["primary"] = time.time() + 100.0
         assert ss_mod.resolve_slot_provider_if_usable(w_sel, "primary", "gpt-4o", "generate", (), {}, False)[0] is None
@@ -1491,3 +1526,37 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
         wr_mod.FallbackClientWrapper._shared_role_slot_cooldowns.clear()
         wr_mod.FallbackClientWrapper._shared_role_backoff.clear()
         _UNSUPPORTED_SCHEMA_ROUTES.clear()
+
+
+def test_llm_factory_disabled_or_undefined_antigravity_profile_returns_none():
+    """Verify LLMFactory._create_client_instance fails closed for disabled/undefined and allows enabled Antigravity profiles."""
+    from monika.infrastructure.providers.factory.factory import LLMFactory
+
+    factory = LLMFactory(
+        {
+            "llm": {
+                "providers": {
+                    "antigravity": {
+                        "enabled": True,
+                        "profiles": {
+                            "corp": {"enabled": False},
+                            "ok": {"enabled": True},
+                        },
+                    }
+                },
+                "task_roles": {},
+            }
+        }
+    )
+    assert (
+        factory._create_client_instance("antigravity@corp/gemini-3.8-flash", {"provider": "antigravity@corp"}) is None
+    )
+    assert (
+        factory._create_client_instance("antigravity@missing/gemini-3.8-flash", {"provider": "antigravity@missing"})
+        is None
+    )
+    ok_client = factory._create_client_instance(
+        "antigravity@ok/gemini-3.8-flash",
+        {"provider": "antigravity@ok"},
+    )
+    assert ok_client is not None

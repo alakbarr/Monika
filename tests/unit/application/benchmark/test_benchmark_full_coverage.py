@@ -27,7 +27,7 @@ from monika.application.benchmark import (
     prompt_evolution,
     report as bench_report,
     runner as bench_runner,
-    system_one_scorer,
+    decision_model_scorer,
     token_drift_tracker,
     trade_trajectory_logger,
 )
@@ -111,7 +111,7 @@ class _MemStorePort:
         return len(self.lessons)
 
 
-def test_config_deterministic_system_one_and_drift_tracker() -> None:
+def test_config_deterministic_decision_model_and_drift_tracker() -> None:
     assert bench_config.DEFAULT_SEED == 42
     assert deterministic.verify_invariant_compliance("")[0] is False
     ok_inv, reasons_inv = deterministic.verify_invariant_compliance(
@@ -121,44 +121,44 @@ def test_config_deterministic_system_one_and_drift_tracker() -> None:
     bad_inv, bad_reasons = deterministic.verify_invariant_compliance("A" * 60)
     assert bad_inv is False and len(bad_reasons) == 4
 
-    # system_one_scorer
-    assert system_one_scorer._score_accuracy({}, {"a": 1}, None) == 0.0
-    assert system_one_scorer._score_accuracy({"a": 1}, {"a_tolerance": 0.1}, None) == 0.0
-    assert system_one_scorer._score_accuracy({"a": None}, {"a": 1}, None) == 0.0
-    assert system_one_scorer._score_accuracy({"tag": "yes"}, {"tag": "YES"}, None) == 10.0
-    assert system_one_scorer._score_accuracy({"impact": "HIGH"}, {"impact": "medium"}, None) == 7.5
-    assert system_one_scorer._score_accuracy({"impact": "BREAKING"}, {"impact": "LOW"}, None) == 0.0
-    assert system_one_scorer._score_accuracy({"val": 10.05}, {"val": 10.0, "val_tolerance": 0.1}, None) == 10.0
-    assert system_one_scorer._score_accuracy({"val": 12.0}, {"val": 10.0, "val_tolerance": 0.1}, None) == 0.0
+    # decision_model_scorer
+    assert decision_model_scorer._score_accuracy({}, {"a": 1}, None) == 0.0
+    assert decision_model_scorer._score_accuracy({"a": 1}, {"a_tolerance": 0.1}, None) == 0.0
+    assert decision_model_scorer._score_accuracy({"a": None}, {"a": 1}, None) == 0.0
+    assert decision_model_scorer._score_accuracy({"tag": "yes"}, {"tag": "YES"}, None) == 10.0
+    assert decision_model_scorer._score_accuracy({"impact": "HIGH"}, {"impact": "medium"}, None) == 7.5
+    assert decision_model_scorer._score_accuracy({"impact": "BREAKING"}, {"impact": "LOW"}, None) == 0.0
+    assert decision_model_scorer._score_accuracy({"val": 10.05}, {"val": 10.0, "val_tolerance": 0.1}, None) == 10.0
+    assert decision_model_scorer._score_accuracy({"val": 12.0}, {"val": 10.0, "val_tolerance": 0.1}, None) == 0.0
 
-    assert system_one_scorer._score_latency(0.05) == 10.0
-    assert system_one_scorer._score_latency(2.0) == 0.0
-    assert 0.0 < system_one_scorer._score_latency(0.55) < 10.0
+    assert decision_model_scorer._score_latency(0.05) == 10.0
+    assert decision_model_scorer._score_latency(2.0) == 0.0
+    assert 0.0 < decision_model_scorer._score_latency(0.55) < 10.0
 
-    assert system_one_scorer._score_calibration({}, {"a": 1}) == 0.0
-    assert system_one_scorer._score_calibration({"a": 1}, {"a": 1}) == 10.0
-    cal = system_one_scorer._score_calibration(
+    assert decision_model_scorer._score_calibration({}, {"a": 1}) == 0.0
+    assert decision_model_scorer._score_calibration({"a": 1}, {"a": 1}) == 10.0
+    cal = decision_model_scorer._score_calibration(
         {"a": "YES", "a_confidence": "bad", "b": 2, "b_confidence": 0.9},
         {"a": "yes", "a_confidence_min": 0.5, "b": 3, "b_confidence_min": 0.5},
     )
     assert 0.0 <= cal <= 10.0
 
-    assert system_one_scorer._score_schema({}, None) == 0.0
+    assert decision_model_scorer._score_schema({}, None) == 0.0
     assert (
-        system_one_scorer._score_schema(
+        decision_model_scorer._score_schema(
             {"note": "Here is the analysis ```json```"},
             [{"name": "q1"}, "q2"],
         )
         < 10.0
     )
-    s1 = system_one_scorer.score_system_one(
+    s1 = decision_model_scorer.score_decision_model(
         {"impact": "HIGH", "val": 1},
         {"impact": "MEDIUM", "val": 1},
         latency_s=0.2,
         questions=[{"name": "impact"}, {"name": "val"}],
     )
     assert s1["ordinal_tier_distance"] == 1 and s1["is_adjacent_match"] is True
-    s1_non_ord = system_one_scorer.score_system_one({"impact": 1}, {"impact": 2}, latency_s=0.01)
+    s1_non_ord = decision_model_scorer.score_decision_model({"impact": 1}, {"impact": 2}, latency_s=0.01)
     assert s1_non_ord["ordinal_tier_distance"] == 0
 
     # token_drift_tracker
@@ -583,7 +583,7 @@ async def test_paired_evaluator_async_and_fixture_loader_and_db_access_full_cove
     assert isinstance(fixture_loader.get_golden_pattern_case(), dict)
     assert isinstance(fixture_loader.get_golden_debate_case(), dict)
     assert isinstance(fixture_loader.get_golden_adjudication_case(), dict)
-    assert isinstance(fixture_loader.get_golden_jev_debate_clash(), dict)
+    assert isinstance(fixture_loader.get_golden_decision_debate_clash(), dict)
     assert len(fixture_loader.get_synthetic_debate_claims()) == 2
     assert isinstance(fixture_loader.get_golden_risk_state("defensive"), dict)
     assert isinstance(fixture_loader.get_golden_risk_state("baseline"), dict)
@@ -598,9 +598,9 @@ async def test_paired_evaluator_async_and_fixture_loader_and_db_access_full_cove
     assert isinstance(fixture_loader.get_golden_news_digest(), dict)
     assert isinstance(fixture_loader.get_synthetic_news_digest(), str)
     assert isinstance(fixture_loader.get_synthetic_news_items(), list)
-    assert isinstance(fixture_loader.get_golden_jev_reflexes(), dict)
-    assert isinstance(fixture_loader.get_golden_jev_confluence(), dict)
-    assert isinstance(fixture_loader.get_golden_jev_timing(), dict)
+    assert isinstance(fixture_loader.get_golden_decision_reflexes(), dict)
+    assert isinstance(fixture_loader.get_golden_decision_confluence(), dict)
+    assert isinstance(fixture_loader.get_golden_decision_timing(), dict)
     assert isinstance(fixture_loader.get_golden_telegram_dialogues(), dict)
     assert isinstance(fixture_loader.get_golden_voice_transcripts(), list)
     assert isinstance(fixture_loader.get_golden_reasoning_prompts(), list)
@@ -1082,21 +1082,21 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     assert (await invoker.invoke_custom("m", {}, _good_custom, "v")).raw_output == "v"
     assert (await invoker.invoke_custom("m", {}, _bad_custom)).error == "custom boom"
 
-    # invoke_system_one all branches
+    # invoke_decision_model all branches
     client_box[0] = _TypeSafeJEVClient()
-    assert (await invoker.invoke_system_one("jev-fast", {}, {"a": 1}, ["q"])).raw_output == {"impact": "HIGH"}
+    assert (await invoker.invoke_decision_model("jev-fast", {}, {"a": 1}, ["q"])).raw_output == {"impact": "HIGH"}
     client_box[0] = _FakeLLMClient("ok")
-    assert (await invoker.invoke_system_one("m", {}, {"a": 1}, None, schema={"type": "object"})).error is None
+    assert (await invoker.invoke_decision_model("m", {}, {"a": 1}, None, schema={"type": "object"})).error is None
     client_box[0] = _GenContentClient('{"k": 1}')
-    assert (await invoker.invoke_system_one("m", {}, {}, [], prompt="p")).raw_output == {"k": 1}
+    assert (await invoker.invoke_decision_model("m", {}, {}, [], prompt="p")).raw_output == {"k": 1}
     client_box[0] = _GenContentClient("not-json")
-    assert (await invoker.invoke_system_one("m", {}, {}, [], prompt="p")).raw_output == {"raw_response": "not-json"}
+    assert (await invoker.invoke_decision_model("m", {}, {}, [], prompt="p")).raw_output == {"raw_response": "not-json"}
     client_box[0] = _GenContentClient({"dict": True})
-    assert (await invoker.invoke_system_one("m", {}, {}, [], prompt="p")).raw_output == {"dict": True}
+    assert (await invoker.invoke_decision_model("m", {}, {}, [], prompt="p")).raw_output == {"dict": True}
     client_box[0] = _BareGenerateClient("not-json")
-    assert (await invoker.invoke_system_one("m", {}, {}, [], prompt="p")).raw_output == {"raw_response": "not-json"}
+    assert (await invoker.invoke_decision_model("m", {}, {}, [], prompt="p")).raw_output == {"raw_response": "not-json"}
     client_box[0] = _FakeLLMClient("err")
-    assert (await invoker.invoke_system_one("m", {}, {}, [], prompt="p")).error == "gen err"
+    assert (await invoker.invoke_decision_model("m", {}, {}, [], prompt="p")).error == "gen err"
 
     # 2. judge.py
     assert judge._score({}) == 0.0
@@ -1301,7 +1301,7 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     monkeypatch.setattr(bench_runner, "get_benchmark_repository_port", lambda s: b_port)
     sem = bench_runner.asyncio.Semaphore(2)
     case_base = BenchmarkCase("EURUSD", "trade_decision", "sys", "usr", expected_answers={"a": 1})
-    for m_mode in ("agent", "chat", "json", "text", "system_one", "custom", "other"):
+    for m_mode in ("agent", "chat", "json", "text", "decision_model", "custom", "other"):
         row = await bench_runner.run_one_model_for_case(
             1, "t", "trade_decision", m_mode, "m", case_base, {}, "j", sem, mock_llm=True
         )
@@ -1311,7 +1311,7 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     )
     assert "tidak dikenal" in err_mode_row["error"]
 
-    # Live run_one_model_for_case across agent/chat/json/text/custom/system_one + ensemble/single judge/drift/errors
+    # Live run_one_model_for_case across agent/chat/json/text/custom/decision_model + ensemble/single judge/drift/errors
     monkeypatch.setattr(
         bench_runner,
         "invoke_agent",
@@ -1344,7 +1344,7 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     )
     monkeypatch.setattr(
         bench_runner,
-        "invoke_system_one",
+        "invoke_decision_model",
         lambda *a, **kw: asyncio.sleep(0, result=invoker.InvokeResult("m", "p", {"a": 1}, latency_s=0.05)),
     )
     monkeypatch.setattr(bench_runner, "score_trade_payload", lambda *a: asyncio.sleep(0, result={"pass_rate": 0.8}))
@@ -1373,7 +1373,7 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
         1, "t_live", "debate", "custom", "gemini-3.8-flash", case_base, {}, "j", sem
     )
     await bench_runner.run_one_model_for_case(
-        1, "t_live", "news", "system_one", "gemini-3.8-flash", case_base, {}, "j", sem
+        1, "t_live", "news", "decision_model", "gemini-3.8-flash", case_base, {}, "j", sem
     )
 
     # det_pass without judge + invoke exception + cost_usd/emit_analysis_event exceptions + unhandled outer exception
@@ -1422,10 +1422,10 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
         )
 
         # Unhandled outer post-processing exception + save fail inside outer except
-        mp.setattr(bench_runner, "score_system_one", lambda **kw: (_ for _ in ()).throw(RuntimeError("outer boom")))
+        mp.setattr(bench_runner, "score_decision_model", lambda **kw: (_ for _ in ()).throw(RuntimeError("outer boom")))
         b_port.fail_save = True
         outer_err = await bench_runner.run_one_model_for_case(
-            1, "t", "news", "system_one", "m", case_base, {}, "j", sem
+            1, "t", "news", "decision_model", "m", case_base, {}, "j", sem
         )
         assert "outer boom" in outer_err["error"]
         b_port.fail_save = False
@@ -1433,7 +1433,7 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     # mock_llm=True inner & outer exception branches (244->246, 427->431)
     assert (
         await bench_runner.run_one_model_for_case(
-            1, "t", "news", "system_one", "m", SimpleNamespace(role_kwargs={}), {}, "j", sem, mock_llm=True
+            1, "t", "news", "decision_model", "m", SimpleNamespace(role_kwargs={}), {}, "j", sem, mock_llm=True
         )
     )["error"]
     assert (
@@ -1441,7 +1441,7 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
             1,
             "t",
             "news",
-            "system_one",
+            "decision_model",
             "m",
             SimpleNamespace(role_kwargs={}, expected_answers={"a": 1}),
             {},

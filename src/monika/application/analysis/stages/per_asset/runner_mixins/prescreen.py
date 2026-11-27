@@ -321,9 +321,9 @@ Rule:
             if hasattr(self._haiku_client, "thinking_level"):
                 self._haiku_client.thinking_level = "none"
             from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-            from monika.core.primitives.jev_primitives import build_prescreen_questions
+            from monika.core.primitives.decision_primitives import build_prescreen_questions
 
-            prescreen_jev_q = build_prescreen_questions(symbol)
+            prescreen_decision_q = build_prescreen_questions(symbol)
             padded_system_prompt = PromptCompiler.compile_role_system_prompt(
                 PRESCREEN_SYSTEM_PROMPT,
                 task_role="stage2_prescreen",
@@ -336,7 +336,7 @@ Rule:
                 prompt=prompt,
                 system_prompt=padded_system_prompt,
                 schema=PRESCREEN_SCHEMA,
-                jev_questions=prescreen_jev_q,
+                decision_questions=prescreen_decision_q,
                 temperature=0.0,
             )
             if resp and "reason" not in resp and "opportunity_score" in resp:

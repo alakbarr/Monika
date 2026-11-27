@@ -159,6 +159,32 @@ def _cleanup_legacy_keys(settings: dict[str, Any]) -> list[str]:
                 risk_dict["max_lot_per_symbol"] = legacy_lot
             cleaned.append(f"Migrated '{label}.max_lot_size' -> '{label}.max_lot_per_symbol'")
 
+    llm_sec = settings.get("llm")
+    if isinstance(llm_sec, dict) and isinstance(llm_sec.get("task_roles"), dict):
+        from monika.core.config.role_profiles import normalize_task_roles_dict
+
+        cleaned.extend(normalize_task_roles_dict(llm_sec["task_roles"], pop_legacy=True))
+
+    bench_sec = settings.get("benchmark")
+    if isinstance(bench_sec, dict) and isinstance(bench_sec.get("tiers"), dict):
+        from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES
+
+        tiers_dict = bench_sec["tiers"]
+        if "system_one" in tiers_dict:
+            legacy_tier = tiers_dict.pop("system_one")
+            if "decision_model" not in tiers_dict:
+                tiers_dict["decision_model"] = legacy_tier
+                cleaned.append("Migrated 'benchmark.tiers.system_one' -> 'benchmark.tiers.decision_model'")
+            else:
+                cleaned.append("Removed redundant legacy 'benchmark.tiers.system_one'")
+        for tier_name, tier_cfg in tiers_dict.items():
+            if isinstance(tier_cfg, dict) and isinstance(tier_cfg.get("target_tasks"), list):
+                orig_tasks = tier_cfg["target_tasks"]
+                new_tasks = list(dict.fromkeys(LEGACY_ROLE_ALIASES.get(str(t), str(t)) for t in orig_tasks))
+                if new_tasks != orig_tasks:
+                    tier_cfg["target_tasks"] = new_tasks
+                    cleaned.append(f"Normalized legacy task IDs in 'benchmark.tiers.{tier_name}.target_tasks'")
+
     return cleaned
 
 

@@ -1,8 +1,8 @@
 """
-Benchmark News Classification across 13 OpenRouter Decision / System One models.
+Benchmark News Classification across 13 OpenRouter Decision Models.
 Evaluates accuracy (exact & ordinal adjacent), latency, calibration (Brier score), and cost on canonical news fixtures.
 Endpoint: POST https://openrouter.ai/api/alpha/decisions
-Zero LLM Judge cost — 100% deterministic, reproducible scoring via system_one_scorer.
+Zero LLM Judge cost — 100% deterministic, reproducible scoring via decision_model_scorer.
 """
 
 import asyncio
@@ -31,7 +31,7 @@ if sys.stdout.encoding != "utf-8":
         pass
 
 import httpx
-from monika.application.benchmark.system_one_scorer import score_system_one
+from monika.application.benchmark.decision_model_scorer import score_decision_model
 from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_paid_key
 
 DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
@@ -156,8 +156,8 @@ async def evaluate_single_item(
                         "probabilities": probabilities,
                     }
 
-                    # Score using deterministic System One scorer with ordinal grace
-                    scores = score_system_one(
+                    # Score using deterministic Decision Model scorer with ordinal grace
+                    scores = score_decision_model(
                         output=output_for_scorer,
                         expected=expected,
                         latency_s=latency_s,
@@ -395,7 +395,7 @@ async def benchmark_model(
             "latency_score": mean_lat_score,
             "calibration_score": mean_cal_score,
             "schema_score": mean_sch_score,
-            "composite_s1_score": mean_ovr_score,
+            "composite_decision_score": mean_ovr_score,
         },
         "per_class_stats": per_class_stats,
         "confusion_matrix": confusion,
@@ -419,7 +419,7 @@ def generate_markdown_report(
     sorted_results = sorted(
         bench_results,
         key=lambda x: (
-            x["scores"]["composite_s1_score"],
+            x["scores"]["composite_decision_score"],
             x["adjacent_accuracy_pct"],
             x["exact_accuracy_pct"],
             -x["mean_latency_ms"],
@@ -430,23 +430,23 @@ def generate_markdown_report(
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     md = [
-        "# Benchmark Report: System One Decision Models for News Classification",
+        "# Benchmark Report: Decision Models for News Classification",
         "",
         f"> **Generated at**: `{now_str}`  ",
-        "> **Task Role**: `news_classification` (System One Fast-Reflex Triage)  ",
+        "> **Task Role**: `news_classification` (Decision Model Fast-Reflex Triage)  ",
         "> **Dataset**: `raw_news_batch_25.json` (25 Canonical Golden Fixtures with Analyst-Verified Ground Truth)  ",
         "> **Evaluation Endpoint**: `POST https://openrouter.ai/api/alpha/decisions`  ",
-        "> **Scoring Protocol**: Deterministic System One Scorer (`40% Accuracy with Ordinal Grace, 35% Latency, 15% Calibration, 10% Schema`)  ",
+        "> **Scoring Protocol**: Deterministic Decision Model Scorer (`40% Accuracy with Ordinal Grace, 35% Latency, 15% Calibration, 10% Schema`)  ",
         "",
         "---",
         "",
         "## 1. Executive Summary & Model Leaderboard",
         "",
-        "System One (Decision) models utilize single forward-pass categorical probability distributions instead of slow autoregressive token generation. They output `output_tokens: 0`, yielding sub-second latencies and token costs approaching $0.00.",
+        "Decision Models utilize single forward-pass categorical probability distributions instead of slow autoregressive token generation. They output `output_tokens: 0`, yielding sub-second latencies and token costs approaching $0.00.",
         "",
         "In volatility triage, **ordinal distance** is critical: classifying a `HIGH` catalyst as `MEDIUM` is a minor granularity distinction (within acceptable risk tolerances), whereas classifying a `BREAKING` war ultimatum as `NONE` is a catastrophic miss. Models are evaluated on both **Exact Accuracy** and **Adjacent Accuracy (±1 tier grace)**.",
         "",
-        "| Rank | Model Name | Model ID | Exact Acc | Adj Acc (±1) | Mean Tier Dist | Mean Lat (ms) | P95 Lat (ms) | Brier Cal (0-10) | S1 Score (0-10) | Cost / 1k News |",
+        "| Rank | Model Name | Model ID | Exact Acc | Adj Acc (±1) | Mean Tier Dist | Mean Lat (ms) | P95 Lat (ms) | Brier Cal (0-10) | Decision Score (0-10) | Cost / 1k News |",
         "| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
 
@@ -459,10 +459,10 @@ def generate_markdown_report(
         lat = f"{res['mean_latency_ms']:.0f}ms"
         p95 = f"{res['p95_latency_ms']:.0f}ms"
         cal = f"{res['scores']['calibration_score']:.2f}"
-        s1_score = f"**{res['scores']['composite_s1_score']:.2f}**"
+        decision_score = f"**{res['scores']['composite_decision_score']:.2f}**"
         cost_1k = f"${res['cost_per_1k_news']:.4f}"
         md.append(
-            f"| {rank} | {name} | `{mid}` | {exact_acc} | {adj_acc} | {mean_dist} | {lat} | {p95} | {cal} | {s1_score} | {cost_1k} |"
+            f"| {rank} | {name} | `{mid}` | {exact_acc} | {adj_acc} | {mean_dist} | {lat} | {p95} | {cal} | {decision_score} | {cost_1k} |"
         )
 
     md.extend(
@@ -521,9 +521,9 @@ def generate_markdown_report(
             "",
             "## 3. Production Deployment Recommendation for Monika",
             "",
-            "1. **Primary Reflex Screener**: The top-ranked model from this benchmark should be set as Monika's default `news_classification` System One provider.",
+            "1. **Primary Reflex Screener**: The top-ranked model from this benchmark should be set as Monika's default `news_classification` Decision Model provider.",
             "2. **Zero Prose Leakage**: All tested models achieved 100% schema validity via typed questions (`type: choice`), completely eliminating markdown formatting or conversational noise.",
-            "3. **Fallback & Escalation Protocol**: Retain Monika's Option C Hybrid Architecture — Jev/Luna Decision handles 95% of incoming news volume for sub-cent costs; borderline or high-impact events automatically escalate to Gemini Flash Lite.",
+            "3. **Fallback & Escalation Protocol**: Retain Monika's Option C Hybrid Architecture — Decision Models (e.g. Jev / Luna Decision) handle 95% of incoming news volume for sub-cent costs; borderline or high-impact events automatically escalate to Generation Models (e.g. Gemini Flash Lite).",
             "",
         ]
     )

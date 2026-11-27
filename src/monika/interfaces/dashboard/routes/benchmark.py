@@ -40,7 +40,7 @@ class BenchmarkRunRequest(BaseModel):
     )
     tier: Optional[str] = Field(
         default=None,
-        description="Tier filter: small_free_local, system_one, cheap_efficient, cheap_smart, high_intelligence",
+        description="Tier filter: small_free_local, decision_model, cheap_efficient, cheap_smart, high_intelligence",
     )
     symbols: Optional[List[str]] = Field(default=None, description="Asset symbols for per-asset analysis")
     judge_model: Optional[str] = Field(default=None, description="Judge model name")

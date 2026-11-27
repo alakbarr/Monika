@@ -10,26 +10,29 @@ from monika.infrastructure.providers.circuit_breaker import _UNSUPPORTED_SCHEMA_
 from monika.infrastructure.providers.failover.cooldown_state import _safe_clone, proxy_logger as logger
 
 
-def adapt_non_typesafe_payload(method_name: str, safe_args: list[Any], safe_kwargs: dict[str, Any]) -> None:
-    jev_q = safe_kwargs.get("jev_questions")
-    if isinstance(jev_q, (dict, list)):
-        from monika.core.primitives.jev_primitives import jev_questions_to_schema, list_to_jev_questions
+def adapt_generation_model_payload(method_name: str, safe_args: list[Any], safe_kwargs: dict[str, Any]) -> None:
+    decision_q = safe_kwargs.get("decision_questions")
+    if isinstance(decision_q, (dict, list)):
+        from monika.core.primitives.decision_primitives import (
+            decision_questions_to_schema,
+            list_to_decision_questions,
+        )
 
-        if isinstance(jev_q, list):
-            jev_q = list_to_jev_questions(jev_q)
+        if isinstance(decision_q, list):
+            decision_q = list_to_decision_questions(decision_q)
         if method_name == "classify_json" and not safe_kwargs.get("schema"):
-            safe_kwargs["schema"] = jev_questions_to_schema(jev_q, include_reasoning_trace=True)
+            safe_kwargs["schema"] = decision_questions_to_schema(decision_q, include_reasoning_trace=True)
         elif method_name == "generate_content" and not safe_kwargs.get("response_schema"):
-            safe_kwargs["response_schema"] = jev_questions_to_schema(jev_q, include_reasoning_trace=True)
+            safe_kwargs["response_schema"] = decision_questions_to_schema(decision_q, include_reasoning_trace=True)
 
         criteria_bullets = []
-        for q_name, q_obj in list(jev_q.items())[:8]:
+        for q_name, q_obj in list(decision_q.items())[:8]:
             q_desc = str(getattr(q_obj, "instructions", "") or "").strip()
             if q_desc:
                 criteria_bullets.append(f"- {q_name}: {q_desc}")
         if criteria_bullets:
             rubric_block = (
-                "=== SYSTEM-1 STRUCTURED EVALUATION RUBRIC ===\n"
+                "=== STRUCTURED DECISION EVALUATION RUBRIC ===\n"
                 "Cite factual evidence in `evidence_trace` FIRST, then evaluate every criterion strictly:\n"
                 + "\n".join(criteria_bullets)
             )
@@ -268,9 +271,9 @@ async def prepare_slot_call(
         elif safe_args and isinstance(safe_args[0], list):
             safe_args[0] = preserve_fn(safe_args[0], target_prov)
 
-    is_native_s1 = provider == "typesafe" or getattr(client, "supports_native_decisions", False) is True
-    if not is_native_s1:
-        adapt_non_typesafe_payload(method_name, safe_args, safe_kwargs)
+    is_native_decision = getattr(client, "supports_native_decisions", False) is True
+    if not is_native_decision:
+        adapt_generation_model_payload(method_name, safe_args, safe_kwargs)
 
     await emit_hook_fn(
         "pre_llm_call",
@@ -375,7 +378,7 @@ def compute_slot_timeout(
 
 
 __all__ = [
-    "adapt_non_typesafe_payload",
+    "adapt_generation_model_payload",
     "apply_prompt_sections",
     "compute_slot_timeout",
     "emit_plugin_hook",

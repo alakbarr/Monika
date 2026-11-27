@@ -16,7 +16,7 @@ class BenchmarkTaskItem(BaseSchema):
     id: str
     category: str
     mode: str
-    is_system_one: bool = False
+    is_decision_model: bool = False
 
 
 class BenchmarkTasksResponse(BaseSchema):

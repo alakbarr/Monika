@@ -39,17 +39,17 @@ Return JSON with 'risk_profile_assessment' (cite the specific rule if triggered)
     )
     user_msg = f"Symbol: {symbol}\nContext: {json.dumps(strict_context, sort_keys=True)}"
     try:
-        from monika.core.primitives.jev_primitives import build_risk_gate_aggressive_questions
+        from monika.core.primitives.decision_primitives import build_risk_gate_aggressive_questions
 
         direction = strict_context.get("direction") or strict_context.get("decision", "buy")
-        jev_q = build_risk_gate_aggressive_questions(symbol, direction=direction)
+        decision_q = build_risk_gate_aggressive_questions(symbol, direction=direction)
 
         resp = await client.generate_content(
             system_prompt=sys_prompt,
             user_message=user_msg,
             temperature=0.1,
             response_schema=RISK_SCHEMA,
-            jev_questions=jev_q,
+            decision_questions=decision_q,
             task_role="risk_gate_aggressive",
         )
         if not resp:
@@ -58,8 +58,8 @@ Return JSON with 'risk_profile_assessment' (cite the specific rule if triggered)
         if not isinstance(data, dict):
             raise ValueError(f"Invalid JSON response format: {resp}")
 
-        # If evaluated via Jev System One, map typed fields to expected schema
-        if "reward_asymmetry" in data or "_jev_model" in data or "recommended_multiplier_bucket" in data:
+        # If evaluated via Decision Model, map typed fields to expected schema
+        if "reward_asymmetry" in data or "_decision_model" in data or "recommended_multiplier_bucket" in data:
             veto = bool(data.get("veto_trade", False))
             bucket = str(data.get("recommended_multiplier_bucket", "STANDARD")).upper()
             asym = data.get("reward_asymmetry", 2)
@@ -81,7 +81,7 @@ Return JSON with 'risk_profile_assessment' (cite the specific rule if triggered)
             data["recommended_multiplier"] = mult
             if not data.get("risk_profile_assessment") or data.get("risk_profile_assessment") in ("YES", "NO"):
                 data["risk_profile_assessment"] = (
-                    f"Jev Aggressive Evaluation: veto={veto}, asymmetry={asym}, mult={mult}"
+                    f"Decision Model Aggressive Evaluation: veto={veto}, asymmetry={asym}, mult={mult}"
                 )
 
         if "veto_trade" not in data:

@@ -17,7 +17,7 @@ from monika.application.analysis.prompt.prompt_compiler import (
 )
 from monika.application.analysis.validators.adjudication_verifier import ADJUDICATION_VERIFY_SCHEMA
 from monika.application.analysis.validators.fundamental_verifier import VERIFIER_SCHEMA
-from monika.core.primitives.jev_primitives import Choice, Noul, jev_questions_to_schema
+from monika.core.primitives.decision_primitives import Choice, Noul, decision_questions_to_schema
 from monika.infrastructure.llm.adaptive_thinking import resolve_turn_thinking_budget
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.llm.prompt_tiers import (
@@ -235,7 +235,7 @@ def test_compact_tier_preserves_must_keep_invariants_and_domain_tools() -> None:
     assert "computer_use" in {t["function"]["name"] for t in cua_selected}
 
 
-def test_jev_and_verifier_schemas_order_evidence_trace_first() -> None:
+def test_decision_and_verifier_schemas_order_evidence_trace_first() -> None:
     """All reasoning-trace schemas must declare evidence_trace BEFORE boolean/verdict decision fields."""
     assert list(VERIFIER_SCHEMA["properties"].keys())[0] == "evidence_trace"
     assert list(ADJUDICATION_VERIFY_SCHEMA["properties"].keys())[0] == "evidence_trace"
@@ -244,13 +244,15 @@ def test_jev_and_verifier_schemas_order_evidence_trace_first() -> None:
         "is_valid": Noul(instructions="Check numeric consistency"),
         "verdict": Choice(instructions="Pick verdict", criteria={"PASS": "ok", "FAIL": "bad"}),
     }
-    schema = jev_questions_to_schema(q, include_reasoning_trace=True)
+    schema = decision_questions_to_schema(q, include_reasoning_trace=True)
     assert list(schema["properties"].keys())[0] == "evidence_trace"
     assert schema["required"] == ["is_valid", "verdict"]
 
 
 @pytest.mark.asyncio
-async def test_fallback_wrapper_slot_cache_prompt_stripping_thinking_clamp_and_jev_rubric(monkeypatch: Any) -> None:
+async def test_fallback_wrapper_slot_cache_prompt_stripping_thinking_clamp_and_decision_rubric(
+    monkeypatch: Any,
+) -> None:
     """FallbackClientWrapper caches slot clients, strips anchors & caps tools on COMPACT/:free, and clamps Haiku thinking."""
     created_calls: List[str] = []
     observed_kwargs: List[Dict[str, Any]] = []
@@ -289,20 +291,20 @@ async def test_fallback_wrapper_slot_cache_prompt_stripping_thinking_clamp_and_j
         task_role="adjudication_verifier",
     )
 
-    jev_q = {"is_valid": Noul(instructions="Verify signal aligns with macro regime")}
+    decision_q = {"is_valid": Noul(instructions="Verify signal aligns with macro regime")}
     huge_tools = [{"type": "function", "function": {"name": f"t_{i}"}} for i in range(20)]
 
     await wrapper_free.classify_json(
         prompt="",
         state={"symbol": "EURUSD", "macro": "BULLISH"},
         system_prompt=f"{CacheBreakpointManager.CANONICAL_TIER0_ANCHOR}\n\nVerify brief cleanly.",
-        jev_questions=jev_q,
+        decision_questions=decision_q,
         tools=huge_tools,
     )
     await wrapper_free.classify_json(
         prompt="Second turn",
         system_prompt="Verify brief cleanly.",
-        jev_questions=jev_q,
+        decision_questions=decision_q,
     )
 
     # Slot client instantiated once and reused across calls

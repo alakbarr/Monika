@@ -48,7 +48,7 @@ from monika.infrastructure.providers.capability_resolution.headroom import (
 )
 from monika.infrastructure.providers.capability_resolution.lookup import (
     get_model_capabilities,
-    normalize_system_one_model_alias,
+    normalize_decision_model_alias,
 )
 from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole, ProviderCircuitBreaker
 
@@ -175,11 +175,11 @@ def test_capabilities_catalog_properties_and_validation(monkeypatch: pytest.Monk
 
 def test_lookup_aliases_and_family_heuristics() -> None:
     assert get_model_capabilities(None) is DEFAULT_CAPABILITIES
-    assert normalize_system_one_model_alias("openrouter/kev") == "jaredpalmer/kev-4b"
-    assert normalize_system_one_model_alias("typesafe/jev-latest", route_jev_to_openrouter=True) == (
+    assert normalize_decision_model_alias("openrouter/kev") == "jaredpalmer/kev-4b"
+    assert normalize_decision_model_alias("typesafe/jev-latest", route_typesafe_to_openrouter=True) == (
         "typesafe/jev-router"
     )
-    assert normalize_system_one_model_alias("custom-unknown-model") == "custom-unknown-model"
+    assert normalize_decision_model_alias("custom-unknown-model") == "custom-unknown-model"
 
     assert get_model_capabilities("9r/openrouter/free").max_output_tokens >= 4096
     assert get_model_capabilities("anthropic/opus-5.5").max_output_tokens == 32768

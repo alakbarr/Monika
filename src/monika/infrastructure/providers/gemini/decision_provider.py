@@ -1,4 +1,4 @@
-"""GeminiDecisionProvider: Native Google Gemini Decisions API (/v1beta/decisions) System One client."""
+"""GeminiDecisionProvider: Native Google Gemini Decisions API (/v1beta/decisions) Decision Model client."""
 
 from __future__ import annotations
 
@@ -10,12 +10,12 @@ from typing import Any, Optional
 
 import aiohttp
 
-from monika.core.primitives.jev_primitives import (
-    list_to_jev_questions,
+from monika.core.primitives.decision_primitives import (
+    list_to_decision_questions,
     normalize_decisions_questions,
+    parse_decision_response_to_dict,
     parse_decisions_json_response,
-    parse_jev_response_to_dict,
-    schema_to_jev_questions,
+    schema_to_decision_questions,
 )
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
@@ -64,7 +64,7 @@ def _normalize_decision_input(state: Any) -> str | list[dict[str, Any]]:
 
 
 class GeminiDecisionProvider(GeminiProvider):
-    """Native System One client for Google Gemini Decision 1 (`POST /v1beta/decisions`)."""
+    """Native Decision Model client for Google Gemini Decision 1 (`POST /v1beta/decisions`)."""
 
     DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
     supports_native_decisions: bool = True
@@ -96,16 +96,16 @@ class GeminiDecisionProvider(GeminiProvider):
         self.thinking_budget = 0
         self.confidence_threshold = float(confidence_threshold)
 
-    async def system_one(
+    async def decide(
         self,
         state: Any,
         questions: dict[str, Any] | list[dict[str, Any]],
         timeout: float = 15.0,
         **kwargs: Any,
     ) -> Any:
-        """Execute a native closed-set System One evaluation via POST /v1beta/decisions."""
+        """Execute a native closed-set Decision Model evaluation via POST /v1beta/decisions."""
         t0 = time.perf_counter()
-        q_map = list_to_jev_questions(questions) if isinstance(questions, list) else questions
+        q_map = list_to_decision_questions(questions) if isinstance(questions, list) else questions
         if not isinstance(q_map, dict) or not q_map:
             raise ValueError("GeminiDecisionProvider requires non-empty typed questions; failing closed.")
 
@@ -117,7 +117,7 @@ class GeminiDecisionProvider(GeminiProvider):
             "questions": normalized_q,
         }
 
-        task_name = str(kwargs.get("task_name") or getattr(self, "role", None) or "system_one")
+        task_name = str(kwargs.get("task_name") or getattr(self, "role", None) or "decision")
         resolved_role = kwargs.get("task_role") or getattr(self, "role", None)
         db_session = kwargs.get("session")
         eff_timeout = max(1.0, float(timeout or 15.0))
@@ -205,7 +205,7 @@ class GeminiDecisionProvider(GeminiProvider):
             tier=tier,
             estimated_tokens=est_tokens,
             task_role=resolved_role,
-            method_name="system_one",
+            method_name="decide",
             attempt_fn=_attempt,
             rate_limiter_cls=rl_cls,
             preferred_key=preferred_key,
@@ -222,20 +222,22 @@ class GeminiDecisionProvider(GeminiProvider):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[dict]:
-        """Execute native System One classification and return standard Monika dict payload."""
-        jev_questions = kwargs.get("jev_questions")
-        if isinstance(jev_questions, list):
-            jev_questions = list_to_jev_questions(jev_questions)
-        elif not jev_questions:
+        """Execute native Decision Model classification and return standard Monika dict payload."""
+        decision_questions = kwargs.get("decision_questions")
+        if isinstance(decision_questions, list):
+            decision_questions = list_to_decision_questions(decision_questions)
+        elif not decision_questions:
             if not schema:
-                logger.debug(f"[{self.model}] Neither jev_questions nor schema provided to classify_json — skipping.")
+                logger.debug(
+                    f"[{self.model}] Neither decision_questions nor schema provided to classify_json — skipping."
+                )
                 return None
             if isinstance(schema, dict) and str(schema.get("type", "")).lower() == "array":
                 logger.debug(f"[{self.model}] Decision model does not support top-level array schema — skipping.")
                 return None
-            jev_questions = schema_to_jev_questions(schema, base_prompt=prompt)
+            decision_questions = schema_to_decision_questions(schema, base_prompt=prompt)
 
-        if not jev_questions:
+        if not decision_questions:
             return None
 
         state = kwargs.get("state")
@@ -245,15 +247,15 @@ class GeminiDecisionProvider(GeminiProvider):
             else:
                 state = prompt or system_prompt or ""
 
-        response = await self.system_one(
+        response = await self.decide(
             state=state,
-            questions=jev_questions,
+            questions=decision_questions,
             timeout=float(kwargs.get("timeout", 15.0) or 15.0),
             task_name=kwargs.get("task_name", getattr(self, "role", None) or "classify_json"),
             task_role=kwargs.get("task_role") or getattr(self, "role", None),
             session=kwargs.get("session"),
         )
-        result = parse_jev_response_to_dict(
+        result = parse_decision_response_to_dict(
             response,
             schema=schema,
             default_confidence_threshold=self.confidence_threshold,
@@ -277,8 +279,8 @@ class GeminiDecisionProvider(GeminiProvider):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[str]:
-        """Support callers (e.g. risk_gate_*) invoking generate_content with jev_questions or schema."""
-        if kwargs.get("jev_questions") is not None or response_schema is not None:
+        """Support callers (e.g. risk_gate_*) invoking generate_content with decision_questions or schema."""
+        if kwargs.get("decision_questions") is not None or response_schema is not None:
             res = await self.classify_json(
                 prompt=user_message,
                 system_prompt=system_prompt,
@@ -289,7 +291,7 @@ class GeminiDecisionProvider(GeminiProvider):
             )
             return json.dumps(res) if res is not None else None
         raise NotImplementedError(
-            f"Model '{self.model}' (Gemini Decision 1) requires jev_questions or response_schema."
+            f"Model '{self.model}' (Gemini Decision 1) requires decision_questions or response_schema."
         )
 
     async def generate(

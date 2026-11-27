@@ -278,7 +278,7 @@ def format_terminal_failure(
 
     logger.error(f"All fallback models failed for {method_name}. Last error: {last_error}")
 
-    if method_name in ["generate", "generate_content", "classify_json", "system_one"]:
+    if method_name in ["generate", "generate_content", "classify_json", "decide"]:
         return None
     if method_name in ["run_agent", "run_agent_from_messages"]:
         res: dict[str, Any] = {
@@ -397,9 +397,9 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
 
                 if isinstance(result, dict):
                     result = dict(result)
-                    is_native_s1 = provider == "typesafe" or getattr(client, "supports_native_decisions", False) is True
-                    is_jev_fallback = (not is_native_s1) and kwargs.get("jev_questions") is not None
-                    if is_jev_fallback:
+                    is_native_decision = getattr(client, "supports_native_decisions", False) is True
+                    is_decision_fallback = (not is_native_decision) and kwargs.get("decision_questions") is not None
+                    if is_decision_fallback:
                         result["_is_fallback"] = True
                         result.setdefault("_confidence", None)
                         result.setdefault("_is_high_confidence", False)

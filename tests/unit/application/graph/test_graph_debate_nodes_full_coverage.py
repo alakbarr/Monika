@@ -1242,7 +1242,7 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
             "debate_bull": SimpleNamespace(m=1),
             "debate_bear": SimpleNamespace(m=2),
             "debate_judge": SimpleNamespace(m=3),
-            "jev_debate_evaluator": _JevCli(),
+            "decision_debate_evaluator": _JevCli(),
         }
 
         async def _o_bull(**kwargs: Any):
@@ -1281,7 +1281,7 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
             },
             session=store,
         )
-        assert r_full["decision"] == "BUY" and r_full["jev_evaluation"]["consensus_reached"] is True
+        assert r_full["decision"] == "BUY" and r_full["decision_evaluation"]["consensus_reached"] is True
 
         # Round 1 invalid strength/severity float WITH valid current_price=1.10 -> 242-243, 249-250
         # AND WITHOUT current_price/ref_sheet -> 263-264, 267-268! Also JEV empty {} (374->382) & JEV absent (353->382)
@@ -1299,16 +1299,18 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
         monkeypatch.setattr(sub_mod, "generate_bull_rebuttal", _err_reb)
         monkeypatch.setattr(sub_mod, "generate_bear_rebuttal", _err_reb)
         monkeypatch.setattr(te_mod, "ToolExecutor", lambda s, cfg: (_ for _ in ()).throw(RuntimeError("te err")))
-        runtime.clients["jev_debate_evaluator"] = SimpleNamespace(classify_json=lambda **k: asyncio.sleep(0, result={}))
+        runtime.clients["decision_debate_evaluator"] = SimpleNamespace(
+            classify_json=lambda **k: asyncio.sleep(0, result={})
+        )
         store.fail_methods.add("add_debate_transcript")
         orch2 = sub_mod.DebateOrchestrator(settings={"agent_architecture": {"debate_rounds": 2}})
         r_bad_r1 = await orch2.run_symbol_debate("GBPUSD", {"current_price": 1.10}, session=store)
         assert r_bad_r1["decision"] == "BUY"
 
-        runtime.clients.pop("jev_debate_evaluator", None)
+        runtime.clients.pop("decision_debate_evaluator", None)
         await orch2.run_symbol_debate("GBPUSD", {"current_price": "bad"}, session=None)
 
-        runtime.clients["jev_debate_evaluator"] = SimpleNamespace(
+        runtime.clients["decision_debate_evaluator"] = SimpleNamespace(
             classify_json=lambda **k: (_ for _ in ()).throw(RuntimeError("jev"))
         )
 
@@ -1343,7 +1345,7 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
             def classify_json(self, **kwargs: Any):
                 raise asyncio.CancelledError()
 
-        runtime.clients["jev_debate_evaluator"] = _CancJev()
+        runtime.clients["decision_debate_evaluator"] = _CancJev()
         with pytest.raises(asyncio.CancelledError):
             await orch2.run_symbol_debate("GBPUSD", {"decision": "WAIT"})
 
