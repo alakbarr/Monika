@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import json
 import logging
 from typing import Any, Optional
 
@@ -101,7 +100,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
     if not authenticated:
         try:
             raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
-            auth_msg = json.loads(raw_auth)
+            auth_msg = fast_json.loads(raw_auth)
             if auth_msg.get("type") == "authenticate":
                 if auth_msg.get("ticket"):
                     ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
@@ -122,7 +121,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 return
         except WebSocketDisconnect:
             return
-        except (asyncio.TimeoutError, json.JSONDecodeError, PermissionError) as auth_err:
+        except (asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError) as auth_err:
             err_detail = (
                 str(auth_err)
                 if str(auth_err)
@@ -202,7 +201,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 await queue.put("pong")
             elif data:
                 try:
-                    msg = json.loads(data)
+                    msg = fast_json.loads(data)
                     if msg.get("type") == "authenticate":
                         await queue.put({"type": "authenticated", "role": role.value if role else "viewer"})
                     elif msg.get("type") in ("replay", "catch_up", "sync"):

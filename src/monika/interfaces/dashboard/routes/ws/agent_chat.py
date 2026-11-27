@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import json
 import logging
 from typing import Any, Optional
 
@@ -105,7 +104,7 @@ async def websocket_agent_chat(
     if not authenticated:
         try:
             raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
-            auth_msg = json.loads(raw_auth)
+            auth_msg = fast_json.loads(raw_auth)
             if auth_msg.get("type") == "authenticate":
                 if auth_msg.get("ticket"):
                     ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
@@ -127,7 +126,7 @@ async def websocket_agent_chat(
                 return
         except WebSocketDisconnect:
             return
-        except asyncio.TimeoutError, json.JSONDecodeError, PermissionError:
+        except asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError:
             try:
                 await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
             except Exception:
@@ -231,7 +230,7 @@ async def websocket_agent_chat(
                 await websocket.send_text("pong")
                 continue
             try:
-                msg = json.loads(raw_data)
+                msg = fast_json.loads(raw_data)
             except Exception:
                 await websocket.send_json({"type": "error", "message": "Invalid JSON format"})
                 continue

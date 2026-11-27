@@ -311,7 +311,7 @@ class AgentBuilderComponent:
                             if isinstance(p, dict) and p.get("symbol")
                         }
                         trailing_mgr.state_cache.update_snapshot(open_symbols=open_syms)
-                    await trailing_mgr.run_once()
+                    await trailing_mgr.run_once(prefetched_mt5_positions=pos)
 
                 self.position_supervisor.register_evaluator(
                     "trailing_stop_manager",

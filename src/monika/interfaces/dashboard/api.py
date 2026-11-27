@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import uvicorn
 
 from monika.core.container import get_container as get_global_container
+from monika.core.serialization import fast_json
 from monika.interfaces.dashboard.middleware import (
     mount_frontend_spa,
     resolve_frontend_dist,
@@ -137,6 +138,13 @@ async def _dashboard_lifespan(_app: FastAPI):
     yield
 
 
+class SafeORJSONResponse(JSONResponse):
+    """High-throughput ORJSON response backed by fast_json.dumps_bytes (NaN/Decimal/datetime safe)."""
+
+    def render(self, content: Any) -> bytes:
+        return fast_json.dumps_bytes(content)
+
+
 app = FastAPI(
     title="AI Trading Agent — Dashboard API",
     description="Real-time observability dashboard for the AI Trading Agent.",
@@ -144,6 +152,7 @@ app = FastAPI(
     docs_url=None if _disable_docs else "/api/docs",
     redoc_url=None if _disable_docs else "/api/redoc",
     openapi_url=None if _disable_docs else "/openapi.json",
+    default_response_class=SafeORJSONResponse,
     lifespan=_dashboard_lifespan,
 )
 app.state.container = get_global_container()
@@ -196,7 +205,7 @@ def _sanitize_http_detail(detail: Any) -> Any:
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    return JSONResponse(
+    return SafeORJSONResponse(
         status_code=exc.status_code,
         content={"detail": _sanitize_http_detail(exc.detail)},
         headers=getattr(exc, "headers", None),
@@ -208,13 +217,13 @@ async def global_exception_handler(request: Request, exc: Exception):
     if isinstance(exc, StarletteHTTPException):
         return await http_exception_handler(request, exc)
     if isinstance(exc, RequestValidationError):
-        return JSONResponse(status_code=422, content={"detail": _sanitize_http_detail(exc.errors())})
+        return SafeORJSONResponse(status_code=422, content={"detail": _sanitize_http_detail(exc.errors())})
     error_id = secrets.token_hex(8)
     logger.error(
         f"[DashboardAPI] Unhandled exception [ErrorID: {error_id}] on {request.method} {request.url.path}: {exc}",
         exc_info=True,
     )
-    return JSONResponse(status_code=500, content={"detail": "Internal server error", "error_id": error_id})
+    return SafeORJSONResponse(status_code=500, content={"detail": "Internal server error", "error_id": error_id})
 
 
 for router in all_routers:
@@ -244,7 +253,7 @@ async def submit_setup_configuration(request: Request):
     try:
         data = await request.json()
     except Exception:
-        return JSONResponse(status_code=400, content={"status": "error", "message": "Invalid JSON payload"})
+        return SafeORJSONResponse(status_code=400, content={"status": "error", "message": "Invalid JSON payload"})
 
     try:
         from monika.application.services.config_management_service import PaperGraduationGateError
@@ -254,7 +263,7 @@ async def submit_setup_configuration(request: Request):
         try:
             return await OnboardingService.submit_web_setup(data, settings_path=settings_path)
         except PaperGraduationGateError as grad_err:
-            return JSONResponse(
+            return SafeORJSONResponse(
                 status_code=403,
                 content={
                     "status": "graduation_blocked",
@@ -265,7 +274,7 @@ async def submit_setup_configuration(request: Request):
             )
     except Exception as e:
         logger.error(f"Error saving setup configuration: {e}", exc_info=True)
-        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+        return SafeORJSONResponse(status_code=500, content={"status": "error", "message": str(e)})
 
 
 _FRONTEND_DIST = resolve_frontend_dist(Path(__file__))

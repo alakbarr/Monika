@@ -89,12 +89,13 @@ class PositionSupervisor:
 
             async def _run_eval(name: str, fn: Callable[[List[Dict[str, Any]], Optional[Dict[str, Any]]], Any]) -> None:
                 try:
-                    if inspect.iscoroutinefunction(fn):
-                        await fn(pos_snap, acct_snap)
-                    else:
-                        res = fn(pos_snap, acct_snap)
-                        if inspect.isawaitable(res):
-                            await res
+                    async with asyncio.timeout(30.0):
+                        if inspect.iscoroutinefunction(fn):
+                            await fn(pos_snap, acct_snap)
+                        else:
+                            res = fn(pos_snap, acct_snap)
+                            if inspect.isawaitable(res):
+                                await res
                 except Exception as eval_err:
                     logger.warning(f"[PositionSupervisor] Evaluator '{name}' raised error: {eval_err}")
 

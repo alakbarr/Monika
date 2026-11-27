@@ -95,15 +95,21 @@ async def broadcast_live_event(event_type: str, payload: dict[str, Any]) -> None
         except Exception:
             dead.append(ws)
 
-    for ws in list(_active_websockets):
-        if ws not in _client_queues:
-            try:
-                if hasattr(ws, "send_json"):
-                    await ws.send_json(message)
-                else:
+    async def _send_direct(ws: Any) -> Any:
+        try:
+            async with asyncio.timeout(2.0):
+                if callable(getattr(type(ws), "send_text", None)) or not hasattr(ws, "send_json"):
                     await ws.send_text(encoded)
-            except Exception:
-                dead.append(ws)
+                else:
+                    await ws.send_json(message)
+            return None
+        except Exception:
+            return ws
+
+    direct_clients = [ws for ws in list(_active_websockets) if ws not in _client_queues]
+    if direct_clients:
+        results = await asyncio.gather(*(_send_direct(ws) for ws in direct_clients))
+        dead.extend(ws for ws in results if ws is not None)
 
     for ws in dead:
         _active_websockets.discard(ws)

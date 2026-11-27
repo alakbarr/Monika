@@ -75,6 +75,7 @@ class TrailingStopManager:
         self,
         prefetched_positions: Optional[List[Any]] = None,
         prefetched_account: Optional[Any] = None,
+        prefetched_mt5_positions: Optional[List[Dict[str, Any]]] = None,
     ) -> dict:
         """Cek semua posisi terbuka, update stop loss (BE/Trailing) bila memenuhi syarat."""
         if not self.enabled or not self.execution_service:
@@ -139,6 +140,19 @@ class TrailingStopManager:
                         atr_map[p.symbol] = atr_val
             await self.order_emulator.sync_positions(open_positions, atr_lookup=atr_map)
 
+            # Reuse prefetched MT5 dicts or fetch open positions once per pass (preserves ORM boundary on open_positions)
+            mt5_price_map: Dict[int, float] = {}
+            raw_mt5 = prefetched_mt5_positions
+            if raw_mt5 is None and self.execution_service and getattr(self.execution_service, "mt5", None):
+                try:
+                    async with asyncio.timeout(5.0):
+                        raw_mt5 = await self.execution_service.mt5.get_open_positions()
+                except Exception as mt5_err:
+                    logger.debug(f"TrailingStopManager: Could not prefetch MT5 open positions: {mt5_err}")
+            for item in raw_mt5 or ():
+                if isinstance(item, dict) and item.get("ticket") and item.get("price_current"):
+                    mt5_price_map[int(item["ticket"])] = float(item["price_current"])
+
             adjustments = []
             for pos in open_positions:
                 if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
@@ -147,7 +161,8 @@ class TrailingStopManager:
 
                 if self._is_forex_blocked and not is_crypto_symbol(pos.symbol):
                     continue
-                result = await self._check_position(session, pos)
+                price_override = mt5_price_map.get(pos.mt5_ticket) if getattr(pos, "mt5_ticket", None) else None
+                result = await self._check_position(session, pos, current_price_override=price_override)
                 if result:
                     adjustments.append(result)
 

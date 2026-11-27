@@ -90,7 +90,8 @@ class PositionExitReviewer:
                     # Sudah direview dalam interval ini (termasuk sebelum restart terakhir) — skip.
                     continue
                 try:
-                    result = await self._review_single_position(position)
+                    async with asyncio.timeout(60.0):
+                        result = await self._review_single_position(position)
                     results.append(result)
                     await self._set_last_review_time(session, position.id, now)
                 except Exception as e:

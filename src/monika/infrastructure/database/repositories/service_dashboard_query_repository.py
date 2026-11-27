@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-import json
 import logging
 from typing import Any, AsyncIterator, Optional
 
 from sqlalchemy import desc, or_, select, text
+
+from monika.core.serialization import fast_json
 
 from monika.infrastructure.database import db as _db
 from monika.infrastructure.database.models import (
@@ -127,7 +128,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
                 cost_res = await conn.execute(text("SELECT value FROM system_config WHERE key = 'api_costs'"))
                 cost_val = cost_res.scalar_one_or_none()
                 if cost_val:
-                    api_cost = float(json.loads(cost_val).get("total_usd_ytd", 0.0))
+                    api_cost = float(fast_json.loads(cost_val).get("total_usd_ytd", 0.0))
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -227,7 +228,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
             structured = None
             if brief.structured_json:
                 try:
-                    structured = json.loads(brief.structured_json)
+                    structured = fast_json.loads(brief.structured_json)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             return {
@@ -309,25 +310,25 @@ class SqlAlchemyServiceDashboardQueryRepository:
     ) -> list[dict[str, object]]:
         session: Any = tx
         records = (
-            await session.execute(
-                select(PaperTradeRecord, AssetAnalysis)
-                .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
-                .where(PaperTradeRecord.closed_at >= since)
-                .where(PaperTradeRecord.status == "closed")
-                .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
+            (
+                await session.execute(
+                    select(
+                        PaperTradeRecord.exit_reason,
+                        PaperTradeRecord.entry_price,
+                        PaperTradeRecord.stop_loss,
+                        PaperTradeRecord.exit_price,
+                        PaperTradeRecord.direction,
+                        PaperTradeRecord.holding_hours,
+                    )
+                    .where(PaperTradeRecord.closed_at >= since)
+                    .where(PaperTradeRecord.status == "closed")
+                    .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
+                )
             )
-        ).all()
-        return [
-            {
-                "exit_reason": r.exit_reason,
-                "entry_price": r.entry_price,
-                "stop_loss": r.stop_loss,
-                "exit_price": r.exit_price,
-                "direction": r.direction,
-                "holding_hours": r.holding_hours,
-            }
-            for r, _a in records
-        ]
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in records]
 
     async def fetch_analysis_quality_raw(
         self,
@@ -339,7 +340,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
             recent_analyses = (
                 (
                     await session.execute(
-                        select(AssetAnalysis)
+                        select(AssetAnalysis.confluence_score, AssetAnalysis.priced_in_score)
                         .where(AssetAnalysis.generated_at >= since)
                         .where(AssetAnalysis.decision.in_(["buy", "sell"]))
                         .where(
@@ -350,13 +351,13 @@ class SqlAlchemyServiceDashboardQueryRepository:
                         )
                     )
                 )
-                .scalars()
+                .mappings()
                 .all()
             )
-            closed_trades = (
+            closed_exit_reasons = list(
                 (
                     await session.execute(
-                        select(PaperTradeRecord)
+                        select(PaperTradeRecord.exit_reason)
                         .where(PaperTradeRecord.closed_at >= since)
                         .where(PaperTradeRecord.status == "closed")
                     )
@@ -365,11 +366,8 @@ class SqlAlchemyServiceDashboardQueryRepository:
                 .all()
             )
             return {
-                "analyses": [
-                    {"confluence_score": a.confluence_score, "priced_in_score": a.priced_in_score}
-                    for a in recent_analyses
-                ],
-                "closed_exit_reasons": [t.exit_reason for t in closed_trades],
+                "analyses": [dict(a) for a in recent_analyses],
+                "closed_exit_reasons": closed_exit_reasons,
             }
 
     async def fetch_ssvp_health_configs(
@@ -408,7 +406,30 @@ class SqlAlchemyServiceDashboardQueryRepository:
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
-            stmt = select(DecisionReflection).order_by(desc(DecisionReflection.id))
+            stmt = select(
+                DecisionReflection.id,
+                DecisionReflection.symbol,
+                DecisionReflection.decision,
+                DecisionReflection.confidence,
+                DecisionReflection.confluence_score,
+                DecisionReflection.rationale_summary,
+                DecisionReflection.outcome_pnl_usd,
+                DecisionReflection.holding_hours,
+                DecisionReflection.exit_reason,
+                DecisionReflection.was_profitable,
+                DecisionReflection.reflection_text,
+                DecisionReflection.next_trade_adjustment,
+                DecisionReflection.specific_lesson,
+                DecisionReflection.lesson_tags,
+                DecisionReflection.alpha_return,
+                DecisionReflection.process_was_sound,
+                DecisionReflection.outcome_process_classification,
+                DecisionReflection.macro_thesis_correct,
+                DecisionReflection.debate_verdict,
+                DecisionReflection.debate_summary,
+                DecisionReflection.is_paper_whatif,
+                DecisionReflection.whatif_reason,
+            ).order_by(desc(DecisionReflection.id))
             if symbol:
                 stmt = stmt.where(DecisionReflection.symbol.ilike(f"%{symbol.strip()}%"))
             if profitable_only is True:
@@ -429,34 +450,8 @@ class SqlAlchemyServiceDashboardQueryRepository:
                         DecisionReflection.next_trade_adjustment.ilike(term),
                     )
                 )
-            reflections = (await session.execute(stmt.limit(limit))).scalars().all()
-            return [
-                {
-                    "id": r.id,
-                    "symbol": r.symbol,
-                    "decision": r.decision,
-                    "confidence": r.confidence,
-                    "confluence_score": r.confluence_score,
-                    "rationale_summary": r.rationale_summary,
-                    "outcome_pnl_usd": r.outcome_pnl_usd,
-                    "holding_hours": r.holding_hours,
-                    "exit_reason": r.exit_reason,
-                    "was_profitable": r.was_profitable,
-                    "reflection_text": r.reflection_text,
-                    "next_trade_adjustment": r.next_trade_adjustment,
-                    "specific_lesson": r.specific_lesson,
-                    "lesson_tags": r.lesson_tags,
-                    "alpha_return": r.alpha_return,
-                    "process_was_sound": r.process_was_sound,
-                    "outcome_process_classification": r.outcome_process_classification,
-                    "macro_thesis_correct": r.macro_thesis_correct,
-                    "debate_verdict": r.debate_verdict,
-                    "debate_summary": r.debate_summary,
-                    "is_paper_whatif": r.is_paper_whatif,
-                    "whatif_reason": r.whatif_reason,
-                }
-                for r in reflections
-            ]
+            reflections = (await session.execute(stmt.limit(limit))).mappings().all()
+            return [dict(r) for r in reflections]
 
     async def list_memory_lessons(
         self,
@@ -467,25 +462,37 @@ class SqlAlchemyServiceDashboardQueryRepository:
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
-            stmt = select(CandidateLesson).order_by(desc(CandidateLesson.id))
+            stmt = select(
+                CandidateLesson.id,
+                CandidateLesson.symbol,
+                CandidateLesson.lesson_text,
+                CandidateLesson.status,
+                CandidateLesson.proposed_at,
+                CandidateLesson.evaluated_trades_count,
+                CandidateLesson.win_rate_delta,
+                CandidateLesson.sharpe_delta,
+                CandidateLesson.promoted_at,
+                CandidateLesson.rejection_reason,
+                CandidateLesson.condition_tags,
+            ).order_by(desc(CandidateLesson.id))
             if symbol:
                 stmt = stmt.where(CandidateLesson.symbol.ilike(f"%{symbol.strip()}%"))
             if status:
                 stmt = stmt.where(CandidateLesson.status == status.strip().lower())
-            lessons = (await session.execute(stmt.limit(limit))).scalars().all()
+            lessons = (await session.execute(stmt.limit(limit))).mappings().all()
             return [
                 {
-                    "id": item.id,
-                    "symbol": item.symbol,
-                    "lesson_text": item.lesson_text,
-                    "status": item.status,
-                    "proposed_at": item.proposed_at.isoformat() if item.proposed_at else None,
-                    "evaluated_trades_count": item.evaluated_trades_count,
-                    "win_rate_delta": item.win_rate_delta,
-                    "sharpe_delta": item.sharpe_delta,
-                    "promoted_at": item.promoted_at.isoformat() if item.promoted_at else None,
-                    "rejection_reason": item.rejection_reason,
-                    "condition_tags": item.condition_tags,
+                    "id": item["id"],
+                    "symbol": item["symbol"],
+                    "lesson_text": item["lesson_text"],
+                    "status": item["status"],
+                    "proposed_at": item["proposed_at"].isoformat() if item["proposed_at"] else None,
+                    "evaluated_trades_count": item["evaluated_trades_count"],
+                    "win_rate_delta": item["win_rate_delta"],
+                    "sharpe_delta": item["sharpe_delta"],
+                    "promoted_at": item["promoted_at"].isoformat() if item["promoted_at"] else None,
+                    "rejection_reason": item["rejection_reason"],
+                    "condition_tags": item["condition_tags"],
                 }
                 for item in lessons
             ]
@@ -497,24 +504,43 @@ class SqlAlchemyServiceDashboardQueryRepository:
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
-            stmt = select(PlaybookRuleAttribution).order_by(desc(PlaybookRuleAttribution.id)).limit(limit)
-            records = (await session.execute(stmt)).scalars().all()
+            stmt = (
+                select(
+                    PlaybookRuleAttribution.id,
+                    PlaybookRuleAttribution.rule_hash,
+                    PlaybookRuleAttribution.symbol,
+                    PlaybookRuleAttribution.rule_text,
+                    PlaybookRuleAttribution.status,
+                    PlaybookRuleAttribution.times_triggered,
+                    PlaybookRuleAttribution.wins_count,
+                    PlaybookRuleAttribution.losses_count,
+                    PlaybookRuleAttribution.total_pnl,
+                    PlaybookRuleAttribution.win_rate,
+                    PlaybookRuleAttribution.last_triggered_at,
+                    PlaybookRuleAttribution.promoted_at,
+                    PlaybookRuleAttribution.deprecated_at,
+                    PlaybookRuleAttribution.deprecation_reason,
+                )
+                .order_by(desc(PlaybookRuleAttribution.id))
+                .limit(limit)
+            )
+            records = (await session.execute(stmt)).mappings().all()
             return [
                 {
-                    "id": p.id,
-                    "rule_hash": p.rule_hash,
-                    "symbol": p.symbol,
-                    "rule_text": p.rule_text,
-                    "status": p.status,
-                    "times_triggered": p.times_triggered,
-                    "wins_count": p.wins_count,
-                    "losses_count": p.losses_count,
-                    "total_pnl": p.total_pnl,
-                    "win_rate": p.win_rate,
-                    "last_triggered_at": p.last_triggered_at.isoformat() if p.last_triggered_at else None,
-                    "promoted_at": p.promoted_at.isoformat() if p.promoted_at else None,
-                    "deprecated_at": p.deprecated_at.isoformat() if p.deprecated_at else None,
-                    "deprecation_reason": p.deprecation_reason,
+                    "id": p["id"],
+                    "rule_hash": p["rule_hash"],
+                    "symbol": p["symbol"],
+                    "rule_text": p["rule_text"],
+                    "status": p["status"],
+                    "times_triggered": p["times_triggered"],
+                    "wins_count": p["wins_count"],
+                    "losses_count": p["losses_count"],
+                    "total_pnl": p["total_pnl"],
+                    "win_rate": p["win_rate"],
+                    "last_triggered_at": p["last_triggered_at"].isoformat() if p["last_triggered_at"] else None,
+                    "promoted_at": p["promoted_at"].isoformat() if p["promoted_at"] else None,
+                    "deprecated_at": p["deprecated_at"].isoformat() if p["deprecated_at"] else None,
+                    "deprecation_reason": p["deprecation_reason"],
                 }
                 for p in records
             ]
@@ -534,7 +560,16 @@ class SqlAlchemyServiceDashboardQueryRepository:
 
         if include_reflections:
             r_stmt = (
-                select(DecisionReflection)
+                select(
+                    DecisionReflection.id,
+                    DecisionReflection.symbol,
+                    DecisionReflection.decision,
+                    DecisionReflection.outcome_pnl_usd,
+                    DecisionReflection.reflection_text,
+                    DecisionReflection.specific_lesson,
+                    DecisionReflection.next_trade_adjustment,
+                    DecisionReflection.was_profitable,
+                )
                 .where(
                     or_(
                         DecisionReflection.reflection_text.ilike(term),
@@ -548,22 +583,16 @@ class SqlAlchemyServiceDashboardQueryRepository:
             )
             if symbol:
                 r_stmt = r_stmt.where(DecisionReflection.symbol.ilike(f"%{symbol.strip()}%"))
-            for r in (await session.execute(r_stmt)).scalars().all():
-                reflections_out.append(
-                    {
-                        "id": r.id,
-                        "symbol": r.symbol,
-                        "decision": r.decision,
-                        "outcome_pnl_usd": r.outcome_pnl_usd,
-                        "reflection_text": r.reflection_text,
-                        "specific_lesson": r.specific_lesson,
-                        "next_trade_adjustment": r.next_trade_adjustment,
-                        "was_profitable": r.was_profitable,
-                    }
-                )
+            reflections_out = [dict(r) for r in (await session.execute(r_stmt)).mappings().all()]
 
         l_stmt = (
-            select(CandidateLesson)
+            select(
+                CandidateLesson.id,
+                CandidateLesson.symbol,
+                CandidateLesson.lesson_text,
+                CandidateLesson.status,
+                CandidateLesson.win_rate_delta,
+            )
             .where(
                 or_(
                     CandidateLesson.lesson_text.ilike(term),
@@ -575,16 +604,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
         )
         if symbol:
             l_stmt = l_stmt.where(CandidateLesson.symbol.ilike(f"%{symbol.strip()}%"))
-        for lesson in (await session.execute(l_stmt)).scalars().all():
-            lessons_out.append(
-                {
-                    "id": lesson.id,
-                    "symbol": lesson.symbol,
-                    "lesson_text": lesson.lesson_text,
-                    "status": lesson.status,
-                    "win_rate_delta": lesson.win_rate_delta,
-                }
-            )
+        lessons_out = [dict(lesson) for lesson in (await session.execute(l_stmt)).mappings().all()]
         return reflections_out, lessons_out
 
     def get_context_tracker_summary(self) -> dict[str, object]:
@@ -601,27 +621,37 @@ class SqlAlchemyServiceDashboardQueryRepository:
             rows = (
                 (
                     await session.execute(
-                        select(PlaybookRuleAttribution).order_by(
-                            PlaybookRuleAttribution.symbol, PlaybookRuleAttribution.promoted_at.desc()
-                        )
+                        select(
+                            PlaybookRuleAttribution.id,
+                            PlaybookRuleAttribution.symbol,
+                            PlaybookRuleAttribution.rule_hash,
+                            PlaybookRuleAttribution.status,
+                            PlaybookRuleAttribution.rule_text,
+                            PlaybookRuleAttribution.times_triggered,
+                            PlaybookRuleAttribution.wins_count,
+                            PlaybookRuleAttribution.losses_count,
+                            PlaybookRuleAttribution.win_rate,
+                            PlaybookRuleAttribution.total_pnl,
+                            PlaybookRuleAttribution.promoted_at,
+                        ).order_by(PlaybookRuleAttribution.symbol, PlaybookRuleAttribution.promoted_at.desc())
                     )
                 )
-                .scalars()
+                .mappings()
                 .all()
             )
             return [
                 {
-                    "id": r.id,
-                    "symbol": r.symbol or "GLOBAL",
-                    "rule_hash": r.rule_hash,
-                    "status": r.status,
-                    "rule_text": r.rule_text,
-                    "times_triggered": r.times_triggered,
-                    "wins_count": r.wins_count,
-                    "losses_count": r.losses_count,
-                    "win_rate": r.win_rate,
-                    "total_pnl": r.total_pnl,
-                    "promoted_at": r.promoted_at.isoformat() if r.promoted_at else None,
+                    "id": r["id"],
+                    "symbol": r["symbol"] or "GLOBAL",
+                    "rule_hash": r["rule_hash"],
+                    "status": r["status"],
+                    "rule_text": r["rule_text"],
+                    "times_triggered": r["times_triggered"],
+                    "wins_count": r["wins_count"],
+                    "losses_count": r["losses_count"],
+                    "win_rate": r["win_rate"],
+                    "total_pnl": r["total_pnl"],
+                    "promoted_at": r["promoted_at"].isoformat() if r["promoted_at"] else None,
                 }
                 for r in rows
             ]
@@ -634,19 +664,32 @@ class SqlAlchemyServiceDashboardQueryRepository:
     ) -> list[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
             rows = (
-                (await session.execute(select(TokenUsageLog).order_by(desc(TokenUsageLog.timestamp)).limit(limit)))
-                .scalars()
+                (
+                    await session.execute(
+                        select(
+                            TokenUsageLog.cycle_id,
+                            TokenUsageLog.timestamp,
+                            TokenUsageLog.cached_tokens,
+                            TokenUsageLog.input_tokens,
+                            TokenUsageLog.cache_creation_tokens,
+                            TokenUsageLog.output_tokens,
+                        )
+                        .order_by(desc(TokenUsageLog.timestamp))
+                        .limit(limit)
+                    )
+                )
+                .mappings()
                 .all()
             )
             return [
                 {
-                    "cycle_id": r.cycle_id,
-                    "timestamp_iso": r.timestamp.isoformat() if r.timestamp else None,
-                    "timestamp_bucket": r.timestamp.strftime("%Y-%m-%d %H:%M") if r.timestamp else "default",
-                    "cached_tokens": r.cached_tokens or 0,
-                    "input_tokens": r.input_tokens or 0,
-                    "cache_creation_tokens": r.cache_creation_tokens or 0,
-                    "output_tokens": r.output_tokens or 0,
+                    "cycle_id": r["cycle_id"],
+                    "timestamp_iso": r["timestamp"].isoformat() if r["timestamp"] else None,
+                    "timestamp_bucket": r["timestamp"].strftime("%Y-%m-%d %H:%M") if r["timestamp"] else "default",
+                    "cached_tokens": r["cached_tokens"] or 0,
+                    "input_tokens": r["input_tokens"] or 0,
+                    "cache_creation_tokens": r["cache_creation_tokens"] or 0,
+                    "output_tokens": r["output_tokens"] or 0,
                 }
                 for r in rows
             ]

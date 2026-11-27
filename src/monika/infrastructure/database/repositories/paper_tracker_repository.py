@@ -11,7 +11,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Mapping, Optional, Sequence
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from monika.domain.ports.analytics_store_port import (
     BarSnapshot,
@@ -140,17 +140,16 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
             plans = (
                 (await session.execute(select(TradePlan).where(TradePlan.analysis_id == analysis_id))).scalars().all()
             )
-            for p in plans:
-                if p.status != "CLOSED":
+            open_plans = [p for p in plans if p.status != "CLOSED"]
+            if open_plans:
+                for p in open_plans:
                     p.status = "CLOSED"
-                    legs = (
-                        (await session.execute(select(TradePlanLeg).where(TradePlanLeg.plan_id == p.id)))
-                        .scalars()
-                        .all()
-                    )
-                    for leg in legs:
-                        if leg.status in ("pending", "filled"):
-                            leg.status = "closed"
+                await session.execute(
+                    update(TradePlanLeg)
+                    .where(TradePlanLeg.plan_id.in_([p.id for p in open_plans]))
+                    .where(TradePlanLeg.status.in_(["pending", "filled"]))
+                    .values(status="closed")
+                )
         except Exception as tp_err:
             logger.debug(f"[PAPER] TradePlan close sync non-fatal: {tp_err}")
 
@@ -439,14 +438,16 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
         plans = (
             (await session.execute(select(TradePlan).where(TradePlan.analysis_id == trade.analysis_id))).scalars().all()
         )
-        for p in plans:
-            p.status = "CONFIRMED_SCALE_IN"
-            legs = (await session.execute(select(TradePlanLeg).where(TradePlanLeg.plan_id == p.id))).scalars().all()
-            for leg in legs:
-                if leg.leg_type == "probe" and leg.status == "pending":
-                    leg.status = "filled"
-                    leg.actual_entry = fill_price
-                    leg.filled_at = fill_time
+        if plans:
+            for p in plans:
+                p.status = "CONFIRMED_SCALE_IN"
+            await session.execute(
+                update(TradePlanLeg)
+                .where(TradePlanLeg.plan_id.in_([p.id for p in plans]))
+                .where(TradePlanLeg.leg_type == "probe")
+                .where(TradePlanLeg.status == "pending")
+                .values(status="filled", actual_entry=fill_price, filled_at=fill_time)
+            )
 
     async def list_statistics_pairs(
         self,
