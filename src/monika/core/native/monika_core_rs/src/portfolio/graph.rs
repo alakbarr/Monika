@@ -109,22 +109,26 @@ pub extern "C" fn monika_correlation_edge_density_f64(
     threshold: f64,
     out_density_ptr: *mut f64,
 ) -> i32 {
-    if matrix_ptr.is_null() || out_density_ptr.is_null() || t_rows < 2 || m_cols < 2 {
-        return -1;
-    }
-    let Some(slice_len) = t_rows.checked_mul(m_cols) else {
-        return -1;
-    };
-
-    let matrix = unsafe { slice::from_raw_parts(matrix_ptr, slice_len) };
-
-    match correlation_edge_density(matrix, t_rows, m_cols, threshold) {
-        Ok(density) => {
-            unsafe { *out_density_ptr = density; }
-            0
+    crate::error::ffi_guard(-1, || {
+        if matrix_ptr.is_null() || out_density_ptr.is_null() || t_rows < 2 || m_cols < 2 {
+            return -1;
         }
-        Err(_) => -1,
-    }
+        let Some(slice_len) = t_rows.checked_mul(m_cols) else {
+            return -1;
+        };
+
+        let matrix = unsafe { slice::from_raw_parts(matrix_ptr, slice_len) };
+
+        match correlation_edge_density(matrix, t_rows, m_cols, threshold) {
+            Ok(density) => {
+                unsafe {
+                    *out_density_ptr = density;
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -168,12 +168,13 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
 
         lib = ctypes.CDLL(str(load_path))
 
-        from monika.core.native import _indicators_ffi, _portfolio_ffi, _risk_ffi, _smc_ffi
+        from monika.core.native import _indicators_ffi, _portfolio_ffi, _risk_ffi, _smc_ffi, _stats_ffi
 
         _indicators_ffi.register_signatures(lib)
         _smc_ffi.register_signatures(lib)
         _risk_ffi.register_signatures(lib)
         _portfolio_ffi.register_signatures(lib)
+        _stats_ffi.register_signatures(lib)
 
         _LIB_INSTANCE = lib
         _LIB_INITIALIZED = True

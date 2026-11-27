@@ -61,7 +61,8 @@ pub extern "C" fn monika_eval_equity_paths_f64(
     out_final_eqs_ptr: *mut f64,
     out_ruin_count_ptr: *mut usize,
 ) -> i32 {
-    if sampled_matrix_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if sampled_matrix_ptr.is_null()
         || out_max_dds_ptr.is_null()
         || out_final_eqs_ptr.is_null()
         || out_ruin_count_ptr.is_null()
@@ -127,6 +128,7 @@ pub extern "C" fn monika_eval_equity_paths_f64(
         *out_ruin_count_ptr = ruin_count;
     }
     0
+    })
 }
 
 // ============================================================================
@@ -275,7 +277,8 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
     out_final_eqs_ptr: *mut f64,
     out_ruin_count_ptr: *mut usize,
 ) -> i32 {
-    if returns_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if returns_ptr.is_null()
         || out_max_dds_ptr.is_null()
         || out_final_eqs_ptr.is_null()
         || out_ruin_count_ptr.is_null()
@@ -349,6 +352,7 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
         *out_ruin_count_ptr = ruin_count;
     }
     0
+    })
 }
 
 #[cfg(test)]

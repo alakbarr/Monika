@@ -72,7 +72,8 @@ pub extern "C" fn monika_find_fvg_f64(
     out_gap_low_ptr: *mut f64,
     out_filled_idx_ptr: *mut isize,
 ) -> isize {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || atr_ptr.is_null()
         || out_indices_ptr.is_null()
@@ -161,6 +162,7 @@ pub extern "C" fn monika_find_fvg_f64(
     }
 
     count as isize
+    })
 }
 
 // ============================================================================
@@ -234,7 +236,8 @@ pub extern "C" fn monika_find_wick_fvg_f64(
     out_midpoints_ptr: *mut f64,
     max_out: usize,
 ) -> isize {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || out_indices_ptr.is_null()
         || out_types_ptr.is_null()
@@ -300,6 +303,7 @@ pub extern "C" fn monika_find_wick_fvg_f64(
     }
 
     count as isize
+    })
 }
 
 #[cfg(test)]

@@ -25,9 +25,10 @@ pub extern "C" fn monika_sma_f64(
     period: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < period || period == 0 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < period || period == 0 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -65,6 +66,7 @@ pub extern "C" fn monika_sma_f64(
         out[i] = if bad_count == 0 { sum / p_f } else { f64::NAN };
     }
     0
+    })
 }
 
 // ============================================================================
@@ -91,9 +93,10 @@ pub extern "C" fn monika_ema_f64(
     period: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < period || period == 0 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < period || period == 0 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -129,6 +132,7 @@ pub extern "C" fn monika_ema_f64(
         out[t] = curr;
     }
     0
+    })
 }
 
 // ============================================================================
@@ -176,7 +180,8 @@ pub extern "C" fn monika_donchian_f64(
     out_lower_ptr: *mut f64,
     out_mid_ptr: *mut f64,
 ) -> i32 {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || out_upper_ptr.is_null()
         || out_lower_ptr.is_null()
@@ -228,6 +233,7 @@ pub extern "C" fn monika_donchian_f64(
         out_mid[i] = mid;
     }
     0
+    })
 }
 
 // ============================================================================
@@ -290,7 +296,8 @@ pub extern "C" fn monika_supertrend_f64(
     out_st_ptr: *mut f64,
     out_dir_ptr: *mut i32,
 ) -> i32 {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
         || out_st_ptr.is_null()
@@ -407,6 +414,7 @@ pub extern "C" fn monika_supertrend_f64(
     }
 
     0
+    })
 }
 
 #[cfg(test)]

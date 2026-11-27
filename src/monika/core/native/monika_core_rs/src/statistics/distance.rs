@@ -26,7 +26,8 @@ pub extern "C" fn monika_dtw_distance_f64(
     radius: usize,
     out_dist: *mut f64,
 ) -> i32 {
-    let max_elems = (isize::MAX as usize) / std::mem::size_of::<f64>();
+    crate::error::ffi_guard(-1, || {
+        let max_elems = (isize::MAX as usize) / std::mem::size_of::<f64>();
     if a_ptr.is_null()
         || b_ptr.is_null()
         || out_dist.is_null()
@@ -92,6 +93,7 @@ pub extern "C" fn monika_dtw_distance_f64(
         *out_dist = norm;
     }
     0
+    })
 }
 
 #[cfg(test)]

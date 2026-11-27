@@ -25,9 +25,10 @@ pub extern "C" fn monika_ts_rank_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window == 0 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window == 0 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -68,6 +69,7 @@ pub extern "C" fn monika_ts_rank_f64(
         }
     }
     0
+    })
 }
 
 // ============================================================================
@@ -94,9 +96,10 @@ pub extern "C" fn monika_decay_linear_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window == 0 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window == 0 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -129,6 +132,7 @@ pub extern "C" fn monika_decay_linear_f64(
         }
     }
     0
+    })
 }
 
 // ============================================================================
@@ -156,9 +160,10 @@ pub extern "C" fn monika_rolling_corr_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if x_ptr.is_null() || y_ptr.is_null() || out_ptr.is_null() || len < window || window < 2 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if x_ptr.is_null() || y_ptr.is_null() || out_ptr.is_null() || len < window || window < 2 {
+            return -1;
+        }
     let x = unsafe { slice::from_raw_parts(x_ptr, len) };
     let y = unsafe { slice::from_raw_parts(y_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
@@ -220,6 +225,7 @@ pub extern "C" fn monika_rolling_corr_f64(
         }
     }
     0
+    })
 }
 
 // ============================================================================
@@ -246,9 +252,10 @@ pub extern "C" fn monika_ts_argmax_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -276,6 +283,7 @@ pub extern "C" fn monika_ts_argmax_f64(
         out[i] = if has_nan { f64::NAN } else { max_idx as f64 };
     }
     0
+    })
 }
 
 pub fn ts_argmin(arr: &[f64], window: usize) -> Result<Vec<f64>> {
@@ -298,9 +306,10 @@ pub extern "C" fn monika_ts_argmin_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -328,6 +337,7 @@ pub extern "C" fn monika_ts_argmin_f64(
         out[i] = if has_nan { f64::NAN } else { min_idx as f64 };
     }
     0
+    })
 }
 
 // ============================================================================
@@ -354,9 +364,10 @@ pub extern "C" fn monika_ts_mean_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -380,6 +391,7 @@ pub extern "C" fn monika_ts_mean_f64(
         out[i] = if has_nan { f64::NAN } else { sum / w_f };
     }
     0
+    })
 }
 
 pub fn ts_sum(arr: &[f64], window: usize) -> Result<Vec<f64>> {
@@ -402,9 +414,10 @@ pub extern "C" fn monika_ts_sum_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -427,6 +440,7 @@ pub extern "C" fn monika_ts_sum_f64(
         out[i] = if has_nan { f64::NAN } else { sum };
     }
     0
+    })
 }
 
 // ============================================================================
@@ -453,9 +467,10 @@ pub extern "C" fn monika_ts_std_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 2 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 2 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -489,6 +504,7 @@ pub extern "C" fn monika_ts_std_f64(
         out[i] = (sq_diff / (w_f - 1.0)).sqrt();
     }
     0
+    })
 }
 
 // ============================================================================
@@ -515,9 +531,10 @@ pub extern "C" fn monika_ts_max_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -542,6 +559,7 @@ pub extern "C" fn monika_ts_max_f64(
         out[i] = if has_nan { f64::NAN } else { max_val };
     }
     0
+    })
 }
 
 pub fn ts_min(arr: &[f64], window: usize) -> Result<Vec<f64>> {
@@ -564,9 +582,10 @@ pub extern "C" fn monika_ts_min_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+            return -1;
+        }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
@@ -591,6 +610,7 @@ pub extern "C" fn monika_ts_min_f64(
         out[i] = if has_nan { f64::NAN } else { min_val };
     }
     0
+    })
 }
 
 #[cfg(test)]

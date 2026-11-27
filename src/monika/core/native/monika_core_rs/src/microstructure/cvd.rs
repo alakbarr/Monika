@@ -25,41 +25,43 @@ pub extern "C" fn monika_tick_rule_cvd_f64(
     len: usize,
     out_cvd_ptr: *mut f64,
 ) -> i32 {
-    if prices_ptr.is_null() || volumes_ptr.is_null() || out_cvd_ptr.is_null() || len == 0 {
-        return -1;
-    }
-    let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
-    let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
-    let out_cvd = unsafe { slice::from_raw_parts_mut(out_cvd_ptr, len) };
-
-    if !prices.iter().all(|v| v.is_finite())
-        || !volumes.iter().all(|v| v.is_finite() && *v >= 0.0)
-    {
-        return -1;
-    }
-
-    let mut cvd = 0.0_f64;
-    let mut prev_dir = 1.0_f64;
-    for i in 0..len {
-        let p = prices[i];
-        let vol = volumes[i];
-        let dir = if i == 0 {
-            1.0
-        } else if p > prices[i - 1] {
-            1.0
-        } else if p < prices[i - 1] {
-            -1.0
-        } else {
-            prev_dir
-        };
-        prev_dir = dir;
-        cvd += dir * vol;
-        if !cvd.is_finite() {
+    crate::error::ffi_guard(-1, || {
+        if prices_ptr.is_null() || volumes_ptr.is_null() || out_cvd_ptr.is_null() || len == 0 {
             return -1;
         }
-        out_cvd[i] = cvd;
-    }
-    0
+        let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
+        let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
+        let out_cvd = unsafe { slice::from_raw_parts_mut(out_cvd_ptr, len) };
+
+        if !prices.iter().all(|v| v.is_finite())
+            || !volumes.iter().all(|v| v.is_finite() && *v >= 0.0)
+        {
+            return -1;
+        }
+
+        let mut cvd = 0.0_f64;
+        let mut prev_dir = 1.0_f64;
+        for i in 0..len {
+            let p = prices[i];
+            let vol = volumes[i];
+            let dir = if i == 0 {
+                1.0
+            } else if p > prices[i - 1] {
+                1.0
+            } else if p < prices[i - 1] {
+                -1.0
+            } else {
+                prev_dir
+            };
+            prev_dir = dir;
+            cvd += dir * vol;
+            if !cvd.is_finite() {
+                return -1;
+            }
+            out_cvd[i] = cvd;
+        }
+        0
+    })
 }
 
 #[cfg(test)]

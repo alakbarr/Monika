@@ -67,7 +67,8 @@ pub extern "C" fn monika_find_sr_zones_f64(
     out_touches_ptr: *mut usize,
     out_last_touched_ptr: *mut f64,
 ) -> isize {
-    if prices_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if prices_ptr.is_null()
         || timestamps_ptr.is_null()
         || out_price_high_ptr.is_null()
         || out_price_low_ptr.is_null()
@@ -144,6 +145,7 @@ pub extern "C" fn monika_find_sr_zones_f64(
     }
 
     zone_count as isize
+    })
 }
 
 // ============================================================================
@@ -215,7 +217,8 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
     out_directions_ptr: *mut u8,
     out_prices_ptr: *mut f64,
 ) -> isize {
-    if closes_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if closes_ptr.is_null()
         || swing_indices_ptr.is_null()
         || swing_prices_ptr.is_null()
         || swing_types_ptr.is_null()
@@ -322,6 +325,7 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
     }
 
     break_count as isize
+    })
 }
 
 #[cfg(test)]

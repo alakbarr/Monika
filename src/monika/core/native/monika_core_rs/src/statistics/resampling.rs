@@ -99,7 +99,8 @@ pub extern "C" fn monika_resample_candles_f64(
     out_volumes_ptr: *mut f64,
     max_out: usize,
 ) -> isize {
-    if timestamps_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if timestamps_ptr.is_null()
         || opens_ptr.is_null()
         || highs_ptr.is_null()
         || lows_ptr.is_null()
@@ -190,6 +191,7 @@ pub extern "C" fn monika_resample_candles_f64(
     }
 
     out_count as isize
+    })
 }
 
 #[cfg(test)]

@@ -136,7 +136,8 @@ pub extern "C" fn monika_find_order_blocks_causal_f64(
     out_confirmed_ptr: *mut usize,
     out_mitigated_ptr: *mut isize,
 ) -> isize {
-    if opens_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if opens_ptr.is_null()
         || highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
@@ -268,6 +269,7 @@ pub extern "C" fn monika_find_order_blocks_causal_f64(
     }
 
     count as isize
+    })
 }
 
 #[no_mangle]
@@ -285,7 +287,8 @@ pub extern "C" fn monika_find_order_blocks_f64(
     out_confirmed_ptr: *mut usize,
     out_mitigated_ptr: *mut isize,
 ) -> isize {
-    if opens_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if opens_ptr.is_null()
         || highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
@@ -410,6 +413,7 @@ pub extern "C" fn monika_find_order_blocks_f64(
     }
 
     count as isize
+    })
 }
 
 #[cfg(test)]

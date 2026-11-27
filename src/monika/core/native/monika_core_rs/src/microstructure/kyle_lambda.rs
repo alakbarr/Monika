@@ -26,9 +26,10 @@ pub extern "C" fn monika_kyle_lambda_ols_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if y_ptr.is_null() || x_ptr.is_null() || out_ptr.is_null() || len < window || window < 3 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if y_ptr.is_null() || x_ptr.is_null() || out_ptr.is_null() || len < window || window < 3 {
+            return -1;
+        }
     let y = unsafe { slice::from_raw_parts(y_ptr, len) };
     let x = unsafe { slice::from_raw_parts(x_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
@@ -78,6 +79,7 @@ pub extern "C" fn monika_kyle_lambda_ols_f64(
         }
     }
     0
+    })
 }
 
 #[cfg(test)]

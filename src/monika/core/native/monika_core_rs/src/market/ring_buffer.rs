@@ -231,39 +231,49 @@ impl NativeCandleRingBuffer {
 
 #[no_mangle]
 pub extern "C" fn monika_ring_buffer_create(capacity: usize) -> *mut NativeCandleRingBuffer {
-    if capacity < 2 {
-        return std::ptr::null_mut();
-    }
-    match NativeCandleRingBuffer::new(capacity) {
-        Ok(buf) => Box::into_raw(Box::new(buf)),
-        Err(_) => std::ptr::null_mut(),
-    }
+    crate::error::ffi_guard(std::ptr::null_mut(), || {
+        if capacity < 2 {
+            return std::ptr::null_mut();
+        }
+        match NativeCandleRingBuffer::new(capacity) {
+            Ok(buf) => Box::into_raw(Box::new(buf)),
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn monika_ring_buffer_free(ptr: *mut NativeCandleRingBuffer) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(ptr)); }
-    }
+    crate::error::ffi_guard((), || {
+        if !ptr.is_null() {
+            unsafe {
+                drop(Box::from_raw(ptr));
+            }
+        }
+    });
 }
 
 #[no_mangle]
 pub extern "C" fn monika_ring_buffer_clear(ptr: *mut NativeCandleRingBuffer) -> i32 {
-    if ptr.is_null() {
-        return -1;
-    }
-    let buf = unsafe { &mut *ptr };
-    buf.clear();
-    0
+    crate::error::ffi_guard(-1, || {
+        if ptr.is_null() {
+            return -1;
+        }
+        let buf = unsafe { &mut *ptr };
+        buf.clear();
+        0
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn monika_ring_buffer_size(ptr: *const NativeCandleRingBuffer) -> usize {
-    if ptr.is_null() {
-        return 0;
-    }
-    let buf = unsafe { &*ptr };
-    buf.len()
+    crate::error::ffi_guard(0, || {
+        if ptr.is_null() {
+            return 0;
+        }
+        let buf = unsafe { &*ptr };
+        buf.len()
+    })
 }
 
 #[no_mangle]
@@ -271,17 +281,21 @@ pub extern "C" fn monika_ring_buffer_latest_timestamp(
     ptr: *const NativeCandleRingBuffer,
     out_ts: *mut i64,
 ) -> i32 {
-    if ptr.is_null() || out_ts.is_null() {
-        return -1;
-    }
-    let buf = unsafe { &*ptr };
-    match buf.latest_timestamp() {
-        Some(ts) => {
-            unsafe { *out_ts = ts; }
-            0
+    crate::error::ffi_guard(-1, || {
+        if ptr.is_null() || out_ts.is_null() {
+            return -1;
         }
-        None => -1,
-    }
+        let buf = unsafe { &*ptr };
+        match buf.latest_timestamp() {
+            Some(ts) => {
+                unsafe {
+                    *out_ts = ts;
+                }
+                0
+            }
+            None => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -294,14 +308,16 @@ pub extern "C" fn monika_ring_buffer_append_or_update(
     close: f64,
     volume: f64,
 ) -> i32 {
-    if ptr.is_null() {
-        return -1;
-    }
-    let buf = unsafe { &mut *ptr };
-    match buf.append_or_update(timestamp, open, high, low, close, volume) {
-        Ok(()) => 0,
-        Err(_) => -1,
-    }
+    crate::error::ffi_guard(-1, || {
+        if ptr.is_null() {
+            return -1;
+        }
+        let buf = unsafe { &mut *ptr };
+        match buf.append_or_update(timestamp, open, high, low, close, volume) {
+            Ok(()) => 0,
+            Err(_) => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -311,11 +327,13 @@ pub extern "C" fn monika_ring_buffer_get_latest_candles(
     out_candles_ptr: *mut Candle,
     max_out: usize,
 ) -> usize {
-    if ptr.is_null() || out_candles_ptr.is_null() || max_out == 0 {
-        return 0;
-    }
-    let buf = unsafe { &*ptr };
-    buf.copy_latest_candles(count, out_candles_ptr, max_out)
+    crate::error::ffi_guard(0, || {
+        if ptr.is_null() || out_candles_ptr.is_null() || max_out == 0 {
+            return 0;
+        }
+        let buf = unsafe { &*ptr };
+        buf.copy_latest_candles(count, out_candles_ptr, max_out)
+    })
 }
 
 #[no_mangle]
@@ -331,20 +349,22 @@ pub extern "C" fn monika_ring_buffer_get_latest_arrays(
     out_volumes: *mut f64,
     max_out: usize,
 ) -> usize {
-    if ptr.is_null() || max_out == 0 {
-        return 0;
-    }
-    let buf = unsafe { &*ptr };
-    buf.copy_latest_arrays(
-        count,
-        out_timestamps,
-        out_opens,
-        out_highs,
-        out_lows,
-        out_closes,
-        out_volumes,
-        max_out,
-    )
+    crate::error::ffi_guard(0, || {
+        if ptr.is_null() || max_out == 0 {
+            return 0;
+        }
+        let buf = unsafe { &*ptr };
+        buf.copy_latest_arrays(
+            count,
+            out_timestamps,
+            out_opens,
+            out_highs,
+            out_lows,
+            out_closes,
+            out_volumes,
+            max_out,
+        )
+    })
 }
 
 #[cfg(test)]

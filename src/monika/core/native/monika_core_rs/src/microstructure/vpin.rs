@@ -40,9 +40,10 @@ pub extern "C" fn monika_vpin_fractional_f64(
     bucket_volume: f64,
     n_buckets: usize,
 ) -> f64 {
-    if prices_ptr.is_null() || volumes_ptr.is_null() || len < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() || n_buckets == 0 {
-        return f64::NAN;
-    }
+    crate::error::ffi_guard(f64::NAN, || {
+        if prices_ptr.is_null() || volumes_ptr.is_null() || len < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() || n_buckets == 0 {
+            return f64::NAN;
+        }
     let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
     let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
 
@@ -120,6 +121,7 @@ pub extern "C" fn monika_vpin_fractional_f64(
         return f64::NAN;
     }
     (sum_imb / denom).clamp(0.0, 1.0)
+    })
 }
 
 #[cfg(test)]

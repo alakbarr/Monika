@@ -42,7 +42,8 @@ pub extern "C" fn monika_find_swings_f64(
     out_high_mask: *mut u8,
     out_low_mask: *mut u8,
 ) -> i32 {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || out_high_mask.is_null()
         || out_low_mask.is_null()
@@ -117,6 +118,7 @@ pub extern "C" fn monika_find_swings_f64(
         }
     }
     0
+    })
 }
 
 // ============================================================================
@@ -173,7 +175,8 @@ pub extern "C" fn monika_find_swing_pivots_f64(
     out_types: *mut u8,
     out_prices: *mut f64,
 ) -> isize {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || out_indices.is_null()
         || out_types.is_null()
@@ -254,6 +257,7 @@ pub extern "C" fn monika_find_swing_pivots_f64(
         }
     }
     count as isize
+    })
 }
 
 #[cfg(test)]

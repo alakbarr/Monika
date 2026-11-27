@@ -85,23 +85,25 @@ pub extern "C" fn monika_solve_risk_parity_f64(
     max_iter: usize,
     out_weights_ptr: *mut f64,
 ) -> i32 {
-    if cov_ptr.is_null() || out_weights_ptr.is_null() || n == 0 {
-        return -1;
-    }
-    let Some(cov_len) = n.checked_mul(n) else {
-        return -1;
-    };
-
-    let cov = unsafe { slice::from_raw_parts(cov_ptr, cov_len) };
-    let out_weights = unsafe { slice::from_raw_parts_mut(out_weights_ptr, n) };
-
-    match solve_risk_parity(cov, n, max_iter) {
-        Ok(weights) => {
-            out_weights.copy_from_slice(&weights);
-            0
+    crate::error::ffi_guard(-1, || {
+        if cov_ptr.is_null() || out_weights_ptr.is_null() || n == 0 {
+            return -1;
         }
-        Err(_) => -1,
-    }
+        let Some(cov_len) = n.checked_mul(n) else {
+            return -1;
+        };
+
+        let cov = unsafe { slice::from_raw_parts(cov_ptr, cov_len) };
+        let out_weights = unsafe { slice::from_raw_parts_mut(out_weights_ptr, n) };
+
+        match solve_risk_parity(cov, n, max_iter) {
+            Ok(weights) => {
+                out_weights.copy_from_slice(&weights);
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

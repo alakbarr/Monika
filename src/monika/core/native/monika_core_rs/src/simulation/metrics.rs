@@ -158,8 +158,12 @@ pub fn compute_performance_summary(
         }
         variance /= (n - 1) as f64;
     }
-    let std_return = if variance > 0.0 { variance.sqrt() } else { 1e-6 };
-    let per_trade_sharpe = mean_return / std_return;
+    let (std_return, per_trade_sharpe) = if variance > 0.0 {
+        let std_ret = variance.sqrt();
+        (std_ret, mean_return / std_ret)
+    } else {
+        (0.0, 0.0)
+    };
 
     let total_pnl_pct = (equity - 1.0) * 100.0;
     let calmar_ratio = if max_dd > 0.01 {
@@ -195,26 +199,28 @@ pub extern "C" fn monika_sim_performance_summary_f64(
     len: usize,
     out_metrics: *mut PerformanceSummaryMetrics,
 ) -> i32 {
-    if returns.is_null()
-        || out_metrics.is_null()
-        || len == 0
-        || len > (i32::MAX as usize)
-        || len > (isize::MAX as usize) / std::mem::size_of::<f64>()
-    {
-        return -1;
-    }
-
-    let ret_slice = unsafe { std::slice::from_raw_parts(returns, len) };
-
-    match compute_performance_summary(ret_slice) {
-        Ok(metrics) => {
-            unsafe {
-                *out_metrics = metrics;
-            }
-            0
+    crate::error::ffi_guard(-1, || {
+        if returns.is_null()
+            || out_metrics.is_null()
+            || len == 0
+            || len > (i32::MAX as usize)
+            || len > (isize::MAX as usize) / std::mem::size_of::<f64>()
+        {
+            return -1;
         }
-        Err(_) => -1,
-    }
+
+        let ret_slice = unsafe { std::slice::from_raw_parts(returns, len) };
+
+        match compute_performance_summary(ret_slice) {
+            Ok(metrics) => {
+                unsafe {
+                    *out_metrics = metrics;
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -225,29 +231,31 @@ pub extern "C" fn monika_sim_equity_and_drawdown_f64(
     out_drawdown: *mut f64,
     out_max_dd: *mut f64,
 ) -> i32 {
-    if returns.is_null()
-        || out_equity.is_null()
-        || out_drawdown.is_null()
-        || out_max_dd.is_null()
-        || len == 0
-        || len > (isize::MAX as usize) / std::mem::size_of::<f64>()
-    {
-        return -1;
-    }
-
-    let ret_slice = unsafe { std::slice::from_raw_parts(returns, len) };
-    let eq_slice = unsafe { std::slice::from_raw_parts_mut(out_equity, len) };
-    let dd_slice = unsafe { std::slice::from_raw_parts_mut(out_drawdown, len) };
-
-    match compute_equity_and_drawdown(ret_slice, eq_slice, dd_slice) {
-        Ok(max_dd) => {
-            unsafe {
-                *out_max_dd = max_dd;
-            }
-            0
+    crate::error::ffi_guard(-1, || {
+        if returns.is_null()
+            || out_equity.is_null()
+            || out_drawdown.is_null()
+            || out_max_dd.is_null()
+            || len == 0
+            || len > (isize::MAX as usize) / std::mem::size_of::<f64>()
+        {
+            return -1;
         }
-        Err(_) => -1,
-    }
+
+        let ret_slice = unsafe { std::slice::from_raw_parts(returns, len) };
+        let eq_slice = unsafe { std::slice::from_raw_parts_mut(out_equity, len) };
+        let dd_slice = unsafe { std::slice::from_raw_parts_mut(out_drawdown, len) };
+
+        match compute_equity_and_drawdown(ret_slice, eq_slice, dd_slice) {
+            Ok(max_dd) => {
+                unsafe {
+                    *out_max_dd = max_dd;
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -299,7 +307,10 @@ mod tests {
 
         // Empty, single all-win, all-zero, all-loss branches
         assert_eq!(compute_performance_summary(&[]).unwrap().total_trades, 0);
-        assert_eq!(compute_performance_summary(&[0.05]).unwrap().profit_factor, 10.0);
+        let single = compute_performance_summary(&[0.05]).unwrap();
+        assert_eq!(single.profit_factor, 10.0);
+        assert_eq!(single.std_return, 0.0);
+        assert_eq!(single.per_trade_sharpe, 0.0);
         assert_eq!(compute_performance_summary(&[0.0, 0.0]).unwrap().profit_factor, 0.0);
         assert!((compute_performance_summary(&[-0.05, -0.05]).unwrap().calmar_ratio + 1.0).abs() < 1e-12);
         assert_eq!(compute_performance_summary(&[-0.00005]).unwrap().calmar_ratio, 0.0);

@@ -239,7 +239,8 @@ pub extern "C" fn monika_solve_turnover_aware_f64(
     max_iter: usize,
     out_weights_ptr: *mut f64,
 ) -> i32 {
-    if returns_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if returns_ptr.is_null()
         || cov_ptr.is_null()
         || w_prev_ptr.is_null()
         || asset_bounds_ptr.is_null()
@@ -281,6 +282,7 @@ pub extern "C" fn monika_solve_turnover_aware_f64(
         }
         Err(_) => -1,
     }
+    })
 }
 
 #[cfg(test)]

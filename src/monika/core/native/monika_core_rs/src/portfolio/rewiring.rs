@@ -169,29 +169,31 @@ pub extern "C" fn monika_correlation_rewiring_f64(
     min_peers: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if returns_ptr.is_null() || out_ptr.is_null() || n_rows == 0 || n_cols == 0 {
-        return -1;
-    }
-    let Some(total) = n_rows.checked_mul(n_cols) else {
-        return -1;
-    };
-    let returns = unsafe { std::slice::from_raw_parts(returns_ptr, total) };
-    let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, total) };
-    match correlation_rewiring(
-        returns,
-        n_rows,
-        n_cols,
-        event_window,
-        calm_window,
-        min_coverage,
-        min_peers,
-    ) {
-        Ok(res) => {
-            out.copy_from_slice(&res);
-            0
+    crate::error::ffi_guard(-1, || {
+        if returns_ptr.is_null() || out_ptr.is_null() || n_rows == 0 || n_cols == 0 {
+            return -1;
         }
-        Err(_) => -1,
-    }
+        let Some(total) = n_rows.checked_mul(n_cols) else {
+            return -1;
+        };
+        let returns = unsafe { std::slice::from_raw_parts(returns_ptr, total) };
+        let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, total) };
+        match correlation_rewiring(
+            returns,
+            n_rows,
+            n_cols,
+            event_window,
+            calm_window,
+            min_coverage,
+            min_peers,
+        ) {
+            Ok(res) => {
+                out.copy_from_slice(&res);
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -45,9 +45,10 @@ pub extern "C" fn monika_yang_zhang_f64(
     window: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    let Some(min_len) = window.checked_add(1) else {
-        return -1;
-    };
+    crate::error::ffi_guard(-1, || {
+        let Some(min_len) = window.checked_add(1) else {
+            return -1;
+        };
     if opens_ptr.is_null()
         || highs_ptr.is_null()
         || lows_ptr.is_null()
@@ -146,6 +147,7 @@ pub extern "C" fn monika_yang_zhang_f64(
     }
 
     0
+    })
 }
 
 #[cfg(test)]

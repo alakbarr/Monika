@@ -76,9 +76,10 @@ pub extern "C" fn monika_rsi_f64(
     period: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    let Some(min_len) = period.checked_add(1) else {
-        return -1;
-    };
+    crate::error::ffi_guard(-1, || {
+        let Some(min_len) = period.checked_add(1) else {
+            return -1;
+        };
     if arr_ptr.is_null() || out_ptr.is_null() || len < min_len || period == 0 {
         return -1;
     }
@@ -126,6 +127,7 @@ pub extern "C" fn monika_rsi_f64(
         out[t] = rsi_from_avgs(curr_up, curr_dn);
     }
     0
+    })
 }
 
 // ============================================================================
@@ -178,7 +180,8 @@ pub extern "C" fn monika_stochastic_f64(
     out_k_ptr: *mut f64,
     out_d_ptr: *mut f64,
 ) -> i32 {
-    if highs_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
         || out_k_ptr.is_null()
@@ -245,6 +248,7 @@ pub extern "C" fn monika_stochastic_f64(
     }
 
     0
+    })
 }
 
 // ============================================================================
@@ -303,7 +307,8 @@ pub extern "C" fn monika_macd_f64(
     out_signal_ptr: *mut f64,
     out_hist_ptr: *mut f64,
 ) -> i32 {
-    if closes_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if closes_ptr.is_null()
         || out_macd_ptr.is_null()
         || out_signal_ptr.is_null()
         || out_hist_ptr.is_null()
@@ -345,6 +350,7 @@ pub extern "C" fn monika_macd_f64(
     }
 
     0
+    })
 }
 
 #[cfg(test)]

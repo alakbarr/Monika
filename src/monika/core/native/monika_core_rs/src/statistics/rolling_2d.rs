@@ -235,21 +235,23 @@ pub extern "C" fn monika_ts_op_2d_f64(
     op_code: u32,
     out_ptr: *mut f64,
 ) -> i32 {
-    if data_ptr.is_null() || out_ptr.is_null() || n_rows == 0 || n_cols == 0 {
-        return -1;
-    }
-    let Some(total) = n_rows.checked_mul(n_cols) else {
-        return -1;
-    };
-    let data = unsafe { std::slice::from_raw_parts(data_ptr, total) };
-    let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, total) };
-    match ts_op_2d(data, n_rows, n_cols, window, op_code) {
-        Ok(res) => {
-            out.copy_from_slice(&res);
-            0
+    crate::error::ffi_guard(-1, || {
+        if data_ptr.is_null() || out_ptr.is_null() || n_rows == 0 || n_cols == 0 {
+            return -1;
         }
-        Err(_) => -1,
-    }
+        let Some(total) = n_rows.checked_mul(n_cols) else {
+            return -1;
+        };
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, total) };
+        let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, total) };
+        match ts_op_2d(data, n_rows, n_cols, window, op_code) {
+            Ok(res) => {
+                out.copy_from_slice(&res);
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -262,22 +264,24 @@ pub extern "C" fn monika_ts_pair_2d_f64(
     op_code: u32,
     out_ptr: *mut f64,
 ) -> i32 {
-    if x_ptr.is_null() || y_ptr.is_null() || out_ptr.is_null() || n_rows == 0 || n_cols == 0 {
-        return -1;
-    }
-    let Some(total) = n_rows.checked_mul(n_cols) else {
-        return -1;
-    };
-    let x = unsafe { std::slice::from_raw_parts(x_ptr, total) };
-    let y = unsafe { std::slice::from_raw_parts(y_ptr, total) };
-    let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, total) };
-    match ts_pair_2d(x, y, n_rows, n_cols, window, op_code) {
-        Ok(res) => {
-            out.copy_from_slice(&res);
-            0
+    crate::error::ffi_guard(-1, || {
+        if x_ptr.is_null() || y_ptr.is_null() || out_ptr.is_null() || n_rows == 0 || n_cols == 0 {
+            return -1;
         }
-        Err(_) => -1,
-    }
+        let Some(total) = n_rows.checked_mul(n_cols) else {
+            return -1;
+        };
+        let x = unsafe { std::slice::from_raw_parts(x_ptr, total) };
+        let y = unsafe { std::slice::from_raw_parts(y_ptr, total) };
+        let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, total) };
+        match ts_pair_2d(x, y, n_rows, n_cols, window, op_code) {
+            Ok(res) => {
+                out.copy_from_slice(&res);
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -289,23 +293,25 @@ pub extern "C" fn monika_ts_resi_rsqr_f64(
     out_resi_ptr: *mut f64,
     out_rsqr_ptr: *mut f64,
 ) -> i32 {
-    if data_ptr.is_null() || out_resi_ptr.is_null() || out_rsqr_ptr.is_null() || n_rows == 0 || n_cols == 0 {
-        return -1;
-    }
-    let Some(total) = n_rows.checked_mul(n_cols) else {
-        return -1;
-    };
-    let data = unsafe { std::slice::from_raw_parts(data_ptr, total) };
-    let out_resi = unsafe { std::slice::from_raw_parts_mut(out_resi_ptr, total) };
-    let out_rsqr = unsafe { std::slice::from_raw_parts_mut(out_rsqr_ptr, total) };
-    match ts_resi_rsqr_2d(data, n_rows, n_cols, window) {
-        Ok((resi, rsqr)) => {
-            out_resi.copy_from_slice(&resi);
-            out_rsqr.copy_from_slice(&rsqr);
-            0
+    crate::error::ffi_guard(-1, || {
+        if data_ptr.is_null() || out_resi_ptr.is_null() || out_rsqr_ptr.is_null() || n_rows == 0 || n_cols == 0 {
+            return -1;
         }
-        Err(_) => -1,
-    }
+        let Some(total) = n_rows.checked_mul(n_cols) else {
+            return -1;
+        };
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, total) };
+        let out_resi = unsafe { std::slice::from_raw_parts_mut(out_resi_ptr, total) };
+        let out_rsqr = unsafe { std::slice::from_raw_parts_mut(out_rsqr_ptr, total) };
+        match ts_resi_rsqr_2d(data, n_rows, n_cols, window) {
+            Ok((resi, rsqr)) => {
+                out_resi.copy_from_slice(&resi);
+                out_rsqr.copy_from_slice(&rsqr);
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

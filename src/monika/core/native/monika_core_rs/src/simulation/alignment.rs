@@ -58,27 +58,29 @@ pub extern "C" fn monika_sim_align_timeframes_i64(
     secondary_len: usize,
     out_indices: *mut i64,
 ) -> i32 {
-    if primary_times.is_null()
-        || secondary_times.is_null()
-        || out_indices.is_null()
-        || primary_len == 0
-        || secondary_len == 0
-    {
-        return -1;
-    }
-
-    let p_slice = unsafe { std::slice::from_raw_parts(primary_times, primary_len) };
-    let s_slice = unsafe { std::slice::from_raw_parts(secondary_times, secondary_len) };
-
-    match align_monotonic_timestamps(p_slice, s_slice) {
-        Ok(aligned) => {
-            unsafe {
-                std::ptr::copy_nonoverlapping(aligned.as_ptr(), out_indices, primary_len);
-            }
-            0
+    crate::error::ffi_guard(-1, || {
+        if primary_times.is_null()
+            || secondary_times.is_null()
+            || out_indices.is_null()
+            || primary_len == 0
+            || secondary_len == 0
+        {
+            return -1;
         }
-        Err(_) => -1,
-    }
+
+        let p_slice = unsafe { std::slice::from_raw_parts(primary_times, primary_len) };
+        let s_slice = unsafe { std::slice::from_raw_parts(secondary_times, secondary_len) };
+
+        match align_monotonic_timestamps(p_slice, s_slice) {
+            Ok(aligned) => {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(aligned.as_ptr(), out_indices, primary_len);
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

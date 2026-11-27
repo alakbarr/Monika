@@ -27,6 +27,18 @@ impl std::error::Error for MonikaError {}
 
 pub type Result<T> = std::result::Result<T, MonikaError>;
 
+/// Wrap a C-ABI boundary closure so no Rust panic can unwind into FFI callers.
+#[inline]
+pub fn ffi_guard<T, F>(fallback: T, f: F) -> T
+where
+    F: FnOnce() -> T,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(val) => val,
+        Err(_) => fallback,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,6 +61,17 @@ mod tests {
             assert_eq!(err, cloned);
             assert!(format!("{err:?}").len() > 0);
             assert!(err.source().is_none());
+        }
+    }
+
+    #[test]
+    fn test_ffi_guard_catches_panic_and_preserves_ok() {
+        assert_eq!(ffi_guard(-1, || 0), 0);
+        assert_eq!(ffi_guard(99, || 42), 42);
+        #[cfg(not(monika_crt_shim))]
+        {
+            let panicked = ffi_guard(-1, || -> i32 { panic!("simulated ffi panic") });
+            assert_eq!(panicked, -1);
         }
     }
 }

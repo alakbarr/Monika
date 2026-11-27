@@ -178,10 +178,10 @@ pub fn validate_sl_tp(
 
 #[no_mangle]
 pub extern "C" fn monika_risk_round_lot_down_f64(raw: f64, step: f64) -> f64 {
-    match round_lot_down(raw, step) {
+    crate::error::ffi_guard(0.0, || match round_lot_down(raw, step) {
         Ok(v) => v,
         Err(_) => 0.0,
-    }
+    })
 }
 
 #[no_mangle]
@@ -195,29 +195,31 @@ pub extern "C" fn monika_risk_calculate_lots_f64(
     max_lot: f64,
     out_lots: *mut f64,
 ) -> i32 {
-    if out_lots.is_null()
-        || !lot_step.is_finite()
-        || lot_step <= 0.0
-        || !min_lot.is_finite()
-        || min_lot < 0.0
-        || !max_lot.is_finite()
-        || max_lot < 0.0
-    {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if out_lots.is_null()
+            || !lot_step.is_finite()
+            || lot_step <= 0.0
+            || !min_lot.is_finite()
+            || min_lot < 0.0
+            || !max_lot.is_finite()
+            || max_lot < 0.0
+        {
+            return -1;
+        }
 
-    match calculate_raw_lots(equity, risk_pct, sl_distance_pips, pip_val_per_lot) {
-        Ok(raw_lots) => match quantize_and_clamp_lots(raw_lots, lot_step, min_lot, max_lot) {
-            Ok(clamped) => {
-                unsafe {
-                    *out_lots = clamped;
+        match calculate_raw_lots(equity, risk_pct, sl_distance_pips, pip_val_per_lot) {
+            Ok(raw_lots) => match quantize_and_clamp_lots(raw_lots, lot_step, min_lot, max_lot) {
+                Ok(clamped) => {
+                    unsafe {
+                        *out_lots = clamped;
+                    }
+                    0
                 }
-                0
-            }
+                Err(_) => -1,
+            },
             Err(_) => -1,
-        },
-        Err(_) => -1,
-    }
+        }
+    })
 }
 
 #[no_mangle]
@@ -231,21 +233,23 @@ pub extern "C" fn monika_risk_validate_sl_tp_f64(
     out_sl_pips: *mut f64,
     out_rr: *mut f64,
 ) -> i32 {
-    if out_sl_price.is_null() || out_sl_pips.is_null() || out_rr.is_null() {
-        return -1;
-    }
-
-    match validate_sl_tp(direction, entry, sl, tp, pip_size) {
-        Ok((sl_price, sl_pips, rr)) => {
-            unsafe {
-                *out_sl_price = sl_price;
-                *out_sl_pips = sl_pips;
-                *out_rr = rr;
-            }
-            0
+    crate::error::ffi_guard(-1, || {
+        if out_sl_price.is_null() || out_sl_pips.is_null() || out_rr.is_null() {
+            return -1;
         }
-        Err(_) => -1,
-    }
+
+        match validate_sl_tp(direction, entry, sl, tp, pip_size) {
+            Ok((sl_price, sl_pips, rr)) => {
+                unsafe {
+                    *out_sl_price = sl_price;
+                    *out_sl_pips = sl_pips;
+                    *out_rr = rr;
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -358,44 +358,46 @@ pub extern "C" fn monika_sim_trade_outcome_f64(
     candle_len: usize,
     out_outcome: *mut SimulatedTradeOutcome,
 ) -> i32 {
-    if opens.is_null()
-        || highs.is_null()
-        || lows.is_null()
-        || closes.is_null()
-        || timestamps.is_null()
-        || out_outcome.is_null()
-        || candle_len == 0
-    {
-        return -1;
-    }
-
-    let o_slice = unsafe { std::slice::from_raw_parts(opens, candle_len) };
-    let h_slice = unsafe { std::slice::from_raw_parts(highs, candle_len) };
-    let l_slice = unsafe { std::slice::from_raw_parts(lows, candle_len) };
-    let c_slice = unsafe { std::slice::from_raw_parts(closes, candle_len) };
-    let t_slice = unsafe { std::slice::from_raw_parts(timestamps, candle_len) };
-
-    match simulate_single_trade_outcome(
-        direction,
-        entry_price,
-        sl,
-        tp,
-        slippage_cost,
-        max_hold_bars,
-        o_slice,
-        h_slice,
-        l_slice,
-        c_slice,
-        t_slice,
-    ) {
-        Ok(outcome) => {
-            unsafe {
-                *out_outcome = outcome;
-            }
-            0
+    crate::error::ffi_guard(-1, || {
+        if opens.is_null()
+            || highs.is_null()
+            || lows.is_null()
+            || closes.is_null()
+            || timestamps.is_null()
+            || out_outcome.is_null()
+            || candle_len == 0
+        {
+            return -1;
         }
-        Err(_) => -1,
-    }
+
+        let o_slice = unsafe { std::slice::from_raw_parts(opens, candle_len) };
+        let h_slice = unsafe { std::slice::from_raw_parts(highs, candle_len) };
+        let l_slice = unsafe { std::slice::from_raw_parts(lows, candle_len) };
+        let c_slice = unsafe { std::slice::from_raw_parts(closes, candle_len) };
+        let t_slice = unsafe { std::slice::from_raw_parts(timestamps, candle_len) };
+
+        match simulate_single_trade_outcome(
+            direction,
+            entry_price,
+            sl,
+            tp,
+            slippage_cost,
+            max_hold_bars,
+            o_slice,
+            h_slice,
+            l_slice,
+            c_slice,
+            t_slice,
+        ) {
+            Ok(outcome) => {
+                unsafe {
+                    *out_outcome = outcome;
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -416,57 +418,59 @@ pub extern "C" fn monika_sim_batch_trade_outcomes_f64(
     candle_len: usize,
     out_outcomes: *mut SimulatedTradeOutcome,
 ) -> i32 {
-    if directions.is_null()
-        || signal_bar_indices.is_null()
-        || entry_prices.is_null()
-        || sls.is_null()
-        || tps.is_null()
-        || opens.is_null()
-        || highs.is_null()
-        || lows.is_null()
-        || closes.is_null()
-        || timestamps.is_null()
-        || out_outcomes.is_null()
-        || trades_len == 0
-        || candle_len == 0
-    {
-        return -1;
-    }
-
-    let dir_slice = unsafe { std::slice::from_raw_parts(directions, trades_len) };
-    let sig_slice = unsafe { std::slice::from_raw_parts(signal_bar_indices, trades_len) };
-    let ep_slice = unsafe { std::slice::from_raw_parts(entry_prices, trades_len) };
-    let sl_slice = unsafe { std::slice::from_raw_parts(sls, trades_len) };
-    let tp_slice = unsafe { std::slice::from_raw_parts(tps, trades_len) };
-
-    let o_slice = unsafe { std::slice::from_raw_parts(opens, candle_len) };
-    let h_slice = unsafe { std::slice::from_raw_parts(highs, candle_len) };
-    let l_slice = unsafe { std::slice::from_raw_parts(lows, candle_len) };
-    let c_slice = unsafe { std::slice::from_raw_parts(closes, candle_len) };
-    let t_slice = unsafe { std::slice::from_raw_parts(timestamps, candle_len) };
-
-    match simulate_batch_trade_outcomes(
-        dir_slice,
-        sig_slice,
-        ep_slice,
-        sl_slice,
-        tp_slice,
-        slippage_cost,
-        max_hold_bars,
-        o_slice,
-        h_slice,
-        l_slice,
-        c_slice,
-        t_slice,
-    ) {
-        Ok(outcomes) => {
-            unsafe {
-                std::ptr::copy_nonoverlapping(outcomes.as_ptr(), out_outcomes, trades_len);
-            }
-            0
+    crate::error::ffi_guard(-1, || {
+        if directions.is_null()
+            || signal_bar_indices.is_null()
+            || entry_prices.is_null()
+            || sls.is_null()
+            || tps.is_null()
+            || opens.is_null()
+            || highs.is_null()
+            || lows.is_null()
+            || closes.is_null()
+            || timestamps.is_null()
+            || out_outcomes.is_null()
+            || trades_len == 0
+            || candle_len == 0
+        {
+            return -1;
         }
-        Err(_) => -1,
-    }
+
+        let dir_slice = unsafe { std::slice::from_raw_parts(directions, trades_len) };
+        let sig_slice = unsafe { std::slice::from_raw_parts(signal_bar_indices, trades_len) };
+        let ep_slice = unsafe { std::slice::from_raw_parts(entry_prices, trades_len) };
+        let sl_slice = unsafe { std::slice::from_raw_parts(sls, trades_len) };
+        let tp_slice = unsafe { std::slice::from_raw_parts(tps, trades_len) };
+
+        let o_slice = unsafe { std::slice::from_raw_parts(opens, candle_len) };
+        let h_slice = unsafe { std::slice::from_raw_parts(highs, candle_len) };
+        let l_slice = unsafe { std::slice::from_raw_parts(lows, candle_len) };
+        let c_slice = unsafe { std::slice::from_raw_parts(closes, candle_len) };
+        let t_slice = unsafe { std::slice::from_raw_parts(timestamps, candle_len) };
+
+        match simulate_batch_trade_outcomes(
+            dir_slice,
+            sig_slice,
+            ep_slice,
+            sl_slice,
+            tp_slice,
+            slippage_cost,
+            max_hold_bars,
+            o_slice,
+            h_slice,
+            l_slice,
+            c_slice,
+            t_slice,
+        ) {
+            Ok(outcomes) => {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(outcomes.as_ptr(), out_outcomes, trades_len);
+                }
+                0
+            }
+            Err(_) => -1,
+        }
+    })
 }
 
 #[cfg(test)]

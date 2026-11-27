@@ -54,7 +54,8 @@ pub extern "C" fn monika_cscv_pbo_from_chunks_f64(
     half_s: usize,
     out_oos_ranks_ptr: *mut f64,
 ) -> isize {
-    if chunk_sums_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if chunk_sums_ptr.is_null()
         || chunk_sq_sums_ptr.is_null()
         || chunk_counts_ptr.is_null()
         || is_combos_ptr.is_null()
@@ -178,6 +179,7 @@ pub extern "C" fn monika_cscv_pbo_from_chunks_f64(
     }
 
     underperforming
+    })
 }
 
 #[cfg(test)]

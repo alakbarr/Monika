@@ -34,9 +34,10 @@ pub extern "C" fn monika_atr_f64(
     period: usize,
     out_ptr: *mut f64,
 ) -> i32 {
-    if highs_ptr.is_null() || lows_ptr.is_null() || closes_ptr.is_null() || out_ptr.is_null() || len < period || period == 0 {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if highs_ptr.is_null() || lows_ptr.is_null() || closes_ptr.is_null() || out_ptr.is_null() || len < period || period == 0 {
+            return -1;
+        }
     let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
     let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
     let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
@@ -89,6 +90,7 @@ pub extern "C" fn monika_atr_f64(
         }
     }
     0
+    })
 }
 
 // ============================================================================
@@ -144,7 +146,8 @@ pub extern "C" fn monika_bollinger_bands_f64(
     out_upper_ptr: *mut f64,
     out_lower_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null()
+    crate::error::ffi_guard(-1, || {
+        if arr_ptr.is_null()
         || out_mid_ptr.is_null()
         || out_upper_ptr.is_null()
         || out_lower_ptr.is_null()
@@ -199,6 +202,7 @@ pub extern "C" fn monika_bollinger_bands_f64(
         out_lower[i] = mean - num_std * std;
     }
     0
+    })
 }
 
 // ============================================================================
@@ -260,9 +264,10 @@ pub extern "C" fn monika_adx_f64(
     out_plus_di_ptr: *mut f64,
     out_minus_di_ptr: *mut f64,
 ) -> i32 {
-    let Some(min_len) = period.checked_mul(2) else {
-        return -1;
-    };
+    crate::error::ffi_guard(-1, || {
+        let Some(min_len) = period.checked_mul(2) else {
+            return -1;
+        };
     if highs_ptr.is_null()
         || lows_ptr.is_null()
         || closes_ptr.is_null()
@@ -372,6 +377,7 @@ pub extern "C" fn monika_adx_f64(
     }
 
     0
+    })
 }
 
 #[cfg(test)]

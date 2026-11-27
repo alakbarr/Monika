@@ -14,6 +14,7 @@ import monika.core.native._indicators_ffi as _indicators_ffi
 import monika.core.native._portfolio_ffi as _portfolio_ffi
 import monika.core.native._risk_ffi as _risk_ffi
 import monika.core.native._smc_ffi as _smc_ffi
+import monika.core.native._stats_ffi as _stats_ffi
 from monika.core.native._ffi_loader import (
     CCircuitBreakerStatus,
     CPerformanceSummaryMetrics,
@@ -88,6 +89,10 @@ from monika.core.native._smc_ffi import (
     find_swings_f64,
     find_wick_fvg_f64,
 )
+from monika.core.native._stats_ffi import (
+    average_ranks_f64,
+    kendall_tau_f64,
+)
 
 if TYPE_CHECKING:
     from monika.core.native._ffi_loader import (
@@ -97,7 +102,7 @@ if TYPE_CHECKING:
     )
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
-_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi)
+_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi)
 
 __all__ = [
     "CCircuitBreakerStatus",
@@ -109,6 +114,7 @@ __all__ = [
     "_load_library_unlocked",
     "adx_f64",
     "atr_f64",
+    "average_ranks_f64",
     "bollinger_bands_f64",
     "correlation_edge_density_f64",
     "correlation_rewiring_f64",
@@ -128,6 +134,7 @@ __all__ = [
     "find_wick_fvg_f64",
     "is_rust_accelerator_available",
     "keltner_channels_f64",
+    "kendall_tau_f64",
     "kyle_lambda_ols_f64",
     "logger",
     "macd_f64",

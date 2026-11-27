@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 
+from monika.core.native.rust_bridge import average_ranks_f64, kendall_tau_f64
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -39,23 +41,29 @@ def _kendall_tau_numpy(x: np.ndarray, y: np.ndarray) -> float:
     return float((concordant - discordant) / total_pairs)
 
 
+_ORIG_KENDALL_TAU_NUMPY = _kendall_tau_numpy
+
+
 def empirical_cdf(series: pd.Series | np.ndarray) -> np.ndarray:
     """
     Transforms continuous asset returns into uniform marginals in (0, 1)
     using the empirical cumulative distribution function (rank / (N + 1)).
     """
     arr = np.asarray(series, dtype=np.float64)
-    valid_mask = ~np.isnan(arr)
-    n = np.sum(valid_mask)
+    valid_mask = np.isfinite(arr)
+    n = int(np.sum(valid_mask))
     if n < 5:
         return np.full_like(arr, np.nan)
 
-    import pandas as pd
+    valid_vals = arr[valid_mask]
+    ranks = average_ranks_f64(valid_vals)
+    if ranks is None:
+        import pandas as pd
 
-    ranks = pd.Series(arr[valid_mask]).rank(method="average").to_numpy(dtype=np.float64)
+        ranks = pd.Series(valid_vals).rank(method="average").to_numpy(dtype=np.float64)
     # Avoid exact 0.0 or 1.0 for numerical safety in log / power transforms
     u_valid = (ranks - 0.5) / n
-    out = np.full_like(arr, np.nan)
+    out = np.full(arr.shape, np.nan, dtype=np.float64)
     out[valid_mask] = u_valid
     return out
 
@@ -138,7 +146,14 @@ def fit_copula_from_tau(
     if np.sum(valid) < 10:
         return (0.0, 0.0)
 
-    tau = _kendall_tau_numpy(u_arr[valid], v_arr[valid])
+    u_valid = u_arr[valid]
+    v_valid = v_arr[valid]
+    if _kendall_tau_numpy is _ORIG_KENDALL_TAU_NUMPY:
+        tau = kendall_tau_f64(u_valid, v_valid)
+        if tau is None:
+            tau = _kendall_tau_numpy(u_valid, v_valid)
+    else:
+        tau = _kendall_tau_numpy(u_valid, v_valid)
     if np.isnan(tau):
         tau = 0.0
 

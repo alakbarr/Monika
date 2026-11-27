@@ -101,22 +101,24 @@ pub extern "C" fn monika_risk_drawdown_breaker_f64(
     daily_loss_limit_pct: f64,
     out_status: *mut CircuitBreakerStatus,
 ) -> i32 {
-    if out_status.is_null() {
-        return -1;
-    }
+    crate::error::ffi_guard(-1, || {
+        if out_status.is_null() {
+            return -1;
+        }
 
-    let status = evaluate_drawdown_breaker(
-        current_equity,
-        peak_equity,
-        daily_start_equity,
-        max_drawdown_pct,
-        daily_loss_limit_pct,
-    );
+        let status = evaluate_drawdown_breaker(
+            current_equity,
+            peak_equity,
+            daily_start_equity,
+            max_drawdown_pct,
+            daily_loss_limit_pct,
+        );
 
-    unsafe {
-        *out_status = status;
-    }
-    0
+        unsafe {
+            *out_status = status;
+        }
+        0
+    })
 }
 
 #[cfg(test)]
