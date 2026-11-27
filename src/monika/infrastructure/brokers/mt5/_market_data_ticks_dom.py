@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Any, Optional
 
+import numpy as np
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,7 +47,7 @@ async def copy_rates_range(
 
     is_datetime_range = isinstance(dt_from_broker, datetime) and isinstance(dt_to_broker, datetime)
     if is_datetime_range and (dt_to_broker - dt_from_broker) > timedelta(days=chunk_days):
-        collected_dfs = []
+        collected_rates = []
         curr_start = dt_from_broker
         while curr_start < dt_to_broker:
             curr_end = min(curr_start + timedelta(days=chunk_days), dt_to_broker)
@@ -54,14 +55,23 @@ async def copy_rates_range(
                 _md._copy_rates_range, symbol, tf_const, curr_start, curr_end, priority=_md.PRIORITY_BACKGROUND
             )
             if rates is not None and len(rates) > 0:
-                collected_dfs.append(pd.DataFrame(rates))
+                collected_rates.append(rates)
             curr_start = curr_end
             await asyncio.sleep(0)
 
-        if not collected_dfs:
+        if not collected_rates:
             _md.logger.warning(f"No OHLCV range data returned for {symbol}/{timeframe}")
             return None
-        df = pd.concat(collected_dfs, ignore_index=True).drop_duplicates(subset=["time"]).sort_values("time")
+        if all(isinstance(r, np.ndarray) and r.dtype.names is not None for r in collected_rates):
+            cat = collected_rates[0] if len(collected_rates) == 1 else np.concatenate(collected_rates)
+            _, uniq_idx = np.unique(cat["time"], return_index=True)
+            df = pd.DataFrame(cat[uniq_idx])
+        else:
+            df = (
+                pd.concat([pd.DataFrame(r) for r in collected_rates], ignore_index=True)
+                .drop_duplicates(subset=["time"])
+                .sort_values("time")
+            )
     else:
         rates = await client._run(
             _md._copy_rates_range, symbol, tf_const, dt_from_broker, dt_to_broker, priority=_md.PRIORITY_BACKGROUND

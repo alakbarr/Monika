@@ -14,9 +14,7 @@ signals, and contains zero filesystem JSON or database I/O.
 
 from __future__ import annotations
 
-import concurrent.futures
 import logging
-import os
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -27,7 +25,6 @@ import numpy as np
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
-    get_container_singleton,
     resolve_container_singleton,
 )
 import pandas as pd
@@ -38,7 +35,7 @@ from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class FactorSignal:
     """Individual alpha factor evaluation result."""
 
@@ -53,7 +50,7 @@ class FactorSignal:
     description: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class VectorFactorResult:
     """Aggregated multi-factor consensus output for an asset bar."""
 
@@ -112,7 +109,6 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
 
     def __init__(self, catalog: Optional[Dict[str, Any]] = None) -> None:
         self._catalog: Dict[str, Any] = dict(catalog) if catalog else {}
-        self._executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
 
     @classmethod
     def get_instance(cls) -> VectorFactorEngine:
@@ -122,9 +118,6 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
     @classmethod
     def reset(cls) -> None:
         with cls._LOCK:
-            existing = get_container_singleton("singleton:vector_factor_engine")
-            if existing is not None and existing._executor is not None:
-                existing._executor.shutdown(wait=False)
             clear_container_singleton("singleton:vector_factor_engine")
 
     def get_available_factors(
@@ -238,19 +231,7 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
                 logger.debug("Factor %s evaluation failed: %s", meta.name, exc)
                 return None
 
-        max_workers = min(os.cpu_count() or 4, 8)
-        if len(candidate_metas) > 4:
-            if self._executor is None:
-                self._executor = concurrent.futures.ThreadPoolExecutor(
-                    max_workers=max_workers,
-                    thread_name_prefix="AlphaZooWorker",
-                )
-            chunksize = max(1, len(candidate_metas) // (max_workers * 2))
-            factor_signals = [
-                sig for sig in self._executor.map(_eval_single, candidate_metas, chunksize=chunksize) if sig is not None
-            ]
-        else:
-            factor_signals = [sig for sig in (_eval_single(m) for m in candidate_metas) if sig is not None]
+        factor_signals = [sig for sig in (_eval_single(m) for m in candidate_metas) if sig is not None]
 
         # Separate directional signals from unsigned volatility signals
         directional_signals = [s for s in factor_signals if s.direction != "neutral_volatility"]

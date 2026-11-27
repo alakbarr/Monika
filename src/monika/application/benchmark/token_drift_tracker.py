@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger("TradingAgent.TokenDriftTracker")
 
 
-@dataclass
+@dataclass(slots=True)
 class PromptSnapshot:
     """Snapshot of a stage's prompt assembly metadata."""
 
@@ -71,7 +71,7 @@ class PromptSnapshot:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class DriftReport:
     """Audit report comparing current prompt footprint against baseline."""
 
@@ -87,24 +87,32 @@ class DriftReport:
 class TokenDriftTracker:
     """Tracks prompt token evolution and detects prompt bloat or cache breaks."""
 
-    def __init__(self, max_drift_pct: float = 15.0):
+    MAX_HISTORY_PER_STAGE: int = 500
+
+    def __init__(self, max_drift_pct: float = 15.0, max_history_per_stage: int = MAX_HISTORY_PER_STAGE):
         self.max_drift_pct = max_drift_pct
+        self._max_history_per_stage = max(1, int(max_history_per_stage))
         self._baselines: Dict[str, PromptSnapshot] = {}
         self._history: Dict[str, List[PromptSnapshot]] = {}
+        self._run_counts: Dict[str, int] = {}
+
+    def _append_history(self, stage: str, snapshot: PromptSnapshot) -> None:
+        bucket = self._history.setdefault(stage, [])
+        bucket.append(snapshot)
+        self._run_counts[stage] = self._run_counts.get(stage, 0) + 1
+        overflow = len(bucket) - self._max_history_per_stage
+        if overflow > 0:
+            del bucket[:overflow]
 
     def set_baseline(self, snapshot: PromptSnapshot) -> None:
         """Establishes golden ground-truth baseline for a stage."""
         self._baselines[snapshot.stage_name] = snapshot
-        if snapshot.stage_name not in self._history:
-            self._history[snapshot.stage_name] = []
-        self._history[snapshot.stage_name].append(snapshot)
+        self._append_history(snapshot.stage_name, snapshot)
 
     def record_run(self, snapshot: PromptSnapshot) -> DriftReport:
         """Records a new prompt snapshot and checks against baseline."""
         stage = snapshot.stage_name
-        if stage not in self._history:
-            self._history[stage] = []
-        self._history[stage].append(snapshot)
+        self._append_history(stage, snapshot)
 
         baseline = self._baselines.get(stage)
         if not baseline:
@@ -166,7 +174,7 @@ class TokenDriftTracker:
             summary[stage] = {
                 "baseline_tokens": baseline.system_prompt_tokens_est + baseline.user_prompt_tokens_est,
                 "latest_tokens": latest.system_prompt_tokens_est + latest.user_prompt_tokens_est,
-                "total_runs": len(runs),
+                "total_runs": self._run_counts.get(stage, len(runs)),
                 "surface_node_0_hash": latest.surface_node_0_hash,
             }
         return summary

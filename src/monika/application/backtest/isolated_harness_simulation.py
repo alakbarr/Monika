@@ -1,9 +1,10 @@
 import asyncio
+from collections.abc import Sequence
 import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Type, Union
 
 if TYPE_CHECKING:
     from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
@@ -15,6 +16,7 @@ import numpy as np
 
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.backtest.alpha_validation import AlphaValidation, validate_alpha
+from monika.application.backtest.isolated_harness_candle_sim import _CandlePrefixView
 from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
 from monika.application.backtest.performance_metrics import (
     compute_trade_statistics,
@@ -25,6 +27,7 @@ from monika.application.backtest.statistical_tests import (
     deflated_sharpe_ratio,
     probabilistic_sharpe_ratio,
 )
+from monika.core.native.rust_bridge import sim_align_timeframes_i64
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade, get_backtest_data_port
 from monika.domain.risk.position_sizing import get_instrument_spec
@@ -88,6 +91,29 @@ def _isolated_harness_simulation__resolve_sl_tp(
         tp = entry_price - tp_dist
 
     return sl, tp
+
+
+def _compute_aligned_lengths(
+    primary_ts: np.ndarray,
+    candles: Sequence[CandleDict],
+    tf_seconds: int,
+) -> Optional[np.ndarray]:
+    """Precompute slice lengths for each primary bar using closed-bar epoch seconds."""
+    sec_ts = np.empty(len(candles), dtype=np.int64)
+    prev_t = -1
+    for k, bar in enumerate(candles):
+        dt = _coerce_candle_dt(bar)
+        if dt is None:
+            return None
+        closed_t = int(dt.timestamp()) + tf_seconds
+        if closed_t < prev_t:
+            return None
+        sec_ts[k] = closed_t
+        prev_t = closed_t
+    aligned = sim_align_timeframes_i64(primary_ts, sec_ts)
+    if aligned is not None:
+        return aligned + 1
+    return np.searchsorted(sec_ts, primary_ts, side="right").astype(np.int64)
 
 
 async def _isolated_harness_simulation_run_simulation(
@@ -206,13 +232,26 @@ async def _isolated_harness_simulation_run_simulation(
         dtype=np.int64,
     )
 
+    primary_all_valid = bool(
+        len(primary_timestamps) > 0
+        and np.all(primary_timestamps > 0)
+        and np.all(primary_timestamps[1:] >= primary_timestamps[:-1])
+    )
+    mtf_specs: Tuple[Tuple[str, Sequence[CandleDict], int], ...] = (
+        ("m15", m15_candles, 900),
+        ("h1", h1_candles, 3600),
+        ("h4", h4_candles, 14400),
+        ("d1", d1_candles, 86400),
+        ("us500", us500_d1_candles, 86400),
+    )
+    mtf_indices: Dict[str, int] = {key: 0 for key, _, _ in mtf_specs}
+    mtf_lens: Dict[str, Optional[np.ndarray]] = {
+        key: _compute_aligned_lengths(primary_timestamps, c_list, tf_sec) if (primary_all_valid and c_list) else None
+        for key, c_list, tf_sec in mtf_specs
+    }
+
     ny_tz = ZoneInfo("America/New_York")
     i = burn_in_bars
-    m15_idx = 0
-    h1_idx = 0
-    h4_idx = 0
-    d1_idx = 0
-    us500_idx = 0
 
     while i < len(primary_candles) - 5:
         if i % 25 == 0:
@@ -237,46 +276,34 @@ async def _isolated_harness_simulation_run_simulation(
             eval_time = eval_et.astimezone(timezone.utc)
             slice_cutoff = cur_time
 
-        while (
-            m15_idx < len(m15_candles)
-            and (_coerce_candle_dt(m15_candles[m15_idx]) or slice_cutoff) + timedelta(minutes=15) <= slice_cutoff
-        ):
-            m15_idx += 1
-        while (
-            h1_idx < len(h1_candles)
-            and (_coerce_candle_dt(h1_candles[h1_idx]) or slice_cutoff) + timedelta(hours=1) <= slice_cutoff
-        ):
-            h1_idx += 1
-        while (
-            h4_idx < len(h4_candles)
-            and (_coerce_candle_dt(h4_candles[h4_idx]) or slice_cutoff) + timedelta(hours=4) <= slice_cutoff
-        ):
-            h4_idx += 1
-        while (
-            d1_idx < len(d1_candles)
-            and (_coerce_candle_dt(d1_candles[d1_idx]) or slice_cutoff) + timedelta(days=1) <= slice_cutoff
-        ):
-            d1_idx += 1
-        while (
-            us500_idx < len(us500_d1_candles)
-            and (_coerce_candle_dt(us500_d1_candles[us500_idx]) or slice_cutoff) + timedelta(days=1) <= slice_cutoff
-        ):
-            us500_idx += 1
+        for key, c_list, tf_sec in mtf_specs:
+            pre = mtf_lens[key]
+            if pre is not None:
+                mtf_indices[key] = int(pre[i])
+            else:
+                cur_pos = mtf_indices[key]
+                c_len = len(c_list)
+                tf_delta = timedelta(seconds=tf_sec)
+                while (
+                    cur_pos < c_len and (_coerce_candle_dt(c_list[cur_pos]) or slice_cutoff) + tf_delta <= slice_cutoff
+                ):
+                    cur_pos += 1
+                mtf_indices[key] = cur_pos
 
-        prim_slice = primary_candles[: i + 1]
-        h1_slice = h1_candles[:h1_idx] if h1_candles else prim_slice
-        m15_slice = m15_candles[:m15_idx] if m15_candles else prim_slice
-        h4_slice = h4_candles[:h4_idx] if h4_candles else prim_slice
-        d1_slice = d1_candles[:d1_idx] if d1_candles else prim_slice
+        prim_slice: Sequence[CandleDict] = _CandlePrefixView(primary_candles, i + 1)
+        h1_slice = _CandlePrefixView(h1_candles, mtf_indices["h1"]) if h1_candles else prim_slice
+        m15_slice = _CandlePrefixView(m15_candles, mtf_indices["m15"]) if m15_candles else prim_slice
+        h4_slice = _CandlePrefixView(h4_candles, mtf_indices["h4"]) if h4_candles else prim_slice
+        d1_slice = _CandlePrefixView(d1_candles, mtf_indices["d1"]) if d1_candles else prim_slice
 
-        slice_cache: Dict[tuple[str, str], List[CandleDict]] = {
+        slice_cache: Dict[tuple[str, str], Sequence[CandleDict]] = {
             (self.symbol, "H1"): h1_slice,
             (self.symbol, "M15"): m15_slice,
             (self.symbol, "H4"): h4_slice,
             (self.symbol, "D1"): d1_slice,
         }
         if us500_d1_candles:
-            slice_cache[("US500", "D1")] = us500_d1_candles[:us500_idx]
+            slice_cache[("US500", "D1")] = _CandlePrefixView(us500_d1_candles, mtf_indices["us500"])
 
         slice_session = ZeroLookaheadSliceSession(slice_cache, as_of_time=eval_time, symbol=self.symbol)
 

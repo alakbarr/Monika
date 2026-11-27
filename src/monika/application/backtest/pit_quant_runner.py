@@ -122,22 +122,21 @@ async def _pit_quant_runner__preload_quant_candle_series(
                 if bt_port is not None
                 else []
             )
-            rows = [SimpleNamespace(**r) for r in raw_rows]
             grouped: Dict[str, tuple[list[datetime], list[Any]]] = {s: ([], []) for s in chunk}
-            for row in rows:
-                bucket = grouped.setdefault(row.symbol, ([], []))
-                ts = row.timestamp
+            for row in raw_rows:
+                bucket = grouped.setdefault(row["symbol"], ([], []))
+                ts = row["timestamp"]
                 ts_utc = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
                 bucket[0].append(ts_utc)
                 bucket[1].append(
                     CandleDict(
                         {
                             "timestamp": ts_utc.isoformat(),
-                            "open": float(row.open),
-                            "high": float(row.high),
-                            "low": float(row.low),
-                            "close": float(row.close),
-                            "volume": float(row.volume or 0.0),
+                            "open": float(row["open"]),
+                            "high": float(row["high"]),
+                            "low": float(row["low"]),
+                            "close": float(row["close"]),
+                            "volume": float(row.get("volume") or 0.0),
                         }
                     )
                 )

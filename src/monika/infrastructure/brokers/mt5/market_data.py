@@ -254,7 +254,7 @@ class MT5MarketDataComponent(MT5ClientBase):
                 return None
             df = pd.DataFrame(rates)
         else:
-            collected_dfs = []
+            collected_rates = []
             fetched = 0
             while fetched < count:
                 current_batch = min(chunk_size, count - fetched)
@@ -263,16 +263,25 @@ class MT5MarketDataComponent(MT5ClientBase):
                 )
                 if rates is None or len(rates) == 0:
                     break
-                collected_dfs.append(pd.DataFrame(rates))
+                collected_rates.append(rates)
                 fetched += len(rates)
                 if len(rates) < current_batch:
                     break
                 await asyncio.sleep(0)
 
-            if not collected_dfs:
+            if not collected_rates:
                 logger.warning(f"No OHLCV data returned for {symbol}/{timeframe}")
                 return None
-            df = pd.concat(collected_dfs, ignore_index=True).drop_duplicates(subset=["time"]).sort_values("time")
+            if all(isinstance(r, np.ndarray) and r.dtype.names is not None for r in collected_rates):
+                cat = collected_rates[0] if len(collected_rates) == 1 else np.concatenate(collected_rates)
+                _, uniq_idx = np.unique(cat["time"], return_index=True)
+                df = pd.DataFrame(cat[uniq_idx])
+            else:
+                df = (
+                    pd.concat([pd.DataFrame(r) for r in collected_rates], ignore_index=True)
+                    .drop_duplicates(subset=["time"])
+                    .sort_values("time")
+                )
 
         broker_offset = await self.get_broker_utc_offset_seconds()
         if not isinstance(broker_offset, (int, float)):

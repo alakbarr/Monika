@@ -87,7 +87,7 @@ def _get_parsed_from(comp_str: str) -> str:
 logger = logging.getLogger("TradingAgent.IsolatedStrategyHarness")
 
 
-@dataclass
+@dataclass(slots=True)
 class StrategyTradeRecord:
     symbol: str
     direction: str
@@ -105,7 +105,7 @@ class StrategyTradeRecord:
     r_multiple: float = 0.0
 
 
-@dataclass
+@dataclass(slots=True)
 class HarnessMetrics:
     total_trades: int
     win_rate_pct: float

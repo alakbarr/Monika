@@ -78,30 +78,21 @@ class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):
             df = pd.DataFrame(data)
 
             # Calculate volume-weighted dynamic parameters safely
-            df["vol_ma"] = df["volume"].rolling(window=20, min_periods=1).mean().replace(0, 1e-9).fillna(1.0)
-            df["vol_ratio"] = (df["volume"] / df["vol_ma"]).replace([np.inf, -np.inf], 1.0).fillna(1.0)
-            df["vol_ratio"] = df["vol_ratio"].apply(
-                lambda x: x if (pd.notna(x) and not np.isinf(x) and x > 1e-6) else 1.0
-            )
+            vol_ma = df["volume"].rolling(window=20, min_periods=1).mean().replace(0, 1e-9).fillna(1.0)
+            vr = (df["volume"] / vol_ma).to_numpy(dtype=float)
+            df["vol_ratio"] = np.where(np.isfinite(vr) & (vr > 1e-6), vr, 1.0)
 
             # Dynamic lookback window N_t based on volume ratio (guaranteed clean integer 10 to 50)
             raw_n = (self.base_window / df["vol_ratio"]).clip(10, 50).round().fillna(self.base_window)
             df["dynamic_n"] = raw_n.astype(int)
 
-            # Precompute rolling max/min for all possible dynamic windows (10 to 50)
-            for w in range(10, 51):
-                df[f"max_{w}"] = df["high"].shift(1).rolling(window=w, min_periods=1).max()
-                df[f"min_{w}"] = df["low"].shift(1).rolling(window=w, min_periods=1).min()
-
-            # Map dynamic window to bands
-            df["upper_band"] = df.apply(
-                lambda row: row.get(f"max_{int(row['dynamic_n'])}", row.get(f"max_{self.base_window}")),
-                axis=1,
-            )
-            df["lower_band"] = df.apply(
-                lambda row: row.get(f"min_{int(row['dynamic_n'])}", row.get(f"min_{self.base_window}")),
-                axis=1,
-            )
+            # Only the latest bar's bands are inspected; slice its prior dynamic_n bars directly
+            n_latest = int(df["dynamic_n"].iloc[-1])
+            start_idx = max(0, len(df) - 1 - n_latest)
+            df["upper_band"] = np.nan
+            df["lower_band"] = np.nan
+            df.iloc[-1, df.columns.get_loc("upper_band")] = float(df["high"].iloc[start_idx:-1].max())
+            df.iloc[-1, df.columns.get_loc("lower_band")] = float(df["low"].iloc[start_idx:-1].min())
 
             # Volume-Weighted ATR (VWATR) for dynamic expansion
             df["prev_close"] = df["close"].shift(1)

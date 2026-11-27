@@ -67,8 +67,7 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
 
         # Factor 1: Short-term mean reversion rank (Alpha101 #001 inspiration)
         ret = close.pct_change().fillna(0.0)
-        cond = (ret < 0.0).astype(float)
-        ret_rank = (ret.rolling(5).apply(lambda x: pd.Series(x).rank(pct=True).iloc[-1], raw=False)).iloc[-1]
+        ret_rank = float(ret.iloc[-5:].rank(pct=True).iloc[-1])
         scores["alpha_mr5"] = float(-(ret_rank - 0.5) * 2.0) if not np.isnan(ret_rank) else 0.0
 
         # Factor 2: Volume-weighted Price Momentum (Alpha101 #006 inspiration)

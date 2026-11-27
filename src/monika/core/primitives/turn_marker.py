@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("TradingAgent.TurnMarker")
 
 
-@dataclass
+@dataclass(slots=True)
 class TurnMarker:
     session_id: str
     task_type: str  # recurring_cycle, adhoc_analysis, chat_turn

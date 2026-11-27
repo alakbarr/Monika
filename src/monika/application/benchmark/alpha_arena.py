@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class ArenaCompetitor:
     name: str
     elo: float = 1200.0
@@ -24,7 +24,7 @@ class ArenaCompetitor:
     total_pnl_pct: float = 0.0
 
 
-@dataclass
+@dataclass(slots=True)
 class ArenaMatchResult:
     competitor_a: str
     competitor_b: str
@@ -68,8 +68,11 @@ class AlphaArenaTournament:
     Manages head-to-head evaluation of LLM trading models or strategy variations.
     """
 
-    def __init__(self, k_factor: float = 32.0):
+    MAX_MATCH_HISTORY: int = 1000
+
+    def __init__(self, k_factor: float = 32.0, max_match_history: int = MAX_MATCH_HISTORY):
         self.k_factor = k_factor
+        self._max_match_history = max(1, int(max_match_history))
         self.competitors: Dict[str, ArenaCompetitor] = {}
         self.match_history: List[ArenaMatchResult] = []
 
@@ -145,6 +148,9 @@ class AlphaArenaTournament:
             pnl_diff_pct=pnl_diff,
         )
         self.match_history.append(res)
+        overflow = len(self.match_history) - self._max_match_history
+        if overflow > 0:
+            del self.match_history[:overflow]
         return res
 
     def get_leaderboard(self) -> List[Dict[str, Any]]:

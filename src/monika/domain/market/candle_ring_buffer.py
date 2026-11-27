@@ -239,7 +239,8 @@ class CandleRingBuffer:
         if len(arr) == 0:
             return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
 
-        timestamps = [datetime.fromtimestamp(int(ts), tz=timezone.utc) for ts in arr["timestamp"]]
+        ts_idx = pd.to_datetime(arr["timestamp"], unit="s", utc=True).as_unit("us")
+        ts_idx.name = "timestamp"
         df = pd.DataFrame(
             {
                 "open": arr["open"],
@@ -248,7 +249,7 @@ class CandleRingBuffer:
                 "close": arr["close"],
                 "volume": arr["volume"],
             },
-            index=pd.DatetimeIndex(timestamps, name="timestamp"),
+            index=ts_idx,
         )
         return df
 

@@ -7,9 +7,27 @@ and sensitive credentials across streaming delta boundaries before dispatch to
 Telegram, WebSocket UI, or logs.
 """
 
+from functools import lru_cache
 import re
 
 from monika.core.streaming.sanitizer import ASCII_EMOTICON_PATTERN, EMOJI_PATTERN
+
+_CLOSE_THINK_RE = re.compile(
+    r"</\s*(?:think|thought|cognitive[_-]anatomy|reasoning[_-]scratchpad)\s*>",
+    re.IGNORECASE,
+)
+_OPEN_TAG_RE = re.compile(r"<\s*([a-zA-Z0-9_\-]+)\b[^>]*>")
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+_INCOMPLETE_SECRET_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{1,25}|gsk_[A-Za-z0-9_-]{1,25}|AIza[0-9A-Za-z\-_]{0,34}|bot\d{1,12}(?::[A-Za-z0-9_-]{0,34})?|(?:api[_-]?key|token|secret|password|bearer)\s*[:=]\s*['\"]?[A-Za-z0-9_.-]{1,12})$",
+    re.IGNORECASE,
+)
+
+
+@lru_cache(maxsize=16)
+def _get_close_tag_re(tag_name: str) -> re.Pattern[str]:
+    return re.compile(rf"</\s*{re.escape(tag_name)}\s*>", re.IGNORECASE)
+
 
 SECRET_PATTERNS = [
     (
@@ -99,11 +117,7 @@ class StatefulStreamScrubber:
         while self._buffer:
             if self._in_think:
                 # Look for closing </think>, </thought>, </cognitive_anatomy>, or </reasoning_scratchpad>
-                close_match = re.search(
-                    r"</\s*(?:think|thought|cognitive[_-]anatomy|reasoning[_-]scratchpad)\s*>",
-                    self._buffer,
-                    re.IGNORECASE,
-                )
+                close_match = _CLOSE_THINK_RE.search(self._buffer)
                 if close_match:
                     # Capture thinking content before close
                     self._accumulated_thinking.append(self._buffer[: close_match.start()])
@@ -126,8 +140,7 @@ class StatefulStreamScrubber:
 
             elif self._in_internal_tag:
                 # Look for closing internal tag
-                tag_name = re.escape(self._in_internal_tag)
-                close_match = re.search(rf"</\s*{tag_name}\s*>", self._buffer, re.IGNORECASE)
+                close_match = _get_close_tag_re(self._in_internal_tag).search(self._buffer)
                 if close_match:
                     self._buffer = self._buffer[close_match.end() :]
                     self._in_internal_tag = None
@@ -143,8 +156,13 @@ class StatefulStreamScrubber:
                     break
 
             else:
-                # Outside any strip block: scan for opening tags
-                match = re.search(r"<\s*([a-zA-Z0-9_\-]+)\b[^>]*>", self._buffer)
+                # Outside any strip block: skip regex scan when no tag delimiter is buffered
+                if "<" not in self._buffer:
+                    output_chunks.append(self._buffer)
+                    self._buffer = ""
+                    break
+                # Scan for opening tags
+                match = _OPEN_TAG_RE.search(self._buffer)
                 if match:
                     tag_candidate = match.group(1).lower()
                     if tag_candidate in self._target_tags:
@@ -172,15 +190,14 @@ class StatefulStreamScrubber:
                         self._buffer = self._buffer[match.end() :]
                         continue
                 else:
-                    # No complete opening tag found. Check if trailing text contains an incomplete '<'
-                    if "<" in self._buffer:
-                        last_lt = self._buffer.rfind("<")
-                        # If the '<' is near end of buffer (< 50 chars), retain for next delta
-                        if len(self._buffer) - last_lt < 50:
-                            output_chunks.append(self._buffer[:last_lt])
-                            self._buffer = self._buffer[last_lt:]
-                            break
-                    # No potential tag prefix, flush entire buffer
+                    # No complete opening tag found ('<' is known present in _buffer)
+                    last_lt = self._buffer.rfind("<")
+                    # If the '<' is near end of buffer (< 50 chars), retain for next delta
+                    if len(self._buffer) - last_lt < 50:
+                        output_chunks.append(self._buffer[:last_lt])
+                        self._buffer = self._buffer[last_lt:]
+                        break
+                    # No potential tag prefix near tail, flush entire buffer
                     output_chunks.append(self._buffer)
                     self._buffer = ""
                     break
@@ -189,16 +206,12 @@ class StatefulStreamScrubber:
         if self.strip_emojis and emitted:
             emitted = EMOJI_PATTERN.sub("", emitted)
             emitted = ASCII_EMOTICON_PATTERN.sub("", emitted)
-            emitted = re.sub(r"[ \t]{2,}", " ", emitted)
+            emitted = _MULTI_SPACE_RE.sub(" ", emitted)
 
         if self.redact_secrets:
             candidate = self._trailing_token_buf + emitted
             redacted = self._apply_redactions(candidate)
-            incomplete_pattern = re.compile(
-                r"(?:sk-[A-Za-z0-9_-]{1,25}|gsk_[A-Za-z0-9_-]{1,25}|AIza[0-9A-Za-z\-_]{0,34}|bot\d{1,12}(?::[A-Za-z0-9_-]{0,34})?|(?:api[_-]?key|token|secret|password|bearer)\s*[:=]\s*['\"]?[A-Za-z0-9_.-]{1,12})$",
-                re.IGNORECASE,
-            )
-            m = incomplete_pattern.search(redacted)
+            m = _INCOMPLETE_SECRET_RE.search(redacted)
             if m:
                 tail = m.group(0)
                 safe_text = redacted[: -len(tail)]
@@ -222,7 +235,7 @@ class StatefulStreamScrubber:
         if self.strip_emojis and remaining:
             remaining = EMOJI_PATTERN.sub("", remaining)
             remaining = ASCII_EMOTICON_PATTERN.sub("", remaining)
-            remaining = re.sub(r"[ \t]{2,}", " ", remaining)
+            remaining = _MULTI_SPACE_RE.sub(" ", remaining)
         if self.redact_secrets and remaining:
             remaining = self._apply_redactions(remaining)
         return remaining

@@ -4,6 +4,7 @@ Provides append-only, structurally-typed, contiguous-sequence event logging per 
 enabling exact cycle replay and recursive provenance tracing from orders to signals.
 """
 
+from collections import OrderedDict
 import hashlib
 import json
 import logging
@@ -55,7 +56,7 @@ def compute_event_hash(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-@dataclass
+@dataclass(slots=True)
 class CycleEvent:
     seq: int
     cycle_id: str
@@ -83,13 +84,36 @@ class TradingCycleEventLog(metaclass=ContainerSingletonMeta):
     def reset(cls) -> None:
         clear_container_singleton("singleton:trading_cycle_event_log")
 
-    def __init__(self, storage_dir: Path | None = None):
+    MAX_CACHED_CYCLES: int = 64
+
+    def __init__(self, storage_dir: Path | None = None, max_cached_cycles: int = MAX_CACHED_CYCLES):
         self.storage_dir = Path(storage_dir) if storage_dir else (get_data_dir() / "cycle_events")
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        # In-memory index: cycle_id -> list of CycleEvent
-        self._cycle_stores: dict[str, list[CycleEvent]] = {}
+        self._max_cached_cycles = max(1, int(max_cached_cycles))
+        # Bounded LRU in-memory index: cycle_id -> list of CycleEvent
+        self._cycle_stores: OrderedDict[str, list[CycleEvent]] = OrderedDict()
         self._cycle_counters: dict[str, int] = {}
+
+    def _evict_oldest_locked(self) -> None:
+        while len(self._cycle_stores) > self._max_cached_cycles:
+            self._cycle_stores.popitem(last=False)
+
+    def _load_cycle_from_disk(self, cid: str) -> list[CycleEvent]:
+        safe_cid = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", cid)
+        log_file = self.storage_dir / f"{safe_cid}.jsonl"
+        events: list[CycleEvent] = []
+        if log_file.exists():
+            try:
+                with open(log_file, encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            data = json.loads(line)
+                            events.append(CycleEvent(**data))
+            except Exception as e:
+                logger.error(f"[EventLog] Failed loading cycle log {cid}: {e}")
+        return events
 
     def record_event(
         self,
@@ -101,9 +125,16 @@ class TradingCycleEventLog(metaclass=ContainerSingletonMeta):
         """Record an event with contiguous monotonic sequence numbering for the cycle."""
         with self._lock:
             cid = str(cycle_id or "default_cycle")
-            if cid not in self._cycle_counters:
+            if cid in self._cycle_stores:
+                self._cycle_stores.move_to_end(cid)
+            elif cid in self._cycle_counters:
+                # Reload evicted cycle from disk so hash chain & get_events_for_cycle remain complete
+                self._cycle_stores[cid] = self._load_cycle_from_disk(cid)
+                self._evict_oldest_locked()
+            else:
                 self._cycle_counters[cid] = 0
                 self._cycle_stores[cid] = []
+                self._evict_oldest_locked()
 
             self._cycle_counters[cid] += 1
             seq = self._cycle_counters[cid]
@@ -153,26 +184,17 @@ class TradingCycleEventLog(metaclass=ContainerSingletonMeta):
     def get_events_for_cycle(self, cycle_id: str) -> list[CycleEvent]:
         """Return all contiguous events for a given cycle."""
         cid = str(cycle_id)
-        if cid in self._cycle_stores:
-            return list(self._cycle_stores[cid])
+        with self._lock:
+            if cid in self._cycle_stores:
+                self._cycle_stores.move_to_end(cid)
+                return list(self._cycle_stores[cid])
 
-        # Load from disk if available
-        safe_cid = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", cid)
-        log_file = self.storage_dir / f"{safe_cid}.jsonl"
-        events = []
-        if log_file.exists():
-            try:
-                with open(log_file, encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if line:
-                            data = json.loads(line)
-                            events.append(CycleEvent(**data))
-            except Exception as e:
-                logger.error(f"[EventLog] Failed loading cycle log {cid}: {e}")
-            self._cycle_stores[cid] = events
-            self._cycle_counters[cid] = len(events)
-        return events
+            events = self._load_cycle_from_disk(cid)
+            if events:
+                self._cycle_stores[cid] = events
+                self._cycle_counters[cid] = len(events)
+                self._evict_oldest_locked()
+            return list(events)
 
     def trace_decision_lineage(self, cycle_id: str, target_seq: int) -> list[CycleEvent]:
         """

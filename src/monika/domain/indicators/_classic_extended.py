@@ -197,7 +197,10 @@ def compute_wma(close: pd.Series, period: int = 20) -> pd.Series:
     weights = np.arange(1, p + 1, dtype=float)
     w = weights / weights.sum()
 
-    res = close.astype(float).rolling(p).apply(lambda s: float(np.dot(s, w)), raw=True)
+    win_view = np.lib.stride_tricks.sliding_window_view(c_arr, p)
+    res = np.empty(len(c_arr), dtype=np.float64)
+    res[: p - 1] = np.nan
+    res[p - 1 :] = win_view @ w
     return pd.Series(res, index=close.index, dtype=float)
 
 

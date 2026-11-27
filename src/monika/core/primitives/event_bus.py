@@ -31,14 +31,14 @@ E = TypeVar("E", bound="AppEvent")
 # ==============================================================================
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AppEvent:
     """Base class for all application domain events."""
 
     timestamp: datetime = field(default_factory=clock.now)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TickPriceEvent(AppEvent):
     """Real-time market quote tick event."""
 
@@ -49,7 +49,7 @@ class TickPriceEvent(AppEvent):
     spread: float = 0.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BarClosedEvent(AppEvent):
     """Completed OHLCV candle bar event."""
 
@@ -62,7 +62,7 @@ class BarClosedEvent(AppEvent):
     volume: float = 0.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OrderStateChangedEvent(AppEvent):
     """Order state transition event."""
 
@@ -73,7 +73,7 @@ class OrderStateChangedEvent(AppEvent):
     details: dict = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RiskBreachEvent(AppEvent):
     """Risk gate or drawndown threshold breach event."""
 
@@ -83,7 +83,7 @@ class RiskBreachEvent(AppEvent):
     severity: str = "warning"  # 'warning', 'critical', 'fatal'
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CircuitBreakerEvent(AppEvent):
     """Circuit breaker state change event (e.g., FlashCrash, Margin, MaxLoss)."""
 
@@ -93,7 +93,7 @@ class CircuitBreakerEvent(AppEvent):
     cooldown_seconds: int = 0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PreRiskGateEvent(AppEvent):
     """Domain hook triggered prior to RiskGate evaluation."""
 
@@ -103,7 +103,7 @@ class PreRiskGateEvent(AppEvent):
     context: dict = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PreOrderEvent(AppEvent):
     """Domain hook triggered immediately before order dispatch to broker."""
 
@@ -112,7 +112,7 @@ class PreOrderEvent(AppEvent):
     context: dict = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PostFillEvent(AppEvent):
     """Domain hook triggered immediately after order fill confirmation."""
 

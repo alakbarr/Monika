@@ -89,6 +89,9 @@ class _CandlePrefixView(Sequence[CandleDict]):
     def __iter__(self) -> Iterator[CandleDict]:
         return itertools.islice(self._base, self._length)
 
+    def __reversed__(self) -> Iterator[CandleDict]:
+        return (self._base[idx] for idx in range(self._length - 1, -1, -1))
+
     @overload
     def __getitem__(self, idx: int) -> CandleDict: ...
 

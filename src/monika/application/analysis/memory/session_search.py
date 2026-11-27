@@ -454,14 +454,22 @@ class SessionSearchEngine:
             # 2. Dense vector ranking if query_vector provided
             dense_ranks = [SimpleNamespace(**r) for r in raw_cands.get("pgv_dense", [])]
             if query_vector and not dense_ranks:
-                # Fallback to in-memory SIMD cosine similarity
-                dense_with_sim = []
-                for r in candidates:
-                    if r.embedding and isinstance(r.embedding, (list, tuple)):
-                        sim = self.compute_cosine_similarity(query_vector, list(r.embedding))
-                        dense_with_sim.append((r, sim))
-                dense_with_sim.sort(key=lambda x: x[1], reverse=True)
-                dense_ranks = [item[0] for item in dense_with_sim]
+                # Vectorized batch cosine similarity across embedded candidates
+                q_len = len(query_vector)
+                valid_cands = [
+                    r
+                    for r in candidates
+                    if r.embedding and isinstance(r.embedding, (list, tuple)) and len(r.embedding) == q_len
+                ]
+                if valid_cands:
+                    import numpy as np
+
+                    q_vec = np.asarray(query_vector, dtype=np.float32)
+                    mat = np.asarray([r.embedding for r in valid_cands], dtype=np.float32)
+                    denom = (np.linalg.norm(mat, axis=1) * np.linalg.norm(q_vec)) + 1e-9
+                    sims = (mat @ q_vec) / denom
+                    order = np.argsort(-sims, kind="stable")
+                    dense_ranks = [valid_cands[int(idx)] for idx in order]
 
             # 3. Reciprocal Rank Fusion (RRF, k=60)
             if query_vector and dense_ranks:
@@ -475,11 +483,12 @@ class SessionSearchEngine:
                 for rank, r in enumerate(dense_ranks):
                     rrf_scores[r.id] = rrf_scores.get(r.id, 0.0) + (1.0 / (k + rank + 1))
 
+                heuristic_map = {cand.id: sc for cand, sc in heuristic_ranks}
                 ranked_ids = sorted(rrf_scores.keys(), key=lambda rid: rrf_scores[rid], reverse=True)
                 scored = []
                 for rid in ranked_ids:
                     r = row_map[rid]
-                    h_score = next((sc for cand, sc in heuristic_ranks if cand.id == rid), None)
+                    h_score = heuristic_map.get(rid)
                     if not h_score:
                         h_score = self.compute_precedent_hybrid_score(
                             r, current_regime=current_regime, setup_tokens=setup_tokens, now=now

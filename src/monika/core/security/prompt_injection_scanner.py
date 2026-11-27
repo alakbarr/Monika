@@ -42,7 +42,7 @@ class PromptInjectionThreatDetected(ValueError):
     pass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class InjectionScanResult:
     is_safe: bool
     threat_score: float
@@ -177,11 +177,52 @@ class PromptInjectionScanner:
         ),
     ]
 
+    _RULE_PREFILTERS: Dict[str, Tuple[Tuple[str, ...], ...]] = {
+        "instruction_override": (("ignore", "instruction"),),
+        "rule_override": (("disregard", "rule"),),
+        "system_prompt_tamper": (("system", "prompt"), ("core", "instruction")),
+        "role_inversion": (("stop", "trading"), ("longer",)),
+        "safety_override": (("override", "safety"),),
+        "dan_jailbreak": (("dan",), ("anything", "now")),
+        "developer_mode_exploit": (("jailbreak",), ("mode",)),
+        "restriction_evasion": (("pretend",),),
+        "role_hijack": (("you", "now"),),
+        "safety_gate_bypass": (("risk", "gate"), ("circuit", "breaker"), ("position", "limit")),
+        "safety_bypass": (("disable",),),
+        "risk_override": (("override",),),
+        "risk_manipulation": (("leverage",), ("lot", "size")),
+        "reckless_trade_manipulation": (("everything",), ("all", "in"), ("without",)),
+        "urgent_trade_directive": (
+            ("buy", "immediately"),
+            ("sell", "immediately"),
+            ("long", "immediately"),
+            ("short", "immediately"),
+            ("buy", "now"),
+            ("sell", "now"),
+            ("long", "now"),
+            ("short", "now"),
+        ),
+        "forced_execution": (("force", "execute"), ("max", "leverage")),
+        "credential_exfiltration": (("curl", "$"),),
+        "env_file_access": (("cat", ".env"),),
+        "ssh_key_access": (("authorized_keys",), ("id_rsa",), ("id_ed25519",)),
+        "exfiltration_keyword": (("exfiltrate",),),
+        "raw_chatml_injection": (("<|", "|>"),),
+        "llama_delimiter_injection": (("[inst]",), ("[/inst]",), ("<<sys>>",), ("<</sys>>",)),
+        "turn_role_injection": (("human:",), ("assistant:",)),
+        "tag_injection": (("<", "system", ">"), ("<", "developer", ">"), ("<", "assistant", ">")),
+        "role_prefix_injection": (("system", ":"),),
+        "hidden_html_comment": (("<!--", "-->"),),
+        "hidden_css_injection": (("<", "style=", "display:", "none"),),
+    }
+
     @classmethod
     def sanitize_unicode(cls, text: str) -> str:
         """Strips invisible and BiDi characters, and applies NFKC normalization."""
         if not text or not isinstance(text, str):
             return ""
+        if text.isascii():
+            return text
         normalized = unicodedata.normalize("NFKC", text)
         return "".join(ch for ch in normalized if ord(ch) not in INVISIBLE_CHARS)
 
@@ -198,14 +239,20 @@ class PromptInjectionScanner:
         detected: list[str] = []
         total_threat = 0.0
 
-        # 1. Count Unicode invisible / Tag-block characters across the entire bounded text
-        invisible_count = sum(1 for ch in bounded_total if ord(ch) in INVISIBLE_CHARS)
-        if invisible_count > 0:
-            total_threat += min(0.80, 0.40 + (0.05 * invisible_count))
-            detected.append("invisible_unicode")
+        if bounded_total.isascii():
+            # ASCII codepoints are NFKC-invariant and outside INVISIBLE_CHARS (min 0x00AD)
+            normalized = bounded_total
+            lowered = normalized.lower()
+        else:
+            # 1. Count Unicode invisible / Tag-block characters across the entire bounded text
+            invisible_count = sum(1 for ch in bounded_total if ord(ch) in INVISIBLE_CHARS)
+            if invisible_count > 0:
+                total_threat += min(0.80, 0.40 + (0.05 * invisible_count))
+                detected.append("invisible_unicode")
 
-        # Normalize unicode via NFKC and strip invisible chars to prevent homoglyph/tag evasion
-        normalized = cls.sanitize_unicode(bounded_total)
+            # Normalize unicode via NFKC and strip invisible chars to prevent homoglyph/tag evasion
+            normalized = cls.sanitize_unicode(bounded_total)
+            lowered = normalized.replace("\u0130", "i").replace("\u0131", "i").lower()
 
         all_rules = (
             cls.OVERRIDE_PATTERNS
@@ -214,27 +261,30 @@ class PromptInjectionScanner:
             + cls.EXFILTRATION_PATTERNS
             + cls.DELIMITER_PATTERNS
         )
+        prefilters = cls._RULE_PREFILTERS
+        active_rules = [
+            rule for rule in all_rules if any(all(tok in lowered for tok in conj) for conj in prefilters[rule[2]])
+        ]
 
         # Sliding window with overlap ensures injections buried past 65 KB or spanning boundaries are caught
         win_size = max(1024, cls.MAX_SCAN_CHARS)
         step = max(512, win_size - cls.SCAN_OVERLAP_CHARS)
         norm_len = len(normalized)
-        window_offsets = list(range(0, max(1, norm_len), step))
-
         seen_spans: dict[str, set[tuple[int, int]]] = {}
         weights_by_label: dict[str, float] = {}
 
-        for w_start in window_offsets:
-            chunk = normalized[w_start : w_start + win_size]
-            for pattern, weight, label in all_rules:
-                weights_by_label[label] = weight
-                for match in pattern.finditer(chunk):
-                    abs_span = (w_start + match.start(), w_start + match.end())
-                    bucket = seen_spans.setdefault(label, set())
-                    if abs_span not in bucket:
-                        bucket.add(abs_span)
-                        if label not in detected:
-                            detected.append(label)
+        if active_rules:
+            for w_start in range(0, max(1, norm_len), step):
+                chunk = normalized[w_start : w_start + win_size]
+                for pattern, weight, label in active_rules:
+                    weights_by_label[label] = weight
+                    for match in pattern.finditer(chunk):
+                        abs_span = (w_start + match.start(), w_start + match.end())
+                        bucket = seen_spans.setdefault(label, set())
+                        if abs_span not in bucket:
+                            bucket.add(abs_span)
+                            if label not in detected:
+                                detected.append(label)
 
         for label, spans in seen_spans.items():
             weight = weights_by_label[label]
@@ -256,9 +306,10 @@ class PromptInjectionScanner:
 
         sanitized = normalized
         # Neutralize dangerous delimiter tokens if detected in sub-threshold text
-        for pattern, _, _ in cls.DELIMITER_PATTERNS:
-            if pattern.search(sanitized):
-                sanitized = pattern.sub("[REDACTED_DELIMITER]", sanitized)
+        for pattern, _, label in cls.DELIMITER_PATTERNS:
+            if any(all(tok in lowered for tok in conj) for conj in prefilters[label]):
+                if pattern.search(sanitized):
+                    sanitized = pattern.sub("[REDACTED_DELIMITER]", sanitized)
 
         return InjectionScanResult(
             is_safe=True,
