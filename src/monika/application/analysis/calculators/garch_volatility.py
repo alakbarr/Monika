@@ -9,24 +9,34 @@ volatility, compute volatility persistence (alpha + beta), half-life of volatili
 and detect high-volatility regimes.
 """
 
+from __future__ import annotations
+
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Union
 
 import numpy as np
-import pandas as pd
+
+from monika.core.platform import is_optional_package_available
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 logger = logging.getLogger("TradingAgent.Calculators.GarchVolatility")
 
-try:
-    from arch import arch_model
-
-    ARCH_AVAILABLE = True
-except ImportError:
-    ARCH_AVAILABLE = False
-    arch_model = None
+ARCH_AVAILABLE: bool = is_optional_package_available("arch")
+arch_model: Any = None
+if not ARCH_AVAILABLE:
     logger.warning("arch package not found. GARCH calculator will fallback to EWMA/Rolling vol.")
+
+
+def _get_arch_model() -> Any:
+    if arch_model is not None:
+        return arch_model
+    from arch import arch_model as _arch_model
+
+    return _arch_model
 
 
 @dataclass
@@ -66,6 +76,8 @@ class GarchVolatilityEngine:
         """
         Estimate GARCH(p,q) model and forecast 1-step ahead conditional volatility.
         """
+        import pandas as pd
+
         if isinstance(prices_or_returns, (list, tuple)):
             series = pd.Series(prices_or_returns, dtype=float)
         elif isinstance(prices_or_returns, np.ndarray):
@@ -111,10 +123,11 @@ class GarchVolatilityEngine:
         # Scale returns by 100 for numerical stability in optimizer
         scaled_returns = returns * 100.0
 
-        if ARCH_AVAILABLE and arch_model is not None:
+        if ARCH_AVAILABLE:
+            am_fn = _get_arch_model()
             try:
                 # Fit GARCH(1,1) with constant mean
-                am = arch_model(scaled_returns, mean="Constant", vol="GARCH", p=p, q=q, dist=dist, rescale=False)
+                am = am_fn(scaled_returns, mean="Constant", vol="GARCH", p=p, q=q, dist=dist, rescale=False)
                 res = am.fit(disp="off", show_warning=False)
 
                 if getattr(res, "convergence_flag", 0) != 0:

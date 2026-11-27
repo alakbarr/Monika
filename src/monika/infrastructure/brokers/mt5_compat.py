@@ -676,8 +676,9 @@ def ensure_mt5_module(host: Optional[str] = None, port: Optional[int] = None) ->
     Memastikan modul `MetaTrader5` terdaftar di `sys.modules`.
     Jika belum ada, daftarkan modul/proxy yang sesuai ke `sys.modules['MetaTrader5']`.
     """
-    if "MetaTrader5" in sys.modules and sys.modules["MetaTrader5"] is not None:
-        return sys.modules["MetaTrader5"]
+    existing_mt5 = sys.modules.get("MetaTrader5")
+    if existing_mt5 is not None:
+        return existing_mt5
 
     mt5_inst = get_mt5_module(host=host, port=port)
 

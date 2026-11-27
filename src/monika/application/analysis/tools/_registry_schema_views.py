@@ -151,6 +151,7 @@ def unregister_tool(registry: UnifiedToolRegistry, name: str) -> None:
         to_del = [alias for alias, target in registry._aliases.items() if target == name or alias == name]
         for alias in to_del:
             registry._aliases.pop(alias, None)
+        registry._invalidate_schema_cache()
 
 
 def register_decorator(
@@ -188,6 +189,7 @@ def register_decorator(
             if aliases:
                 for alias in aliases:
                     registry._aliases[alias] = name
+            registry._invalidate_schema_cache()
         return fn
 
     return decorator
@@ -237,6 +239,7 @@ def register_tool_entry(
         if aliases:
             for alias in aliases:
                 registry._aliases[alias] = name
+        registry._invalidate_schema_cache()
     return entry
 
 
@@ -350,6 +353,7 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                 registry._tools[canonical] = entry
                 if canonical != name:
                     registry._aliases.setdefault(name, canonical)
+                registry._invalidate_schema_cache()
             return entry
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
@@ -377,6 +381,7 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                         registry._tools[sname] = entry
                         if sname != name:
                             registry._aliases.setdefault(name, sname)
+                        registry._invalidate_schema_cache()
                 return entry
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
@@ -450,13 +455,9 @@ def get_toolset_impl(registry: UnifiedToolRegistry, toolset: str, format: str = 
     allowed = _ur.TOOLSETS.get(key)
     if allowed is None:
         raise ValueError(f"Unknown toolset: '{toolset}'. Available: {list(_ur.TOOLSETS.keys())}")
-    tools = [t for t in registry.list_tools(only_available=True) if t.name in allowed]
     fmt = format.lower()
-    if fmt == "anthropic":
-        return [t.get_anthropic_schema() for t in tools]
-    if fmt == "gemini":
-        return [t.get_gemini_schema() for t in tools]
-    return [t.get_openai_schema() for t in tools]
+    norm_fmt = fmt if fmt in ("anthropic", "gemini") else "openai"
+    return registry._get_cached_schemas(norm_fmt, allowed_names=allowed, toolset_key=key)
 
 
 async def execute_registry_tool(

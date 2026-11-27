@@ -14,11 +14,15 @@ Detects:
 Uses swing pivot detection with standard Fibonacci tolerance ratios.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import numpy as np
-import pandas as pd
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -297,6 +301,8 @@ def scan_all_chart_patterns(df: pd.DataFrame, order: int = 5) -> Dict[str, Any]:
     """
     if df is None or len(df) < 25:
         return {"patterns": [], "count": 0, "message": "Insufficient bars for pattern scanning"}
+
+    import pandas as pd
 
     highs = np.asarray(df["high"], dtype=np.float64)
     lows = np.asarray(df["low"], dtype=np.float64)

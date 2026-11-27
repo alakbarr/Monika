@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, overload
+from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
 import pandas as pd
-import polars as pl
+
+if TYPE_CHECKING:
+    import polars as pl
 
 
 class Market(str, Enum):
@@ -83,28 +85,31 @@ def safe_div(a: float | int, b: float | int, eps: float = ...) -> float: ...
 def safe_div(a: Any, b: Any, eps: float = ...) -> Any: ...
 def safe_div(a: Any, b: Any, eps: float = 1e-12) -> Any:
     """Division with zero/NaN guards returning NaN instead of +/-inf or silent 0."""
-    if isinstance(a, pl.Expr) or isinstance(b, pl.Expr):
-        a_expr = a if isinstance(a, pl.Expr) else pl.lit(a)
-        b_expr = b if isinstance(b, pl.Expr) else pl.lit(b)
-        sign = pl.when(b_expr >= 0.0).then(1.0).otherwise(-1.0)
-        denom = b_expr + eps * sign
-        return pl.when((b_expr == 0.0) | b_expr.is_null() | b_expr.is_nan()).then(None).otherwise(a_expr / denom)
+    if type(a).__module__.startswith("polars") or type(b).__module__.startswith("polars"):
+        import polars as pl
 
-    if isinstance(a, pl.Series) or isinstance(b, pl.Series):
-        s_name = getattr(a, "name", None) or getattr(b, "name", "safe_div")
-        a_expr = pl.col("a") if isinstance(a, pl.Series) else pl.lit(a)
-        b_expr = pl.col("b") if isinstance(b, pl.Series) else pl.lit(b)
-        n_rows = len(a) if isinstance(a, pl.Series) else (len(b) if isinstance(b, pl.Series) else 1)
-        df_tmp = pl.DataFrame(
-            {
-                "a": a if isinstance(a, pl.Series) else [a] * n_rows,
-                "b": b if isinstance(b, pl.Series) else [b] * n_rows,
-            }
-        )
-        sign = pl.when(b_expr >= 0.0).then(1.0).otherwise(-1.0)
-        denom = b_expr + eps * sign
-        expr = pl.when((b_expr == 0.0) | b_expr.is_null() | b_expr.is_nan()).then(None).otherwise(a_expr / denom)
-        return df_tmp.select(expr.alias(s_name)).to_series()
+        if isinstance(a, pl.Expr) or isinstance(b, pl.Expr):
+            a_expr = a if isinstance(a, pl.Expr) else pl.lit(a)
+            b_expr = b if isinstance(b, pl.Expr) else pl.lit(b)
+            sign = pl.when(b_expr >= 0.0).then(1.0).otherwise(-1.0)
+            denom = b_expr + eps * sign
+            return pl.when((b_expr == 0.0) | b_expr.is_null() | b_expr.is_nan()).then(None).otherwise(a_expr / denom)
+
+        if isinstance(a, pl.Series) or isinstance(b, pl.Series):
+            s_name = getattr(a, "name", None) or getattr(b, "name", "safe_div")
+            a_expr = pl.col("a") if isinstance(a, pl.Series) else pl.lit(a)
+            b_expr = pl.col("b") if isinstance(b, pl.Series) else pl.lit(b)
+            n_rows = len(a) if isinstance(a, pl.Series) else (len(b) if isinstance(b, pl.Series) else 1)
+            df_tmp = pl.DataFrame(
+                {
+                    "a": a if isinstance(a, pl.Series) else [a] * n_rows,
+                    "b": b if isinstance(b, pl.Series) else [b] * n_rows,
+                }
+            )
+            sign = pl.when(b_expr >= 0.0).then(1.0).otherwise(-1.0)
+            denom = b_expr + eps * sign
+            expr = pl.when((b_expr == 0.0) | b_expr.is_null() | b_expr.is_nan()).then(None).otherwise(a_expr / denom)
+            return df_tmp.select(expr.alias(s_name)).to_series()
 
     df_target: pd.DataFrame | None = a if isinstance(a, pd.DataFrame) else (b if isinstance(b, pd.DataFrame) else None)
     if df_target is not None:
@@ -166,9 +171,11 @@ def delta(df: Any, d: int) -> Any:
     """Difference at lag d: df - df.shift(d). Strictly requires d >= 1."""
     if d < 1:
         raise ValueError(f"delta lag must be >= 1 (lookahead violation forbidden), got {d}")
-    if isinstance(df, (pl.Expr, pl.Series)):
-        return df.diff(d)
-    if isinstance(df, pl.DataFrame):
+    if type(df).__module__.startswith("polars"):
+        import polars as pl
+
+        if isinstance(df, (pl.Expr, pl.Series)):
+            return df.diff(d)
         return df.select(pl.all().diff(d))
     if hasattr(df, "shift"):
         return df - df.shift(d)

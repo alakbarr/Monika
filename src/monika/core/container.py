@@ -181,28 +181,25 @@ class ServiceContainer:
 
     def get(self, name: str, default: Any = None) -> Any:
         """Resolve a service by name, walking parent chain if not present locally."""
-        factory = None
         with self._lock:
             if name in self._services:
                 return self._services[name]
             if name in self._factories:
                 factory = self._factories[name]
-        if factory is not None:
-            active_stack = getattr(self._resolving, "stack", None)
-            if active_stack is None:
-                active_stack = set()
-                self._resolving.stack = active_stack
-            key = (id(self), name)
-            if key in active_stack:
-                raise RuntimeError(f"Circular service factory dependency detected for '{name}'")
-            active_stack.add(key)
-            try:
-                instance = factory(self)
-            finally:
-                active_stack.discard(key)
-            with self._lock:
+                active_stack = getattr(self._resolving, "stack", None)
+                if active_stack is None:
+                    active_stack = set()
+                    self._resolving.stack = active_stack
+                key = (id(self), name)
+                if key in active_stack:
+                    raise RuntimeError(f"Circular service factory dependency detected for '{name}'")
+                active_stack.add(key)
+                try:
+                    instance = factory(self)
+                finally:
+                    active_stack.discard(key)
                 self._services[name] = instance
-            return instance
+                return instance
         if self._parent is not None:
             return self._parent.get(name, default)
         return default

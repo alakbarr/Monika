@@ -24,22 +24,18 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
-import pandas as pd
 
-try:
-    from scipy.cluster.hierarchy import linkage as _scipy_linkage
-    from scipy.optimize import minimize
-    from scipy.spatial.distance import squareform as _scipy_squareform
+from monika.core.platform import is_optional_package_available
 
-    _HAS_SCIPY = True
-except ImportError:
-    _HAS_SCIPY = False
-    minimize = None
-    _scipy_linkage = None
-    _scipy_squareform = None
+if TYPE_CHECKING:
+    import pandas as pd
+
+_HAS_SCIPY: bool = is_optional_package_available("scipy.optimize") and is_optional_package_available(
+    "scipy.cluster.hierarchy"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +252,8 @@ class PortfolioOptimizer:
 
         w_opt: np.ndarray
         converged = True
-        if _HAS_SCIPY and minimize is not None:
+        if _HAS_SCIPY:
+            from scipy.optimize import minimize
 
             def _neg_sharpe_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
                 cov_w = self.cov_matrix @ w
@@ -629,13 +626,10 @@ def correlation_distance_matrix(corr: np.ndarray) -> np.ndarray:
 def _hrp_hierarchical_linkage(dist_matrix: np.ndarray) -> _HrpClusterNode:
     n = dist_matrix.shape[0]
     current_dist = np.nan_to_num(dist_matrix.copy(), nan=1.0, posinf=1.0, neginf=0.0)
-    if (
-        _HAS_SCIPY
-        and _scipy_linkage is not None
-        and _scipy_squareform is not None
-        and n >= 2
-        and float(np.max(current_dist)) < 1e150
-    ):
+    if _HAS_SCIPY and n >= 2 and float(np.max(current_dist)) < 1e150:
+        from scipy.cluster.hierarchy import linkage as _scipy_linkage
+        from scipy.spatial.distance import squareform as _scipy_squareform
+
         np.fill_diagonal(current_dist, 0.0)
         sym = 0.5 * (current_dist + current_dist.T)
         condensed = _scipy_squareform(sym, checks=False)
@@ -715,6 +709,8 @@ def _hrp_cluster_variance(cov: np.ndarray, cluster_indices: list[int]) -> float:
 
 def compute_hrp_weights(returns_df: pd.DataFrame) -> pd.Series:
     """Compute optimal HRP portfolio weights as a pd.Series summing to 1.0."""
+    import pandas as pd
+
     res = PortfolioOptimizer.hrp(returns_df)
     cols = list(returns_df.dropna(how="all").columns)
     if not cols:

@@ -8,12 +8,16 @@ Enforces:
 5. Seamless loading from PostgreSQL database.
 """
 
+from __future__ import annotations
+
 from datetime import date, datetime, timedelta, timezone
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
-import polars as pl
+
+if TYPE_CHECKING:
+    import polars as pl
 from monika.application.validation.data_validator import is_crypto_symbol
 from monika.core.validation.market_calendar import is_nyse_holiday
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
@@ -216,6 +220,8 @@ class CanonicalPriceLoader:
         Load clean, deduplicated, monotonically ascending OHLCV Polars DataFrame.
         Fails closed with DataQualityError if min_bars not satisfied or gap ratio exceeds max_gap_pct.
         """
+        import polars as pl
+
         pdf = await self.load_series(
             session=session,
             symbol=symbol,

@@ -23,18 +23,25 @@ Methodology:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 import numpy as np
-import pandas as pd
 
-try:
-    from scipy import stats
+from monika.core.platform import is_optional_package_available
 
-    _HAS_SCIPY = True
-except ImportError:
-    _HAS_SCIPY = False
-    stats = None
+if TYPE_CHECKING:
+    import pandas as pd
+
+_HAS_SCIPY: bool = is_optional_package_available("scipy.stats")
+stats: Any = None
+
+
+def _get_scipy_stats() -> Any:
+    if stats is not None:
+        return stats
+    from scipy import stats as _scipy_stats
+
+    return _scipy_stats
 
 
 @dataclass(frozen=True)
@@ -119,9 +126,10 @@ def fit_gpd_tail(
     fitted = False
 
     # Try scipy.stats.genpareto if installed
-    if _HAS_SCIPY and stats is not None:
+    if _HAS_SCIPY:
+        scipy_stats = _get_scipy_stats()
         try:
-            c_fit, loc_fit, scale_fit = stats.genpareto.fit(exceedances, floc=0.0)
+            c_fit, loc_fit, scale_fit = scipy_stats.genpareto.fit(exceedances, floc=0.0)
             candidate_xi = float(c_fit)
             candidate_sigma = float(scale_fit)
             if (

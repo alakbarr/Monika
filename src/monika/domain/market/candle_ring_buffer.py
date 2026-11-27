@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import math
 import threading
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -30,7 +30,9 @@ from monika.core.container import (
     get_container_singleton,
     resolve_container_singleton,
 )
-import polars as pl
+
+if TYPE_CHECKING:
+    import polars as pl
 
 
 CANDLE_DTYPE = np.dtype(
@@ -256,6 +258,8 @@ class CandleRingBuffer:
         Zero intermediate Python datetime allocations; 7x faster than to_dataframe().
         Strictly adheres to canonical microsecond schema (time_unit='us', time_zone='UTC').
         """
+        import polars as pl
+
         n = count if count is not None else self._size
         arr = self.get_latest(n)
         if len(arr) == 0:

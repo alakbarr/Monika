@@ -396,6 +396,27 @@ class SystemSleepGuard:
         set_thread_execution_state(False)
 
 
+def is_optional_package_available(package_name: str) -> bool:
+    """Return True if package_name can be imported without executing or importing it."""
+    import importlib.machinery
+
+    mods = sys.modules
+    parts = package_name.split(".")
+    for i in range(1, len(parts) + 1):
+        prefix = ".".join(parts[:i])
+        if prefix in mods and mods[prefix] is None:
+            return False
+    if package_name in mods:
+        return True
+    search_paths: Any = None
+    for part in parts:
+        spec = importlib.machinery.PathFinder.find_spec(part, search_paths)
+        if spec is None:
+            return False
+        search_paths = spec.submodule_search_locations
+    return True
+
+
 def prevent_system_sleep() -> SystemSleepGuard:
     """
     Return a sync/async context manager that prevents Windows sleep / Modern Standby.
@@ -409,6 +430,7 @@ __all__ = [
     "IS_LINUX",
     "IS_DARWIN",
     "IS_WINE",
+    "is_optional_package_available",
     "patch_proactor_connection_lost",
     "configure_event_loop",
     "get_loop_factory",

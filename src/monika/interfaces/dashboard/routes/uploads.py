@@ -8,18 +8,26 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
-from monika.application.analysis.tools.domain.multimodal_tools import (
-    MAX_UPLOAD_BYTES,
-    store_validated_upload,
-)
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.schemas import UploadRefResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Uploads")
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB dashboard upload cap
+store_validated_upload: Any = None
+
+
+def _get_store_validated_upload() -> Any:
+    if store_validated_upload is not None:
+        return store_validated_upload
+    from monika.application.analysis.tools.domain.multimodal_tools import store_validated_upload as _impl
+
+    return _impl
+
 
 uploads_router = APIRouter(
     prefix="/api/v1",
@@ -57,7 +65,7 @@ async def upload_image(
 
     try:
         metadata = await asyncio.to_thread(
-            store_validated_upload,
+            _get_store_validated_upload(),
             raw_bytes,
             session_id=safe_session_id,
             max_bytes=MAX_UPLOAD_BYTES,

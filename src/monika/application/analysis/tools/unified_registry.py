@@ -9,6 +9,7 @@ Replaces manual dictionary schemas with declarative, type-safe Pydantic v2 model
 Automatically translates to Anthropic, OpenAI, and Gemini tool calling formats.
 """
 
+import copy
 import logging
 import threading
 from typing import Any, Callable, Dict, List, Optional, Set, Type
@@ -202,6 +203,17 @@ _COMPAT_TOOL_ALIASES: Dict[str, str] = {
 _LIST_BRIDGE_TLS = threading.local()
 
 
+def _clone_schema_value(val: Any) -> Any:
+    """Fast isolated clone for JSON schema structures with copy.deepcopy fallback."""
+    if isinstance(val, dict):
+        return {k: _clone_schema_value(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_clone_schema_value(item) for item in val]
+    if isinstance(val, (str, int, float, bool)) or val is None:
+        return val
+    return copy.deepcopy(val)
+
+
 def _sanitize_schema_for_gemini(schema: dict) -> dict:
     """Sanitize JSON Schema for Google Gemini Function Calling format."""
     if not isinstance(schema, dict):
@@ -353,10 +365,50 @@ class UnifiedToolRegistry:
         self._tools: Dict[str, ToolEntry] = {}
         self._aliases: Dict[str, str] = {}
         self._lock = threading.RLock()
+        self._schema_version: int = 0
+        self._schema_cache: Dict[tuple[Any, ...], List[Dict[str, Any]]] = {}
         self._load_builtins_on_demand = load_builtins_on_demand
         self._builtins_loaded = False
         self._loading_builtins = False
         self._post_domain_hooks: List[Callable[[], Any]] = []
+
+    def _invalidate_schema_cache(self) -> None:
+        with self._lock:
+            self._schema_version += 1
+            self._schema_cache.clear()
+
+    def _get_cached_schemas(
+        self,
+        fmt: str,
+        *,
+        category: Optional[str] = None,
+        allowed_names: Optional[Set[str]] = None,
+        toolset_key: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        tools = self.list_tools(category=category, only_available=True)
+        if allowed_names is not None:
+            tools = [t for t in tools if t.name in allowed_names]
+        names_key = tuple(t.name for t in tools)
+        cache_key = (
+            fmt,
+            category.upper() if category else None,
+            toolset_key,
+            names_key,
+        )
+        with self._lock:
+            cached = self._schema_cache.get(cache_key)
+            if cached is not None:
+                return [_clone_schema_value(item) for item in cached]
+
+            if fmt == "anthropic":
+                built = [t.get_anthropic_schema() for t in tools]
+            elif fmt == "gemini":
+                built = [t.get_gemini_schema() for t in tools]
+            else:
+                built = [t.get_openai_schema() for t in tools]
+
+            self._schema_cache[cache_key] = built
+            return [_clone_schema_value(item) for item in built]
 
     def _ensure_builtins_loaded(self) -> None:
         """Lazily import built-in domain & handler tools once on the global singleton."""
@@ -476,13 +528,13 @@ class UnifiedToolRegistry:
         return self.list_tools(category=category, only_available=only_available)
 
     def get_anthropic_tools(self, category: Optional[str] = None) -> List[Dict[str, Any]]:
-        return [t.get_anthropic_schema() for t in self.list_tools(category=category, only_available=True)]
+        return self._get_cached_schemas("anthropic", category=category)
 
     def get_openai_tools(self, category: Optional[str] = None) -> List[Dict[str, Any]]:
-        return [t.get_openai_schema() for t in self.list_tools(category=category, only_available=True)]
+        return self._get_cached_schemas("openai", category=category)
 
     def get_gemini_tools(self, category: Optional[str] = None) -> List[Dict[str, Any]]:
-        return [t.get_gemini_schema() for t in self.list_tools(category=category, only_available=True)]
+        return self._get_cached_schemas("gemini", category=category)
 
     def list_toolset_names(self, toolset: str) -> List[str]:
         return list_toolset_names_impl(self, toolset)

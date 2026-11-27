@@ -10,178 +10,236 @@ broker bindings so application/bootstrap.py remains a concise composition root.
 
 from __future__ import annotations
 
+import importlib
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from monika.domain.ports.auth_mcp_port import AlphaCatalogPort
 
 logger = logging.getLogger("TradingAgent.Infrastructure.DIRegistry")
 
 
+class _LazyAlphaCatalogPort(AlphaCatalogPort):
+    """Defer AuthMcpAdapter & catalog initialization until factor discovery/loading is actually requested."""
+
+    def __init__(self, container: Any) -> None:
+        self._container = container
+
+    def _resolve(self) -> AlphaCatalogPort:
+        return self._container.get("alpha_catalog_port")
+
+    def load_catalog_dict(self, catalog_path: Optional[Path] = None) -> dict[str, object]:
+        return self._resolve().load_catalog_dict(catalog_path=catalog_path)
+
+    def hydrate_factor_registry(self, catalog_path: Optional[Path] = None) -> int:
+        return self._resolve().hydrate_factor_registry(catalog_path=catalog_path)
+
+    def read_factor_source(self, file_path: Path) -> str:
+        return self._resolve().read_factor_source(file_path)
+
+    def discover_factor_sources(self, factors_dir: Path) -> list[tuple[Path, str]]:
+        return self._resolve().discover_factor_sources(factors_dir)
+
+    def load_factor_compute(self, module_name: str, file_path: Path) -> object:
+        return self._resolve().load_factor_compute(module_name, file_path)
+
+
+def _lazy_class_factory(module_path: str, class_name: str) -> Callable[[Any], Any]:
+    def _factory(_container: Any) -> Any:
+        mod = importlib.import_module(module_path)
+        return getattr(mod, class_name)()
+
+    return _factory
+
+
+_PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
+    "unit_of_work": ("monika.infrastructure.database.repositories.unit_of_work", "SqlAlchemyUnitOfWork"),
+    "uow_factory": ("monika.infrastructure.adapters", "SqlAlchemyUnitOfWorkFactory"),
+    "persistence_port": ("monika.infrastructure.adapters", "SqlAlchemyPersistenceAdapter"),
+    "broker_gateway_port": ("monika.infrastructure.adapters", "InfrastructureBrokerGatewayAdapter"),
+    "market_data_feed_port": ("monika.infrastructure.adapters", "InfrastructureMarketDataFeedAdapter"),
+    "notification_port": ("monika.infrastructure.adapters", "InfrastructureNotificationAdapter"),
+    "model_provider_port": ("monika.infrastructure.adapters", "InfrastructureModelProviderAdapter"),
+    "llm_runtime_port": ("monika.infrastructure.adapters", "InfrastructureLlmRuntimeAdapter"),
+    "sandbox_storage_port": ("monika.infrastructure.adapters", "InfrastructureSandboxStorageAdapter"),
+    "auth_mcp_port": ("monika.infrastructure.adapters", "InfrastructureAuthMcpAdapter"),
+    "market_structure_store": (
+        "monika.infrastructure.database.repositories.market_structure_repository",
+        "SqlAlchemyMarketStructureRepository",
+    ),
+    "technical_indicator_store": (
+        "monika.infrastructure.database.repositories.technical_indicator_repository",
+        "SqlAlchemyTechnicalIndicatorRepository",
+    ),
+    "token_audit_store": (
+        "monika.infrastructure.database.repositories.token_audit_repository",
+        "SqlAlchemyTokenAuditRepository",
+    ),
+    "analytics_query_store": (
+        "monika.infrastructure.database.repositories.analytics_query_repository",
+        "SqlAlchemyAnalyticsQueryRepository",
+    ),
+    "paper_tracker_store": (
+        "monika.infrastructure.database.repositories.paper_tracker_repository",
+        "SqlAlchemyPaperTrackerRepository",
+    ),
+    "execution_order_store": (
+        "monika.infrastructure.database.repositories.execution_order_store_repository",
+        "SqlAlchemyExecutionOrderStoreRepository",
+    ),
+    "execution_sync_store": (
+        "monika.infrastructure.database.repositories.execution_sync_store_repository",
+        "SqlAlchemyExecutionSyncStoreRepository",
+    ),
+    "service_market_store": (
+        "monika.infrastructure.database.repositories.service_market_store_repository",
+        "SqlAlchemyServiceMarketStoreRepository",
+    ),
+    "service_benchmark_store": (
+        "monika.infrastructure.database.repositories.service_benchmark_store_repository",
+        "SqlAlchemyServiceBenchmarkStoreRepository",
+    ),
+    "service_operator_store": (
+        "monika.infrastructure.database.repositories.service_operator_store_repository",
+        "SqlAlchemyServiceOperatorStoreRepository",
+    ),
+    "service_cli_store": (
+        "monika.infrastructure.database.repositories.service_cli_store_repository",
+        "SqlAlchemyServiceCliStoreRepository",
+    ),
+    "service_dashboard_query_store": (
+        "monika.infrastructure.database.repositories.service_dashboard_query_repository",
+        "SqlAlchemyServiceDashboardQueryRepository",
+    ),
+    "service_dashboard_intel_store": (
+        "monika.infrastructure.database.repositories.service_dashboard_intel_repository",
+        "SqlAlchemyServiceDashboardIntelRepository",
+    ),
+    "service_dashboard_trading_store": (
+        "monika.infrastructure.database.repositories.service_dashboard_trading_repository",
+        "SqlAlchemyServiceDashboardTradingRepository",
+    ),
+    "service_trading_store": (
+        "monika.infrastructure.database.repositories.service_trading_store_repository",
+        "SqlAlchemyServiceTradingStoreRepository",
+    ),
+    "service_telegram_query_store": (
+        "monika.infrastructure.database.repositories.service_telegram_query_repository",
+        "SqlAlchemyServiceTelegramQueryRepository",
+    ),
+    "protocol_store": (
+        "monika.infrastructure.database.repositories.protocol_repository",
+        "SqlAlchemyProtocolRepository",
+    ),
+    "orchestrator_store": (
+        "monika.infrastructure.database.repositories.orchestrator_repository",
+        "SqlAlchemyOrchestratorRepository",
+    ),
+    "scheduler_research_store": (
+        "monika.infrastructure.database.repositories.scheduler_research_repository",
+        "SqlAlchemySchedulerResearchRepository",
+    ),
+    "scheduler_market_store": (
+        "monika.infrastructure.database.repositories.scheduler_market_repository",
+        "SqlAlchemySchedulerMarketRepository",
+    ),
+    "scheduler_ingestion_port": (
+        "monika.infrastructure.adapters.scheduler_ingestion_adapter",
+        "InfrastructureSchedulerIngestionAdapter",
+    ),
+    "scheduler_risk_store": (
+        "monika.infrastructure.database.repositories.scheduler_risk_repository",
+        "SqlAlchemySchedulerRiskRepository",
+    ),
+    "scheduler_trade_store": (
+        "monika.infrastructure.database.repositories.scheduler_trade_repository",
+        "SqlAlchemySchedulerTradeRepository",
+    ),
+    "scheduler_trigger_store": (
+        "monika.infrastructure.database.repositories.scheduler_trigger_repository",
+        "SqlAlchemySchedulerTriggerRepository",
+    ),
+    "scheduler_cycle_store": (
+        "monika.infrastructure.database.repositories.scheduler_cycle_repository",
+        "SqlAlchemySchedulerCycleRepository",
+    ),
+    "tool_runtime_port": (
+        "monika.infrastructure.adapters.tool_runtime_adapter",
+        "InfrastructureToolRuntimeAdapter",
+    ),
+    "tool_submission_store": (
+        "monika.infrastructure.database.repositories.tool_submission_repository",
+        "SqlAlchemyToolSubmissionRepository",
+    ),
+    "tool_submission_runtime_port": (
+        "monika.infrastructure.adapters.tool_submission_runtime_adapter",
+        "InfrastructureToolSubmissionRuntimeAdapter",
+    ),
+    "tool_market_store": (
+        "monika.infrastructure.database.repositories.tool_market_repository",
+        "SqlAlchemyToolMarketRepository",
+    ),
+    "tool_market_runtime_port": (
+        "monika.infrastructure.adapters.tool_market_runtime_adapter",
+        "InfrastructureToolMarketRuntimeAdapter",
+    ),
+    "tool_trade_intel_store": (
+        "monika.infrastructure.database.repositories.tool_trade_intel_repository",
+        "SqlAlchemyToolTradeIntelRepository",
+    ),
+    "tool_trade_intel_runtime_port": (
+        "monika.infrastructure.adapters.tool_trade_intel_runtime_adapter",
+        "InfrastructureToolTradeIntelRuntimeAdapter",
+    ),
+    "calibration_validation_store": (
+        "monika.infrastructure.database.repositories.calibration_validation_repository",
+        "SqlAlchemyCalibrationValidationRepository",
+    ),
+    "diagnostics_runtime_port": (
+        "monika.infrastructure.adapters.diagnostics_runtime_adapter",
+        "InfrastructureDiagnosticsRuntimeAdapter",
+    ),
+    "agent_runtime_store": (
+        "monika.infrastructure.database.repositories.agent_runtime_repository",
+        "SqlAlchemyAgentRuntimeRepository",
+    ),
+    "agent_runtime_ops_port": (
+        "monika.infrastructure.adapters.agent_runtime_ops_adapter",
+        "InfrastructureAgentRuntimeOpsAdapter",
+    ),
+    "agent_chat_store": (
+        "monika.infrastructure.database.repositories.agent_chat_repository",
+        "SqlAlchemyAgentChatRepository",
+    ),
+    "agent_chat_runtime_port": (
+        "monika.infrastructure.adapters.agent_chat_runtime_adapter",
+        "InfrastructureAgentChatRuntimeAdapter",
+    ),
+    "graph_store": (
+        "monika.infrastructure.database.repositories.graph_repository",
+        "SqlAlchemyGraphRepository",
+    ),
+    "graph_runtime_port": (
+        "monika.infrastructure.adapters.graph_runtime_adapter",
+        "InfrastructureGraphRuntimeAdapter",
+    ),
+}
+
+
 def register_canonical_infrastructure_ports(container: Any) -> None:
-    """Wire all canonical repository stores and infrastructure adapter ports into `ServiceContainer`."""
+    """Wire all canonical repository stores and infrastructure adapter ports lazily into `ServiceContainer`."""
     from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
-    from monika.infrastructure.adapters import (
-        InfrastructureAuthMcpAdapter,
-        InfrastructureBrokerGatewayAdapter,
-        InfrastructureLlmRuntimeAdapter,
-        InfrastructureMarketDataFeedAdapter,
-        InfrastructureModelProviderAdapter,
-        InfrastructureNotificationAdapter,
-        InfrastructureSandboxStorageAdapter,
-        SqlAlchemyPersistenceAdapter,
-        SqlAlchemyUnitOfWorkFactory,
-    )
-    from monika.infrastructure.adapters.agent_chat_runtime_adapter import InfrastructureAgentChatRuntimeAdapter
-    from monika.infrastructure.adapters.agent_runtime_ops_adapter import InfrastructureAgentRuntimeOpsAdapter
-    from monika.infrastructure.adapters.diagnostics_runtime_adapter import InfrastructureDiagnosticsRuntimeAdapter
-    from monika.infrastructure.adapters.graph_runtime_adapter import InfrastructureGraphRuntimeAdapter
-    from monika.infrastructure.adapters.scheduler_ingestion_adapter import InfrastructureSchedulerIngestionAdapter
-    from monika.infrastructure.adapters.tool_market_runtime_adapter import InfrastructureToolMarketRuntimeAdapter
-    from monika.infrastructure.adapters.tool_runtime_adapter import InfrastructureToolRuntimeAdapter
-    from monika.infrastructure.adapters.tool_submission_runtime_adapter import (
-        InfrastructureToolSubmissionRuntimeAdapter,
-    )
-    from monika.infrastructure.adapters.tool_trade_intel_runtime_adapter import (
-        InfrastructureToolTradeIntelRuntimeAdapter,
-    )
-    from monika.infrastructure.database.repositories.agent_chat_repository import SqlAlchemyAgentChatRepository
-    from monika.infrastructure.database.repositories.agent_runtime_repository import SqlAlchemyAgentRuntimeRepository
-    from monika.infrastructure.database.repositories.analytics_query_repository import (
-        SqlAlchemyAnalyticsQueryRepository,
-    )
-    from monika.infrastructure.database.repositories.calibration_validation_repository import (
-        SqlAlchemyCalibrationValidationRepository,
-    )
-    from monika.infrastructure.database.repositories.execution_order_store_repository import (
-        SqlAlchemyExecutionOrderStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.execution_sync_store_repository import (
-        SqlAlchemyExecutionSyncStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.graph_repository import SqlAlchemyGraphRepository
-    from monika.infrastructure.database.repositories.market_structure_repository import (
-        SqlAlchemyMarketStructureRepository,
-    )
-    from monika.infrastructure.database.repositories.orchestrator_repository import SqlAlchemyOrchestratorRepository
-    from monika.infrastructure.database.repositories.paper_tracker_repository import SqlAlchemyPaperTrackerRepository
-    from monika.infrastructure.database.repositories.protocol_repository import SqlAlchemyProtocolRepository
-    from monika.infrastructure.database.repositories.scheduler_cycle_repository import (
-        SqlAlchemySchedulerCycleRepository,
-    )
-    from monika.infrastructure.database.repositories.scheduler_market_repository import (
-        SqlAlchemySchedulerMarketRepository,
-    )
-    from monika.infrastructure.database.repositories.scheduler_research_repository import (
-        SqlAlchemySchedulerResearchRepository,
-    )
-    from monika.infrastructure.database.repositories.scheduler_risk_repository import SqlAlchemySchedulerRiskRepository
-    from monika.infrastructure.database.repositories.scheduler_trade_repository import (
-        SqlAlchemySchedulerTradeRepository,
-    )
-    from monika.infrastructure.database.repositories.scheduler_trigger_repository import (
-        SqlAlchemySchedulerTriggerRepository,
-    )
-    from monika.infrastructure.database.repositories.service_benchmark_store_repository import (
-        SqlAlchemyServiceBenchmarkStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.service_cli_store_repository import (
-        SqlAlchemyServiceCliStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.service_dashboard_intel_repository import (
-        SqlAlchemyServiceDashboardIntelRepository,
-    )
-    from monika.infrastructure.database.repositories.service_dashboard_query_repository import (
-        SqlAlchemyServiceDashboardQueryRepository,
-    )
-    from monika.infrastructure.database.repositories.service_dashboard_trading_repository import (
-        SqlAlchemyServiceDashboardTradingRepository,
-    )
-    from monika.infrastructure.database.repositories.service_market_store_repository import (
-        SqlAlchemyServiceMarketStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.service_operator_store_repository import (
-        SqlAlchemyServiceOperatorStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.service_telegram_query_repository import (
-        SqlAlchemyServiceTelegramQueryRepository,
-    )
-    from monika.infrastructure.database.repositories.service_trading_store_repository import (
-        SqlAlchemyServiceTradingStoreRepository,
-    )
-    from monika.infrastructure.database.repositories.technical_indicator_repository import (
-        SqlAlchemyTechnicalIndicatorRepository,
-    )
-    from monika.infrastructure.database.repositories.token_audit_repository import SqlAlchemyTokenAuditRepository
-    from monika.infrastructure.database.repositories.tool_market_repository import SqlAlchemyToolMarketRepository
-    from monika.infrastructure.database.repositories.tool_submission_repository import (
-        SqlAlchemyToolSubmissionRepository,
-    )
-    from monika.infrastructure.database.repositories.tool_trade_intel_repository import (
-        SqlAlchemyToolTradeIntelRepository,
-    )
-    from monika.infrastructure.database.repositories.unit_of_work import SqlAlchemyUnitOfWork
 
-    container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
-    container.register_factory("uow_factory", lambda c: SqlAlchemyUnitOfWorkFactory())
-    container.register_factory("persistence_port", lambda c: SqlAlchemyPersistenceAdapter())
-    container.register_factory("broker_gateway_port", lambda c: InfrastructureBrokerGatewayAdapter())
-    container.register_factory("market_data_feed_port", lambda c: InfrastructureMarketDataFeedAdapter())
-    container.register_factory("notification_port", lambda c: InfrastructureNotificationAdapter())
-    container.register_factory("model_provider_port", lambda c: InfrastructureModelProviderAdapter())
-    container.register_factory("llm_runtime_port", lambda c: InfrastructureLlmRuntimeAdapter())
-    container.register_factory("sandbox_storage_port", lambda c: InfrastructureSandboxStorageAdapter())
-    container.register_factory("auth_mcp_port", lambda c: InfrastructureAuthMcpAdapter())
+    for port_name, (mod_path, cls_name) in _PORT_FACTORY_SPECS.items():
+        container.register_factory(port_name, _lazy_class_factory(mod_path, cls_name))
+
     container.register_factory("alpha_catalog_port", lambda c: c.get("auth_mcp_port").alpha_catalog)
-    FactorRegistry.configure_catalog_port(InfrastructureAuthMcpAdapter().alpha_catalog)
-
-    factory_map: dict[str, Any] = {
-        "market_structure_store": SqlAlchemyMarketStructureRepository,
-        "technical_indicator_store": SqlAlchemyTechnicalIndicatorRepository,
-        "token_audit_store": SqlAlchemyTokenAuditRepository,
-        "analytics_query_store": SqlAlchemyAnalyticsQueryRepository,
-        "paper_tracker_store": SqlAlchemyPaperTrackerRepository,
-        "execution_order_store": SqlAlchemyExecutionOrderStoreRepository,
-        "execution_sync_store": SqlAlchemyExecutionSyncStoreRepository,
-        "service_market_store": SqlAlchemyServiceMarketStoreRepository,
-        "service_benchmark_store": SqlAlchemyServiceBenchmarkStoreRepository,
-        "service_operator_store": SqlAlchemyServiceOperatorStoreRepository,
-        "service_cli_store": SqlAlchemyServiceCliStoreRepository,
-        "service_dashboard_query_store": SqlAlchemyServiceDashboardQueryRepository,
-        "service_dashboard_intel_store": SqlAlchemyServiceDashboardIntelRepository,
-        "service_dashboard_trading_store": SqlAlchemyServiceDashboardTradingRepository,
-        "service_trading_store": SqlAlchemyServiceTradingStoreRepository,
-        "service_telegram_query_store": SqlAlchemyServiceTelegramQueryRepository,
-        "protocol_store": SqlAlchemyProtocolRepository,
-        "orchestrator_store": SqlAlchemyOrchestratorRepository,
-        "scheduler_research_store": SqlAlchemySchedulerResearchRepository,
-        "scheduler_market_store": SqlAlchemySchedulerMarketRepository,
-        "scheduler_ingestion_port": InfrastructureSchedulerIngestionAdapter,
-        "scheduler_risk_store": SqlAlchemySchedulerRiskRepository,
-        "scheduler_trade_store": SqlAlchemySchedulerTradeRepository,
-        "scheduler_trigger_store": SqlAlchemySchedulerTriggerRepository,
-        "scheduler_cycle_store": SqlAlchemySchedulerCycleRepository,
-        "tool_runtime_port": InfrastructureToolRuntimeAdapter,
-        "tool_submission_store": SqlAlchemyToolSubmissionRepository,
-        "tool_submission_runtime_port": InfrastructureToolSubmissionRuntimeAdapter,
-        "tool_market_store": SqlAlchemyToolMarketRepository,
-        "tool_market_runtime_port": InfrastructureToolMarketRuntimeAdapter,
-        "tool_trade_intel_store": SqlAlchemyToolTradeIntelRepository,
-        "tool_trade_intel_runtime_port": InfrastructureToolTradeIntelRuntimeAdapter,
-        "calibration_validation_store": SqlAlchemyCalibrationValidationRepository,
-        "diagnostics_runtime_port": InfrastructureDiagnosticsRuntimeAdapter,
-        "agent_runtime_store": SqlAlchemyAgentRuntimeRepository,
-        "agent_runtime_ops_port": InfrastructureAgentRuntimeOpsAdapter,
-        "agent_chat_store": SqlAlchemyAgentChatRepository,
-        "agent_chat_runtime_port": InfrastructureAgentChatRuntimeAdapter,
-        "graph_store": SqlAlchemyGraphRepository,
-        "graph_runtime_port": InfrastructureGraphRuntimeAdapter,
-    }
-    for port_name, cls in factory_map.items():
-        container.register_factory(port_name, lambda c, target=cls: target())
+    FactorRegistry.configure_catalog_port(_LazyAlphaCatalogPort(container))
 
 
 def get_infra_runtime_bindings() -> dict[str, Any]:
     """Return concrete infrastructure callbacks, adapters, and factories for runtime port wiring."""
-    from monika.infrastructure.adapters import SqlAlchemyPersistenceAdapter
     from monika.infrastructure.brokers.broker_adapter import OrderRequest, SimulatedBrokerAdapter, _get_pip_size
     from monika.infrastructure.brokers.mt5.client import MT5Client
     from monika.infrastructure.data_ingestion.sources.brent_yfinance import get_brent_price
@@ -259,13 +317,15 @@ def get_infra_runtime_bindings() -> dict[str, Any]:
     from monika.infrastructure.storage.crypto_audit_ledger import CryptographicAuditLedger
     from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
-    maintenance = SqlAlchemyPersistenceAdapter().maintenance
-
     async def ensure_db_tables() -> None:
-        await maintenance.ensure_tables()
+        from monika.infrastructure.adapters import SqlAlchemyPersistenceAdapter
+
+        await SqlAlchemyPersistenceAdapter().maintenance.ensure_tables()
 
     async def check_db_connectivity() -> None:
-        status = await maintenance.check_health()
+        from monika.infrastructure.adapters import SqlAlchemyPersistenceAdapter
+
+        status = await SqlAlchemyPersistenceAdapter().maintenance.check_health()
         if not status.healthy:
             raise RuntimeError(status.detail or "Database connectivity check failed")
 

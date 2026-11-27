@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 
 from monika.core.native.rust_bridge import atr_f64
-from monika.domain.indicators.polars_indicators import compute_atr_polars
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +88,7 @@ def _causal_atr_array(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, p
         wilder = atr_f64(highs, lows, closes, period)
         if wilder is None:
             import polars as pl
+            from monika.domain.indicators.polars_indicators import compute_atr_polars
 
             pl_df = pl.DataFrame({"high": highs, "low": lows, "close": closes})
             wilder = compute_atr_polars(pl_df, period=period).to_numpy()

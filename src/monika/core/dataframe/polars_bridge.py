@@ -6,19 +6,35 @@
 
 from __future__ import annotations
 
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
 import numpy as np
 import pandas as pd
-import polars as pl
 
-CANONICAL_OHLCV_SCHEMA: dict[str, type[pl.DataType] | pl.DataType] = {
-    "timestamp": pl.Datetime("us", "UTC"),
-    "open": pl.Float64,
-    "high": pl.Float64,
-    "low": pl.Float64,
-    "close": pl.Float64,
-    "volume": pl.Float64,
-}
+if TYPE_CHECKING:
+    import polars as pl
+
+    CANONICAL_OHLCV_SCHEMA: dict[str, type[pl.DataType] | pl.DataType]
+
+
+def _build_canonical_ohlcv_schema() -> dict[str, Any]:
+    import polars as pl
+
+    return {
+        "timestamp": pl.Datetime("us", "UTC"),
+        "open": pl.Float64,
+        "high": pl.Float64,
+        "low": pl.Float64,
+        "close": pl.Float64,
+        "volume": pl.Float64,
+    }
+
+
+def __getattr__(name: str) -> Any:
+    if name == "CANONICAL_OHLCV_SCHEMA":
+        schema = _build_canonical_ohlcv_schema()
+        globals()[name] = schema
+        return schema
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class PolarsBridge:
@@ -35,6 +51,8 @@ class PolarsBridge:
         Converts arbitrary tabular input to a canonical Polars DataFrame.
         Handles structured NumPy arrays (compound dtypes), DatetimeIndex renaming, and timezone standardization.
         """
+        import polars as pl
+
         if isinstance(df, pl.DataFrame):
             # Ensure timestamp resolution if present
             if "timestamp" in df.columns and df["timestamp"].dtype != pl.Datetime("us", "UTC"):
@@ -53,14 +71,15 @@ class PolarsBridge:
         if isinstance(df, pd.DataFrame):
             if df.empty:
                 # Return empty frame with canonical schema if empty
-                return pl.DataFrame(schema=CANONICAL_OHLCV_SCHEMA)
+                return pl.DataFrame(schema=_build_canonical_ohlcv_schema())
 
-            pdf = df.copy()
-            if isinstance(pdf.index, pd.DatetimeIndex):
-                idx_name = pdf.index.name or "timestamp"
-                pdf = pdf.reset_index()
+            if isinstance(df.index, pd.DatetimeIndex):
+                idx_name = df.index.name or "timestamp"
+                pdf = df.reset_index()
                 if idx_name != "timestamp" and "timestamp" not in pdf.columns:
                     pdf.rename(columns={idx_name: "timestamp"}, inplace=True)
+            else:
+                pdf = df
 
             pl_df = pl.from_pandas(pdf)
             if "timestamp" in pl_df.columns:
@@ -85,7 +104,7 @@ class PolarsBridge:
             # Compound structured array (e.g. CANDLE_DTYPE from CandleRingBuffer)
             if df.dtype.names is not None:
                 if len(df) == 0:
-                    return pl.DataFrame(schema=CANONICAL_OHLCV_SCHEMA)
+                    return pl.DataFrame(schema=_build_canonical_ohlcv_schema())
                 data: dict[str, Any] = {}
                 for name in df.dtype.names:
                     col_data = df[name]
@@ -123,6 +142,8 @@ class PolarsBridge:
         if isinstance(df, pd.DataFrame):
             return df
 
+        import polars as pl
+
         if isinstance(df, pl.LazyFrame):
             df = df.collect()
 
@@ -135,6 +156,10 @@ class PolarsBridge:
     @staticmethod
     def is_polars(obj: Any) -> bool:
         """Check if an object is a Polars DataFrame, Series, or LazyFrame."""
+        if not type(obj).__module__.startswith("polars"):
+            return False
+        import polars as pl
+
         return isinstance(obj, (pl.DataFrame, pl.Series, pl.LazyFrame))
 
 

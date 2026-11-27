@@ -7,9 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping, Optional, Sequence
-
-import pandas as pd
+from typing import Any, Mapping, Optional, Sequence
 
 from monika.domain.ports.sandbox_port import ContainerSandboxPort
 from monika.domain.ports.sandbox_storage_port import (
@@ -19,12 +17,29 @@ from monika.domain.ports.sandbox_storage_port import (
     SandboxAndStoragePort,
     SpillArtifactRecord,
 )
-from monika.infrastructure.ml.timesfm.quantiles import generate_statistical_quantiles
-from monika.infrastructure.ml.timesfm.sidecar import check_timesfm_sidecar_health
 from monika.infrastructure.sandboxes.docker_backend import DockerTerminalBackend
 from monika.infrastructure.storage.crypto_audit_ledger import CryptographicAuditLedger
 from monika.infrastructure.storage.journal_helper import record_trade_to_workspace
 from monika.infrastructure.storage.spill_store import SpillStore, get_spill_store
+
+check_timesfm_sidecar_health: Any = None
+generate_statistical_quantiles: Any = None
+
+
+def _resolve_timesfm_health_checker() -> Any:
+    if check_timesfm_sidecar_health is not None:
+        return check_timesfm_sidecar_health
+    from monika.infrastructure.ml.timesfm.sidecar import check_timesfm_sidecar_health as _checker
+
+    return _checker
+
+
+def _resolve_statistical_quantiles_fn() -> Any:
+    if generate_statistical_quantiles is not None:
+        return generate_statistical_quantiles
+    from monika.infrastructure.ml.timesfm.quantiles import generate_statistical_quantiles as _fn
+
+    return _fn
 
 
 class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort):
@@ -116,7 +131,7 @@ class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort):
         return AuditChainIntegrity(valid=bool(valid), detail=str(detail), entry_count=len(records))
 
     def is_neural_forecast_sidecar_healthy(self, *, timeout_seconds: float = 1.0) -> bool:
-        return bool(check_timesfm_sidecar_health(timeout=timeout_seconds))
+        return bool(_resolve_timesfm_health_checker()(timeout=timeout_seconds))
 
     async def compute_neural_forecast(
         self,
@@ -134,8 +149,10 @@ class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort):
                 timeframe=timeframe,
                 error="insufficient_series_length",
             )
+        import pandas as pd
+
         target_df = pd.DataFrame({"close": series})
-        raw_q = generate_statistical_quantiles(
+        raw_q = _resolve_statistical_quantiles_fn()(
             target_df=target_df,
             covariates=None,
             horizon_steps=horizon,

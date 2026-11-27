@@ -12,15 +12,31 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 import uuid
 
-from monika.application.benchmark.report import build_report
-from monika.application.benchmark.runner import run_benchmark
-from monika.application.benchmark.task_specs import TASKS
 from monika.application.bootstrap import resolve_port
 from monika.core.config.settings import load_all_config
 from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort
 
 logger = logging.getLogger("TradingAgent.Application.BenchmarkQueryService")
+
+build_report: Any = None
+run_benchmark: Any = None
+
+
+def _get_build_report() -> Any:
+    if build_report is not None:
+        return build_report
+    from monika.application.benchmark.report import build_report as _impl
+
+    return _impl
+
+
+def _get_run_benchmark() -> Any:
+    if run_benchmark is not None:
+        return run_benchmark
+    from monika.application.benchmark.runner import run_benchmark as _impl
+
+    return _impl
 
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
@@ -37,6 +53,8 @@ class BenchmarkQueryService:
 
     @staticmethod
     def list_tasks() -> Dict[str, Any]:
+        from monika.application.benchmark.task_specs import TASKS
+
         task_list = [
             {
                 "id": spec.task_id,
@@ -95,7 +113,7 @@ class BenchmarkQueryService:
         detail = await store.get_benchmark_run_detail_rows(run_id=run_id, tx_opener=session_getter)
         if detail is None:
             return None
-        report_md = await build_report(run_id)
+        report_md = await _get_build_report()(run_id)
         return {
             **dict(detail),
             "report_markdown": report_md,
@@ -174,6 +192,8 @@ class BenchmarkQueryService:
         if not eff_models:
             eff_models = candidates
         if not eff_tasks:
+            from monika.application.benchmark.task_specs import TASKS
+
             eff_tasks = list(TASKS.keys())
 
         return {
@@ -205,7 +225,7 @@ class BenchmarkQueryService:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 },
             )
-            run_id = await run_benchmark(
+            run_id = await _get_run_benchmark()(
                 task_ids=task_ids,
                 model_names=model_names,
                 symbols=symbols,

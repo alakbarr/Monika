@@ -7,12 +7,14 @@
 
 from __future__ import annotations
 
-from typing import Any, cast, overload
+from typing import TYPE_CHECKING, Any, cast, overload
 
 import numpy as np
 import pandas as pd
-import polars as pl
 from numpy.lib.stride_tricks import sliding_window_view
+
+if TYPE_CHECKING:
+    import polars as pl
 
 from monika.domain.indicators.primitives.math_ops import _as_float
 
@@ -187,10 +189,12 @@ def ts_cov(x: Any, y: Any, n: int) -> Any:
 
 def _dispatch_rolling_1d(df: Any, n: int, op_name: str, rust_fn_name: str, ddof: int | None = None) -> Any:
     """Shared causal rolling dispatcher across Polars, NumPy, Pandas Series/DataFrame with Rust C-ABI fast path."""
-    if isinstance(df, (pl.Expr, pl.Series)):
-        method = getattr(df, f"rolling_{op_name}")
-        return method(window_size=n, min_samples=n, **({"ddof": ddof} if ddof is not None else {}))
-    if isinstance(df, pl.DataFrame):
+    if type(df).__module__.startswith("polars"):
+        import polars as pl
+
+        if isinstance(df, (pl.Expr, pl.Series)):
+            method = getattr(df, f"rolling_{op_name}")
+            return method(window_size=n, min_samples=n, **({"ddof": ddof} if ddof is not None else {}))
         expr = getattr(pl.all(), f"rolling_{op_name}")
         return df.select(expr(window_size=n, min_samples=n, **({"ddof": ddof} if ddof is not None else {})))
 
@@ -406,23 +410,26 @@ def decay_linear(df: Any, n: int) -> Any:
     if n < 1:
         raise ValueError(f"decay_linear window must be >= 1, got {n}")
 
-    if isinstance(df, pl.Expr):
-        weights = [n - i for i in range(n)]
-        denom = float(sum(weights))
-        expr = df * weights[0]
-        for i, w in enumerate(weights[1:], start=1):
-            expr = expr + df.shift(i) * w
-        return expr / denom
+    if type(df).__module__.startswith("polars"):
+        import polars as pl
 
-    if isinstance(df, pl.Series):
-        s_name = df.name or "value"
-        weights = [n - i for i in range(n)]
-        denom = float(sum(weights))
-        col_expr = pl.col(s_name)
-        expr = col_expr * weights[0]
-        for i, w in enumerate(weights[1:], start=1):
-            expr = expr + col_expr.shift(i) * w
-        return df.to_frame().select((expr / denom).alias(s_name)).to_series()
+        if isinstance(df, pl.Expr):
+            weights = [n - i for i in range(n)]
+            denom = float(sum(weights))
+            expr = df * weights[0]
+            for i, w in enumerate(weights[1:], start=1):
+                expr = expr + df.shift(i) * w
+            return expr / denom
+
+        if isinstance(df, pl.Series):
+            s_name = df.name or "value"
+            weights = [n - i for i in range(n)]
+            denom = float(sum(weights))
+            col_expr = pl.col(s_name)
+            expr = col_expr * weights[0]
+            for i, w in enumerate(weights[1:], start=1):
+                expr = expr + col_expr.shift(i) * w
+            return df.to_frame().select((expr / denom).alias(s_name)).to_series()
 
     weights = np.arange(1, n + 1, dtype=np.float64)
     weights /= weights.sum()

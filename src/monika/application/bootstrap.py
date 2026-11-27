@@ -36,13 +36,23 @@ from monika.application.bootstrap_runtime_net import (
     default_is_kill_switch_active,
     race_dual_stack_socket,
 )
-from monika.infrastructure.di_registry import (
-    get_infra_runtime_bindings,
-    register_canonical_infrastructure_ports,
-)
 
 _PortT = TypeVar("_PortT")
 logger = logging.getLogger("TradingAgent.Bootstrap")
+
+
+def get_infra_runtime_bindings() -> dict[str, Any]:
+    """Lazily import and resolve concrete infrastructure runtime bindings."""
+    from monika.infrastructure.di_registry import get_infra_runtime_bindings as _impl
+
+    return _impl()
+
+
+def register_canonical_infrastructure_ports(container: Any) -> None:
+    """Lazily import and register canonical infrastructure ports into `container`."""
+    from monika.infrastructure.di_registry import register_canonical_infrastructure_ports as _impl
+
+    _impl(container)
 
 
 def bootstrap_runtime() -> None:

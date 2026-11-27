@@ -11,11 +11,13 @@ detectors backed by Polars vectorization and native Rust C-ABI acceleration.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 import pandas as pd
-import polars as pl
+
+if TYPE_CHECKING:
+    import polars as pl
 
 from monika.core.native.rust_bridge import (
     adx_f64,
@@ -28,17 +30,6 @@ from monika.core.native.rust_bridge import (
     sma_f64,
     stochastic_f64,
     yang_zhang_f64,
-)
-from monika.domain.indicators.polars_indicators import (
-    compute_adx_polars,
-    compute_atr_polars,
-    compute_bollinger_bands_polars,
-    compute_ema_polars,
-    compute_macd_polars,
-    compute_rsi_polars,
-    compute_sma_polars,
-    compute_stochastic_polars,
-    compute_yang_zhang_polars,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,6 +61,9 @@ def compute_yang_zhang_volatility(df: pd.DataFrame, window: int = 20) -> pd.Seri
     yz_arr = yang_zhang_f64(open_p, high_p, low_p, close_p, n)
     if yz_arr is not None:
         return pd.Series(yz_arr, index=df.index, dtype=float)
+
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_yang_zhang_polars
 
     pl_df = pl.DataFrame(
         {
@@ -114,14 +108,16 @@ def compute_moving_averages(
     result: dict[str, pd.Series] = {}
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
-    pl_series = pl.Series("close", close_vals)
 
     for p in sma_periods:
         s_arr = sma_f64(close_vals, p)
         if s_arr is not None:
             result[f"SMA_{p}"] = pd.Series(s_arr, index=idx)
         else:
-            s_pl = compute_sma_polars(pl_series, period=p)
+            import polars as pl
+            from monika.domain.indicators.polars_indicators import compute_sma_polars
+
+            s_pl = compute_sma_polars(pl.Series("close", close_vals), period=p)
             result[f"SMA_{p}"] = pd.Series(s_pl.to_numpy(), index=idx)
 
     for p in ema_periods:
@@ -129,7 +125,10 @@ def compute_moving_averages(
         if e_arr is not None:
             result[f"EMA_{p}"] = pd.Series(e_arr, index=idx)
         else:
-            e_pl = compute_ema_polars(pl_series, period=p)
+            import polars as pl
+            from monika.domain.indicators.polars_indicators import compute_ema_polars
+
+            e_pl = compute_ema_polars(pl.Series("close", close_vals), period=p)
             result[f"EMA_{p}"] = pd.Series(e_pl.to_numpy(), index=idx)
 
     return result
@@ -143,6 +142,9 @@ def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     r_arr = rsi_f64(close_vals, period)
     if r_arr is not None:
         return pd.Series(r_arr, index=idx)
+
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_rsi_polars
 
     r_pl = compute_rsi_polars(pl.Series("close", close_vals), period=period)
     return pd.Series(r_pl.to_numpy(), index=idx)
@@ -166,6 +168,9 @@ def compute_stochastic(
         out_k, out_d = stoch_res
         return pd.Series(out_k, index=idx), pd.Series(out_d, index=idx)
 
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_stochastic_polars
+
     pl_df = pl.DataFrame({"high": high_vals, "low": low_vals, "close": close_vals})
     stoch_df = compute_stochastic_polars(pl_df, k_period=k_period, d_period=d_period)
     return pd.Series(stoch_df["stoch_k"].to_numpy(), index=idx), pd.Series(stoch_df["stoch_d"].to_numpy(), index=idx)
@@ -185,6 +190,9 @@ def compute_macd(
     if macd_res is not None:
         m_line, s_line, h_diff = macd_res
         return pd.Series(m_line, index=idx), pd.Series(s_line, index=idx), pd.Series(h_diff, index=idx)
+
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_macd_polars
 
     m_df = compute_macd_polars(pl.Series("close", close_vals), fast=fast, slow=slow, signal=signal)
     return (
@@ -218,6 +226,9 @@ def compute_bollinger_bands(
             pd.Series(wband, index=idx),
         )
 
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_bollinger_bands_polars
+
     bb_df = compute_bollinger_bands_polars(pl.Series("close", close_vals), period=period, num_std=std_dev)
     return (
         pd.Series(bb_df["upper"].to_numpy(), index=idx),
@@ -244,6 +255,9 @@ def compute_atr(
     if a_arr is not None:
         return pd.Series(a_arr, index=idx)
 
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_atr_polars
+
     pl_df = pl.DataFrame({"high": h_arr, "low": l_arr, "close": c_arr})
     atr_pl = compute_atr_polars(pl_df, period=period)
     return pd.Series(atr_pl.to_numpy(), index=idx)
@@ -269,6 +283,9 @@ def compute_adx(
             pd.Series(r_pdi, index=idx),
             pd.Series(r_ndi, index=idx),
         )
+
+    import polars as pl
+    from monika.domain.indicators.polars_indicators import compute_adx_polars
 
     pl_df = pl.DataFrame({"high": h_arr, "low": l_arr, "close": c_arr})
     adx_pl, pdi_pl, ndi_pl = compute_adx_polars(pl_df, period=period)

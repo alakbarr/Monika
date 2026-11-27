@@ -22,11 +22,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
-import polars as pl
+
+if TYPE_CHECKING:
+    import polars as pl
 from monika.core.dataframe.polars_bridge import to_polars
 from monika.domain.ports.backtest_port import get_backtest_data_port
 
@@ -80,6 +82,8 @@ class MatrixAlignmentEngine:
         """
         if not df_dict:
             raise ValueError("df_dict cannot be empty")
+
+        import polars as pl
 
         pl_dfs: Dict[str, pl.DataFrame] = {}
         for sym, df in df_dict.items():
@@ -154,6 +158,8 @@ class MatrixAlignmentEngine:
         as_of: Optional[datetime] = None,
     ) -> AlignedMarketMatrix:
         """Pulls point-in-time OHLCV bars directly from the database and aligns them in memory."""
+        import polars as pl
+
         import monika.core.primitives.clock as clock
         from monika.domain.market.instrument_identity import symbol_query_aliases
 

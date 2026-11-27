@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from datetime import datetime
 import threading
-from typing import Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-import pandas as pd
-import polars as pl
+if TYPE_CHECKING:
+    import pandas as pd
+    import polars as pl
 
 from monika.core.container import (
     ContainerSingletonMeta,

@@ -1,10 +1,13 @@
+from __future__ import annotations
+
 import json
 import logging
 import math
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
 
 import monika.core.primitives.clock as clock
 from monika.domain.indicators.classic import (
@@ -33,6 +36,8 @@ async def _load_ohlcv_series(
     asc = await repo.get_ohlcv_bars(symbol=symbol, timeframe=timeframe, limit=limit, as_of=as_of)
     if not asc:
         return None
+    import pandas as pd
+
     return (
         pd.Series([float(r["high"]) for r in asc], dtype=float),
         pd.Series([float(r["low"]) for r in asc], dtype=float),

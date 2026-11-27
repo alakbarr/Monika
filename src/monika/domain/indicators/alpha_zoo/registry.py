@@ -219,7 +219,7 @@ class FactorRegistry:
                         continue
                     for key in cls._alias_names(meta.name, py_path):
                         cls._LAZY_MANIFEST[key] = (py_path, meta)
-            cls._MANIFEST_LOADED = True
+                cls._MANIFEST_LOADED = True
 
     @classmethod
     def hydrate_from_catalog(cls, catalog: Dict[str, Any]) -> int:

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from monika.domain.ports.auth_mcp_port import (
     AlphaCatalogPort,
@@ -26,12 +26,34 @@ from monika.infrastructure.auth.oauth_store import (
     is_token_expiring,
     list_authenticated_providers,
 )
-from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
 from monika.infrastructure.catalogs.alpha_catalog_loader import AlphaCatalogLoader
-from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 from monika.infrastructure.lsp.lsp_service import get_lsp_service
 from monika.infrastructure.mcp.client import McpClientManager
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+if TYPE_CHECKING:
+    from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import (
+        SqliteCheckpointSaver as _SqliteCheckpointSaverType,
+    )
+
+get_playwright_browser_controller: Any = None
+SqliteCheckpointSaver: Any = None
+
+
+def _resolve_sqlite_checkpoint_saver() -> Any:
+    if SqliteCheckpointSaver is not None:
+        return SqliteCheckpointSaver
+    from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver as _Saver
+
+    return _Saver
+
+
+def _resolve_playwright_controller() -> Any:
+    if get_playwright_browser_controller is not None:
+        return get_playwright_browser_controller()
+    from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller as _getter
+
+    return _getter()
 
 
 class FileAlphaCatalogAdapter(AlphaCatalogPort):
@@ -57,12 +79,12 @@ class FileAlphaCatalogAdapter(AlphaCatalogPort):
 class DurableGraphCheckpointAdapter(GraphCheckpointPort):
     """Concrete GraphCheckpointPort encapsulating durable SQLite graph checkpoint persistence."""
 
-    def __init__(self, saver: Optional[SqliteCheckpointSaver] = None) -> None:
+    def __init__(self, saver: Optional["_SqliteCheckpointSaverType"] = None) -> None:
         self._saver = saver
 
-    def _get_saver(self) -> SqliteCheckpointSaver:
+    def _get_saver(self) -> Any:
         if self._saver is None:
-            self._saver = SqliteCheckpointSaver()
+            self._saver = _resolve_sqlite_checkpoint_saver()()
         return self._saver
 
     async def prune_checkpoints(
@@ -146,7 +168,7 @@ class InfrastructureAuthMcpAdapter(AuthAndMcpPort):
         session_id: str,
         url: str,
     ) -> BrowserPageResult:
-        controller = get_playwright_browser_controller()
+        controller = _resolve_playwright_controller()
         try:
             snap = await controller.navigate(session_id, url)
             return BrowserPageResult(

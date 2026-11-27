@@ -14,10 +14,12 @@ Uses numerically stable log-space formulations to eliminate underflow.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Union
 
 import numpy as np
-import pandas as pd
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 logger = logging.getLogger("TradingAgent.Calculators.CopulaTailRisk")
 
@@ -47,6 +49,8 @@ def empirical_cdf(series: pd.Series | np.ndarray) -> np.ndarray:
     n = np.sum(valid_mask)
     if n < 5:
         return np.full_like(arr, np.nan)
+
+    import pandas as pd
 
     ranks = pd.Series(arr[valid_mask]).rank(method="average").to_numpy(dtype=np.float64)
     # Avoid exact 0.0 or 1.0 for numerical safety in log / power transforms
@@ -166,6 +170,8 @@ def evaluate_joint_tail_risk(
     Returns quantitative tail risk report and risk haircut multiplier.
     """
     independent_prob = tail_quantile * tail_quantile
+
+    import pandas as pd
 
     # Align series on common timestamps
     df_returns = pd.DataFrame({"a": returns_a, "b": returns_b}).dropna()

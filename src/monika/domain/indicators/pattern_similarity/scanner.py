@@ -11,7 +11,6 @@ Zero external library dependencies.
 from typing import List
 
 import numpy as np
-from scipy.signal import correlate
 
 from .models import PatternMatch
 from .normalizer import PriceNormalizer
@@ -58,7 +57,12 @@ class SimilarityScanner:
             stds = np.sqrt(np.maximum(0.0, sq_means_s - means_s * means_s))
             stds_safe = np.where(stds < 1e-8, 1.0, stds)
 
-            dots = correlate(x, curr_z, mode="valid", method="fft")
+            fft_len = 1 << (n_hist + window_size - 2).bit_length()
+            conv = np.fft.irfft(
+                np.fft.rfft(x, n=fft_len) * np.fft.rfft(curr_z[::-1], n=fft_len),
+                n=fft_len,
+            )
+            dots = conv[window_size - 1 : n_hist]
             dots_z = (dots - means_s * float(np.sum(curr_z))) / stds_safe
             win_norm2 = float(window_size) * (stds / stds_safe) ** 2
             curr_norm2 = float(np.dot(curr_z, curr_z))
