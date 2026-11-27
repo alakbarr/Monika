@@ -981,11 +981,37 @@ async def test_batch3a_remaining_branches(tmp_path, monkeypatch):
         ),
         patch(
             "monika.application.analysis.tools.tools_definitions.ALL_TOOLS",
-            [{"name": "schema_only_x", "description": "d", "input_schema": {}}],
+            [
+                {"name": "schema_only_x", "description": "d", "input_schema": {}},
+                {"name": "delegate_specialist_analysis", "description": "del", "input_schema": {}},
+            ],
         ),
     ):
         mp.setattr(ur_miss, "_ensure_builtins_loaded", lambda: None)
         assert _registry_schema_views.get_registry_tool(ur_miss, "alias_schema_only_x") is not None
+        assert "schema_only_x" not in ur_miss._tools
+
+    # Non-unbound delegate_specialist_analysis ALL_TOOLS fallback still caches entry and optional alias
+    for q_name in ("delegate_specialist_analysis", "alias_delegate"):
+        ur_del = unified_registry.UnifiedToolRegistry(load_builtins_on_demand=True)
+        with (
+            monkeypatch.context() as mp,
+            patch.object(ur_del, "resolve_name", return_value="delegate_specialist_analysis"),
+            patch(
+                "monika.application.analysis.tools.registry.default_tool_registry.resolve_name",
+                return_value="delegate_specialist_analysis",
+            ),
+            patch(
+                "monika.application.analysis.tools.tools_definitions.ALL_TOOLS",
+                [{"name": "delegate_specialist_analysis", "description": "del", "input_schema": {}}],
+            ),
+        ):
+            mp.setattr(ur_del, "_ensure_builtins_loaded", lambda: None)
+            del_entry = _registry_schema_views.get_registry_tool(ur_del, q_name)
+            assert del_entry is not None
+            assert "delegate_specialist_analysis" in ur_del._tools
+            if q_name != "delegate_specialist_analysis":
+                assert ur_del._aliases.get(q_name) == "delegate_specialist_analysis"
 
     # list_registry_tools: duplicate name in _tools, TLS active, bridged None, bridged unavailable
     e_dup = unified_registry.ToolEntry("dup_name", "CORE", "d", lambda a: a)

@@ -405,6 +405,14 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
         "monika.application.analysis.tools.tools_definitions.ALL_TOOLS",
         [{"name": "nonexistent_tool_xyz"}, {"name": "get_market_quote"}],
     )
+    ok_th_missing, _ = await _startup_runtime_probes.check_tool_handlers(
+        SimpleNamespace(settings=probe_settings, db_engine=None)
+    )
+    assert ok_th_missing is False
+    from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+    assert unified_tool_registry.get_unbound_schema_tools() == []
+
     orig_import = _startup_runtime_probes.importlib.import_module
     monkeypatch.setattr(
         _startup_runtime_probes.importlib,
@@ -690,7 +698,10 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
             {"name": "exec_tool"},
             {"name": "dh_tool"},
             {"name": "def_tool"},
+            {"name": "unbound_def_t"},
             {"name": "alias_tool"},
+            {"name": "custom_tool_t"},
+            {"name": "unbound_u_t"},
             {"name": "custom_alias_t"},
             {"name": "boom_t"},
         ],
@@ -704,7 +715,15 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
     )
     monkeypatch.setattr(
         "monika.application.analysis.tools.registry.default_tool_registry.get",
-        lambda n: object() if n == "def_tool" else None,
+        lambda n: (
+            object()
+            if n == "def_tool"
+            else (
+                SimpleNamespace(handler=SimpleNamespace(_is_unbound_schema_handler=True))
+                if n == "unbound_def_t"
+                else None
+            )
+        ),
     )
     monkeypatch.setattr(
         "monika.application.analysis.tools.registry.default_tool_registry.resolve_name",
@@ -712,11 +731,14 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
     )
     monkeypatch.setattr(
         "monika.application.analysis.tools.unified_registry.unified_tool_registry._tools",
-        {"custom_alias_t": object()},
+        {
+            "custom_tool_t": SimpleNamespace(handler=SimpleNamespace(_is_unbound_schema_handler=False)),
+            "unbound_u_t": SimpleNamespace(handler=SimpleNamespace(_is_unbound_schema_handler=True)),
+        },
     )
     monkeypatch.setattr(
         "monika.application.analysis.tools.unified_registry.unified_tool_registry._aliases",
-        {},
+        {"custom_alias_t": "custom_tool_t"},
     )
     ok_th2, _ = await _startup_runtime_probes.check_tool_handlers(SimpleNamespace(settings={}, db_engine=None))
     assert ok_th2 is False

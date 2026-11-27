@@ -25,6 +25,7 @@ from monika.application.analysis.tools.domain import (
     tool_search_tools,
     web_tools,
 )
+from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 __all__ = [
     "browser_session_tools",
@@ -51,3 +52,5 @@ __all__ = [
     "tool_search_tools",
     "web_tools",
 ]
+
+unified_tool_registry.run_post_domain_hooks()

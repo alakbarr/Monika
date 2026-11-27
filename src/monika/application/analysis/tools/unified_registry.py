@@ -356,6 +356,7 @@ class UnifiedToolRegistry:
         self._load_builtins_on_demand = load_builtins_on_demand
         self._builtins_loaded = False
         self._loading_builtins = False
+        self._post_domain_hooks: List[Callable[[], Any]] = []
 
     def _ensure_builtins_loaded(self) -> None:
         """Lazily import built-in domain & handler tools once on the global singleton."""
@@ -379,6 +380,19 @@ class UnifiedToolRegistry:
             logger.debug(f"[UnifiedToolRegistry] Lazy builtin load notice: {exc}")
         finally:
             self._loading_builtins = False
+
+    def register_post_domain_hook(self, hook: Callable[[], Any]) -> None:
+        """Register an idempotent callback invoked once domain tool modules finish loading."""
+        with self._lock:
+            if hook not in self._post_domain_hooks:
+                self._post_domain_hooks.append(hook)
+
+    def run_post_domain_hooks(self) -> None:
+        """Run registered post-domain initialization callbacks."""
+        with self._lock:
+            hooks = list(self._post_domain_hooks)
+        for hook in hooks:
+            hook()
 
     def resolve_name(self, name: str) -> str:
         return resolve_registry_name(self, name)

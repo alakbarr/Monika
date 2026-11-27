@@ -13,6 +13,7 @@ import { LiveLogsViewerCard } from './system/LiveLogsViewerCard';
 export const SystemPanel: React.FC = () => {
   const { health, geminiQuota, antigravityProfiles, analysisQuality } = useDashboardStore();
   const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthResponse | null>(null);
+  const agProfiles = antigravityProfiles?.profiles ?? [];
 
   const rawDbEngine =
     (health as unknown as Record<string, unknown>)?.db_engine ??
@@ -260,7 +261,7 @@ export const SystemPanel: React.FC = () => {
         </Card>
       )}
 
-      {antigravityProfiles && (antigravityProfiles.profiles ?? []).length > 0 && (
+      {antigravityProfiles && agProfiles.length > 0 && (
         <Card
           header={
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -287,7 +288,7 @@ export const SystemPanel: React.FC = () => {
           }
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {(antigravityProfiles.profiles ?? []).map((prof) => {
+            {agProfiles.map((prof) => {
               const cooldownSec = prof.cooldown_remaining ?? 0;
               const statusLabel = !prof.enabled
                 ? 'DISABLED'

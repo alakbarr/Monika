@@ -486,6 +486,7 @@ def _sync_unified_interactive_tools() -> list[dict]:
     try:
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
+        unified_tool_registry.register_post_domain_hook(_sync_unified_interactive_tools)
         unified_tool_registry._ensure_builtins_loaded()
         desired_names = (
             "apply_file_patch",
@@ -513,6 +514,9 @@ def _sync_unified_interactive_tools() -> list[dict]:
                 OPERATOR_INTERACTIVE_TOOLS.append(schema)
                 existing_names.add(tool_name)
                 appended.append(schema)
+        all_tools = globals().get("ALL_TOOLS")
+        if appended and isinstance(all_tools, list):
+            _extend_unique(all_tools, appended)
         return appended
     except Exception:
         return []

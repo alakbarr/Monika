@@ -130,7 +130,9 @@ def test_definitions_groups_and_trading_helpers():
     defs_groups._extend_unique(target, [{"name": "a"}, {"name": "b"}])
     assert [t["name"] for t in target] == ["a", "b"]
 
-    # _sync_unified_interactive_tools: missing tool + new tool + exception path
+    # _sync_unified_interactive_tools: missing tool + new tool + ALL_TOOLS sync + empty + non-list + exception path
+    from monika.application.analysis.tools.unified_registry import UnifiedToolRegistry
+
     fake_entry = MagicMock()
     fake_entry.get_anthropic_schema.return_value = {"name": "apply_file_patch", "description": "patch"}
     fake_reg = MagicMock()
@@ -138,18 +140,40 @@ def test_definitions_groups_and_trading_helpers():
     fake_reg.get_tool.side_effect = lambda name: fake_entry if name == "apply_file_patch" else None
 
     orig_op = list(defs_groups.OPERATOR_INTERACTIVE_TOOLS)
+    orig_all = list(defs_groups.ALL_TOOLS)
     try:
         defs_groups.OPERATOR_INTERACTIVE_TOOLS[:] = [{"name": "search_files"}]
+        defs_groups.ALL_TOOLS[:] = [{"name": "search_files"}]
         with patch("monika.application.analysis.tools.unified_registry.unified_tool_registry", fake_reg):
             appended = defs_groups._sync_unified_interactive_tools()
-        assert len(appended) == 1
-        assert appended[0]["name"] == "apply_file_patch"
+            assert len(appended) == 1
+            assert appended[0]["name"] == "apply_file_patch"
+            assert any(t.get("name") == "apply_file_patch" for t in defs_groups.ALL_TOOLS)
+
+            # Empty appended branch when already synced
+            assert defs_groups._sync_unified_interactive_tools() == []
+
+            # Non-list ALL_TOOLS branch when appended is non-empty
+            defs_groups.OPERATOR_INTERACTIVE_TOOLS[:] = [{"name": "search_files"}]
+            with patch.object(defs_groups, "ALL_TOOLS", None):
+                appended_nonlist = defs_groups._sync_unified_interactive_tools()
+                assert len(appended_nonlist) == 1
 
         fake_reg._ensure_builtins_loaded.side_effect = RuntimeError("boom")
         with patch("monika.application.analysis.tools.unified_registry.unified_tool_registry", fake_reg):
             assert defs_groups._sync_unified_interactive_tools() == []
     finally:
         defs_groups.OPERATOR_INTERACTIVE_TOOLS[:] = orig_op
+        defs_groups.ALL_TOOLS[:] = orig_all
+
+    # UnifiedToolRegistry post-domain hook lifecycle (empty, idempotent registration, single execution)
+    hook_reg = UnifiedToolRegistry()
+    hook_reg.run_post_domain_hooks()
+    hook_spy = MagicMock()
+    hook_reg.register_post_domain_hook(hook_spy)
+    hook_reg.register_post_domain_hook(hook_spy)
+    hook_reg.run_post_domain_hooks()
+    hook_spy.assert_called_once()
 
     deduped = defs_groups._deduplicate_tool_schemas(
         [

@@ -9169,6 +9169,8 @@
     - `is_available() -> bool`
   - `class UnifiedToolRegistry`: Central registry and dispatcher for all trading analysis and general-purpose tools.
     - `__init__()`
+    - `register_post_domain_hook(hook: Callable[[], Any]) -> None` - *Register an idempotent callback invoked once domain tool modules finish loading.*
+    - `run_post_domain_hooks() -> None` - *Run registered post-domain initialization callbacks.*
     - `resolve_name(name: str) -> str`
     - `unregister(name: str) -> None`
     - `register(name: str, category: str, input_model: Type[BaseModel], ...) -> Callable`

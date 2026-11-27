@@ -372,10 +372,11 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                     parameters_schema=schema.get("input_schema") or {"type": "object", "properties": {}},
                     is_async=True,
                 )
-                with registry._lock:
-                    registry._tools[sname] = entry
-                    if sname != name:
-                        registry._aliases.setdefault(name, sname)
+                if not getattr(entry.handler, "_is_unbound_schema_handler", False):
+                    with registry._lock:
+                        registry._tools[sname] = entry
+                        if sname != name:
+                            registry._aliases.setdefault(name, sname)
                 return entry
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")

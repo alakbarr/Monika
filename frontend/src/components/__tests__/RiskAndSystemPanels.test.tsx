@@ -344,5 +344,47 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     useDashboardStore.setState({ health: { db_engine: 123 } as never });
     rerender(<SystemPanel />);
     expect(screen.getByText('SQLite / PostgreSQL Database')).toBeInTheDocument();
+
+    // Healthy bridge with null version fallback ('3.0.0') and undefined cooldown_remaining fallback (0)
+    useDashboardStore.setState({
+      antigravityProfiles: {
+        bridge_running: true,
+        bridge_healthy: true,
+        bridge_version: null,
+        default_profile: 'default',
+        profiles: [
+          {
+            profile_id: 'fallback-prof',
+            auth_method: 'oauth-personal',
+            storage_mode: 'isolated_file',
+            enabled: true,
+            healthy: true,
+            authenticated: true,
+            auth_halted: false,
+            tier: null,
+            active_sessions: 0,
+            max_concurrent: 1,
+            cooldown_remaining: undefined,
+            message: 'OK',
+          },
+        ],
+      } as never,
+    });
+    rerender(<SystemPanel />);
+    expect(screen.getByText('ONLINE v3.0.0')).toBeInTheDocument();
+    expect(screen.queryByText(/cooldown/)).not.toBeInTheDocument();
+
+    // Nullish profiles list skips ACP Profiles card
+    useDashboardStore.setState({
+      antigravityProfiles: {
+        bridge_running: false,
+        bridge_healthy: false,
+        bridge_version: null,
+        default_profile: 'default',
+        profiles: undefined,
+      } as never,
+    });
+    rerender(<SystemPanel />);
+    expect(screen.queryByText('ANTIGRAVITY ACP PROFILES (ISOLATED)')).not.toBeInTheDocument();
   });
 });
