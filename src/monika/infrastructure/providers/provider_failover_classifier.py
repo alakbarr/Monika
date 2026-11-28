@@ -77,7 +77,11 @@ _RATE_PATTERNS = re.compile(
 )
 _MARGIN_PATTERNS = re.compile(r"margin.?call|insufficient.?margin|not.?enough.?money|no.?money", re.IGNORECASE)
 _INVALID_REQ_PATTERNS = re.compile(
-    r"\b400\b|bad.?request|invalid.?request|schema.?validation.?failed",
+    r"\b400\b|bad.?request|invalid.?request|schema.?validation.?failed|missingsessionid",
+    re.IGNORECASE,
+)
+_OPENCODE_MODEL_UNAVAILABLE_PATTERNS = re.compile(
+    r"provider\.invalid-request.*model\s+is\s+unavailable",
     re.IGNORECASE,
 )
 _NOT_FOUND_PATTERNS = re.compile(r"\b404\b|model.?not.?found|does.?not.?exist|not_found_error", re.IGNORECASE)
@@ -105,6 +109,12 @@ _ENTITLEMENT_PATTERNS = re.compile(
     r"not\s+entitled|does\s+not\s+have\s+access|permission[\s_]+denied|tier\s+required|"
     r"free\s+tier\s+is\s+not\s+available|model_entitlement|region.*(?:global|not\s+supported)|"
     r"training\s+opt.?in|workspace.*(?:403|restrict)",
+    re.IGNORECASE,
+)
+_OPENCODE_ENTITLEMENT_PATTERNS = re.compile(
+    r"freeusagelimiterror|provider\.free-limit|freetiererror|entitlementerror|"
+    r"free\s+models\s+work\s+in\s+opencode|free\s+tier\s+can\s+only\s+be\s+used\s+from\s+within\s+opencode|"
+    r"opencode\s+go\s+subscription\s+required|blocked\s+by\s+zdr_only",
     re.IGNORECASE,
 )
 _SUB_QUOTA_PATTERNS = re.compile(
@@ -220,6 +230,10 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     if status_code == 402 or (not is_gemini_rate_limit and _BILLING_PATTERNS.search(msg)):
         return FailoverReason.BILLING_EXHAUSTED, "Credits/quota depleted"
 
+    # 5b. OpenCode v2 entitlement / free-tier gate / ZDR blocks (must precede generic 429 & 403 WAF)
+    if _OPENCODE_ENTITLEMENT_PATTERNS.search(full_text):
+        return FailoverReason.MODEL_ENTITLEMENT, "OpenCode model entitlement, free-tier, or ZDR policy restriction"
+
     # 6. Rate limits (status 429 or pattern)
     if _UPSTREAM_RATE_PATTERNS.search(msg):
         return FailoverReason.UPSTREAM_RATE_LIMIT, "Upstream provider rate limit"
@@ -247,6 +261,10 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
         return FailoverReason.ROLE_ALTERNATION, "Provider rejected turn due to consecutive same-role messages"
     if _THINKING_PATTERNS.search(msg):
         return FailoverReason.THINKING_SIGNATURE, "Provider failed reasoning/thinking signature validation"
+
+    # 8b. OpenCode upstream model unavailable inside provider.invalid-request (precedes generic 400)
+    if _OPENCODE_MODEL_UNAVAILABLE_PATTERNS.search(full_text):
+        return FailoverReason.MODEL_NOT_FOUND, f"OpenCode upstream model unavailable: {error_type}"
 
     # 9. Invalid request / Schema failure (status 400 or 422)
     if status_code in (400, 422) or _INVALID_REQ_PATTERNS.search(msg):

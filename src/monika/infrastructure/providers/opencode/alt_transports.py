@@ -1,12 +1,17 @@
-"""OpenCode Anthropic Messages and Gemini generateContent dialect dispatchers."""
+"""OpenCode Anthropic Messages, Gemini generateContent, and System One decision dialect dispatchers."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import time
 from typing import Any, Optional
 
+from monika.core.primitives.decision_primitives import (
+    normalize_decisions_questions,
+    parse_decisions_json_response,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamResult,
@@ -14,6 +19,7 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamTimeoutError,
     streaming_request,
 )
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 from monika.infrastructure.providers.gemini_protocol import (
     GEMINI_THINKING_LEVEL_MAP,
@@ -21,6 +27,7 @@ from monika.infrastructure.providers.gemini_protocol import (
     _gemini_stream_parser,
     _sanitize_schema_for_gemini,
 )
+from monika.infrastructure.providers.opencode.models import extract_opencode_usage_metadata
 from monika.infrastructure.providers.opencode.openai_transports import record_and_finalize_response
 from monika.infrastructure.providers.schema_normalizer import ToolSchemaNormalizer
 
@@ -90,8 +97,11 @@ async def dispatch_messages(
     in_tok = 0
     out_tok = 0
     cache_read = 0
+    cache_creation_tokens = 0
+    thinking_tokens = 0
     raw_cost = None
     billing_source = ""
+    opencode_meta: dict[str, Any] = {}
     stop_reason = "end_turn"
 
     async with asyncio.timeout(stream_cfg.safety_timeout):
@@ -171,8 +181,14 @@ async def dispatch_messages(
                 in_tok = int(getattr(usage, "input_tokens", 0) or 0)
                 out_tok = int(getattr(usage, "output_tokens", 0) or 0)
                 cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-                raw_cost = getattr(usage, "cost", None)
-                billing_source = str(getattr(usage, "billing_source", "") or "")
+                cache_creation_tokens = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+                oc_info = extract_opencode_usage_metadata(usage)
+                raw_cost = oc_info["raw_cost"]
+                billing_source = oc_info["billing_source"]
+                opencode_meta = oc_info["opencode"]
+                thinking_tokens = oc_info["reasoning_tokens"]
+                if oc_info["cache_creation_tokens"] > cache_creation_tokens:
+                    cache_creation_tokens = oc_info["cache_creation_tokens"]
 
     return await record_and_finalize_response(
         provider_obj,
@@ -186,6 +202,9 @@ async def dispatch_messages(
         task_name,
         start_ts,
         input_is_uncached=True,
+        thinking_tokens=thinking_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        opencode_meta=opencode_meta or None,
     )
 
 
@@ -278,21 +297,38 @@ async def dispatch_generate_content(
         raise APIStatusError(status=400, message=f"Gemini stream blocked: {last_block_err}", url=url)
 
     blocks: list[MockBlock] = []
+    if res.thinking_text:
+        thought_sig = str(getattr(res, "thought_signature", "") or "")
+        blocks.append(
+            MockBlock(
+                type="thinking",
+                thinking=res.thinking_text,
+                text=res.thinking_text,
+                signature=thought_sig or None,
+                thought_signature=thought_sig or None,
+            )
+        )
     if res.text:
         blocks.append(MockBlock(type="text", text=res.text))
     for idx, tc in enumerate(res.tool_calls):
+        tc_sig = tc.get("thoughtSignature")
         blocks.append(
             MockBlock(
                 type="tool_use",
                 id=f"call_{idx}_{secrets.token_hex(4)}",
                 name=str(tc.get("name", "")),
                 input=dict(tc.get("args", {}) or {}),
+                thought_signature=str(tc_sig) if tc_sig else None,
             )
         )
     usage_meta = res.usage or {}
     in_tok = int(usage_meta.get("promptTokenCount", 0) or 0)
     out_tok = int(usage_meta.get("candidatesTokenCount", 0) or 0)
     cache_read = int(usage_meta.get("cachedContentTokenCount", 0) or 0)
+    thinking_tokens = int(usage_meta.get("thoughtsTokenCount", 0) or 0)
+    oc_info = extract_opencode_usage_metadata(usage_meta)
+    if oc_info["reasoning_tokens"] > thinking_tokens:
+        thinking_tokens = oc_info["reasoning_tokens"]
     stop_reason = "tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn"
     return await record_and_finalize_response(
         provider_obj,
@@ -301,11 +337,89 @@ async def dispatch_generate_content(
         in_tok,
         out_tok,
         cache_read,
-        usage_meta.get("cost"),
-        str(usage_meta.get("billing_source", "")),
+        oc_info["raw_cost"],
+        oc_info["billing_source"],
         task_name,
         start_ts,
+        thinking_tokens=thinking_tokens,
+        cache_creation_tokens=oc_info["cache_creation_tokens"],
+        opencode_meta=oc_info["opencode"] or None,
     )
 
 
-__all__ = ["dispatch_generate_content", "dispatch_messages"]
+async def dispatch_systemone(
+    provider_obj: Any,
+    *,
+    state: Any,
+    questions: dict[str, Any],
+    timeout: float = 20.0,
+    task_name: str = "opencode_systemone",
+) -> Any:
+    """Execute OpenCode System One decision model request (keyless for jev-1.13-free)."""
+    url = f"{provider_obj.base_root}/systemone/v1/systemone"
+    if not provider_obj.model_spec.is_free and not provider_obj.api_key:
+        raise APIStatusError(status=401, message="OPENCODE_API_KEY is missing.", url=url)
+
+    normalized_q = normalize_decisions_questions(questions, fold_noul_criteria=False)
+    payload: dict[str, Any] = {
+        "model": provider_obj.model,
+        "state": state if isinstance(state, (str, dict, list)) else str(state),
+        "questions": normalized_q,
+    }
+    headers = {
+        **provider_obj._default_headers(),
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if provider_obj.api_key:
+        headers["Authorization"] = f"Bearer {provider_obj.api_key}"
+
+    start_ts = time.monotonic()
+    session = await HttpClientFactory.get_instance().get_session()
+    async with asyncio.timeout(timeout):
+        async with session.post(url, headers=headers, json=payload) as resp:
+            if resp.status != 200:
+                body_text = await resp.text()
+                raise APIStatusError(
+                    status=resp.status,
+                    message=f"OpenCode System One failed ({resp.status}): {body_text}",
+                    body=body_text,
+                    url=url,
+                )
+            data = await resp.json()
+
+    provider_obj._touch_watchdog()
+    raw_usage = data.get("usage") if isinstance(data, dict) else None
+    usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
+    in_tok = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+    out_tok = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+    cache_read = int(usage.get("cache_read_input_tokens") or 0)
+    oc_info = extract_opencode_usage_metadata(usage)
+    if oc_info["cache_read_tokens"] > cache_read:
+        cache_read = oc_info["cache_read_tokens"]
+
+    try:
+        await record_and_finalize_response(
+            provider_obj,
+            [],
+            "end_turn",
+            in_tok,
+            out_tok,
+            cache_read,
+            oc_info["raw_cost"],
+            oc_info["billing_source"],
+            task_name,
+            start_ts,
+            thinking_tokens=oc_info["reasoning_tokens"],
+            cache_creation_tokens=oc_info["cache_creation_tokens"],
+            opencode_meta=oc_info["opencode"] or None,
+        )
+    except Exception as exc:
+        logging.getLogger("TradingAgent.Providers.OpenCode").debug(
+            "Non-fatal System One telemetry save failure: %s", exc
+        )
+
+    return parse_decisions_json_response(data, default_model=provider_obj.model)
+
+
+__all__ = ["dispatch_generate_content", "dispatch_messages", "dispatch_systemone"]

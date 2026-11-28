@@ -78,13 +78,14 @@ def login_opencode(api_key: Optional[str] = None, no_input: bool = False) -> int
         return 1
 
     console.print(f"{stamp_info('VERIFYING')} Testing connection to OpenCode API...")
+    base_headers = {
+        "Authorization": f"Bearer {key}",
+        "Accept": "application/json",
+        "User-Agent": "Monika-TradingAgent/1.0",
+    }
     req = urllib.request.Request(
-        "https://opencode.ai/inference/go/openai/v1/models",
-        headers={
-            "Authorization": f"Bearer {key}",
-            "Accept": "application/json",
-            "User-Agent": "Monika-TradingAgent/1.0",
-        },
+        "https://opencode.ai/inference/go/v1/usage",
+        headers=base_headers,
         method="GET",
     )
     try:
@@ -95,7 +96,25 @@ def login_opencode(api_key: Optional[str] = None, no_input: bool = False) -> int
                 console.print(f"{stamp_ok('SUCCESS')} OpenCode Go credentials saved and verified successfully!\n")
                 return 0
     except urllib.error.HTTPError as err:
-        console.print(f"{stamp_err('VALIDATION FAILED')} OpenCode returned HTTP {err.code}: {err.reason}")
+        if err.code == 403:
+            console_req = urllib.request.Request(
+                "https://opencode.ai/console/api/v1/models",
+                headers=base_headers,
+                method="GET",
+            )
+            try:
+                with urllib.request.urlopen(console_req, timeout=10) as c_resp:
+                    if c_resp.status == 200:
+                        c.vault.set_secret("OPENCODE_API_KEY", key, persist_to_os=True)
+                        c.save_oauth_tokens("opencode", {"api_key": key, "source": "opencode_console_payg"})
+                        console.print(
+                            f"{stamp_ok('SUCCESS')} OpenCode Console pay-as-you-go credentials saved and verified!\n"
+                        )
+                        return 0
+            except Exception as console_exc:
+                console.print(f"{stamp_err('VALIDATION FAILED')} OpenCode Console check failed: {console_exc}")
+        else:
+            console.print(f"{stamp_err('VALIDATION FAILED')} OpenCode returned HTTP {err.code}: {err.reason}")
         if no_input or not sys.stdin or not sys.stdin.isatty():
             return 1
         ans = input("Save key anyway without online verification? [y/N]: ").strip().lower()

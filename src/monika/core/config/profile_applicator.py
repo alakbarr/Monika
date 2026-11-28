@@ -143,6 +143,7 @@ class ProfileApplicator:
 
         env = dict(env_dict) if env_dict is not None else dict(os.environ)
         has_vault_opencode = False
+        has_opencode_cli = bool(shutil.which("opencode") or env.get("OPENCODE_CLI_PATH"))
         has_codex = bool(env.get("CODEX_ACCESS_TOKEN"))
         has_claude_agent = bool(shutil.which("claude") or env.get("CLAUDE_CLI_PATH") or env.get("OPENCODE_CLAUDE_PATH"))
         if env_dict is None:
@@ -168,7 +169,7 @@ class ProfileApplicator:
             "openai": bool(env.get("OPENAI_API_KEY")),
             "groq": bool(env.get("GROQ_API_KEY") or env.get("GROQ_API_KEYS")),
             "deepseek": bool(env.get("DEEPSEEK_API_KEY")),
-            "opencode": bool(env.get("OPENCODE_API_KEY")) or has_vault_opencode,
+            "opencode": bool(env.get("OPENCODE_API_KEY")) or has_vault_opencode or has_opencode_cli,
             "ollama": bool(
                 env.get("OLLAMA_HOST")
                 or env.get("OLLAMA_BASE_URL")

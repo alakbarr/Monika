@@ -59,6 +59,7 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
             get_codex_cli_auth_path,
             get_oauth_tokens,
             probe_agy_cli_auth_status,
+            probe_opencode_cli_readiness,
         )
 
         agy_bin = find_agy_binary()
@@ -80,6 +81,10 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
                 agy_cli_tier = str(raw_cli_tier) if raw_cli_tier is not None else None
                 agy_cli_message = str(cli_probe.get("message") or "")
 
+        oc_probe = probe_opencode_cli_readiness(timeout=2.0)
+        raw_oc_bin = oc_probe.get("binary")
+        raw_oc_ver = oc_probe.get("version")
+
         return AuthCliDiagnosticsSnapshot(
             agy_binary=str(agy_bin) if agy_bin else None,
             agy_bridge_healthy=agy_bridge_healthy,
@@ -88,6 +93,9 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
             agy_cli_tier=agy_cli_tier,
             agy_cli_message=agy_cli_message,
             opencode_oauth_configured=bool(get_oauth_tokens("opencode")),
+            opencode_cli_binary=str(raw_oc_bin) if raw_oc_bin else None,
+            opencode_cli_version=str(raw_oc_ver) if raw_oc_ver else None,
+            opencode_cli_v2_ready=bool(oc_probe.get("v2_ready", False)),
             codex_oauth_configured=bool(get_oauth_tokens("codex")),
             codex_cli_auth_exists=Path(get_codex_cli_auth_path()).exists(),
         )

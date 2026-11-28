@@ -91,11 +91,20 @@ def is_model_compatible_with_provider(
 ) -> bool:
     """Check whether a model is compatible with a role-configured provider override."""
     prov = provider_name.strip().lower()
-    _, clean_name = split_provider_prefix(model_name)
+    explicit_prov, clean_name = split_provider_prefix(model_name)
+    raw_lower = model_name.strip().lower()
     name = clean_name.strip().lower()
     cat = model_info if isinstance(model_info, dict) else (catalog.get(model_name) or catalog.get(clean_name) or {})
     mapped_name = str(cat.get("model_name") or cat.get("model") or cat.get("remote_model") or "").strip().lower()
     combined_names = (name, mapped_name) if mapped_name else (name,)
+
+    if explicit_prov in ("opencode", "opencode_go", "opencode-go") or cat.get("provider") in (
+        "opencode",
+        "opencode_go",
+        "opencode-go",
+    ):
+        if prov in ("opencode", "opencode_go", "opencode-go"):
+            return True
 
     if (
         name.startswith(("9router/", "9r/", "kr/", "if/", "oc/", "ocz/", "mmf/", "gc/", "af/", "combo/"))
@@ -160,6 +169,8 @@ def is_model_compatible_with_provider(
     if prov in ("claude_agent", "claude-agent", "ca"):
         return any(any(k in n for k in ("claude", "sonnet", "opus", "haiku", "default")) for n in combined_names)
     if prov in ("opencode", "opencode_go", "opencode-go"):
+        if raw_lower.startswith(("oc/", "oc:")):
+            return True
         return any(
             any(
                 k in n
@@ -183,6 +194,14 @@ def is_model_compatible_with_provider(
                     "step",
                     "beam",
                     "iceman",
+                    "big-pickle",
+                    "flint",
+                    "nemotron",
+                    "seaglass",
+                    "tidepool",
+                    "hungerg",
+                    "jev",
+                    "-free",
                 )
             )
             for n in combined_names
@@ -376,10 +395,23 @@ def is_model_paid(
         if ag_pid and ag_pid in ag_profiles:
             ag_auth_method = ag_profiles[ag_pid].auth_method
 
+    opencode_plan: Optional[str] = None
+    if resolved_prov in ("opencode", "opencode_go", "opencode-go"):
+        if resolved_prov in ("opencode_go", "opencode-go") or model_name.lower().startswith(
+            ("opencode_go/", "opencode_go:", "opencode-go/", "opencode-go:")
+        ):
+            opencode_plan = "go"
+        else:
+            oc_cfg = providers_dict.get("opencode")
+            raw_oc_plan = (oc_cfg.get("plan") if isinstance(oc_cfg, dict) else None) or os.getenv("OPENCODE_PLAN")
+            if isinstance(raw_oc_plan, str) and raw_oc_plan.strip():
+                opencode_plan = raw_oc_plan.strip().lower()
+
     return is_paid_model(
         model_name,
         provider=resolved_prov,
         is_direct_free_tier=is_direct_free_tier,
+        plan=opencode_plan,
         auth_method=ag_auth_method,
     )
 

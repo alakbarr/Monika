@@ -1,4 +1,4 @@
-"""OpenCodeProvider multi-dialect client implementation."""
+"""OpenCodeProvider dual-transport (local ACP keyless Free Tier + Cloud HTTP v2 multi-dialect) client."""
 
 from __future__ import annotations
 
@@ -6,17 +6,27 @@ import asyncio
 import logging
 import os
 from typing import Any, Optional
+from urllib.parse import urlparse
 
+from monika.core.primitives.decision_primitives import (
+    list_to_decision_questions,
+    parse_decision_response_to_dict,
+    schema_to_decision_questions,
+)
 from monika.core.security.credential_vault import vault
+from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, extract_and_parse_json
 from monika.infrastructure.providers.openai_provider import validate_provider_base_url
+from monika.infrastructure.providers.opencode.acp_sandbox import find_opencode_binary
+from monika.infrastructure.providers.opencode.acp_transport import dispatch_acp
+from monika.infrastructure.providers.opencode.acp_worker import get_shared_opencode_acp_worker
 from monika.infrastructure.providers.opencode.alt_transports import (
     dispatch_generate_content,
     dispatch_messages,
+    dispatch_systemone,
 )
 from monika.infrastructure.providers.opencode.models import (
-    DEFAULT_OPENCODE_BASE_URL,
     clamp_reasoning_effort,
     clamp_tool_choice,
     compute_cost_telemetry,
@@ -50,8 +60,14 @@ def _close_task_done_cb(task: asyncio.Task[Any]) -> None:
         logger.debug("OpenCode client close task failed: %s", exc)
 
 
+def _parse_bool_flag(raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    return str(raw or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 class OpenCodeProvider(BaseLLMClient):
-    """Multi-dialect provider for OpenCode Go & OpenCode Zen."""
+    """Dual-transport provider for OpenCode v2 Free Tier (ACP), Console/Zen, Go, and System One."""
 
     _allow_openai_env_fallback: bool = False
 
@@ -66,9 +82,68 @@ class OpenCodeProvider(BaseLLMClient):
         thinking_level: str = "none",
         base_url: Optional[str] = None,
         plan: Optional[str] = None,
+        transport: Optional[str] = None,
+        cli_path: Optional[str] = None,
+        zdr_only: Optional[bool] = None,
+        acp_worker: Optional[Any] = None,
         **kwargs: Any,
     ):
-        wire_model, spec = resolve_opencode_model(model)
+        provider_cfg_raw = (settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
+        provider_cfg = provider_cfg_raw if isinstance(provider_cfg_raw, dict) else {}
+
+        resolved_key = (
+            api_key
+            or vault.get_secret("OPENCODE_API_KEY")
+            or os.getenv("OPENCODE_API_KEY")
+            or provider_cfg.get("api_key")
+        )
+        clean_key = resolved_key.strip() if isinstance(resolved_key, str) and resolved_key.strip() else None
+
+        model_low = str(model or "").strip().lower()
+        is_go_prefixed = model_low.startswith(("opencode_go:", "opencode_go/", "opencode-go:", "opencode-go/"))
+
+        raw_plan = (
+            str(
+                plan
+                or kwargs.get("opencode_plan")
+                or os.getenv("OPENCODE_PLAN")
+                or provider_cfg.get("plan")
+                or ("go" if is_go_prefixed else "")
+            )
+            .strip()
+            .lower()
+        )
+        if raw_plan == "console":
+            raw_plan = "zen"
+
+        explicit_base = (base_url or os.getenv("OPENCODE_BASE_URL") or "").strip()
+        cfg_base = str(provider_cfg.get("base_url") or "").strip()
+
+        pre_wire, pre_spec = resolve_opencode_model(model, plan=raw_plan or "go")
+        if raw_plan:
+            resolved_plan = raw_plan
+        elif pre_spec.is_free and not clean_key and not is_go_prefixed:
+            resolved_plan = "free"
+        elif explicit_base:
+            resolved_plan = "go" if "/go" in explicit_base.lower() else "zen"
+        elif cfg_base:
+            resolved_plan = "go" if "/go" in cfg_base.lower() else "zen"
+        else:
+            resolved_plan = "go" if clean_key else "free"
+
+        wire_model, spec = (
+            (pre_wire, pre_spec)
+            if resolved_plan == (raw_plan or "go")
+            else resolve_opencode_model(model, plan=resolved_plan)
+        )
+
+        if explicit_base:
+            effective_raw_base = explicit_base
+        elif resolved_plan in ("zen", "free") and (not cfg_base or "/go" in cfg_base.lower()):
+            effective_raw_base = ""
+        else:
+            effective_raw_base = cfg_base
+
         super().__init__(
             wire_model,
             max_tokens=min(max_tokens, spec.max_output_tokens),
@@ -83,42 +158,83 @@ class OpenCodeProvider(BaseLLMClient):
         self.provider_name = "opencode"
         self.model_spec = spec
         self.session_id = str(kwargs.get("session_id") or make_opencode_session_id())
-
-        provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
-        raw_plan = (
-            plan
-            or kwargs.get("opencode_plan")
-            or os.getenv("OPENCODE_PLAN")
-            or (provider_cfg.get("plan") if isinstance(provider_cfg, dict) else None)
-            or ""
-        )
-        resolved_base = (
-            base_url
-            or os.getenv("OPENCODE_BASE_URL")
-            or (provider_cfg.get("base_url") if isinstance(provider_cfg, dict) else None)
-            or DEFAULT_OPENCODE_BASE_URL
-        )
-        inferred_plan = "go" if "/go" in resolved_base.lower() else "zen"
-        self.plan = str(raw_plan).strip().lower() or inferred_plan
-        self.base_root = validate_provider_base_url(normalize_opencode_root(resolved_base, self.plan))
+        self.plan = resolved_plan
+        self.base_root = validate_provider_base_url(normalize_opencode_root(effective_raw_base, self.plan))
         self.base_url = f"{self.base_root}/openai/v1"
+        self.api_key = clean_key
 
-        resolved_key = (
-            api_key
-            or vault.get_secret("OPENCODE_API_KEY")
-            or os.getenv("OPENCODE_API_KEY")
-            or (provider_cfg.get("api_key") if isinstance(provider_cfg, dict) else None)
+        raw_transport = (
+            transport
+            or kwargs.get("opencode_transport")
+            or os.getenv("OPENCODE_TRANSPORT")
+            or provider_cfg.get("transport")
+            or "auto"
         )
-        self.api_key = resolved_key.strip() if isinstance(resolved_key, str) and resolved_key.strip() else None
+        self.transport_mode = str(raw_transport).strip().lower() or "auto"
+
+        raw_cli = (
+            cli_path
+            or kwargs.get("opencode_cli_path")
+            or os.getenv("OPENCODE_CLI_PATH")
+            or provider_cfg.get("cli_path")
+        )
+        self.cli_path = str(raw_cli).strip() if isinstance(raw_cli, str) and raw_cli.strip() else None
+
+        if zdr_only is not None:
+            self.zdr_only = bool(zdr_only)
+        elif os.getenv("OPENCODE_ZDR_ONLY") is not None:
+            self.zdr_only = _parse_bool_flag(os.getenv("OPENCODE_ZDR_ONLY"))
+        else:
+            self.zdr_only = _parse_bool_flag(provider_cfg.get("zdr_only", False))
+
+        self._acp_worker: Any = acp_worker
         self.client: Any = None
         self._anthropic_client: Any = None
         self._bg_close_tasks: set[asyncio.Task[Any]] = set()
+
         if not self.api_key:
-            logger.warning("No OPENCODE_API_KEY set. OpenCode models will fail closed.")
+            if self.model_spec.dialect == "systemone" and self.model_spec.is_free:
+                logger.info("OpenCode System One free model '%s' ready in keyless HTTP mode.", self.model)
+            elif (
+                self.transport_mode != "http"
+                and self._is_official_opencode_host()
+                and (self._acp_worker is not None or find_opencode_binary(self.cli_path) is not None)
+            ):
+                logger.info("OpenCode '%s' ready in keyless local ACP Free Tier mode.", self.model)
+            else:
+                logger.warning("No OPENCODE_API_KEY set. OpenCode models will fail closed.")
 
     @property
     def provider(self) -> str:
         return "opencode"
+
+    def _is_official_opencode_host(self) -> bool:
+        host = (urlparse(self.base_root).hostname or "").strip().lower()
+        return host in ("opencode.ai", "www.opencode.ai") or host.endswith(".opencode.ai")
+
+    def _resolve_effective_transport(self) -> str:
+        if self.zdr_only and not self.model_spec.zdr:
+            raise APIStatusError(
+                status=403,
+                message=f"OpenCode model '{self.model}' blocked by zdr_only policy (not Zero Data Retention).",
+                url=self.base_root,
+            )
+        if self.model_spec.dialect == "systemone":
+            return "systemone"
+        if self.transport_mode == "acp":
+            return "acp"
+        if self.transport_mode == "http":
+            return "http"
+        if self._is_official_opencode_host():
+            if self.model_spec.is_free or self.api_key is None:
+                return "acp"
+        return "http"
+
+    def _get_acp_worker(self) -> Any:
+        if self._acp_worker is not None:
+            return self._acp_worker
+        worker_key = None if self.model_spec.is_free else self.api_key
+        return get_shared_opencode_acp_worker(self.cli_path, api_key=worker_key)
 
     def _default_headers(self) -> dict[str, str]:
         return {
@@ -234,6 +350,9 @@ class OpenCodeProvider(BaseLLMClient):
     def _messages_to_gemini_wire(self, messages: list[Any]) -> list[dict[str, Any]]:
         return messages_to_gemini_wire(messages)
 
+    async def _dispatch_acp(self, **kwargs: Any) -> MockResponse:
+        return await dispatch_acp(self, **kwargs)
+
     async def _dispatch_chat_completions(self, **kwargs: Any) -> MockResponse:
         return await dispatch_chat_completions(self, **kwargs)
 
@@ -245,6 +364,9 @@ class OpenCodeProvider(BaseLLMClient):
 
     async def _dispatch_generate_content(self, **kwargs: Any) -> MockResponse:
         return await dispatch_generate_content(self, **kwargs)
+
+    async def _dispatch_systemone(self, **kwargs: Any) -> Any:
+        return await dispatch_systemone(self, **kwargs)
 
     async def _generate_raw(
         self,
@@ -259,6 +381,7 @@ class OpenCodeProvider(BaseLLMClient):
         task_name: str = "opencode_inference",
         **kwargs: Any,
     ) -> MockResponse:
+        effective_transport = self._resolve_effective_transport()
         dialect = self.model_spec.dialect
         response_format = kwargs.get("response_format")
         common = dict(
@@ -272,6 +395,14 @@ class OpenCodeProvider(BaseLLMClient):
             on_delta=on_delta,
             task_name=task_name,
         )
+        if effective_transport == "acp":
+            return await self._dispatch_acp(response_format=response_format, **common)
+        if effective_transport == "systemone":
+            raise APIStatusError(
+                status=400,
+                message=f"OpenCode decision model '{self.model}' must be invoked via classify_json().",
+                url=f"{self.base_root}/systemone/v1/systemone",
+            )
         if dialect == "responses":
             return await self._dispatch_responses(response_format=response_format, **common)
         if dialect == "messages":
@@ -333,6 +464,38 @@ class OpenCodeProvider(BaseLLMClient):
         )
         return self._extract_text_from_response(resp)
 
+    async def _classify_systemone(
+        self,
+        prompt: str,
+        system_prompt: Optional[str],
+        schema: Optional[dict],
+        **kwargs: Any,
+    ) -> Optional[dict]:
+        self._resolve_effective_transport()
+        decision_questions = kwargs.get("decision_questions")
+        if isinstance(decision_questions, list):
+            decision_questions = list_to_decision_questions(decision_questions)
+        elif not decision_questions:
+            if not schema or schema.get("type") == "array":
+                return None
+            decision_questions = schema_to_decision_questions(schema, base_prompt=prompt)
+
+        if not decision_questions:
+            return None
+
+        state = kwargs.get("state")
+        if state is None:
+            sys_text = self._format_system_prompt_text(system_prompt)
+            state = f"System Context:\n{sys_text}\n\nTask:\n{prompt}" if sys_text else prompt
+
+        decision_resp = await self._dispatch_systemone(
+            state=state,
+            questions=decision_questions,
+            timeout=float(kwargs.get("timeout", 20.0)),
+            task_name=str(kwargs.get("task_name") or "classify_json"),
+        )
+        return parse_decision_response_to_dict(decision_resp, schema=schema)
+
     async def classify_json(
         self,
         prompt: str,
@@ -342,6 +505,9 @@ class OpenCodeProvider(BaseLLMClient):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[dict]:
+        if self.model_spec.dialect == "systemone":
+            return await self._classify_systemone(prompt, system_prompt, schema, **kwargs)
+
         thinking_lvl = kwargs.pop("thinking_level", None)
         if schema:
             parsed, _ = await self._generate_structured(

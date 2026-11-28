@@ -267,6 +267,8 @@ class LLMFactory:
                 if alt in self._providers:
                     provider_config = self._providers[alt]
                     break
+        if provider_config is None and provider_name in ("opencode_go", "opencode-go"):
+            provider_config = self._providers.get("opencode")
         provider_config = provider_config or {}
 
         if provider_config and not provider_config.get("enabled", True):
@@ -304,6 +306,9 @@ class LLMFactory:
                         "openai",
                         "codex",
                         "deepseek",
+                        "opencode",
+                        "opencode_go",
+                        "opencode-go",
                         "zai",
                         "glm",
                         "z-ai",
@@ -336,7 +341,8 @@ class LLMFactory:
                 else:
                     pooled_key = None
             else:
-                pooled_key = cred_pool.get_key(provider_name, model=clean_model_name)
+                cred_prov = "opencode" if provider_name in ("opencode_go", "opencode-go") else provider_name
+                pooled_key = cred_pool.get_key(cred_prov, model=clean_model_name)
         except Exception:
             cred_pool = None
             pooled_key = None

@@ -106,9 +106,13 @@ class SqlAlchemyOrchestratorRepository(OrchestratorStorePort):
         await _disable_batched_telemetry()
 
     async def close_http_client_pools(self) -> None:
+        import asyncio
+
         from monika.infrastructure.network.http_client_factory import HttpClientFactory
+        from monika.infrastructure.providers.opencode.acp_worker import shutdown_shared_opencode_acp_worker
 
         await HttpClientFactory.get_instance().close_all()
+        await asyncio.to_thread(shutdown_shared_opencode_acp_worker)
 
 
 __all__ = ["SqlAlchemyOrchestratorRepository"]

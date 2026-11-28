@@ -71,7 +71,12 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
     try:
         from monika.core.security.credential_vault import vault
 
-        flags["opencode"] = bool(vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"))
+        flags["opencode"] = bool(
+            vault.get_secret("OPENCODE_API_KEY")
+            or get_oauth_tokens("opencode")
+            or shutil.which("opencode")
+            or env_map.get("OPENCODE_CLI_PATH")
+        )
     except Exception:
         import logging as _logging
 
@@ -95,6 +100,20 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
 
         _logging.getLogger("monika.suppressed").debug("suppressed")
     return flags
+
+
+def probe_opencode_cli_readiness(timeout: float = 2.0) -> dict[str, object]:
+    """Probe local OpenCode CLI binary and v2+ readiness without network calls."""
+    from monika.infrastructure.providers.opencode.acp_sandbox import (
+        find_opencode_binary,
+        probe_opencode_cli_version,
+    )
+
+    binary = find_opencode_binary()
+    if not binary:
+        return {"binary": None, "version": None, "v2_ready": False}
+    v2_ok, raw_ver = probe_opencode_cli_version(binary, timeout=timeout)
+    return {"binary": binary, "version": raw_ver, "v2_ready": v2_ok}
 
 
 __all__ = [
@@ -135,6 +154,7 @@ __all__ = [
     "poll_codex_authorization",
     "prepare_profile_environment",
     "probe_agy_cli_auth_status",
+    "probe_opencode_cli_readiness",
     "read_codex_cli_credentials",
     "refresh_codex_token",
     "request_codex_device_code",

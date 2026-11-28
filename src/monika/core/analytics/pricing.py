@@ -64,14 +64,32 @@ def infer_provider_from_model(model_name: str) -> str:
         return "ollama"
     if clean.startswith("openrouter/") or "openrouter" in clean:
         return "openrouter"
-    if clean.startswith(("opencode/", "opencode:", "opencode_go:", "opencode-go:")) or (
-        "contributor" in clean and not ("openrouter" in clean or clean.startswith("meta/"))
-    ):
+    if clean.startswith(
+        ("opencode/", "opencode:", "opencode_go/", "opencode_go:", "opencode-go/", "opencode-go:", "oc/", "oc:")
+    ) or ("contributor" in clean and not ("openrouter" in clean or clean.startswith("meta/"))):
         return "opencode"
     return "unknown"
 
 
-_OPENCODE_FREE_MODELS = frozenset({"beam-free", "longcat-2.5-free", "iceman-contributor-free"})
+_OPENCODE_FREE_MODELS = frozenset(
+    {
+        "deepseek-v4.1-flash-free",
+        "hy4-flash-free",
+        "beam-free",
+        "big-pickle",
+        "flint-40b-free",
+        "iceman-free",
+        "iceman-contributor-free",
+        "mimo-v2.6-flash-free",
+        "nemotron-3.5-lightning-free",
+        "nemotron-3.5-super-vl-free",
+        "seaglass-alpha-free",
+        "tidepool-alpha-free",
+        "hungerg-free",
+        "longcat-2.5-free",
+        "jev-1.13-free",
+    }
+)
 
 
 def is_paid_model(
@@ -157,7 +175,7 @@ def is_paid_model(
 
     if prov == "opencode":
         bare_model = clean_name.split(":", 1)[-1].split("/", 1)[-1]
-        if bare_model in _OPENCODE_FREE_MODELS or clean_name in _OPENCODE_FREE_MODELS:
+        if bare_model in _OPENCODE_FREE_MODELS or clean_name in _OPENCODE_FREE_MODELS or bare_model.endswith("-free"):
             return False
         plan_norm = str(inferred_plan or "").strip().lower()
         if plan_norm in ("go", "free"):

@@ -470,6 +470,10 @@ def _register_builtins():
         thinking_level = kwargs.get("thinking_level", "none")
         provider_config = kwargs.get("provider_config", {})
         base_url = provider_config.get("base_url") or kwargs.get("base_url")
+        plan = kwargs.get("plan") or provider_config.get("plan")
+        transport = kwargs.get("transport") or provider_config.get("transport")
+        cli_path = kwargs.get("cli_path") or provider_config.get("cli_path")
+        zdr_only = kwargs.get("zdr_only") if kwargs.get("zdr_only") is not None else provider_config.get("zdr_only")
         key_kwargs = {"api_key": kwargs.get("api_key")} if kwargs.get("api_key") else {}
         return OpenCodeProvider(
             model=model_name,
@@ -479,9 +483,18 @@ def _register_builtins():
             settings=settings,
             temperature=temperature,
             base_url=base_url,
+            plan=plan,
+            transport=transport,
+            cli_path=cli_path,
+            zdr_only=zdr_only,
             role=task_role,
             **key_kwargs,
         )
+
+    def _create_opencode_go(model_name, settings, role_config, task_role="default", **kwargs):
+        if "plan" not in kwargs or not kwargs.get("plan"):
+            kwargs = {**kwargs, "plan": "go"}
+        return _create_opencode(model_name, settings, role_config, task_role=task_role, **kwargs)
 
     def _create_claude_agent(model_name, settings, role_config, task_role="default", **kwargs):
         from monika.infrastructure.providers.claude_agent_provider import ClaudeAgentProvider
@@ -525,8 +538,8 @@ def _register_builtins():
     ProviderRegistry.register("antigravity", _create_antigravity)
     ProviderRegistry.register("agy", _create_antigravity)
     ProviderRegistry.register("opencode", _create_opencode)
-    ProviderRegistry.register("opencode_go", _create_opencode)
-    ProviderRegistry.register("opencode-go", _create_opencode)
+    ProviderRegistry.register("opencode_go", _create_opencode_go)
+    ProviderRegistry.register("opencode-go", _create_opencode_go)
     ProviderRegistry.register("claude_agent", _create_claude_agent)
     ProviderRegistry.register("claude-agent", _create_claude_agent)
     ProviderRegistry.register("ca", _create_claude_agent)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import time
 from typing import Any, Optional
 
@@ -14,12 +15,15 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamTimeoutError,
 )
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+from monika.infrastructure.providers.opencode.models import extract_opencode_usage_metadata
 from monika.infrastructure.providers.responses_protocol import (
     build_responses_payload,
     execute_responses_request,
     stream_result_to_mock_response,
 )
 from monika.infrastructure.providers.schema_normalizer import ToolSchemaNormalizer
+
+logger = logging.getLogger("TradingAgent.Providers.OpenCode.Transports")
 
 
 async def record_and_finalize_response(
@@ -35,17 +39,29 @@ async def record_and_finalize_response(
     start_ts: float,
     *,
     input_is_uncached: bool = False,
+    thinking_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    opencode_meta: Optional[dict[str, Any]] = None,
+    cost_source_override: Optional[str] = None,
 ) -> MockResponse:
     """Compute cost telemetry, save token usage row, and return populated MockResponse."""
-    paid, cost_val, cost_src = provider_obj._compute_cost_telemetry(
-        {
-            "input_tokens": in_tok,
-            "output_tokens": out_tok,
-            "cache_read_input_tokens": cache_read,
-            "cost": raw_cost,
-            "billing_source": billing_source,
-        }
-    )
+    usage_payload: dict[str, Any] = {
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "cache_read_input_tokens": cache_read,
+        "cost": raw_cost,
+        "billing_source": billing_source,
+    }
+    if opencode_meta:
+        usage_payload["opencode"] = opencode_meta
+        allowance = opencode_meta.get("allowance")
+        if allowance is not None:
+            logger.debug("[OpenCode:%s] Go allowance telemetry: %s", provider_obj.model, allowance)
+
+    paid, cost_val, cost_src = provider_obj._compute_cost_telemetry(usage_payload)
+    if cost_source_override:
+        cost_src = cost_source_override
+
     latency_ms = int((time.monotonic() - start_ts) * 1000)
     save_kwargs: dict[str, Any] = {
         "model_name": provider_obj.model,
@@ -58,6 +74,10 @@ async def record_and_finalize_response(
         "cost_source": cost_src,
         "is_paid": paid,
     }
+    if thinking_tokens > 0:
+        save_kwargs["thinking_tokens"] = thinking_tokens
+    if cache_creation_tokens > 0:
+        save_kwargs["cache_creation_tokens"] = cache_creation_tokens
     if input_is_uncached:
         save_kwargs["input_is_uncached"] = True
     await provider_obj._save_token_usage(**save_kwargs)
@@ -66,7 +86,9 @@ async def record_and_finalize_response(
         stop_reason=stop_reason,
         input_tokens=in_tok,
         output_tokens=out_tok,
+        thinking_tokens=thinking_tokens,
         cached_tokens=cache_read,
+        cache_creation_tokens=cache_creation_tokens,
     )
     resp.is_paid = paid
     return resp
@@ -85,9 +107,7 @@ async def _close_stream_handle(stream: Any) -> None:
                     await res
                 return
             except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 async def dispatch_chat_completions(
@@ -162,8 +182,11 @@ async def dispatch_chat_completions(
     in_tok = 0
     out_tok = 0
     cache_read = 0
+    thinking_tokens = 0
+    cache_creation_tokens = 0
     raw_cost = None
     billing_source = ""
+    opencode_meta: dict[str, Any] = {}
 
     stream = await asyncio.wait_for(
         client.chat.completions.create(**req_kwargs), timeout=stream_cfg.first_chunk_timeout
@@ -205,18 +228,23 @@ async def dispatch_chat_completions(
                 details = getattr(usage, "prompt_tokens_details", None)
                 if details is not None:
                     cache_read = int(getattr(details, "cached_tokens", 0) or cache_read)
-                u_extra = getattr(usage, "model_extra", None) or {}
-                c_extra = getattr(chunk, "model_extra", None) or {}
-                raw_cost = getattr(usage, "cost", None)
-                if raw_cost is None:
-                    raw_cost = u_extra.get("cost", c_extra.get("cost", raw_cost))
-                b_src = (
-                    getattr(usage, "billing_source", None)
-                    or u_extra.get("billing_source")
-                    or c_extra.get("billing_source")
-                )
-                if b_src:
-                    billing_source = str(b_src)
+                comp_details = getattr(usage, "completion_tokens_details", None)
+                if comp_details is not None:
+                    thinking_tokens = int(getattr(comp_details, "reasoning_tokens", 0) or thinking_tokens)
+                c_extra = getattr(chunk, "model_extra", None)
+                oc_info = extract_opencode_usage_metadata(usage, c_extra if isinstance(c_extra, dict) else None)
+                if oc_info["raw_cost"] is not None:
+                    raw_cost = oc_info["raw_cost"]
+                if oc_info["billing_source"]:
+                    billing_source = oc_info["billing_source"]
+                if oc_info["opencode"]:
+                    opencode_meta = oc_info["opencode"]
+                if oc_info["reasoning_tokens"] > thinking_tokens:
+                    thinking_tokens = oc_info["reasoning_tokens"]
+                if oc_info["cache_read_tokens"] > cache_read:
+                    cache_read = oc_info["cache_read_tokens"]
+                if oc_info["cache_creation_tokens"] > cache_creation_tokens:
+                    cache_creation_tokens = oc_info["cache_creation_tokens"]
 
             choices = getattr(chunk, "choices", None) or []
             if not choices:
@@ -277,7 +305,19 @@ async def dispatch_chat_completions(
         "tool_use" if finish_reason == "tool_calls" else ("max_tokens" if finish_reason == "length" else "end_turn")
     )
     return await record_and_finalize_response(
-        provider_obj, blocks, stop_reason, in_tok, out_tok, cache_read, raw_cost, billing_source, task_name, start_ts
+        provider_obj,
+        blocks,
+        stop_reason,
+        in_tok,
+        out_tok,
+        cache_read,
+        raw_cost,
+        billing_source,
+        task_name,
+        start_ts,
+        thinking_tokens=thinking_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        opencode_meta=opencode_meta or None,
     )
 
 
@@ -341,6 +381,9 @@ async def dispatch_responses(
         on_delta=on_delta,
     )
     usage_dict = stream_res.usage or {}
+    oc_info = extract_opencode_usage_metadata(usage_dict)
+    if oc_info["allowance"] is not None:
+        logger.debug("[OpenCode:%s] Go allowance telemetry: %s", provider_obj.model, oc_info["allowance"])
     paid, cost_val, cost_src = provider_obj._compute_cost_telemetry(usage_dict)
     resp = stream_result_to_mock_response(stream_res, stream_state=stream_state)
     resp.is_paid = paid
@@ -351,7 +394,8 @@ async def dispatch_responses(
         input_tokens=resp.input_tokens,
         output_tokens=resp.output_tokens,
         cached_tokens=resp.cached_tokens,
-        thinking_tokens=resp.thinking_tokens,
+        thinking_tokens=max(resp.thinking_tokens, oc_info["reasoning_tokens"]),
+        cache_creation_tokens=oc_info["cache_creation_tokens"],
         execution_time_ms=latency_ms,
         exact_cost=cost_val,
         cost_source=cost_src,

@@ -81,6 +81,10 @@ def delete_oauth_tokens(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().delete_oauth_tokens(*args, **kwargs)
 
 
+def probe_opencode_cli_readiness(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _get_auth().probe_opencode_cli_readiness(*args, **kwargs)
+
+
 def ensure_isolated_profile_dir(*args: Any, **kwargs: Any) -> Any:
     return _get_auth().ensure_isolated_profile_dir(*args, **kwargs)
 
@@ -227,18 +231,33 @@ def show_auth_status() -> int:
         zai_detail = "Run 'monika auth login zai'"
     table.add_row("Z.AI (GLM)", "GLM Coding Plan / PaaS", zai_status, zai_expiry, zai_detail)
 
-    # 2. OpenCode Go ($10/mo Multi-Model)
+    # 2. OpenCode (Free Tier Local ACP + Go/Console API Key)
     opencode_key = vault.get_secret("OPENCODE_API_KEY") or os.getenv("OPENCODE_API_KEY")
     oc_oauth = get_oauth_tokens("opencode")
-    if opencode_key or (isinstance(oc_oauth, dict) and oc_oauth.get("api_key")):
+    has_oc_key = bool(opencode_key or (isinstance(oc_oauth, dict) and oc_oauth.get("api_key")))
+    try:
+        oc_cli = probe_opencode_cli_readiness(timeout=2.0)
+    except Exception:
+        oc_cli = {"binary": None, "version": None, "v2_ready": False}
+    oc_v2_ready = bool(oc_cli.get("v2_ready", False))
+    oc_ver = str(oc_cli.get("version") or "v2")
+    if has_oc_key and oc_v2_ready:
+        oc_status = f"[{GREEN}]ACTIVE (API Key + Free ACP)[/]"
+        oc_expiry = f"[{MUTED}]API Key + Keyless ACP[/]"
+        oc_detail = f"[{MUTED}]OpenCode Go/Console + {oc_ver} Free ACP[/]"
+    elif has_oc_key:
         oc_status = f"[{GREEN}]ACTIVE (Configured)[/]"
         oc_expiry = f"[{MUTED}]Subscription API Key[/]"
-        oc_detail = f"[{MUTED}]OpenCode Go / Zen API[/]"
+        oc_detail = f"[{MUTED}]OpenCode Go / Console API[/]"
+    elif oc_v2_ready:
+        oc_status = f"[{GREEN}]ACTIVE (Free Tier ACP — No Key)[/]"
+        oc_expiry = f"[{MUTED}]Keyless Local CLI[/]"
+        oc_detail = f"[{MUTED}]OpenCode {oc_ver} local ACP (Free models: $0)[/]"
     else:
         oc_status = f"[{YELLOW}]NOT CONFIGURED[/]"
         oc_expiry = "—"
-        oc_detail = "Run 'monika auth login opencode'"
-    table.add_row("OpenCode Go", "OpenCode Go / Zen ($10)", oc_status, oc_expiry, oc_detail)
+        oc_detail = "Install @opencode/cli (Free) or run 'monika auth login opencode' (Go/Console)"
+    table.add_row("OpenCode", "Free Tier ACP / Go / Console", oc_status, oc_expiry, oc_detail)
 
     # 3. Google Antigravity (Official ACP CLI — Isolated Multi-Profile)
     from monika.core.config.antigravity_spec import resolve_configured_antigravity_profiles

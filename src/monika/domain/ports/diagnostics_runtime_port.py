@@ -37,6 +37,9 @@ class AuthCliDiagnosticsSnapshot:
     agy_cli_tier: Optional[str] = None
     agy_cli_message: str = ""
     opencode_oauth_configured: bool = False
+    opencode_cli_binary: Optional[str] = None
+    opencode_cli_version: Optional[str] = None
+    opencode_cli_v2_ready: bool = False
     codex_oauth_configured: bool = False
     codex_cli_auth_exists: bool = False
 

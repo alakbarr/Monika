@@ -385,6 +385,23 @@ class SystemDoctor:
                 self._record("Credentials", "OPENCODE_API_KEY", "OK", "OpenCode Go/Zen credentials configured.")
                 active_count += 1
 
+            if auth_snap.opencode_cli_v2_ready:
+                self._record(
+                    "Credentials",
+                    "OPENCODE_CLI",
+                    "OK",
+                    f"OpenCode v2 CLI ({auth_snap.opencode_cli_version}) ready for keyless Free Tier (ACP).",
+                )
+                active_count += 1
+            elif auth_snap.opencode_cli_binary:
+                self._record(
+                    "Credentials",
+                    "OPENCODE_CLI",
+                    "WARN",
+                    f"OpenCode CLI at {auth_snap.opencode_cli_binary} is not v2+ "
+                    f"({auth_snap.opencode_cli_version or 'unknown'}); run 'npm install -g @opencode/cli'.",
+                )
+
             if os.getenv("CODEX_ACCESS_TOKEN") or auth_snap.codex_oauth_configured or auth_snap.codex_cli_auth_exists:
                 self._record("Credentials", "CODEX_OAUTH", "OK", "ChatGPT Codex subscription credentials available.")
                 active_count += 1
