@@ -83,16 +83,6 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
 
         return isinstance(exc, BrowserSessionError)
 
-    def create_browser_scraper(
-        self,
-        *,
-        headless: bool = True,
-        profile_name: str = "monika_browser_tool",
-    ) -> object:
-        from monika.infrastructure.data_ingestion.scrapers import base_scraper as scraper_mod
-
-        return scraper_mod.BaseScraper(headless=headless, profile_name=profile_name)
-
     async def web_search(self, *, query: str, max_results: int = 5) -> object:
         if self._web_search_service is None:
             from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService

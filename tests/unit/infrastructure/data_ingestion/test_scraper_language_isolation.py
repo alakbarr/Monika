@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import json
 from pathlib import Path
 import socket
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import monika.infrastructure.data_ingestion.scrapers.news.kitco_news as kitco_mod
 import monika.infrastructure.data_ingestion.scrapers.news.tradingview_news as tv_mod
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+from monika.infrastructure.browser.stealth_helpers import STEALTH_ARGS, build_stealth_context_kwargs
 from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import InvestingCalendarScraper
 from monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch import FedWatchScraper
 from monika.infrastructure.data_ingestion.scrapers.news.kitco_news import KitcoNewsScraper
@@ -17,14 +18,12 @@ from monika.infrastructure.data_ingestion.scrapers.news.tradingview_news import 
 from monika.infrastructure.data_ingestion.scrapers.social.twitter_watch import TwitterWatchScraper
 
 
-def _fake_page() -> MagicMock:
+def _fake_playwright_page() -> MagicMock:
     page = MagicMock()
-    page.eles.return_value = []
-    page.ele.return_value = None
-    page.set = MagicMock()
-    page.set.cookies = MagicMock()
-    page.wait = MagicMock()
-    page.wait.ele_displayed.return_value = False
+    page.goto = AsyncMock()
+    page.wait_for_selector = AsyncMock(side_effect=TimeoutError("no articles"))
+    page.evaluate = AsyncMock(return_value=[])
+    page.locator = MagicMock(return_value=MagicMock(count=AsyncMock(return_value=0)))
     page.url = "https://x.com/i/lists/12345?lang=en"
     return page
 
@@ -34,57 +33,50 @@ def _fake_getaddrinfo(*args, **kwargs):
 
 
 class TestScraperLanguageIsolation:
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_base_scraper_forces_english_locale(self, mock_options, mock_page):
-        opt = MagicMock()
-        mock_options.return_value = opt
-        mock_page.return_value = _fake_page()
+    def test_stealth_helpers_force_english_locale(self):
+        from monika.infrastructure.browser.stealth_helpers import STEALTH_INIT_SCRIPT
 
-        scraper = BaseScraper(headless=True)
-        try:
-            args = [c.args[0] for c in opt.set_argument.call_args_list]
-            prefs = {c.args[0]: c.args[1] for c in opt.set_pref.call_args_list}
-            assert "--lang=en-US,en" in args
-            assert "--disable-features=Translate" in args
-            assert "--disable-translate" in args
-            assert prefs.get("intl.accept_languages") == "en-US,en"
-            assert prefs.get("translate.enabled") is False
-            assert prefs.get("translate_whitelists") == {}
-        finally:
-            scraper.close()
+        assert "--disable-blink-features=AutomationControlled" in STEALTH_ARGS
+        assert "['en-US', 'en']" in STEALTH_INIT_SCRIPT
+        kwargs = build_stealth_context_kwargs()
+        assert kwargs["locale"] == "en-US"
+        assert "en-US,en" in kwargs["extra_http_headers"]["Accept-Language"]
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_all_scrapers_inherit_english_settings(self, mock_options, mock_page):
-        opt = MagicMock()
-        mock_options.return_value = opt
-        mock_page.return_value = _fake_page()
+    def test_all_scrapers_use_lazy_playwright_and_english_settings(self):
+        with patch(
+            "monika.infrastructure.browser.playwright_controller.get_playwright_browser_controller"
+        ) as mock_ctrl:
+            scrapers = [
+                InvestingCalendarScraper(headless=True),
+                FedWatchScraper(headless=True),
+                TradingViewNewsScraper(headless=True),
+            ]
+            kitco_scraper = KitcoNewsScraper(headless=True)
+            try:
+                mock_ctrl.assert_not_called()
+                for scraper in scrapers:
+                    assert getattr(scraper, "lazy", True) is True
+                assert "en-US,en" in kitco_mod._DEFAULT_HEADERS["Accept-Language"]
+            finally:
+                for scraper in scrapers:
+                    scraper.close()
+                kitco_scraper.close()
 
-        browser_scrapers = [
-            InvestingCalendarScraper(headless=True),
-            FedWatchScraper(headless=True),
-            TradingViewNewsScraper(headless=True),
-        ]
-        kitco_scraper = KitcoNewsScraper(headless=True)
-        try:
-            for scraper in browser_scrapers:
-                assert isinstance(scraper, BaseScraper)
-                scraper.ensure_browser()
-            args = [c.args[0] for c in opt.set_argument.call_args_list]
-            assert args.count("--lang=en-US,en") == 3
-            assert not isinstance(kitco_scraper, BaseScraper)
-            assert "en-US,en" in kitco_mod._DEFAULT_HEADERS["Accept-Language"]
-        finally:
-            for scraper in browser_scrapers:
-                scraper.close()
-            kitco_scraper.close()
+    def test_twitter_scraper_url_appends_lang_en(self, tmp_path: Path):
+        fake_page = _fake_playwright_page()
+        fake_context = MagicMock()
+        fake_context.add_init_script = AsyncMock()
+        fake_context.route = AsyncMock()
+        fake_context.clear_cookies = AsyncMock()
+        fake_context.add_cookies = AsyncMock()
+        fake_context.new_page = AsyncMock(return_value=fake_page)
+        fake_context.close = AsyncMock()
+        fake_browser = MagicMock(new_context=AsyncMock(return_value=fake_context))
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    def test_twitter_scraper_url_appends_lang_en(self, mock_options, mock_page, tmp_path: Path):
-        fake_page = _fake_page()
-        mock_page.return_value = fake_page
+        class _FakeController:
+            @asynccontextmanager
+            async def acquire_browser(self, priority: str = "normal"):
+                yield fake_browser
 
         session_file = tmp_path / "twitter_session_1.json"
         session_file.write_text(
@@ -96,30 +88,31 @@ class TestScraperLanguageIsolation:
         try:
             scraper.session_dir = tmp_path
             scraper.quarantined_file = tmp_path / "quarantined.json"
-            scraper.fetch_latest_tweets(max_age_minutes=60)
+            with patch(
+                "monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.get_playwright_browser_controller",
+                return_value=_FakeController(),
+            ):
+                scraper.fetch_latest_tweets(max_age_minutes=60)
 
-            visited_urls = [c.args[0] for c in fake_page.get.call_args_list]
+            visited_urls = [c.args[0] for c in fake_page.goto.call_args_list]
             assert "https://x.com/i/lists/12345?lang=en" in visited_urls
-            cookie_payloads = [c.args[0] for c in fake_page.set.cookies.call_args_list]
+            cookie_payloads = [c.args[0] for c in fake_context.add_cookies.call_args_list]
+            flattened = [item for batch in cookie_payloads for item in (batch if isinstance(batch, list) else [batch])]
             assert any(
-                isinstance(p, dict) and p.get("name") == "lang" and p.get("value") == "en" for p in cookie_payloads
+                isinstance(p, dict)
+                and p.get("name") == "lang"
+                and p.get("value") == "en"
+                and p.get("domain") == ".x.com"
+                for p in flattened
             )
         finally:
             scraper.close()
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
         return_value=(503, "text/plain", b""),
     )
-    def test_tradingview_scraper_injects_english_cookies(
-        self, _mock_fetch_sync, mock_options, mock_page, monkeypatch, tmp_path: Path
-    ):
-        fake_page = _fake_page()
-        fake_page.wait.ele_displayed.return_value = True
-        mock_page.return_value = fake_page
-
+    def test_tradingview_scraper_injects_english_cookies(self, _mock_fetch_sync, monkeypatch, tmp_path: Path):
         sessions_dir = tmp_path / "sessions"
         sessions_dir.mkdir(parents=True)
         (sessions_dir / "tv_session.json").write_text(
@@ -128,31 +121,37 @@ class TestScraperLanguageIsolation:
         )
         monkeypatch.setattr(tv_mod, "DATA_DIR", tmp_path)
 
+        fake_ctrl = MagicMock()
+        fake_ctrl.fetch_page = AsyncMock(return_value="<html></html>")
+
         TradingViewNewsScraper.reset_http_failure_count()
         scraper = TradingViewNewsScraper(headless=True, watchlist_id="12345")
         try:
-            assert scraper.fetch_news(limit=1) == []
-            assert scraper.fetch_news(limit=1) == []
-            mock_page.assert_not_called()
+            with patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller",
+                return_value=fake_ctrl,
+            ):
+                assert scraper.fetch_news(limit=1) == []
+                assert scraper.fetch_news(limit=1) == []
+                fake_ctrl.fetch_page.assert_not_awaited()
 
-            scraper.fetch_news(limit=1)
-            mock_page.assert_called_once()
-            cookie_calls = [c.args[0] for c in fake_page.set.cookies.call_args_list]
-            flattened = [item for call in cookie_calls for item in (call if isinstance(call, list) else [call])]
-            assert any(
-                isinstance(c, dict)
-                and c.get("name") == "locale"
-                and c.get("value") == "en"
-                and c.get("domain") == ".tradingview.com"
-                for c in flattened
-            )
-            assert any(
-                isinstance(c, dict)
-                and c.get("name") == "lang"
-                and c.get("value") == "en"
-                and c.get("domain") == ".tradingview.com"
-                for c in flattened
-            )
+                scraper.fetch_news(limit=1)
+                fake_ctrl.fetch_page.assert_awaited_once()
+                cookies = fake_ctrl.fetch_page.call_args.kwargs.get("cookies") or []
+                assert any(
+                    isinstance(c, dict)
+                    and c.get("name") == "locale"
+                    and c.get("value") == "en"
+                    and c.get("domain") == ".tradingview.com"
+                    for c in cookies
+                )
+                assert any(
+                    isinstance(c, dict)
+                    and c.get("name") == "lang"
+                    and c.get("value") == "en"
+                    and c.get("domain") == ".tradingview.com"
+                    for c in cookies
+                )
         finally:
             TradingViewNewsScraper.reset_http_failure_count()
             scraper.close()

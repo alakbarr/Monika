@@ -113,74 +113,39 @@ async def test_browser_session_web_and_clarify(tmp_path, monkeypatch):
             == "ok"
         )
 
-    # browser_tool: BrowserSessionManager + _run_browser_action_sync + handle_browser_tool
-    browser_tool.BrowserSessionManager.reset()
-    bad_scraper = SimpleNamespace(page=property(lambda s: (_ for _ in ()).throw(RuntimeError("dead"))))
-
-    class DeadScraper:
-        @property
-        def page(self):
-            raise RuntimeError("dead")
-
-        def close(self):
-            raise OSError("close err")
-
-    browser_tool.BrowserSessionManager.active_scraper = DeadScraper()
-    browser_tool.BrowserSessionManager.close()
-    fake_ele = MagicMock(text="elem text")
+    # browser_tool: BrowserSessionManager + async handle_browser_tool
     fake_page = SimpleNamespace(
         url="https://example.com",
-        title="Title",
-        wait=MagicMock(),
-        ele=MagicMock(return_value=fake_ele),
-        text=lambda: "full text",
-        get_screenshot=MagicMock(),
+        title=lambda: "Title",
     )
-    fake_scraper = SimpleNamespace(
-        page=fake_page, navigate_with_fallback=MagicMock(return_value=True), close=MagicMock()
+    fake_async_title_page = SimpleNamespace(
+        url="https://x.com",
+        title=AsyncMock(return_value="Async Title"),
     )
-    fake_port_b = SimpleNamespace(create_browser_scraper=MagicMock(return_value=fake_scraper))
+    fake_controller = SimpleNamespace(
+        get_or_open_page=AsyncMock(return_value=fake_page),
+        extract=AsyncMock(side_effect=["elem text", "full text", ""]),
+        click=AsyncMock(),
+        type_text=AsyncMock(),
+        screenshot=AsyncMock(side_effect=lambda sid, path: path),
+        close_session=AsyncMock(),
+    )
+    fake_port_b = SimpleNamespace(get_browser_controller=MagicMock(return_value=fake_controller))
     with patch.object(browser_tool, "resolve_port", return_value=fake_port_b):
-        browser_tool.BrowserSessionManager.reset()
-        assert browser_tool.BrowserSessionManager.get_or_create() is fake_scraper
-        browser_tool.BrowserSessionManager.active_scraper = SimpleNamespace(page=None)
-        assert browser_tool.BrowserSessionManager.get_or_create() is fake_scraper
-        browser_tool.BrowserSessionManager.active_scraper = DeadScraper()
-        assert browser_tool._get_or_create_browser() is fake_scraper
-        assert browser_tool.BrowserSessionManager.get_or_create() is fake_scraper
+        assert browser_tool.BrowserSessionManager.get_controller() is fake_controller
+        res_close = await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="close"))
+        assert res_close["status"] == "success"
+        fake_controller.close_session.assert_awaited_once_with(browser_tool.BrowserSessionManager.session_id)
 
-    # Page without wait attribute
-    no_wait_page = SimpleNamespace(url="https://x.com", title="T", ele=MagicMock(return_value=fake_ele))
-    no_wait_scraper = SimpleNamespace(page=no_wait_page, navigate_with_fallback=MagicMock(return_value=True))
-    with (
-        monkeypatch.context() as mp,
-        patch("monika.core.security.ssrf_guard.validate_request_url", return_value="https://x.com"),
-    ):
-        mp.setattr(browser_tool, "_get_or_create_browser", lambda headless=True: no_wait_scraper)
-        assert (
-            await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="open", url="https://x.com"))
-        )["status"] == "success"
-        assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="click", selector="#b")))[
-            "status"
-        ] == "success"
+        fake_controller.close_session.side_effect = OSError("close err")
+        await browser_tool.BrowserSessionManager.aclose()
+        fake_controller.close_session.side_effect = None
 
-    # close action
-    res_close = await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="close"))
-    assert res_close["status"] == "success"
-
-    # missing page
-    with monkeypatch.context() as mp:
-        mp.setattr(browser_tool, "_get_or_create_browser", lambda headless=True: SimpleNamespace(page=None))
+        # open missing url / ssrf / page=None / page without title / async title / sync title
         assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="open")))[
             "status"
         ] == "error"
-
-    with monkeypatch.context() as mp:
-        mp.setattr(browser_tool, "_get_or_create_browser", lambda headless=True: fake_scraper)
-        assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="open")))[
-            "status"
-        ] == "error"
-        with patch("monika.core.security.ssrf_guard.validate_request_url", side_effect=ValueError("ssrf")):
+        with patch.object(browser_tool, "async_validate_request_url", new=AsyncMock(side_effect=ValueError("ssrf"))):
             assert (
                 "SSRFProtectionViolation"
                 in (
@@ -189,58 +154,74 @@ async def test_browser_session_web_and_clarify(tmp_path, monkeypatch):
                     )
                 )["error"]
             )
-        with patch("monika.core.security.ssrf_guard.validate_request_url", return_value="https://example.com"):
+        with patch.object(
+            browser_tool, "async_validate_request_url", new=AsyncMock(return_value="https://example.com")
+        ):
+            fake_controller.get_or_open_page.return_value = None
             assert (
                 await browser_tool.handle_browser_tool(
                     browser_tool.BrowserActionInput(action="open", url="https://example.com")
                 )
-            )["status"] == "success"
+            )["status"] == "error"
 
+            fake_controller.get_or_open_page.return_value = SimpleNamespace(url="https://no-title.com")
+            res_no_title = await browser_tool.handle_browser_tool(
+                browser_tool.BrowserActionInput(action="open", url="https://no-title.com")
+            )
+            assert res_no_title["status"] == "success"
+            assert res_no_title["title"] == ""
+
+            fake_controller.get_or_open_page.return_value = fake_async_title_page
+            res_async_t = await browser_tool.handle_browser_tool(
+                browser_tool.BrowserActionInput(action="open", url="https://x.com")
+            )
+            assert res_async_t["title"] == "Async Title"
+
+            fake_controller.get_or_open_page.return_value = fake_page
+            res_sync_t = await browser_tool.handle_browser_tool(
+                browser_tool.BrowserActionInput(action="open", url="https://example.com")
+            )
+            assert res_sync_t["title"] == "Title"
+
+        # extract
         assert (
             await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="extract", selector="#id"))
         )["content"] == "elem text"
         assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="extract")))[
             "content"
         ] == "full text"
-        fake_page.ele.return_value = None
-        assert (
-            await browser_tool.handle_browser_tool(
-                browser_tool.BrowserActionInput(action="extract", selector="#missing")
-            )
-        )["status"] == "error"
+        assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="extract")))[
+            "content"
+        ] == ""
+
+        # click & type validation + ok
         assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="click")))[
             "status"
         ] == "error"
-        assert (
-            await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="click", selector="#missing"))
-        )["status"] == "error"
+        assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="click", selector="#b")))[
+            "status"
+        ] == "success"
         assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="type")))[
             "status"
         ] == "error"
         assert (
             await browser_tool.handle_browser_tool(
-                browser_tool.BrowserActionInput(action="type", selector="#missing", text="a")
-            )
-        )["status"] == "error"
-
-        fake_page.ele.return_value = fake_ele
-        assert (
-            await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="click", selector="#btn"))
-        )["status"] == "success"
-        assert (
-            await browser_tool.handle_browser_tool(
                 browser_tool.BrowserActionInput(action="type", selector="#in", text="hi")
             )
         )["status"] == "success"
+
+        # screenshot -> use tmp_path via monkeypatch Path
         with patch.object(browser_tool, "Path", return_value=tmp_path):
-            assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="screenshot")))[
-                "status"
-            ] == "success"
+            res_shot = await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="screenshot"))
+            assert res_shot["status"] == "success"
+
+        # bogus action
         assert (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="bogus")))[
             "status"
         ] == "error"
 
-        fake_page.ele.side_effect = RuntimeError("browser crash")
+        # exception path
+        fake_controller.click.side_effect = RuntimeError("browser crash")
         assert (
             "browser crash"
             in (await browser_tool.handle_browser_tool(browser_tool.BrowserActionInput(action="click", selector="#x")))[

@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import sys
-import threading
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pandas as pd
 import pytest
-from DrissionPage.errors import ContextLostError
 
-from monika.infrastructure.data_ingestion.scrapers import base_scraper
 from monika.infrastructure.data_ingestion.scrapers.macro import (
     bank_indonesia,
     central_bank_doc_scraper,
@@ -69,44 +68,56 @@ class _MacroHttpSess:
         return _MacroAsyncResp(404, {})
 
 
-class _FedWait:
-    def __init__(self, result: bool = True, exc: Exception | None = None) -> None:
-        self.result = result
-        self.exc = exc
+class _FedLoc:
+    def __init__(
+        self,
+        *,
+        count: int = 0,
+        text: str = "18 Dec 2026",
+        count_exc: Exception | None = None,
+        click_exc: Exception | None = None,
+        on_click: object = None,
+    ) -> None:
+        self._count = count
+        self._text = text
+        self._count_exc = count_exc
+        self._click_exc = click_exc
+        self._on_click = on_click
+        self.first = self
 
-    def ele_displayed(self, selector: str, timeout: float = 10.0) -> bool:
-        if self.exc is not None:
-            raise self.exc
-        return self.result
+    async def count(self) -> int:
+        if self._count_exc is not None:
+            raise self._count_exc
+        return self._count
 
+    async def inner_text(self) -> str:
+        return self._text
 
-class _FedTab:
-    def __init__(self, text: str = "18 Dec 2026", click_exc: Exception | None = None) -> None:
-        self.text = text
-        self.click_exc = click_exc
-
-    def click(self, by_js: bool = False) -> None:
-        if self.click_exc is not None:
-            raise self.click_exc
+    async def click(self, timeout: int = 5000) -> None:
+        if self._click_exc is not None:
+            raise self._click_exc
+        if callable(self._on_click):
+            self._on_click()
 
 
 class _FedFrame:
-    def __init__(self) -> None:
+    def __init__(self, url: str = "https://cmegroup-tools.quikstrike.net/User/QuikStrikeTools.aspx") -> None:
+        self.url = url
         self.html = ""
-        self.ele_map: dict[str, object] = {}
-        self.ele_seq: dict[str, list[object]] = {}
+        self.loc_map: dict[str, object] = {}
+        self.loc_seq: dict[str, list[object]] = {}
         self.prm_seq: list[object] = []
 
-    def ele(self, selector: str, timeout: float = 1.5) -> object:
-        for key, seq in self.ele_seq.items():
+    def locator(self, selector: str) -> object:
+        for key, seq in self.loc_seq.items():
             if key in selector and seq:
                 nxt = seq.pop(0)
                 if isinstance(nxt, Exception):
-                    raise nxt
+                    return _FedLoc(count=1, click_exc=nxt)
                 return nxt
-        return self.ele_map.get(selector)
+        return self.loc_map.get(selector, _FedLoc())
 
-    def run_js(self, script: str, *args: object) -> object:
+    async def evaluate(self, script: str, *args: object) -> object:
         if self.prm_seq:
             nxt = self.prm_seq.pop(0)
             if isinstance(nxt, Exception):
@@ -114,73 +125,37 @@ class _FedFrame:
             return nxt
         return False
 
-
-class _FedPage:
-    def __init__(self) -> None:
-        self.process_id = None
-        self.wait = _FedWait()
-        self.frames: list[object] = []
-        self.ele_map: dict[str, object] = {}
-        self.ele_raises = False
-        self.run_js_raises = False
-        self.get_raises = False
-
-    def get(self, url: str, timeout: float = 10.0) -> None:
-        if self.get_raises:
-            raise RuntimeError("page get failed")
-
-    def ele(self, selector: str, timeout: float = 1.0) -> object:
-        if self.ele_raises:
-            raise RuntimeError("ele failed")
-        return self.ele_map.get(selector)
-
-    def get_frame(self, selector: str) -> object:
-        if self.frames:
-            nxt = self.frames.pop(0)
-            if isinstance(nxt, Exception):
-                raise nxt
-            return nxt
-        return None
-
-    def run_js(self, script: str, *args: object) -> object:
-        if self.run_js_raises:
-            raise RuntimeError("run_js failed")
-        return None
-
-    def quit(self, *a: object, **kw: object) -> None:
-        return None
+    async def content(self) -> str:
+        return self.html
 
 
-class _FakeChromeOpts:
-    def set_local_port(self, p: int) -> None:
-        return None
+def _make_pw_fed_ctrl(
+    *,
+    frames: list[object] | None = None,
+    goto_exc: Exception | None = None,
+    eval_exc: Exception | None = None,
+    close_exc: Exception | None = None,
+    btn_loc: object = None,
+) -> object:
+    page = MagicMock()
+    page.frames = frames if frames is not None else []
+    page.goto = AsyncMock(side_effect=goto_exc) if goto_exc is not None else AsyncMock()
+    page.evaluate = AsyncMock(side_effect=eval_exc) if eval_exc is not None else AsyncMock(return_value=True)
+    page.locator = MagicMock(return_value=btn_loc or _FedLoc())
 
-    def set_browser_path(self, p: str) -> None:
-        return None
+    context = MagicMock()
+    context.add_init_script = AsyncMock()
+    context.route = AsyncMock()
+    context.new_page = AsyncMock(return_value=page)
+    context.close = AsyncMock(side_effect=close_exc) if close_exc is not None else AsyncMock()
+    browser = MagicMock(new_context=AsyncMock(return_value=context))
 
-    def set_user_data_path(self, p: str) -> None:
-        return None
+    class _Ctrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            yield browser
 
-    def set_pref(self, k: str, v: object) -> None:
-        return None
-
-    def set_timeouts(self, **kw: object) -> None:
-        return None
-
-    def set_load_mode(self, m: str) -> None:
-        return None
-
-    def no_imgs(self, flag: bool) -> None:
-        return None
-
-    def headless(self, flag: bool) -> None:
-        return None
-
-    def set_user_agent(self, ua: str) -> None:
-        return None
-
-    def set_argument(self, arg: str) -> None:
-        return None
+    return _Ctrl(), page, context
 
 
 @pytest.mark.asyncio
@@ -820,219 +795,149 @@ async def test_central_bank_doc_scraper_full_coverage(db_session, monkeypatch: p
 @pytest.mark.asyncio
 async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
-    monkeypatch.setattr(cme_fedwatch.time, "sleep", lambda s: None)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
 
     assert cme_fedwatch._normalize_rate_pct(0.05) == pytest.approx(5.0)
     assert cme_fedwatch._normalize_rate_pct(525.0) == pytest.approx(5.25)
     assert cme_fedwatch._normalize_rate_pct(4.5) == pytest.approx(4.5)
-
-    monkeypatch.setattr(base_scraper, "ChromiumOptions", _FakeChromeOpts)
-    fed_page = _FedPage()
-    monkeypatch.setattr(base_scraper, "ChromiumPage", lambda opts: fed_page)
+    assert cme_fedwatch._parse_pct("bad") is None
+    assert cme_fedwatch._parse_pct("12,5%") == pytest.approx(12.5)
 
     fw = cme_fedwatch.FedWatchScraper()
+
+    # _ensure_quikstrike_iframe: cookie click err + evaluate err
+    ctrl_ens, page_ens, _ = _make_pw_fed_ctrl(
+        eval_exc=RuntimeError("eval fail"),
+        btn_loc=_FedLoc(count=1, click_exc=RuntimeError("cookie blocked")),
+    )
+    await fw._ensure_quikstrike_iframe(page_ens)
+
+    # _locate_quikstrike_frame: immediate hit, locator exc -> timeout, is_closed -> None
+    frame_ok = _FedFrame()
+    frame_ok.loc_map['a[id*="ctrl0_lbMeeting"], a[id*="ctrl0"]'] = _FedLoc(count=1)
+    frame_notab = _FedFrame(url="https://quikstrike.net/other")
+    frame_notab.loc_map['a[id*="ctrl0_lbMeeting"], a[id*="ctrl0"]'] = _FedLoc(count_exc=RuntimeError("loc err"))
+    page_ok = MagicMock()
+    page_ok.frames = [SimpleNamespace(url="https://example.com"), frame_ok]
+    page_ok.evaluate = AsyncMock(return_value=True)
+    page_ok.locator = MagicMock(return_value=_FedLoc())
+    assert await fw._locate_quikstrike_frame(page_ok, max_wait_seconds=1.0) is frame_ok
+
+    frame_notab2 = _FedFrame(url="https://quikstrike.net/empty")
+    frame_notab2.loc_map['a[id*="ctrl0_lbMeeting"], a[id*="ctrl0"]'] = _FedLoc(count=0)
+    page_miss = MagicMock()
+    page_miss.frames = [frame_notab, frame_notab2]
+    page_miss.evaluate = AsyncMock(return_value=True)
+    page_miss.locator = MagicMock(return_value=_FedLoc())
     t_empty = {"n": 0}
 
-    def _fast_empty_time() -> float:
+    def _adv_mono() -> float:
         t_empty["n"] += 1
-        return 100.0 if t_empty["n"] == 1 else 200.0
+        return 0.0 if t_empty["n"] <= 2 else 99.0
 
     with monkeypatch.context() as mp:
-        mp.setattr(cme_fedwatch.time, "time", _fast_empty_time)
-        assert isinstance(fw.fetch_probabilities(), list)
+        mp.setattr(cme_fedwatch, "time", SimpleNamespace(monotonic=_adv_mono))
+        assert await fw._locate_quikstrike_frame(page_miss, max_wait_seconds=1.0) is None
+        t_empty["n"] = 0
+        page_miss.frames = [frame_notab2]
+        assert await fw._locate_quikstrike_frame(page_miss, max_wait_seconds=1.0) is None
 
-    # _ensure_quikstrike_iframe: closed skip, accept btn click raise, run_js raise
-    fw.page = None
-    fw._ensure_quikstrike_iframe()
-    fw.page = fed_page
-    fed_page.ele_map['xpath://button[contains(@id, "onetrust-accept") or contains(@id, "accept-recommended")]'] = (
-        _FedTab(click_exc=RuntimeError("cookie btn blocked"))
-    )
-    fed_page.run_js_raises = True
-    fw._ensure_quikstrike_iframe()
-    fed_page.run_js_raises = False
+    fw_closed = cme_fedwatch.FedWatchScraper()
+    fw_closed.is_closed = True
+    assert await fw_closed._locate_quikstrike_frame(page_ok, max_wait_seconds=5.0) is None
+    assert await fw_closed.afetch_probabilities() == []
+    assert fw_closed.fetch_probabilities() == []
 
-    # _locate_quikstrike_iframe: page=None, immediate hit, retry inject then timeout, headed fallback
-    fw_nopage = cme_fedwatch.FedWatchScraper.__new__(cme_fedwatch.FedWatchScraper)
-    fw_nopage.page = None
-    assert fw_nopage._locate_quikstrike_iframe() is None
-
-    frame_ok = _FedFrame()
-    frame_ok.ele_map['xpath://a[contains(@id, "ctrl0_lbMeeting")] | //a[contains(@id, "ctrl0")]'] = _FedTab()
-    frame_notab = _FedFrame()
-    fed_page.frames = [None, frame_notab, RuntimeError("frame transient"), frame_ok]
-    assert fw._locate_quikstrike_iframe(max_wait_seconds=10) is frame_ok
-
-    # is_closed during headless wait (89) & during fetch_probabilities after returning iframe (306->310)
-    fw_close_mid = cme_fedwatch.FedWatchScraper()
-    close_mid_page = _FedPage()
-
-    def _close_on_get_frame_none(sel: str) -> object:
-        fw_close_mid.is_closed = True
-        return None
-
-    setattr(close_mid_page, "get_frame", _close_on_get_frame_none)
-    fw_close_mid.page = close_mid_page
-    assert fw_close_mid._locate_quikstrike_iframe(max_wait_seconds=10) is None
-    fw_close_mid.is_closed = False
-
-    def _close_on_get_frame_ok(sel: str) -> object:
-        fw_close_mid.is_closed = True
-        return frame_ok
-
-    setattr(close_mid_page, "get_frame", _close_on_get_frame_ok)
-    assert fw_close_mid.fetch_probabilities() == []
-    fw_close_mid.close()
-
-    # Headed fallback enabled: advance fake time past headless loop then succeed on headed fallback
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "true")
-    t_ticks = {"n": 0, "t": 115.0}
-
-    def _adv_time() -> float:
-        t_ticks["n"] += 1
-        if t_ticks["n"] == 1:
-            return 100.0
-        t_ticks["t"] += 1.0
-        return t_ticks["t"]
-
-    headed_page = _FedPage()
-    frame_headed = _FedFrame()
-    frame_headed.ele_map['xpath://a[contains(@id, "lbMeeting")]'] = _FedTab()
-    headed_page.frames = [None, frame_notab, RuntimeError("headed transient"), frame_headed]
-
-    fw_fb = cme_fedwatch.FedWatchScraper()
-    monkeypatch.setattr(base_scraper, "ChromiumPage", lambda opts: headed_page)
-    with monkeypatch.context() as mp:
-        mp.setattr(cme_fedwatch.time, "time", _adv_time)
-        assert fw_fb._locate_quikstrike_iframe(max_wait_seconds=10) is frame_headed
-
-    # Headed fallback: is_closed mid-headed loop (126) + _initialize_browser raises (139-140)
-    fw_fb_cls = cme_fedwatch.FedWatchScraper()
-    t_ticks_cls = {"n": 0, "t": 115.0}
-
-    def _adv_cls() -> float:
-        t_ticks_cls["n"] += 1
-        if t_ticks_cls["n"] == 1:
-            return 100.0
-        t_ticks_cls["t"] += 1.0
-        return t_ticks_cls["t"]
-
-    headed_close_page = _FedPage()
-    setattr(headed_close_page, "get_frame", lambda sel: setattr(fw_fb_cls, "is_closed", True) or None)
-    fw_fb_cls.page = _FedPage()
-    with monkeypatch.context() as mp:
-        mp.setattr(cme_fedwatch.time, "time", _adv_cls)
-        mp.setattr(base_scraper, "ChromiumPage", lambda opts: headed_close_page)
-        assert fw_fb_cls._locate_quikstrike_iframe(max_wait_seconds=10) is None
-    fw_fb_cls.close()
-
-    # Also test headed fallback init returns None and _initialize_browser exception (115-116, 139-140)
-    fw_fb_none = cme_fedwatch.FedWatchScraper()
-    t_ticks2 = {"n": 0}
-
-    def _fast_fail_time() -> float:
-        t_ticks2["n"] += 1
-        return 100.0 if t_ticks2["n"] == 1 else 200.0
-
-    with monkeypatch.context() as mp:
-        mp.setattr(cme_fedwatch.time, "time", _fast_fail_time)
-        mp.setattr(base_scraper, "ChromiumPage", lambda opts: None)
-        assert fw_fb_none._locate_quikstrike_iframe(max_wait_seconds=10) is None
-        t_ticks2["n"] = 0
-        fw_fb_exc = cme_fedwatch.FedWatchScraper()
-        fw_fb_exc.page = _FedPage()
-        mp.setattr(fw_fb_exc, "_initialize_browser", lambda h: (_ for _ in ()).throw(RuntimeError("no headed")))
-        assert fw_fb_exc._locate_quikstrike_iframe(max_wait_seconds=10) is None
-        fw_fb_exc.close()
-    fw_fb.close()
-    fw_fb_none.close()
-
-    # Headed loop natural timeout expiry (124->142)
-    fw_fb_to = cme_fedwatch.FedWatchScraper()
-    t_to = {"n": 0, "t": 115.0}
-
-    def _adv_to() -> float:
-        t_to["n"] += 1
-        if t_to["n"] == 1:
-            return 100.0
-        t_to["t"] += 20.0
-        return t_to["t"]
-
-    with monkeypatch.context() as mp:
-        mp.setattr(cme_fedwatch.time, "time", _adv_to)
-        mp.setattr(base_scraper, "ChromiumPage", lambda opts: _FedPage())
-        assert fw_fb_to._locate_quikstrike_iframe(max_wait_seconds=10) is None
-    fw_fb_to.close()
-
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
-    monkeypatch.setattr(base_scraper, "ChromiumPage", lambda opts: fed_page)
-
-    # _wait_for_quikstrike_settled: in_prm exception then False, while timeout expiry (151->exit), plus is_closed break
+    # _wait_for_quikstrike_settled: exc -> True -> False, timeout expiry, is_closed break
     frame_ok.prm_seq = [RuntimeError("prm err"), True, False]
-    fw._wait_for_quikstrike_settled(frame_ok, timeout=2.0)
+    await fw._wait_for_quikstrike_settled(frame_ok, timeout=2.0)
     frame_ok.prm_seq = [True, True, True]
     t_prm = {"t": 10.0}
     with monkeypatch.context() as mp:
-        mp.setattr(cme_fedwatch.time, "time", lambda: t_prm.__setitem__("t", t_prm["t"] + 1.5) or t_prm["t"])
-        fw._wait_for_quikstrike_settled(frame_ok, timeout=2.0)
-    fw_closed = cme_fedwatch.FedWatchScraper()
-    fw_closed.is_closed = True
-    fw_closed._wait_for_quikstrike_settled(frame_ok, timeout=2.0)
+        mp.setattr(
+            cme_fedwatch,
+            "time",
+            SimpleNamespace(monotonic=lambda: t_prm.__setitem__("t", t_prm["t"] + 1.5) or t_prm["t"]),
+        )
+        await fw._wait_for_quikstrike_settled(frame_ok, timeout=2.0)
+    await fw_closed._wait_for_quikstrike_settled(frame_ok, timeout=2.0)
 
     # _find_probability_table strategies 1..5 & empty
-    assert fw._find_probability_table(cme_fedwatch.BeautifulSoup("<html></html>", "html.parser")) is None
+    assert cme_fedwatch._find_probability_table(cme_fedwatch.lxml_html.fromstring("<html></html>")) is None
     assert (
-        fw._find_probability_table(cme_fedwatch.BeautifulSoup("<table><tr><td>plain</td></tr></table>", "html.parser"))
+        cme_fedwatch._find_probability_table(
+            cme_fedwatch.lxml_html.fromstring("<table><tr><td>plain</td></tr></table>")
+        )
         is not None
     )
     assert (
-        fw._find_probability_table(
-            cme_fedwatch.BeautifulSoup(
-                "<table><caption>TARGET RATE PROB</caption><tr><td>x</td></tr></table>", "html.parser"
+        cme_fedwatch._find_probability_table(
+            cme_fedwatch.lxml_html.fromstring("<table><caption>TARGET RATE PROB</caption><tr><td>x</td></tr></table>")
+        )
+        is not None
+    )
+    assert (
+        cme_fedwatch._find_probability_table(
+            cme_fedwatch.lxml_html.fromstring(
+                "<table><tr><td>plain</td></tr></table><table><tr><td>4.25-4.50 (Current)</td></tr></table>"
             )
         )
         is not None
     )
     assert (
-        fw._find_probability_table(
-            cme_fedwatch.BeautifulSoup(
-                "<table><tr><td>plain</td></tr></table><table><tr><td>4.25-4.50 (Current)</td></tr></table>",
-                "html.parser",
+        cme_fedwatch._find_probability_table(
+            cme_fedwatch.lxml_html.fromstring(
+                "<table><tr><td>4.0-4.25</td><td>90%</td></tr><tr><td>4.25-4.50</td><td>10%</td></tr></table>"
             )
         )
         is not None
     )
     assert (
-        fw._find_probability_table(
-            cme_fedwatch.BeautifulSoup(
-                "<table><tr><td>4.0-4.25</td><td>90%</td></tr><tr><td>4.25-4.50</td><td>10%</td></tr></table>",
-                "html.parser",
-            )
+        cme_fedwatch._find_probability_table(
+            cme_fedwatch.lxml_html.fromstring("<table><tr><td>a</td></tr></table>" * 5)
         )
         is not None
     )
+    assert cme_fedwatch._parse_fedwatch_meeting_html("", "M0", None) is None
+    assert cme_fedwatch._parse_fedwatch_meeting_html("\x00", "M0", None) is None
     assert (
-        fw._find_probability_table(cme_fedwatch.BeautifulSoup("<table><tr><td>a</td></tr></table>" * 5, "html.parser"))
-        is not None
+        cme_fedwatch._parse_fedwatch_meeting_html(
+            "<table><tr><td>5.25 (Current)</td><td>100%</td><td></td><td></td><td></td></tr>"
+            "<tr><td>4.50-bad</td><td>100%</td><td></td><td></td><td></td></tr></table>",
+            "M0",
+            None,
+        )
+        is None
     )
-
-    # _get_fallback_policy_rate: DB InterestRate / SystemConfig / None in thread + run_coroutine_threadsafe + main-thread skip + settings + env + None
-    monkeypatch.setenv("DEFAULT_FED_FUNDS_RATE", "invalid-float")
     with monkeypatch.context() as mp:
+        mp.setattr(cme_fedwatch.lxml_html, "fromstring", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad")))
+        assert cme_fedwatch._parse_fedwatch_meeting_html("<table></table>", "M0", None) is None
+
+    # _aget_fallback_policy_rate: DB InterestRate -> SystemConfig -> empty -> settings -> env -> None
+    monkeypatch.setenv("DEFAULT_FED_FUNDS_RATE", "invalid-float")
+
+    class _NoDbSessionCM:
+        async def __aenter__(self) -> object:
+            raise RuntimeError("no db in unit test")
+
+        async def __aexit__(self, *_a: object) -> bool:
+            return False
+
+    with monkeypatch.context() as mp:
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda: _NoDbSessionCM())
         mp.setattr("monika.core.config.settings.get_settings", lambda: {"macro": {"fed_funds_rate": None}})
-        assert fw._get_fallback_policy_rate() is None
+        assert await fw._aget_fallback_policy_rate() is None
 
         mp.setattr("monika.core.config.settings.get_settings", lambda: {"macro": {"fed_funds_rate": 4.75}})
-        assert fw._get_fallback_policy_rate() == pytest.approx(0.0475)
+        assert await fw._aget_fallback_policy_rate() == pytest.approx(0.0475)
 
         mp.setattr("monika.core.config.settings.get_settings", lambda: (_ for _ in ()).throw(RuntimeError("cfg err")))
-        assert fw._get_fallback_policy_rate() is None  # main thread skips asyncio loop, invalid env -> None
+        assert await fw._aget_fallback_policy_rate() is None
 
         mp.setenv("DEFAULT_FED_FUNDS_RATE", "4.50")
-        assert fw._get_fallback_policy_rate() == pytest.approx(0.045)
+        assert await fw._aget_fallback_policy_rate() == pytest.approx(0.045)
 
-    # Exercise DB paths in worker thread where no running loop exists, plus run_coroutine_threadsafe & empty DB None!
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     db_file = tmp_path / "fw_test.db"
@@ -1046,64 +951,32 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
         s_fw.add(SystemConfig(key="fed_funds_rate", value="4.55"))
         await s_fw.commit()
 
-    def _run_db_fallback_in_thread() -> float | None:
-        return fw._get_fallback_policy_rate()
-
-    out_rate: list[float | None] = []
     with monkeypatch.context() as mp:
         mp.setattr("monika.infrastructure.database.db.get_session", lambda: sm())
-        th = threading.Thread(target=lambda: out_rate.append(_run_db_fallback_in_thread()))
-        th.start()
-        th.join(timeout=5.0)
-    assert out_rate[0] == pytest.approx(0.0465)
+        assert await fw._aget_fallback_policy_rate() == pytest.approx(0.0465)
 
-    # Clear InterestRate -> hit SystemConfig fallback
     async with sm() as s_fw2:
         from sqlalchemy import delete as sa_delete
 
         await s_fw2.execute(sa_delete(InterestRate))
         await s_fw2.commit()
-    out_cfg: list[float | None] = []
     with monkeypatch.context() as mp:
         mp.setattr("monika.infrastructure.database.db.get_session", lambda: sm())
-        th2 = threading.Thread(target=lambda: out_cfg.append(_run_db_fallback_in_thread()))
-        th2.start()
-        th2.join(timeout=5.0)
-    assert out_cfg[0] == pytest.approx(0.0455)
+        assert await fw._aget_fallback_policy_rate() == pytest.approx(0.0455)
 
-    # Clear SystemConfig too -> hit DB return None (241) via worker thread & run_coroutine_threadsafe (254-255)
     async with sm() as s_fw3:
         from sqlalchemy import delete as sa_delete2
 
         await s_fw3.execute(sa_delete2(SystemConfig))
         await s_fw3.commit()
-    out_empty: list[float | None] = []
-    main_loop = asyncio.get_running_loop()
     with monkeypatch.context() as mp:
         mp.setattr("monika.infrastructure.database.db.get_session", lambda: sm())
-        th3 = threading.Thread(target=lambda: out_empty.append(_run_db_fallback_in_thread()))
-        th3.start()
-        th3.join(timeout=5.0)
         mp.setenv("DEFAULT_FED_FUNDS_RATE", "")
         mp.setattr("monika.core.config.settings.get_settings", lambda: {})
-        out_ts: list[float | None] = []
-        mp.setattr(asyncio, "get_running_loop", lambda: main_loop)
-
-        def _threadsafe_worker() -> None:
-            out_ts.append(fw._get_fallback_policy_rate())
-
-        th4 = threading.Thread(target=_threadsafe_worker)
-        th4.start()
-        while th4.is_alive():
-            await asyncio.sleep(0.005)
-        th4.join(timeout=5.0)
-    assert out_empty == [None] and out_ts == [None]
+        assert await fw._aget_fallback_policy_rate() is None
     await eng.dispose()
 
-    # fetch_probabilities full scrape + HOLD / CUT / HIKE / UNKNOWN / retries / exceptions
-    fw.page = None
-    assert fw.fetch_probabilities() == []
-
+    # afetch_probabilities full scrape + HOLD / CUT / HIKE / UNKNOWN / retries / exceptions
     table_html = """
     <table>
       <tr><th>TARGET RATE</th><th>PROBABILITY</th><th>1D</th><th>1W</th><th>1M</th></tr>
@@ -1124,149 +997,153 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
       <tr><td>bad-dash</td><td>0.0%</td><td>0</td><td>0</td><td>0</td></tr>
     </table>
     """
-    prob_page = _FedPage()
-    prob_frame = _FedFrame()
-    prob_frame.html = table_html
     tab0_id = "ctl00_MainContent_ucViewControl_IntegratedFedWatchTool_uccv_lvMeetings_ctrl0_lbMeeting"
     tab1_id = "ctl00_MainContent_ucViewControl_IntegratedFedWatchTool_uccv_lvMeetings_ctrl1_lbMeeting"
     tab2_id = "ctl00_MainContent_ucViewControl_IntegratedFedWatchTool_uccv_lvMeetings_ctrl2_lbMeeting"
-    prob_frame.ele_map[f'xpath://a[@id="{tab0_id}"]'] = _FedTab("18 Dec 2026")
-    prob_frame.ele_seq[tab1_id] = [
-        ContextLostError("ctx lost"),
-        _FedTab("29 Jan 2027", click_exc=RuntimeError("tab click boom")),
-        _FedTab("29 Jan 2027"),
+
+    prob_frame = _FedFrame()
+    prob_frame.html = table_html
+    prob_frame.loc_map[f"#{tab0_id}"] = _FedLoc(count=1, text="18 Dec 2026")
+    prob_frame.loc_seq[tab1_id] = [
+        _FedLoc(count=1, text="29 Jan 2027", click_exc=RuntimeError("tab click boom")),
+        _FedLoc(count=1, text="29 Jan 2027", on_click=lambda: setattr(prob_frame, "html", no_curr_html)),
     ]
-    prob_frame.ele_map[f'xpath://a[@id="{tab2_id}"]'] = None
-    prob_page.frames = [prob_frame, None, RuntimeError("refetch err")]
-    # lxml fallback + fallback policy rate None on second meeting + empty final_probs
-    monkeypatch.setattr(base_scraper, "ChromiumPage", lambda opts: prob_page)
+    prob_frame.loc_map[f"#{tab2_id}"] = _FedLoc(count=0)
+
+    fed_routes: list[object] = []
+    ctrl_full, _p_full, _ctx_full = _make_pw_fed_ctrl(frames=[prob_frame], close_exc=RuntimeError("ctx close"))
+
+    async def _cap_fed_route(_pat: str, handler: object) -> None:
+        fed_routes.append(handler)
+
+    _ctx_full.route = AsyncMock(side_effect=_cap_fed_route)
     fw_full = cme_fedwatch.FedWatchScraper()
     fw_full.max_meetings = 3
     with monkeypatch.context() as mp:
-        mp.setattr(
-            fw_full,
-            "_locate_quikstrike_iframe",
-            lambda max_wait_seconds=30: None if getattr(fw_full, "_ret_none_loc", False) else prob_frame,
-        )
-        orig_bs = cme_fedwatch.BeautifulSoup
-
-        def _fed_bs(markup: str, parser: str = "html.parser", **kw: object) -> object:
-            if parser == "lxml":
-                prob_frame.html = no_curr_html
-                raise RuntimeError("no lxml")
-            return orig_bs(markup, parser, **kw)
-
-        mp.setattr(cme_fedwatch, "BeautifulSoup", _fed_bs)
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda: _NoDbSessionCM())
+        mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: ctrl_full)
+        mp.setattr(fw_full, "_locate_quikstrike_frame", AsyncMock(return_value=prob_frame))
         mp.setenv("DEFAULT_FED_FUNDS_RATE", "")
         mp.setattr("monika.core.config.settings.get_settings", lambda: {})
-        meetings = fw_full.fetch_probabilities()
+        meetings = await fw_full.afetch_probabilities()
         assert len(meetings) == 2 and meetings[1].current_rate_ref == "UNKNOWN"
+        r_fed = MagicMock(
+            request=MagicMock(url="https://example.com/", resource_type="document"), continue_=AsyncMock()
+        )
+        mp.setattr(
+            "monika.infrastructure.browser.playwright_controller.async_validate_request_url",
+            AsyncMock(return_value="https://example.com/"),
+        )
+        await fed_routes[-1](r_fed)
         fw_full.close()
 
-    # Tab loop ContextLostError (get_frame raises -> 474-475) & RuntimeError (fresh_iframe=None -> 483->321) + attempt loop break (323) & outer loop break (314)
-    fw_err_tab = cme_fedwatch.FedWatchScraper()
-    fw_err_tab.max_meetings = 2
-    err_page = _FedPage()
-    err_frame = _FedFrame()
-    err_frame.html = "<table><tr><td>bad</td></tr></table>"
-    err_frame.ele_seq[tab0_id] = [
-        ContextLostError("ctx2"),
-        RuntimeError("gen2"),
-        _FedTab("M0"),
-    ]
-    err_page.frames = [None, None]
-    fw_err_tab.page = err_page
-    with monkeypatch.context() as mp:
-
-        def _gf_none(sel: str) -> object:
-            return None
-
-        setattr(err_page, "get_frame", _gf_none)
-        cnt_loc = {"n": 0}
-
-        def _loc_sw(max_wait_seconds=30):
-            cnt_loc["n"] += 1
-            if cnt_loc["n"] == 1:
-                return err_frame
-            if cnt_loc["n"] == 2:
-                raise RuntimeError("loc boom on ctx")
-            return None
-
-        mp.setattr(fw_err_tab, "_locate_quikstrike_iframe", _loc_sw)
-        mp.setattr(
-            fw_err_tab,
-            "_wait_for_quikstrike_settled",
-            lambda iframe, timeout=3.0: setattr(fw_err_tab, "is_closed", True),
-        )
-        fw_err_tab.fetch_probabilities()  # hits 314 on i=1!
-
-        # Also cover ContextLostError with fresh_iframe=None (472->321) + tab_err with _locate raising (485-486)
-        # + "(Current)" row without '-' (357->363)
-        fw_err_tab.is_closed = False
-        err_frame.html = (
-            "<table><tr><th>TARGET RATE</th><th>PROBABILITY</th><th>1D</th><th>1W</th><th>1M</th></tr>"
-            "<tr><td>4.50 (Current)</td><td>100.0%</td><td>0</td><td>0</td><td>0</td></tr>"
-            "<tr><td>4.25-4.50</td><td>100.0%</td><td>0</td><td>0</td><td>0</td></tr></table>"
-        )
-        cnt_loc["n"] = 0
-        err_frame.ele_seq[tab0_id] = [
-            ContextLostError("ctx_none"),
-            RuntimeError("gen_raise"),
-            _FedTab("19 Mar 2027"),
-        ]
-
-        def _loc_sw2(max_wait_seconds=30):
-            cnt_loc["n"] += 1
-            if cnt_loc["n"] == 1:
-                return err_frame
-            if cnt_loc["n"] == 2:
-                return None
-            if cnt_loc["n"] == 3:
-                raise RuntimeError("loc boom on tab_err")
-            return err_frame
-
-        mp.setattr(fw_err_tab, "_locate_quikstrike_iframe", _loc_sw2)
-        mp.setattr(fw_err_tab, "_wait_for_quikstrike_settled", lambda iframe, timeout=3.0: None)
-        res_nodash = fw_err_tab.fetch_probabilities()
-        assert len(res_nodash) == 1 and res_nodash[0].current_rate_ref == "UNKNOWN"
-
-        fw_err_tab.is_closed = False
-        cnt_loc["n"] = 0
-        err_frame.ele_seq[tab0_id] = [
-            _FedTab("M0", click_exc=RuntimeError("attempt0 fail")),
-        ]
-        mp.setattr(fw_err_tab, "_locate_quikstrike_iframe", lambda max_wait_seconds=30: err_frame)
-        mp.setattr(
-            err_frame,
-            "run_js",
-            lambda *a: False,
-        )
-        orig_tab_ele = _FedFrame.ele
-
-        def _close_after_tab0(sel: str, timeout: float = 1.5) -> object:
-            res = orig_tab_ele(err_frame, sel, timeout=timeout)
-            if tab0_id in sel:
-                fw_err_tab.is_closed = True
-            return res
-
-        setattr(err_frame, "ele", _close_after_tab0)
-        fw_err_tab.fetch_probabilities()  # hits 323 on attempt=1!
-        fw_err_tab.is_closed = False
-    fw_err_tab.close()
-
-    # Outer get exception (493-494) & missing table retries (459-462)
-    miss_tbl_frame = _FedFrame()
-    miss_tbl_frame.html = "<html></html>"
-    miss_tbl_frame.ele_map[f'xpath://a[@id="{tab0_id}"]'] = _FedTab("18 Dec 2026")
+    # Empty final_probs, minimal context without add_init_script/route, locate sets is_closed, retry locate returns None, mid-loop is_closed
+    miss_frame = _FedFrame()
+    miss_frame.html = "<html></html>"
+    miss_frame.loc_map[f"#{tab0_id}"] = _FedLoc(count=1, text="18 Dec 2026")
+    ctrl_miss, _pm, _cm = _make_pw_fed_ctrl(frames=[miss_frame])
     fw_miss = cme_fedwatch.FedWatchScraper()
     fw_miss.max_meetings = 1
-    prob_page.frames = [miss_tbl_frame]
-    fw_miss.page = prob_page
     with monkeypatch.context() as mp:
-        mp.setattr(fw_miss, "_locate_quikstrike_iframe", lambda max_wait_seconds=30: miss_tbl_frame)
-        assert fw_miss.fetch_probabilities() == []
+        mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: ctrl_miss)
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=miss_frame))
+        assert await fw_miss.afetch_probabilities() == []
 
-    prob_page.get_raises = True
-    assert fw_miss.fetch_probabilities() == []
+        # Retry error path where re-locate returns None (`fresh is None`)
+        retry_none_frame = _FedFrame()
+        retry_none_frame.loc_map[f"#{tab0_id}"] = _FedLoc(count=1, click_exc=RuntimeError("tab err"))
+        loc_seq_retry = iter([retry_none_frame, None, None, None])
+        mp.setattr(
+            fw_miss, "_locate_quikstrike_frame", AsyncMock(side_effect=lambda *_a, **_kw: next(loc_seq_retry, None))
+        )
+        assert await fw_miss.afetch_probabilities() == []
+
+        # locate returns None -> []; locate returns frame while is_closed=True -> []
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=None))
+        assert await fw_miss.afetch_probabilities() == []
+
+        async def _loc_and_close(*_a: object, **_kw: object) -> object:
+            fw_miss.is_closed = True
+            return miss_frame
+
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(side_effect=_loc_and_close))
+        assert await fw_miss.afetch_probabilities() == []
+        fw_miss.is_closed = False
+
+        # Outer loop break when is_closed flipped during first meeting
+        fw_miss.max_meetings = 2
+        outer_frame = _FedFrame()
+        outer_frame.html = table_html
+        outer_frame.loc_map[f"#{tab0_id}"] = _FedLoc(
+            count=1, text="18 Dec 2026", on_click=lambda: setattr(fw_miss, "is_closed", True)
+        )
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=outer_frame))
+        assert len(await fw_miss.afetch_probabilities()) == 1
+        fw_miss.is_closed = False
+        fw_miss.max_meetings = 1
+
+    min_fed_page = MagicMock()
+    min_fed_page.goto = AsyncMock()
+    min_fed_ctx = MagicMock(spec=["new_page", "close"])
+    min_fed_ctx.new_page = AsyncMock(return_value=min_fed_page)
+    min_fed_ctx.close = AsyncMock()
+    min_fed_br = MagicMock(new_context=AsyncMock(return_value=min_fed_ctx))
+
+    class _MinFedCtrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            yield min_fed_br
+
+    with monkeypatch.context() as mp:
+        mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: _MinFedCtrl())
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=None))
+        assert await fw_miss.afetch_probabilities() == []
+
+        # Attempt retry breaks on is_closed
+        err_frame = _FedFrame()
+        err_frame.html = "<html></html>"
+        err_frame.loc_map[f"#{tab0_id}"] = _FedLoc(
+            count=1, text="18 Dec 2026", on_click=lambda: setattr(fw_miss, "is_closed", True)
+        )
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=err_frame))
+        assert await fw_miss.afetch_probabilities() == []
+        fw_miss.is_closed = False
+
+        # CancelledError inside tab click re-raises; goto exception fails closed -> []
+        cancel_frame = _FedFrame()
+        cancel_frame.loc_map[f"#{tab0_id}"] = _FedLoc(count=1, click_exc=asyncio.CancelledError())
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=cancel_frame))
+        with pytest.raises(asyncio.CancelledError):
+            await fw_miss.afetch_probabilities()
+
+    ctrl_err, _pe, _ce = _make_pw_fed_ctrl(goto_exc=RuntimeError("goto fail"))
+    with monkeypatch.context() as mp:
+        mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: ctrl_err)
+        assert await fw_miss.afetch_probabilities() == []
+
+    # CancelledError at acquire_browser level + synchronous fetch_probabilities wrapper via run_coro_sync
+    class _CancelFedCtrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            if False:
+                yield None
+            raise asyncio.CancelledError()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: _CancelFedCtrl())
+        with pytest.raises(asyncio.CancelledError):
+            await fw_miss.afetch_probabilities()
+
+    prob_frame2 = _FedFrame()
+    prob_frame2.html = table_html
+    prob_frame2.loc_map[f"#{tab0_id}"] = _FedLoc(count=1, text="18 Dec 2026")
+    ctrl_sync, _ps, _cs = _make_pw_fed_ctrl(frames=[prob_frame2])
+    with monkeypatch.context() as mp:
+        mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: ctrl_sync)
+        mp.setattr(fw_miss, "_locate_quikstrike_frame", AsyncMock(return_value=prob_frame2))
+        with cme_fedwatch.FedWatchScraper() as fw_sync:
+            fw_sync.max_meetings = 1
+            mp.setattr(fw_sync, "_locate_quikstrike_frame", AsyncMock(return_value=prob_frame2))
+            assert len(fw_sync.fetch_probabilities()) == 1
     fw_miss.close()
     fw.close()

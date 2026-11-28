@@ -3,21 +3,14 @@ from __future__ import annotations
 import json
 import os
 import socket
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.infrastructure.data_ingestion.scrapers.models import ScraperFetchError
 from monika.infrastructure.data_ingestion.scrapers.news.tradingview_news import TradingViewNewsScraper
-
-
-def _make_fake_page():
-    page = MagicMock()
-    page.process_id = None
-    page.html = ""
-    page.wait.ele_displayed.return_value = True
-    return page
 
 
 def _fake_getaddrinfo(*args, **kwargs):
@@ -31,38 +24,32 @@ class TestTradingViewNewsScraper:
     def teardown_method(self):
         TradingViewNewsScraper.reset_http_failure_count()
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_init_defaults_lazy_true_and_skips_browser_boot(self, mock_page_cls, _mock_opts):
-        scraper = TradingViewNewsScraper()
-        assert scraper.lazy is True
-        assert scraper.page is None
-        mock_page_cls.assert_not_called()
+    def test_init_defaults_lazy_true_and_skips_browser_boot(self):
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller"
+        ) as mock_ctrl:
+            scraper = TradingViewNewsScraper()
+            assert scraper.lazy is True
+            mock_ctrl.assert_not_called()
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
         return_value=(500, "text/plain", b""),
     )
-    def test_fetch_news_fail_closed_without_browser(
-        self, _mock_fetch_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch
-    ):
+    def test_fetch_news_fail_closed_without_browser(self, _mock_fetch_sync, tmp_path, monkeypatch):
         monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller"
+        ) as mock_ctrl:
+            scraper = TradingViewNewsScraper()
+            assert scraper.fetch_news() == []
+            mock_ctrl.assert_not_called()
+            with pytest.raises(ScraperFetchError):
+                scraper.fetch_news(raise_on_error=True)
+            mock_ctrl.assert_not_called()
 
-        scraper = TradingViewNewsScraper()
-        assert scraper.fetch_news() == []
-        mock_page_cls.assert_not_called()
-        with pytest.raises(ScraperFetchError):
-            scraper.fetch_news(raise_on_error=True)
-        mock_page_cls.assert_not_called()
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync")
-    def test_fetch_news_http_api_first_single_scan_no_browser(
-        self, mock_fetch_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch
-    ):
+    def test_fetch_news_http_api_first_single_scan_no_browser(self, mock_fetch_sync, tmp_path, monkeypatch):
         monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
         payload = {
             "items": [
@@ -84,85 +71,75 @@ class TestTradingViewNewsScraper:
             scan_inputs.append(text)
             return orig_scan(text, source=source, threshold=threshold)
 
-        with patch.object(PromptInjectionScanner, "sanitize_or_block", side_effect=_spy_scan):
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller"
+            ) as mock_ctrl,
+            patch.object(PromptInjectionScanner, "sanitize_or_block", side_effect=_spy_scan),
+        ):
             scraper = TradingViewNewsScraper()
             news = scraper.fetch_news(limit=5)
 
-        mock_page_cls.assert_not_called()
+        mock_ctrl.assert_not_called()
         assert len(news) == 1
         assert news[0].title == "Fed Holds Rates Steady"
         assert news[0].source == "Reuters"
         assert news[0].url == "https://www.tradingview.com/news/123"
         assert news[0].summary == "Fed decides to keep rates unchanged."
         assert (tmp_path / "news" / "tradingview.jsonl").exists()
-        # Title + summary each scanned exactly once (no double scan!)
         assert scan_inputs == ["Fed Holds Rates Steady", "Fed decides to keep rates unchanged."]
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
         return_value=(500, "text/plain", b""),
     )
-    def test_browser_fallback_requires_auth_watchlist_and_3_failures(
-        self, _mock_fetch_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch
-    ):
+    def test_browser_fallback_requires_auth_watchlist_and_3_failures(self, _mock_fetch_sync, tmp_path, monkeypatch):
         monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text(json.dumps([{"name": "sessionid", "value": "abc"}]), encoding="utf-8")
 
-        visited_urls: list[str] = []
-        mock_page = _make_fake_page()
-        mock_page.get.side_effect = lambda url, **kw: visited_urls.append(url)
-        mock_page_cls.return_value = mock_page
-
-        empty_card = MagicMock()
-        mock_page.ele.side_effect = lambda sel, timeout=None: empty_card if "empty-state-cards" in sel else None
-
-        a1 = MagicMock()
-        parent_a = MagicMock()
-        parent_a.attr.return_value = "/news/public-1"
-        a1.parent.return_value = parent_a
-        title_ele = MagicMock()
-        title_ele.text = "This is a headline from public news flow"
-        time_ele = MagicMock()
-        time_ele.attr.return_value = "2026-10-16T00:00:00Z"
-        body_ele = MagicMock()
-        body_ele.text = "Body summary from public news flow"
-        a1.ele.side_effect = lambda sel, timeout=None: (
-            title_ele if "title" in sel else (time_ele if "time" in sel else body_ele)
-        )
-        mock_page.eles.side_effect = lambda sel, timeout=None: [a1] if "news-headline-card" in sel else []
+        public_html = """
+        <a href="/news/public-1">
+            <div data-qa-id="news-headline-card">
+                <span data-qa-id="news-headline-title">This is a headline from public news flow</span>
+                <relative-time event-time="2026-10-16T00:00:00Z"></relative-time>
+                <span data-qa-id="news-headline-description">Body summary from public news flow</span>
+            </div>
+        </a>
+        """
+        fake_ctrl = MagicMock()
+        fake_ctrl.fetch_page = AsyncMock(side_effect=['<div data-qa-id="empty-state-cards"></div>', public_html])
 
         scraper = TradingViewNewsScraper(watchlist_id="12345")
-        # Failures 1 & 2 stay fail-closed without booting Chromium
-        assert scraper.fetch_news(limit=5) == []
-        assert scraper.fetch_news(limit=5) == []
-        mock_page_cls.assert_not_called()
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller",
+            return_value=fake_ctrl,
+        ):
+            assert scraper.fetch_news(limit=5) == []
+            assert scraper.fetch_news(limit=5) == []
+            fake_ctrl.fetch_page.assert_not_awaited()
 
-        # Failure 3 triggers dormant browser fallback
-        news = scraper.fetch_news(limit=5)
-        mock_page_cls.assert_called_once()
-        assert "https://www.tradingview.com/news-flow/" in visited_urls
+            news = scraper.fetch_news(limit=5)
+        assert fake_ctrl.fetch_page.await_count == 2
+        assert fake_ctrl.fetch_page.call_args_list[1].args[0] == "https://www.tradingview.com/news-flow/"
         assert len(news) == 1
         assert news[0].title == "This is a headline from public news flow"
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
         return_value=(503, "text/plain", b""),
     )
-    def test_no_browser_fallback_after_3_failures_without_auth_session(
-        self, _mock_fetch_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch
-    ):
+    def test_no_browser_fallback_after_3_failures_without_auth_session(self, _mock_fetch_sync, tmp_path, monkeypatch):
         monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
 
-        scraper = TradingViewNewsScraper(watchlist_id="12345")
-        for _ in range(4):
-            assert scraper.fetch_news(limit=5) == []
-        mock_page_cls.assert_not_called()
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller"
+        ) as mock_ctrl:
+            scraper = TradingViewNewsScraper(watchlist_id="12345")
+            for _ in range(4):
+                assert scraper.fetch_news(limit=5) == []
+            mock_ctrl.assert_not_called()
 
     def test_fetch_news_aborts_when_closed(self):
         scraper = TradingViewNewsScraper()
@@ -180,100 +157,96 @@ class TestTradingViewNewsScraper:
             s3 = TradingViewNewsScraper()
             assert s3.target_url == "https://www.tradingview.com/news-flow/?watchlist=777777"
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
         return_value=(500, "text/plain", b""),
     )
-    def test_browser_fallback_invalid_session_json_reverts_to_public_url(
-        self, _mock_fetch_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch
-    ):
+    def test_browser_fallback_invalid_session_json_reverts_to_public_url(self, _mock_fetch_sync, tmp_path, monkeypatch):
         monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text("{invalid-json", encoding="utf-8")
 
-        mock_page = _make_fake_page()
-        mock_page_cls.return_value = mock_page
-        mock_page.eles.return_value = []
+        fake_ctrl = MagicMock()
+        fake_ctrl.fetch_page = AsyncMock(return_value="<html></html>")
 
         scraper = TradingViewNewsScraper(watchlist_id="12345")
         TradingViewNewsScraper.reset_http_failure_count()
-        for _ in range(3):
-            assert scraper.fetch_news(limit=5) == []
-        # First fallback failed cookie injection and rewrote target_url to public news-flow
-        assert scraper.target_url == "https://www.tradingview.com/news-flow/"
-        # Second fallback hits target_url without 'watchlist=' directly
-        TradingViewNewsScraper.reset_http_failure_count()
-        for _ in range(3):
-            assert scraper.fetch_news(limit=5) == []
-        assert mock_page_cls.call_count == 1
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller",
+            return_value=fake_ctrl,
+        ):
+            for _ in range(3):
+                assert scraper.fetch_news(limit=5) == []
+            assert scraper.target_url == "https://www.tradingview.com/news-flow/"
+            TradingViewNewsScraper.reset_http_failure_count()
+            for _ in range(3):
+                assert scraper.fetch_news(limit=5) == []
+        assert fake_ctrl.fetch_page.await_count == 2
+        assert fake_ctrl.fetch_page.call_args_list[0].args[0] == "https://www.tradingview.com/news-flow/"
+        assert fake_ctrl.fetch_page.call_args_list[1].args[0] == "https://www.tradingview.com/news-flow/"
+        assert fake_ctrl.fetch_page.call_args_list[1].kwargs.get("cookies") is None
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.core.security.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo)
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
         return_value=(500, "text/plain", b""),
     )
     def test_browser_fallback_full_content_blocks_ssrf_article_url(
-        self, _mock_fetch_sync, _mock_dns, mock_page_cls, _mock_opts, tmp_path, monkeypatch
+        self, _mock_fetch_sync, _mock_dns, tmp_path, monkeypatch
     ):
-        monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.time.sleep", lambda s: None
-        )
+        import monika.infrastructure.data_ingestion.scrapers.news.tradingview_news as tv_mod
+
+        monkeypatch.setattr(tv_mod, "DATA_DIR", tmp_path)
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text(json.dumps([{"name": "sessionid", "value": "abc"}]), encoding="utf-8")
 
-        visited_urls: list[str] = []
-        mock_page = _make_fake_page()
-        mock_page.get.side_effect = lambda url, **kw: visited_urls.append(url)
-        mock_page_cls.return_value = mock_page
+        list_html = """
+        <a href="http://127.0.0.1/secret-article">
+            <div data-qa-id="news-headline-card">
+                <span data-qa-id="news-headline-title">Blocked SSRF localhost headline article</span>
+                <relative-time event-time="2026-10-16T00:00:00Z"></relative-time>
+                <span data-qa-id="news-headline-description">Snippet text</span>
+            </div>
+        </a>
+        <a href="/news/safe-article">
+            <div data-qa-id="news-headline-card">
+                <span data-qa-id="news-headline-title">Allowed external TradingView headline article</span>
+                <relative-time event-time="2026-10-16T00:00:00Z"></relative-time>
+                <span data-qa-id="news-headline-description">Snippet text</span>
+            </div>
+        </a>
+        """
+        fake_ctrl = MagicMock()
+        fake_ctrl.fetch_page = AsyncMock(return_value=list_html)
+        visited_article_urls: list[str] = []
 
-        def _make_card(href: str, title_txt: str) -> MagicMock:
-            card = MagicMock()
-            parent_a = MagicMock()
-            parent_a.attr.return_value = href
-            card.parent.return_value = parent_a
-            t_ele = MagicMock()
-            t_ele.text = title_txt
-            tm_ele = MagicMock()
-            tm_ele.attr.return_value = "2026-10-16T00:00:00Z"
-            b_ele = MagicMock()
-            b_ele.text = "Snippet text"
-            card.ele.side_effect = lambda sel, timeout=None: (
-                t_ele if "title" in sel else (tm_ele if "time" in sel else b_ele)
-            )
-            return card
+        async def _fake_pub(url: str, **_kw):
+            visited_article_urls.append(url)
+            return (200, "text/html", b"<html><body><p>Full paragraph longer than twenty chars.</p></body></html>")
 
-        bad_card = _make_card("http://127.0.0.1/secret-article", "Blocked SSRF localhost headline article")
-        good_card = _make_card("/news/safe-article", "Allowed external TradingView headline article")
-        mock_page.ele.return_value = None
-        mock_page.eles.side_effect = lambda sel, timeout=None: (
-            [bad_card, good_card]
-            if "news-headline-card" in sel
-            else [MagicMock(text="Full paragraph longer than twenty chars.")]
+        monkeypatch.setattr(
+            tv_mod.HttpClientFactory, "get_instance", lambda: SimpleNamespace(fetch_public_url=_fake_pub)
         )
 
         TradingViewNewsScraper.reset_http_failure_count()
         scraper = TradingViewNewsScraper(watchlist_id="12345")
-        assert scraper.fetch_news(limit=5, fetch_full_content=True) == []
-        assert scraper.fetch_news(limit=5, fetch_full_content=True) == []
-        news = scraper.fetch_news(limit=5, fetch_full_content=True)
-        assert "http://127.0.0.1/secret-article" not in visited_urls
-        assert "https://www.tradingview.com/news/safe-article" in visited_urls
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller",
+            return_value=fake_ctrl,
+        ):
+            assert scraper.fetch_news(limit=5, fetch_full_content=True) == []
+            assert scraper.fetch_news(limit=5, fetch_full_content=True) == []
+            news = scraper.fetch_news(limit=5, fetch_full_content=True)
+        assert "http://127.0.0.1/secret-article" not in visited_article_urls
+        assert "https://www.tradingview.com/news/safe-article" in visited_article_urls
         assert len(news) == 1
         assert news[0].url == "https://www.tradingview.com/news/safe-article"
+        assert "Full paragraph longer than twenty chars." in news[0].summary
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    async def test_afetch_news_async_http_and_browser_fallback(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
-        from types import SimpleNamespace
-        from unittest.mock import AsyncMock
+    async def test_afetch_news_async_http_and_browser_fallback(self, tmp_path, monkeypatch):
         import monika.infrastructure.data_ingestion.scrapers.news.tradingview_news as tv_mod
 
         monkeypatch.setattr(tv_mod, "DATA_DIR", tmp_path)
@@ -321,42 +294,41 @@ class TestTradingViewNewsScraper:
         with pytest.raises(ScraperFetchError):
             await tv.afetch_news(raise_on_error=True)
 
-        # 4. Authenticated browser fallback after 3 consecutive failures (fail -> raise_on_error, then success)
+        # 4. Authenticated browser fallback after 3 consecutive failures
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text(json.dumps([{"name": "sessionid", "value": "abc"}]), encoding="utf-8")
 
-        fake_page = _make_fake_page()
-        fake_page.wait.ele_displayed.return_value = False
-        mock_page_cls.return_value = fake_page
+        fake_ctrl = MagicMock()
+        fake_ctrl.fetch_page = AsyncMock(return_value="")
 
         TradingViewNewsScraper.reset_http_failure_count()
         tv_auth = TradingViewNewsScraper(watchlist_id="12345")
         seq[:] = [(500, "text/plain", b"")] * 6
-        assert await tv_auth.afetch_news(limit=5) == []
-        assert await tv_auth.afetch_news(limit=5) == []
-        with pytest.raises(ScraperFetchError):
-            await tv_auth.afetch_news(limit=5, raise_on_error=True)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller",
+            return_value=fake_ctrl,
+        ):
+            assert await tv_auth.afetch_news(limit=5) == []
+            assert await tv_auth.afetch_news(limit=5) == []
+            with pytest.raises(ScraperFetchError):
+                await tv_auth.afetch_news(limit=5, raise_on_error=True)
 
-        # Now browser succeeds
-        fake_page.wait.ele_displayed.return_value = True
-        a1 = MagicMock()
-        parent_a = MagicMock()
-        parent_a.attr.return_value = "/news/async-browser"
-        a1.parent.return_value = parent_a
-        title_ele = MagicMock(text="Browser Fallback Headline Async")
-        time_ele = MagicMock()
-        time_ele.attr.return_value = "2026-11-28T00:00:00Z"
-        body_ele = MagicMock(text="Browser summary body")
-        a1.ele.side_effect = lambda sel, timeout=None: (
-            title_ele if "title" in sel else (time_ele if "time" in sel else body_ele)
-        )
-        fake_page.ele.return_value = None
-        fake_page.eles.side_effect = lambda sel, timeout=None: [a1] if "news-headline-card" in sel else []
-
-        TradingViewNewsScraper.reset_http_failure_count()
-        seq[:] = [(500, "text/plain", b"")] * 6
-        assert await tv_auth.afetch_news(limit=5) == []
-        assert await tv_auth.afetch_news(limit=5) == []
-        browser_res = await tv_auth.afetch_news(limit=5)
+            # Now browser succeeds
+            fake_ctrl.fetch_page = AsyncMock(
+                return_value="""
+                <a href="/news/async-browser">
+                    <div data-qa-id="news-headline-card">
+                        <span data-qa-id="news-headline-title">Browser Fallback Headline Async</span>
+                        <relative-time event-time="2026-11-28T00:00:00Z"></relative-time>
+                        <span data-qa-id="news-headline-description">Browser summary body</span>
+                    </div>
+                </a>
+                """
+            )
+            TradingViewNewsScraper.reset_http_failure_count()
+            seq[:] = [(500, "text/plain", b"")] * 6
+            assert await tv_auth.afetch_news(limit=5) == []
+            assert await tv_auth.afetch_news(limit=5) == []
+            browser_res = await tv_auth.afetch_news(limit=5)
         assert len(browser_res) == 1 and browser_res[0].title == "Browser Fallback Headline Async"

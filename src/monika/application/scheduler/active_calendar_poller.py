@@ -3,6 +3,7 @@
 # ==============================================================================
 
 import asyncio
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncContextManager, Optional
@@ -182,22 +183,23 @@ class ActiveCalendarPoller:
                     except Exception as ff_err:
                         logger.debug(f"Direct feed check error: {ff_err}")
 
-                    # 2. Tier 2: Fallback to Chromium Investing scraper only if direct feed didn't resolve targets
+                    # 2. Tier 2: Fallback to Playwright Investing scraper with release_critical priority
                     if target_names and datetime.now(timezone.utc) < end_time and self.running:
                         try:
-
-                            def _fetch_investing_atomic():
-                                s = InvestingCalendarScraper(
-                                    headless=True,
-                                    profile_name="active_calendar_poller",
-                                    lazy_browser=True,
-                                )
-                                try:
-                                    return s.fetch_events(True)
-                                finally:
+                            s = InvestingCalendarScraper(
+                                headless=True,
+                                profile_name="active_calendar_poller",
+                                lazy_browser=True,
+                            )
+                            try:
+                                async_fn = getattr(s, "afetch_events", None)
+                                if inspect.iscoroutinefunction(async_fn):
+                                    fresh_data = await async_fn(True, priority="release_critical")
+                                else:
+                                    fresh_data = await asyncio.to_thread(s.fetch_events, True)
+                            finally:
+                                if hasattr(s, "close"):
                                     s.close()
-
-                            fresh_data = await asyncio.to_thread(_fetch_investing_atomic)
                             if fresh_data:
                                 matched_inv = []
                                 for event_id, name in list(event_targets):

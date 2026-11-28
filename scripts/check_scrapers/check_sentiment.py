@@ -55,7 +55,7 @@ def print_ratios_table(source_name: str, ratios: dict):
 
 
 def check_fxssi(headless: bool = False, pause: int = 3) -> dict:
-    """Menguji FXSSISentimentFetcher (DrissionPage browser)."""
+    """Menguji FXSSISentimentFetcher (Playwright stealth browser)."""
     logger.info(f"==> Menguji FXSSISentimentFetcher (Headless: {headless})")
     from monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment import FXSSISentimentFetcher
 
@@ -89,7 +89,7 @@ def check_fxssi(headless: bool = False, pause: int = 3) -> dict:
 
 
 def check_myfxbook(headless: bool = False, pause: int = 3) -> dict:
-    """Menguji MyFxBookSentimentFetcher (DrissionPage browser)."""
+    """Menguji MyFxBookSentimentFetcher (Playwright stealth browser)."""
     logger.info(f"==> Menguji MyFxBookSentimentFetcher (Headless: {headless})")
     from monika.infrastructure.data_ingestion.scrapers.sentiment.myfxbook_sentiment import MyFxBookSentimentFetcher
 

@@ -1,8 +1,12 @@
+import asyncio
 import json
 import socket
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import ForexFactoryCalendarScraper
+from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import (
+    ForexFactoryCalendarScraper,
+    _parse_forexfactory_table_html,
+)
 from monika.infrastructure.database.adapters import parse_timestamp
 
 
@@ -11,35 +15,16 @@ def _fake_getaddrinfo(*args, **kwargs):
 
 
 class TestForexFactoryCalendarScraper:
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_fetch_events_fail_navigate(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_fetch_events_fail_closed_without_feed(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
         )
-        visited_urls: list[str] = []
-        mock_page = MagicMock()
-        mock_page.process_id = None
-        mock_page.html = ""
-        mock_page.wait.ele_displayed.return_value = False
-        mock_page.get.side_effect = lambda url, **kw: visited_urls.append(url)
-        mock_page_cls.return_value = mock_page
-
         scraper = ForexFactoryCalendarScraper()
-        events = scraper.fetch_events(prefer_feed=False)
-        assert events == []
-        assert len(visited_urls) == 2
+        assert scraper.fetch_events(prefer_feed=False) == []
+        assert asyncio.run(scraper.afetch_events(prefer_feed=False)) == []
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_fetch_events_success_with_utc_normalization(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
-        )
-        mock_page = MagicMock()
-        mock_page.process_id = None
-        mock_page.wait.ele_displayed.return_value = True
-        mock_page.html = """
+    def test_parse_forexfactory_table_html_with_utc_normalization(self):
+        html = """
         <table class="calendar__table">
             <tr class="calendar__row calendar__row--new-day">
                 <td class="calendar__date"><span class="date">Thu Aug 27</span></td>
@@ -53,11 +38,8 @@ class TestForexFactoryCalendarScraper:
             </tr>
         </table>
         """
-        mock_page_cls.return_value = mock_page
-
-        scraper = ForexFactoryCalendarScraper()
-        events = scraper.fetch_events(prefer_feed=False)
-        assert len(events) == 2
+        events = _parse_forexfactory_table_html(html, "https://www.forexfactory.com/calendar")
+        assert len(events) == 1
         event = events[0]
         assert event.event_name == "Initial Jobless Claims"
         assert event.currency == "USD"

@@ -3,24 +3,42 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
+import heapq
 import importlib
 import inspect
 import logging
+from pathlib import Path
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 from urllib.parse import urlparse
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
+from monika.infrastructure.browser.stealth_helpers import (
+    STEALTH_INIT_SCRIPT,
+    build_stealth_context_kwargs,
+    launch_browser_with_stealth_fallback,
+    normalize_playwright_cookies,
+    should_abort_resource_type,
+)
+from monika.infrastructure.sandboxes.win32_job import (
+    release_confined_processes,
+    snapshot_child_pids,
+    track_and_confine_new_children,
+)
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Browser.Playwright")
 
 _ALLOWED_BROWSER_SCHEMES = frozenset({"http", "https"})
 _MAX_SESSIONS = 16
 _DOM_OP_TIMEOUT_SECONDS = 10.0
+DEFAULT_BROWSER_IDLE_TTL_SECONDS = 60.0
+DEFAULT_BLOCK_TYPES = frozenset({"image", "media", "font"})
 
 _ARIA_REF_PATTERN = re.compile(r"^@?(e\d+)$")
 _ARIA_DISCOVERY_JS = """
@@ -121,25 +139,158 @@ async def _ssrf_route_guard(route: Any) -> None:
     await route.continue_()
 
 
-class PlaywrightBrowserController:
-    """Real Playwright browser session controller with strict zero-trust SSRF & schema isolation."""
+async def _guarded_context_route(route: Any, blocked_types: frozenset[str]) -> None:
+    """Enforce SSRF URL check first, then abort configured heavy resource types."""
+    req = getattr(route, "request", None)
+    req_url = str(getattr(req, "url", "") or "")
+    parsed = urlparse(req_url)
+    if parsed.scheme.lower() not in _ALLOWED_BROWSER_SCHEMES:
+        await route.abort("blockedbyclient")
+        return
+    try:
+        await async_validate_request_url(req_url)
+    except SSRFViolationError:
+        await route.abort("blockedbyclient")
+        return
+    res_type = str(getattr(req, "resource_type", "") or "")
+    if blocked_types and should_abort_resource_type(res_type, blocked_types):
+        await route.abort("blockedbyclient")
+        return
+    await route.continue_()
 
-    def __init__(self) -> None:
+
+async def _maybe_await(res: Any) -> Any:
+    if inspect.isawaitable(res):
+        return await res
+    return res
+
+
+class PlaywrightBrowserController:
+    """Consolidated single-profile stealth Playwright controller with SSRF proxy, priority lock & idle reaper."""
+
+    def __init__(self, idle_ttl_seconds: float = DEFAULT_BROWSER_IDLE_TTL_SECONDS) -> None:
         self._pages: Dict[str, Any] = {}
         self._session_last_used: Dict[str, float] = {}
         self._session_aria_selectors: Dict[str, Dict[str, str]] = {}
+        self._session_block_prefs: Dict[str, Dict[str, bool]] = {}
         self._playwright: Any = None
         self._browser: Any = None
         self._proxy: Optional[SSRFEnforcingProxy] = None
-        self._browser_lock = asyncio.Lock()
+        self._job_handle: Optional[int] = None
+        self._confined_pids: List[int] = []
+        self._idle_ttl_seconds: float = float(idle_ttl_seconds)
+        self._last_activity_at: float = time.monotonic()
+
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._browser_lock: Optional[asyncio.Lock] = None
+        self._browser_semaphore: Optional[asyncio.Semaphore] = None
+        self._browser_busy: bool = False
+        self._active_browser_ops: int = 0
+        self._waiter_seq: int = 0
+        self._browser_waiters: List[tuple[int, int, asyncio.Future[None]]] = []
+        self._reaper_task: Optional[asyncio.Task[None]] = None
+
+    def _ensure_loop_sync(self, loop: asyncio.AbstractEventLoop) -> None:
+        if self._loop is not loop:
+            self._loop = loop
+            self._browser_lock = asyncio.Lock()
+            self._browser_semaphore = asyncio.Semaphore(1)
+            self._browser_busy = False
+            self._active_browser_ops = 0
+            self._browser_waiters.clear()
+            self._reaper_task = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        self._ensure_loop_sync(loop)
+        assert self._browser_lock is not None
+        return self._browser_lock
+
+    def _get_browser_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        self._ensure_loop_sync(loop)
+        assert self._browser_semaphore is not None
+        return self._browser_semaphore
+
+    def _handoff_next_waiter(self) -> None:
+        while self._browser_waiters:
+            _, _, next_fut = heapq.heappop(self._browser_waiters)
+            if not next_fut.done():
+                next_fut.set_result(None)
+                return
+        self._browser_busy = False
+
+    @asynccontextmanager
+    async def acquire_browser(
+        self,
+        priority: Literal["release_critical", "normal"] = "normal",
+    ) -> AsyncIterator[Any]:
+        """Serialize access through the single Chromium tree with `release_critical` priority preemption."""
+        loop = asyncio.get_running_loop()
+        self._ensure_loop_sync(loop)
+        prio_rank = 0 if priority == "release_critical" else 1
+        if not self._browser_busy:
+            self._browser_busy = True
+        else:
+            fut: asyncio.Future[None] = loop.create_future()
+            self._waiter_seq += 1
+            heapq.heappush(self._browser_waiters, (prio_rank, self._waiter_seq, fut))
+            try:
+                await fut
+            except BaseException:
+                if fut.done() and not fut.cancelled():
+                    self._handoff_next_waiter()
+                else:
+                    fut.cancel()
+                raise
+
+        sem = self._get_browser_semaphore()
+        await sem.acquire()
+        self._active_browser_ops += 1
+        self._last_activity_at = time.monotonic()
+        try:
+            yield await self._ensure_browser()
+        finally:
+            self._active_browser_ops = max(0, self._active_browser_ops - 1)
+            self._last_activity_at = time.monotonic()
+            sem.release()
+            self._handoff_next_waiter()
+
+    def _start_idle_reaper_unlocked(self) -> None:
+        if self._reaper_task is not None and not self._reaper_task.done():
+            return
+        if self._idle_ttl_seconds <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        self._reaper_task = loop.create_task(self._idle_reaper_loop())
+
+    async def _idle_reaper_loop(self) -> None:
+        interval = max(0.05, min(self._idle_ttl_seconds, 15.0))
+        try:
+            while self._browser is not None:
+                await asyncio.sleep(interval)
+                await self.prune_idle()
+        except asyncio.CancelledError:
+            raise
+
+    async def prune_idle(self, *, idle_ttl_seconds: Optional[float] = None) -> bool:
+        """Close idle browser + SSRF proxy when no interactive page or active operation is held."""
+        if self._browser is None or self._pages or self._browser_busy or self._active_browser_ops > 0:
+            return False
+        ttl = self._idle_ttl_seconds if idle_ttl_seconds is None else float(idle_ttl_seconds)
+        if (time.monotonic() - self._last_activity_at) < ttl:
+            return False
+        await self.close()
+        return True
 
     async def _ensure_browser(self) -> Any:
-        async with self._browser_lock:
+        async with self._get_lock():
             if self._browser is not None:
                 is_connected_fn = getattr(self._browser, "is_connected", None)
                 if callable(is_connected_fn) and not is_connected_fn():
                     await self._reset_browser_unlocked()
                 else:
+                    self._last_activity_at = time.monotonic()
                     return self._browser
             try:
                 pw_async = importlib.import_module("playwright.async_api")
@@ -150,27 +301,39 @@ class PlaywrightBrowserController:
             if self._proxy is None:
                 self._proxy = SSRFEnforcingProxy(require_auth=True)
                 await self._proxy.start()
+            before_pids = snapshot_child_pids()
             self._playwright = await pw_async.async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(
-                headless=True,
-                args=[
-                    "--disable-webrtc",
-                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                    "--proxy-bypass-list=<-loopback>",
-                ],
-                proxy={
-                    "server": self._proxy.proxy_url,
-                    "username": self._proxy.username,
-                    "password": self._proxy.password,
-                    "bypass": "<-loopback>",
-                },
-            )
+            proxy_cfg = {
+                "server": self._proxy.proxy_url,
+                "username": self._proxy.username,
+                "password": self._proxy.password,
+            }
+            try:
+                self._browser = await launch_browser_with_stealth_fallback(
+                    self._playwright,
+                    headless=True,
+                    proxy_config=proxy_cfg,
+                )
+            except Exception:
+                h_job, pids = track_and_confine_new_children(before_pids)
+                if self._playwright is not None:
+                    try:
+                        await self._playwright.stop()
+                    except Exception:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    self._playwright = None
+                release_confined_processes(h_job, pids)
+                raise
+            self._job_handle, self._confined_pids = track_and_confine_new_children(before_pids)
+            self._last_activity_at = time.monotonic()
+            self._start_idle_reaper_unlocked()
             return self._browser
 
     async def _reset_browser_unlocked(self) -> None:
         self._pages.clear()
         self._session_last_used.clear()
         self._session_aria_selectors.clear()
+        self._session_block_prefs.clear()
         if self._browser is not None:
             try:
                 await self._browser.close()
@@ -183,12 +346,24 @@ class PlaywrightBrowserController:
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             self._playwright = None
+        if self._job_handle is not None or self._confined_pids:
+            release_confined_processes(self._job_handle, self._confined_pids)
+            self._job_handle = None
+            self._confined_pids = []
 
-    async def get_or_open_page(self, session_id: str, url: Optional[str] = None) -> Any:
+    async def get_or_open_page(
+        self,
+        session_id: str,
+        url: Optional[str] = None,
+        *,
+        block_heavy_assets: bool = True,
+        allow_stylesheets: bool = True,
+    ) -> Any:
         validated_url: Optional[str] = None
         if url is not None:
             validated_url = await _validate_browser_url(url)
 
+        self._last_activity_at = time.monotonic()
         page = self._pages.get(session_id)
         if page is None:
             if len(self._pages) >= _MAX_SESSIONS and self._session_last_used:
@@ -196,19 +371,89 @@ class PlaywrightBrowserController:
                 await self.close_session(oldest_sid)
 
             browser = await self._ensure_browser()
-            context = await browser.new_context(
-                service_workers="block",
-                accept_downloads=False,
-            )
+            context = await browser.new_context(**build_stealth_context_kwargs())
+            if hasattr(context, "add_init_script"):
+                await _maybe_await(context.add_init_script(STEALTH_INIT_SCRIPT))
+
+            prefs = {
+                "block_heavy_assets": block_heavy_assets,
+                "allow_stylesheets": allow_stylesheets,
+            }
+            self._session_block_prefs[session_id] = prefs
+
             if hasattr(context, "route"):
-                await context.route("**/*", _ssrf_route_guard)
+
+                async def _session_route_guard(route: Any) -> None:
+                    if not prefs["block_heavy_assets"]:
+                        await _ssrf_route_guard(route)
+                        return
+                    blocked = (
+                        DEFAULT_BLOCK_TYPES if prefs["allow_stylesheets"] else DEFAULT_BLOCK_TYPES | {"stylesheet"}
+                    )
+                    await _guarded_context_route(route, blocked)
+
+                await context.route("**/*", _session_route_guard)
+
             page = await context.new_page()
             self._pages[session_id] = page
+        else:
+            prefs = self._session_block_prefs.setdefault(
+                session_id,
+                {"block_heavy_assets": block_heavy_assets, "allow_stylesheets": allow_stylesheets},
+            )
+            prefs["block_heavy_assets"] = block_heavy_assets
+            prefs["allow_stylesheets"] = allow_stylesheets
 
         self._session_last_used[session_id] = time.monotonic()
+        self._last_activity_at = time.monotonic()
         if validated_url:
             await page.goto(validated_url, wait_until="domcontentloaded", timeout=15000)
         return page
+
+    async def fetch_page(
+        self,
+        url: str,
+        *,
+        wait_selector: Optional[str] = None,
+        cookies: Optional[Union[dict[str, Any], list[dict[str, Any]]]] = None,
+        block_types: frozenset[str] = DEFAULT_BLOCK_TYPES,
+        timeout_ms: int = 20000,
+        priority: Literal["release_critical", "normal"] = "normal",
+        wait_until: str = "domcontentloaded",
+        default_cookie_domain: str = ".x.com",
+    ) -> str:
+        """Fetch SSRF-validated HTML via an isolated ephemeral Playwright context under Semaphore(1)."""
+        validated_url = await _validate_browser_url(url)
+        norm_cookies = normalize_playwright_cookies(cookies, default_domain=default_cookie_domain)
+        async with self.acquire_browser(priority=priority) as browser:
+            context = await browser.new_context(**build_stealth_context_kwargs())
+            try:
+                if hasattr(context, "add_init_script"):
+                    await _maybe_await(context.add_init_script(STEALTH_INIT_SCRIPT))
+                if norm_cookies and hasattr(context, "add_cookies"):
+                    await _maybe_await(context.add_cookies(norm_cookies))
+                if hasattr(context, "route"):
+
+                    async def _ephemeral_route(route: Any) -> None:
+                        await _guarded_context_route(route, block_types)
+
+                    await context.route("**/*", _ephemeral_route)
+
+                page = await context.new_page()
+                await page.goto(validated_url, wait_until=wait_until, timeout=timeout_ms)
+                if wait_selector:
+                    await page.wait_for_selector(wait_selector, timeout=timeout_ms)
+                return str((await page.content()) or "")
+            finally:
+                if hasattr(context, "clear_cookies"):
+                    try:
+                        await _maybe_await(context.clear_cookies())
+                    except Exception:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+                try:
+                    await context.close()
+                except Exception as exc:
+                    logger.debug(f"[Playwright] Failed closing ephemeral context for '{validated_url}': {exc}")
 
     def resolve_selector(self, session_id: str, selector: str) -> str:
         """Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered."""
@@ -222,6 +467,47 @@ class PlaywrightBrowserController:
             return stored
         return f"[data-monika-aria-ref='{ref_key}']"
 
+    async def extract(self, session_id: str, selector: Optional[str] = None) -> str:
+        """Extract clean text content from an active session page or optional CSS/XPath/ARIA selector."""
+        page = self._pages.get(session_id)
+        if page is None:
+            raise PlaywrightUnavailableError(
+                f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
+            )
+        self._session_last_used[session_id] = time.monotonic()
+        self._last_activity_at = time.monotonic()
+        if selector:
+            target = self.resolve_selector(session_id, selector)
+            if hasattr(page, "locator"):
+                loc = page.locator(target)
+                target_loc = getattr(loc, "first", loc)
+                txt = await _maybe_await(target_loc.inner_text(timeout=10000))
+                return str(txt or "")
+            txt = await _maybe_await(page.inner_text(target))
+            return str(txt or "")
+        txt = await _maybe_await(page.inner_text("body"))
+        return str(txt or "")
+
+    async def screenshot(self, session_id: str, path: str) -> str:
+        """Capture full-page PNG screenshot after temporarily allowing stylesheet/image loads."""
+        page = self._pages.get(session_id)
+        if page is None:
+            raise PlaywrightUnavailableError(
+                f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
+            )
+        self._session_last_used[session_id] = time.monotonic()
+        self._last_activity_at = time.monotonic()
+        prefs = self._session_block_prefs.get(session_id)
+        prev_block = prefs["block_heavy_assets"] if prefs is not None else None
+        if prefs is not None:
+            prefs["block_heavy_assets"] = False
+        try:
+            await _maybe_await(page.screenshot(path=str(path), full_page=True))
+        finally:
+            if prefs is not None and prev_block is not None:
+                prefs["block_heavy_assets"] = prev_block
+        return str(Path(path).resolve())
+
     async def click(self, session_id: str, selector: str) -> bool:
         page = self._pages.get(session_id)
         if page is None:
@@ -229,6 +515,7 @@ class PlaywrightBrowserController:
                 f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
             )
         self._session_last_used[session_id] = time.monotonic()
+        self._last_activity_at = time.monotonic()
         target_selector = self.resolve_selector(session_id, selector)
         await page.click(target_selector, timeout=10000)
         return True
@@ -240,6 +527,7 @@ class PlaywrightBrowserController:
                 f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
             )
         self._session_last_used[session_id] = time.monotonic()
+        self._last_activity_at = time.monotonic()
         target_selector = self.resolve_selector(session_id, selector)
         await page.fill(target_selector, text, timeout=10000)
         return True
@@ -248,6 +536,7 @@ class PlaywrightBrowserController:
         page = self._pages.pop(session_id, None)
         self._session_last_used.pop(session_id, None)
         self._session_aria_selectors.pop(session_id, None)
+        self._session_block_prefs.pop(session_id, None)
         if page is None:
             return False
         try:
@@ -257,10 +546,20 @@ class PlaywrightBrowserController:
         return True
 
     async def close(self) -> None:
-        """Close all pages, Chromium browser, Playwright driver, and SSRF proxy."""
+        """Close all pages, stealth Chromium browser, Playwright driver, confined Job/PIDs, and SSRF proxy."""
+        current = asyncio.current_task()
+        reaper = self._reaper_task
+        self._reaper_task = None
+        if reaper is not None and reaper is not current and not reaper.done():
+            reaper.cancel()
+            try:
+                await reaper
+            except BaseException:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+
         for sid in list(self._pages.keys()):
             await self.close_session(sid)
-        async with self._browser_lock:
+        async with self._get_lock():
             await self._reset_browser_unlocked()
             if self._proxy is not None:
                 await self._proxy.stop()
@@ -283,9 +582,7 @@ class PlaywrightBrowserController:
             return []
         try:
             async with asyncio.timeout(_DOM_OP_TIMEOUT_SECONDS):
-                raw_elements = page.evaluate(_ARIA_DISCOVERY_JS)
-                if inspect.isawaitable(raw_elements):
-                    raw_elements = await raw_elements
+                raw_elements = await _maybe_await(page.evaluate(_ARIA_DISCOVERY_JS))
         except Exception as exc:
             logger.debug(f"[Playwright] Interactive DOM extraction skipped for '{session_id}': {exc}")
             self._session_aria_selectors[session_id] = {}
@@ -347,10 +644,17 @@ class PlaywrightBrowserController:
         if page is None:
             return None
         self._session_last_used[session_id] = time.monotonic()
+        self._last_activity_at = time.monotonic()
         return await self._build_snapshot(session_id, page, default_url="")
 
 
 _GLOBAL_PLAYWRIGHT_CONTROLLER: Optional[PlaywrightBrowserController] = None
+_IDLE_PRUNE_TASKS: set[asyncio.Task[bool]] = set()
+
+
+def peek_playwright_browser_controller() -> Optional[PlaywrightBrowserController]:
+    """Return active PlaywrightBrowserController instance if already created, without initializing."""
+    return _GLOBAL_PLAYWRIGHT_CONTROLLER
 
 
 def get_playwright_browser_controller() -> PlaywrightBrowserController:

@@ -33,6 +33,11 @@ def _ingestion_port() -> SchedulerIngestionPort:
     return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
 
 
+def _has_callable_async_attr(obj: object, attr_name: str) -> bool:
+    attr = getattr(obj, attr_name, None)
+    return inspect.iscoroutinefunction(attr) or inspect.isfunction(attr) or inspect.ismethod(attr)
+
+
 def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
     """Open a managed persistence transaction via SchedulerMarketStorePort."""
     return _market_store().open_tx(read_only=read_only)
@@ -299,11 +304,14 @@ class ScraperRunner:
         is_forward_window = now_utc.weekday() >= 4 and (now_utc.weekday() > 4 or now_utc.hour >= 18)
 
         # Tier 1: Fast direct HTTP ForexFactory/FairEconomy JSON feed (zero browser)
-        def _fetch_ff_direct():
-            return _ingestion_port().fetch_forexfactory_direct()
-
         try:
-            events = list(await asyncio.wait_for(self._run_in_executor(_fetch_ff_direct), timeout=15.0) or [])
+            port = _ingestion_port()
+            if _has_callable_async_attr(port, "afetch_forexfactory_direct"):
+                events = list(await asyncio.wait_for(port.afetch_forexfactory_direct(), timeout=15.0) or [])
+            else:
+                events = list(
+                    await asyncio.wait_for(self._run_in_executor(port.fetch_forexfactory_direct), timeout=15.0) or []
+                )
             if events:
                 logger.info(f"ForexFactory direct feed: got {len(events)} events")
         except (asyncio.TimeoutError, Exception) as ff_err:
@@ -314,7 +322,7 @@ class ScraperRunner:
         async def _fetch_finnhub() -> list[Any]:
             try:
                 scraper: Any = _ingestion_port().create_calendar_scraper("finnhub")
-                if hasattr(scraper, "afetch_today_events"):
+                if _has_callable_async_attr(scraper, "afetch_today_events"):
                     return list(await asyncio.wait_for(scraper.afetch_today_events(), timeout=15.0) or [])
                 return list(
                     await asyncio.wait_for(self._run_in_executor(scraper.fetch_today_events), timeout=15.0) or []
@@ -331,16 +339,22 @@ class ScraperRunner:
                 return None
             return f"{t}_{c}_{n}"
 
-        def _fetch_investing(filters: list[str]) -> list[Any]:
+        async def _afetch_investing(filters: list[str]) -> list[Any]:
             scraper: Any = self._register_scraper(
                 _ingestion_port().create_calendar_scraper("investing", headless=True, lazy_browser=True)
             )
+            timed_out_or_cancelled = False
             try:
                 collected: list[Any] = []
                 seen_keys: set[str] = set()
                 for time_flt in filters:
                     try:
-                        batch = scraper.fetch_events(fast_mode=False, time_filter=time_flt)
+                        if _has_callable_async_attr(scraper, "afetch_events"):
+                            batch = await scraper.afetch_events(fast_mode=False, time_filter=time_flt)
+                        else:
+                            batch = await self._run_in_executor(
+                                lambda flt=time_flt: scraper.fetch_events(fast_mode=False, time_filter=flt)
+                            )
                         if batch:
                             for ev in batch:
                                 ev_key = _cal_key(ev)
@@ -354,9 +368,14 @@ class ScraperRunner:
                     except Exception as flt_err:
                         logger.debug(f"Investing calendar filter '{time_flt}' note: {flt_err}")
                 return collected
+            except asyncio.TimeoutError, asyncio.CancelledError:
+                timed_out_or_cancelled = True
+                raise
             finally:
-                self._unregister_scraper(scraper)
-                scraper.close()
+                if not timed_out_or_cancelled:
+                    self._unregister_scraper(scraper)
+                    if hasattr(scraper, "close"):
+                        scraper.close()
 
         # Tier 2: Finnhub REST API fallback when Tier 1 returned 0 events
         if not events:
@@ -371,7 +390,7 @@ class ScraperRunner:
             logger.warning("Finnhub tier returned 0 events — activating dormant InvestingCalendar fallback")
             fallback_filters = ["This Week", "Next Week"] if is_forward_window else ["This Week"]
             try:
-                events = await asyncio.wait_for(self._run_in_executor(_fetch_investing, fallback_filters), timeout=60.0)
+                events = await asyncio.wait_for(_afetch_investing(fallback_filters), timeout=60.0)
                 if events:
                     source = "investing"
             except (asyncio.TimeoutError, Exception) as inv_err:
@@ -393,9 +412,7 @@ class ScraperRunner:
                     added_forward += 1
             if added_forward == 0:
                 try:
-                    nw_events = await asyncio.wait_for(
-                        self._run_in_executor(_fetch_investing, ["Next Week"]), timeout=45.0
-                    )
+                    nw_events = await asyncio.wait_for(_afetch_investing(["Next Week"]), timeout=45.0)
                     for nw in nw_events:
                         nw_key = _cal_key(nw)
                         if nw_key is None or nw_key not in existing_keys:
@@ -414,16 +431,31 @@ class ScraperRunner:
                 raise RuntimeError("All calendar scraper sources failed to return events")
         return {"saved": n, "source": source}
 
-    async def _fetch_tradingview(self) -> dict:
-        def _fetch():
-            scraper: Any = self._register_scraper(_ingestion_port().create_news_scraper("tradingview", headless=True))
-            try:
-                return scraper.fetch_news(limit=15, raise_on_error=True)
-            finally:
-                self._unregister_scraper(scraper)
-                scraper.close()
+    def _finish_registered_scraper(self, scraper: Any) -> None:
+        self._unregister_scraper(scraper)
+        if hasattr(scraper, "close"):
+            scraper.close()
 
-        news_items = await self._run_in_executor(_fetch)
+    async def _execute_registered_scraper(self, scraper: Any, awaitable: Any) -> Any:
+        self._register_scraper(scraper)
+        try:
+            result = await awaitable
+        except asyncio.TimeoutError, asyncio.CancelledError:
+            raise
+        except BaseException:
+            self._finish_registered_scraper(scraper)
+            raise
+        self._finish_registered_scraper(scraper)
+        return result
+
+    async def _fetch_tradingview(self) -> dict:
+        scraper: Any = _ingestion_port().create_news_scraper("tradingview", headless=True)
+        awaitable = (
+            scraper.afetch_news(limit=15, raise_on_error=True)
+            if _has_callable_async_attr(scraper, "afetch_news")
+            else self._run_in_executor(lambda: scraper.fetch_news(limit=15, raise_on_error=True))
+        )
+        news_items = await self._execute_registered_scraper(scraper, awaitable)
         async with get_session() as session:
             n = await batch_save_news(session, news_items)
         if n == 0 and not news_items:
@@ -433,15 +465,13 @@ class ScraperRunner:
         return {"saved": n}
 
     async def _fetch_kitco(self) -> dict:
-        scraper: Any = self._register_scraper(_ingestion_port().create_news_scraper("kitco", headless=True))
-        try:
-            if hasattr(scraper, "afetch_news"):
-                news_items = await scraper.afetch_news(limit=15, raise_on_error=True)
-            else:
-                news_items = await self._run_in_executor(lambda: scraper.fetch_news(limit=15, raise_on_error=True))
-        finally:
-            self._unregister_scraper(scraper)
-            scraper.close()
+        scraper: Any = _ingestion_port().create_news_scraper("kitco", headless=True)
+        awaitable = (
+            scraper.afetch_news(limit=15, raise_on_error=True)
+            if _has_callable_async_attr(scraper, "afetch_news")
+            else self._run_in_executor(lambda: scraper.fetch_news(limit=15, raise_on_error=True))
+        )
+        news_items = await self._execute_registered_scraper(scraper, awaitable)
         async with get_session() as session:
             n = await batch_save_news(session, news_items)
         if n == 0 and not news_items:
@@ -451,15 +481,13 @@ class ScraperRunner:
         return {"saved": n}
 
     async def _fetch_fedwatch(self) -> dict:
-        def _fetch():
-            scraper: Any = self._register_scraper(_ingestion_port().create_news_scraper("fedwatch", headless=True))
-            try:
-                return scraper.fetch_probabilities()
-            finally:
-                self._unregister_scraper(scraper)
-                scraper.close()
-
-        meetings = await self._run_in_executor(_fetch)
+        scraper: Any = _ingestion_port().create_news_scraper("fedwatch", headless=True)
+        awaitable = (
+            scraper.afetch_probabilities()
+            if _has_callable_async_attr(scraper, "afetch_probabilities")
+            else self._run_in_executor(scraper.fetch_probabilities)
+        )
+        meetings = await self._execute_registered_scraper(scraper, awaitable)
         async with get_session() as session:
             n = await batch_save_fedwatch(session, meetings)
         if n == 0 and not meetings:
@@ -470,22 +498,16 @@ class ScraperRunner:
 
     async def _fetch_twitter(self) -> dict:
         fetch_meta: dict[str, Any] = {"had_rendered_articles": False, "status": "ok"}
-
-        def _fetch():
-            list_url = self.enabled_sources.get("twitter", {}).get("list_url")
-            scraper: Any = self._register_scraper(
-                _ingestion_port().create_news_scraper("twitter", headless=True, list_url=list_url)
-            )
-            try:
-                res_tweets = scraper.fetch_latest_tweets(max_age_minutes=360)
-                fetch_meta["had_rendered_articles"] = getattr(scraper, "had_rendered_articles", False)
-                fetch_meta["status"] = getattr(scraper, "last_fetch_status", "ok")
-                return res_tweets
-            finally:
-                self._unregister_scraper(scraper)
-                scraper.close()
-
-        tweets = await self._run_in_executor(_fetch)
+        list_url = self.enabled_sources.get("twitter", {}).get("list_url")
+        scraper: Any = _ingestion_port().create_news_scraper("twitter", headless=True, list_url=list_url)
+        awaitable = (
+            scraper.afetch_latest_tweets(max_age_minutes=360)
+            if _has_callable_async_attr(scraper, "afetch_latest_tweets")
+            else self._run_in_executor(lambda: scraper.fetch_latest_tweets(max_age_minutes=360))
+        )
+        tweets = await self._execute_registered_scraper(scraper, awaitable)
+        fetch_meta["had_rendered_articles"] = getattr(scraper, "had_rendered_articles", False)
+        fetch_meta["status"] = getattr(scraper, "last_fetch_status", "ok")
         async with get_session() as session:
             n = await batch_save_tweets(session, tweets)
         if n == 0 and not tweets:
@@ -523,7 +545,7 @@ class ScraperRunner:
                     return
                 scraper = self._register_scraper(cls())
                 try:
-                    if hasattr(scraper, "afetch_news"):
+                    if _has_callable_async_attr(scraper, "afetch_news"):
                         afetch_params = inspect.signature(scraper.afetch_news).parameters
                         accepts_dedup = "url_dedup_fn" in afetch_params or any(
                             p.kind is inspect.Parameter.VAR_KEYWORD for p in afetch_params.values()

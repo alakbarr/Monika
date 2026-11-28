@@ -41,6 +41,8 @@ class _StubScraper:
         return self._fetch_result
 
     async def afetch_news(self, *args, **kwargs):
+        if self._wait_event is not None:
+            await asyncio.to_thread(self._wait_event.wait, 1.0)
         if self._error is not None:
             raise self._error
         return self._fetch_result
@@ -90,6 +92,9 @@ class _StubIngestionPort:
         if callable(self.ff_direct):
             return self.ff_direct()
         return list(self.ff_direct)
+
+    async def afetch_forexfactory_direct(self, *, max_cache_age=None, ignore_cache=False):
+        return self.fetch_forexfactory_direct(max_cache_age=max_cache_age, ignore_cache=ignore_cache)
 
     def create_news_scraper(self, source, *, headless=True, list_url=None):
         self.created_news.append(source)
@@ -796,3 +801,141 @@ class TestScraperRunner:
         assert getattr(saved_items[0], "url") == "https://news.example/fresh"
         assert "Seen Story Title" not in scan_calls
         assert "Fresh Story Title" in scan_calls
+
+    @pytest.mark.asyncio
+    @patch("monika.application.scheduler.scraper_runner.get_session")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_calendar")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_news")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_fedwatch")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_tweets")
+    async def test_fetch_sync_async_variants_no_close_and_timeout_unwind(
+        self,
+        mock_save_tweets,
+        mock_save_fedwatch,
+        mock_save_news,
+        mock_save_cal,
+        mock_get_session,
+        settings,
+    ):
+        mock_get_session.return_value = _make_session_ctx()
+        mock_save_cal.return_value = 1
+        mock_save_news.return_value = 1
+        mock_save_fedwatch.return_value = 1
+        mock_save_tweets.return_value = 1
+
+        class _HashableObj:
+            def __init__(self, **kw):
+                for k, v in kw.items():
+                    setattr(self, k, v)
+
+        class _SyncOnlyFFPort:
+            def __init__(self, ff_direct):
+                self.ff_direct = ff_direct
+                self.killed_pids: list[int] = []
+                self.afetch_forexfactory_direct = MagicMock()
+
+            def create_macro_fetcher(self, source_name, tx, *, settings=None):
+                return object()
+
+            def create_calendar_scraper(self, source, *, headless=True, lazy_browser=False, profile_name=None):
+                return _StubScraper()
+
+            def fetch_forexfactory_direct(self, *, max_cache_age=None, ignore_cache=False):
+                return list(self.ff_direct)
+
+            def create_news_scraper(self, source, *, headless=True, list_url=None):
+                return _StubScraper()
+
+            def list_rss_scraper_factories(self, enabled_sources):
+                return []
+
+            def kill_scraper_process_tree(self, pid: int) -> None:
+                self.killed_pids.append(pid)
+
+        # 1) Calendar sync-only port (hits port.fetch_forexfactory_direct executor branch)
+        sync_ff_port = _SyncOnlyFFPort(ff_direct=[SimpleNamespace(time="10:00", currency="USD", event_name="CPI")])
+        get_container().register("scheduler_ingestion_port", sync_ff_port)
+        runner = ScraperRunner(settings)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=1), hour=10))),
+        ):
+            cal_res = await runner._fetch_calendar()
+        assert cal_res == {"saved": 1, "source": "forexfactory"}
+        assert len(mock_save_cal.call_args.args[1]) == 1
+
+        # 2) Calendar investing async afetch_events without .close()
+        inv_async = _HashableObj(
+            afetch_events=AsyncMock(return_value=[SimpleNamespace(time="12:00", currency="EUR", event_name="GDP")])
+        )
+        finnhub_empty = _HashableObj(afetch_today_events=AsyncMock(return_value=[]))
+        stub_cal_port = _StubIngestionPort(
+            ff_direct=[],
+            calendar_scrapers={"finnhub": lambda: finnhub_empty, "investing": lambda: inv_async},
+        )
+        get_container().register("scheduler_ingestion_port", stub_cal_port)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=1), hour=10))),
+        ):
+            cal_inv = await runner._fetch_calendar()
+        assert cal_inv == {"saved": 1, "source": "investing"}
+
+        # 3) News/macro/social without .close() covering async+sync execution paths
+        tv_ok = _HashableObj(afetch_news=AsyncMock(return_value=[{"title": "tv"}]))
+        kc_ok = _HashableObj(fetch_news=MagicMock(return_value=[{"title": "kc"}]))
+        fw_ok = _HashableObj(afetch_probabilities=AsyncMock(return_value=[{"meeting": "Jun"}]))
+        tw_ok = _HashableObj(
+            afetch_latest_tweets=AsyncMock(return_value=[{"text": "macro"}]),
+            had_rendered_articles=False,
+            last_fetch_status="ok",
+        )
+        port_ok = _StubIngestionPort(
+            news_scrapers={
+                "tradingview": lambda: tv_ok,
+                "kitco": lambda: kc_ok,
+                "fedwatch": lambda: fw_ok,
+                "twitter": lambda: tw_ok,
+            }
+        )
+        get_container().register("scheduler_ingestion_port", port_ok)
+        assert await runner._fetch_tradingview() == {"saved": 1}
+        assert await runner._fetch_kitco() == {"saved": 1}
+        assert await runner._fetch_fedwatch() == {"saved": 1}
+        assert await runner._fetch_twitter() == {"saved": 1}
+        assert len(runner._active_scrapers) == 0
+
+        # 4) TimeoutError / CancelledError preserves scraper in _active_scrapers until cleanup
+        tv_to = _HashableObj(
+            afetch_news=AsyncMock(side_effect=asyncio.TimeoutError()), browser_pid=9001, close=MagicMock()
+        )
+        kc_to = _HashableObj(
+            fetch_news=MagicMock(side_effect=asyncio.TimeoutError()), browser_pid=9002, close=MagicMock()
+        )
+        fw_to = _HashableObj(
+            afetch_probabilities=AsyncMock(side_effect=asyncio.TimeoutError()), browser_pid=9003, close=MagicMock()
+        )
+        tw_to = _HashableObj(
+            afetch_latest_tweets=AsyncMock(side_effect=asyncio.CancelledError()), browser_pid=9004, close=MagicMock()
+        )
+        port_to = _StubIngestionPort(
+            news_scrapers={
+                "tradingview": lambda: tv_to,
+                "kitco": lambda: kc_to,
+                "fedwatch": lambda: fw_to,
+                "twitter": lambda: tw_to,
+            }
+        )
+        get_container().register("scheduler_ingestion_port", port_to)
+        with pytest.raises(asyncio.TimeoutError):
+            await runner._fetch_tradingview()
+        with pytest.raises(asyncio.TimeoutError):
+            await runner._fetch_kitco()
+        with pytest.raises(asyncio.TimeoutError):
+            await runner._fetch_fedwatch()
+        with pytest.raises(asyncio.CancelledError):
+            await runner._fetch_twitter()
+        assert len(runner._active_scrapers) == 4
+        runner._cleanup_timed_out_scrapers()
+        assert len(runner._active_scrapers) == 0
+        assert set(port_to.killed_pids) == {9001, 9002, 9003, 9004}

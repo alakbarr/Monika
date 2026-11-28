@@ -41,13 +41,6 @@ class ToolRuntimePort(Protocol):
 
     def is_browser_session_error(self, exc: BaseException) -> bool: ...
 
-    def create_browser_scraper(
-        self,
-        *,
-        headless: bool = True,
-        profile_name: str = "monika_browser_tool",
-    ) -> object: ...
-
     async def web_search(self, *, query: str, max_results: int = 5) -> object: ...
 
     async def web_read_url(self, url: str) -> dict[str, object]: ...

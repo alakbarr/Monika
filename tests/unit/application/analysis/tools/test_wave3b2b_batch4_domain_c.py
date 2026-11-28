@@ -121,6 +121,21 @@ async def test_macro_handlers_full(monkeypatch):
         live_ok = await mh_live.get_economic_calendar(session=None)
         assert live_ok["count"] == 2
 
+    class FakeAsyncScraperCtx:
+        def __enter__(self):
+            return SimpleNamespace(afetch_events=AsyncMock(return_value=[SimpleNamespace(event="CPI")]))
+
+        def __exit__(self, *a):
+            return False
+
+    fake_rt_async = SimpleNamespace(
+        create_scraper=lambda *a, **kw: FakeAsyncScraperCtx(), create_data_fetcher=MagicMock()
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(macro_handlers, "_runtime_port", lambda: fake_rt_async)
+        live_async_ok = await mh_live.get_economic_calendar(session=None)
+        assert live_async_ok["count"] == 1
+
     fake_rt_err = SimpleNamespace(
         create_scraper=MagicMock(side_effect=RuntimeError("chrome crash")), create_data_fetcher=MagicMock()
     )

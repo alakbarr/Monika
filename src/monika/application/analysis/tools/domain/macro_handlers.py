@@ -2,6 +2,7 @@
 
 import asyncio
 import html as _html
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
@@ -177,8 +178,8 @@ class MacroToolHandlers:
                 logger.warning(f"Database economic calendar query error: {e}")
 
         # Fallback to live calendar scraper if DB empty or no session.
-        # Gated + time-bounded: an unconstrained DrissionPage/Chrome scrape can block
-        # the caller (Stage 1 prefetch) indefinitely when the browser is unavailable.
+        # Gated + time-bounded: browser scrape is bounded under asyncio.timeout
+        # so Stage 1 prefetch cannot hang indefinitely when the browser is unavailable.
         allow_live_scraper = bool(
             (self.settings.get("data_sources", {}) or {}).get("calendar", {}).get("allow_live_scraper", False)
         )
@@ -190,18 +191,21 @@ class MacroToolHandlers:
         try:
             runtime = _runtime_port()
 
-            def _fetch():
+            async def _fetch_async() -> Any:
                 scraper_ctx: Any = runtime.create_scraper(
                     "investing_calendar", headless=True, lazy_browser=True, profile_name="macro_tool"
                 )
                 with scraper_ctx as scraper:
-                    return scraper.fetch_events()
+                    async_fn = getattr(scraper, "afetch_events", None)
+                    if inspect.iscoroutinefunction(async_fn):
+                        return await async_fn()
+                    return await asyncio.to_thread(scraper.fetch_events)
 
             timeout_s = float(
                 (self.settings.get("data_sources", {}) or {}).get("calendar", {}).get("scraper_timeout_seconds", 45)
             )
             async with asyncio.timeout(timeout_s):
-                raw_events = await asyncio.to_thread(_fetch)
+                raw_events = await _fetch_async()
             events = [e.__dict__ if hasattr(e, "__dict__") else e for e in raw_events]
             return {"events": events, "count": len(events)}
         except Exception as e:

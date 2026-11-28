@@ -30,7 +30,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt pyproject.toml alembic.ini ./
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+    pip install --no-cache-dir -r requirements.txt && \
+    (python -m playwright install --with-deps chromium || python -m playwright install chromium) && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY src/ ./src/
 COPY --from=rust-builder /build/monika_core_rs/target/release/libmonika_core_rs.so /app/native/libmonika_core_rs.so

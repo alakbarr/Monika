@@ -17,6 +17,7 @@ from typing import Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from monika.core.security.ssrf_guard import (
+    SSRFPinningResolver,
     SSRFViolationError,
     async_resolve_and_validate_ips,
     canonicalize_ip_or_host,
@@ -35,6 +36,8 @@ async def resolve_and_validate_host(
     host: str,
     port: int,
     allowed_ports: Optional[Set[int]] = None,
+    *,
+    resolver: Optional[SSRFPinningResolver] = None,
 ) -> Tuple[str, int]:
     """Resolve `host` asynchronously and return the first safe non-private IP address."""
     ports = allowed_ports if allowed_ports is not None else _ALLOWED_PROXY_PORTS
@@ -45,8 +48,12 @@ async def resolve_and_validate_host(
     if not clean_host or clean_host in ("localhost", "localhost.localdomain") or clean_host.endswith(".localhost"):
         raise PermissionError(f"SSRF Proxy blocked loopback hostname '{clean_host}'")
 
+    canon_host = canonicalize_ip_or_host(clean_host)
     try:
-        results = await async_resolve_and_validate_ips(canonicalize_ip_or_host(clean_host), port=port)
+        if resolver is not None:
+            results = await resolver.resolve(canon_host, port=port)
+        else:
+            results = await async_resolve_and_validate_ips(canon_host, port=port)
     except SSRFViolationError as exc:
         raise PermissionError(f"SSRF Proxy blocked private/reserved host '{clean_host}': {exc}") from exc
 
@@ -66,6 +73,7 @@ class SSRFEnforcingProxy:
         self._server: Optional[asyncio.AbstractServer] = None
         self.port: int = 0
         self._conn_semaphore: asyncio.Semaphore = asyncio.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
+        self._dns_resolver: SSRFPinningResolver = SSRFPinningResolver(cache_ttl_seconds=60.0)
 
     @property
     def proxy_url(self) -> str:
@@ -253,7 +261,9 @@ class SSRFEnforcingProxy:
                     await self._send_status(client_writer, "400 Bad Request")
                     return
 
-                pinned_ip, pinned_port = await resolve_and_validate_host(host, port, self.allowed_ports)
+                pinned_ip, pinned_port = await resolve_and_validate_host(
+                    host, port, self.allowed_ports, resolver=self._dns_resolver
+                )
                 remote_reader, remote_writer = await asyncio.wait_for(
                     asyncio.open_connection(pinned_ip, pinned_port),
                     timeout=10.0,
@@ -283,7 +293,9 @@ class SSRFEnforcingProxy:
                 await self._send_status(client_writer, "400 Bad Request")
                 return
 
-            pinned_ip, pinned_port = await resolve_and_validate_host(parsed.hostname, port, self.allowed_ports)
+            pinned_ip, pinned_port = await resolve_and_validate_host(
+                parsed.hostname, port, self.allowed_ports, resolver=self._dns_resolver
+            )
 
             content_length = 0
             if content_length_values:

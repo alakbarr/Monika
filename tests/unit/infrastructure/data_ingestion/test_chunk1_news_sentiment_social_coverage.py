@@ -9,21 +9,21 @@ import shutil
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from monika.core.primitives import clock
-from monika.infrastructure.data_ingestion.scrapers import base_scraper
-from monika.infrastructure.data_ingestion.scrapers import profile_reaper as reaper_mod
+from monika.infrastructure.browser import stealth_helpers
 from monika.infrastructure.data_ingestion.scrapers.news import kitco_news, rss_base, rss_rba, tradingview_news
 from monika.infrastructure.data_ingestion.scrapers.news.rss_boe import BoeRssScraper
 from monika.infrastructure.data_ingestion.scrapers.news.rss_boj import BojRssScraper
 from monika.infrastructure.data_ingestion.scrapers.news.rss_ecb import EcbRssScraper
 from monika.infrastructure.data_ingestion.scrapers.news.rss_fed import FedRssScraper
-from monika.infrastructure.data_ingestion.scrapers.profile_reaper import BrowserProfileReaper
 from monika.infrastructure.data_ingestion.scrapers.sentiment import (
     binance_sentiment,
     fxssi_sentiment,
@@ -34,174 +34,30 @@ from monika.infrastructure.database.domain_models.market import PriceOHLCV
 from monika.infrastructure.database.models import SystemConfig
 
 
-class _FakeCookiesSetter:
-    def __init__(self, fail_on_call: int = 0) -> None:
-        self.calls = 0
-        self.fail_on_call = fail_on_call
-        self.recorded: list[object] = []
-
-    def cookies(self, payload: object) -> None:
-        self.calls += 1
-        if self.fail_on_call and self.calls == self.fail_on_call:
-            raise RuntimeError("cookie error")
-        self.recorded.append(payload)
+def _make_pw_fetch_ctrl(fetch_page_fn: object) -> SimpleNamespace:
+    return SimpleNamespace(fetch_page=fetch_page_fn)
 
 
-class _FakeWait:
-    def __init__(self, result: bool = True, exc: Exception | None = None, call_exc: Exception | None = None) -> None:
-        self.result = result
-        self.exc = exc
-        self.call_exc = call_exc
-
-    def __call__(self, secs: float = 0.0) -> None:
-        if self.call_exc is not None:
-            raise self.call_exc
-
-    def ele_displayed(self, selector: str, timeout: float = 10.0) -> bool:
-        if self.exc is not None:
-            raise self.exc
-        return self.result
-
-
-class _FakeScroll:
-    def __init__(self) -> None:
-        self.downs: list[int] = []
-
-    def down(self, px: int) -> None:
-        self.downs.append(px)
-
-
-class _FakeBrowserOptions:
-    def set_local_port(self, port: int) -> None:
+def _make_pw_browser_ctrl(page: object, *, clear_fn: object = None, add_cookies_fn: object = None) -> object:
+    async def _noop(*_a: object, **_kw: object) -> None:
         return None
 
-    def set_browser_path(self, path: str) -> None:
-        return None
+    context = SimpleNamespace(
+        add_init_script=AsyncMock(side_effect=_noop),
+        route=AsyncMock(side_effect=_noop),
+        clear_cookies=AsyncMock(side_effect=clear_fn or _noop),
+        add_cookies=AsyncMock(side_effect=add_cookies_fn or _noop),
+        new_page=AsyncMock(return_value=page),
+        close=AsyncMock(side_effect=_noop),
+    )
+    browser = SimpleNamespace(new_context=AsyncMock(return_value=context))
 
-    def set_user_data_path(self, path: str) -> None:
-        return None
+    class _Ctrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            yield browser
 
-    def set_pref(self, key: str, value: object) -> None:
-        return None
-
-    def set_timeouts(self, **kwargs: object) -> None:
-        return None
-
-    def set_load_mode(self, mode: str) -> None:
-        return None
-
-    def no_imgs(self, flag: bool) -> None:
-        return None
-
-    def headless(self, flag: bool) -> None:
-        return None
-
-    def set_user_agent(self, ua: str) -> None:
-        return None
-
-    def set_argument(self, arg: str) -> None:
-        return None
-
-
-class _FakeElement:
-    def __init__(
-        self,
-        text: str = "",
-        attrs: dict[str, str] | None = None,
-        children: dict[str, _FakeElement] | None = None,
-        parent_ele: _FakeElement | None = None,
-        html: str = "",
-        raise_on_text: bool = False,
-    ) -> None:
-        self._text = text
-        self._attrs = attrs or {}
-        self._children = children or {}
-        self._parent = parent_ele
-        self.html = html
-        self._raise_on_text = raise_on_text
-
-    @property
-    def text(self) -> str:
-        if self._raise_on_text:
-            raise RuntimeError("element text error")
-        return self._text
-
-    def attr(self, key: str) -> str | None:
-        return self._attrs.get(key)
-
-    def parent(self, selector: str, timeout: float = 0.5) -> _FakeElement | None:
-        return self._parent
-
-    def ele(self, selector: str, timeout: float = 0.5) -> _FakeElement | None:
-        return self._children.get(selector)
-
-
-class _FakePage:
-    def __init__(self) -> None:
-        self.process_id = None
-        self.url = "https://example.com/"
-        self.title = "Clean Page"
-        self.html = ""
-        self.set = _FakeCookiesSetter()
-        self.wait_obj = _FakeWait()
-        self.scroll = _FakeScroll()
-        self._ele_map: dict[str, object] = {}
-        self._eles_map: dict[str, list[object]] = {}
-        self.get_raises_for: set[str] = set()
-        self.eles_raises_for: set[str] = set()
-        self.ele_raises_for: set[str] = set()
-        self.wait_raises: bool = False
-        self.on_get: object = None
-        self.quit_calls = 0
-
-    @property
-    def wait(self) -> object:
-        if self.wait_raises:
-            raise RuntimeError("wait crashed")
-        return self.wait_obj
-
-    def wait_fn(self, secs: float) -> None:
-        if self.wait_raises:
-            raise RuntimeError("page wait crashed")
-
-    def __call__(self, *args: object, **kwargs: object) -> None:
-        return None
-
-    def get(self, url: str, timeout: float = 10.0) -> None:
-        self.url = url
-        if url in self.get_raises_for:
-            raise RuntimeError(f"get failed for {url}")
-        if callable(self.on_get):
-            self.on_get(self, url)
-
-    def ele(self, selector: str, timeout: float = 0.5) -> object:
-        if selector in self.ele_raises_for:
-            raise RuntimeError(f"ele error {selector}")
-        return self._ele_map.get(selector)
-
-    def eles(self, selector: str, timeout: float = 0.5) -> list[object]:
-        if selector in self.eles_raises_for:
-            raise RuntimeError(f"eles error {selector}")
-        return list(self._eles_map.get(selector, []))
-
-    def quit(self, timeout: float = 2.0, force: bool = True) -> None:
-        self.quit_calls += 1
-
-
-class _FakeWaitMethodPage(_FakePage):
-    """Variant whose .wait works both as page.wait.ele_displayed(...) and page.wait(secs)."""
-
-    def __init__(self, raise_wait: bool = False) -> None:
-        super().__init__()
-        self.wait_obj = _FakeWait(
-            result=True,
-            call_exc=RuntimeError("wait fail") if raise_wait else None,
-        )
-
-
-def _install_fake_browser(monkeypatch: pytest.MonkeyPatch, page_factory: object) -> None:
-    monkeypatch.setattr(base_scraper, "ChromiumOptions", _FakeBrowserOptions)
-    monkeypatch.setattr(base_scraper, "ChromiumPage", page_factory)
+    return _Ctrl(), context
 
 
 @pytest.mark.asyncio
@@ -599,67 +455,61 @@ async def test_kitco_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import socket
+
     monkeypatch.setattr(tradingview_news, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
-    monkeypatch.setattr(tradingview_news.time, "sleep", lambda s: None)
     monkeypatch.setenv("TRADINGVIEW_WATCHLIST_ID", "")
     monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
+    monkeypatch.setattr(
+        "monika.core.security.ssrf_guard.socket.getaddrinfo",
+        lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443))],
+    )
     tradingview_news.TradingViewNewsScraper.reset_http_failure_count()
 
-    class _FakeHttpxResp:
-        def __init__(self, status_code: int, payload: object) -> None:
-            self.status_code = status_code
-            self.content = json.dumps(payload).encode("utf-8") if not isinstance(payload, bytes) else payload
-
-    class _FakeHttpxClient:
-        def __init__(self, responses: list[object], fail_enter: bool = False) -> None:
-            self._responses = list(responses)
-            self._fail_enter = fail_enter
-
-        def __enter__(self) -> _FakeHttpxClient:
-            if self._fail_enter:
-                raise RuntimeError("httpx client init error")
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeHttpxResp:
-            nxt = self._responses.pop(0)
-            if isinstance(nxt, Exception):
-                raise nxt
-            return nxt
-
-    # Watchlist empty from env/settings + closed fetch_news + _save_to_jsonl empty
-    base_page = _FakePage()
-    _install_fake_browser(monkeypatch, lambda opts: base_page)
-    tv_plain = tradingview_news.TradingViewNewsScraper(settings={})
-    assert tv_plain.target_url == "https://www.tradingview.com/news-flow/"
-    tv_plain._save_to_jsonl([])
-    tv_plain.close()
+    # Context manager + watchlist empty from env/settings + closed fetch_news + _save_to_jsonl empty
+    with tradingview_news.TradingViewNewsScraper(settings={}) as tv_plain:
+        assert tv_plain.target_url == "https://www.tradingview.com/news-flow/"
+        tv_plain._save_to_jsonl([])
     assert tv_plain.fetch_news() == []
+    assert asyncio.run(tv_plain.afetch_news()) == []
 
-    # _prepare_session invalid JSON + os.path.exists failure + partial cookie failure + _save_to_jsonl OSError
+    # _parse_tv_browser_html & _extract_tv_article_paragraphs edge cases
+    assert tradingview_news._parse_tv_browser_html("", 5) == []
+    assert tradingview_news._parse_tv_browser_html("<a></a>", 0) == []
+    assert tradingview_news._parse_tv_browser_html("\x00", 5) == []
+    assert (
+        tradingview_news._parse_tv_browser_html(
+            '<html><body><div data-qa-id="news-headline-card">'
+            '<span data-qa-id="news-headline-title">Headline Without Any Link Tag Exceeding Fifteen</span></div></body></html>',
+            5,
+        )
+        == []
+    )
+    assert tradingview_news._extract_tv_article_paragraphs("") == ""
+    assert tradingview_news._extract_tv_article_paragraphs("\x00") == ""
+    assert tradingview_news._extract_tv_article_paragraphs("<html><body><p>short</p></body></html>") == ""
+
+    # _load_tradingview_cookies: missing file, invalid JSON, valid dict & list cookies, os.path.exists fail
+    tv_wl = tradingview_news.TradingViewNewsScraper(settings={"scraping": {"tradingview_watchlist_id": "12345"}})
+    assert tv_wl._load_tradingview_cookies() == []
+
     sess_dir = tmp_path / "sessions"
     sess_dir.mkdir(parents=True, exist_ok=True)
     sess_file = sess_dir / "tv_session.json"
     sess_file.write_text("{bad-json", encoding="utf-8")
-
-    tv_wl = tradingview_news.TradingViewNewsScraper(
-        settings={"scraping": {"tradingview_watchlist_id": "12345"}}, lazy=False
-    )
-    tv_wl._prepare_session()  # hits invalid JSON warning
+    assert tv_wl._load_tradingview_cookies() == []
 
     sess_file.write_text('[{"name": "sid", "value": "x"}]', encoding="utf-8")
-    base_page.set = _FakeCookiesSetter(fail_on_call=2)
-    tv_wl._prepare_session()  # second cookies() raises cleanly -> _cookies_injected=True
-    tv_wl.close()
+    loaded_cookies = tv_wl._load_tradingview_cookies()
+    assert any(c.get("name") == "locale" and c.get("value") == "en" for c in loaded_cookies)
+    assert any(c.get("name") == "lang" and c.get("value") == "en" for c in loaded_cookies)
+    assert tv_wl._cookies_injected is True
 
-    # Outer _find_session_file error via os.path.exists raising
-    tv_err = tradingview_news.TradingViewNewsScraper(watchlist_id="99", lazy=False)
+    tv_err = tradingview_news.TradingViewNewsScraper(watchlist_id="99")
     with monkeypatch.context() as mp:
         mp.setattr(os.path, "exists", lambda p: (_ for _ in ()).throw(OSError("stat fail")))
-        tv_err._prepare_session()
+        assert tv_err._find_session_file() is None
     tv_err.close()
 
     # _save_to_jsonl error when DATA_DIR is a regular file
@@ -733,152 +583,129 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
         with pytest.raises(tradingview_news.ScraperFetchError):
             tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=True)
 
-    # Browser fallback paths (after 3 consecutive HTTP failures with authenticated watchlist)
-    wait_sel = 'css:[data-qa-id="news-headline-card"], [data-name="news-headline-card"], a[href*="/news/"], article, [data-qa-id="empty-state-cards"]'
-    art_sel = 'css:[data-qa-id="news-headline-card"], [data-name="news-headline-card"], a[href*="/news/"], article'
+    # Browser fallback paths via Playwright controller (after 3 consecutive HTTP failures)
+    cards_html = """
+    <a href="/news/short">Short</a>
+    <a href="/news/valid-story">
+      <div data-qa-id="news-headline-card">
+        <span data-qa-id="news-headline-title">Title Over Fifteen Chars</span>
+        <relative-time event-time="2026-11-20T10:00:00Z"></relative-time>
+        <span data-qa-id="news-headline-description">Detailed summary text</span>
+      </div>
+    </a>
+    <a href="http://127.0.0.1/blocked">
+      <div data-qa-id="news-headline-card">
+        <span data-qa-id="news-headline-title">Blocked Localhost Headline</span>
+      </div>
+    </a>
+    <div data-qa-id="news-headline-card">
+      <a href="/news/fail"><span data-qa-id="news-headline-title">Second Valid Title Over 15</span></a>
+    </div>
+    <a href="/news/valid-story">Duplicate Link Exceeding Fifteen</a>
+    <div data-qa-id="news-headline-card"><span>NoHrefCard Exceeding Fifteen</span></div>
+    <div data-qa-id="news-headline-card"><span data-qa-id="news-headline-title">Headline Without Any Link Tag</span></div>
+    <a href="/news/extra">Limit Break Headline Over Fifteen</a>
+    """
 
-    tv_page = _FakePage()
-    tv_page.wait_obj = _FakeWait(result=True)
-    tv_page._ele_map['css:[data-qa-id="empty-state-cards"]'] = _FakeElement(text="Empty")
-    tv_page._eles_map["tag:p"] = [
-        _FakeElement(text="Too short"),
-        _FakeElement(text="A very detailed macro paragraph exceeding twenty chars."),
-    ]
-    tv_page.get_raises_for.add("https://www.tradingview.com/news/fail")
-    tv_page._eles_map[art_sel] = [
-        _FakeElement(text="Short", attrs={"href": "/news/short"}),
-        _FakeElement(
-            text="Valid headline exceeding fifteen chars",
-            attrs={"href": "/news/valid-story"},
-            children={
-                'css:[data-qa-id="news-headline-title"]': _FakeElement(text="Title Over Fifteen Chars"),
-                "tag:relative-time": _FakeElement(attrs={"event-time": "2026-11-20T10:00:00Z"}),
-                'css:[data-qa-id="news-headline-description"], [data-qa-id="news-headline-body"], p, span': _FakeElement(
-                    text="Detailed summary text"
-                ),
-            },
-        ),
-        _FakeElement(text="", attrs={"href": "/news/boom"}, raise_on_text=True),
-        _FakeElement(
-            text="Second Valid Headline Over Fifteen",
-            attrs={"href": "/news/fail"},
-            children={'css:[data-qa-id="news-headline-title"]': _FakeElement(text="Second Valid Title Over 15")},
-        ),
-        _FakeElement(text="Limit Break Headline Over Fifteen", attrs={"href": "/news/extra"}),
-    ]
-    _install_fake_browser(monkeypatch, lambda opts: tv_page)
+    async def _pub_article(url: str, **_kw: object) -> tuple[int, str, bytes]:
+        if "/news/fail" in url:
+            raise RuntimeError("article fetch fail")
+        if "/news/one" in url:
+            return (200, "text/html", b"<html><body><p>short</p></body></html>")
+        if "/news/404" in url:
+            return (404, "text/html", b"")
+        return (
+            200,
+            "text/html",
+            b"<html><body><p>Too short</p><p>A very detailed macro paragraph exceeding twenty chars.</p></body></html>",
+        )
+
+    tv_ref: dict[str, tradingview_news.TradingViewNewsScraper | None] = {"s": None}
+
+    async def _pub_closing(url: str, **_kw: object) -> tuple[int, str, bytes]:
+        if tv_ref["s"] is not None:
+            tv_ref["s"].is_closed = True
+        return (200, "text/html", b"<html><body><p>Closing paragraph exceeding twenty chars.</p></body></html>")
+
     with monkeypatch.context() as mp:
         mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
+        mp.setattr(
+            tradingview_news.HttpClientFactory, "get_instance", lambda: SimpleNamespace(fetch_public_url=_pub_article)
+        )
+
+        fake_ctrl = _make_pw_fetch_ctrl(
+            AsyncMock(side_effect=['<div data-qa-id="empty-state-cards"></div>', cards_html])
+        )
+        mp.setattr(tradingview_news, "get_playwright_browser_controller", lambda: fake_ctrl)
+
+        tradingview_news.TradingViewNewsScraper.reset_http_failure_count()
         tv_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         tv_full._cookies_injected = True
-        res_full = tv_full.fetch_news(limit=2, fetch_full_content=True)
-        assert len(res_full) == 1
+        assert tv_full.fetch_news(limit=3, fetch_full_content=True) == []
+        assert tv_full.fetch_news(limit=3, fetch_full_content=True) == []
+        res_full = tv_full.fetch_news(limit=3, fetch_full_content=True)
+        assert len(res_full) == 1 and res_full[0].url.endswith("/news/valid-story")
+
+        # fetch_full_content=False & empty/non-200 article & limit truncation
+        two_cards = """
+        <a href="/news/404"><div data-qa-id="news-headline-card">Headline Non200 Exceeding Fifteen</div></a>
+        <a href="/news/one"><div data-qa-id="news-headline-card">Headline One Exceeding Fifteen</div></a>
+        <a href="/news/two"><div data-qa-id="news-headline-card">Headline Two Exceeding Fifteen</div></a>
+        """
+        fake_ctrl.fetch_page = AsyncMock(return_value=two_cards)
+        assert len(tv_full.fetch_news(limit=5, fetch_full_content=False)) == 3
+        assert len(tv_full.fetch_news(limit=2, fetch_full_content=True)) == 2
         tv_full.close()
 
-    # Empty state raising + no full content + empty paragraphs in full_content fallback
-    tv_page2 = _FakePage()
-    tv_page2.wait_obj = _FakeWait(result=True)
-    tv_page2.ele_raises_for.add('css:[data-qa-id="empty-state-cards"]')
-    tv_page2._eles_map[art_sel] = [
-        _FakeElement(text="Headline One Exceeding Fifteen", attrs={"href": "/news/one"}),
-        _FakeElement(text="Headline Two Exceeding Fifteen", attrs={"href": "/news/two"}),
-    ]
-    _install_fake_browser(monkeypatch, lambda opts: tv_page2)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
-        tv_no_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-        tv_no_full._cookies_injected = True
-        assert len(tv_no_full.fetch_news(limit=5, fetch_full_content=False)) == 2
-        assert len(tv_no_full.fetch_news(limit=1, fetch_full_content=True)) == 1
-        tv_no_full.close()
+        # is_closed mid full_content loop
+        tv_close = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        tv_close._cookies_injected = True
+        tv_ref["s"] = tv_close
+        mp.setattr(
+            tradingview_news.HttpClientFactory, "get_instance", lambda: SimpleNamespace(fetch_public_url=_pub_closing)
+        )
+        assert len(tv_close.fetch_news(limit=5, fetch_full_content=True)) == 1
 
-    # is_closed mid-loop in article loop & full_content loop + browser without cookies + navigate fail
-    tv_page_close = _FakePage()
-    tv_page_close.wait_obj = _FakeWait(result=True)
-
-    class _ClosingRef:
-        scraper: tradingview_news.TradingViewNewsScraper | None = None
-
-    class _ClosingEle(_FakeElement):
-        @property
-        def text(self) -> str:
-            if _ClosingRef.scraper is not None:
-                _ClosingRef.scraper.is_closed = True
-            return super().text
-
-    tv_page_close._eles_map[art_sel] = [
-        _FakeElement(text="First Headline Over Fifteen", attrs={"href": "/news/first"}),
-        _ClosingEle(text="Second Headline Triggers Close", attrs={"href": "/news/second"}),
-    ]
-    _install_fake_browser(monkeypatch, lambda opts: tv_page_close)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
-        tv_close1 = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-        _ClosingRef.scraper = tv_close1
-        tv_close1.fetch_news(limit=5, fetch_full_content=False)
-
-    tv_page_close2 = _FakePage()
-    tv_page_close2.wait_obj = _FakeWait(result=True)
-    tv_page_close2._eles_map[art_sel] = [
-        _FakeElement(text="Full One Headline Exceeding Fifteen", attrs={"href": "/news/f1"}),
-        _FakeElement(text="Full Two Headline Exceeding Fifteen", attrs={"href": "/news/f2"}),
-    ]
-    _install_fake_browser(monkeypatch, lambda opts: tv_page_close2)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
-        tv_close2 = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-        tv_page_close2.on_get = lambda p, u: setattr(tv_close2, "is_closed", True) if "/news/f1" in u else None
-        assert len(tv_close2.fetch_news(limit=5, fetch_full_content=True)) == 1
-
-    # Browser navigate fail & outer browser exception with raise_on_error=True + session missing in browser
-    fail_nav_page = _FakePage()
-    fail_nav_page.wait_obj = _FakeWait(result=False)
-    _install_fake_browser(monkeypatch, lambda opts: fail_nav_page)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
+        # Empty html returned & raise_on_error=True; missing session reverts target_url; browser exception & CancelledError
+        fake_ctrl.fetch_page = AsyncMock(return_value="")
         tv_nav_fail = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         assert tv_nav_fail.fetch_news(raise_on_error=False) == []
         with pytest.raises(tradingview_news.ScraperFetchError):
             tv_nav_fail.fetch_news(raise_on_error=True)
 
-    boom_page = _FakePage()
-    boom_page.wait_obj = _FakeWait(result=True)
-    boom_page.eles_raises_for.add(art_sel)
-    _install_fake_browser(monkeypatch, lambda opts: boom_page)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (404, "text/plain", b""))
+        fake_ctrl.fetch_page = AsyncMock(side_effect=RuntimeError("playwright err"))
         with pytest.raises(tradingview_news.ScraperFetchError):
-            tradingview_news.TradingViewNewsScraper(watchlist_id="555").fetch_news(raise_on_error=True)
+            tv_nav_fail.fetch_news(raise_on_error=True)
 
-    # Empty state None branch
-    tv_page_none_empty = _FakePage()
-    tv_page_none_empty.wait_obj = _FakeWait(result=True)
-    _install_fake_browser(monkeypatch, lambda opts: tv_page_none_empty)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (404, "text/plain", b""))
-        tv_none_empty = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-        tv_none_empty._cookies_injected = True
-        assert tv_none_empty.fetch_news(limit=1, raise_on_error=False) == []
-        tv_none_empty.close()
+        sess_file.unlink(missing_ok=True)
+        tv_nosess = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        tv_nosess._cookies_injected = True
+        fake_ctrl.fetch_page = AsyncMock(return_value="<html></html>")
+        assert tv_nosess.fetch_news(limit=1, raise_on_error=False) == []
+        assert tv_nosess.target_url == "https://www.tradingview.com/news-flow/"
+
+        fake_ctrl.fetch_page = AsyncMock(side_effect=asyncio.CancelledError())
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(tv_nosess._afetch_via_browser(limit=1, fetch_full_content=False))
+
     tradingview_news.TradingViewNewsScraper.reset_http_failure_count()
-    assert wait_sel
 
 
-def test_profile_reaper_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(reaper_mod, "DATA_DIR", tmp_path)
-    real_prof_dir = BrowserProfileReaper.get_profiles_dir()
+def test_stealth_helpers_profile_reaper_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(stealth_helpers, "DATA_DIR", tmp_path)
+    real_prof_dir = stealth_helpers.get_profiles_dir()
     assert real_prof_dir.exists()
-    assert BrowserProfileReaper.prune_profile_caches(profile_name="nonexistent_prof") == 0
+    assert stealth_helpers.prune_browser_profile_caches(profile_name="nonexistent_prof") == 0
 
     missing_dir = tmp_path / "does_not_exist"
     with monkeypatch.context() as mp:
-        mp.setattr(BrowserProfileReaper, "get_profiles_dir", classmethod(lambda cls: missing_dir))
-        assert BrowserProfileReaper.prune_profile_caches() == 0
-        assert BrowserProfileReaper.prune_stale_test_profiles() == 0
+        mp.setattr(stealth_helpers, "get_profiles_dir", lambda: missing_dir)
+        assert stealth_helpers.prune_browser_profile_caches() == 0
+        assert stealth_helpers.prune_stale_test_profiles() == 0
 
     prof_root = tmp_path / "profiles"
     prof_root.mkdir()
-    monkeypatch.setattr(BrowserProfileReaper, "get_profiles_dir", classmethod(lambda cls: prof_root))
+    monkeypatch.setattr(stealth_helpers, "get_profiles_dir", lambda: prof_root)
 
     (prof_root / "test_regular_file.txt").write_text("not a dir", encoding="utf-8")
     small_prof = prof_root / "small_profile"
@@ -886,12 +713,12 @@ def test_profile_reaper_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path:
     cache_dir.mkdir(parents=True)
     (cache_dir / "tiny.bin").write_bytes(b"abc")
     # Below 10MB threshold -> does not prune
-    assert BrowserProfileReaper.prune_profile_caches(max_cache_size_mb=10.0) == 0
+    assert stealth_helpers.prune_browser_profile_caches(max_cache_size_mb=10.0) == 0
 
     # Force getsize error (hits OSError handler cleanly)
     with monkeypatch.context() as mp:
-        mp.setattr(reaper_mod.os.path, "getsize", lambda p: (_ for _ in ()).throw(OSError("perm denied")))
-        assert BrowserProfileReaper.prune_profile_caches(max_cache_size_mb=0.0) == 0
+        mp.setattr(stealth_helpers.os.path, "getsize", lambda p: (_ for _ in ()).throw(OSError("perm denied")))
+        assert stealth_helpers.prune_browser_profile_caches(max_cache_size_mb=0.0) == 0
 
     # Stale vs fresh test dirs + rmtree exception
     fresh_dir = prof_root / "test_fresh"
@@ -902,12 +729,12 @@ def test_profile_reaper_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path:
     os.utime(stale_dir, (old_ts, old_ts))
 
     with monkeypatch.context() as mp:
-        mp.setattr(reaper_mod.shutil, "rmtree", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("rm fail")))
-        assert BrowserProfileReaper.prune_profile_caches(max_cache_size_mb=0.0) == 0
-        assert BrowserProfileReaper.prune_stale_test_profiles(max_age_days=7.0) == 0
+        mp.setattr(stealth_helpers.shutil, "rmtree", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("rm fail")))
+        assert stealth_helpers.prune_browser_profile_caches(max_cache_size_mb=0.0) == 0
+        assert stealth_helpers.prune_stale_test_profiles(max_age_days=7.0) == 0
 
     # Clean real rmtree
-    assert BrowserProfileReaper.prune_stale_test_profiles(max_age_days=7.0) == 1
+    assert stealth_helpers.prune_stale_test_profiles(max_age_days=7.0) == 1
 
 
 @pytest.mark.asyncio
@@ -986,19 +813,6 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert fxssi_sentiment._is_cache_fresh("2026-11-20T11:00:00Z", datetime(2026, 11, 20, 12, 0)) is True
 
         fx = fxssi_sentiment.FXSSISentimentFetcher(db_session)
-        fx._cleanup_active_scraper()
-
-        class _BrokenCloser:
-            browser_pid = 12345
-
-            def close(self) -> None:
-                raise RuntimeError("close fail")
-
-        broken_fx = fxssi_sentiment.FXSSISentimentFetcher(db_session)
-        with monkeypatch.context() as mp:
-            mp.setattr(fxssi_sentiment, "kill_process_tree", lambda pid: True)
-            setattr(broken_fx, "_active_scraper", _BrokenCloser())
-            broken_fx._cleanup_active_scraper()
 
         # _parse_html edge cases (unknown sym, list filter, dup, missing bar, bad bar text, fallback regex)
         edge_html = (
@@ -1050,23 +864,32 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             with pytest.raises(RuntimeError, match="exceeded"):
                 fx._fetch_via_http()
 
-        # Browser wait raising + empty html + page=None + BaseScraper init crash
+        # Playwright fallback: empty html, valid html, exception, HTTP fast path >=3 pairs & exception fallback
         with monkeypatch.context() as mp:
             mp.setattr(
                 fxssi_sentiment,
                 "fetch_public_url_sync",
                 lambda *a, **kw: (200, "text/html", b"<p>EURUSD 50% 50%</p>"),
             )
-            empty_fx_page = _FakeWaitMethodPage(raise_wait=True)
-            _install_fake_browser(monkeypatch, lambda opts: empty_fx_page)
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(AsyncMock(return_value="")),
+            )
             assert "error" in fx.fetch_sync()
 
-            valid_fx_page = _FakeWaitMethodPage(raise_wait=False)
-            valid_fx_page.html = "<p>EURUSD 60% 40%</p>"
-            _install_fake_browser(monkeypatch, lambda opts: valid_fx_page)
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(AsyncMock(return_value="<p>EURUSD 60% 40%</p>")),
+            )
             assert fx.fetch_sync()["ratios"]["EURUSD"]["long_percent"] == 60.0
 
-            mp.setattr(fxssi_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("boot crash")))
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(AsyncMock(side_effect=RuntimeError("boot crash"))),
+            )
             assert "boot crash" in fx.fetch_sync()["error"]
 
             # Direct HTTP fast path >=3 pairs (289-295) & HTTP exception fallback (296-297)
@@ -1113,7 +936,6 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
 
         # FXSSI no-DB + empty-DB + timeout before DB save (returns "timed out")
         orig_timeout = asyncio.timeout
-        gate_fx = threading.Event()
         with monkeypatch.context() as mp:
             mp.setattr(fxssi_sentiment.asyncio, "timeout", lambda s: orig_timeout(0.01))
             mp.setattr(
@@ -1122,32 +944,29 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 lambda: _fake_fx_factory(200, b""),
             )
 
-            class _SlowFxScraper(fxssi_sentiment.BaseScraper):
-                def __init__(self, **kw: object) -> None:
-                    super().__init__(headless=True, lazy=True)
+            async def _slow_fx_fetch(*_a: object, **_kw: object) -> str:
+                await asyncio.sleep(0.2)
+                return ""
 
-                def navigate_with_fallback(self, *a: object, **kw: object) -> bool:
-                    gate_fx.wait(timeout=0.3)
-                    return False
-
-            mp.setattr(fxssi_sentiment, "BaseScraper", _SlowFxScraper)
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(_slow_fx_fetch),
+            )
             res_to = await fx.fetch()
-            gate_fx.set()
             assert "timed out" in res_to["error"]
 
-            # Also cover self.session is None on error (323->343) and during simulation
+            # Also cover self.session is None on error and during simulation
             fx_no_db = fxssi_sentiment.FXSSISentimentFetcher(None)
             clock.set_simulated_now(datetime(2026, 11, 20, 12, 0, tzinfo=UTC))
             try:
                 assert "error" in await fx_no_db.fetch()
             finally:
                 clock.reset_to_system_time()
-            gate_fx.clear()
             res_to_no_db = await fx_no_db.fetch()
-            gate_fx.set()
             assert "timed out" in res_to_no_db["error"]
 
-        # FXSSI CancelledError propagation inside afetch_via_http (line 358)
+        # FXSSI CancelledError propagation inside afetch_via_http
         with monkeypatch.context() as mp:
 
             def _cancel_fx_factory() -> object:
@@ -1157,12 +976,17 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             with pytest.raises(asyncio.CancelledError):
                 await fx.fetch()
 
-        # FXSSI live fetch saving DB: HTTP <3 pairs falls through to browser sync (line 358), then HTTP 3 pairs succeeds
+        # FXSSI live fetch saving DB: HTTP <3 pairs falls through to browser sync, then HTTP 3 pairs succeeds
         with monkeypatch.context() as mp:
             mp.setattr(
                 fxssi_sentiment.HttpClientFactory,
                 "get_instance",
                 lambda: _fake_fx_factory(200, b"<p>EURUSD 50% 50%</p>"),
+            )
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(AsyncMock(return_value="<p>EURUSD 60% 40%</p>")),
             )
             res_fx_fb = await fx.fetch()
             assert res_fx_fb["ratios"]["EURUSD"]["long_percent"] == 60.0
@@ -1194,14 +1018,14 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             )
             mp.setattr(
                 fxssi_sentiment,
-                "BaseScraper",
-                lambda **kw: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip browser")),
+                "get_playwright_browser_controller",
+                lambda: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip browser")),
             )
             res_fx_cached = await fx.fetch()
             assert res_fx_cached.get("cached") is True
             assert len(res_fx_cached["ratios"]) == 3
 
-        # Overwrite with dict non-list history (304) then >360 history entries & existing latest config (expire cache between runs)
+        # Overwrite with dict non-list history then >360 history entries & existing latest config
         from sqlalchemy import select as sa_select
 
         latest_row = (
@@ -1227,20 +1051,16 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 )
                 await fx.fetch()
 
-        # CancelledError (expire latest cache first so live scrape runs)
+        # CancelledError inside _afetch_via_browser
         latest_row.value = "{corrupt"
         await db_session.flush()
-        gate_cancel = threading.Event()
-        entered_cancel = threading.Event()
+        gate_cancel = asyncio.Event()
+        entered_cancel = asyncio.Event()
 
-        class _CancelFxScraper(fxssi_sentiment.BaseScraper):
-            def __init__(self, **kw: object) -> None:
-                super().__init__(headless=True, lazy=True)
-
-            def navigate_with_fallback(self, *a: object, **kw: object) -> bool:
-                entered_cancel.set()
-                gate_cancel.wait(timeout=1.0)
-                return False
+        async def _cancel_fx_fetch(*_a: object, **_kw: object) -> str:
+            entered_cancel.set()
+            await gate_cancel.wait()
+            return ""
 
         with monkeypatch.context() as mp:
             mp.setattr(
@@ -1248,20 +1068,23 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 "get_instance",
                 lambda: _fake_fx_factory(200, b""),
             )
-            mp.setattr(fxssi_sentiment, "BaseScraper", _CancelFxScraper)
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(_cancel_fx_fetch),
+            )
             task = asyncio.create_task(fx.fetch())
-            while not entered_cancel.is_set():
-                await asyncio.sleep(0.005)
+            await entered_cancel.wait()
             task.cancel()
             gate_cancel.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
 
-        # Concurrent DB fallback fresh -> expired -> corrupt (populate fresh cache during scrape so fallback branch fires)
+        # Concurrent DB fallback fresh -> expired -> corrupt
         latest_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
         await db_session.flush()
 
-        def _populate_fresh_during_scrape(**_kw):
+        async def _populate_fresh_during_scrape(*_a: object, **_kw: object) -> str:
             latest_row.value = json.dumps(
                 {"ratios": {"EURUSD": {"long_percent": 55.0}}, "fetched_at": datetime.now(UTC).isoformat()}
             )
@@ -1273,7 +1096,11 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 "get_instance",
                 lambda: _fake_fx_factory(500, b""),
             )
-            mp.setattr(fxssi_sentiment, "BaseScraper", _populate_fresh_during_scrape)
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(_populate_fresh_during_scrape),
+            )
             cached_fresh = await fx.fetch()
             assert cached_fresh.get("fallback") is True
 
@@ -1283,7 +1110,11 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 "get_instance",
                 lambda: _fake_fx_factory(500, b""),
             )
-            mp.setattr(fxssi_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
+            mp.setattr(
+                fxssi_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(AsyncMock(side_effect=RuntimeError("down"))),
+            )
             latest_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
             await db_session.flush()
             expired_res = await fx.fetch()
@@ -1301,11 +1132,6 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert myfxbook_sentiment._is_cache_fresh("2026-11-20T11:00:00Z", datetime(2026, 11, 20, 12, 0)) is True
 
         mfb = myfxbook_sentiment.MyFxBookSentimentFetcher(db_session)
-        mfb._cleanup_active_scraper()
-        with monkeypatch.context() as mp:
-            mp.setattr(myfxbook_sentiment, "kill_process_tree", lambda pid: True)
-            setattr(mfb, "_active_scraper", _BrokenCloser())
-            mfb._cleanup_active_scraper()
 
         assert (
             mfb._parse_html(
@@ -1370,8 +1196,8 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         with monkeypatch.context() as mp_nob:
             mp_nob.setattr(
                 myfxbook_sentiment,
-                "BaseScraper",
-                lambda **_kw: (_ for _ in ()).throw(AssertionError("curl_cffi success should skip browser")),
+                "get_playwright_browser_controller",
+                lambda: (_ for _ in ()).throw(AssertionError("curl_cffi success should skip browser")),
             )
             res_curl = await mfb.fetch()
             assert res_curl["ratios"]["EURUSD"]["long_percent"] == 65.0
@@ -1387,29 +1213,41 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert "SSRF blocked" in (await mfb.fetch())["error"]
 
         curl_state["mode"] = "boom"
-        _install_fake_browser(monkeypatch, lambda opts: None)
-        assert "Failed to initialize" in (await mfb.fetch())["error"]
+        monkeypatch.setattr(
+            myfxbook_sentiment,
+            "get_playwright_browser_controller",
+            lambda: _make_pw_fetch_ctrl(AsyncMock(return_value="")),
+        )
+        assert "All MyFxBook extraction methods failed" in (await mfb.fetch())["error"]
 
         curl_state["mode"] = "http_empty_html"
-        assert "Failed to initialize" in (await mfb.fetch())["error"]
+        assert "All MyFxBook extraction methods failed" in (await mfb.fetch())["error"]
 
         curl_state["mode"] = "http_403"
-        # fetch_sync page=None, exception, BaseScraper crash, valid
-        _install_fake_browser(monkeypatch, lambda opts: None)
-        assert "Failed to initialize" in mfb.fetch_sync()["error"]
+        # fetch_sync empty html, valid html, exception
+        assert "All MyFxBook extraction methods failed" in mfb.fetch_sync()["error"]
 
-        mfb_good_page = _FakeWaitMethodPage()
-        mfb_good_page.html = "<table><tr><td>EURUSD</td><td>SHORT 40%</td><td>LONG 60%</td></tr></table>"
-        _install_fake_browser(monkeypatch, lambda opts: mfb_good_page)
+        mfb_good_html = "<table><tr><td>EURUSD</td><td>SHORT 40%</td><td>LONG 60%</td></tr></table>"
+        monkeypatch.setattr(
+            myfxbook_sentiment,
+            "get_playwright_browser_controller",
+            lambda: _make_pw_fetch_ctrl(AsyncMock(return_value=mfb_good_html)),
+        )
         assert mfb.fetch_sync()["ratios"]["EURUSD"]["long_percent"] == 60.0
 
-        mfb_empty_page = _FakeWaitMethodPage()
-        mfb_empty_page.html = "<html></html>"
-        _install_fake_browser(monkeypatch, lambda opts: mfb_empty_page)
+        monkeypatch.setattr(
+            myfxbook_sentiment,
+            "get_playwright_browser_controller",
+            lambda: _make_pw_fetch_ctrl(AsyncMock(return_value="<html></html>")),
+        )
         assert "error" in mfb.fetch_sync()
 
         with monkeypatch.context() as mp:
-            mp.setattr(myfxbook_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("mfb boot")))
+            mp.setattr(
+                myfxbook_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(AsyncMock(side_effect=RuntimeError("mfb boot"))),
+            )
             assert "mfb boot" in mfb.fetch_sync()["error"]
 
         # simulated clock
@@ -1419,30 +1257,20 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert mfb_sim["ratios"]["XAUUSD"]["long_percent"] == 50.0
         clock.reset_to_system_time()
 
-        # Timeout BEFORE saving to DB + Cancel + No-DB + Empty-DB cache miss
-        gate_mfb = threading.Event()
+        # Timeout BEFORE saving to DB + No-DB + Empty-DB cache miss
         with monkeypatch.context() as mp:
             mp.setattr(myfxbook_sentiment.asyncio, "timeout", lambda s: orig_timeout(0.01))
 
-            class _SlowMfbScraper(myfxbook_sentiment.BaseScraper):
-                def __init__(self, **kw: object) -> None:
-                    super().__init__(headless=True, lazy=True)
+            async def _slow_mfb_fetch(*_a: object, **_kw: object) -> str:
+                await asyncio.sleep(0.2)
+                return ""
 
-                @property
-                def page(self) -> object:
-                    return mfb_empty_page
-
-                @page.setter
-                def page(self, _value: object) -> None:
-                    return None
-
-                def navigate_with_fallback(self, *a: object, **kw: object) -> bool:
-                    gate_mfb.wait(timeout=0.3)
-                    return False
-
-            mp.setattr(myfxbook_sentiment, "BaseScraper", _SlowMfbScraper)
+            mp.setattr(
+                myfxbook_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(_slow_mfb_fetch),
+            )
             res_mfb_to = await mfb.fetch()
-            gate_mfb.set()
             assert "timed out" in res_mfb_to["error"]
 
             mfb_no_db = myfxbook_sentiment.MyFxBookSentimentFetcher(None)
@@ -1451,20 +1279,22 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 assert "error" in await mfb_no_db.fetch()
             finally:
                 clock.reset_to_system_time()
-            gate_mfb.clear()
             res_mfb_nodb = await mfb_no_db.fetch()
-            gate_mfb.set()
             assert "timed out" in res_mfb_nodb["error"]
 
         # live fetch insert -> pre-fetch <6h cache hit -> stale cache re-fetches and updates DB
-        _install_fake_browser(monkeypatch, lambda opts: mfb_good_page)
+        monkeypatch.setattr(
+            myfxbook_sentiment,
+            "get_playwright_browser_controller",
+            lambda: _make_pw_fetch_ctrl(AsyncMock(return_value=mfb_good_html)),
+        )
         assert (await mfb.fetch())["source"] == "myfxbook"
 
         with monkeypatch.context() as mp:
             mp.setattr(
                 myfxbook_sentiment,
-                "BaseScraper",
-                lambda **kw: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip browser")),
+                "get_playwright_browser_controller",
+                lambda: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip browser")),
             )
             assert (await mfb.fetch()).get("cached") is True
 
@@ -1477,31 +1307,22 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
 
         mfb_row.value = "{corrupt"
         await db_session.flush()
-        gate_mc = threading.Event()
-        entered_mc = threading.Event()
+        gate_mc = asyncio.Event()
+        entered_mc = asyncio.Event()
 
-        class _CancelMfbScraper(myfxbook_sentiment.BaseScraper):
-            def __init__(self, **kw: object) -> None:
-                super().__init__(headless=True, lazy=True)
-
-            @property
-            def page(self) -> object:
-                return mfb_empty_page
-
-            @page.setter
-            def page(self, _value: object) -> None:
-                return None
-
-            def navigate_with_fallback(self, *a: object, **kw: object) -> bool:
-                entered_mc.set()
-                gate_mc.wait(timeout=1.0)
-                return False
+        async def _cancel_mfb_fetch(*_a: object, **_kw: object) -> str:
+            entered_mc.set()
+            await gate_mc.wait()
+            return ""
 
         with monkeypatch.context() as mp:
-            mp.setattr(myfxbook_sentiment, "BaseScraper", _CancelMfbScraper)
+            mp.setattr(
+                myfxbook_sentiment,
+                "get_playwright_browser_controller",
+                lambda: _make_pw_fetch_ctrl(_cancel_mfb_fetch),
+            )
             task_m = asyncio.create_task(mfb.fetch())
-            while not entered_mc.is_set():
-                await asyncio.sleep(0.005)
+            await entered_mc.wait()
             task_m.cancel()
             gate_mc.set()
             with pytest.raises(asyncio.CancelledError):
@@ -1511,16 +1332,24 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         mfb_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
         await db_session.flush()
 
-        def _mfb_populate_and_empty(_opts=None, **_kw):
+        async def _mfb_populate_and_empty(*_a: object, **_kw: object) -> str:
             mfb_row.value = json.dumps(
                 {"ratios": {"EURUSD": {"long_percent": 60.0}}, "fetched_at": datetime.now(UTC).isoformat()}
             )
-            return mfb_empty_page
+            return "<html></html>"
 
-        _install_fake_browser(monkeypatch, _mfb_populate_and_empty)
+        monkeypatch.setattr(
+            myfxbook_sentiment,
+            "get_playwright_browser_controller",
+            lambda: _make_pw_fetch_ctrl(_mfb_populate_and_empty),
+        )
         assert (await mfb.fetch()).get("fallback") is True
 
-        _install_fake_browser(monkeypatch, lambda opts: mfb_empty_page)
+        monkeypatch.setattr(
+            myfxbook_sentiment,
+            "get_playwright_browser_controller",
+            lambda: _make_pw_fetch_ctrl(AsyncMock(return_value="<html></html>")),
+        )
         mfb_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
         await db_session.flush()
         assert "error" in (await mfb.fetch())
@@ -1533,6 +1362,7 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
 
 @pytest.mark.asyncio
 async def test_twitter_watch_async_empty_pool_alert(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(twitter_watch, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     sent_alerts: list[str] = []
 
@@ -1541,13 +1371,12 @@ async def test_twitter_watch_async_empty_pool_alert(monkeypatch: pytest.MonkeyPa
             sent_alerts.append(msg)
 
     monkeypatch.setattr("monika.infrastructure.notifications.telegram_notifier.AgentNotifier", _FakeNotifier)
-    _install_fake_browser(monkeypatch, lambda opts: _FakePage())
     tw = twitter_watch.TwitterWatchScraper()
     assert tw._pick_session() is None
     await asyncio.sleep(0.01)
     assert len(sent_alerts) == 1
 
-    # Cover _alert inner exception (84-85) and outer asyncio.get_running_loop exception (89-90)
+    # Cover _alert inner exception and outer asyncio.get_running_loop exception
     class _ErrNotifier:
         async def send_warning(self, msg: str) -> None:
             raise RuntimeError("telegram error")
@@ -1559,80 +1388,132 @@ async def test_twitter_watch_async_empty_pool_alert(monkeypatch: pytest.MonkeyPa
     with monkeypatch.context() as mp:
         mp.setattr(asyncio, "get_running_loop", lambda: (_ for _ in ()).throw(ValueError("loop err")))
         assert tw._pick_session() is None
+    with monkeypatch.context() as mp:
+        mp.setattr(asyncio, "get_running_loop", lambda: SimpleNamespace(is_running=lambda: False))
+        assert tw._pick_session() is None
     tw.close()
 
 
 def test_twitter_watch_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(twitter_watch, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
-    monkeypatch.setattr(twitter_watch.time, "sleep", lambda s: None)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
 
     sess_dir = tmp_path / "sessions"
     sess_dir.mkdir(parents=True, exist_ok=True)
     (sess_dir / "twitter_quarantined.json").write_text("{bad-quar", encoding="utf-8")
     (sess_dir / "twitter_pool_state.json").write_text("{bad-pool", encoding="utf-8")
 
-    # 1. Corrupt cookies + non-dict/non-list cookies + page=None + ?lang=en active page + idempotent quarantine (51->56)
-    page_tw = _FakePage()
-    page_tw.wait_obj = _FakeWait(result=False)
-    _install_fake_browser(monkeypatch, lambda opts: page_tw)
+    def _tw_page(
+        *,
+        url: str = "https://x.com/i/lists/1?lang=en",
+        wait_exc: Exception | None = None,
+        login_loc_count: int = 0,
+        eval_seq: list[object] | None = None,
+        on_goto: object = None,
+    ) -> MagicMock:
+        p = MagicMock()
+        p.url = url
+
+        async def _goto(u: str, **_kw: object) -> None:
+            p.url = u
+            if callable(on_goto):
+                on_goto(p, u)
+
+        p.goto = AsyncMock(side_effect=_goto)
+        p.wait_for_selector = AsyncMock(side_effect=wait_exc) if wait_exc is not None else AsyncMock()
+        p.locator = MagicMock(return_value=MagicMock(count=AsyncMock(return_value=login_loc_count)))
+        if eval_seq is not None:
+            p.evaluate = AsyncMock(side_effect=eval_seq)
+        else:
+            p.evaluate = AsyncMock(return_value=[])
+        return p
+
+    # 1. Corrupt cookies, legacy list quarantine, ISO parse, closed scraper, fail-closed string cookies
+    page_tw = _tw_page(wait_exc=TimeoutError("no art"))
+    ctrl_tw, _ = _make_pw_browser_ctrl(page_tw)
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_tw)
+
     tw = twitter_watch.TwitterWatchScraper(list_url="https://x.com/i/lists/1?lang=en")
-    assert tw._load_quarantined() == []
-    assert tw._parse_iso("invalid-iso") is None
+    assert tw._load_quarantined() == {}
+    assert twitter_watch._parse_iso_dt("invalid-iso") is None
+    assert twitter_watch._parse_iso_dt("2026-11-20T12:00:00") is not None
+    assert twitter_watch._parse_twitter_article_html("", cutoff_time=datetime.now(UTC), seen_urls=set()) == (
+        None,
+        False,
+    )
     tw._mark_quarantined("same_sess.json")
-    tw._mark_quarantined("same_sess.json")
-    # list_url already containing lang=en on active page (166->170) + bad pool_state.json (101-102)
+    assert "same_sess.json" in tw._load_quarantined()
+
+    (sess_dir / "twitter_quarantined.json").write_text(json.dumps(["legacy_sess.json", 123, ""]), encoding="utf-8")
+    assert "legacy_sess.json" in tw._load_quarantined()
+    (sess_dir / "twitter_quarantined.json").write_text(json.dumps({"ok": 123}), encoding="utf-8")
+    assert tw._load_quarantined() == {}
+    (sess_dir / "twitter_quarantined.json").write_text('"non-list-non-dict"', encoding="utf-8")
+    assert tw._load_quarantined() == {}
+
     (sess_dir / "twitter_session_pool.json").write_text("{bad-json", encoding="utf-8")
     assert tw.fetch_latest_tweets() == []
     (sess_dir / "twitter_session_pool.json").unlink(missing_ok=True)
+    (sess_dir / "twitter_quarantined.json").unlink(missing_ok=True)
+    (sess_dir / "twitter_session_tmp.json").write_text(
+        json.dumps([{"name": "auth", "value": "1", "domain": ".x.com"}]), encoding="utf-8"
+    )
+    (sess_dir / "twitter_pool_state.json").write_text('["not-a-dict"]', encoding="utf-8")
+    assert tw._pick_session() == str(sess_dir / "twitter_session_tmp.json")
+    (sess_dir / "twitter_session_tmp.json").unlink(missing_ok=True)
+    (sess_dir / "twitter_quarantined.json").write_text('{"ok": 123}', encoding="utf-8")
 
     (sess_dir / "twitter_session_a.json").write_text("{bad-json", encoding="utf-8")
     assert tw._load_cookies(str(sess_dir / "twitter_session_a.json")) is None
 
-    (sess_dir / "twitter_session_a.json").write_text('"string-not-obj"', encoding="utf-8")
-    assert tw._load_cookies(str(sess_dir / "twitter_session_a.json")) == "string-not-obj"
+    (sess_dir / "twitter_session_a.json").write_text("{}", encoding="utf-8")
+    assert tw._load_cookies(str(sess_dir / "twitter_session_a.json")) is None
 
-    tw.page = None
+    (sess_dir / "twitter_session_a.json").write_text('[{"name": ""}]', encoding="utf-8")
+    assert tw._load_cookies(str(sess_dir / "twitter_session_a.json")) is None
+
+    (sess_dir / "twitter_session_a.json").write_text('"string-not-obj"', encoding="utf-8")
+    assert tw._load_cookies(str(sess_dir / "twitter_session_a.json")) is None
+
+    tw.close()
     assert tw.fetch_latest_tweets() == []
     assert tw.last_fetch_status == "no_browser"
-    tw.close()
 
-    # 2. Exhaust 2 sessions in fetch_latest_tweets (181-182 bad cookies + login wall, 173->227 loop completion)
+    # 2. Exhaust 2 sessions in fetch_latest_tweets (bad cookies + login wall, plus immediate login wall)
     (sess_dir / "twitter_quarantined.json").unlink(missing_ok=True)
     (sess_dir / "twitter_pool_state.json").unlink(missing_ok=True)
     (sess_dir / "twitter_session_a.json").write_text("{bad-json", encoding="utf-8")
     (sess_dir / "twitter_session_b.json").write_text(
         json.dumps([{"name": "auth", "value": "1", "domain": ".twitter.com"}]), encoding="utf-8"
     )
-    rot_page = _FakePage()
-    rot_page.set = _FakeCookiesSetter(fail_on_call=2)
-    rot_page.wait_obj = _FakeWait(result=False)
-
-    def _hydrate_redirect(p: _FakePage, u: str) -> None:
-        if "lists" in u:
-            p.url = "https://x.com/i/flow/login"
-
-    rot_page.on_get = _hydrate_redirect
-    _install_fake_browser(monkeypatch, lambda opts: rot_page)
+    rot_page = _tw_page(
+        wait_exc=TimeoutError("timeout"), on_goto=lambda p, u: setattr(p, "url", "https://x.com/i/flow/login")
+    )
+    ctrl_rot, _ = _make_pw_browser_ctrl(rot_page)
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_rot)
     tw_rot = twitter_watch.TwitterWatchScraper()
     assert tw_rot.fetch_latest_tweets() == []
     tw_rot.close()
 
-    # Clean single valid session with no articles rendered at all -> hits line 223-225 & duplicate session break
+    # Immediate login wall after hydration (before wait_for_selector) +Sign in locator raising + no articles
     (sess_dir / "twitter_quarantined.json").unlink(missing_ok=True)
     (sess_dir / "twitter_session_a.json").unlink(missing_ok=True)
-    no_art_page = _FakePage()
-    no_art_page.wait_obj = _FakeWait(result=False)
-    _install_fake_browser(monkeypatch, lambda opts: no_art_page)
+    no_art_page = _tw_page(wait_exc=TimeoutError("timeout"))
+    no_art_page.locator = MagicMock(return_value=MagicMock(count=AsyncMock(side_effect=RuntimeError("loc err"))))
+    ctrl_no_art, _ = _make_pw_browser_ctrl(no_art_page)
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_no_art)
     tw_no_art = twitter_watch.TwitterWatchScraper()
     assert tw_no_art.fetch_latest_tweets() == []
     tw_no_art.close()
 
-    # 3. Rich article parsing (bad link, no time, empty datetime, pinned, other socialContext, retweet, no @ user, photo variants, old cutoff)
+    # 3. Rich article parsing via _parse_twitter_article_html & afetch_latest_tweets
     (sess_dir / "twitter_quarantined.json").unlink(missing_ok=True)
     fresh_iso = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
     old_iso = "2020-01-01T00:00:00Z"
 
     art_htmls = [
+        "",
         "<article>no permalink</article>",
         '<article><a href="/u/status/1">link</a><span>no time</span></article>',
         '<article><a href="/u/status/2">link</a><time datetime="">t</time></article>',
@@ -1646,89 +1527,121 @@ def test_twitter_watch_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         for i in range(6)
     ]
 
-    class _BoomArticle:
-        @property
-        def html(self) -> str:
-            raise RuntimeError("bad html")
+    assert twitter_watch._parse_twitter_article_html("\x00", cutoff_time=datetime.now(UTC), seen_urls=set()) == (
+        None,
+        False,
+    )
+    assert (
+        twitter_watch._parse_twitter_article_html(
+            '<article><a href="/u/status/999">x</a><time datetime="t"></time>',
+            cutoff_time=datetime.now(UTC),
+            seen_urls=set(),
+        )[0]
+        is None
+    )
+    with monkeypatch.context() as mp_lx:
+        mp_lx.setattr(
+            twitter_watch.lxml_html, "fromstring", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad"))
+        )
+        assert twitter_watch._parse_twitter_article_html(
+            '<article><a href="/u/status/998">x</a></article>',
+            cutoff_time=datetime.now(UTC),
+            seen_urls=set(),
+        ) == (None, False)
 
-    parse_page = _FakePage()
-    parse_page.wait_obj = _FakeWait(result=True)
-    parse_page._eles_map["tag:article"] = [SimpleNamespace(html=h) for h in art_htmls] + [_BoomArticle()]
-    _install_fake_browser(monkeypatch, lambda opts: parse_page)
-
-    with monkeypatch.context() as mp:
-        # Force lxml failure once to hit html.parser fallback (267-268)
-        orig_bs = twitter_watch.BeautifulSoup
-
-        def _bs_fallback(markup: str, parser: str = "html.parser", **kw: object) -> object:
-            if parser == "lxml":
-                raise RuntimeError("no lxml")
-            return orig_bs(markup, parser, **kw)
-
-        mp.setattr(twitter_watch, "BeautifulSoup", _bs_fallback)
-        tw_parse = twitter_watch.TwitterWatchScraper()
+    parse_page = _tw_page(eval_seq=[art_htmls, None])
+    ctrl_parse, _ = _make_pw_browser_ctrl(parse_page)
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_parse)
+    with twitter_watch.TwitterWatchScraper() as tw_parse:
         tweets = tw_parse.fetch_latest_tweets(max_age_minutes=60)
         assert len(tweets) == 2 and tweets[1].username == "traderone" and tweets[1].is_retweet is True
-        tw_parse.close()
 
-    # 4. max_fetch_limit=1 break + is_closed break + monotonic deadline break
-    lim_page = _FakePage()
-    lim_page.wait_obj = _FakeWait(result=True)
-    lim_page._eles_map["tag:article"] = [
-        SimpleNamespace(
-            html=f'<article><a href="/u/status/101">a</a><time datetime="{fresh_iso}"></time><div data-testid="tweetText">One</div></article>'
-        ),
-        SimpleNamespace(
-            html=f'<article><a href="/u/status/102">b</a><time datetime="{fresh_iso}"></time><div data-testid="tweetText">Two</div></article>'
-        ),
+    # 4. max_fetch_limit=1 break, monotonic deadline break, 8 scrolls, clear_cookies/close error swallow, CancelledError
+    lim_arts = [
+        f'<article><a href="/u/status/101">a</a><time datetime="{fresh_iso}"></time><div data-testid="tweetText">One</div></article>',
+        f'<article><a href="/u/status/102">b</a><time datetime="{fresh_iso}"></time><div data-testid="tweetText">Two</div></article>',
     ]
-    _install_fake_browser(monkeypatch, lambda opts: lim_page)
+    lim_page = _tw_page(eval_seq=[lim_arts, None])
+    ctrl_lim, ctx_lim = _make_pw_browser_ctrl(lim_page)
+    ctx_lim.clear_cookies.side_effect = [None, RuntimeError("clear err")]
+    ctx_lim.close.side_effect = RuntimeError("close err")
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_lim)
     tw_lim = twitter_watch.TwitterWatchScraper()
     tw_lim.max_fetch_limit = 1
     assert len(tw_lim.fetch_latest_tweets()) == 1
     tw_lim.close()
 
     # Monotonic timeout inside outer & inner scroll loop
-    ticks = {"t": 100.0}
-
-    def _fast_mono() -> float:
-        ticks["t"] += 20.0
-        return ticks["t"]
-
-    _install_fake_browser(monkeypatch, lambda opts: lim_page)
-    tw_dead_outer = twitter_watch.TwitterWatchScraper()
+    ticks = iter([0.0, 20.0, 40.0, 80.0, 100.0])
+    tw_dead = twitter_watch.TwitterWatchScraper()
+    lim_page2 = _tw_page(eval_seq=[lim_arts])
+    ctrl_dead, _ = _make_pw_browser_ctrl(lim_page2)
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_dead)
     with monkeypatch.context() as mp:
-        mp.setattr(twitter_watch.time, "monotonic", _fast_mono)
-        tw_dead_outer.fetch_latest_tweets()
-    tw_dead_outer.close()
+        mp.setattr(twitter_watch, "time", SimpleNamespace(monotonic=lambda: next(ticks, 100.0)))
+        tw_dead.fetch_latest_tweets()
+    tw_dead.close()
 
-    # Outer loop reaches 8 scrolls naturally + inner is_closed break
-    empty_scroll_page = _FakePage()
-    empty_scroll_page.wait_obj = _FakeWait(result=True)
-    _install_fake_browser(monkeypatch, lambda opts: empty_scroll_page)
+    # Outer loop reaches 8 scrolls naturally + route_handler + non-list evaluate + minimal context/page without optional attrs
+    captured_tw_routes: list[object] = []
+
+    async def _cap_route(_pat: str, handler: object) -> None:
+        captured_tw_routes.append(handler)
+
+    empty_scroll_page = _tw_page(eval_seq=["not-a-list"] * 8)
+    ctrl_scroll, ctx_scroll = _make_pw_browser_ctrl(empty_scroll_page)
+    ctx_scroll.route = AsyncMock(side_effect=_cap_route)
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: ctrl_scroll)
     tw_scroll = twitter_watch.TwitterWatchScraper()
     assert tw_scroll.fetch_latest_tweets() == []
+    r_tw = MagicMock(request=MagicMock(url="https://x.com/", resource_type="document"), continue_=AsyncMock())
+    with monkeypatch.setattr.__self__.context() if False else monkeypatch.context() as mp_rt:
+        mp_rt.setattr(
+            "monika.infrastructure.browser.playwright_controller.async_validate_request_url",
+            AsyncMock(return_value="https://x.com/"),
+        )
+        asyncio.run(captured_tw_routes[-1](r_tw))
     tw_scroll.close()
 
-    # Inner (249) & outer (240) is_closed triggers mid-article iteration
-    close_page = _FakePage()
-    close_page.wait_obj = _FakeWait(result=True)
-    _install_fake_browser(monkeypatch, lambda opts: close_page)
-    tw_mid_close = twitter_watch.TwitterWatchScraper()
+    min_page = MagicMock(spec=["goto", "wait_for_selector", "url"])
+    min_page.url = "https://x.com/i/lists/1?lang=en"
+    min_page.goto = AsyncMock()
+    min_page.wait_for_selector = AsyncMock()
+    min_ctx = MagicMock(spec=["new_page", "close"])
+    min_ctx.new_page = AsyncMock(return_value=min_page)
+    min_ctx.close = AsyncMock()
+    min_br = SimpleNamespace(new_context=AsyncMock(return_value=min_ctx))
 
-    class _CloseArticle:
-        @property
-        def html(self) -> str:
-            tw_mid_close.is_closed = True
-            return "<article></article>"
+    class _MinTwCtrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            yield min_br
 
-    close_page._eles_map["tag:article"] = [_CloseArticle(), SimpleNamespace(html="<article></article>")]
-    assert tw_mid_close.fetch_latest_tweets() == []
-    tw_mid_close.is_closed = True
-    tw_outer_close = twitter_watch.TwitterWatchScraper()
-    outer_page = _FakePage()
-    outer_page.wait_obj = _FakeWait(result=True)
-    setattr(outer_page.scroll, "down", lambda px: setattr(tw_outer_close, "is_closed", True))
-    tw_outer_close.page = outer_page
-    tw_outer_close.fetch_latest_tweets()
-    tw_outer_close.close()
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: _MinTwCtrl())
+    tw_min = twitter_watch.TwitterWatchScraper()
+    assert tw_min.fetch_latest_tweets() == []
+    tw_min.close()
+
+    # Controller failure & CancelledError in afetch_latest_tweets
+    class _ErrCtrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            if False:
+                yield None
+            raise RuntimeError("pw down")
+
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: _ErrCtrl())
+    tw_err_pw = twitter_watch.TwitterWatchScraper()
+    assert tw_err_pw.fetch_latest_tweets() == []
+    assert tw_err_pw.last_fetch_status == "error"
+
+    class _CancelCtrl:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            if False:
+                yield None
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(twitter_watch, "get_playwright_browser_controller", lambda: _CancelCtrl())
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(tw_err_pw.afetch_latest_tweets())

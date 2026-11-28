@@ -2,58 +2,200 @@
 # File: scrapers/social/twitter_watch.py
 # ==============================================================================
 
-import hashlib
-import json
-import logging
-import random
-import time
+from __future__ import annotations
+
+import asyncio
 from datetime import datetime, timedelta, timezone
+import hashlib
+import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+import random
+import re
+import time
+from typing import Any, List, Optional
 
-from bs4 import BeautifulSoup
+import lxml.etree as lxml_etree
+import lxml.html as lxml_html
 
+from monika.core.paths import DATA_DIR
+from monika.core.primitives import clock
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+from monika.core.serialization import fast_json
+from monika.infrastructure.browser.playwright_controller import (
+    DEFAULT_BLOCK_TYPES,
+    _guarded_context_route,
+    get_playwright_browser_controller,
+)
+from monika.infrastructure.browser.stealth_helpers import (
+    STEALTH_INIT_SCRIPT,
+    build_stealth_context_kwargs,
+    normalize_playwright_cookies,
+    run_coro_sync,
+)
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedTweet
 
 logger = logging.getLogger("TradingAgent.TwitterScraper")
 
+_QUARANTINE_TTL_SECONDS = 6 * 3600
+_STATUS_HREF_RE = re.compile(r'href="(/[^/]+/status/\d+)"')
 
-class TwitterWatchScraper(BaseScraper):
-    def __init__(self, headless=True, list_url=None):
-        # Gunakan profil sementara untuk memastikan kondisi bersih sebelum injeksi cookie
-        super().__init__(headless=headless, profile_name=None, load_mode="normal", no_imgs=False)
 
-        from monika.core.paths import DATA_DIR
+def _parse_iso_dt(iso_string: str) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(str(iso_string).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
 
+
+def _parse_twitter_article_html(
+    html: str,
+    *,
+    cutoff_time: datetime,
+    seen_urls: set[str],
+) -> tuple[Optional[ScrapedTweet], bool]:
+    """Parse one rendered <article> HTML fragment cleanly via hardened lxml.html."""
+    if not html or not str(html).strip():
+        return None, False
+
+    link_match = _STATUS_HREF_RE.search(html)
+    if not link_match:
+        return None, False
+
+    permalink = link_match.group(1)
+    full_url = permalink if permalink.startswith("http") else f"https://x.com{permalink}"
+    if full_url in seen_urls:
+        return None, False
+
+    try:
+        parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+        doc = lxml_html.fromstring(str(html), parser=parser)
+    except lxml_etree.ParserError, ValueError:
+        return None, False
+
+    time_els = doc.xpath("descendant-or-self::time[@datetime]")
+    if not time_els:
+        return None, False
+    dt_str = str(time_els[0].get("datetime") or "").strip()
+    if not dt_str:
+        return None, False
+    tweet_time = _parse_iso_dt(dt_str)
+    if tweet_time is None or tweet_time < cutoff_time:
+        return None, True
+
+    user_blocks = doc.xpath('descendant-or-self::div[@data-testid="User-Name"]')
+    username = "unknown"
+    if user_blocks:
+        for txt in user_blocks[0].itertext():
+            s = txt.strip()
+            if s.startswith("@"):
+                username = s.replace("@", "").lower()
+                break
+
+    is_retweet = False
+    rt_context: Optional[str] = None
+    social_ctxs = doc.xpath('descendant-or-self::div[@data-testid="socialContext"]')
+    if social_ctxs:
+        ctx_raw = " ".join(" ".join(c.split()) for c in social_ctxs[0].itertext() if c.strip())
+        ctx_lower = ctx_raw.lower()
+        if any(kw in ctx_lower for kw in ("reposted", "retweeted", "diposting ulang", "meretweet")):
+            is_retweet = True
+            rt_context = ctx_raw
+        elif any(kw in ctx_lower for kw in ("pinned", "disematkan")):
+            return None, False
+
+    text_divs = doc.xpath('descendant-or-self::div[@data-testid="tweetText"]')
+    raw_content = "\n".join(c.strip() for c in text_divs[0].itertext() if c.strip()) if text_divs else ""
+    content = ""
+    if raw_content:
+        content = PromptInjectionScanner.sanitize_or_block(raw_content, source="twitter_watch")
+        content = content.replace("[", "(").replace("]", ")")
+
+    media_urls: List[str] = []
+    for img in doc.xpath('descendant-or-self::div[@data-testid="tweetPhoto"]//img[@src]'):
+        src_val = str(img.get("src") or "").strip()
+        if src_val:
+            media_urls.append(src_val)
+
+    if not content and not media_urls:
+        return None, False
+
+    tweet = ScrapedTweet(
+        id=hashlib.sha256(full_url.encode("utf-8")).hexdigest()[:16],
+        username=username,
+        content=content,
+        url=full_url,
+        timestamp=tweet_time.isoformat(),
+        is_retweet=is_retweet,
+        retweet_context=rt_context,
+        media_urls=media_urls,
+    )
+    return tweet, False
+
+
+class TwitterWatchScraper:
+    """X/Twitter list timeline scraper powered by stealth Playwright, clear_cookies, and 6h TTL quarantine."""
+
+    def __init__(self, headless: bool = True, list_url: Optional[str] = None):
+        self.headless = headless
         self.session_dir = DATA_DIR / "sessions"
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.rotation_state_file = self.session_dir / "twitter_pool_state.json"
         self.quarantined_file = self.session_dir / "twitter_quarantined.json"
         self.target_list_url = list_url or "https://x.com/i/lists/2024453847716970688"
         self.max_fetch_limit = 200
-        self.seen_urls = set()
+        self.seen_urls: set[str] = set()
         self.had_rendered_articles: bool = False
         self.last_fetch_status: str = "init"
+        self.is_closed: bool = False
+        self.browser_pid: Optional[int] = None
 
-    def _load_quarantined(self) -> List[str]:
-        if self.quarantined_file.exists():
-            try:
-                with open(self.quarantined_file, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-        return []
+    def __enter__(self) -> TwitterWatchScraper:
+        return self
 
-    def _mark_quarantined(self, session_file: str):
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.is_closed = True
+
+    def _load_quarantined(self, *, ttl_seconds: float = _QUARANTINE_TTL_SECONDS) -> dict[str, str]:
+        """Load non-expired (<6h TTL) quarantined session records."""
+        if not self.quarantined_file.exists():
+            return {}
+        try:
+            raw = fast_json.loads(self.quarantined_file.read_bytes())
+        except Exception:
+            return {}
+
+        now_utc = clock.now()
+        active: dict[str, str] = {}
+        if isinstance(raw, list):
+            # Legacy list migration: stamp current time so entries expire in 6h
+            stamp = now_utc.isoformat()
+            for item in raw:
+                if isinstance(item, str) and item:
+                    active[item] = stamp
+            return active
+
+        if isinstance(raw, dict):
+            for s_file, ts_raw in raw.items():
+                if not isinstance(s_file, str) or not isinstance(ts_raw, str):
+                    continue
+                q_dt = _parse_iso_dt(ts_raw)
+                if q_dt is not None and 0.0 <= (now_utc - q_dt).total_seconds() < ttl_seconds:
+                    active[s_file] = ts_raw
+        return active
+
+    def _mark_quarantined(self, session_file: str) -> None:
+        """Quarantine an expired/blocked Twitter session with a 6h TTL timestamp."""
         quarantined = self._load_quarantined()
-        if session_file not in quarantined:
-            quarantined.append(session_file)
-            self.quarantined_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.quarantined_file, "w", encoding="utf-8") as f:
-                json.dump(quarantined, f, indent=4)
-        logger.warning(f"Quarantined session: {session_file}")
+        quarantined[session_file] = clock.now().isoformat()
+        self.quarantined_file.parent.mkdir(parents=True, exist_ok=True)
+        self.quarantined_file.write_bytes(fast_json.dumps_bytes(quarantined))
+        logger.warning(f"Quarantined session (6h TTL): {Path(session_file).name}")
 
     def _pick_session(self) -> Optional[str]:
         all_sessions = [str(p) for p in self.session_dir.glob("twitter_session*.json") if "poisoned" not in p.name]
@@ -61,17 +203,11 @@ class TwitterWatchScraper(BaseScraper):
         active = [s for s in all_sessions if s not in quarantined]
 
         if not active:
-            logger.error("No active Twitter sessions available! ALL sessions are quarantined.")
-            # Best-effort warning dispatch without creating competing event loops in worker threads
+            logger.error("No active Twitter sessions available! ALL sessions are quarantined or missing.")
             try:
-                import asyncio
+                running_loop = asyncio.get_running_loop()
 
-                try:
-                    running_loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    running_loop = None
-
-                async def _alert():
+                async def _alert() -> None:
                     try:
                         from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
@@ -84,18 +220,17 @@ class TwitterWatchScraper(BaseScraper):
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
-                if running_loop and running_loop.is_running():
+                if running_loop.is_running():
                     running_loop.create_task(_alert())
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             return None
 
-        rotation_state = {"available": active.copy(), "used": []}
-
+        rotation_state: dict[str, list[str]] = {"available": active.copy(), "used": []}
         if self.rotation_state_file.exists():
             try:
-                with open(self.rotation_state_file, "r", encoding="utf-8") as f:
-                    saved = json.load(f)
+                saved = fast_json.loads(self.rotation_state_file.read_bytes())
+                if isinstance(saved, dict):
                     rotation_state["available"] = [s for s in saved.get("available", []) if s in active]
                     rotation_state["used"] = [s for s in saved.get("used", []) if s in active]
             except Exception:
@@ -108,59 +243,58 @@ class TwitterWatchScraper(BaseScraper):
         chosen = random.choice(rotation_state["available"])
         rotation_state["available"].remove(chosen)
         rotation_state["used"].append(chosen)
-
-        with open(self.rotation_state_file, "w", encoding="utf-8") as f:
-            json.dump(rotation_state, f, indent=4)
-
+        self.rotation_state_file.write_bytes(fast_json.dumps_bytes(rotation_state))
         return chosen
 
-    def _load_cookies(self, session_file: str) -> Optional[Union[List[Dict[str, Any]], Dict[str, Any]]]:
+    def _load_cookies(self, session_file: str) -> Optional[List[dict[str, Any]]]:
+        """Load dict or list cookies normalized onto `.x.com` with `lang=en` enforced (no secret logging)."""
         try:
-            with open(session_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-
-            # Normalisasi dan penegakan bahasa Inggris (lang: en) di level memori runtime
-            if isinstance(data, dict):
-                data["lang"] = "en"
-            elif isinstance(data, list):
-                has_lang = False
-                for item in data:
-                    if isinstance(item, dict) and item.get("name") == "lang":
-                        item["value"] = "en"
-                        has_lang = True
-                if not has_lang:
-                    data.append({"name": "lang", "value": "en", "domain": ".x.com", "path": "/"})
-            return data
+            raw_data = fast_json.loads(Path(session_file).read_bytes())
+            if not raw_data:
+                return None
+            if isinstance(raw_data, dict):
+                raw_dict = dict(raw_data)
+                raw_dict["lang"] = "en"
+                norm = normalize_playwright_cookies(raw_dict, default_domain=".x.com")
+            elif isinstance(raw_data, list):
+                norm = normalize_playwright_cookies(raw_data, default_domain=".x.com")
+                if not norm:
+                    return None
+                for cookie in norm:
+                    if "twitter.com" in str(cookie.get("domain", "")):
+                        cookie["domain"] = ".x.com"
+                norm = [c for c in norm if c.get("name") != "lang"]
+                norm.append({"name": "lang", "value": "en", "domain": ".x.com", "path": "/", "secure": True})
+            else:
+                return None
+            return norm
         except Exception as e:
-            logger.error(f"Error loading cookies from {session_file}: {e}")
+            logger.error(f"Error loading cookies from {Path(session_file).name}: {type(e).__name__}")
             return None
-
-    def _parse_iso(self, iso_string: str) -> Optional[datetime]:
-        try:
-            return datetime.fromisoformat(iso_string.replace("Z", "+00:00"))
-        except Exception:
-            return None
-
-    def _get_url_hash(self, url: str) -> str:
-        return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
     @staticmethod
-    def _is_login_wall(page_obj: Any) -> bool:
-        url_str = str(getattr(page_obj, "url", "") or "").lower()
+    async def _is_login_wall(page: Any) -> bool:
+        url_str = str(getattr(page, "url", "") or "").lower()
         if "login" in url_str or "i/flow" in url_str:
             return True
-        sign_in_eles = page_obj.eles("text:Sign in to X", timeout=0.5)
-        return isinstance(sign_in_eles, list) and len(sign_in_eles) > 0
+        if hasattr(page, "locator"):
+            try:
+                loc = page.locator("text=Sign in to X")
+                if await loc.count() > 0:
+                    return True
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+        return False
 
-    def fetch_latest_tweets(self, max_age_minutes: int = 1440) -> List[ScrapedTweet]:
+    async def afetch_latest_tweets(self, max_age_minutes: int = 1440) -> List[ScrapedTweet]:
+        """Fetch latest English timeline tweets via stealth Playwright with isolated cookies."""
         loop_deadline = time.monotonic() + 65.0
         self.had_rendered_articles = False
         self.last_fetch_status = "init"
 
-        if not self.page:
+        if getattr(self, "is_closed", False):
             self.last_fetch_status = "no_browser"
             return []
-        page_obj: Any = self.page
 
         target_url = self.target_list_url
         if "lang=" not in target_url:
@@ -169,187 +303,133 @@ class TwitterWatchScraper(BaseScraper):
 
         tried_sessions: set[str] = set()
         max_session_attempts = 2
+        collected_tweets: List[ScrapedTweet] = []
 
-        for _attempt in range(max_session_attempts):
-            session_file = self._pick_session()
-            if not session_file or session_file in tried_sessions:
-                break
-            tried_sessions.add(session_file)
-
-            cookies = self._load_cookies(session_file)
-            if not cookies:
-                self._mark_quarantined(session_file)
-                continue
-
-            logger.info(f"Injecting cookies from {Path(session_file).name}...")
-            page_obj.get("https://x.com/robots.txt")
-            page_obj.set.cookies(cookies)
-
-            # Mirror any .twitter.com cookies onto .x.com and enforce lang=en
-            try:
-                if isinstance(cookies, list):
-                    for c_item in cookies:
-                        if isinstance(c_item, dict) and "twitter.com" in str(c_item.get("domain", "")):
-                            x_cookie = dict(c_item)
-                            x_cookie["domain"] = ".x.com"
-                            page_obj.set.cookies(x_cookie)
-                page_obj.set.cookies({"name": "lang", "value": "en", "domain": ".x.com", "path": "/"})
-                page_obj.set.cookies({"name": "lang", "value": "en", "domain": "x.com", "path": "/"})
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-
-            logger.info(f"Navigating to {target_url}")
-            page_obj.get(target_url)
-
-            # Periksa status login awal
-            if self._is_login_wall(page_obj):
-                logger.warning(f"Session {Path(session_file).name} expired/unauthorized. Quarantining and rotating...")
-                self._mark_quarantined(session_file)
-                continue
-
-            if page_obj.wait.ele_displayed("tag:article", timeout=20):
-                self.had_rendered_articles = True
-                self.last_fetch_status = "ok"
-                break
-
-            # Re-check login wall after SPA hydration / redirect during wait
-            if self._is_login_wall(page_obj):
-                logger.warning(
-                    f"Session {Path(session_file).name} redirected to login after hydration. Quarantining and rotating..."
-                )
-                self._mark_quarantined(session_file)
-                continue
-
-            logger.warning(
-                f"No articles rendered with session {Path(session_file).name} (possible rate limit); trying next session if available..."
-            )
-
-        if not self.had_rendered_articles:
-            self.last_fetch_status = "no_articles"
-            logger.info(f"TwitterWatchScraper: no articles rendered after trying {len(tried_sessions)} session(s).")
-            return []
-
-        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
-        collected_tweets = []
-        scrolls = 0
-        max_scrolls = 8
-        consecutive_old = 0
-
-        while scrolls < max_scrolls:
-            if getattr(self, "is_closed", False):
-                break
-            if time.monotonic() >= loop_deadline:
-                logger.info(
-                    f"Reached time budget (65s) in Twitter scroll loop with {len(collected_tweets)} tweets collected."
-                )
-                break
-            articles = page_obj.eles("tag:article")
-            for article in articles:
-                if getattr(self, "is_closed", False):
-                    break
-                if time.monotonic() >= loop_deadline:
-                    break
+        try:
+            controller = get_playwright_browser_controller()
+            async with controller.acquire_browser(priority="normal") as browser:
+                context = await browser.new_context(**build_stealth_context_kwargs())
                 try:
-                    html = article.html
-                    import re
+                    if hasattr(context, "add_init_script"):
+                        await context.add_init_script(STEALTH_INIT_SCRIPT)
+                    if hasattr(context, "route"):
 
-                    link_match = re.search(r'href="(/[^/]+/status/\d+)"', html)
-                    if not link_match:
-                        continue
+                        async def _route_handler(route: Any) -> None:
+                            await _guarded_context_route(route, DEFAULT_BLOCK_TYPES)
 
-                    permalink = link_match.group(1)
-                    full_url = permalink if permalink.startswith("http") else f"https://x.com{permalink}"
-                    if full_url in self.seen_urls:
-                        continue
+                        await context.route("**/*", _route_handler)
 
-                    try:
-                        soup = BeautifulSoup(html, "lxml")
-                    except Exception:
-                        soup = BeautifulSoup(html, "html.parser")
+                    page = await context.new_page()
 
-                    time_tag = soup.select_one("time")
-                    if not time_tag or not time_tag.has_attr("datetime"):
-                        continue
+                    for _attempt in range(max_session_attempts):
+                        if getattr(self, "is_closed", False) or time.monotonic() >= loop_deadline:
+                            break
+                        session_file = self._pick_session()
+                        if not session_file or session_file in tried_sessions:
+                            break
+                        tried_sessions.add(session_file)
 
-                    dt_attr = time_tag.get("datetime")
-                    if not dt_attr:
-                        continue
-                    dt_str = dt_attr if isinstance(dt_attr, str) else dt_attr[0] if dt_attr else ""
-                    tweet_time = self._parse_iso(dt_str)
-                    if not tweet_time or tweet_time < cutoff_time:
-                        consecutive_old += 1
-                        continue
+                        cookies = self._load_cookies(session_file)
+                        if not cookies:
+                            self._mark_quarantined(session_file)
+                            continue
 
+                        if hasattr(context, "clear_cookies"):
+                            await context.clear_cookies()
+                        if hasattr(context, "add_cookies"):
+                            await context.add_cookies(cookies)
+
+                        logger.info(f"Navigating to Twitter/X list via Playwright ({Path(session_file).name})...")
+                        await page.goto(target_url, wait_until="domcontentloaded", timeout=20000)
+
+                        if await self._is_login_wall(page):
+                            logger.warning(
+                                f"Session {Path(session_file).name} expired/unauthorized. Quarantining 6h..."
+                            )
+                            self._mark_quarantined(session_file)
+                            continue
+
+                        try:
+                            await page.wait_for_selector("article", timeout=20000)
+                            self.had_rendered_articles = True
+                            self.last_fetch_status = "ok"
+                            break
+                        except Exception:
+                            if await self._is_login_wall(page):
+                                logger.warning(
+                                    f"Session {Path(session_file).name} redirected to login after hydration. Quarantining 6h..."
+                                )
+                                self._mark_quarantined(session_file)
+                                continue
+                            logger.warning(
+                                f"No articles rendered with session {Path(session_file).name}; trying next session if available..."
+                            )
+
+                    if not self.had_rendered_articles:
+                        self.last_fetch_status = "no_articles"
+                        logger.info(
+                            f"TwitterWatchScraper: no articles rendered after trying {len(tried_sessions)} session(s)."
+                        )
+                        return []
+
+                    cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+                    scrolls = 0
+                    max_scrolls = 8
                     consecutive_old = 0
 
-                    # Handle pengguna
-                    user_name_block = soup.select_one('div[data-testid="User-Name"]')
-                    username = "unknown"
-                    if user_name_block:
-                        for text in user_name_block.stripped_strings:
-                            if text.startswith("@"):
-                                username = text.replace("@", "").lower()
+                    while scrolls < max_scrolls:
+                        if getattr(self, "is_closed", False) or time.monotonic() >= loop_deadline:
+                            break
+                        article_htmls: list[str] = []
+                        if hasattr(page, "evaluate"):
+                            raw_list = await page.evaluate(
+                                "() => Array.from(document.querySelectorAll('article')).map(a => a.outerHTML)"
+                            )
+                            if isinstance(raw_list, list):
+                                article_htmls = [str(h) for h in raw_list if h]
+                        for art_html in article_htmls:
+                            if getattr(self, "is_closed", False) or time.monotonic() >= loop_deadline:
                                 break
+                            tweet, is_old = await asyncio.to_thread(
+                                _parse_twitter_article_html,
+                                art_html,
+                                cutoff_time=cutoff_time,
+                                seen_urls=self.seen_urls,
+                            )
+                            if is_old:
+                                consecutive_old += 1
+                                continue
+                            if tweet is not None:
+                                consecutive_old = 0
+                                collected_tweets.append(tweet)
+                                self.seen_urls.add(tweet.url)
+                                if len(collected_tweets) >= self.max_fetch_limit:
+                                    break
 
-                    # Konteks Retweet
-                    is_retweet = False
-                    rt_context = None
-                    social_ctx = soup.select_one('div[data-testid="socialContext"]')
-                    if social_ctx:
-                        ctx_text = social_ctx.get_text(strip=True).lower()
-                        if any(kw in ctx_text for kw in ["reposted", "retweeted", "diposting ulang", "meretweet"]):
-                            is_retweet = True
-                            rt_context = social_ctx.get_text(strip=True)
-                        elif any(kw in ctx_text for kw in ["pinned", "disematkan"]):
-                            continue  # lewati tweet yang disematkan
-
-                    text_div = soup.select_one('div[data-testid="tweetText"]')
-                    content = text_div.get_text(separator="\n", strip=True) if text_div else ""
-                    if content:
-                        content = PromptInjectionScanner.sanitize_or_block(content, source="twitter_watch")
-                        content = content.replace("[", "(").replace("]", ")")
-
-                    media_urls: List[str] = []
-                    for photo in soup.select('div[data-testid="tweetPhoto"]'):
-                        img = photo.select_one("img")
-                        if img:
-                            src_attr = img.get("src")
-                            src_str = src_attr if isinstance(src_attr, str) else (src_attr[0] if src_attr else "")
-                            if src_str:
-                                media_urls.append(src_str)
-
-                    if not content and not media_urls:
-                        continue
-
-                    tweet = ScrapedTweet(
-                        id=self._get_url_hash(full_url),
-                        username=username,
-                        content=content,
-                        url=full_url,
-                        timestamp=tweet_time.isoformat(),
-                        is_retweet=is_retweet,
-                        retweet_context=rt_context,
-                        media_urls=media_urls,
-                    )
-
-                    collected_tweets.append(tweet)
-                    self.seen_urls.add(full_url)
-
-                    if len(collected_tweets) >= self.max_fetch_limit:
-                        break
-
-                except Exception as e:
-                    logger.debug(f"Error parsing article: {e}")
-
-            if len(collected_tweets) >= self.max_fetch_limit:
-                break
-
-            if consecutive_old > 5:
-                break
-
-            # Scroll halaman dengan variasi seperti manusia
-            page_obj.scroll.down(random.randint(400, 700))
-            time.sleep(random.uniform(1.0, 2.5))
-            scrolls += 1
+                        if len(collected_tweets) >= self.max_fetch_limit or consecutive_old > 5:
+                            break
+                        if hasattr(page, "evaluate"):
+                            await page.evaluate(f"window.scrollBy(0, {random.randint(400, 700)})")
+                        await asyncio.sleep(random.uniform(0.4, 0.9))
+                        scrolls += 1
+                finally:
+                    if hasattr(context, "clear_cookies"):
+                        try:
+                            await context.clear_cookies()
+                        except Exception:
+                            logging.getLogger("monika.suppressed").debug("suppressed")
+                    try:
+                        await context.close()
+                    except Exception as close_err:
+                        logger.debug(f"[TwitterWatch] Context close note: {close_err}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            self.last_fetch_status = "error"
+            logger.warning(f"TwitterWatchScraper failed cleanly: {err}")
+            return []
 
         return collected_tweets
+
+    def fetch_latest_tweets(self, max_age_minutes: int = 1440) -> List[ScrapedTweet]:
+        return run_coro_sync(lambda: self.afetch_latest_tweets(max_age_minutes=max_age_minutes))

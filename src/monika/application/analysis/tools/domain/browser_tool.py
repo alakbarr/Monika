@@ -3,75 +3,45 @@
 # ==============================================================================
 
 """
-Interactive Browser Automation Tool via DrissionPage.
+Interactive Browser Automation Tool via Consolidated Stealth Playwright.
 Provides real browser automation when web_search, scrapers, or HTTP read_url fail
 due to JavaScript rendering, Cloudflare Turnstile, complex SPAs, or interactive pages.
-
-Supported actions:
-- open: navigate to URL and wait for DOM load
-- extract: extract clean text or element text by CSS/XPath selector
-- click: click an element matching selector
-- type: type text into an input field matching selector
-- screenshot: capture full page screenshot to PNG and return path
-- close: terminate browser instance
 """
 
-import asyncio
+from __future__ import annotations
+
 import logging
-import os
-import time
 from pathlib import Path
+import time
 from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.bootstrap import resolve_port
+from monika.core.security.ssrf_guard import async_validate_request_url
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.Browser")
 
+_BROWSER_TOOL_SESSION_ID = "monika_browser_tool"
+
 
 class BrowserSessionManager:
-    """Manages active browser scraper session lifetime."""
+    """Manages active interactive browser tool session through PlaywrightBrowserController."""
 
-    active_scraper: Optional[Any] = None
-
-    @classmethod
-    def get_or_create(cls, headless: bool = True) -> Any:
-        if cls.active_scraper is not None:
-            try:
-                if cls.active_scraper.page:
-                    return cls.active_scraper
-            except Exception:
-                cls.active_scraper = None
-
-        cls.active_scraper = resolve_port("tool_runtime_port", ToolRuntimePort).create_browser_scraper(
-            headless=headless,
-            profile_name="monika_browser_tool",
-        )
-        return cls.active_scraper
+    session_id: str = _BROWSER_TOOL_SESSION_ID
 
     @classmethod
-    def close(cls) -> None:
-        if cls.active_scraper is not None:
-            try:
-                cls.active_scraper.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-            cls.active_scraper = None
+    def get_controller(cls) -> Any:
+        return resolve_port("tool_runtime_port", ToolRuntimePort).get_browser_controller()
 
     @classmethod
-    def reset(cls) -> None:
-        cls.close()
-
-
-def _get_or_create_browser(headless: bool = True) -> Any:
-    return BrowserSessionManager.get_or_create(headless=headless)
-
-
-def _close_browser() -> None:
-    BrowserSessionManager.close()
+    async def aclose(cls) -> None:
+        try:
+            await cls.get_controller().close_session(cls.session_id)
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 class BrowserActionInput(BaseModel):
@@ -84,56 +54,49 @@ class BrowserActionInput(BaseModel):
     headless: bool = Field(True, description="Run browser in headless mode (default True).")
 
 
-def _run_browser_action_sync(params: BrowserActionInput) -> Dict[str, Any]:
+@unified_tool_registry.register(
+    name="browser",
+    category="RESEARCH",
+    input_model=BrowserActionInput,
+)
+async def handle_browser_tool(params: BrowserActionInput, context: Optional[Any] = None) -> Dict[str, Any]:
+    """Execute interactive browser automation asynchronously via PlaywrightBrowserController."""
     action = params.action.lower().strip()
-
     if action == "close":
-        _close_browser()
+        await BrowserSessionManager.aclose()
         return {"status": "success", "message": "Browser session closed."}
 
-    scraper = _get_or_create_browser(headless=params.headless)
-    page = scraper.page
-    if not page:
-        return {"status": "error", "error": "Failed to initialize Chromium browser page."}
+    controller = BrowserSessionManager.get_controller()
+    session_id = BrowserSessionManager.session_id
 
     try:
         if action == "open":
             if not params.url:
                 return {"status": "error", "error": "Parameter 'url' is required for action 'open'."}
             try:
-                from monika.core.security.ssrf_guard import validate_request_url
-
-                safe_url = validate_request_url(params.url)
+                safe_url = await async_validate_request_url(params.url)
             except Exception as ssrf_err:
                 return {
                     "status": "error",
                     "error": f"SSRFProtectionViolation: URL '{params.url}' is blocked: {ssrf_err}",
                 }
-            success = scraper.navigate_with_fallback(safe_url, timeout=20)
-            if hasattr(page, "wait"):
-                page.wait(2)
-            title = getattr(page, "title", "")
+            page = await controller.get_or_open_page(session_id, safe_url)
+            if page is None:
+                return {"status": "error", "error": "Failed to initialize Playwright browser page."}
+            title = ""
+            if hasattr(page, "title"):
+                raw_title = page.title()
+                title = str((await raw_title) if hasattr(raw_title, "__await__") else raw_title)
             return {
-                "status": "success" if success else "warning",
+                "status": "success",
                 "action": "open",
                 "url": params.url,
                 "title": title,
-                "current_url": getattr(page, "url", params.url),
+                "current_url": getattr(page, "url", safe_url),
             }
 
-        elif action == "extract":
-            if params.selector:
-                ele = page.ele(params.selector)
-                if not ele:
-                    return {"status": "error", "error": f"Element not found for selector: '{params.selector}'"}
-                extracted = ele.text
-            else:
-                raw_text = getattr(page, "text", "") or ""
-                extracted = raw_text() if callable(raw_text) else raw_text
-
-            extracted_str = str(extracted or "")
-
-            # Truncate to safe token size
+        if action == "extract":
+            extracted_str = str((await controller.extract(session_id, selector=params.selector)) or "")
             return {
                 "status": "success",
                 "action": "extract",
@@ -142,29 +105,20 @@ def _run_browser_action_sync(params: BrowserActionInput) -> Dict[str, Any]:
                 "length": len(extracted_str),
             }
 
-        elif action == "click":
+        if action == "click":
             if not params.selector:
                 return {"status": "error", "error": "Parameter 'selector' is required for action 'click'."}
-            ele = page.ele(params.selector)
-            if not ele:
-                return {"status": "error", "error": f"Element not found for selector: '{params.selector}'"}
-            ele.click()
-            if hasattr(page, "wait"):
-                page.wait(1.5)
+            await controller.click(session_id, params.selector)
             return {
                 "status": "success",
                 "action": "click",
                 "selector": params.selector,
-                "current_url": getattr(page, "url", ""),
             }
 
-        elif action == "type":
+        if action == "type":
             if not params.selector or params.text is None:
                 return {"status": "error", "error": "Parameters 'selector' and 'text' are required for action 'type'."}
-            ele = page.ele(params.selector)
-            if not ele:
-                return {"status": "error", "error": f"Element not found for selector: '{params.selector}'"}
-            ele.input(params.text)
+            await controller.type_text(session_id, params.selector, params.text)
             return {
                 "status": "success",
                 "action": "type",
@@ -172,37 +126,23 @@ def _run_browser_action_sync(params: BrowserActionInput) -> Dict[str, Any]:
                 "typed_text": params.text,
             }
 
-        elif action == "screenshot":
+        if action == "screenshot":
             out_dir = Path("data/screenshots")
             out_dir.mkdir(parents=True, exist_ok=True)
-            ts = int(time.time())
-            filename = f"browser_{ts}.png"
+            filename = f"browser_{int(time.time())}.png"
             filepath = out_dir / filename
-            page.get_screenshot(path=str(filepath))
+            saved = await controller.screenshot(session_id, str(filepath))
             return {
                 "status": "success",
                 "action": "screenshot",
-                "file_path": str(filepath.resolve()),
+                "file_path": str(saved),
                 "filename": filename,
             }
 
-        else:
-            return {
-                "status": "error",
-                "error": f"Unknown action: '{action}'. Must be open, extract, click, type, screenshot, or close.",
-            }
-
+        return {
+            "status": "error",
+            "error": f"Unknown action: '{action}'. Must be open, extract, click, type, screenshot, or close.",
+        }
     except Exception as e:
         logger.error(f"Browser action '{action}' failed: {e}", exc_info=True)
         return {"status": "error", "action": action, "error": str(e)}
-
-
-@unified_tool_registry.register(
-    name="browser",
-    category="RESEARCH",
-    input_model=BrowserActionInput,
-)
-async def handle_browser_tool(params: BrowserActionInput, context: Optional[Any] = None) -> Dict[str, Any]:
-    """Execute browser automation action asynchronously in a worker thread."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _run_browser_action_sync, params)

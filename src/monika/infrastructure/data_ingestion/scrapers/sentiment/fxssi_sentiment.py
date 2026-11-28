@@ -4,7 +4,7 @@
 
 """
 FXSSI Current Ratio — Data posisi trader ritel untuk aset seperti XTIUSD.
-Menggunakan bounded SSRF-safe httpx HTTP fetch dan fallback DrissionPage melalui BaseScraper.
+Menggunakan bounded SSRF-safe async/sync HTTP pool dan stealth Playwright browser fallback.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import re
-import threading
 import time
 from typing import Any, Optional
 
@@ -24,7 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
 from monika.core.serialization import fast_json as json
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
+from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
+from monika.infrastructure.browser.stealth_helpers import run_coro_sync
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit
 from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
@@ -66,8 +66,6 @@ class FXSSISentimentFetcher:
         self.session = session
         self.url = "https://fxssi.com/tools/current-ratio"
         self.symbols = list(SYMBOL_ALIASES.keys())
-        self._scraper_lock = threading.Lock()
-        self._active_scraper: Optional[BaseScraper] = None
 
     async def _read_fresh_cached_sentiment(self, cfg_key: str) -> Optional[dict]:
         if not self.session:
@@ -87,20 +85,6 @@ class FXSSISentimentFetcher:
         except Exception as cache_err:
             logger.debug(f"FXSSI cache check failed: {cache_err}")
         return None
-
-    def _cleanup_active_scraper(self) -> None:
-        with self._scraper_lock:
-            scraper = self._active_scraper
-            self._active_scraper = None
-        if scraper is None:
-            return
-        try:
-            pid = getattr(scraper, "browser_pid", None)
-            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-                kill_process_tree(pid)
-            scraper.close()
-        except Exception as err:
-            logger.debug(f"FXSSI active scraper cleanup note: {err}")
 
     def _parse_html(self, html: str) -> dict:
         if not html or not str(html).strip():
@@ -235,32 +219,17 @@ class FXSSISentimentFetcher:
         html_text = self._decode_http_body(status, body)
         return await asyncio.to_thread(self._parse_html, html_text)
 
-    def _fetch_via_browser_sync(self) -> dict:
-        scraper = None
+    async def _afetch_via_browser(self) -> dict:
+        """Fallback browser stealth Playwright dengan parsing lxml di thread worker."""
         try:
-            logger.info("Fetching FXSSI Sentiment via browser fallback (load_mode=eager)...")
-            scraper = BaseScraper(
-                headless=self.headless, profile_name="fxssi", load_mode="eager", no_imgs=True, lazy=self.lazy
-            )
-            with self._scraper_lock:
-                self._active_scraper = scraper
-
-            scraper.navigate_with_fallback(
+            logger.info("Fetching FXSSI Sentiment via stealth Playwright fallback...")
+            controller = get_playwright_browser_controller()
+            html = await controller.fetch_page(
                 self.url,
-                wait_selector="css:.cur-rat-container, .sentiment-ratios, .cur-rat-pairs, #last-update",
-                timeout=20,
+                wait_selector=".cur-rat-container, .sentiment-ratios, .cur-rat-pairs, #last-update",
+                timeout_ms=20000,
             )
-            ratios = {}
-            if scraper.page:
-                page_obj: Any = scraper.page
-                try:
-                    page_obj.wait(1.5)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-                html = getattr(page_obj, "html", "") or ""
-                if html:
-                    ratios = self._parse_html(html)
-
+            ratios = await asyncio.to_thread(self._parse_html, html)
             if ratios:
                 return {
                     "source": "fxssi",
@@ -269,16 +238,11 @@ class FXSSISentimentFetcher:
                 }
             logger.warning("FXSSI Sentiment returned empty or failed to parse.")
             return {"error": "FXSSI returned empty or failed to parse."}
-
-        except Exception as e:
-            logger.warning(f"Error fetching FXSSI Sentiment: {e}")
-            return {"error": str(e)}
-        finally:
-            with self._scraper_lock:
-                if self._active_scraper is scraper:
-                    self._active_scraper = None
-            if scraper is not None:
-                scraper.close()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Error fetching FXSSI Sentiment: {exc}")
+            return {"error": str(exc)}
 
     def fetch_sync(self) -> dict:
         # 1. Coba jalur cepat HTTP langsung (SSR HTML)
@@ -296,8 +260,8 @@ class FXSSISentimentFetcher:
         except Exception as http_err:
             logger.debug(f"Direct HTTP fetch for FXSSI unviable ({http_err}); falling back to browser.")
 
-        # 2. Fallback browser DrissionPage dengan tracked active ref agar timeout dapat kill process tree
-        return self._fetch_via_browser_sync()
+        # 2. Fallback stealth Playwright browser via shared Semaphore(1)
+        return run_coro_sync(self._afetch_via_browser)
 
     async def fetch(self) -> dict:
         if clock.is_simulated():
@@ -367,14 +331,10 @@ class FXSSISentimentFetcher:
                         "fetched_at": clock.now().isoformat(),
                     }
                 else:
-                    result = await asyncio.to_thread(self._fetch_via_browser_sync)
+                    result = await self._afetch_via_browser()
         except TimeoutError, asyncio.TimeoutError:
-            self._cleanup_active_scraper()
             logger.warning("FXSSI sentiment scrape timed out (30s budget exceeded)")
             result = {"error": "Scrape timed out after 30s"}
-        except asyncio.CancelledError:
-            self._cleanup_active_scraper()
-            raise
 
         if self.session and "ratios" in result and result.get("ratios"):
             existing = (

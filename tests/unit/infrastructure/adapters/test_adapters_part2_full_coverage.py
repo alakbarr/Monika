@@ -367,7 +367,7 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         patch(
             "monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.TwitterWatchScraper", return_value="tw"
         ),
-        patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.kill_process_tree") as mock_kill,
+        patch("monika.infrastructure.sandboxes.win32_job.kill_process_tree") as mock_kill,
     ):
         assert sched.create_calendar_scraper("investing", lazy_browser=True, profile_name="p") == "inv"
         assert sched.create_calendar_scraper("investing", lazy_browser=False, profile_name=None) == "inv"
@@ -376,6 +376,13 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         assert sched.fetch_forexfactory_direct() == [{"e": 1}]
         assert sched.fetch_forexfactory_direct(max_cache_age=60, ignore_cache=True) == [{"e": 1}]
         assert sched.fetch_forexfactory_direct(max_cache_age=None, ignore_cache=True) == [{"e": 1}]
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.afetch_forexfactory_feed_direct",
+            new=AsyncMock(return_value=[{"ae": 1}]),
+        ):
+            assert await sched.afetch_forexfactory_direct() == [{"ae": 1}]
+            assert await sched.afetch_forexfactory_direct(max_cache_age=60, ignore_cache=True) == [{"ae": 1}]
+            assert await sched.afetch_forexfactory_direct(max_cache_age=None, ignore_cache=True) == [{"ae": 1}]
         assert sched.create_news_scraper("tradingview") == "tv"
         assert sched.create_news_scraper("kitco") == "kt"
         assert sched.create_news_scraper("fedwatch") == "fw"
@@ -510,7 +517,6 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         patch(
             "monika.infrastructure.browser.playwright_controller.get_playwright_browser_controller", return_value="pw"
         ),
-        patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.BaseScraper", return_value="bs"),
         patch(
             "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService",
             return_value=MagicMock(search=AsyncMock(return_value={"ok": True})),
@@ -543,7 +549,6 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         assert tr.get_lsp_service() == "lsp"
         assert tr.get_browser_controller() == "pw"
         assert tr.is_browser_session_error(Exception("x")) is False
-        assert tr.create_browser_scraper() == "bs"
         assert await tr.web_search(query="q") == {"ok": True}
         assert await tr.web_search(query="q2") == {"ok": True}
         assert await tr.web_read_url("https://x") == {"ok": True}

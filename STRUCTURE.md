@@ -1706,11 +1706,10 @@ Monika/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   └── twitter_watch.py
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── base_scraper.py
-│       │   │   │   ├── models.py
-│       │   │   │   └── profile_reaper.py
+│       │   │   │   └── models.py
 │       │   │   ├── sources/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _yahoo_chart.py
 │       │   │   │   ├── academic_search.py
 │       │   │   │   ├── bond_yields_fetcher.py
 │       │   │   │   ├── bps_stats.py
@@ -1915,6 +1914,8 @@ Monika/
 │       │   │   └── timesfm_engine.py
 │       │   ├── network/
 │       │   │   ├── __init__.py
+│       │   │   ├── _conditional_http.py
+│       │   │   ├── curl_cffi_client.py
 │       │   │   └── http_client_factory.py
 │       │   ├── notifications/
 │       │   │   ├── __init__.py
@@ -3566,7 +3567,6 @@ Monika/
 │   │   │   │   ├── test_error_taxonomy.py
 │   │   │   │   └── test_providers_and_cost_engine.py
 │   │   │   ├── data_ingestion/
-│   │   │   │   ├── test_base_scraper.py
 │   │   │   │   ├── test_calendar_finnhub.py
 │   │   │   │   ├── test_calendar_forexfactory.py
 │   │   │   │   ├── test_calendar_investing.py
@@ -3583,8 +3583,6 @@ Monika/
 │   │   │   │   ├── test_kitco_news.py
 │   │   │   │   ├── test_macro_fail_closed.py
 │   │   │   │   ├── test_prediction_market.py
-│   │   │   │   ├── test_profile_lock_concurrency.py
-│   │   │   │   ├── test_profile_reaper.py
 │   │   │   │   ├── test_rss_base.py
 │   │   │   │   ├── test_rss_bloomberg.py
 │   │   │   │   ├── test_rss_cnbc.py
@@ -3719,6 +3717,7 @@ Monika/
 │   │   │   ├── ml/
 │   │   │   │   └── test_ml_full_coverage.py
 │   │   │   ├── network/
+│   │   │   │   ├── test_curl_cffi_client.py
 │   │   │   │   ├── test_http_client_factory.py
 │   │   │   │   └── test_http_client_factory_full_coverage.py
 │   │   │   ├── notifications/
@@ -4110,4 +4109,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3639
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3638

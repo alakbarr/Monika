@@ -13,7 +13,6 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import re
-import threading
 from typing import Any, Optional
 
 import lxml.html as lxml_html
@@ -23,7 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from monika.core.primitives import clock
 from monika.core.security.ssrf_guard import SSRFViolationError
 from monika.core.serialization import fast_json
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
+from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
+from monika.infrastructure.browser.stealth_helpers import run_coro_sync
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit
 from monika.infrastructure.network.curl_cffi_client import CurlCffiClient
@@ -62,8 +62,6 @@ class MyFxBookSentimentFetcher:
         self.session = session
         self.url = "https://www.myfxbook.com/community/outlook"
         self.symbols = list(SYMBOL_ALIASES.keys())
-        self._scraper_lock = threading.Lock()
-        self._active_scraper: Optional[BaseScraper] = None
 
     async def _read_fresh_cached_sentiment(self, cfg_key: str) -> Optional[dict]:
         if not self.session:
@@ -83,20 +81,6 @@ class MyFxBookSentimentFetcher:
         except Exception as cache_err:
             logger.debug(f"MyFxBook cache check failed: {cache_err}")
         return None
-
-    def _cleanup_active_scraper(self) -> None:
-        with self._scraper_lock:
-            scraper = self._active_scraper
-            self._active_scraper = None
-        if scraper is None:
-            return
-        try:
-            pid = getattr(scraper, "browser_pid", None)
-            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-                kill_process_tree(pid)
-            scraper.close()
-        except Exception as err:
-            logger.debug(f"MyFxBook active scraper cleanup note: {err}")
 
     def _parse_html(self, html: str) -> dict:
         if not html or not str(html).strip():
@@ -160,47 +144,29 @@ class MyFxBookSentimentFetcher:
             return None
         return {"source": "myfxbook", "ratios": ratios, "fetched_at": clock.now().isoformat()}
 
-    def fetch_sync(self) -> dict:
-        result: dict[str, Any] = {"error": "Failed to extract MyFxBook data"}
-        ratios = {}
-        scraper = None
-
+    async def _afetch_via_browser(self) -> dict:
+        """Fetch MyFxBook sentiment HTML via consolidated stealth Playwright controller."""
         try:
-            logger.info("Fetching MyFxBook Sentiment via DrissionPage BaseScraper...")
-            scraper = BaseScraper(headless=self.headless, profile_name="myfxbook", lazy=self.lazy)
-            with self._scraper_lock:
-                self._active_scraper = scraper
-            if scraper and getattr(scraper, "page", None) is None and hasattr(scraper, "ensure_browser"):
-                scraper.ensure_browser()
-            if not scraper or not scraper.page:
-                return {"error": "Failed to initialize scraper browser"}
-
-            success = scraper.navigate_with_fallback(
-                self.url, wait_selector="css:table.tooltip-bg, table.table-bordered, table", timeout=25
+            logger.info("Fetching MyFxBook Sentiment via stealth Playwright fallback...")
+            controller = get_playwright_browser_controller()
+            html = await controller.fetch_page(
+                self.url,
+                wait_selector="table.tooltip-bg, table.table-bordered, table",
+                timeout_ms=25000,
             )
-            if success and scraper.page:
-                page_obj: Any = scraper.page
-                page_obj.wait(3)
-                html = page_obj.html
-                ratios = self._parse_html(html)
-
+            ratios = await asyncio.to_thread(self._parse_html, html)
             if ratios:
-                result = {"source": "myfxbook", "ratios": ratios, "fetched_at": clock.now().isoformat()}
-            else:
-                result = {"error": "All MyFxBook extraction methods failed or returned empty"}
-                logger.warning("All MyFxBook extraction methods failed or returned empty")
+                return {"source": "myfxbook", "ratios": ratios, "fetched_at": clock.now().isoformat()}
+            logger.warning("All MyFxBook extraction methods failed or returned empty")
+            return {"error": "All MyFxBook extraction methods failed or returned empty"}
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Error fetching MyFxBook Sentiment: {exc}")
+            return {"error": str(exc)}
 
-        except Exception as e:
-            logger.warning(f"Error fetching MyFxBook Sentiment: {e}")
-            result = {"error": str(e)}
-        finally:
-            with self._scraper_lock:
-                if self._active_scraper is scraper:
-                    self._active_scraper = None
-            if scraper:
-                scraper.close()
-
-        return result
+    def fetch_sync(self) -> dict:
+        return run_coro_sync(self._afetch_via_browser)
 
     async def fetch(self) -> dict:
         if clock.is_simulated():
@@ -266,14 +232,10 @@ class MyFxBookSentimentFetcher:
         else:
             try:
                 async with asyncio.timeout(30.0):
-                    result = await asyncio.to_thread(self.fetch_sync)
+                    result = await self._afetch_via_browser()
             except TimeoutError, asyncio.TimeoutError:
-                self._cleanup_active_scraper()
                 logger.warning("MyFxBook sentiment scrape timed out (30s budget exceeded)")
                 result = {"error": "Scrape timed out after 30s"}
-            except asyncio.CancelledError:
-                self._cleanup_active_scraper()
-                raise
 
         if self.session and "ratios" in result and result["ratios"]:
             existing = (

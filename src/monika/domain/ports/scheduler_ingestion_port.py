@@ -46,6 +46,15 @@ class SchedulerIngestionPort(Protocol):
         """Fetch economic calendar events directly from the fast HTTP ForexFactory feed."""
         ...
 
+    async def afetch_forexfactory_direct(
+        self,
+        *,
+        max_cache_age: Optional[int] = None,
+        ignore_cache: bool = False,
+    ) -> list[object]:
+        """Async HTTP fetch of economic calendar events directly from the ForexFactory feed."""
+        ...
+
     def create_news_scraper(
         self,
         source: str,

@@ -1,12 +1,49 @@
 """Unit tests for ActiveCalendarPoller."""
 
-from unittest.mock import AsyncMock, MagicMock
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from tests.conftest import create_mock_async_session
 from monika.application.scheduler.active_calendar_poller import ActiveCalendarPoller
 
 
 class TestActiveCalendarPoller:
+    @pytest.mark.asyncio
+    async def test_poll_for_events_async_investing_without_close_branch(self):
+        poller = ActiveCalendarPoller(settings={})
+        poller.running = True
+        poller.poll_interval = 0.0
+
+        async def _afetch(_fast, priority="normal"):
+            poller.running = False
+            assert priority == "release_critical"
+            return [SimpleNamespace(event_name="US CPI YoY", actual="3.2%", forecast="3.0%", previous="2.9%")]
+
+        from monika.core.container import get_container
+        from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+
+        fake_inv = SimpleNamespace(afetch_events=_afetch)
+        fake_store = MagicMock(spec=SchedulerMarketStorePort)
+        fake_store.list_high_impact_calendar_at = AsyncMock(
+            return_value=[SimpleNamespace(id=1, event_name="US CPI YoY", actual=None)]
+        )
+        fake_store.update_calendar_actuals = AsyncMock(return_value=[])
+        fake_ing = MagicMock(spec=SchedulerIngestionPort)
+        fake_ing.create_calendar_scraper = MagicMock(return_value=fake_inv)
+        fake_ing.fetch_forexfactory_direct = MagicMock(return_value=[])
+        fake_ing.create_macro_fetcher = MagicMock(return_value=None)
+
+        get_container().register("scheduler_market_store", fake_store)
+        get_container().register("scheduler_ingestion_port", fake_ing)
+        with patch(
+            "monika.application.scheduler.active_calendar_poller.get_session",
+            return_value=create_mock_async_session(),
+        ):
+            await poller._poll_for_events(datetime.now(timezone.utc) - timedelta(seconds=1))
+        fake_store.update_calendar_actuals.assert_awaited_once()
+
     @pytest.mark.asyncio
     async def test_generate_pseudo_news_suppresses_breaking_when_post_release_analyzer_active(self):
         """Verify pseudo-news gets impact='HIGH' and does not trigger news_watcher when post_release_analyzer is active."""

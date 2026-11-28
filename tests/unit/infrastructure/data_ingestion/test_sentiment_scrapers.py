@@ -129,35 +129,30 @@ async def test_fred_series_mapping():
     assert fetcher._fetch_treasury_series.call_count == 3
 
 
-def test_base_scraper_is_cloudflare_challenge_multilingual():
-    """Test BaseScraper._is_cloudflare_challenge recognizes Indonesian and English titles."""
-    from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+def test_stealth_helpers_locale_and_cookie_normalization():
+    """Test stealth_helpers enforces en-US context args and cookie normalization."""
+    from monika.infrastructure.browser.stealth_helpers import (
+        build_stealth_context_kwargs,
+        normalize_playwright_cookies,
+    )
 
-    scraper = BaseScraper.__new__(BaseScraper)
-    scraper.page = MagicMock()
-
-    for sample_title in [
-        "Just a moment...",
-        "Tunggu sebentar...",
-        "Attention Required! | Cloudflare",
-        "Pemeriksaan keamanan",
-    ]:
-        scraper.page.title = sample_title
-        assert scraper._is_cloudflare_challenge() is True
-
-    scraper.page.title = "Forex Sentiment | Myfxbook"
-    scraper.page.ele.return_value = None
-    assert scraper._is_cloudflare_challenge() is False
+    kwargs = build_stealth_context_kwargs()
+    assert kwargs["locale"] == "en-US"
+    assert "en-US" in kwargs["extra_http_headers"]["Accept-Language"]
+    cookies = normalize_playwright_cookies({"auth_token": "abc"}, default_domain=".x.com")
+    assert cookies[0]["domain"] == ".x.com"
 
 
 def test_myfxbook_fetch_sync_error_resilience():
-    """Test MyFxBookSentimentFetcher.fetch_sync handles browser failure without unhandled crash."""
+    """Test MyFxBookSentimentFetcher.fetch_sync handles Playwright failure without unhandled crash."""
     from unittest.mock import patch
 
     fetcher = MyFxBookSentimentFetcher(session=MagicMock())
+    fake_ctrl = MagicMock()
+    fake_ctrl.fetch_page = AsyncMock(side_effect=Exception("Playwright connection failed 127.0.0.1:16944"))
     with patch(
-        "monika.infrastructure.data_ingestion.scrapers.sentiment.myfxbook_sentiment.BaseScraper",
-        side_effect=Exception("浏览器连接失败。 127.0.0.1:16944"),
+        "monika.infrastructure.data_ingestion.scrapers.sentiment.myfxbook_sentiment.get_playwright_browser_controller",
+        return_value=fake_ctrl,
     ):
         res = fetcher.fetch_sync()
         assert "error" in res
@@ -292,16 +287,15 @@ def test_fxssi_fetch_via_http_success():
 
 
 def test_fxssi_fetch_sync_falls_back_to_browser_on_http_failure():
-    """Verify FXSSISentimentFetcher falls back to browser if HTTP fails and parses page HTML."""
+    """Verify FXSSISentimentFetcher falls back to Playwright if HTTP fails and parses page HTML."""
     fetcher = FXSSISentimentFetcher(session=MagicMock())
 
-    # Mock HTTP failure -> falls back to browser scraper
+    # Mock HTTP failure -> falls back to Playwright controller
     with patch(
         "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.fetch_public_url_sync",
         side_effect=RuntimeError("Cloudflare blocked"),
     ):
-        mock_page = MagicMock()
-        mock_page.html = """
+        sample_html = """
         <html><body>
             <div class="cur-rat-container">
                 <div class="cur-rat-cur-pair" data-filter="EURUSD">
@@ -313,16 +307,15 @@ def test_fxssi_fetch_sync_falls_back_to_browser_on_http_failure():
             </div>
         </body></html>
         """
-        mock_scraper = MagicMock()
-        mock_scraper.page = mock_page
-        mock_scraper.navigate_with_fallback.return_value = False  # selector wait timed out
+        fake_ctrl = MagicMock()
+        fake_ctrl.fetch_page = AsyncMock(return_value=sample_html)
 
         with patch(
-            "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.BaseScraper",
-            return_value=mock_scraper,
+            "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.get_playwright_browser_controller",
+            return_value=fake_ctrl,
         ):
             res = fetcher.fetch_sync()
             assert res.get("source") == "fxssi"
             assert "EURUSD" in res.get("ratios", {})
             assert res["ratios"]["EURUSD"]["long_percent"] == 52.0
-            mock_scraper.close.assert_called_once()
+            fake_ctrl.fetch_page.assert_awaited_once()

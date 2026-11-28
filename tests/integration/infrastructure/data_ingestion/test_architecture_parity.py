@@ -411,11 +411,11 @@ def test_data_ingestion_layer_identity_and_parity():
 
     assert shim_cb.DataFeedCircuitBreaker is canon_cb.DataFeedCircuitBreaker
 
-    # 2. Scrapers identity
-    import monika.infrastructure.data_ingestion.scrapers.base_scraper as shim_bs
-    import monika.infrastructure.data_ingestion.scrapers.base_scraper as canon_bs
+    # 2. Browser controller identity
+    import monika.infrastructure.browser as shim_bs
+    import monika.infrastructure.browser.playwright_controller as canon_bs
 
-    assert shim_bs.BaseScraper is canon_bs.BaseScraper
+    assert shim_bs.PlaywrightBrowserController is canon_bs.PlaywrightBrowserController
 
     import monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch as shim_fw
     import monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch as canon_fw

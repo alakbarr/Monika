@@ -4978,6 +4978,7 @@
     - `create_macro_fetcher(source_name: str, tx: object) -> object` - *Instantiate a named macro/sentiment data fetcher or macro trigger router bound to `tx`.*
     - `create_calendar_scraper(source: str) -> object` - *Instantiate an economic calendar scraper ('investing', 'forexfactory', 'finnhub').*
     - `fetch_forexfactory_direct() -> list[object]` - *Fetch economic calendar events directly from the fast HTTP ForexFactory feed.*
+    - `async afetch_forexfactory_direct() -> list[object]` - *Async HTTP fetch of economic calendar events directly from the ForexFactory feed.*
     - `create_news_scraper(source: str) -> object` - *Instantiate a browser/API scraper ('tradingview', 'kitco', 'fedwatch', 'twitter').*
     - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]` - *Return `(name, scraper_class)` pairs for enabled RSS news feeds.*
     - `kill_scraper_process_tree(pid: int) -> None` - *Forcibly terminate a lingering browser scraper process tree by PID.*
@@ -5365,7 +5366,6 @@
     - `get_lsp_service() -> object`
     - `get_browser_controller() -> object`
     - `is_browser_session_error(exc: BaseException) -> bool`
-    - `create_browser_scraper() -> object`
     - `async web_search() -> object`
     - `async web_read_url(url: str) -> dict[str, object]`
     - `load_gui_automation_module() -> Optional[object]`
@@ -9273,16 +9273,15 @@
   - `async handle_browser_session_snapshot(params: BrowserSessionSnapshotInput, context: Optional[Any]) -> str`: Inspect the current compressed DOM and page state of an active browser session.
   - `async handle_browser_session_close(params: BrowserSessionCloseInput, context: Optional[Any]) -> str`: Terminate and clear an active browser session.
 
-#### `browser_tool.py` - *Interactive Browser Automation Tool via DrissionPage.*
+#### `browser_tool.py` - *Interactive Browser Automation Tool via Consolidated Stealth Playwright.*
 - **Path**: [`src/monika/application/analysis/tools/domain/browser_tool.py`](src/monika/application/analysis/tools/domain/browser_tool.py)
 - **Classes**:
-  - `class BrowserSessionManager`: Manages active browser scraper session lifetime.
-    - `get_or_create(headless: bool) -> Any`
-    - `close() -> None`
-    - `reset() -> None`
+  - `class BrowserSessionManager`: Manages active interactive browser tool session through PlaywrightBrowserController.
+    - `get_controller() -> Any`
+    - `async aclose() -> None`
   - `class BrowserActionInput(BaseModel)`
 - **Top-Level Functions**:
-  - `async handle_browser_tool(params: BrowserActionInput, context: Optional[Any]) -> Dict[str, Any]`: Execute browser automation action asynchronously in a worker thread.
+  - `async handle_browser_tool(params: BrowserActionInput, context: Optional[Any]) -> Dict[str, Any]`: Execute interactive browser automation asynchronously via PlaywrightBrowserController.
 
 #### `clarify_tool.py` - *Interactive Clarification Tool.*
 - **Path**: [`src/monika/application/analysis/tools/domain/clarify_tool.py`](src/monika/application/analysis/tools/domain/clarify_tool.py)
@@ -13811,6 +13810,7 @@
     - `create_macro_fetcher(source_name: str, tx: object) -> object`
     - `create_calendar_scraper(source: str) -> object`
     - `fetch_forexfactory_direct() -> list[object]`
+    - `async afetch_forexfactory_direct() -> list[object]`
     - `create_news_scraper(source: str) -> object`
     - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]`
     - `kill_scraper_process_tree(pid: int) -> None`
@@ -13844,7 +13844,6 @@
     - `get_lsp_service() -> object`
     - `get_browser_controller() -> object`
     - `is_browser_session_error(exc: BaseException) -> bool`
-    - `create_browser_scraper() -> object`
     - `async web_search() -> object`
     - `async web_read_url(url: str) -> dict[str, object]`
     - `load_gui_automation_module() -> Optional[object]`
@@ -14425,18 +14424,24 @@
     - `to_dict() -> Dict[str, Any]`
   - `class PlaywrightUnavailableError(RuntimeError)`: Raised fail-closed when Playwright or a live browser session is unavailable.
   - `class BrowserSessionError(SSRFViolationError)`: Raised fail-closed when a browser session URL violates zero-trust navigation policy.
-  - `class PlaywrightBrowserController`: Real Playwright browser session controller with strict zero-trust SSRF & schema isolation.
-    - `__init__() -> None`
+  - `class PlaywrightBrowserController`: Consolidated single-profile stealth Playwright controller with SSRF proxy, priority lock & idle reaper.
+    - `__init__(idle_ttl_seconds: float) -> None`
+    - `async acquire_browser(priority: Literal['release_critical', 'normal']) -> AsyncIterator[Any]` - *Serialize access through the single Chromium tree with `release_critical` priority preemption.*
+    - `async prune_idle() -> bool` - *Close idle browser + SSRF proxy when no interactive page or active operation is held.*
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
+    - `async fetch_page(url: str) -> str` - *Fetch SSRF-validated HTML via an isolated ephemeral Playwright context under Semaphore(1).*
     - `resolve_selector(session_id: str, selector: str) -> str` - *Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered.*
+    - `async extract(session_id: str, selector: Optional[str]) -> str` - *Extract clean text content from an active session page or optional CSS/XPath/ARIA selector.*
+    - `async screenshot(session_id: str, path: str) -> str` - *Capture full-page PNG screenshot after temporarily allowing stylesheet/image loads.*
     - `async click(session_id: str, selector: str) -> bool`
     - `async type_text(session_id: str, selector: str, text: str) -> bool`
     - `async close_session(session_id: str) -> bool`
-    - `async close() -> None` - *Close all pages, Chromium browser, Playwright driver, and SSRF proxy.*
+    - `async close() -> None` - *Close all pages, stealth Chromium browser, Playwright driver, confined Job/PIDs, and SSRF proxy.*
     - `build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Assign compact sequential ARIA refs (`e1`, `e2`, ...) to interactive elements.*
     - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Validate `url`, navigate session page to it, and return a semantic snapshot.*
     - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Return semantic snapshot of an active browser session page, or None.*
 - **Top-Level Functions**:
+  - `peek_playwright_browser_controller() -> Optional[PlaywrightBrowserController]`: Return active PlaywrightBrowserController instance if already created, without initializing.
   - `get_playwright_browser_controller() -> PlaywrightBrowserController`: Return shared PlaywrightBrowserController instance.
 
 #### `ssrf_proxy.py` - *Localhost SSRF-Enforcing HTTP/CONNECT Proxy for Playwright Browser Isolation.*
@@ -14541,22 +14546,6 @@
 #### `__init__.py` - *Data ingestion scrapers subpackage.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/__init__.py)
 
-#### `base_scraper.py`
-- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/base_scraper.py`](src/monika/infrastructure/data_ingestion/scrapers/base_scraper.py)
-- **Classes**:
-  - `class ProfileLock`: Thread-safe synchronization primitive for browser user data directories.
-    - `__init__(name: str)`
-    - `is_locked() -> bool`
-    - `acquire(blocking: bool, timeout: float) -> bool`
-    - `release(force: bool, expected_owner: Optional[int]) -> None`
-  - `class BaseScraper`
-    - `__init__(headless, profile_name, load_mode, ...)`
-    - `ensure_browser()` - *Ensures the browser is booted up, acquiring locks if needed.*
-    - `navigate_with_fallback(url: str, wait_selector: Optional[str], disable_fallback: bool, ...) -> bool` - *Mencoba navigasi ke URL. Jika terdeteksi Cloudflare challenge atau pemblokiran,*
-    - `close()`
-- **Top-Level Functions**:
-  - `kill_process_tree(pid: Optional[int]) -> bool`: Terminates a process and all its children/descendants.
-
 #### `models.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/models.py`](src/monika/infrastructure/data_ingestion/scrapers/models.py)
 - **Classes**:
@@ -14566,14 +14555,6 @@
   - `class FedProbability`
   - `class FedMeeting`
   - `class ScraperFetchError(RuntimeError)`: Raised when an upstream scraper fails to fetch or parse required data.
-
-#### `profile_reaper.py`
-- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/profile_reaper.py`](src/monika/infrastructure/data_ingestion/scrapers/profile_reaper.py)
-- **Classes**:
-  - `class BrowserProfileReaper`: Automated Browser Profile Cache Reaper & Disk Hygiene Sanitizer.
-    - `get_profiles_dir() -> Path`
-    - `prune_profile_caches(max_cache_size_mb: float, profile_name: Optional[str]) -> int` - *Scans browser profile directories and prunes disposable cache subdirectories*
-    - `prune_stale_test_profiles(max_age_days: float) -> int` - *Purges test_*, debug_*, bench_*, and trace_* directories older than max_age_days.*
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/calendar` <a id="folder-srcmonikainfrastructuredataingestionscraperscalendar"></a>
 
@@ -14593,10 +14574,12 @@
 #### `calendar_forexfactory.py` - *ForexFactory economic calendar and FairEconomy JSON feed scraper.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_forexfactory.py`](src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_forexfactory.py)
 - **Classes**:
-  - `class ForexFactoryCalendarScraper(BaseScraper)`
-    - `__init__(headless, profile_name, lazy)`
+  - `class ForexFactoryCalendarScraper`: Pure HTTP Fail-Closed ForexFactory / FairEconomy economic calendar scraper (zero browser).
+    - `__init__(headless: bool, profile_name: Optional[str], lazy: bool)`
+    - `close() -> None`
     - `fetch_feed_events(max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]` - *Mengambil peristiwa kalender ekonomi langsung dari feed resmi FairEconomy / ForexFactory JSON.*
     - `fetch_events(prefer_feed: bool, max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]`
+    - `async afetch_events(prefer_feed: bool, max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]` - *Async HTTP-only calendar fetch returning [] fail-closed on upstream failure.*
 - **Top-Level Functions**:
   - `fetch_forexfactory_feed_direct(max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]`: Lightweight zero-browser helper to fetch and parse FairEconomy JSON calendar feed.
   - `async afetch_forexfactory_feed_direct(max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]`: Async zero-browser helper fetching FairEconomy JSON feed via pooled HttpClientFactory
@@ -14604,13 +14587,14 @@
 #### `calendar_investing.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_investing.py`](src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_investing.py)
 - **Classes**:
-  - `class InvestingCalendarScraper(BaseScraper)`
+  - `class InvestingCalendarScraper`: Stealth Playwright Investing.com economic calendar scraper with shared 15m cache & FF fallback.
     - `__init__(headless: bool, profile_name: Optional[str], lazy_browser: bool)`
-    - `cleanup_profile_cache_bloat(profile_name: Optional[str]) -> int` - *Membersihkan cache HTTP dan GPU browser sementara jika ukurannya melebihi 100MB,*
-    - `ensure_browser() -> Any` - *Inisialisasi proses browser Chromium sesuai kebutuhan saat lazy_browser=True.*
-    - `clear_cache() -> None` - *Membersihkan seluruh cache kalender (in-memory dan disk).*
-    - `get_cached_events(fast_mode: bool, time_filter: Optional[str]) -> Optional[List[CalendarEvent]]` - *Mengambil data event kalender dari cache (memory atau disk) tanpa membuka Chromium.*
-    - `save_cached_events(fast_mode: bool, time_filter: Optional[str], events: List[CalendarEvent]) -> None` - *Menyimpan data event kalender ke cache memori bersama dan file disk secara atomik.*
+    - `close() -> None`
+    - `cleanup_profile_cache_bloat(profile_name: Optional[str]) -> int` - *Prune disposable legacy browser profile caches if cumulative size exceeds 100 MB.*
+    - `clear_cache() -> None` - *Clear both in-memory and on-disk calendar caches.*
+    - `get_cached_events(fast_mode: bool, time_filter: Optional[str]) -> Optional[List[CalendarEvent]]` - *Read fresh (<15m) calendar events from memory or disk cache without launching Chromium.*
+    - `save_cached_events(fast_mode: bool, time_filter: Optional[str], events: List[CalendarEvent]) -> None` - *Atomically persist calendar events to memory and disk cache.*
+    - `async afetch_events(fast_mode: bool, time_filter: Optional[str], force_refresh: bool) -> List[CalendarEvent]` - *Fetch Investing.com economic calendar via consolidated stealth Playwright with FF failover.*
     - `fetch_events(fast_mode: bool, time_filter: Optional[str], force_refresh: bool) -> List[CalendarEvent]`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/macro` <a id="folder-srcmonikainfrastructuredataingestionscrapersmacro"></a>
@@ -14638,8 +14622,10 @@
 #### `cme_fedwatch.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/cme_fedwatch.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/cme_fedwatch.py)
 - **Classes**:
-  - `class FedWatchScraper(BaseScraper)`
-    - `__init__(headless)`
+  - `class FedWatchScraper`: CME FedWatch tool scraper backed by consolidated stealth Playwright + lxml.html.
+    - `__init__(headless: bool)`
+    - `close() -> None`
+    - `async afetch_probabilities() -> List[FedMeeting]` - *Fetch CME FedWatch meeting probabilities asynchronously via stealth Playwright.*
     - `fetch_probabilities() -> List[FedMeeting]`
 
 #### `generic_gov_stats_fetcher.py` - *Generic Government Macro Statistics Fetcher (Async).*
@@ -14786,8 +14772,9 @@
 #### `tradingview_news.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/tradingview_news.py`](src/monika/infrastructure/data_ingestion/scrapers/news/tradingview_news.py)
 - **Classes**:
-  - `class TradingViewNewsScraper(BaseScraper)`: TradingView financial news scraper: HTTP-API first with gated dormant browser fallback.
+  - `class TradingViewNewsScraper`: TradingView financial news scraper: HTTP-API first with gated dormant stealth Playwright fallback.
     - `__init__(headless, profile_name, watchlist_id: Optional[str], ...)`
+    - `close() -> None`
     - `reset_http_failure_count() -> None` - *Reset consecutive HTTP API failure counter.*
     - `fetch_news(limit: int, fetch_full_content: bool, raise_on_error: bool) -> List[ScrapedNews]`
     - `async afetch_news(limit: int, fetch_full_content: bool, raise_on_error: bool) -> List[ScrapedNews]` - *Async TradingView news fetch using pooled HTTP-API first and gated dormant browser fallback.*
@@ -14829,14 +14816,25 @@
 #### `twitter_watch.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py`](src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py)
 - **Classes**:
-  - `class TwitterWatchScraper(BaseScraper)`
-    - `__init__(headless, list_url)`
+  - `class TwitterWatchScraper`: X/Twitter list timeline scraper powered by stealth Playwright, clear_cookies, and 6h TTL quarantine.
+    - `__init__(headless: bool, list_url: Optional[str])`
+    - `close() -> None`
+    - `async afetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]` - *Fetch latest English timeline tweets via stealth Playwright with isolated cookies.*
     - `fetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/sources` <a id="folder-srcmonikainfrastructuredataingestionsources"></a>
 
 #### `__init__.py` - *Data Sources Package — Structured Market & Macro Data Ingestion.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/__init__.py`](src/monika/infrastructure/data_ingestion/sources/__init__.py)
+
+#### `_yahoo_chart.py` - *Shared Yahoo Finance Chart v8 async and isolated-sync HTTP helpers.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/sources/_yahoo_chart.py`](src/monika/infrastructure/data_ingestion/sources/_yahoo_chart.py)
+- **Top-Level Functions**:
+  - `extract_yahoo_price_and_prev_close(result_item: dict[str, Any]) -> Optional[tuple[float, float]]`: Extract `(current_price, previous_close)` from a Yahoo Finance v8 chart result dict.
+  - `async fetch_yahoo_chart_result(ticker: str) -> Optional[dict[str, Any]]`: Fetch first Yahoo Chart v8 result dict via pooled async `fetch_with_retry`.
+  - `fetch_yahoo_chart_result_sync(ticker: str) -> Optional[dict[str, Any]]`: Fetch first Yahoo Chart v8 result dict synchronously via isolated SSRF-safe pool.
+  - `chart_result_to_close_records(result_item: dict[str, Any]) -> list[tuple[int, float]]`: Extract non-null `(timestamp_sec, close)` tuples from a Yahoo Chart v8 result dict.
+  - `async fetch_yahoo_latest_close(ticker: str) -> Optional[float]`: Return latest positive close price from Yahoo Chart v8 without spawning threads.
 
 #### `academic_search.py` - *Academic Paper Search Client.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/academic_search.py`](src/monika/infrastructure/data_ingestion/sources/academic_search.py)
@@ -17181,6 +17179,22 @@
 #### `__init__.py`
 - **Path**: [`src/monika/infrastructure/network/__init__.py`](src/monika/infrastructure/network/__init__.py)
 
+#### `_conditional_http.py` - *In-memory ETag / Last-Modified conditional header cache for HttpClientFactory.*
+- **Path**: [`src/monika/infrastructure/network/_conditional_http.py`](src/monika/infrastructure/network/_conditional_http.py)
+- **Classes**:
+  - `class ConditionalHeaderCache`: Bounded in-memory ETag / Last-Modified cache (never persisted to SQLite WAL).
+    - `__init__(maxsize: int, ttl_seconds: float) -> None`
+    - `apply_headers(url: str, headers: dict[str, str]) -> None` - *Attach cached conditional validators when not already supplied by caller.*
+    - `store_from_response(url: str, resp_headers: Mapping[str, str]) -> None` - *Persist response ETag / Last-Modified validators strictly in memory.*
+
+#### `curl_cffi_client.py` - *SSRF-enforcing async curl_cffi client routed strictly through SSRFEnforcingProxy.*
+- **Path**: [`src/monika/infrastructure/network/curl_cffi_client.py`](src/monika/infrastructure/network/curl_cffi_client.py)
+- **Classes**:
+  - `class CurlCffiClient`: Async curl_cffi TLS-impersonating client pinned strictly to SSRFEnforcingProxy.
+    - `__init__() -> None`
+    - `async close() -> None` - *Stop the dedicated SSRFEnforcingProxy and release loopback sockets cleanly.*
+    - `async fetch_public_url(url: str) -> tuple[int, str, bytes]` - *Fetch public URL with TLS impersonation routed strictly through SSRFEnforcingProxy.*
+
 #### `http_client_factory.py` - *High-Performance, Connection-Pooled Asynchronous HTTP Client Factory.*
 - **Path**: [`src/monika/infrastructure/network/http_client_factory.py`](src/monika/infrastructure/network/http_client_factory.py)
 - **Classes**:
@@ -17994,6 +18008,11 @@
 - **Path**: [`src/monika/infrastructure/sandboxes/win32_job.py`](src/monika/infrastructure/sandboxes/win32_job.py)
 - **Top-Level Functions**:
   - `spawn_in_confined_job(cmd: list[str]) -> Tuple[subprocess.Popen[Any], Optional[int]]`: Spawn a subprocess inside an isolated OS process group / suspended Win32 Job Object.
+  - `terminate_process_group(pid: Optional[int]) -> bool`: Terminate an entire POSIX process group by PID using os.killpg cleanly.
+  - `kill_process_tree(pid: Optional[int]) -> bool`: Terminate a process and all descendant children cleanly (psutil -> PGID/taskkill fallback).
+  - `snapshot_child_pids() -> set[int]`: Return current set of child PIDs of this Python process via psutil.
+  - `track_and_confine_new_children(before_pids: set[int]) -> tuple[Optional[int], list[int]]`: Bind newly launched child driver PIDs to Win32 Job Object (or lower priority on POSIX).
+  - `release_confined_processes(h_job: Optional[int], pids: Iterable[int]) -> None`: Terminate a confined Job Object and clean up any tracked driver/browser descendant PIDs.
 
 ### Folder: `src/monika/infrastructure/storage` <a id="folder-srcmonikainfrastructurestorage"></a>
 

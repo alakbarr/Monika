@@ -9,24 +9,104 @@ from datetime import datetime, timezone
 import logging
 import os
 import threading
-import time
 from typing import Any, List, Optional
+
+import lxml.html as lxml_html
 
 from monika.core.paths import DATA_DIR
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
-from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
+from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
 from monika.core.serialization import fast_json
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+from monika.infrastructure.browser.playwright_controller import DEFAULT_BLOCK_TYPES, get_playwright_browser_controller
+from monika.infrastructure.browser.stealth_helpers import normalize_playwright_cookies, run_coro_sync
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews, ScraperFetchError
 from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
 
 logger = logging.getLogger("TradingAgent.TradingViewNewsScraper")
 
 _MAX_API_BYTES = 2 * 1024 * 1024
+_TV_BROWSER_WAIT_SEL = (
+    '[data-qa-id="news-headline-card"], [data-name="news-headline-card"], '
+    'a[href*="/news/"], article, [data-qa-id="empty-state-cards"]'
+)
 
 
-class TradingViewNewsScraper(BaseScraper):
-    """TradingView financial news scraper: HTTP-API first with gated dormant browser fallback."""
+def _parse_tv_browser_html(html: str, limit: int) -> list[dict[str, str]]:
+    """Extract and sanitize TradingView headline cards from rendered HTML via hardened lxml."""
+    if not html or not str(html).strip() or limit <= 0:
+        return []
+    try:
+        parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+        doc = lxml_html.fromstring(str(html), parser=parser)
+    except Exception:
+        return []
+
+    articles = doc.xpath(
+        './/*[@data-qa-id="news-headline-card" or @data-name="news-headline-card"] '
+        '| .//a[contains(@href, "/news/")] | .//article'
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    out: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    for art in articles:
+        if len(out) >= limit:
+            break
+        href = (art.get("href") or "").strip()
+        if not href:
+            anc = art.xpath("./ancestor::a[@href][1] | .//a[@href][1]")
+            if anc:
+                href = (anc[0].get("href") or "").strip()
+        title_els = art.xpath('.//*[@data-qa-id="news-headline-title"]')
+        raw_title = (
+            " ".join(" ".join(t.split()) for t in title_els[0].itertext() if t.strip())
+            if title_els
+            else " ".join(" ".join(t.split()) for t in art.itertext() if t.strip())
+        )
+        if not href or len(raw_title) <= 15:
+            continue
+        full_url = href if href.startswith("http") else f"https://www.tradingview.com{href}"
+        if full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+
+        time_els = art.xpath(".//relative-time[@event-time]")
+        ts = (time_els[0].get("event-time") or now_iso) if time_els else now_iso
+
+        body_els = art.xpath(
+            './/*[@data-qa-id="news-headline-description" or @data-qa-id="news-headline-body"] | .//p | .//span'
+        )
+        raw_snippet = " ".join(" ".join(t.split()) for t in body_els[0].itertext() if t.strip()) if body_els else ""
+        clean_title = PromptInjectionScanner.sanitize_or_block(raw_title, source="tradingview_news")
+        clean_snippet = (
+            PromptInjectionScanner.sanitize_or_block(raw_snippet, source="tradingview_news")
+            if raw_snippet
+            else clean_title
+        )
+        out.append({"title": clean_title, "url": full_url, "timestamp": ts, "snippet": clean_snippet})
+    return out
+
+
+def _extract_tv_article_paragraphs(html: str) -> str:
+    """Extract and sanitize article paragraphs from fetched TradingView news HTML."""
+    if not html or not str(html).strip():
+        return ""
+    try:
+        parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+        doc = lxml_html.fromstring(str(html), parser=parser)
+    except Exception:
+        return ""
+    paragraphs = [
+        txt
+        for p in doc.xpath(".//p")
+        if len(txt := " ".join(" ".join(c.split()) for c in p.itertext() if c.strip())) > 20
+    ]
+    if not paragraphs:
+        return ""
+    return PromptInjectionScanner.sanitize_or_block("\n\n".join(paragraphs), source="tradingview_news")
+
+
+class TradingViewNewsScraper:
+    """TradingView financial news scraper: HTTP-API first with gated dormant stealth Playwright fallback."""
 
     _HTTP_FAILURE_LOCK = threading.Lock()
     _CONSECUTIVE_HTTP_FAILURES: int = 0
@@ -40,7 +120,11 @@ class TradingViewNewsScraper(BaseScraper):
         settings: Optional[dict] = None,
         lazy: bool = True,
     ):
-        super().__init__(headless, profile_name=profile_name, load_mode="eager", no_imgs=True, lazy=lazy)
+        self.headless = headless
+        self.profile_name = profile_name
+        self.lazy = lazy
+        self.is_closed = False
+        self.browser_pid: Optional[int] = None
         wl_id = watchlist_id
         if not wl_id and settings:
             wl_id = settings.get("scraping", {}).get("tradingview_watchlist_id") or settings.get("scrapers", {}).get(
@@ -55,6 +139,15 @@ class TradingViewNewsScraper(BaseScraper):
         else:
             self.target_url = "https://www.tradingview.com/news-flow/"
         self._cookies_injected = False
+
+    def __enter__(self) -> "TradingViewNewsScraper":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.is_closed = True
 
     @classmethod
     def reset_http_failure_count(cls) -> None:
@@ -87,31 +180,27 @@ class TradingViewNewsScraper(BaseScraper):
     def _requires_authenticated_browser(self) -> bool:
         return bool(self.watchlist_id) and (self._cookies_injected or self._find_session_file() is not None)
 
-    def _prepare_session(self) -> None:
-        """Injeksi cookie TradingView sebelum navigasi ke halaman watchlist."""
-        if self._cookies_injected or not self.page:
-            return
-        page_obj: Any = self.page
+    def _load_tradingview_cookies(self) -> list[dict[str, Any]]:
+        """Load and normalize TradingView session cookies with strict English locale cookies."""
         session_file = self._find_session_file()
-        if session_file is not None:
-            try:
-                with open(session_file, "rb") as f:
-                    cookies = fast_json.loads(f.read())
-                page_obj.get("https://www.tradingview.com/robots.txt")
-                page_obj.set.cookies(cookies)
-                try:
-                    page_obj.set.cookies(
-                        [
-                            {"name": "locale", "value": "en", "domain": ".tradingview.com", "path": "/"},
-                            {"name": "lang", "value": "en", "domain": ".tradingview.com", "path": "/"},
-                        ]
-                    )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-                self._cookies_injected = True
-                logger.info("TradingView cookies injected successfully (en enforced).")
-            except Exception as e:
-                logger.warning(f"Failed to inject TradingView cookies: {e}")
+        if session_file is None:
+            return []
+        try:
+            with open(session_file, "rb") as f:
+                raw_cookies = fast_json.loads(f.read())
+            norm = normalize_playwright_cookies(raw_cookies, default_domain=".tradingview.com")
+            norm.extend(
+                [
+                    {"name": "locale", "value": "en", "domain": ".tradingview.com", "path": "/", "secure": True},
+                    {"name": "lang", "value": "en", "domain": ".tradingview.com", "path": "/", "secure": True},
+                ]
+            )
+            self._cookies_injected = True
+            logger.info("TradingView cookies prepared cleanly (en enforced).")
+            return norm
+        except Exception as e:
+            logger.warning(f"Failed to load TradingView cookies: {e}")
+            return []
 
     def _save_to_jsonl(self, news_items: list[dict[str, Any]]) -> None:
         """Menyimpan item berita ke file jsonl di DATA_DIR secara inkremental."""
@@ -259,106 +348,60 @@ class TradingViewNewsScraper(BaseScraper):
 
         return news_items
 
-    def _fetch_via_browser(self, limit: int, fetch_full_content: bool) -> tuple[List[ScrapedNews], bool]:
-        """Dormant browser fallback for authenticated watchlist access."""
+    async def _afetch_via_browser(self, limit: int, fetch_full_content: bool) -> tuple[List[ScrapedNews], bool]:
+        """Dormant stealth Playwright fallback for authenticated watchlist access."""
         news_list: List[ScrapedNews] = []
         browser_failed = False
         try:
-            self.ensure_browser()
-            if self.watchlist_id and "watchlist=" in self.target_url:
-                self._prepare_session()
-                if not self._cookies_injected:
+            cookies: list[dict[str, Any]] = []
+            target_url = self.target_url
+            if self.watchlist_id and "watchlist=" in target_url:
+                cookies = self._load_tradingview_cookies()
+                if not cookies:
                     logger.info("No TradingView session cookies found; using public news-flow.")
-                    self.target_url = "https://www.tradingview.com/news-flow/"
+                    target_url = "https://www.tradingview.com/news-flow/"
+                    self.target_url = target_url
 
-            logger.info(f"Navigating to TradingView News: {self.target_url}")
-            wait_sel = 'css:[data-qa-id="news-headline-card"], [data-name="news-headline-card"], a[href*="/news/"], article, [data-qa-id="empty-state-cards"]'
-            success = self.navigate_with_fallback(self.target_url, wait_sel, timeout=15)
-            if not success or not self.page:
-                browser_failed = True
-                logger.warning(
-                    "Failed to load TradingView news page or locate headline cards (anti-bot challenge or slow CDN)."
-                )
-                return news_list, browser_failed
-
-            page_obj: Any = self.page
-            if "watchlist=" in self.target_url:
-                try:
-                    empty_state = page_obj.ele('css:[data-qa-id="empty-state-cards"]', timeout=0.5)
-                    if empty_state:
-                        logger.info("Watchlist empty state rendered; falling back to public TradingView news flow...")
-                        self.navigate_with_fallback(
-                            "https://www.tradingview.com/news-flow/", wait_sel, timeout=12, disable_fallback=True
-                        )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-
-            count = 0
-            articles = page_obj.eles(
-                'css:[data-qa-id="news-headline-card"], [data-name="news-headline-card"], a[href*="/news/"], article',
-                timeout=1.5,
+            controller = get_playwright_browser_controller()
+            logger.info(f"Navigating to TradingView News via Playwright: {target_url}")
+            html = await controller.fetch_page(
+                target_url,
+                wait_selector=_TV_BROWSER_WAIT_SEL,
+                cookies=cookies or None,
+                block_types=DEFAULT_BLOCK_TYPES,
+                timeout_ms=20000,
+                default_cookie_domain=".tradingview.com",
             )
-            article_data_list = []
+            if not html:
+                return [], True
 
-            for article in articles:
-                if getattr(self, "is_closed", False) or count >= limit:
-                    break
+            if "watchlist=" in target_url and 'data-qa-id="empty-state-cards"' in html:
+                logger.info("Watchlist empty state rendered; falling back to public TradingView news flow...")
+                html = await controller.fetch_page(
+                    "https://www.tradingview.com/news-flow/",
+                    wait_selector=_TV_BROWSER_WAIT_SEL,
+                    cookies=cookies or None,
+                    block_types=DEFAULT_BLOCK_TYPES,
+                    timeout_ms=15000,
+                    default_cookie_domain=".tradingview.com",
+                )
 
-                try:
-                    parent_a = article.parent("tag:a", timeout=0.5)
-                    href = parent_a.attr("href") if parent_a else article.attr("href")
-
-                    title_ele = article.ele('css:[data-qa-id="news-headline-title"]', timeout=0.5)
-                    raw_title = title_ele.text if title_ele else article.text
-
-                    time_ele = article.ele("tag:relative-time", timeout=0.5)
-                    timestamp = time_ele.attr("event-time") if time_ele else datetime.now(timezone.utc).isoformat()
-
-                    if not href or len(raw_title) <= 15:
-                        continue
-
-                    title = PromptInjectionScanner.sanitize_or_block(raw_title, source="tradingview_news")
-                    full_url = href if href.startswith("http") else f"https://www.tradingview.com{href}"
-
-                    body_ele = article.ele(
-                        'css:[data-qa-id="news-headline-description"], [data-qa-id="news-headline-body"], p, span',
-                        timeout=0.5,
-                    )
-                    raw_snippet = body_ele.text.strip() if body_ele and body_ele.text else ""
-                    snippet = (
-                        PromptInjectionScanner.sanitize_or_block(raw_snippet, source="tradingview_news")
-                        if raw_snippet
-                        else ""
-                    )
-
-                    article_data_list.append(
-                        {
-                            "title": title,
-                            "url": full_url,
-                            "timestamp": timestamp,
-                            "snippet": snippet or title,
-                        }
-                    )
-                    count += 1
-                except Exception as e:
-                    logger.debug(f"Error parsing article headline: {e}")
-
+            article_data_list = await asyncio.to_thread(_parse_tv_browser_html, html, limit)
             if fetch_full_content:
+                factory = HttpClientFactory.get_instance()
                 for data in article_data_list:
                     if getattr(self, "is_closed", False):
                         break
                     try:
-                        safe_article_url = validate_request_url(data["url"])
-                        page_obj.get(safe_article_url, timeout=10)
-                        time.sleep(0.5)
-                        p_tags = page_obj.eles("tag:p", timeout=2)
-                        paragraphs = [p.text.strip() for p in p_tags if p.text and len(p.text.strip()) > 20]
-                        if paragraphs:
-                            full_text = PromptInjectionScanner.sanitize_or_block(
-                                "\n\n".join(paragraphs), source="tradingview_news"
+                        safe_url = await async_validate_request_url(data["url"])
+                        status, _, body = await factory.fetch_public_url(safe_url, timeout_seconds=10.0)
+                        full_text = data["snippet"]
+                        if status == 200 and body:
+                            extracted = await asyncio.to_thread(
+                                _extract_tv_article_paragraphs, body.decode("utf-8", errors="replace")
                             )
-                        else:
-                            full_text = data["snippet"]
+                            if extracted:
+                                full_text = extracted
                         news_list.append(
                             ScrapedNews(
                                 title=data["title"],
@@ -383,6 +426,8 @@ class TradingViewNewsScraper(BaseScraper):
                             summary=data["snippet"],
                         )
                     )
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             browser_failed = True
             logger.warning(f"Error fetching TradingView news via browser: {e}")
@@ -421,7 +466,9 @@ class TradingViewNewsScraper(BaseScraper):
             "TradingView HTTP API failed %d consecutive times with authenticated watchlist; launching dormant browser.",
             failures,
         )
-        news_list, browser_failed = self._fetch_via_browser(limit=limit, fetch_full_content=fetch_full_content)
+        news_list, browser_failed = run_coro_sync(
+            lambda: self._afetch_via_browser(limit=limit, fetch_full_content=fetch_full_content)
+        )
         if not news_list and browser_failed and raise_on_error:
             raise ScraperFetchError("TradingView news browser fallback failed and HTTP API returned 0 items")
 
@@ -461,9 +508,7 @@ class TradingViewNewsScraper(BaseScraper):
             "TradingView HTTP API failed %d consecutive times with authenticated watchlist; launching dormant browser.",
             failures,
         )
-        news_list, browser_failed = await asyncio.to_thread(
-            self._fetch_via_browser, limit=limit, fetch_full_content=fetch_full_content
-        )
+        news_list, browser_failed = await self._afetch_via_browser(limit=limit, fetch_full_content=fetch_full_content)
         if not news_list and browser_failed and raise_on_error:
             raise ScraperFetchError("TradingView news browser fallback failed and HTTP API returned 0 items")
 

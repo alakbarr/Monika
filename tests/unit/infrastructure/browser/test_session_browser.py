@@ -57,7 +57,9 @@ async def test_session_browser_controller_blocks_non_http_and_loopback_urls(tmp_
 
 
 @pytest.mark.asyncio
-async def test_playwright_launch_configures_loopback_proxy_bypass_and_sanitizes_dom() -> None:
+async def test_playwright_launch_configures_ssrf_proxy_without_loopback_bypass_and_sanitizes_dom() -> None:
+    from monika.infrastructure.browser.stealth_helpers import build_stealth_context_kwargs
+
     controller = PlaywrightBrowserController()
     launched_kwargs: dict = {}
 
@@ -99,9 +101,11 @@ async def test_playwright_launch_configures_loopback_proxy_bypass_and_sanitizes_
         ):
             snap = await controller.navigate("sess1", "https://example.com")
 
-        assert launched_kwargs["proxy"]["bypass"] == "<-loopback>"
-        assert "--proxy-bypass-list=<-loopback>" in launched_kwargs["args"]
-        mock_browser.new_context.assert_awaited_once_with(service_workers="block", accept_downloads=False)
+        assert "bypass" not in launched_kwargs["proxy"]
+        assert "--proxy-bypass-list=<-loopback>" not in launched_kwargs["args"]
+        assert "--disable-blink-features=AutomationControlled" in launched_kwargs["args"]
+        assert "--enable-automation" in launched_kwargs["ignore_default_args"]
+        mock_browser.new_context.assert_awaited_once_with(**build_stealth_context_kwargs())
         mock_context.route.assert_awaited_once()
         assert "[BLOCKED:" in snap.text_excerpt
     finally:

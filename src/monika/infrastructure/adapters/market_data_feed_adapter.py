@@ -15,7 +15,7 @@ from monika.domain.ports.market_data_feed_port import (
     WebDocumentSnapshot,
     WebSearchResult,
 )
-from monika.infrastructure.data_ingestion.scrapers.profile_reaper import BrowserProfileReaper
+from monika.infrastructure.browser.stealth_helpers import prune_stale_test_profiles
 from monika.infrastructure.data_ingestion.sources.academic_search import AcademicSearchClient
 from monika.infrastructure.data_ingestion.sources.circuit_breaker import (
     DataFeedCircuitBreaker,
@@ -150,7 +150,7 @@ class InfrastructureMarketDataFeedAdapter(MarketDataFeedPort):
         return bool(self._get_breaker().trip(feed_name, reason=reason, cooldown_seconds=cooldown_seconds))
 
     def reap_stale_scraper_profiles(self, *, max_age_days: float = 7.0) -> int:
-        return int(BrowserProfileReaper.prune_stale_test_profiles(max_age_days=max_age_days))
+        return int(prune_stale_test_profiles(max_age_days=max_age_days))
 
 
 __all__ = ["InfrastructureMarketDataFeedAdapter"]

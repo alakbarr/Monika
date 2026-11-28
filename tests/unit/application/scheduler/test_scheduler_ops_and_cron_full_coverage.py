@@ -397,6 +397,9 @@ class _FakeIngestionPort:
             else list(self.forexfactory_direct_res)
         )
 
+    async def afetch_forexfactory_direct(self, *, max_cache_age: Any = None, ignore_cache: bool = False) -> list[Any]:
+        return self.fetch_forexfactory_direct(max_cache_age=max_cache_age, ignore_cache=ignore_cache)
+
     def kill_scraper_process_tree(self, pid: int) -> None:
         self.killed_pids.append(pid)
 

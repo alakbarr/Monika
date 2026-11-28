@@ -1,16 +1,73 @@
-from unittest.mock import MagicMock, patch
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Any, Callable, Optional
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import InvestingCalendarScraper
 from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent
 from monika.infrastructure.database.adapters import parse_timestamp
 
 
-def _make_fake_page():
-    page = MagicMock()
-    page.process_id = None
-    page.html = ""
-    page.wait.ele_displayed.return_value = True
-    return page
+class _FakeLocator:
+    def __init__(self, *, count: int = 0, html: str = "", on_click: Optional[Callable[[], None]] = None):
+        self._count = count
+        self._html = html
+        self._on_click = on_click
+        self.first = self
+
+    async def count(self) -> int:
+        return self._count
+
+    async def inner_html(self, timeout: int = 3000) -> str:
+        return self._html
+
+    async def click(self, timeout: int = 3000) -> None:
+        if self._on_click is not None:
+            self._on_click()
+
+
+def _make_playwright_setup(
+    *,
+    locator_fn: Optional[Callable[[str], _FakeLocator]] = None,
+    wait_side_effect: Optional[Exception] = None,
+    content_html: str = "",
+    tz_value: Optional[str] = "UTC",
+):
+    visited_urls: list[str] = []
+    fake_page = MagicMock()
+    fake_page.set_viewport_size = AsyncMock()
+
+    async def _goto(url: str, **_kw: Any) -> None:
+        visited_urls.append(url)
+
+    fake_page.goto = AsyncMock(side_effect=_goto)
+    if wait_side_effect is not None:
+        fake_page.wait_for_selector = AsyncMock(side_effect=wait_side_effect)
+    else:
+        fake_page.wait_for_selector = AsyncMock()
+    fake_page.locator = MagicMock(side_effect=locator_fn or (lambda sel: _FakeLocator()))
+    fake_page.evaluate = AsyncMock(return_value=tz_value)
+    fake_page.content = AsyncMock(return_value=content_html)
+
+    fake_context = MagicMock()
+    fake_context.add_init_script = AsyncMock()
+    fake_context.route = AsyncMock()
+    fake_context.new_page = AsyncMock(return_value=fake_page)
+    fake_context.close = AsyncMock()
+    fake_browser = MagicMock(new_context=AsyncMock(return_value=fake_context))
+
+    acquire_calls = {"count": 0, "priorities": []}
+
+    class _Controller:
+        @asynccontextmanager
+        async def acquire_browser(self, priority: str = "normal"):
+            acquire_calls["count"] += 1
+            acquire_calls["priorities"].append(priority)
+            yield fake_browser
+
+    return _Controller(), fake_page, visited_urls, acquire_calls
 
 
 class TestInvestingCalendarScraper:
@@ -20,58 +77,44 @@ class TestInvestingCalendarScraper:
     def teardown_method(self):
         InvestingCalendarScraper.clear_cache()
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch(
-        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.fetch_public_url_sync",
-        return_value=(500, "text/plain", b""),
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.afetch_forexfactory_feed_direct",
+        new=AsyncMock(return_value=[]),
     )
-    def test_fetch_events_fail_navigate(self, _mock_ff_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_fetch_events_fail_navigate(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
         )
-        visited_urls: list[str] = []
-        mock_page = _make_fake_page()
-        mock_page.wait.ele_displayed.return_value = False
-        mock_page.get.side_effect = lambda url, **kw: visited_urls.append(url)
-        mock_page_cls.return_value = mock_page
-
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events()
+        ctrl, _page, visited_urls, _calls = _make_playwright_setup(wait_side_effect=TimeoutError("wait timeout"))
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper()
+            events = scraper.fetch_events()
         assert events == []
         assert visited_urls == [scraper.target_url]
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch(
-        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.fetch_public_url_sync",
-        return_value=(500, "text/plain", b""),
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.afetch_forexfactory_feed_direct",
+        new=AsyncMock(return_value=[]),
     )
-    def test_fetch_events_no_table(self, _mock_ff_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_fetch_events_no_table(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
         )
-        mock_page = _make_fake_page()
-        mock_page.ele.return_value = None
-        mock_page.eles.return_value = []
-        mock_page_cls.return_value = mock_page
-
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events()
+        ctrl, _page, _visited, _calls = _make_playwright_setup()
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper()
+            events = scraper.fetch_events()
         assert events == []
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_fetch_events_success(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_fetch_events_success(self, tmp_path, monkeypatch):
         monkeypatch.setattr(InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache.json")
-        mock_page = _make_fake_page()
-        mock_page_cls.return_value = mock_page
-
-        mock_page.ele.side_effect = lambda sel, timeout=None: (
-            None
-            if "sign-up" in sel
-            else MagicMock(
-                inner_html="""
+        table_html = """
             <table>
                 <tr>
                     <td>Check</td>
@@ -94,12 +137,22 @@ class TestInvestingCalendarScraper:
                     <td>-</td>
                 </tr>
             </table>
-            """
-            )
-        )
+        """
 
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events()
+        def _loc(sel: str) -> _FakeLocator:
+            if "sign-up" in sel:
+                return _FakeLocator(count=0)
+            if "datatable" in sel or "table" in sel:
+                return _FakeLocator(count=1, html=table_html)
+            return _FakeLocator()
+
+        ctrl, _page, _visited, _calls = _make_playwright_setup(locator_fn=_loc)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper()
+            events = scraper.fetch_events()
         assert len(events) == 2
 
         dt0 = parse_timestamp(events[0].time)
@@ -119,160 +172,51 @@ class TestInvestingCalendarScraper:
         assert events[1].actual is None
         assert events[1].forecast is None
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_apply_time_filter_button_success(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_apply_time_filter_button_success(self, tmp_path, monkeypatch):
         monkeypatch.setattr(InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache.json")
-        mock_page = _make_fake_page()
-        mock_page_cls.return_value = mock_page
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        clicks: list[str] = []
+        table_html = "<table><tr><td>Check</td><td>10:00</td><td>US</td><td>CPI</td><td></td><td>3%</td><td>3%</td><td>3%</td></tr></table>"
 
-        btn_clicks: list[bool] = []
-        mock_btn = MagicMock()
-        mock_btn.states.is_displayed = True
-        mock_btn.click.side_effect = lambda by_js=False: btn_clicks.append(by_js)
-
-        mock_table = MagicMock(
-            inner_html="<table><tr><td>Check</td><td>10:00</td><td>US</td><td>CPI</td><td></td><td>3%</td><td>3%</td><td>3%</td></tr></table>"
-        )
-
-        def fake_ele(sel, timeout=None):
-            if "sign-up" in sel:
-                return None
+        def _loc(sel: str) -> _FakeLocator:
             if "This Week" in sel:
-                return mock_btn
-            if "datatable" in sel or "economicCalendarData" in sel:
-                return mock_table
-            return None
+                return _FakeLocator(count=1, on_click=lambda: clicks.append(sel))
+            if "datatable" in sel:
+                return _FakeLocator(count=1, html=table_html)
+            return _FakeLocator()
 
-        mock_page.ele.side_effect = fake_ele
-        mock_page.run_js.return_value = 1
-
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
+        ctrl, _page, _visited, _calls = _make_playwright_setup(locator_fn=_loc)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper()
+            events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
         assert len(events) == 1
         assert events[0].event_name == "CPI"
-        assert btn_clicks == [True]
+        assert len(clicks) == 1
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_apply_time_filter_custom_picker_fallback(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_find_calendar_table_priority_and_content_fallback(self, tmp_path, monkeypatch):
         monkeypatch.setattr(InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache.json")
-        mock_page = _make_fake_page()
-        mock_page_cls.return_value = mock_page
+        checked: list[str] = []
+        table_html = "<table><tr><td>Check</td><td>10:00</td><td>US</td><td>PPI</td><td></td><td>1%</td><td>1%</td><td>1%</td></tr></table>"
 
-        mock_custom_btn = MagicMock()
-        mock_custom_btn.states.is_displayed = True
+        def _loc(sel: str) -> _FakeLocator:
+            checked.append(sel)
+            if "datatable" in sel:
+                return _FakeLocator(count=1, html=table_html)
+            return _FakeLocator()
 
-        mock_container = MagicMock()
-        mock_input1 = MagicMock()
-        mock_input2 = MagicMock()
-        mock_container.eles.return_value = [mock_input1, mock_input2]
-
-        apply_clicks: list[bool] = []
-        mock_apply_btn = MagicMock()
-        mock_apply_btn.click.side_effect = lambda by_js=False: apply_clicks.append(by_js)
-
-        mock_table = MagicMock(
-            inner_html="<table><tr><td>Check</td><td>10:00</td><td>US</td><td>GDP</td><td></td><td>2%</td><td>2%</td><td>2%</td></tr></table>"
-        )
-
-        def fake_ele(sel, timeout=None):
-            if "sign-up" in sel or "Load more" in sel:
-                return None
-            if (
-                "tag:button@@text():This Week" in sel
-                or ("xpath://button" in sel and "This Week" in sel)
-                or "#timeFrame_thisWeek" in sel
-            ):
-                return None
-            if "Custom dates" in sel or "Custom" in sel:
-                return mock_custom_btn
-            if "DateRangePicker" in sel:
-                return mock_container
-            if "Apply" in sel:
-                return mock_apply_btn
-            if "datatable" in sel or "economicCalendarData" in sel:
-                return mock_table
-            return None
-
-        mock_page.ele.side_effect = fake_ele
-        mock_page.listen.wait.return_value = True
-        mock_page.run_js.return_value = 1
-
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
-        assert len(events) == 1
-        assert events[0].event_name == "GDP"
-        assert apply_clicks == [True]
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_investing_scraper_initializes_with_eager_and_no_imgs(self, mock_page_cls, _mock_opts):
-        mock_page_cls.return_value = _make_fake_page()
-        scraper = InvestingCalendarScraper()
-        assert scraper.load_mode == "eager"
-        assert scraper.no_imgs is True
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_find_calendar_table_priority(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
-        monkeypatch.setattr(InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache.json")
-        mock_page = _make_fake_page()
-        mock_page_cls.return_value = mock_page
-
-        checked_selectors: list[tuple[str, float | None]] = []
-        mock_table = MagicMock(
-            inner_html="<table><tr><td>Check</td><td>10:00</td><td>US</td><td>PPI</td><td></td><td>1%</td><td>1%</td><td>1%</td></tr></table>"
-        )
-
-        def fake_ele(sel, timeout=None):
-            checked_selectors.append((sel, timeout))
-            if "sign-up" in sel:
-                return None
-            return mock_table
-
-        mock_page.ele.side_effect = fake_ele
-
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events(fast_mode=True)
+        ctrl, _page, _visited, _calls = _make_playwright_setup(locator_fn=_loc)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper()
+            events = scraper.fetch_events(fast_mode=True)
         assert len(events) == 1
         assert events[0].event_name == "PPI"
-        table_checks = [(s, t) for s, t in checked_selectors if "datatable" in s]
-        assert table_checks
-        assert table_checks[0][1] == 0.5
-
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_load_all_calendar_rows_uses_fast_js_count(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
-        monkeypatch.setattr(InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache.json")
-        mock_page = _make_fake_page()
-        mock_page_cls.return_value = mock_page
-
-        js_scripts: list[str] = []
-        mock_table = MagicMock(
-            inner_html="<table><tr><td>Check</td><td>10:00</td><td>US</td><td>Retail Sales</td><td></td><td>1%</td><td>1%</td><td>1%</td></tr></table>"
-        )
-        mock_btn = MagicMock()
-        mock_btn.states.is_displayed = True
-
-        def fake_ele(sel, timeout=None):
-            if "sign-up" in sel or "Load more" in sel:
-                return None
-            if "This Week" in sel:
-                return mock_btn
-            return mock_table
-
-        def fake_run_js(script, *args):
-            js_scripts.append(script)
-            return 50
-
-        mock_page.ele.side_effect = fake_ele
-        mock_page.run_js.side_effect = fake_run_js
-
-        scraper = InvestingCalendarScraper()
-        events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
-        assert len(events) == 1
-        assert any("querySelectorAll" in s for s in js_scripts)
+        assert any("datatable" in s for s in checked)
 
     def test_shared_memory_and_disk_cache(self, tmp_path, monkeypatch):
         test_cache_file = tmp_path / "test_calendar_cache.json"
@@ -306,9 +250,7 @@ class TestInvestingCalendarScraper:
         assert len(disk_cached) == 1
         assert disk_cached[0].currency == "USD"
 
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    def test_lazy_browser_initialization(self, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    def test_lazy_browser_initialization_and_priority(self, tmp_path, monkeypatch):
         test_cache_file = tmp_path / "test_calendar_cache_lazy.json"
         monkeypatch.setattr(InvestingCalendarScraper, "CACHE_FILE", test_cache_file)
         InvestingCalendarScraper.clear_cache()
@@ -321,16 +263,21 @@ class TestInvestingCalendarScraper:
         )
         InvestingCalendarScraper.save_cached_events(False, "This Week", [sample_event])
 
-        scraper = InvestingCalendarScraper(headless=True, lazy_browser=True)
-        assert scraper.page is None
-        events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
+        ctrl, _page, _visited, acquire_calls = _make_playwright_setup()
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper(headless=True, lazy_browser=True)
+            assert scraper.lazy_browser is True
+            events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
         assert len(events) == 1
         assert events[0].event_name == "CPI Data"
-        assert mock_page_cls.call_count == 0
+        assert acquire_calls["count"] == 0
         scraper.close()
 
     def test_cleanup_profile_cache_bloat(self, tmp_path, monkeypatch):
-        from monika.infrastructure.data_ingestion.scrapers.profile_reaper import BrowserProfileReaper
+        from monika.infrastructure.browser import stealth_helpers
 
         profiles_root = tmp_path / "browser_profile"
         mock_base = profiles_root / "test_bloated_profile"
@@ -340,7 +287,7 @@ class TestInvestingCalendarScraper:
         expected_bytes = 105 * 1024 * 1024
         large_file.write_bytes(b"0" * expected_bytes)
 
-        monkeypatch.setattr(BrowserProfileReaper, "get_profiles_dir", classmethod(lambda cls: profiles_root))
+        monkeypatch.setattr(stealth_helpers, "get_profiles_dir", lambda: profiles_root)
 
         cleaned = InvestingCalendarScraper.cleanup_profile_cache_bloat("test_bloated_profile")
         assert cleaned == expected_bytes

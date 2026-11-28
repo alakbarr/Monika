@@ -21,7 +21,6 @@ from monika.core.paths import DATA_DIR
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
 from monika.core.serialization import fast_json
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
 from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent
 from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
 
@@ -185,14 +184,29 @@ def _parse_faireconomy_items(raw_items: List[dict]) -> List[CalendarEvent]:
     return events
 
 
-class ForexFactoryCalendarScraper(BaseScraper):
-    def __init__(self, headless=True, profile_name="ff_calendar", lazy=True):
-        super().__init__(headless, profile_name, load_mode="eager", no_imgs=True, lazy=lazy)
+class ForexFactoryCalendarScraper:
+    """Pure HTTP Fail-Closed ForexFactory / FairEconomy economic calendar scraper (zero browser)."""
+
+    def __init__(self, headless: bool = True, profile_name: Optional[str] = "ff_calendar", lazy: bool = True):
+        self.headless = headless
+        self.profile_name = profile_name
+        self.lazy = lazy
+        self.is_closed = False
+        self.browser_pid: Optional[int] = None
         self.feed_url = _FAIRECONOMY_FEED_URL
         self.urls = [
             "https://www.forexfactory.com/calendar?week=this",
             "https://www.forexfactory.com/calendar?week=next",
         ]
+
+    def __enter__(self) -> "ForexFactoryCalendarScraper":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.is_closed = True
 
     def _get_cache_path(self) -> Path:
         return _ff_cache_path()
@@ -230,19 +244,7 @@ class ForexFactoryCalendarScraper(BaseScraper):
             except Exception as http_err:
                 logger.debug(f"Direct HTTP fetch for FairEconomy feed failed: {http_err}")
 
-        # 2. Browser page fallback if HTTP failed (e.g. Cloudflare / 429)
-        if not raw_items and hasattr(self, "page") and self.page and not getattr(self, "is_closed", False):
-            try:
-                page_obj: Any = self.page
-                page_obj.get(validate_request_url(self.feed_url), timeout=10)
-                raw_text = page_obj.run_js("return document.body.innerText")
-                if raw_text and raw_text.strip().startswith("["):
-                    raw_items = fast_json.loads(raw_text.strip())
-                    self._save_to_cache(raw_items)
-            except Exception as browser_err:
-                logger.debug(f"Browser fetch for FairEconomy feed failed: {browser_err}")
-
-        # 3. Graceful fallback to stale cache (max 24h) on rate limit
+        # 2. Graceful fallback to stale cache (max 24h) on rate limit / HTTP error
         if not raw_items:
             raw_items = self._load_from_cache(max_age_seconds=86400)
             if raw_items:
@@ -264,36 +266,17 @@ class ForexFactoryCalendarScraper(BaseScraper):
     def fetch_events(
         self, prefer_feed: bool = True, max_cache_age: int = 3600, ignore_cache: bool = False
     ) -> List[CalendarEvent]:
-        if prefer_feed:
-            feed_events = self.fetch_feed_events(max_cache_age=max_cache_age, ignore_cache=ignore_cache)
-            if feed_events:
-                return feed_events
+        if getattr(self, "is_closed", False) or not prefer_feed:
+            return []
+        return self.fetch_feed_events(max_cache_age=max_cache_age, ignore_cache=ignore_cache)
 
-        all_events = []
-        for url in self.urls:
-            if getattr(self, "is_closed", False):
-                break
-            logger.info(f"Navigating to ForexFactory: {url}")
-            success = self.navigate_with_fallback(url, "css:table.calendar__table", timeout=10)
-            if not success or getattr(self, "is_closed", False):
-                if not success:
-                    logger.warning(f"Failed to load ForexFactory {url} (anti-bot challenge or slow CDN)")
-                continue
-
-            if not self.page:
-                continue
-            page_obj: Any = self.page
-            page_obj.wait(2)
-            html = page_obj.html or ""
-            events = _parse_forexfactory_table_html(
-                html,
-                url,
-                is_closed_fn=lambda: bool(getattr(self, "is_closed", False)),
-            )
-            all_events.extend(events)
-
-        logger.info(f"ForexFactory: Fetched {len(all_events)} events total.")
-        return all_events
+    async def afetch_events(
+        self, prefer_feed: bool = True, max_cache_age: int = 3600, ignore_cache: bool = False
+    ) -> List[CalendarEvent]:
+        """Async HTTP-only calendar fetch returning [] fail-closed on upstream failure."""
+        if getattr(self, "is_closed", False) or not prefer_feed:
+            return []
+        return await afetch_forexfactory_feed_direct(max_cache_age=max_cache_age, ignore_cache=ignore_cache)
 
 
 def fetch_forexfactory_feed_direct(max_cache_age: int = 3600, ignore_cache: bool = False) -> List[CalendarEvent]:

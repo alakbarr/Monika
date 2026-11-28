@@ -153,16 +153,177 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
             win32_mod.spawn_in_confined_job(["echo"])
         mock_term2.assert_called_once_with(777)
 
+    with (
+        patch.object(win32_mod._kernel32, "CreateJobObjectW", return_value=777),
+        patch.object(win32_mod._kernel32, "OpenProcess", return_value=0),
+    ):
+        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+
+    assert win32_mod.assign_existing_pid_with_priority(0) is None
+    assert win32_mod.assign_existing_pid_with_priority(True) is None
+
+    with (
+        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+        patch.object(win32_mod._kernel32, "SetPriorityClass", side_effect=OSError("prio fail")),
+        patch.object(win32_mod, "create_confined_job_object", return_value=None),
+        patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
+    ):
+        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+
+    with (
+        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+        patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
+        patch.object(win32_mod, "create_confined_job_object", return_value=99),
+        patch.object(win32_mod._kernel32, "AssignProcessToJobObject", side_effect=OSError("assign fail")),
+        patch.object(win32_mod._kernel32, "CloseHandle", side_effect=OSError("close fail")),
+    ):
+        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+
+    with (
+        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+        patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
+        patch.object(win32_mod, "create_confined_job_object", return_value=99),
+        patch.object(win32_mod._kernel32, "AssignProcessToJobObject", return_value=0),
+        patch.object(win32_mod._kernel32, "CloseHandle"),
+    ):
+        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+
+    with (
+        patch.object(win32_mod._kernel32, "OpenProcess", return_value=88),
+        patch.object(win32_mod._kernel32, "SetPriorityClass", return_value=1),
+        patch.object(win32_mod, "create_confined_job_object", return_value=99),
+        patch.object(win32_mod._kernel32, "AssignProcessToJobObject", return_value=1),
+        patch.object(win32_mod._kernel32, "CloseHandle"),
+    ):
+        assert win32_mod.assign_existing_pid_with_priority(1234) == 99
+
+    with patch.object(win32_mod._kernel32, "OpenProcess", side_effect=RuntimeError("unexpected")):
+        assert win32_mod.assign_existing_pid_with_priority(1234) is None
+
+    # _apply_linux_nice, terminate_process_group, kill_process_tree, track_and_confine_new_children, release_confined_processes
+    assert win32_mod._apply_linux_nice() is False
+    with patch.object(win32_mod.os, "nice", MagicMock(return_value=10), create=True):
+        assert win32_mod._apply_linux_nice(5) is True
+    with patch.object(win32_mod.os, "nice", MagicMock(side_effect=OSError("nope")), create=True):
+        assert win32_mod._apply_linux_nice(5) is False
+
+    assert win32_mod.terminate_process_group(None) is False
+    assert win32_mod.terminate_process_group(True) is False
+    assert win32_mod.terminate_process_group(123) is False  # Windows has no os.getpgid/killpg
+    with (
+        patch.object(win32_mod.os, "getpgid", MagicMock(return_value=123), create=True),
+        patch.object(win32_mod.os, "killpg", MagicMock(), create=True) as mock_kpg,
+    ):
+        assert win32_mod.terminate_process_group(123) is True
+        mock_kpg.assert_called_once()
+    with (
+        patch.object(win32_mod.os, "getpgid", MagicMock(side_effect=OSError("no pgid")), create=True),
+        patch.object(win32_mod.os, "killpg", MagicMock(), create=True),
+    ):
+        assert win32_mod.terminate_process_group(123) is False
+    with (
+        patch.object(win32_mod.os, "getpgid", MagicMock(return_value=True), create=True),
+        patch.object(win32_mod.os, "killpg", MagicMock(), create=True),
+    ):
+        assert win32_mod.terminate_process_group(123) is False
+
+    assert win32_mod.kill_process_tree(None) is False
+    assert win32_mod.kill_process_tree(True) is False
+
+    class _NoSuchP(Exception):
+        pass
+
+    class _AccessDen(Exception):
+        pass
+
+    c_gone = MagicMock(kill=MagicMock(side_effect=_NoSuchP("gone")))
+    p_ok = MagicMock(children=MagicMock(return_value=[c_gone]), kill=MagicMock())
+    fake_psutil = MagicMock(NoSuchProcess=_NoSuchP, AccessDenied=_AccessDen, Process=MagicMock(return_value=p_ok))
+    with patch.dict(sys.modules, {"psutil": fake_psutil}):
+        assert win32_mod.kill_process_tree(555) is True
+        fake_psutil.Process.side_effect = _NoSuchP("missing")
+        assert win32_mod.kill_process_tree(556) is True
+        fake_psutil.Process.side_effect = RuntimeError("psutil err")
+        with patch.object(win32_mod.subprocess, "run", return_value=MagicMock(returncode=0)):
+            assert win32_mod.kill_process_tree(557) is True
+        with patch.object(win32_mod.subprocess, "run", side_effect=OSError("taskkill err")):
+            assert win32_mod.kill_process_tree(558) is False
+
+    with patch.dict(sys.modules, {"psutil": None}):
+        with patch.object(win32_mod.subprocess, "run", return_value=MagicMock(returncode=0)):
+            assert win32_mod.kill_process_tree(559) is True
+
+    with patch.dict(
+        sys.modules,
+        {
+            "psutil": MagicMock(
+                Process=MagicMock(return_value=MagicMock(children=MagicMock(return_value=[MagicMock(pid=7001)])))
+            )
+        },
+    ):
+        assert win32_mod.snapshot_child_pids() == {7001}
+    with patch.dict(sys.modules, {"psutil": None}):
+        assert win32_mod.snapshot_child_pids() == set()
+
+    with patch.object(win32_mod, "snapshot_child_pids", return_value={1}):
+        assert win32_mod.track_and_confine_new_children({1}) == (None, [])
+    with (
+        patch.object(win32_mod, "snapshot_child_pids", return_value={1, 200}),
+        patch.object(win32_mod, "assign_existing_pid_with_priority", return_value=444),
+    ):
+        assert win32_mod.track_and_confine_new_children({1}) == (444, [200])
+
+    with (
+        patch.object(win32_mod, "terminate_and_close_job") as mock_tc,
+        patch.object(win32_mod, "kill_process_tree") as mock_kp,
+    ):
+        win32_mod.release_confined_processes(None, [])
+        mock_tc.assert_not_called()
+        win32_mod.release_confined_processes(444, [200])
+        mock_tc.assert_called_once_with(444)
+        mock_kp.assert_called_once_with(200)
+
     # 2. Non-Windows module branch via sys.platform="linux" reload & restore
     with patch.object(sys, "platform", "linux"):
         reloaded = importlib.reload(win32_mod)
         assert reloaded.create_confined_job_object() is None
         assert reloaded.assign_process_to_job(1, fake_proc) is False
         assert reloaded.resume_process(fake_proc) is True
+        assert reloaded.assign_existing_pid_with_priority(123) is None
         reloaded.terminate_and_close_job(1)
         with patch("subprocess.Popen", return_value=fake_proc):
             p_linux, j_linux = reloaded.spawn_in_confined_job(["echo"])
             assert p_linux is fake_proc and j_linux is None
+        with (
+            patch.dict(sys.modules, {"psutil": None}),
+            patch.object(reloaded, "terminate_process_group", return_value=True),
+        ):
+            assert reloaded.kill_process_tree(777) is True
+        with (
+            patch.dict(sys.modules, {"psutil": None}),
+            patch.object(reloaded, "terminate_process_group", return_value=False),
+            patch.object(reloaded.os, "kill") as mock_ok,
+        ):
+            assert reloaded.kill_process_tree(778) is True
+            mock_ok.assert_called_once()
+        with (
+            patch.object(reloaded, "snapshot_child_pids", return_value={1, 202}),
+            patch.object(reloaded.os, "PRIO_PROCESS", 0, create=True),
+            patch.object(reloaded.os, "setpriority", MagicMock(), create=True) as mock_sp,
+        ):
+            assert reloaded.track_and_confine_new_children({1}) == (None, [202])
+            mock_sp.assert_called_once_with(0, 202, 10)
+        with (
+            patch.object(reloaded, "snapshot_child_pids", return_value={1, 203}),
+            patch.object(reloaded.os, "PRIO_PROCESS", 0, create=True),
+            patch.object(reloaded.os, "setpriority", MagicMock(side_effect=OSError("nope")), create=True),
+        ):
+            assert reloaded.track_and_confine_new_children({1}) == (None, [203])
+        with (
+            patch.object(reloaded, "snapshot_child_pids", return_value={1, 204}),
+            patch.object(reloaded.os, "setpriority", None, create=True),
+        ):
+            assert reloaded.track_and_confine_new_children({1}) == (None, [204])
     importlib.reload(win32_mod)
 
 

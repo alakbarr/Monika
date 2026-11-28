@@ -450,3 +450,290 @@ async def test_ssrf_proxy_http_smuggling_connect_and_forwarding() -> None:
         await proxy._pipe(bad_pipe_reader, bad_pipe_writer)
     finally:
         await proxy.stop()
+
+
+@pytest.mark.asyncio
+async def test_ssrf_pinning_resolver_stealth_helpers_and_wave2_controller_full_coverage(tmp_path) -> None:
+    from monika.core.security.ssrf_guard import SSRFPinningResolver
+    from monika.infrastructure.browser import stealth_helpers
+
+    # 1. resolve_and_validate_host with SSRFPinningResolver + caching + non-caching errors
+    call_cnt = {"n": 0}
+
+    async def _fake_resolve(host: str, port: int = 80, family: int = 0):
+        call_cnt["n"] += 1
+        if host == "bad.local":
+            raise SSRFViolationError("private")
+        return [{"host": "93.184.216.34"}]
+
+    resolver = SSRFPinningResolver(cache_ttl_seconds=60.0)
+    with patch("monika.core.security.ssrf_guard.async_resolve_and_validate_ips", side_effect=_fake_resolve):
+        assert await resolve_and_validate_host("example.com", 443, resolver=resolver) == ("93.184.216.34", 443)
+        assert await resolve_and_validate_host("example.com", 443, resolver=resolver) == ("93.184.216.34", 443)
+        assert call_cnt["n"] == 1
+        for _ in range(2):
+            with pytest.raises(PermissionError, match="private/reserved"):
+                await resolve_and_validate_host("bad.local", 80, resolver=resolver)
+        assert call_cnt["n"] == 3  # errors never cached!
+
+    # 2. stealth_helpers full branch coverage
+    assert stealth_helpers.should_abort_resource_type("IMAGE", frozenset({"image", "font"})) is True
+    assert stealth_helpers.should_abort_resource_type("document", frozenset({"image"})) is False
+
+    mock_pw = MagicMock()
+    mock_pw.chromium.launch = AsyncMock(side_effect=[RuntimeError("no chrome"), RuntimeError("no edge"), "chromium_br"])
+    br_ok = await stealth_helpers.launch_browser_with_stealth_fallback(
+        mock_pw, proxy_config={"server": "http://127.0.0.1:9999"}
+    )
+    assert br_ok == "chromium_br"
+
+    mock_pw.chromium.launch = AsyncMock(side_effect=RuntimeError("all failed"))
+    with pytest.raises(RuntimeError, match="all failed"):
+        await stealth_helpers.launch_browser_with_stealth_fallback(mock_pw)
+
+    assert stealth_helpers.normalize_playwright_cookies(None) == []
+    assert stealth_helpers.normalize_playwright_cookies("bad-type") == []
+    dict_cookies = stealth_helpers.normalize_playwright_cookies({"": "skip", "tok": None, "sid": "1"})
+    assert len(dict_cookies) == 2 and dict_cookies[0]["value"] == "" and dict_cookies[1]["domain"] == ".x.com"
+    list_cookies = stealth_helpers.normalize_playwright_cookies(
+        [
+            "not-dict",
+            {"name": ""},
+            {"name": "c1", "value": "v1", "httpOnly": True, "sameSite": "strict"},
+            {"name": "c2", "value": None, "domain": ".y.com", "sameSite": "bad_val"},
+        ],
+        default_domain=".example.com",
+    )
+    assert len(list_cookies) == 2
+    assert list_cookies[0]["sameSite"] == "Strict" and list_cookies[0]["domain"] == ".example.com"
+    assert "sameSite" not in list_cookies[1] and list_cookies[1]["value"] == ""
+
+    assert await stealth_helpers._await_coro(AsyncMock(return_value=42)) == 42
+    assert stealth_helpers.run_coro_sync(AsyncMock(return_value=99)) == 99
+
+    # 3. _guarded_context_route branches
+    r_bad_scheme = MagicMock(request=MagicMock(url="ftp://x", resource_type="document"), abort=AsyncMock())
+    await pc_mod._guarded_context_route(r_bad_scheme, pc_mod.DEFAULT_BLOCK_TYPES)
+    r_bad_scheme.abort.assert_awaited_once_with("blockedbyclient")
+
+    r_ssrf = MagicMock(request=MagicMock(url="http://127.0.0.1/", resource_type="document"), abort=AsyncMock())
+    with patch.object(pc_mod, "async_validate_request_url", AsyncMock(side_effect=SSRFViolationError("blocked"))):
+        await pc_mod._guarded_context_route(r_ssrf, pc_mod.DEFAULT_BLOCK_TYPES)
+    r_ssrf.abort.assert_awaited_once_with("blockedbyclient")
+
+    r_heavy = MagicMock(
+        request=MagicMock(url="https://cdn.example.com/a.png", resource_type="image"), abort=AsyncMock()
+    )
+    with patch.object(pc_mod, "async_validate_request_url", AsyncMock(return_value="https://cdn.example.com/a.png")):
+        await pc_mod._guarded_context_route(r_heavy, pc_mod.DEFAULT_BLOCK_TYPES)
+    r_heavy.abort.assert_awaited_once_with("blockedbyclient")
+
+    r_allow = MagicMock(request=MagicMock(url="https://example.com/", resource_type="document"), continue_=AsyncMock())
+    with patch.object(pc_mod, "async_validate_request_url", AsyncMock(return_value="https://example.com/")):
+        await pc_mod._guarded_context_route(r_allow, pc_mod.DEFAULT_BLOCK_TYPES)
+    r_allow.continue_.assert_awaited_once()
+
+    # 4. PlaywrightBrowserController priority acquire_browser, cancellation handoff, fetch_page, extract, screenshot, prune_idle, launch failure
+    ctrl = PlaywrightBrowserController(idle_ttl_seconds=0.05)
+    assert ctrl._get_browser_semaphore() is not None
+    assert await ctrl.prune_idle() is False  # _browser is None
+
+    fail_pw = MagicMock()
+    fail_pw.stop = AsyncMock(side_effect=RuntimeError("stop fail"))
+    fail_pw_mod = MagicMock(async_playwright=MagicMock(return_value=MagicMock(start=AsyncMock(return_value=fail_pw))))
+    with (
+        patch("importlib.import_module", return_value=fail_pw_mod),
+        patch.object(pc_mod, "launch_browser_with_stealth_fallback", AsyncMock(side_effect=RuntimeError("launch err"))),
+        patch.object(pc_mod, "snapshot_child_pids", return_value=set()),
+        patch.object(pc_mod, "track_and_confine_new_children", return_value=(111, [222])),
+        patch.object(pc_mod, "release_confined_processes") as mock_rel,
+    ):
+        with pytest.raises(RuntimeError, match="launch err"):
+            await ctrl._ensure_browser()
+        mock_rel.assert_called_once_with(111, [222])
+    await ctrl.close()
+
+    # Priority ordering + cancellation while waiting + waiter already-done cancellation handoff
+    ctrl_p = PlaywrightBrowserController(idle_ttl_seconds=0.02)
+    fake_page = MagicMock()
+    fake_page.url = "https://example.com"
+    fake_page.goto = AsyncMock()
+    fake_page.wait_for_selector = AsyncMock()
+    fake_page.content = AsyncMock(return_value="<html>ok</html>")
+    fake_page.inner_text = AsyncMock(return_value="body")
+    fake_page.screenshot = AsyncMock()
+    loc_mock = MagicMock(first=MagicMock(inner_text=AsyncMock(return_value="loc txt")))
+    fake_page.locator = MagicMock(return_value=loc_mock)
+
+    captured_routes: list[object] = []
+
+    async def _fake_route(_pat: str, handler: object) -> None:
+        captured_routes.append(handler)
+
+    fake_ctx = MagicMock()
+    fake_ctx.add_init_script = AsyncMock()
+    fake_ctx.add_cookies = AsyncMock()
+    fake_ctx.clear_cookies = AsyncMock(side_effect=RuntimeError("clr err"))
+    fake_ctx.route = AsyncMock(side_effect=_fake_route)
+    fake_ctx.new_page = AsyncMock(return_value=fake_page)
+    fake_ctx.close = AsyncMock(side_effect=RuntimeError("ctx err"))
+    fake_page.context = fake_ctx
+
+    fake_br = MagicMock(
+        is_connected=MagicMock(return_value=True), new_context=AsyncMock(return_value=fake_ctx), close=AsyncMock()
+    )
+    ok_pw = MagicMock(stop=AsyncMock())
+    ok_pw_mod = MagicMock(async_playwright=MagicMock(return_value=MagicMock(start=AsyncMock(return_value=ok_pw))))
+
+    with (
+        patch("importlib.import_module", return_value=ok_pw_mod),
+        patch.object(pc_mod, "launch_browser_with_stealth_fallback", AsyncMock(return_value=fake_br)),
+        patch.object(pc_mod, "snapshot_child_pids", return_value=set()),
+        patch.object(pc_mod, "track_and_confine_new_children", return_value=(10, [20])),
+        patch.object(pc_mod, "release_confined_processes"),
+        patch.object(pc_mod, "async_validate_request_url", AsyncMock(return_value="https://example.com")),
+    ):
+        order: list[str] = []
+        holder_entered = asyncio.Event()
+        holder_release = asyncio.Event()
+
+        async def _holder() -> None:
+            async with ctrl_p.acquire_browser(priority="normal"):
+                holder_entered.set()
+                await holder_release.wait()
+                order.append("holder")
+
+        async def _normal_waiter(name: str) -> None:
+            async with ctrl_p.acquire_browser(priority="normal"):
+                order.append(name)
+
+        async def _critical_waiter() -> None:
+            async with ctrl_p.acquire_browser(priority="release_critical"):
+                order.append("critical")
+
+        t_hold = asyncio.create_task(_holder())
+        await holder_entered.wait()
+        t_norm1 = asyncio.create_task(_normal_waiter("norm1"))
+        t_norm_cancel = asyncio.create_task(_normal_waiter("cancel"))
+        t_crit = asyncio.create_task(_critical_waiter())
+        await asyncio.sleep(0)
+
+        t_norm_cancel.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t_norm_cancel
+
+        holder_release.set()
+        await asyncio.gather(t_hold, t_norm1, t_crit)
+        assert order[0] == "holder"
+        assert order[1] == "critical"
+
+        # Waiter resolved before task cancellation triggers _handoff_next_waiter
+        ctrl_p._browser_busy = True
+        fut = asyncio.get_running_loop().create_future()
+        fut.set_result(None)
+        ctrl_p._browser_waiters.append((1, 999, fut))
+        ctrl_p._handoff_next_waiter()
+        assert ctrl_p._browser_busy is False
+
+        # fetch_page with cookies + wait_selector + ephemeral route invocation
+        html = await ctrl_p.fetch_page(
+            "https://example.com",
+            wait_selector="#main",
+            cookies={"sid": "abc"},
+        )
+        assert html == "<html>ok</html>"
+        await captured_routes[-1](r_allow)
+
+        # fetch_page + get_or_open_page with context missing add_init_script / add_cookies / route / clear_cookies
+        minimal_ctx = MagicMock(spec=["new_page", "close"])
+        minimal_ctx.new_page = AsyncMock(return_value=fake_page)
+        minimal_ctx.close = AsyncMock()
+        fake_br.new_context = AsyncMock(return_value=minimal_ctx)
+        assert await ctrl_p.fetch_page("https://example.com") == "<html>ok</html>"
+        await ctrl_p.get_or_open_page("min_ctx_sid")
+        await ctrl_p.close_session("min_ctx_sid")
+        fake_br.new_context = AsyncMock(return_value=fake_ctx)
+
+        # get_or_open_page with allow_stylesheets=False -> session route guard invocation (both block True & False)
+        with pytest.raises(PlaywrightUnavailableError):
+            await ctrl_p.extract("missing")
+        with pytest.raises(PlaywrightUnavailableError):
+            await ctrl_p.screenshot("missing", str(tmp_path / "m.png"))
+
+        await ctrl_p.get_or_open_page("s_css", "https://example.com", block_heavy_assets=True, allow_stylesheets=False)
+        r_css = MagicMock(
+            request=MagicMock(url="https://example.com/a.css", resource_type="stylesheet"),
+            abort=AsyncMock(),
+            continue_=AsyncMock(),
+        )
+        await captured_routes[-1](r_css)
+        r_css.abort.assert_awaited_once_with("blockedbyclient")
+
+        assert await ctrl_p.extract("s_css", "#btn") == "loc txt"
+        assert await ctrl_p.extract("s_css") == "body"
+        del fake_page.locator
+        assert await ctrl_p.extract("s_css", "#raw") == "body"
+
+        shot_p = tmp_path / "shot.png"
+        saved_p = await ctrl_p.screenshot("s_css", str(shot_p))
+        assert saved_p.endswith("shot.png")
+        ctrl_p._pages["raw_prefs_none"] = fake_page
+        assert (await ctrl_p.screenshot("raw_prefs_none", str(tmp_path / "raw.png"))).endswith("raw.png")
+        ctrl_p._pages.pop("raw_prefs_none", None)
+        ctrl_p._session_block_prefs["s_css"]["block_heavy_assets"] = False
+        await captured_routes[-1](r_css)
+        r_css.continue_.assert_awaited_once()
+
+        assert await ctrl_p.prune_idle() is False  # open page skips reap
+        await ctrl_p.close_session("s_css")
+        assert await ctrl_p.prune_idle(idle_ttl_seconds=999.0) is False
+        assert await ctrl_p.prune_idle(idle_ttl_seconds=0.0) is True
+
+        # Trigger _idle_reaper_loop natural sleep tick once
+        await ctrl_p.get_or_open_page("s_loop")
+        ctrl_p._pages.clear()
+        await asyncio.sleep(0.05)
+
+    # Cancelled future inside acquire_browser else branch (`fut.done()` True + False on cancellation)
+    ctrl_c = PlaywrightBrowserController(idle_ttl_seconds=0.0)
+    ctrl_c._start_idle_reaper_unlocked()
+    ctrl_c._ensure_loop_sync(asyncio.get_running_loop())
+    ctrl_c._browser_busy = True
+
+    async def _acquire_then_preempt_cancel() -> None:
+        async with ctrl_c.acquire_browser(priority="normal"):
+            return None
+
+    t_ac = asyncio.create_task(_acquire_then_preempt_cancel())
+    await asyncio.sleep(0)
+    ctrl_c._handoff_next_waiter()  # resolves fut cleanly right before task cancel -> hits `if fut.done() and not fut.cancelled():`
+    t_ac.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t_ac
+    assert ctrl_c._browser_busy is False
+
+    ctrl_c._browser_busy = True
+    t_ac2 = asyncio.create_task(_acquire_then_preempt_cancel())
+    await asyncio.sleep(0)
+    t_ac2.cancel()  # fut.cancelled() is True -> keeps _browser_busy True and enters else: fut.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t_ac2
+    assert ctrl_c._browser_busy is True
+    await ctrl_c.close()
+
+    peeked_ctrl = pc_mod.peek_playwright_browser_controller()
+    assert peeked_ctrl is None or isinstance(peeked_ctrl, PlaywrightBrowserController)
+
+    # _ensure_browser failure when async_playwright().start() returns None -> hits `if self._playwright is not None:` False branch
+    ctrl_pw_err = PlaywrightBrowserController(idle_ttl_seconds=0.0)
+    pw_none_start = MagicMock()
+    pw_none_start.return_value.start = AsyncMock(return_value=None)
+    with (
+        patch("playwright.async_api.async_playwright", pw_none_start),
+        patch.object(
+            pc_mod, "launch_browser_with_stealth_fallback", AsyncMock(side_effect=RuntimeError("launch failed"))
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="launch failed"):
+            await ctrl_pw_err._ensure_browser()
+    await ctrl_pw_err.close()

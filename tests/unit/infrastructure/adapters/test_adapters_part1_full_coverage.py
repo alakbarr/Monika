@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -160,15 +161,40 @@ def test_agent_runtime_ops_adapter_full_coverage() -> None:
 
     with (
         patch("monika.infrastructure.brokers.mt5.client.MT5Client", return_value="mt5c"),
+        patch("monika.infrastructure.browser.stealth_helpers.prune_browser_profile_caches") as mock_prune,
         patch(
-            "monika.infrastructure.data_ingestion.scrapers.profile_reaper.BrowserProfileReaper.prune_profile_caches"
-        ) as mock_prune,
+            "monika.infrastructure.browser.playwright_controller.peek_playwright_browser_controller", return_value=None
+        ),
         patch("monika.infrastructure.notifications.telegram_notifier.AgentNotifier", return_value="notif"),
     ):
         assert ops.create_broker_client({}) == "mt5c"
         ops.prune_browser_profile_caches()
         mock_prune.assert_called_once()
         assert ops.create_notifier() == "notif"
+
+    fake_ctrl = MagicMock(prune_idle=AsyncMock(return_value=True))
+    with (
+        patch("monika.infrastructure.browser.stealth_helpers.prune_browser_profile_caches"),
+        patch(
+            "monika.infrastructure.browser.playwright_controller.peek_playwright_browser_controller",
+            return_value=fake_ctrl,
+        ),
+    ):
+        ops.prune_browser_profile_caches()
+
+    async def _run_prune_with_loop() -> None:
+        with (
+            patch("monika.infrastructure.browser.stealth_helpers.prune_browser_profile_caches"),
+            patch(
+                "monika.infrastructure.browser.playwright_controller.peek_playwright_browser_controller",
+                return_value=fake_ctrl,
+            ),
+        ):
+            ops.prune_browser_profile_caches()
+            await asyncio.sleep(0)
+
+    asyncio.run(_run_prune_with_loop())
+    fake_ctrl.prune_idle.assert_awaited_once()
 
     assert ops.get_spill_store_symbol("SpillRef") is not None
     with pytest.raises(AttributeError):
@@ -685,7 +711,7 @@ async def test_diagnostics_graph_llm_market_adapters_full_coverage(monkeypatch: 
             return_value=fake_brk,
         ),
         patch(
-            "monika.infrastructure.adapters.market_data_feed_adapter.BrowserProfileReaper.prune_stale_test_profiles",
+            "monika.infrastructure.adapters.market_data_feed_adapter.prune_stale_test_profiles",
             return_value=2,
         ),
     ):

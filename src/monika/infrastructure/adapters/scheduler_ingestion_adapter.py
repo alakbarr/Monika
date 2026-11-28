@@ -137,6 +137,23 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             res = mod.fetch_forexfactory_feed_direct(**kwargs)
         return list(res) if res else []
 
+    async def afetch_forexfactory_direct(
+        self,
+        *,
+        max_cache_age: Optional[int] = None,
+        ignore_cache: bool = False,
+    ) -> list[object]:
+        from monika.infrastructure.data_ingestion.scrapers.calendar import calendar_forexfactory as mod
+
+        if max_cache_age is None and not ignore_cache:
+            res = await mod.afetch_forexfactory_feed_direct()
+        else:
+            kwargs: dict[str, Any] = {"ignore_cache": ignore_cache}
+            if max_cache_age is not None:
+                kwargs["max_cache_age"] = max_cache_age
+            res = await mod.afetch_forexfactory_feed_direct(**kwargs)
+        return list(res) if res else []
+
     def create_news_scraper(
         self,
         source: str,
@@ -210,7 +227,7 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
         return [(name, cls) for name, cls, enabled in catalog if enabled]
 
     def kill_scraper_process_tree(self, pid: int) -> None:
-        from monika.infrastructure.data_ingestion.scrapers import base_scraper as mod
+        from monika.infrastructure.sandboxes import win32_job as mod
 
         mod.kill_process_tree(pid)
 

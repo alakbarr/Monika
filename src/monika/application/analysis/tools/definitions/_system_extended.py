@@ -323,7 +323,7 @@ GET_LATENCY_BREAKDOWN = _tool(
 
 BROWSER_TOOL = _tool(
     name="browser",
-    description="Headless/interactive DrissionPage web browser automation. Overcomes Cloudflare, anti-bot protections, JavaScript-rendered dashboards, and paywalls.",
+    description="Headless/interactive Playwright stealth browser automation. Overcomes Cloudflare, anti-bot protections, JavaScript-rendered dashboards, and paywalls.",
     properties={
         "action": {
             "type": "string",

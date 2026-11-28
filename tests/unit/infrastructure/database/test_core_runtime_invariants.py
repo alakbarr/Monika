@@ -256,16 +256,11 @@ async def test_cost_tracker_nested_config_reading():
 
 def test_forexfactory_date_parse_fallback():
     """Verify ForexFactory parser falls back to current_date_str at 00:00:00Z on time parse failure."""
-    from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import ForexFactoryCalendarScraper
+    from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import (
+        _parse_forexfactory_table_html,
+    )
 
-    scraper = ForexFactoryCalendarScraper.__new__(ForexFactoryCalendarScraper)
-    scraper.headless = True
-    scraper.urls = ["https://www.forexfactory.com/calendar?week=this"]
-    scraper.navigate_with_fallback = MagicMock(return_value=True)
-
-    mock_page = MagicMock()
-    mock_page.wait = MagicMock()
-    mock_page.html = """
+    sample_html = """
     <table class="calendar__table">
     <tr class="calendar__row calendar__row--new-day">
         <td class="calendar__date"><span class="date">2026-01-15</span></td>
@@ -279,10 +274,9 @@ def test_forexfactory_date_parse_fallback():
     </tr>
     </table>
     """
-    scraper.page = mock_page
 
     with patch("dateutil.parser.parse", side_effect=Exception("Unparseable")):
-        events = scraper.fetch_events(prefer_feed=False)
+        events = _parse_forexfactory_table_html(sample_html, "https://www.forexfactory.com/calendar?week=this")
         assert len(events) > 0
         assert "2026-01-15T00:00:00Z" in events[0].time
 

@@ -257,9 +257,21 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         return mt5_client_mod.MT5Client(cfg)
 
     def prune_browser_profile_caches(self) -> None:
-        from monika.infrastructure.data_ingestion.scrapers import profile_reaper as reaper_mod
+        import asyncio
 
-        reaper_mod.BrowserProfileReaper.prune_profile_caches()
+        from monika.infrastructure.browser import playwright_controller as pw_mod
+        from monika.infrastructure.browser.stealth_helpers import prune_browser_profile_caches
+
+        prune_browser_profile_caches()
+        ctrl = pw_mod.peek_playwright_browser_controller()
+        if ctrl is not None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            task = loop.create_task(ctrl.prune_idle())
+            pw_mod._IDLE_PRUNE_TASKS.add(task)
+            task.add_done_callback(pw_mod._IDLE_PRUNE_TASKS.discard)
 
     def create_notifier(self) -> NotifierPort:
         from monika.infrastructure.notifications import telegram_notifier as notifier_mod
