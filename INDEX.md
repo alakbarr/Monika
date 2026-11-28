@@ -869,6 +869,14 @@
   - `kendall_tau_f64(x: np.ndarray, y: np.ndarray) -> Optional[float]`: Compute exact Kendall's tau-a `(C - D) / (n * (n - 1) / 2)` via native Rust kernel.
   - `average_ranks_f64(arr: np.ndarray) -> Optional[np.ndarray]`: Compute 1-based average ranks via native Rust kernel (NaN-free finite 1D array).
 
+#### `_text_ffi.py` - *Zero-copy/minimal-copy ctypes wrappers for native text and security kernels.*
+- **Path**: [`src/monika/core/native/_text_ffi.py`](src/monika/core/native/_text_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: ctypes.CDLL) -> None`: Register argument and return types for text and security C-ABI kernels.
+  - `strip_html_utf8(raw_text: str, max_chars: int) -> Optional[str]`: Strip HTML tags/entities via native Rust kernel; returns None on fallback/error.
+  - `scan_text_prefilter(text: str) -> Optional[tuple[int, int, bool]]`: Run single-pass Rust injection prefilter; returns (invisible_count, rule_mask, has_non_ascii) or None.
+  - `jaccard_matrix_u64(token_sets: Sequence[AbstractSet[str]], polarity_groups: Sequence[Optional[str]]) -> Optional[list[list[float]]]`: Compute symmetric Jaccard similarity matrix via native Rust kernel; returns None on fallback/error.
+
 #### `rust_bridge.py`
 - **Path**: [`src/monika/core/native/rust_bridge.py`](src/monika/core/native/rust_bridge.py)
 
@@ -8024,6 +8032,7 @@
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/helpers.py`](src/monika/application/analysis/prefetch/news_digest/helpers.py)
 - **Top-Level Functions**:
   - `sanitize_untrusted_news_text(text: str, max_len: Optional[int]) -> str`: Strip/escape XML delimiter tags and bracket spoofing from untrusted news text.
+  - `batch_jaccard_similarity_matrix(titles: Sequence[str]) -> list[list[float]]`: Compute dense symmetric pairwise title Jaccard matrix (native Rust for N >= 4).
 
 #### `macro_context.py` - *Macro context builder, calendar priors, and pre-filtering relevance checks.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/macro_context.py`](src/monika/application/analysis/prefetch/news_digest/macro_context.py)
@@ -13888,6 +13897,7 @@
 - **Path**: [`src/monika/infrastructure/auth/__init__.py`](src/monika/infrastructure/auth/__init__.py)
 - **Top-Level Functions**:
   - `detect_subscription_provider_flags(env: dict[str, str] | None) -> dict[str, bool]`: Probe OAuth stores and CLI credential files for subscription-backed LLM providers.
+  - `probe_opencode_cli_readiness(timeout: float) -> dict[str, object]`: Probe local OpenCode CLI binary and v2+ readiness without network calls.
 
 #### `_antigravity_bridge_launcher.py` - *Isolated sandbox preparation, ACP auth probing, and daemon launcher for Antigravity bridge.*
 - **Path**: [`src/monika/infrastructure/auth/_antigravity_bridge_launcher.py`](src/monika/infrastructure/auth/_antigravity_bridge_launcher.py)
@@ -17902,19 +17912,59 @@
 
 ### Folder: `src/monika/infrastructure/providers/opencode` <a id="folder-srcmonikainfrastructureprovidersopencode"></a>
 
-#### `__init__.py` - *Modularized OpenCode Go / Zen multi-dialect provider subpackage.*
+#### `__init__.py` - *Modularized OpenCode v2 Dual-Transport (Local ACP Free Tier + Cloud HTTP Console/Go/SystemOne) provider.*
 - **Path**: [`src/monika/infrastructure/providers/opencode/__init__.py`](src/monika/infrastructure/providers/opencode/__init__.py)
 
-#### `alt_transports.py` - *OpenCode Anthropic Messages and Gemini generateContent dialect dispatchers.*
+#### `acp_mcp_bridge.py` - *Ephemeral authenticated localhost HTTP MCP bridge for OpenCode ACP tool-calling turns.*
+- **Path**: [`src/monika/infrastructure/providers/opencode/acp_mcp_bridge.py`](src/monika/infrastructure/providers/opencode/acp_mcp_bridge.py)
+- **Classes**:
+  - `class MCPTurnRegistration`: Per-turn isolated MCP endpoint state with cryptographic bearer authentication.
+  - `class OpenCodeMCPBridge`: Single-port loopback HTTP MCP server multiplexing isolated per-turn tool captures.
+    - `__init__(server_name: str) -> None`
+    - `register_turn(tools: list[Any]) -> MCPTurnRegistration` - *Register an isolated per-turn MCP endpoint and return its credentials and capture handle.*
+    - `unregister_turn(turn_id: str) -> None` - *Remove a turn registration so subsequent requests fail closed with HTTP 404.*
+    - `close() -> None` - *Shut down the loopback HTTP MCP server and clear all turn registrations.*
+
+#### `acp_sandbox.py` - *OS isolation, CLI discovery, version probing, and 3-rule security sandbox for OpenCode v2 ACP.*
+- **Path**: [`src/monika/infrastructure/providers/opencode/acp_sandbox.py`](src/monika/infrastructure/providers/opencode/acp_sandbox.py)
+- **Top-Level Functions**:
+  - `find_opencode_binary(cli_path: Optional[str]) -> Optional[str]`: Locate the local OpenCode CLI binary, resolving Windows npm wrappers to opencode.exe.
+  - `probe_opencode_cli_version(binary: str, timeout: float) -> tuple[bool, str]`: Run ``<binary> --version`` offline and verify OpenCode v2+ compatibility (fail closed).
+  - `build_clean_opencode_env() -> dict[str, str]`: Construct a minimal allowlisted subprocess environment stripped of all Monika secrets.
+  - `write_sandbox_opencode_config(target_dir: Path) -> Path`: Write OpenCode v2 project-precedence 3-rule security sandbox config into ``.opencode/opencode.jsonc``.
+  - `kill_process_tree(pid: int) -> None`: Deterministically terminate a subprocess and any descendants without raising.
+
+#### `acp_transport.py` - *High-level ACP transport dispatcher bridging OpenCodeProvider to OpenCodeACPWorker.*
+- **Path**: [`src/monika/infrastructure/providers/opencode/acp_transport.py`](src/monika/infrastructure/providers/opencode/acp_transport.py)
+- **Top-Level Functions**:
+  - `async dispatch_acp(provider_obj: Any) -> MockResponse`: Execute an OpenCode turn over the local isolated ACP worker (keyless Free Tier or signed CLI).
+
+#### `acp_worker.py` - *Persistent multiplexed stdio JSON-RPC 2.0 worker for local OpenCode v2 ACP inference.*
+- **Path**: [`src/monika/infrastructure/providers/opencode/acp_worker.py`](src/monika/infrastructure/providers/opencode/acp_worker.py)
+- **Classes**:
+  - `class ACPTurnOutput`: Normalized output collected from a single OpenCode ACP prompt turn.
+  - `class OpenCodeACPWorker`: Persistent multiplexed ``opencode acp`` worker with isolated sandbox and unconditional permission reject.
+    - `__init__() -> None`
+    - `async execute_turn() -> ACPTurnOutput` - *Execute one isolated, sandboxed OpenCode ACP turn with streaming and tool capture.*
+    - `close() -> None` - *Terminate the ACP subprocess, stop owned MCP bridge, and clean up sandbox directory.*
+- **Top-Level Functions**:
+  - `build_acp_prompt_blocks(messages: list[Any], system_prompt: Any) -> list[dict[str, Any]]`: Build ACP ``session/prompt`` content blocks with assistant-audience system instructions and images.
+  - `clamp_acp_effort(config_options: list[dict[str, Any]], requested_effort: Optional[str]) -> Optional[str]`: Clamp requested reasoning effort against the options advertised by OpenCode ACP.
+  - `map_acp_rpc_error(err: dict[str, Any]) -> APIStatusError`: Map an OpenCode ACP JSON-RPC error object into Monika's structured APIStatusError.
+  - `get_shared_opencode_acp_worker(cli_path: Optional[str]) -> OpenCodeACPWorker`: Return a shared persistent OpenCodeACPWorker keyed by resolved binary path and API key.
+  - `shutdown_shared_opencode_acp_worker() -> None`: Close all shared OpenCode ACP workers and release their subprocesses and temp directories.
+
+#### `alt_transports.py` - *OpenCode Anthropic Messages, Gemini generateContent, and System One decision dialect dispatchers.*
 - **Path**: [`src/monika/infrastructure/providers/opencode/alt_transports.py`](src/monika/infrastructure/providers/opencode/alt_transports.py)
 - **Top-Level Functions**:
   - `async dispatch_messages(provider_obj: Any) -> MockResponse`: Execute Anthropic Messages dialect streaming request for OpenCode.
   - `async dispatch_generate_content(provider_obj: Any) -> MockResponse`: Execute Google Gemini generateContent SSE dialect request for OpenCode.
+  - `async dispatch_systemone(provider_obj: Any) -> Any`: Execute OpenCode System One decision model request (keyless for jev-1.13-free).
 
-#### `client.py` - *OpenCodeProvider multi-dialect client implementation.*
+#### `client.py` - *OpenCodeProvider dual-transport (local ACP keyless Free Tier + Cloud HTTP v2 multi-dialect) client.*
 - **Path**: [`src/monika/infrastructure/providers/opencode/client.py`](src/monika/infrastructure/providers/opencode/client.py)
 - **Classes**:
-  - `class OpenCodeProvider(BaseLLMClient)`: Multi-dialect provider for OpenCode Go & OpenCode Zen.
+  - `class OpenCodeProvider(BaseLLMClient)`: Dual-transport provider for OpenCode v2 Free Tier (ACP), Console/Zen, Go, and System One.
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
     - `provider() -> str`
     - `async aclose() -> None`
@@ -17923,7 +17973,7 @@
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
 
-#### `models.py` - *OpenCode Go / Zen model specs, aliases, URL normalization, parameter clamping, and cost telemetry.*
+#### `models.py` - *OpenCode v2 Console / Go / Free model specs, aliases, URL normalization, parameter clamping, and cost telemetry.*
 - **Path**: [`src/monika/infrastructure/providers/opencode/models.py`](src/monika/infrastructure/providers/opencode/models.py)
 - **Classes**:
   - `class OpenCodeModelSpec`: Wire protocol and capability constraints for an OpenCode model.
@@ -17931,10 +17981,11 @@
   - `make_opencode_session_id() -> str`
   - `make_opencode_request_id() -> str`
   - `normalize_opencode_root(raw_url: str, plan: str) -> str`: Strip dialect-specific suffixes to obtain the OpenCode root URL.
-  - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply aliases, and return ``(wire_model, spec)``.
+  - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply plan-aware aliases, and return ``(wire_model, spec)``.
   - `clamp_tool_choice(spec: OpenCodeModelSpec, tool_choice: Any, has_tools: bool) -> Any`: Clamp tool_choice against model spec supported modes.
   - `clamp_reasoning_effort(spec: OpenCodeModelSpec, default_thinking_level: Optional[str], thinking_level: Optional[str]) -> Optional[str]`: Clamp requested reasoning effort to the nearest mode supported by spec.
-  - `compute_cost_telemetry(model: str, plan: str, spec_is_free: bool, ...) -> tuple[bool, float, str]`: Compute (is_paid, exact_cost, cost_source) from usage metadata and pricing catalog.
+  - `extract_opencode_usage_metadata(usage_obj: Any, extra_obj: Any) -> dict[str, Any]`: Extract OpenCode v2 nested ``usage.opencode`` billing, allowance, and token breakdowns.
+  - `compute_cost_telemetry(model: str, plan: str, spec_is_free: bool, ...) -> tuple[bool, float, str]`: Compute (is_paid, exact_cost, cost_source) from OpenCode v2 nested usage metadata and pricing catalog.
 
 #### `openai_transports.py` - *OpenCode OpenAI chat-completions and responses dialect dispatchers + shared telemetry finalizer.*
 - **Path**: [`src/monika/infrastructure/providers/opencode/openai_transports.py`](src/monika/infrastructure/providers/opencode/openai_transports.py)
@@ -18505,6 +18556,7 @@
   - `clear_oauth_accounts() -> Any`
   - `cross_process_auth_lock() -> Any`
   - `delete_oauth_tokens() -> Any`
+  - `probe_opencode_cli_readiness() -> dict[str, Any]`
   - `ensure_isolated_profile_dir() -> Any`
   - `exchange_codex_code() -> Any`
   - `find_agy_binary() -> Any`

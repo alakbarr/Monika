@@ -175,6 +175,7 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
             _risk_ffi,
             _smc_ffi,
             _stats_ffi,
+            _text_ffi,
         )
 
         _indicators_ffi.register_signatures(lib)
@@ -183,6 +184,7 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
         _portfolio_ffi.register_signatures(lib)
         _stats_ffi.register_signatures(lib)
         _qlib_ffi.register_signatures(lib)
+        _text_ffi.register_signatures(lib)
 
         _LIB_INSTANCE = lib
         _LIB_INITIALIZED = True

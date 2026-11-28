@@ -16,6 +16,7 @@ from dateutil import parser as dateutil_parser
 import lxml.etree as lxml_etree
 import lxml.html as lxml_html
 
+from monika.core.native.rust_bridge import strip_html_utf8
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews, ScraperFetchError
@@ -62,6 +63,9 @@ def _strip_html(raw_text: str) -> str:
     text = str(raw_text)
     if "<" not in text and "&" not in text:
         return " ".join(text.split())[:1000]
+    native = strip_html_utf8(text, 1000)
+    if native is not None:
+        return native
     try:
         parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
         doc = lxml_html.fromstring(f"<div>{text}</div>", parser=parser)

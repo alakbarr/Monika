@@ -1007,6 +1007,9 @@ Monika/
 │       │   │   │   │   │   ├── drawdown_guard.rs
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   └── sizing.rs
+│       │   │   │   │   ├── security/
+│       │   │   │   │   │   ├── injection_prefilter.rs
+│       │   │   │   │   │   └── mod.rs
 │       │   │   │   │   ├── simulation/
 │       │   │   │   │   │   ├── alignment.rs
 │       │   │   │   │   │   ├── metrics.rs
@@ -1027,6 +1030,10 @@ Monika/
 │       │   │   │   │   │   ├── rolling.rs
 │       │   │   │   │   │   ├── rolling_2d.rs
 │       │   │   │   │   │   └── volatility.rs
+│       │   │   │   │   ├── text/
+│       │   │   │   │   │   ├── html_strip.rs
+│       │   │   │   │   │   ├── jaccard.rs
+│       │   │   │   │   │   └── mod.rs
 │       │   │   │   │   ├── error.rs
 │       │   │   │   │   └── lib.rs
 │       │   │   │   ├── build.rs
@@ -1040,6 +1047,7 @@ Monika/
 │       │   │   ├── _risk_ffi.py
 │       │   │   ├── _smc_ffi.py
 │       │   │   ├── _stats_ffi.py
+│       │   │   ├── _text_ffi.py
 │       │   │   └── rust_bridge.py
 │       │   ├── primitives/
 │       │   │   ├── __init__.py
@@ -1972,6 +1980,10 @@ Monika/
 │       │   │   │   └── structured.py
 │       │   │   ├── opencode/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── acp_mcp_bridge.py
+│       │   │   │   ├── acp_sandbox.py
+│       │   │   │   ├── acp_transport.py
+│       │   │   │   ├── acp_worker.py
 │       │   │   │   ├── alt_transports.py
 │       │   │   │   ├── client.py
 │       │   │   │   ├── models.py
@@ -3754,6 +3766,10 @@ Monika/
 │   │   │   │   ├── test_nine_router_provider.py
 │   │   │   │   ├── test_openai_provider.py
 │   │   │   │   ├── test_opencode_4dialect_matrix.py
+│   │   │   │   ├── test_opencode_acp_mcp_bridge.py
+│   │   │   │   ├── test_opencode_acp_sandbox.py
+│   │   │   │   ├── test_opencode_acp_worker.py
+│   │   │   │   ├── test_opencode_dual_transport_and_v2.py
 │   │   │   │   ├── test_opencode_provider.py
 │   │   │   │   ├── test_openrouter_provider.py
 │   │   │   │   ├── test_prompt_cache_architecture.py
@@ -4006,6 +4022,7 @@ Monika/
 │   │   ├── monika_unified_general_and_trading_harness.md
 │   │   ├── multi_asset_quant_profiles.md
 │   │   ├── nextgen_agent_harness_architecture.md
+│   │   ├── opencode_v2_dual_transport_overhaul.md
 │   │   ├── phase1_core_architecture_hardening.md
 │   │   ├── phase2_domain_fortress_remediation.md
 │   │   ├── polars_adoption_architecture.md
@@ -4114,4 +4131,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3652
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3658

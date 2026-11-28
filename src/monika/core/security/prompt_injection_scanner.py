@@ -33,6 +33,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Set, Tuple
 
+from monika.core.native.rust_bridge import scan_text_prefilter
+
 logger = logging.getLogger("monika.core.security.prompt_injection_scanner")
 
 
@@ -239,21 +241,6 @@ class PromptInjectionScanner:
         detected: list[str] = []
         total_threat = 0.0
 
-        if bounded_total.isascii():
-            # ASCII codepoints are NFKC-invariant and outside INVISIBLE_CHARS (min 0x00AD)
-            normalized = bounded_total
-            lowered = normalized.lower()
-        else:
-            # 1. Count Unicode invisible / Tag-block characters across the entire bounded text
-            invisible_count = sum(1 for ch in bounded_total if ord(ch) in INVISIBLE_CHARS)
-            if invisible_count > 0:
-                total_threat += min(0.80, 0.40 + (0.05 * invisible_count))
-                detected.append("invisible_unicode")
-
-            # Normalize unicode via NFKC and strip invisible chars to prevent homoglyph/tag evasion
-            normalized = cls.sanitize_unicode(bounded_total)
-            lowered = normalized.replace("\u0130", "i").replace("\u0131", "i").lower()
-
         all_rules = (
             cls.OVERRIDE_PATTERNS
             + cls.JAILBREAK_PATTERNS
@@ -261,10 +248,52 @@ class PromptInjectionScanner:
             + cls.EXFILTRATION_PATTERNS
             + cls.DELIMITER_PATTERNS
         )
-        prefilters = cls._RULE_PREFILTERS
-        active_rules = [
-            rule for rule in all_rules if any(all(tok in lowered for tok in conj) for conj in prefilters[rule[2]])
-        ]
+        delim_offset = len(all_rules) - len(cls.DELIMITER_PATTERNS)
+        rule_mask: int | None = None
+        lowered = ""
+        rust_prefilter = scan_text_prefilter(bounded_total)
+        if rust_prefilter is not None and not rust_prefilter[2]:
+            # ASCII codepoints are NFKC-invariant and outside INVISIBLE_CHARS (min 0x00AD)
+            normalized = bounded_total
+            rule_mask = rust_prefilter[1]
+        elif bounded_total.isascii():
+            normalized = bounded_total
+            lowered = normalized.lower()
+        else:
+            # 1. Count Unicode invisible / Tag-block characters across the entire bounded text
+            invisible_count = (
+                rust_prefilter[0]
+                if rust_prefilter is not None
+                else sum(1 for ch in bounded_total if ord(ch) in INVISIBLE_CHARS)
+            )
+            if invisible_count > 0:
+                total_threat += min(0.80, 0.40 + (0.05 * invisible_count))
+                detected.append("invisible_unicode")
+
+            # Normalize unicode via NFKC and strip invisible chars to prevent homoglyph/tag evasion
+            normalized = cls.sanitize_unicode(bounded_total)
+            folded = normalized.replace("\u0130", "i").replace("\u0131", "i")
+            second_prefilter = scan_text_prefilter(folded)
+            if second_prefilter is not None:
+                rule_mask = second_prefilter[1]
+            else:
+                lowered = folded.lower()
+
+        if rule_mask is not None:
+            active_rules = [rule for bit, rule in enumerate(all_rules) if rule_mask & (1 << bit)]
+            delim_rules = [
+                rule for idx, rule in enumerate(cls.DELIMITER_PATTERNS) if rule_mask & (1 << (delim_offset + idx))
+            ]
+        else:
+            prefilters = cls._RULE_PREFILTERS
+            active_rules = [
+                rule for rule in all_rules if any(all(tok in lowered for tok in conj) for conj in prefilters[rule[2]])
+            ]
+            delim_rules = [
+                rule
+                for rule in cls.DELIMITER_PATTERNS
+                if any(all(tok in lowered for tok in conj) for conj in prefilters[rule[2]])
+            ]
 
         # Sliding window with overlap ensures injections buried past 65 KB or spanning boundaries are caught
         win_size = max(1024, cls.MAX_SCAN_CHARS)
@@ -306,10 +335,9 @@ class PromptInjectionScanner:
 
         sanitized = normalized
         # Neutralize dangerous delimiter tokens if detected in sub-threshold text
-        for pattern, _, label in cls.DELIMITER_PATTERNS:
-            if any(all(tok in lowered for tok in conj) for conj in prefilters[label]):
-                if pattern.search(sanitized):
-                    sanitized = pattern.sub("[REDACTED_DELIMITER]", sanitized)
+        for pattern, _, _label in delim_rules:
+            if pattern.search(sanitized):
+                sanitized = pattern.sub("[REDACTED_DELIMITER]", sanitized)
 
         return InjectionScanResult(
             is_safe=True,

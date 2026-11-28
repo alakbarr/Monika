@@ -16,6 +16,7 @@ import monika.core.native._qlib_ffi as _qlib_ffi
 import monika.core.native._risk_ffi as _risk_ffi
 import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
+import monika.core.native._text_ffi as _text_ffi
 from monika.core.native._ffi_loader import (
     CCircuitBreakerStatus,
     CPerformanceSummaryMetrics,
@@ -101,6 +102,11 @@ from monika.core.native._stats_ffi import (
     average_ranks_f64,
     kendall_tau_f64,
 )
+from monika.core.native._text_ffi import (
+    jaccard_matrix_u64,
+    scan_text_prefilter,
+    strip_html_utf8,
+)
 
 if TYPE_CHECKING:
     from monika.core.native._ffi_loader import (
@@ -110,7 +116,7 @@ if TYPE_CHECKING:
     )
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
-_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi, _qlib_ffi)
+_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi, _qlib_ffi, _text_ffi)
 
 __all__ = [
     "CCircuitBreakerStatus",
@@ -178,6 +184,9 @@ __all__ = [
     "ts_op_2d_f64",
     "ts_pair_2d_f64",
     "ts_rank_f64",
+    "jaccard_matrix_u64",
+    "scan_text_prefilter",
+    "strip_html_utf8",
     "ts_resi_rsqr_2d_f64",
     "ts_std_f64",
     "ts_sum_f64",

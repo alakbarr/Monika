@@ -23,6 +23,7 @@ from monika.application.analysis.prefetch.news_digest.helpers import (
     _normalize_num_variants,
     _resolve_item_index,
     _sanitize_ungrounded_tokens,
+    batch_jaccard_similarity_matrix,
 )
 from monika.application.analysis.prefetch.news_digest.processor import NewsDigestProcessor
 from monika.application.analysis.prefetch.news_digest.summaries import (
@@ -2282,3 +2283,35 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
     finally:
         clock.reset_to_system_time()
         _restore_ports()
+
+
+def test_batch_jaccard_similarity_matrix_rust_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Wave 4 Jaccard matrix & dedup maintain bit-for-bit Rust vs Python parity."""
+    assert batch_jaccard_similarity_matrix([]) == []
+    assert batch_jaccard_similarity_matrix(["Fed hikes rates", "Fed hikes rates"]) == [
+        [1.0, 1.0],
+        [1.0, 1.0],
+    ]
+
+    titles = [
+        "Federal Reserve signals rate hike ahead",
+        "Federal Reserve signals rate cut ahead",
+        "Federal Reserve signals rate hike soon",
+        "",
+        "Eurozone inflation stabilizes near target",
+        "Eurozone inflation stabilizes at target",
+    ]
+    rust_matrix = batch_jaccard_similarity_matrix(titles)
+    items = [SimpleNamespace(title=t) for t in titles]
+    rust_dedup = [item.title for item in _deduplicate_items_by_title(items, threshold=0.60)]
+
+    with monkeypatch.context() as mp:
+        mp.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        py_matrix = batch_jaccard_similarity_matrix(titles)
+        py_dedup = [item.title for item in _deduplicate_items_by_title(items, threshold=0.60)]
+
+    assert rust_dedup == py_dedup
+    assert len(rust_matrix) == len(py_matrix) == len(titles)
+    for r_row, p_row in zip(rust_matrix, py_matrix, strict=True):
+        for rv, pv in zip(r_row, p_row, strict=True):
+            assert rv == pytest.approx(pv, abs=1e-12)

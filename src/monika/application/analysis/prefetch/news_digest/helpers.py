@@ -14,6 +14,7 @@ import re as _re
 import string as _string
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from monika.core.native.rust_bridge import jaccard_matrix_u64
 from monika.domain.market.news_impact_keywords import (
     DEESCALATION_KEYWORDS,
     HIGH_IMPACT_KEYWORDS,
@@ -320,7 +321,39 @@ def _sanitize_ungrounded_tokens(text: str, ungrounded_tokens: Sequence[str]) -> 
     return sanitized
 
 
+def batch_jaccard_similarity_matrix(titles: Sequence[str]) -> list[list[float]]:
+    """Compute dense symmetric pairwise title Jaccard matrix (native Rust for N >= 4)."""
+    n = len(titles)
+    if n == 0:
+        return []
+    tokenized = [_tokenize_title_for_jaccard(t or "") for t in titles]
+    if n >= 4:
+        token_sets = [tok[0] for tok in tokenized]
+        polarity_groups = [tok[1] for tok in tokenized]
+        native = jaccard_matrix_u64(token_sets, polarity_groups)
+        if native is not None:
+            return native
+    matrix = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        tok_i = tokenized[i]
+        matrix[i][i] = 1.0 if tok_i[0] else 0.0
+        for j in range(i + 1, n):
+            sim = _jaccard_similarity_from_tokens(tok_i, tokenized[j])
+            matrix[i][j] = sim
+            matrix[j][i] = sim
+    return matrix
+
+
 def _deduplicate_items_by_title(items: list, threshold: float = 0.78) -> list:
+    n = len(items)
+    if n >= 4:
+        sim_matrix = batch_jaccard_similarity_matrix([item.title or "" for item in items])
+        kept_indices: list[int] = []
+        for idx in range(n):
+            row = sim_matrix[idx]
+            if not any(row[k] > threshold for k in kept_indices):
+                kept_indices.append(idx)
+        return [items[idx] for idx in kept_indices]
     unique = []
     seen_tokens: list[tuple[frozenset[str], Optional[str]]] = []
     for item in items:

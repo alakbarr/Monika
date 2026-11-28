@@ -119,7 +119,11 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
     assert rss_base._normalize_published_ts("2026-11-20T12:00:00") == "2026-11-20T12:00:00Z"
     assert rss_base._strip_html("") == ""
     assert rss_base._strip_html("<p>Alpha</p>") == "Alpha"
+    assert rss_base._strip_html("Plain text only") == "Plain text only"
+    assert rss_base._strip_html("<script>evil()</script>EURUSD &lt; 1.10<!--c-->") == "EURUSD < 1.10"
     with monkeypatch.context() as mp_strip:
+        mp_strip.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        assert rss_base._strip_html("<p>Lxml</p>") == "Lxml"
         mp_strip.setattr(
             rss_base.lxml_html,
             "fromstring",
@@ -145,6 +149,7 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
     )
     assert len(scraper.parse_xml_bytes(rss_payload, limit=1)) == 1
     assert len(scraper.parse_xml_bytes(rss_payload, limit=5)) == 2
+    assert len(scraper.parse_xml_bytes(rss_payload, limit=5, skip_urls={"https://example.com/1"})) == 1
 
     atom_payload = (
         b'<feed xmlns="http://www.w3.org/2005/Atom">'
