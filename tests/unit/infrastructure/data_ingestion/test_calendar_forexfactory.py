@@ -69,15 +69,14 @@ class TestForexFactoryCalendarScraper:
         assert dt.hour == 12
         assert dt.minute == 30
 
-    @patch("monika.core.security.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo)
-    @patch("monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.httpx.Client")
-    def test_fetch_feed_events_success(self, mock_client_cls, _mock_dns, tmp_path, monkeypatch):
+    @patch(
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.fetch_public_url_sync",
+    )
+    def test_fetch_feed_events_success(self, mock_fetch_sync, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
         )
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.content = b"""[
+        feed_body = b"""[
             {
                 "title": "Non-Farm Employment Change",
                 "country": "USD",
@@ -95,9 +94,7 @@ class TestForexFactoryCalendarScraper:
                 "previous": ""
             }
         ]"""
-        mock_client = MagicMock()
-        mock_client.get.return_value = mock_resp
-        mock_client_cls.return_value.__enter__.return_value = mock_client
+        mock_fetch_sync.return_value = (200, "application/json", feed_body)
 
         scraper = ForexFactoryCalendarScraper()
         events = scraper.fetch_events(prefer_feed=True)

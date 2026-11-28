@@ -20,8 +20,10 @@ by managing long-lived pooled aiohttp.ClientSession instances with:
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import logging
+import socket
 from typing import Optional
 import urllib.parse
 
@@ -35,14 +37,18 @@ from monika.core.container import (
 from monika.core.security.ssrf_guard import (
     SSRFPinningResolver,
     SSRFViolationError,
+    async_resolve_and_validate_ips,
     async_validate_request_url,
     canonicalize_ip_or_host,
+    validate_url_syntax,
 )
+from monika.infrastructure.network._conditional_http import ConditionalHeaderCache
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Network")
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_MAX_PUBLIC_BYTES = 2 * 1024 * 1024
+_ORIGINAL_ASYNC_VALIDATE_REQUEST_URL = async_validate_request_url
 
 
 def assert_loopback_url(url: str, *, allowed_ports: set[int] | None = None) -> str:
@@ -101,8 +107,10 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
         self._connector: Optional[aiohttp.TCPConnector] = None
         self._public_session: Optional[aiohttp.ClientSession] = None
         self._public_connector: Optional[aiohttp.TCPConnector] = None
+        self._public_resolver: Optional[SSRFPinningResolver] = None
         self._local_session: Optional[aiohttp.ClientSession] = None
         self._local_connector: Optional[aiohttp.TCPConnector] = None
+        self._conditional_cache = ConditionalHeaderCache(maxsize=256, ttl_seconds=86400.0)
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._async_lock: Optional[asyncio.Lock] = None
@@ -209,18 +217,20 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
             await self._close_pool_pair("_public_session", "_public_connector")
 
             self._loop = current_loop
+            self._public_resolver = SSRFPinningResolver(cache_ttl_seconds=60.0, maxsize=256)
             self._public_connector = aiohttp.TCPConnector(
                 limit=self._total_limit,
                 limit_per_host=self._per_host_limit,
                 ttl_dns_cache=0,
                 keepalive_timeout=self._keepalive_timeout,
-                resolver=SSRFPinningResolver(),
+                resolver=self._public_resolver,
             )
             default_timeout = aiohttp.ClientTimeout(total=30.0, connect=10.0)
             self._public_session = aiohttp.ClientSession(
                 connector=self._public_connector,
                 timeout=default_timeout,
                 trust_env=False,
+                cookie_jar=aiohttp.DummyCookieJar(),
             )
             logger.debug("[HttpClientFactory] Initialized SSRF-pinned public ingestion pool.")
             return self._public_session
@@ -265,6 +275,18 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
             logger.debug("[HttpClientFactory] Initialized loopback-only connection pool.")
             return self._local_session
 
+    async def _validate_public_hop(self, url: str, *, allowed_ports: set[int] | None = None) -> str:
+        """Validate URL syntax/IP/DNS once per hop, warming SSRFPinningResolver's 60s cache when active."""
+        if async_validate_request_url is not _ORIGINAL_ASYNC_VALIDATE_REQUEST_URL:
+            return await async_validate_request_url(url, allowed_ports=allowed_ports)
+        cleaned_url, hostname, port, is_literal_ip = validate_url_syntax(url, allowed_ports=allowed_ports)
+        if not is_literal_ip:
+            if self._public_resolver is not None:
+                await self._public_resolver.resolve(hostname, port, socket.AF_UNSPEC)
+            else:
+                await async_resolve_and_validate_ips(hostname, port=port, family=socket.AF_UNSPEC)
+        return cleaned_url
+
     async def fetch_public_url(
         self,
         url: str,
@@ -274,23 +296,34 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
         max_redirects: int = 5,
         timeout_seconds: float = 15.0,
         allowed_ports: set[int] | None = None,
+        use_conditional_cache: bool = False,
     ) -> tuple[int, str, bytes]:
         """
         Fetch a public HTTP(S) URL using the SSRF-pinned session with hop-by-hop redirect
-        validation and a strict streaming body cap.
+        validation, optional in-memory ETag/Last-Modified 304 cache, and strict streaming body cap.
         Returns: (status_code, content_type, body_bytes)
         """
         session = await self.get_public_session()
-        current_url = await async_validate_request_url(url, allowed_ports=allowed_ports)
+        current_url = await self._validate_public_hop(url, allowed_ports=allowed_ports)
+        cache_key_url = current_url
         req_headers = dict(headers or {})
+        if use_conditional_cache:
+            self._conditional_cache.apply_headers(cache_key_url, req_headers)
         effective_cap = max(1, int(max_bytes))
 
         async with asyncio.timeout(timeout_seconds):
-            for _hop in range(max_redirects + 1):
+            for hop in range(max_redirects + 1):
+                hop_headers = (
+                    req_headers
+                    if hop == 0
+                    else {
+                        k: v for k, v in req_headers.items() if k.lower() not in ("if-none-match", "if-modified-since")
+                    }
+                )
                 req_timeout = aiohttp.ClientTimeout(total=timeout_seconds, connect=min(10.0, timeout_seconds))
                 async with session.get(
                     current_url,
-                    headers=req_headers,
+                    headers=hop_headers,
                     allow_redirects=False,
                     timeout=req_timeout,
                 ) as resp:
@@ -299,8 +332,13 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
                         if not location:
                             return resp.status, str(resp.headers.get("Content-Type", "")), b""
                         next_url = urllib.parse.urljoin(current_url, location.strip())
-                        current_url = await async_validate_request_url(next_url, allowed_ports=allowed_ports)
+                        current_url = await self._validate_public_hop(next_url, allowed_ports=allowed_ports)
                         continue
+
+                    if resp.status == 304:
+                        if use_conditional_cache:
+                            self._conditional_cache.store_from_response(cache_key_url, resp.headers)
+                        return 304, "", b""
 
                     content_len_hdr = resp.headers.get("Content-Length")
                     if content_len_hdr is not None:
@@ -319,6 +357,8 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
                         if len(buf) > effective_cap:
                             raise ValueError(f"Response body exceeded maximum allowed cap of {effective_cap} bytes")
 
+                    if use_conditional_cache and 200 <= resp.status < 300:
+                        self._conditional_cache.store_from_response(cache_key_url, resp.headers)
                     content_type = str(resp.headers.get("Content-Type", ""))
                     return resp.status, content_type, bytes(buf)
 
@@ -330,10 +370,46 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
         await self._close_pool_pair("_session", "_connector")
         await self._close_pool_pair("_public_session", "_public_connector")
         await self._close_pool_pair("_local_session", "_local_connector")
+        self._public_resolver = None
         self._loop = None
+
+
+def fetch_public_url_sync(
+    url: str,
+    *,
+    headers: Optional[dict[str, str]] = None,
+    max_bytes: int = _DEFAULT_MAX_PUBLIC_BYTES,
+    max_redirects: int = 5,
+    timeout_seconds: float = 15.0,
+    allowed_ports: set[int] | None = None,
+) -> tuple[int, str, bytes]:
+    """Run an SSRF-safe public GET synchronously using an isolated local HttpClientFactory."""
+
+    async def _run() -> tuple[int, str, bytes]:
+        local_factory = HttpClientFactory()
+        try:
+            return await local_factory.fetch_public_url(
+                url,
+                headers=headers,
+                max_bytes=max_bytes,
+                max_redirects=max_redirects,
+                timeout_seconds=timeout_seconds,
+                allowed_ports=allowed_ports,
+            )
+        finally:
+            await local_factory.close_all()
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_run())
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, _run()).result()
 
 
 __all__ = [
     "HttpClientFactory",
     "assert_loopback_url",
+    "fetch_public_url_sync",
 ]

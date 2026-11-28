@@ -294,6 +294,9 @@ class _FakeMarketStore:
     async def fetch_news_by_ids_or_urls(self, *, item_ids: Any, urls: Any, tx: object) -> list[Any]:
         return list(self.classified_news)
 
+    async def filter_existing_news_urls(self, urls: Any, *, tx: object = None) -> set[str]:
+        return set()
+
     async def fetch_recent_closes_for_regime(
         self, *, symbols: Any, timeframe: str, limit: int, tx: object
     ) -> list[Any]:

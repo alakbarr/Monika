@@ -304,6 +304,30 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
             return list((await session.execute(select(NewsItem).where(NewsItem.url.in_(list(urls))))).scalars().all())
         return []
 
+    async def filter_existing_news_urls(
+        self,
+        urls: Sequence[str],
+        *,
+        tx: Optional[object] = None,
+    ) -> set[str]:
+        """Return subset of `urls` already persisted in `news_items` (chunked max 500 per IN query)."""
+        clean_urls = list(dict.fromkeys(str(u) for u in urls if u))
+        if not clean_urls:
+            return set()
+
+        async def _query(session: Any) -> set[str]:
+            found: set[str] = set()
+            for idx in range(0, len(clean_urls), 500):
+                chunk = clean_urls[idx : idx + 500]
+                rows = (await session.execute(select(NewsItem.url).where(NewsItem.url.in_(chunk)))).scalars().all()
+                found.update(str(u) for u in rows if u)
+            return found
+
+        if tx is not None:
+            return await _query(tx)
+        async with self.open_tx(read_only=True) as session:
+            return await _query(session)
+
     async def is_ai_budget_paused(
         self,
         *,

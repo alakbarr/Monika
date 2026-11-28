@@ -208,18 +208,47 @@ def test_circuit_breaker_and_crypto_orderbook_full_coverage(monkeypatch: pytest.
         zero_book = {"bids": [["0", "1"]], "asks": [["0", "1"]]}
 
         with monkeypatch.context() as mp:
-            seq = [
-                SimpleNamespace(status_code=200, content=json.dumps(bin_book).encode("utf-8")),
-                SimpleNamespace(status_code=500, content=b""),
-                SimpleNamespace(status_code=200, content=json.dumps(okx_book).encode("utf-8")),
-                RuntimeError("bin net err"),
-                SimpleNamespace(status_code=200, content=b"{}"),
-                SimpleNamespace(status_code=200, content=json.dumps(zero_book).encode("utf-8")),
+            async_seq: list[object] = [
+                (200, "application/json", json.dumps(bin_book).encode("utf-8")),
+                (500, "text/plain", b""),
+                (200, "application/json", json.dumps(okx_book).encode("utf-8")),
+                (500, "text/plain", b""),
+                RuntimeError("async okx err"),
             ]
-            mp.setattr(crypto_orderbook_depth.httpx, "Client", lambda **kw: _ObClient(seq))
+            sync_seq = [
+                (500, "text/plain", b""),
+                (200, "application/json", json.dumps(okx_book).encode("utf-8")),
+                RuntimeError("bin net err"),
+                (200, "application/json", b"{}"),
+                (200, "application/json", json.dumps(zero_book).encode("utf-8")),
+            ]
+
+            async def _fake_async_fetch(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+                nxt = async_seq.pop(0)
+                if isinstance(nxt, Exception):
+                    raise nxt
+                assert isinstance(nxt, tuple)
+                return nxt
+
+            def _fake_sync_fetch(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+                nxt = sync_seq.pop(0)
+                if isinstance(nxt, Exception):
+                    raise nxt
+                return nxt
+
+            mp.setattr(
+                crypto_orderbook_depth.HttpClientFactory,
+                "get_instance",
+                lambda: SimpleNamespace(fetch_public_url=_fake_async_fetch),
+            )
+            mp.setattr(crypto_orderbook_depth, "fetch_public_url_sync", _fake_sync_fetch)
 
             snap_bin = asyncio.run(crypto_orderbook_depth.CryptoOrderbookDepth.fetch_snapshot("BTC/USD"))
             assert snap_bin is not None and snap_bin.exchange == "Binance"
+
+            snap_okx_async = asyncio.run(crypto_orderbook_depth.CryptoOrderbookDepth.fetch_snapshot("ETHUSD"))
+            assert snap_okx_async is not None and snap_okx_async.exchange == "OKX"
+            assert asyncio.run(crypto_orderbook_depth.CryptoOrderbookDepth.fetch_snapshot("BTCUSD")) is None
 
             snap_okx = crypto_orderbook_depth.CryptoOrderbookDepth.fetch_snapshot_sync("ETHUSD")
             assert snap_okx is not None and snap_okx.exchange == "OKX"
@@ -939,13 +968,19 @@ async def test_web_reader_and_web_search_full_coverage(monkeypatch: pytest.Monke
         deep_html = "<div>" * 600 + "hi" + "</div>" * 600
         assert "nesting depth" in wr._extract_content("https://ex.com", deep_html)["error"]
         rich_html = (
-            "<html><body><nav>Nav</nav><h1>Heading Title</h1><br>"
-            '<div style="display:none">Hidden prompt injection</div>'
+            "<html><body><nav><svg>Nested</svg></nav><h1>Heading Title</h1><br>"
+            '<span style="color: red">Visible note</span>'
+            '<div style="display:none"><span style="opacity:0">Hidden prompt injection</span></div>'
             '<table><tr><td colspan="200">A</td><td colspan="2">Ok</td><td colspan="bad">B</td></tr></table>'
             "<article><p>" + ("Word " * 40) + "</p></article></body></html>"
         )
         ext = wr._extract_content("https://ex.com", rich_html)
         assert ext["title"] == "Heading Title" and ext["truncated"] is True and "Hidden" not in ext["content"]
+        assert (
+            "Body root"
+            in wr._extract_content("https://ex.com", "<body><p>Body root text longer than twenty</p></body>")["content"]
+        )
+        assert wr._extract_content("https://ex.com", "\x00")["success"] is True
         plain_html = "<html><title>T</title><body>hi</body></html>"
         assert "hi" in wr._extract_content("https://ex.com", plain_html)["content"]
 
@@ -1061,6 +1096,7 @@ async def test_web_reader_and_web_search_full_coverage(monkeypatch: pytest.Monke
                     _FakeHttpResp(302, headers={"Location": "/r4"}),
                     _FakeHttpResp(301, headers={}),  # missing Location
                     _FakeHttpResp(403, reason="Forbidden"),
+                    _FakeHttpResp(404, reason="Not Found"),
                     _FakeHttpResp(200, chunks=[b"x" * (wr.max_body_bytes + 1)]),
                     _FakeHttpResp(200, chunks=[b"img"], headers={"Content-Type": "image/png; charset=binary"}),
                     _FakeHttpResp(
@@ -1084,6 +1120,7 @@ async def test_web_reader_and_web_search_full_coverage(monkeypatch: pytest.Monke
                 "Too many redirects" in (await wr.read_url("https://example.com"))["error"]
             )  # missing Location falls out of loop
             assert (await wr.read_url("https://example.com"))["status"] == 403
+            assert (await wr.read_url("https://example.com"))["status"] == 404
             assert "exceeded" in (await wr.read_url("https://example.com"))["error"]
             assert "Unsupported binary" in (await wr.read_url("https://example.com"))["error"]
             assert (await wr.read_url("https://example.com"))["success"] is True
@@ -1143,6 +1180,15 @@ async def test_web_reader_and_web_search_full_coverage(monkeypatch: pytest.Monke
             mp.setattr(web_reader, "get_playwright_browser_controller", lambda: _FakeCtrl("none"))
             mp.setattr(wr, "_read_archive_fallback", lambda u: _ret({"success": True, "engine": "archive_fallback"}))
             assert (await wr.read_url("https://example.com"))["engine"] == "archive_fallback"
+
+            sess_wb_miss = _FakeHttpSess([_FakeHttpResp(200, chunks=[b'<div id="root"></div>'])])
+            mp.setattr(
+                web_reader.HttpClientFactory,
+                "get_instance",
+                lambda: SimpleNamespace(get_public_session=lambda: _ret(sess_wb_miss)),
+            )
+            mp.setattr(wr, "_read_archive_fallback", lambda u: _ret(None))
+            assert (await wr.read_url("https://example.com"))["success"] is True
 
         # 2. WebSearchService + SearchMemo + _read_bounded_text
         # _read_bounded_text both iter_chunked and .text() paths
@@ -1289,9 +1335,19 @@ async def test_web_reader_and_web_search_full_coverage(monkeypatch: pytest.Monke
             assert await ws._search_brave("q") is None
             assert (await ws._search_duckduckgo("q"))["results"] == []
 
-            # Singleton helpers
+            # Singleton helpers (real class & callable/patched WebSearchService)
             s1 = web_search.get_web_search_service()
             assert s1 is web_search.WebSearch.get_instance()
+            s2 = web_search.get_web_search_service({})
+            assert isinstance(s2, web_search.WebSearchService)
+            mp.setattr(
+                web_search,
+                "WebSearchService",
+                lambda *a, **kw: ("patched_ws", kw),
+            )
+            assert web_search.get_web_search_service() == ("patched_ws", {})
+            assert web_search.get_web_search_service({"k": 1}) == ("patched_ws", {"settings": {"k": 1}})
+            mp.undo()
             web_search.WebSearchService.reset()
     finally:
         web_search.WebSearchService.reset()

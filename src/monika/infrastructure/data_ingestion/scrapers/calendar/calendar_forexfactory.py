@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -13,15 +13,17 @@ from datetime import datetime, timezone
 from typing import Any, List, Optional
 from zoneinfo import ZoneInfo
 
-from bs4 import BeautifulSoup
 from dateutil import parser as dateutil_parser
-import httpx
+import lxml.etree as lxml_etree
+import lxml.html as lxml_html
 
 from monika.core.paths import DATA_DIR
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
-from monika.core.security.ssrf_guard import validate_request_url
+from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
+from monika.core.serialization import fast_json
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
 from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent
+from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
 
 logger = logging.getLogger("TradingAgent.ForexFactoryScraper")
 
@@ -58,8 +60,8 @@ def _write_cache_atomic(cache_path: Path, raw_items: List[dict]) -> None:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     temp_name: Optional[str] = None
     try:
-        with tempfile.NamedTemporaryFile("w", dir=cache_path.parent, delete=False, encoding="utf-8") as tf:
-            json.dump(raw_items, tf)
+        with tempfile.NamedTemporaryFile("wb", dir=cache_path.parent, delete=False) as tf:
+            tf.write(fast_json.dumps_bytes(raw_items))
             temp_name = tf.name
         os.replace(temp_name, cache_path)
     finally:
@@ -70,20 +72,64 @@ def _write_cache_atomic(cache_path: Path, raw_items: List[dict]) -> None:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
 
+def _read_cache_file(cache_path: Path, max_age_seconds: int) -> Optional[List[dict]]:
+    if not cache_path.exists():
+        return None
+    try:
+        age = time.time() - cache_path.stat().st_mtime
+        if age > max_age_seconds:
+            return None
+        cached = fast_json.loads(cache_path.read_bytes())
+        if isinstance(cached, list) and cached:
+            return cached
+    except Exception:
+        return None
+    return None
+
+
+def _decode_faireconomy_feed_body(status: int, body: bytes, feed_url: str) -> Optional[List[dict]]:
+    if status != 200:
+        logger.debug(f"FairEconomy feed HTTP {status} for {feed_url}")
+        return None
+    if len(body) > _MAX_FEED_BYTES:
+        logger.warning(f"FairEconomy feed response exceeded {_MAX_FEED_BYTES} bytes; rejecting.")
+        return None
+    parsed = fast_json.loads(body)
+    return parsed if isinstance(parsed, list) else None
+
+
 def _fetch_faireconomy_feed_http(feed_url: str, timeout_sec: float = 6.0) -> Optional[List[dict]]:
-    """Fetch FairEconomy JSON feed using SSRF validation and bounded httpx Client."""
-    safe_url = validate_request_url(feed_url)
-    with httpx.Client(timeout=timeout_sec, trust_env=False, follow_redirects=False) as client:
-        resp = client.get(safe_url, headers=_DEFAULT_FEED_HEADERS)
-        if resp.status_code != 200:
-            logger.debug(f"FairEconomy feed HTTP {resp.status_code} for {safe_url}")
-            return None
-        raw_bytes = resp.content
-        if len(raw_bytes) > _MAX_FEED_BYTES:
-            logger.warning(f"FairEconomy feed response exceeded {_MAX_FEED_BYTES} bytes; rejecting.")
-            return None
-        parsed = json.loads(raw_bytes.decode("utf-8"))
-        return parsed if isinstance(parsed, list) else None
+    """Fetch FairEconomy JSON feed via isolated SSRF-safe HTTP pool."""
+    try:
+        status, _, body = fetch_public_url_sync(
+            feed_url,
+            headers=_DEFAULT_FEED_HEADERS,
+            max_bytes=_MAX_FEED_BYTES,
+            timeout_seconds=timeout_sec,
+        )
+    except SSRFViolationError:
+        raise
+    except ValueError as exc:
+        logger.warning(f"FairEconomy feed response rejected ({_MAX_FEED_BYTES} bytes cap): {exc}")
+        return None
+    return _decode_faireconomy_feed_body(status, body, feed_url)
+
+
+async def _afetch_faireconomy_feed_http(feed_url: str, timeout_sec: float = 6.0) -> Optional[List[dict]]:
+    """Async FairEconomy JSON feed fetch via pooled SSRF-safe HttpClientFactory."""
+    try:
+        status, _, body = await HttpClientFactory.get_instance().fetch_public_url(
+            feed_url,
+            headers=_DEFAULT_FEED_HEADERS,
+            max_bytes=_MAX_FEED_BYTES,
+            timeout_seconds=timeout_sec,
+        )
+    except SSRFViolationError:
+        raise
+    except ValueError as exc:
+        logger.warning(f"FairEconomy async feed response rejected ({_MAX_FEED_BYTES} bytes cap): {exc}")
+        return None
+    return _decode_faireconomy_feed_body(status, body, feed_url)
 
 
 def _parse_faireconomy_items(raw_items: List[dict]) -> List[CalendarEvent]:
@@ -153,21 +199,11 @@ class ForexFactoryCalendarScraper(BaseScraper):
 
     def _load_from_cache(self, max_age_seconds: int = 3600) -> Optional[List[dict]]:
         cache_path = self._get_cache_path()
-        if not cache_path.exists():
-            return None
-        try:
-            mtime = cache_path.stat().st_mtime
-            age = time.time() - mtime
-            if age > max_age_seconds:
-                logger.debug(f"ForexFactory cache is stale ({age:.0f}s > {max_age_seconds}s)")
-                return None
-            with open(cache_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list) and data:
-                    logger.info(f"Loaded {len(data)} events from ForexFactory local cache (age: {age / 60:.1f}m)")
-                    return data
-        except Exception as e:
-            logger.debug(f"Failed to read ForexFactory cache: {e}")
+        data = _read_cache_file(cache_path, max_age_seconds)
+        if data is not None:
+            age = time.time() - cache_path.stat().st_mtime
+            logger.info(f"Loaded {len(data)} events from ForexFactory local cache (age: {age / 60:.1f}m)")
+            return data
         return None
 
     def _save_to_cache(self, raw_items: List[dict]) -> None:
@@ -201,7 +237,7 @@ class ForexFactoryCalendarScraper(BaseScraper):
                 page_obj.get(validate_request_url(self.feed_url), timeout=10)
                 raw_text = page_obj.run_js("return document.body.innerText")
                 if raw_text and raw_text.strip().startswith("["):
-                    raw_items = json.loads(raw_text.strip())
+                    raw_items = fast_json.loads(raw_text.strip())
                     self._save_to_cache(raw_items)
             except Exception as browser_err:
                 logger.debug(f"Browser fetch for FairEconomy feed failed: {browser_err}")
@@ -248,133 +284,13 @@ class ForexFactoryCalendarScraper(BaseScraper):
                 continue
             page_obj: Any = self.page
             page_obj.wait(2)
-            html = page_obj.html
-            soup = BeautifulSoup(html, "html.parser")
-
-            table = soup.find("table", class_="calendar__table")
-            if not table:
-                logger.warning(f"No calendar table found on {url}")
-                continue
-
-            current_time_str = "12:00am"
-            current_date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            for row in table.find_all("tr", class_="calendar__row"):
-                if getattr(self, "is_closed", False):
-                    break
-                row_classes = row.get("class")
-                row_class_list = (
-                    row_classes
-                    if isinstance(row_classes, list)
-                    else [row_classes]
-                    if isinstance(row_classes, str)
-                    else []
-                )
-                if "calendar__row--new-day" in row_class_list:
-                    current_time_str = "12:00am"
-                    td_date = row.find("td", class_="calendar__date")
-                    if td_date:
-                        date_span = td_date.find("span", class_="date")
-                        if date_span:
-                            current_date_str = date_span.get_text(strip=True)
-                        else:
-                            current_date_str = td_date.get_text(strip=True)
-
-                td_time = row.find("td", class_="calendar__time")
-                if td_time:
-                    t_str = td_time.get_text(strip=True)
-                    if "all day" in t_str.lower() or "day" in t_str.lower():
-                        current_time_str = "12:00am"
-                    elif t_str and ("am" in t_str.lower() or "pm" in t_str.lower()):
-                        current_time_str = t_str
-
-                full_time_str = f"{current_date_str} {current_time_str}".strip()
-
-                td_currency = row.find("td", class_="calendar__currency")
-                if not td_currency:
-                    continue
-                currency = td_currency.get_text(strip=True)
-
-                td_impact = row.find("td", class_="calendar__impact")
-                impact = "Low"
-                if td_impact:
-                    span = td_impact.find("span")
-                    if span:
-                        cls_attr = span.get("class")
-                        cls = (
-                            cls_attr if isinstance(cls_attr, list) else [cls_attr] if isinstance(cls_attr, str) else []
-                        )
-                        if "icon--ff-impact-red" in cls:
-                            impact = "High"
-                        elif "icon--ff-impact-ora" in cls:
-                            impact = "Medium"
-                        elif "icon--ff-impact-yel" in cls:
-                            impact = "Low"
-
-                td_event = row.find("td", class_="calendar__event")
-                if not td_event:
-                    continue
-                event_name = PromptInjectionScanner.sanitize_or_block(
-                    td_event.get_text(strip=True),
-                    source="forexfactory_calendar",
-                )
-
-                td_actual = row.find("td", class_="calendar__actual")
-                actual = _clean_val(td_actual.get_text(strip=True)) if td_actual else None
-
-                td_forecast = row.find("td", class_="calendar__forecast")
-                forecast = _clean_val(td_forecast.get_text(strip=True)) if td_forecast else None
-
-                td_previous = row.find("td", class_="calendar__previous")
-                previous = _clean_val(td_previous.get_text(strip=True)) if td_previous else None
-
-                eastern_tz = ZoneInfo("America/New_York")
-                try:
-                    now_ny = datetime.now(eastern_tz)
-                    default_dt = datetime(now_ny.year, 1, 1, 0, 0, 0)
-                    parsed_dt = dateutil_parser.parse(full_time_str, default=default_dt)
-                    if now_ny.month == 12 and parsed_dt.month == 1:
-                        parsed_dt = parsed_dt.replace(year=now_ny.year + 1)
-                    elif now_ny.month == 1 and parsed_dt.month == 12:
-                        parsed_dt = parsed_dt.replace(year=now_ny.year - 1)
-                    if parsed_dt.tzinfo is None:
-                        parsed_dt = parsed_dt.replace(tzinfo=eastern_tz)
-                    iso_utc_time = parsed_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                except Exception:
-                    if current_date_str:
-                        now_utc = datetime.now(timezone.utc)
-                        try:
-                            if re.match(r"^\d{4}-\d{2}-\d{2}", current_date_str):
-                                iso_utc_time = f"{current_date_str[:10]}T00:00:00Z"
-                            else:
-                                date_with_year = (
-                                    current_date_str
-                                    if str(now_utc.year) in current_date_str
-                                    else f"{current_date_str} {now_utc.year}"
-                                )
-                                parsed_fallback = dateutil_parser.parse(date_with_year, default=now_utc)
-                                iso_utc_time = parsed_fallback.replace(
-                                    hour=0, minute=0, second=0, microsecond=0
-                                ).strftime("%Y-%m-%dT00:00:00Z")
-                        except Exception:
-                            iso_utc_time = (
-                                f"{current_date_str[:10]}T00:00:00Z"
-                                if re.match(r"^\d{4}-\d{2}-\d{2}", current_date_str)
-                                else now_utc.strftime("%Y-%m-%dT00:00:00Z")
-                            )
-                    else:
-                        continue
-
-                all_events.append(
-                    CalendarEvent(
-                        time=iso_utc_time,
-                        currency=currency,
-                        impact=impact,
-                        event_name=event_name,
-                        actual=actual if actual else None,
-                        forecast=forecast if forecast else None,
-                        previous=previous if previous else None,
-                    )
-                )
+            html = page_obj.html or ""
+            events = _parse_forexfactory_table_html(
+                html,
+                url,
+                is_closed_fn=lambda: bool(getattr(self, "is_closed", False)),
+            )
+            all_events.extend(events)
 
         logger.info(f"ForexFactory: Fetched {len(all_events)} events total.")
         return all_events
@@ -386,18 +302,7 @@ def fetch_forexfactory_feed_direct(max_cache_age: int = 3600, ignore_cache: bool
     Safe for sub-minute background loops without Chromium overhead or port allocation.
     """
     cache_path = _ff_cache_path()
-    raw_items: Optional[List[dict]] = None
-
-    if not ignore_cache and cache_path.exists():
-        try:
-            age = time.time() - cache_path.stat().st_mtime
-            if age <= max_cache_age:
-                with open(cache_path, "r", encoding="utf-8") as f:
-                    cached = json.load(f)
-                    if isinstance(cached, list) and cached:
-                        raw_items = cached
-        except Exception:
-            raw_items = None
+    raw_items: Optional[List[dict]] = None if ignore_cache else _read_cache_file(cache_path, max_cache_age)
 
     if not raw_items:
         try:
@@ -407,18 +312,178 @@ def fetch_forexfactory_feed_direct(max_cache_age: int = 3600, ignore_cache: bool
         except Exception as e:
             logger.debug(f"Direct FairEconomy HTTP fetch failed: {e}")
 
-    if not raw_items and cache_path.exists():
-        try:
-            age = time.time() - cache_path.stat().st_mtime
-            if age <= 86400:
-                with open(cache_path, "r", encoding="utf-8") as f:
-                    cached = json.load(f)
-                    if isinstance(cached, list) and cached:
-                        raw_items = cached
-        except Exception:
-            raw_items = None
+    if not raw_items:
+        raw_items = _read_cache_file(cache_path, 86400)
 
     if not raw_items:
         return []
 
     return _parse_faireconomy_items(raw_items)
+
+
+async def afetch_forexfactory_feed_direct(max_cache_age: int = 3600, ignore_cache: bool = False) -> List[CalendarEvent]:
+    """
+    Async zero-browser helper fetching FairEconomy JSON feed via pooled HttpClientFactory
+    with threaded cache write and PromptInjectionScanner parsing.
+    """
+    cache_path = _ff_cache_path()
+    raw_items: Optional[List[dict]] = None if ignore_cache else _read_cache_file(cache_path, max_cache_age)
+
+    if not raw_items:
+        try:
+            raw_items = await _afetch_faireconomy_feed_http(_FAIRECONOMY_FEED_URL, timeout_sec=5.0)
+            if raw_items:
+                await asyncio.to_thread(_write_cache_atomic, cache_path, raw_items)
+        except Exception as e:
+            logger.debug(f"Direct FairEconomy async HTTP fetch failed: {e}")
+
+    if not raw_items:
+        raw_items = _read_cache_file(cache_path, 86400)
+
+    if not raw_items:
+        return []
+
+    return await asyncio.to_thread(_parse_faireconomy_items, raw_items)
+
+
+def _ff_classes(el: lxml_html.HtmlElement) -> set[str]:
+    return set((el.get("class") or "").split())
+
+
+def _ff_text(el: lxml_html.HtmlElement) -> str:
+    return "".join(el.itertext()).strip()
+
+
+def _parse_forexfactory_table_html(
+    html: str,
+    url: str,
+    *,
+    is_closed_fn: Any = None,
+) -> List[CalendarEvent]:
+    """Parse ForexFactory HTML calendar rows using hardened lxml.html."""
+    try:
+        parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+        doc = lxml_html.fromstring(html, parser=parser)
+        if doc.tag.lower() not in ("html", "body"):
+            wrapper = lxml_html.Element("body")
+            wrapper.append(doc)
+            doc = wrapper
+    except lxml_etree.ParserError, ValueError:
+        return []
+
+    tables = doc.xpath(".//table[contains(concat(' ', normalize-space(@class), ' '), ' calendar__table ')]")
+    if not tables:
+        logger.warning(f"No calendar table found on {url}")
+        return []
+
+    parsed_events: List[CalendarEvent] = []
+    current_time_str = "12:00am"
+    current_date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    eastern_tz = ZoneInfo("America/New_York")
+
+    for row in tables[0].xpath(".//tr[contains(concat(' ', normalize-space(@class), ' '), ' calendar__row ')]"):
+        if is_closed_fn is not None and is_closed_fn():
+            break
+        row_classes = _ff_classes(row)
+        if "calendar__row--new-day" in row_classes:
+            current_time_str = "12:00am"
+            date_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__date ')]")
+            if date_cells:
+                date_spans = date_cells[0].xpath(
+                    ".//span[contains(concat(' ', normalize-space(@class), ' '), ' date ')]"
+                )
+                current_date_str = _ff_text(date_spans[0]) if date_spans else _ff_text(date_cells[0])
+
+        time_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__time ')]")
+        if time_cells:
+            t_str = _ff_text(time_cells[0])
+            if "all day" in t_str.lower() or "day" in t_str.lower():
+                current_time_str = "12:00am"
+            elif t_str and ("am" in t_str.lower() or "pm" in t_str.lower()):
+                current_time_str = t_str
+
+        full_time_str = f"{current_date_str} {current_time_str}".strip()
+
+        currency_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__currency ')]")
+        if not currency_cells:
+            continue
+        currency = _ff_text(currency_cells[0])
+
+        impact = "Low"
+        impact_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__impact ')]")
+        if impact_cells:
+            spans = impact_cells[0].xpath(".//span")
+            if spans:
+                cls = _ff_classes(spans[0])
+                if "icon--ff-impact-red" in cls:
+                    impact = "High"
+                elif "icon--ff-impact-ora" in cls:
+                    impact = "Medium"
+                elif "icon--ff-impact-yel" in cls:
+                    impact = "Low"
+
+        event_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__event ')]")
+        if not event_cells:
+            continue
+        event_name = PromptInjectionScanner.sanitize_or_block(
+            _ff_text(event_cells[0]),
+            source="forexfactory_calendar",
+        )
+
+        actual_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__actual ')]")
+        actual = _clean_val(_ff_text(actual_cells[0])) if actual_cells else None
+
+        forecast_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__forecast ')]")
+        forecast = _clean_val(_ff_text(forecast_cells[0])) if forecast_cells else None
+
+        previous_cells = row.xpath(".//td[contains(concat(' ', normalize-space(@class), ' '), ' calendar__previous ')]")
+        previous = _clean_val(_ff_text(previous_cells[0])) if previous_cells else None
+
+        try:
+            now_ny = datetime.now(eastern_tz)
+            default_dt = datetime(now_ny.year, 1, 1, 0, 0, 0)
+            parsed_dt = dateutil_parser.parse(full_time_str, default=default_dt)
+            if now_ny.month == 12 and parsed_dt.month == 1:
+                parsed_dt = parsed_dt.replace(year=now_ny.year + 1)
+            elif now_ny.month == 1 and parsed_dt.month == 12:
+                parsed_dt = parsed_dt.replace(year=now_ny.year - 1)
+            if parsed_dt.tzinfo is None:
+                parsed_dt = parsed_dt.replace(tzinfo=eastern_tz)
+            iso_utc_time = parsed_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            if current_date_str:
+                now_utc = datetime.now(timezone.utc)
+                try:
+                    if re.match(r"^\d{4}-\d{2}-\d{2}", current_date_str):
+                        iso_utc_time = f"{current_date_str[:10]}T00:00:00Z"
+                    else:
+                        date_with_year = (
+                            current_date_str
+                            if str(now_utc.year) in current_date_str
+                            else f"{current_date_str} {now_utc.year}"
+                        )
+                        parsed_fallback = dateutil_parser.parse(date_with_year, default=now_utc)
+                        iso_utc_time = parsed_fallback.replace(hour=0, minute=0, second=0, microsecond=0).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"
+                        )
+                except Exception:
+                    iso_utc_time = (
+                        f"{current_date_str[:10]}T00:00:00Z"
+                        if re.match(r"^\d{4}-\d{2}-\d{2}", current_date_str)
+                        else now_utc.strftime("%Y-%m-%dT00:00:00Z")
+                    )
+            else:
+                continue
+
+        parsed_events.append(
+            CalendarEvent(
+                time=iso_utc_time,
+                currency=currency,
+                impact=impact,
+                event_name=event_name,
+                actual=actual if actual else None,
+                forecast=forecast if forecast else None,
+                previous=previous if previous else None,
+            )
+        )
+    return parsed_events

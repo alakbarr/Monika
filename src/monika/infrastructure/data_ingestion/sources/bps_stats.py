@@ -47,9 +47,9 @@ class BPSStatsFetcher:
     async def fetch_indonesia_inflation(self) -> Dict[str, Any]:
         """Fetch latest Indonesian Inflation rate (YoY, MoM) from official domains."""
         try:
-            from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
+            from monika.infrastructure.data_ingestion.sources.web_search import get_web_search_service
 
-            ws = WebSearchService()
+            ws = get_web_search_service()
             search_out = await ws.search("site:bps.go.id OR site:bi.go.id inflasi indonesia yoy persen", max_results=5)
             results = search_out.get("results", []) if isinstance(search_out, dict) else []
             for r in results:
@@ -88,9 +88,9 @@ class BPSStatsFetcher:
     async def fetch_indonesia_trade_balance(self) -> Dict[str, Any]:
         """Fetch latest Indonesian Trade Balance (surplus/deficit) from official domains."""
         try:
-            from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
+            from monika.infrastructure.data_ingestion.sources.web_search import get_web_search_service
 
-            ws = WebSearchService()
+            ws = get_web_search_service()
             search_out = await ws.search(
                 "site:bps.go.id OR site:bi.go.id neraca perdagangan indonesia surplus miliar dolar",
                 max_results=5,

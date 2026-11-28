@@ -7,6 +7,8 @@ Scraper Runner: Eksekutor periodik seluruh scraper (data disimpan ke DB).
 """
 
 import asyncio
+from collections.abc import Sequence
+import inspect
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -508,6 +510,11 @@ class ScraperRunner:
         db_lock = asyncio.Lock()
         total_saved = 0
 
+        async def _filter_existing_urls(urls: Sequence[str]) -> set[str]:
+            async with db_lock:
+                async with get_session() as session:
+                    return await _market_store().filter_existing_news_urls(urls, tx=session)
+
         async def _run_one_rss(name: str, cls: Any) -> None:
             nonlocal total_saved
             rss_name = f"rss_{name}"
@@ -517,7 +524,15 @@ class ScraperRunner:
                 scraper = self._register_scraper(cls())
                 try:
                     if hasattr(scraper, "afetch_news"):
-                        news_items = await asyncio.wait_for(scraper.afetch_news(limit=15), timeout=30.0)
+                        afetch_params = inspect.signature(scraper.afetch_news).parameters
+                        accepts_dedup = "url_dedup_fn" in afetch_params or any(
+                            p.kind is inspect.Parameter.VAR_KEYWORD for p in afetch_params.values()
+                        )
+                        if accepts_dedup:
+                            coro = scraper.afetch_news(limit=15, url_dedup_fn=_filter_existing_urls)
+                        else:
+                            coro = scraper.afetch_news(limit=15)
+                        news_items = await asyncio.wait_for(coro, timeout=30.0)
                     else:
                         news_items = await asyncio.wait_for(
                             self._run_in_executor(scraper.fetch_news, 15),

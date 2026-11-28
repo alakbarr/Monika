@@ -171,7 +171,7 @@ class BondYieldFetcher:
 
         csv_text = response
         try:
-            df = pd.read_csv(io.StringIO(csv_text))
+            df = await asyncio.to_thread(pd.read_csv, io.StringIO(csv_text))
         except Exception as e:
             logger.warning(f"Failed parsing ECB CSV: {e}")
             return -1

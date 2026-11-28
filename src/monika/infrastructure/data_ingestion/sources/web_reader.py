@@ -18,7 +18,8 @@ from urllib.parse import urljoin
 import uuid
 
 import aiohttp
-from bs4 import BeautifulSoup
+import lxml.etree as lxml_etree
+import lxml.html as lxml_html
 
 from monika.core.security.ssrf_guard import (
     SSRFViolationError,
@@ -228,7 +229,7 @@ class WebReader:
                             return None
                         chunks.append(chunk)
                     html = b"".join(chunks).decode(resp.get_encoding() or "utf-8", errors="replace")
-                    res = self._extract_content(url, html)
+                    res = await asyncio.to_thread(self._extract_content, url, html)
                     if res.get("content") and len(res.get("content", "")) > 100:
                         res["engine"] = "archive_fallback"
                         res["title"] = f"[Archived] {res.get('title', '')}"
@@ -321,17 +322,17 @@ class WebReader:
                     raw_bytes = b"".join(chunks)
                     content_type = str(response.headers.get("Content-Type", "")).lower()
 
-                    # 1. PDF Document Extraction via pypdf
+                    # 1. PDF Document Extraction via pypdf (CPU-bound -> threaded)
                     if (
                         "application/pdf" in content_type
                         or clean_url.lower().endswith(".pdf")
                         or raw_bytes.startswith(b"%PDF")
                     ):
-                        pdf_res = self._extract_pdf_content(clean_url, raw_bytes)
+                        pdf_res = await asyncio.to_thread(self._extract_pdf_content, clean_url, raw_bytes)
                         if pdf_res:
                             return pdf_res
 
-                    # 2. Pre-BeautifulSoup binary/non-HTML MIME sniff guard
+                    # 2. Pre-HTML binary/non-HTML MIME sniff guard
                     if content_type:
                         mime_main = content_type.split(";", 1)[0].strip()
                         if mime_main.startswith(("image/", "audio/", "video/", "font/")) or mime_main in (
@@ -358,7 +359,7 @@ class WebReader:
                     except Exception:
                         html = raw_bytes.decode("utf-8", errors="replace")
 
-                    content_res = self._extract_content(clean_url, html)
+                    content_res = await asyncio.to_thread(self._extract_content, clean_url, html)
                     if self.browser_fallback and is_challenge_or_empty(
                         response.status, content_res.get("content", ""), html
                     ):
@@ -411,7 +412,7 @@ class WebReader:
 
     def _extract_content(self, url: str, html: str, max_dom_depth: int = 512) -> Dict[str, Any]:
         """Extracts title, meta description, and clean paragraphs from raw HTML."""
-        # Guard against pathological deeply-nested DOM bombs before BeautifulSoup traversal
+        # Guard against pathological deeply-nested DOM bombs before lxml traversal
         void_tags = {
             "area",
             "base",
@@ -445,57 +446,79 @@ class WebReader:
                         "engine": "http",
                     }
 
-        soup = BeautifulSoup(html, "html.parser")
+        try:
+            parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+            doc = lxml_html.fromstring(html, parser=parser)
+            if doc.tag.lower() != "html":
+                root = lxml_html.Element("html")
+                body = lxml_html.Element("body")
+                body.append(doc)
+                root.append(body)
+                doc = root
+        except lxml_etree.ParserError, ValueError:
+            doc = lxml_html.Element("html")
 
         # Clamp extreme colspan values to mitigate table-expansion memory bombs
-        for cell in soup.find_all(["td", "th"], attrs={"colspan": True}):
+        for cell in doc.xpath(".//td[@colspan] | .//th[@colspan]"):
             try:
-                if int(str(cell["colspan"])) > 64:
-                    cell["colspan"] = "64"
+                if int(str(cell.get("colspan"))) > 64:
+                    cell.set("colspan", "64")
             except ValueError, TypeError:
-                cell["colspan"] = "1"
+                cell.set("colspan", "1")
 
         # Extract title
         title = ""
-        if soup.title and soup.title.string:
-            title = soup.title.string.strip()
+        title_els = doc.xpath(".//title")
+        title_text = "".join(title_els[0].itertext()).strip() if title_els else ""
+        if title_text:
+            title = title_text
         else:
-            h1 = soup.find("h1")
-            if h1 is not None:
-                title = h1.get_text().strip()
+            h1_els = doc.xpath(".//h1")
+            if h1_els:
+                title = "".join(h1_els[0].itertext()).strip()
 
         # Remove boilerplate tags
-        for tag in soup.find_all(DISALLOWED_TAGS):
-            tag.decompose()
+        disallowed_xpath = " | ".join(f".//{t}" for t in DISALLOWED_TAGS)
+        for tag in list(doc.xpath(disallowed_xpath)):
+            tag.drop_tree()
 
         # Strip CSS-hidden prompt-injection elements (display:none, visibility:hidden, opacity:0, font-size:0)
         hidden_style_re = re.compile(
             r"(display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|font-size\s*:\s*0(?:px|pt|em|rem)?\s*(?:;|$))",
             re.IGNORECASE,
         )
-        for hidden_tag in list(soup.find_all(style=hidden_style_re)):
-            hidden_tag.decompose()
+        for styled_el in list(doc.xpath(".//*[@style]")):
+            if hidden_style_re.search(styled_el.get("style", "")):
+                styled_el.drop_tree()
 
-        # Prefer main article container if available
-        article = (
-            soup.find("article")
-            or soup.find("main")
-            or soup.find(id=re.compile(r"content|main|article|body", re.I))
-            or soup.find(class_=re.compile(r"content|main|article|post", re.I))
-            or soup.body
-            or soup
+        # Prefer main article container if available (avoid bool(element) FutureWarning)
+        id_re = re.compile(r"content|main|article|body", re.I)
+        cls_re = re.compile(r"content|main|article|post", re.I)
+        article = next(
+            (
+                cand
+                for cand in (
+                    next(iter(doc.xpath(".//article")), None),
+                    next(iter(doc.xpath(".//main")), None),
+                    next((el for el in doc.xpath(".//*[@id]") if id_re.search(el.get("id", ""))), None),
+                    next((el for el in doc.xpath(".//*[@class]") if cls_re.search(el.get("class", ""))), None),
+                    next(iter(doc.xpath(".//body")), None),
+                )
+                if cand is not None
+            ),
+            doc,
         )
 
         # Extract text blocks
         lines = []
-        for elem in article.find_all(["p", "h1", "h2", "h3", "h4", "li", "blockquote"]):
-            text = elem.get_text().strip()
+        for elem in article.xpath(".//p | .//h1 | .//h2 | .//h3 | .//h4 | .//li | .//blockquote"):
+            text = "".join(elem.itertext()).strip()
             if text and len(text) > 20:
                 lines.append(text)
 
         extracted_text = "\n\n".join(lines)
         if not extracted_text:
-            extracted_text = article.get_text(separator=" ", strip=True)
+            extracted_text = " ".join(" ".join(chunk.split()) for chunk in article.itertext() if chunk.strip())
             extracted_text = re.sub(r"\s+", " ", extracted_text)
 
         # Truncate to max_chars

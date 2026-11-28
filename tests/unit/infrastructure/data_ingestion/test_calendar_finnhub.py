@@ -3,7 +3,9 @@ Unit tests for FinnhubCalendarScraper asynchronous scraping (H-19).
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from monika.core.serialization import fast_json
 from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_finnhub import FinnhubCalendarScraper
 
 
@@ -23,12 +25,8 @@ def reset_endpoint_flag():
 @pytest.mark.asyncio
 async def test_finnhub_afetch_today_events_success():
     scraper = FinnhubCalendarScraper(api_key="test_finnhub_key")
-
-    mock_resp = MagicMock()
-    mock_resp.status = 200
-    mock_resp.raise_for_status = MagicMock()
-    mock_resp.json = AsyncMock(
-        return_value={
+    payload = fast_json.dumps_bytes(
+        {
             "economicCalendar": [
                 {
                     "event": "US Non-Farm Payrolls",
@@ -42,12 +40,14 @@ async def test_finnhub_afetch_today_events_success():
             ]
         }
     )
+    fake_factory = SimpleNamespace(
+        fetch_public_url=AsyncMock(return_value=(200, "application/json", payload)),
+    )
 
-    with patch("aiohttp.ClientSession.get") as mock_get:
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_resp
-        mock_get.return_value = mock_ctx
-
+    with patch(
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_finnhub.HttpClientFactory.get_instance",
+        return_value=fake_factory,
+    ):
         events = await scraper.afetch_today_events()
 
         assert len(events) == 1
@@ -62,15 +62,14 @@ async def test_finnhub_afetch_today_events_success():
 async def test_finnhub_afetch_today_events_403():
     scraper = FinnhubCalendarScraper(api_key="test_finnhub_key")
     FinnhubCalendarScraper._endpoint_403_detected = False
+    fake_factory = SimpleNamespace(
+        fetch_public_url=AsyncMock(return_value=(403, "text/plain", b"")),
+    )
 
-    mock_resp = MagicMock()
-    mock_resp.status = 403
-
-    with patch("aiohttp.ClientSession.get") as mock_get:
-        mock_ctx = AsyncMock()
-        mock_ctx.__aenter__.return_value = mock_resp
-        mock_get.return_value = mock_ctx
-
+    with patch(
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_finnhub.HttpClientFactory.get_instance",
+        return_value=fake_factory,
+    ):
         events = await scraper.afetch_today_events()
         assert len(events) == 0
         assert FinnhubCalendarScraper._endpoint_403_detected is True

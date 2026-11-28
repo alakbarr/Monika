@@ -22,8 +22,11 @@ class TestInvestingCalendarScraper:
 
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.httpx.Client")
-    def test_fetch_events_fail_navigate(self, mock_ff_client_cls, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    @patch(
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.fetch_public_url_sync",
+        return_value=(500, "text/plain", b""),
+    )
+    def test_fetch_events_fail_navigate(self, _mock_ff_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
         )
@@ -33,10 +36,6 @@ class TestInvestingCalendarScraper:
         mock_page.get.side_effect = lambda url, **kw: visited_urls.append(url)
         mock_page_cls.return_value = mock_page
 
-        mock_ff_client = MagicMock()
-        mock_ff_client.get.return_value = MagicMock(status_code=500, content=b"")
-        mock_ff_client_cls.return_value.__enter__.return_value = mock_ff_client
-
         scraper = InvestingCalendarScraper()
         events = scraper.fetch_events()
         assert events == []
@@ -44,8 +43,11 @@ class TestInvestingCalendarScraper:
 
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
-    @patch("monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.httpx.Client")
-    def test_fetch_events_no_table(self, mock_ff_client_cls, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
+    @patch(
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.fetch_public_url_sync",
+        return_value=(500, "text/plain", b""),
+    )
+    def test_fetch_events_no_table(self, _mock_ff_sync, mock_page_cls, _mock_opts, tmp_path, monkeypatch):
         monkeypatch.setattr(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
         )
@@ -53,10 +55,6 @@ class TestInvestingCalendarScraper:
         mock_page.ele.return_value = None
         mock_page.eles.return_value = []
         mock_page_cls.return_value = mock_page
-
-        mock_ff_client = MagicMock()
-        mock_ff_client.get.return_value = MagicMock(status_code=500, content=b"")
-        mock_ff_client_cls.return_value.__enter__.return_value = mock_ff_client
 
         scraper = InvestingCalendarScraper()
         events = scraper.fetch_events()

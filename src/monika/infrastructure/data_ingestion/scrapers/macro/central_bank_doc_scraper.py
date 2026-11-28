@@ -9,19 +9,21 @@ Meeting Minutes, SEP Dot Plots, Beige Book, ECB Accounts, and BoE Minutes.
 Persists records to `central_bank_documents` table.
 """
 
-import json
+import asyncio
 import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import aiohttp
-from bs4 import BeautifulSoup
+import lxml.etree as lxml_etree
+import lxml.html as lxml_html
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
+from monika.core.serialization import fast_json
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 from monika.infrastructure.database.models import CentralBankDocument
 from monika.infrastructure.database.safe_ops import safe_commit
@@ -72,6 +74,114 @@ def _normalize_meeting_date(dt: Optional[datetime]) -> datetime:
     return dt.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def _parse_cb_doc_html(html: str) -> Optional[lxml_html.HtmlElement]:
+    try:
+        parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+        doc = lxml_html.fromstring(html, parser=parser)
+        if doc.tag.lower() not in ("html", "body"):
+            wrapper = lxml_html.Element("body")
+            wrapper.append(doc)
+            return wrapper
+        return doc
+    except lxml_etree.ParserError, ValueError:
+        return None
+
+
+def _extract_fed_link(html: str, doc_type: str) -> Optional[tuple[str, str]]:
+    doc = _parse_cb_doc_html(html)
+    if doc is None:
+        return None
+    matching_links: List[tuple[str, str, str]] = []
+    for a in doc.xpath(".//a[@href]"):
+        href = a.get("href") or ""
+        if doc_type in ("STATEMENT", "RATE_DECISION"):
+            if "monetary" in href and "a.htm" in href:
+                date_match = re.search(r"(\d{8})", href)
+                d_val = date_match.group(1) if date_match else "00000000"
+                link_text = "".join(a.itertext()).strip()
+                matching_links.append((d_val, href, f"Federal Reserve FOMC Statement ({link_text or 'Latest'})"))
+        else:
+            if "fomcminutes" in href and href.endswith(".htm"):
+                date_match = re.search(r"(\d{8})", href)
+                d_val = date_match.group(1) if date_match else "00000000"
+                matching_links.append((d_val, href, "Federal Reserve FOMC Meeting Minutes"))
+    if not matching_links:
+        return None
+    matching_links.sort(key=lambda x: x[0], reverse=True)
+    _, target_link, doc_title = matching_links[0]
+    return target_link, doc_title
+
+
+def _extract_fed_paragraphs(doc_html: str) -> List[str]:
+    doc = _parse_cb_doc_html(doc_html)
+    if doc is None:
+        return []
+    articles = doc.xpath(".//div[@id='article']") or doc.xpath(
+        ".//div[contains(concat(' ', normalize-space(@class), ' '), ' col-xs-12 ')]"
+    )
+    container = articles[0] if articles else doc
+    raw_paras = ["".join(p.itertext()).strip() for p in container.xpath(".//p")]
+    return [p for p in raw_paras if len(p) > 40]
+
+
+def _extract_ecb_link(html: str) -> Optional[str]:
+    doc = _parse_cb_doc_html(html)
+    if doc is None:
+        return None
+    for a in doc.xpath(".//a[@href]"):
+        href = a.get("href") or ""
+        txt = "".join(a.itertext()).strip().lower()
+        if not href or href.startswith("javascript:") or href.startswith("mailto:"):
+            continue
+        if (
+            ("monetary-policy-statement" in href or "is" in href)
+            and "index" not in href
+            and ("ecb.is" in href or href.endswith(".html"))
+        ):
+            return href
+        elif "monetary policy statement" in txt and "index" not in href and href.endswith(".html"):
+            return href
+    return None
+
+
+def _extract_ecb_paragraphs(doc_html: str) -> List[str]:
+    doc = _parse_cb_doc_html(doc_html)
+    if doc is None:
+        return []
+    sections = doc.xpath(".//main") or doc.xpath(
+        ".//div[contains(concat(' ', normalize-space(@class), ' '), ' section ')]"
+    )
+    container = sections[0] if sections else doc
+    raw_paras = ["".join(p.itertext()).strip() for p in container.xpath(".//p")]
+    return [p for p in raw_paras if len(p) > 50]
+
+
+def _extract_boj_link(html: str) -> Optional[str]:
+    doc = _parse_cb_doc_html(html)
+    if doc is None:
+        return None
+    for a in doc.xpath(".//a[@href]"):
+        href = a.get("href") or ""
+        txt = "".join(a.itertext()).strip().lower()
+        if href and ("statement on monetary policy" in txt or "state_" in href) and href.endswith(".htm"):
+            return href
+    return None
+
+
+def _extract_boj_paragraphs(doc_html: str) -> List[str]:
+    doc = _parse_cb_doc_html(doc_html)
+    if doc is None:
+        return []
+    mains = doc.xpath(".//main")
+    container = mains[0] if mains else doc
+    raw_lines = [line.strip() for line in "".join(container.itertext()).splitlines() if len(line.strip()) > 35]
+    return [
+        line
+        for line in raw_lines
+        if not any(k in line for k in ["Location", "Guide Map", "Visiting the Bank", "Copyright", "Site Map"])
+    ]
+
+
 class CentralBankDocScraper:
     """Ingestion engine for full-text central bank documents."""
 
@@ -114,7 +224,7 @@ class CentralBankDocScraper:
             }
 
         # Process provided raw text
-        paragraphs = self._extract_clean_paragraphs(raw_text)
+        paragraphs = await asyncio.to_thread(self._extract_clean_paragraphs, raw_text)
         tone_score, key_phrases = self._analyze_tone_polarity(paragraphs)
 
         doc_title = title or f"{bank_clean} Monetary Policy {doc_clean.title()} ({dt_meeting.strftime('%B %Y')})"
@@ -184,35 +294,11 @@ class CentralBankDocScraper:
         if not html or not isinstance(html, str):
             return None
 
-        soup = BeautifulSoup(html, "html.parser")
-        target_link: Optional[str] = None
-        doc_title: Optional[str] = None
-
-        matching_links: List[tuple[str, str, str]] = []
-        if doc_type in ("STATEMENT", "RATE_DECISION"):
-            for a in soup.find_all("a", href=True):
-                raw_href = a.get("href")
-                href = raw_href if isinstance(raw_href, str) else ""
-                if "monetary" in href and "a.htm" in href:
-                    date_match = re.search(r"(\d{8})", href)
-                    d_val = date_match.group(1) if date_match else "00000000"
-                    matching_links.append(
-                        (d_val, href, f"Federal Reserve FOMC Statement ({a.get_text().strip() or 'Latest'})")
-                    )
-        else:  # MINUTES
-            for a in soup.find_all("a", href=True):
-                raw_href = a.get("href")
-                href = raw_href if isinstance(raw_href, str) else ""
-                if "fomcminutes" in href and href.endswith(".htm"):
-                    date_match = re.search(r"(\d{8})", href)
-                    d_val = date_match.group(1) if date_match else "00000000"
-                    matching_links.append((d_val, href, "Federal Reserve FOMC Meeting Minutes"))
-
-        if not matching_links:
+        matched = await asyncio.to_thread(_extract_fed_link, html, doc_type)
+        if not matched:
             return None
 
-        matching_links.sort(key=lambda x: x[0], reverse=True)
-        _, target_link, doc_title = matching_links[0]
+        target_link, doc_title = matched
 
         if target_link.startswith("/"):
             target_link = "https://www.federalreserve.gov" + target_link
@@ -228,10 +314,7 @@ class CentralBankDocScraper:
         if not doc_html or not isinstance(doc_html, str):
             return None
 
-        doc_soup = BeautifulSoup(doc_html, "html.parser")
-        article = doc_soup.find("div", {"id": "article"}) or doc_soup.find("div", class_="col-xs-12")
-        raw_paras = [p.get_text().strip() for p in (article.find_all("p") if article else doc_soup.find_all("p"))]
-        paragraphs = [p for p in raw_paras if len(p) > 40]
+        paragraphs = await asyncio.to_thread(_extract_fed_paragraphs, doc_html)
 
         if not paragraphs:
             return None
@@ -277,26 +360,7 @@ class CentralBankDocScraper:
         if not html or not isinstance(html, str):
             return None
 
-        soup = BeautifulSoup(html, "html.parser")
-        target_link: Optional[str] = None
-
-        # Find the specific monetary policy statement article URL (not index.html or javascript)
-        for a in soup.find_all("a", href=True):
-            raw_href = a.get("href")
-            href = raw_href if isinstance(raw_href, str) else ""
-            txt = a.get_text().strip().lower()
-            if not href or href.startswith("javascript:") or href.startswith("mailto:"):
-                continue
-            if (
-                ("monetary-policy-statement" in href or "is" in href)
-                and "index" not in href
-                and ("ecb.is" in href or href.endswith(".html"))
-            ):
-                target_link = href
-                break
-            elif "monetary policy statement" in txt and "index" not in href and href.endswith(".html"):
-                target_link = href
-                break
+        target_link = await asyncio.to_thread(_extract_ecb_link, html)
 
         if not target_link:
             return None
@@ -323,10 +387,7 @@ class CentralBankDocScraper:
         if not doc_html or not isinstance(doc_html, str):
             return None
 
-        doc_soup = BeautifulSoup(doc_html, "html.parser")
-        main_sec = doc_soup.find("main") or doc_soup.find("div", class_="section") or doc_soup
-        raw_paras = [p.get_text().strip() for p in main_sec.find_all("p")]
-        paragraphs = [p for p in raw_paras if len(p) > 50]
+        paragraphs = await asyncio.to_thread(_extract_ecb_paragraphs, doc_html)
 
         if not paragraphs:
             return None
@@ -376,17 +437,7 @@ class CentralBankDocScraper:
                 if not html or not isinstance(html, str):
                     continue
 
-                soup = BeautifulSoup(html, "html.parser")
-                target_link: Optional[str] = None
-
-                for a in soup.find_all("a", href=True):
-                    raw_href = a.get("href")
-                    href = raw_href if isinstance(raw_href, str) else ""
-                    txt = a.get_text().strip().lower()
-                    # Target HTML statement releases
-                    if href and ("statement on monetary policy" in txt or "state_" in href) and href.endswith(".htm"):
-                        target_link = href
-                        break
+                target_link = await asyncio.to_thread(_extract_boj_link, html)
 
                 if target_link:
                     if target_link.startswith("/"):
@@ -401,17 +452,7 @@ class CentralBankDocScraper:
                         session=session_pool,
                     )
                     if doc_html and isinstance(doc_html, str):
-                        doc_soup = BeautifulSoup(doc_html, "html.parser")
-                        main_sec = doc_soup.find("main") or doc_soup
-                        raw_lines = [l.strip() for l in main_sec.get_text().splitlines() if len(l.strip()) > 35]
-
-                        paragraphs = []
-                        for line in raw_lines:
-                            if not any(
-                                k in line
-                                for k in ["Location", "Guide Map", "Visiting the Bank", "Copyright", "Site Map"]
-                            ):
-                                paragraphs.append(line)
+                        paragraphs = await asyncio.to_thread(_extract_boj_paragraphs, doc_html)
 
                         if paragraphs:
                             tone_score, key_phrases = self._analyze_tone_polarity(paragraphs)
@@ -464,9 +505,9 @@ class CentralBankDocScraper:
             "title": title,
             "source_url": source_url,
             "full_text": "\n\n".join(paragraphs),
-            "paragraphs_json": json.dumps(paragraphs),
+            "paragraphs_json": fast_json.dumps(paragraphs),
             "hawkish_dovish_score": tone_score,
-            "key_phrases_json": json.dumps(key_phrases),
+            "key_phrases_json": fast_json.dumps(key_phrases),
             "fetched_at": clock.now(),
         }
 
@@ -528,10 +569,13 @@ class CentralBankDocScraper:
     def _extract_clean_paragraphs(self, raw_html_or_text: str) -> List[str]:
         """Strips HTML boilerplate and cleans text into coherent paragraphs."""
         if "<p" in raw_html_or_text or "<div" in raw_html_or_text:
-            soup = BeautifulSoup(raw_html_or_text, "html.parser")
-            for tag in soup(["script", "style", "nav", "footer", "header"]):
-                tag.decompose()
-            raw_paras = [p.get_text().strip() for p in soup.find_all("p")]
+            doc = _parse_cb_doc_html(raw_html_or_text)
+            if doc is not None:
+                for tag in list(doc.xpath(".//script | .//style | .//nav | .//footer | .//header")):
+                    tag.drop_tree()
+                raw_paras = ["".join(p.itertext()).strip() for p in doc.xpath(".//p")]
+            else:
+                raw_paras = []
         else:
             raw_paras = raw_html_or_text.split("\n\n")
 

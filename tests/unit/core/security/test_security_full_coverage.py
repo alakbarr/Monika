@@ -411,6 +411,13 @@ async def test_ssrf_guard_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     pinned = await ssrf_guard.SSRFPinningResolver().resolve("public.example.com", port=443)
     assert pinned[0]["host"] == "1.1.1.1"
+    with monkeypatch.context() as mp_pin:
+        mp_pin.setattr(
+            ssrf_guard,
+            "async_resolve_and_validate_ips",
+            lambda *_a, **_kw: __import__("asyncio").sleep(0, result=[]),
+        )
+        assert await ssrf_guard.SSRFPinningResolver().resolve("empty.example.com", port=443) == []
     await ssrf_guard.SSRFPinningResolver().close()
 
     assert ssrf_guard.validate_request_url("https://8.8.8.8/ok") == "https://8.8.8.8/ok"

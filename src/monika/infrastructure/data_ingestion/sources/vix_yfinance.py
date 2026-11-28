@@ -159,51 +159,29 @@ class VIXFetcher:
             "5y": "5y",
         }
         range_param = range_map.get(period, "1mo")
-        url = f"{YAHOO_VIX_CHART_URL}?interval=1d&range={range_param}"
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
-        try:
-            res = await fetch_with_retry(
-                url,
-                headers=headers,
-                timeout=12,
-                max_retries=2,
-                base_delay=0.5,
-                response_type="json",
-            )
-            if not res or not isinstance(res, dict):
-                return None
-            chart = res.get("chart", {})
-            results = chart.get("result")
-            if not results or not isinstance(results, list):
-                return None
-            result_data = results[0]
-            timestamps = result_data.get("timestamp", [])
-            indicators = result_data.get("indicators", {}).get("quote", [{}])[0]
-            closes = indicators.get("close", [])
-            if not timestamps or not closes:
-                return None
+        from monika.infrastructure.data_ingestion.sources._yahoo_chart import (
+            chart_result_to_close_records,
+            fetch_yahoo_chart_result,
+        )
 
-            records = []
-            for ts, close_val in zip(timestamps, closes):
-                if close_val is not None:
-                    records.append(
-                        {
-                            "Date": pd.to_datetime(ts, unit="s", utc=True),
-                            "Close": float(close_val),
-                        }
-                    )
-            if not records:
-                return None
-            df = pd.DataFrame(records)
-            df.set_index("Date", inplace=True)
-            return df
-        except Exception as e:
-            logger.warning(f"VIX Tier 1 (Yahoo Direct) failed: {e}")
+        result_data = await fetch_yahoo_chart_result(
+            VIX_TICKER,
+            range_param=range_param,
+            interval="1d",
+            timeout_seconds=12,
+            max_retries=2,
+            base_urls=(YAHOO_VIX_CHART_URL.replace("%5EVIX", "{ticker}").replace("^VIX", "{ticker}"),),
+            fetch_fn=fetch_with_retry,
+        )
+        if not result_data:
             return None
+        parsed_pts = chart_result_to_close_records(result_data)
+        if not parsed_pts:
+            return None
+        records = [{"Date": pd.to_datetime(ts, unit="s", utc=True), "Close": val} for ts, val in parsed_pts]
+        df = pd.DataFrame(records)
+        df.set_index("Date", inplace=True)
+        return df
 
     async def _fetch_cboe_cdn(self, period: str = "10d") -> Optional[pd.DataFrame]:
         """Tier 2: Authoritative CBOE official daily settlement CSV from CloudFront CDN."""
@@ -218,7 +196,7 @@ class VIXFetcher:
             if not csv_text or not isinstance(csv_text, str) or "DATE" not in csv_text:
                 return None
 
-            df = pd.read_csv(io.StringIO(csv_text))
+            df = await asyncio.to_thread(pd.read_csv, io.StringIO(csv_text))
             df.columns = [c.strip().capitalize() for c in df.columns]
             if "Date" not in df.columns or "Close" not in df.columns:
                 return None
@@ -434,42 +412,29 @@ class VIXFetcher:
 
     async def fetch_market_asset(self, ticker: str, period: str = "1mo") -> Optional[pd.DataFrame]:
         """Fetch daily historical price series for market tickers like QQQ, ^GSPC, ^TNX, BTC-USD."""
+        from monika.infrastructure.data_ingestion.sources._yahoo_chart import (
+            chart_result_to_close_records,
+            fetch_yahoo_chart_result,
+        )
+
         range_map = {"1d": "1d", "5d": "5d", "10d": "10d", "1mo": "1mo", "3mo": "3mo", "6mo": "6mo", "1y": "1y"}
         range_param = range_map.get(period, "1mo")
-        import urllib.parse
-
-        encoded_ticker = urllib.parse.quote(ticker)
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_ticker}?interval=1d&range={range_param}"
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept": "application/json",
-        }
-        try:
-            res = await fetch_with_retry(
-                url, headers=headers, timeout=8, max_retries=2, base_delay=0.5, response_type="json"
-            )
-            if res and isinstance(res, dict):
-                results = res.get("chart", {}).get("result")
-                if results and isinstance(results, list):
-                    result_data = results[0]
-                    timestamps = result_data.get("timestamp", [])
-                    indicators = result_data.get("indicators", {}).get("quote", [{}])[0]
-                    closes = indicators.get("close", [])
-                    records = []
-                    for ts, close_val in zip(timestamps, closes):
-                        if close_val is not None:
-                            records.append(
-                                {
-                                    "Date": pd.to_datetime(ts, unit="s", utc=True),
-                                    "Close": float(close_val),
-                                }
-                            )
-                    if records:
-                        df = pd.DataFrame(records)
-                        df.set_index("Date", inplace=True)
-                        return df
-        except Exception as e:
-            logger.debug(f"Direct fetch failed for {ticker}: {e}")
+        result_data = await fetch_yahoo_chart_result(
+            ticker,
+            range_param=range_param,
+            interval="1d",
+            timeout_seconds=8,
+            max_retries=2,
+            base_urls=("https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",),
+            fetch_fn=fetch_with_retry,
+        )
+        if result_data is not None:
+            parsed_pts = chart_result_to_close_records(result_data)
+            if parsed_pts:
+                records = [{"Date": pd.to_datetime(ts, unit="s", utc=True), "Close": val} for ts, val in parsed_pts]
+                df = pd.DataFrame(records)
+                df.set_index("Date", inplace=True)
+                return df
 
         try:
 

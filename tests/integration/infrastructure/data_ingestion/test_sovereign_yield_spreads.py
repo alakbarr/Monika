@@ -183,22 +183,9 @@ def test_extract_yahoo_price_and_prev_close_prefers_true_1d_close():
     ) == (252.0, 249.0)
 
     # GoldPhysicalRadar fails closed when regularMarketPrice is 0.0 / invalid
-    import json
-    from types import SimpleNamespace
-
-    class _ZeroGldClient:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_a):
-            return False
-
-        def get(self, *_a, **_k):
-            body = json.dumps({"chart": {"result": [{"meta": {"regularMarketPrice": 0.0}}]}}).encode("utf-8")
-            return SimpleNamespace(status_code=200, content=body)
-
     with patch(
-        "monika.infrastructure.data_ingestion.sources.gold_physical_radar.httpx.Client", return_value=_ZeroGldClient()
+        "monika.infrastructure.data_ingestion.sources.gold_physical_radar.fetch_yahoo_chart_result_sync",
+        return_value={"meta": {"regularMarketPrice": 0.0}},
     ):
         snap = GoldPhysicalRadar.fetch_radar_sync()
         assert snap.is_available is False

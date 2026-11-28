@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Sequence, Set as AbstractSet
 from typing import List, Optional
 
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews
@@ -28,13 +29,20 @@ class RbaRssScraper(RssBaseScraper):
         limit: int = 30,
         fetch_full_text: bool = False,
         feed_url: Optional[str] = None,
+        *,
+        url_dedup_fn: Optional[Callable[[Sequence[str]], Awaitable[AbstractSet[str]]]] = None,
     ) -> List[ScrapedNews]:
         urls = [feed_url] if feed_url else self.feed_urls
         all_news: List[ScrapedNews] = []
         seen_urls: set[str] = set()
         per_feed_limit = max(10, limit // len(urls))
         for url in urls:
-            items = await super().afetch_news(limit=per_feed_limit, fetch_full_text=fetch_full_text, feed_url=url)
+            items = await super().afetch_news(
+                limit=per_feed_limit,
+                fetch_full_text=fetch_full_text,
+                feed_url=url,
+                url_dedup_fn=url_dedup_fn,
+            )
             for item in items:
                 if item.url not in seen_urls:
                     seen_urls.add(item.url)

@@ -35,6 +35,12 @@ async def get_brent_price() -> float | None:
     if clock.is_simulated():
         return None
 
+    from monika.infrastructure.data_ingestion.sources._yahoo_chart import fetch_yahoo_latest_close
+
+    direct_price = await fetch_yahoo_latest_close("BZ=F", range_param="5d", timeout_seconds=10)
+    if direct_price is not None:
+        return direct_price
+
     def _fetch():
         ticker = yf.Ticker("BZ=F")
         hist = ticker.history(period="5d")

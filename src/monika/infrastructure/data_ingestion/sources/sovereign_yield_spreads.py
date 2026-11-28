@@ -17,25 +17,24 @@ chart API with fail-closed fallback to verified database BondYieldData:
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
-import math
-import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
 from typing import Any, Dict, Optional, Tuple
 
-import httpx
-
 from monika.core.primitives import clock
-from monika.core.security.ssrf_guard import validate_request_url
+from monika.infrastructure.data_ingestion.sources._yahoo_chart import (
+    _finite_pos_float,
+    extract_yahoo_price_and_prev_close,
+    fetch_yahoo_chart_result,
+    fetch_yahoo_chart_result_sync,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 
 logger = logging.getLogger("TradingAgent.SovereignYieldSpreads")
 
 DEFAULT_TIMEOUT: int = 6
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-_MAX_CHART_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,40 +49,6 @@ class YieldSpreadData:
     conviction: float  # 0.0 to 1.0
 
 
-def _finite_pos_float(val: object) -> Optional[float]:
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        f = float(str(val))
-    except ValueError, TypeError:
-        return None
-    return f if (math.isfinite(f) and f > 0.0) else None
-
-
-def extract_yahoo_price_and_prev_close(result_item: dict[str, Any]) -> Optional[Tuple[float, float]]:
-    """Extract (current_price, true_1d_prev_close) from a Yahoo Finance v8 chart result item."""
-    meta = result_item.get("meta")
-    if not isinstance(meta, dict):
-        return None
-    curr_price = _finite_pos_float(meta.get("regularMarketPrice"))
-    if curr_price is None:
-        return None
-    prev_close = _finite_pos_float(meta.get("previousClose"))
-    if prev_close is None:
-        indicators = result_item.get("indicators")
-        quotes = indicators.get("quote") if isinstance(indicators, dict) else None
-        raw_closes = (
-            quotes[0].get("close") if (isinstance(quotes, list) and quotes and isinstance(quotes[0], dict)) else None
-        )
-        if isinstance(raw_closes, list):
-            valid_closes = [c for raw in raw_closes if (c := _finite_pos_float(raw)) is not None]
-            if len(valid_closes) >= 2:
-                prev_close = valid_closes[-2]
-    if prev_close is None:
-        prev_close = _finite_pos_float(meta.get("chartPreviousClose")) or curr_price
-    return curr_price, prev_close
-
-
 class SovereignYieldSpreads:
     """Calculates macro sovereign bond yield differentials for FX pairs."""
 
@@ -93,41 +58,25 @@ class SovereignYieldSpreads:
 
     @classmethod
     def _fetch_yahoo_chart_sync(cls, ticker: str) -> Optional[Tuple[float, float]]:
-        """Returns (current_yield, previous_close_yield) via bounded SSRF-safe httpx."""
-        encoded_ticker = urllib.parse.quote(ticker)
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_ticker}?interval=1d&range=5d"
-        try:
-            safe_url = validate_request_url(url)
-            with httpx.Client(timeout=float(DEFAULT_TIMEOUT), trust_env=False, follow_redirects=False) as client:
-                resp = client.get(safe_url, headers={"User-Agent": DEFAULT_USER_AGENT})
-                if resp.status_code == 200 and len(resp.content) <= _MAX_CHART_BYTES:
-                    payload = json.loads(resp.content.decode("utf-8"))
-                    result = payload.get("chart", {}).get("result")
-                    if result:
-                        return extract_yahoo_price_and_prev_close(result[0])
-        except Exception as e:
-            logger.debug(f"Failed fetching yield for {ticker}: {e}")
-        return None
+        """Returns (current_yield, previous_close_yield) via isolated pooled Yahoo Chart helper."""
+        res = fetch_yahoo_chart_result_sync(
+            ticker, range_param="5d", interval="1d", timeout_seconds=float(DEFAULT_TIMEOUT)
+        )
+        return extract_yahoo_price_and_prev_close(res) if res else None
 
     @classmethod
     async def _fetch_yahoo_chart_async(cls, ticker: str) -> Optional[Tuple[float, float]]:
         """Returns (current_yield, previous_close_yield) via Yahoo Finance Chart API using fetch_with_retry."""
-        try:
-            encoded_ticker = urllib.parse.quote(ticker)
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_ticker}?interval=1d&range=5d"
-            payload = await fetch_with_retry(
-                url,
-                headers={"User-Agent": DEFAULT_USER_AGENT},
-                response_type="json",
-                timeout=DEFAULT_TIMEOUT,
-            )
-            if isinstance(payload, dict):
-                result = payload.get("chart", {}).get("result")
-                if result and isinstance(result, list) and len(result) > 0:
-                    return extract_yahoo_price_and_prev_close(result[0])
-        except Exception as e:
-            logger.debug(f"Failed fetching async yield for {ticker}: {e}")
-        return None
+        res = await fetch_yahoo_chart_result(
+            ticker,
+            range_param="5d",
+            interval="1d",
+            timeout_seconds=DEFAULT_TIMEOUT,
+            max_retries=3,
+            base_urls=("https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",),
+            fetch_fn=fetch_with_retry,
+        )
+        return extract_yahoo_price_and_prev_close(res) if res else None
 
     @classmethod
     async def _fetch_db_fallback(

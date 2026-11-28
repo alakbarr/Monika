@@ -329,3 +329,123 @@ class TestHTTPRetry:
         mock_logger_log.assert_called_with(
             logging.WARNING, "Failed to fetch http://test-error-level.com/api after 1 attempts"
         )
+
+    @pytest.mark.asyncio
+    async def test_fetch_with_retry_public_pool_and_trusted_edge_branches(self, monkeypatch):
+        import types
+        from monika.core.security.ssrf_guard import SSRFViolationError
+        from monika.infrastructure.llm.rate_limiting import http_retry
+        from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
+        from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+        domain = "public-pool-edge.example"
+        http_retry._CIRCUIT_BREAKER.pop(domain, None)
+        http_retry._CIRCUIT_BREAKER_FAILURES.pop(domain, None)
+
+        seq: list[tuple[int, str, bytes]] = []
+
+        async def _fake_pub(*_a, **_kw):
+            return seq.pop(0)
+
+        monkeypatch.setattr(
+            HttpClientFactory, "get_instance", lambda: types.SimpleNamespace(fetch_public_url=_fake_pub)
+        )
+        monkeypatch.setattr(http_retry.asyncio, "sleep", AsyncMock())
+
+        # 304 on public GET clears breaker cleanly (lines 325-328)
+        seq[:] = [(304, "", b"")]
+        assert await fetch_with_retry(f"https://{domain}/r", use_public_session=True, use_circuit_breaker=True) is None
+
+        seq[:] = [(304, "", b"")]
+        assert await fetch_with_retry(f"https://{domain}/r", use_public_session=True, use_circuit_breaker=False) is None
+
+        # 429 raise_on_429=True with breaker True and False (lines 329-339)
+        for use_cb in (True, False):
+            seq[:] = [(429, "text/plain", b"limit")]
+            with pytest.raises(RateLimitError):
+                await fetch_with_retry(
+                    f"https://{domain}/r", use_public_session=True, raise_on_429=True, use_circuit_breaker=use_cb
+                )
+        http_retry._CIRCUIT_BREAKER.pop(domain, None)
+
+        # 429 retry exhausted -> returns None (lines 340-344)
+        seq[:] = [(429, "text/plain", b"limit"), (429, "text/plain", b"limit")]
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/r", max_retries=2, base_delay=0.0, use_public_session=True, use_circuit_breaker=False
+            )
+            is None
+        )
+
+        # 503 retry exhausted (lines 345-355)
+        seq[:] = [(503, "text/plain", b"bad"), (503, "text/plain", b"bad")]
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/r", max_retries=2, base_delay=0.0, use_public_session=True, use_circuit_breaker=False
+            )
+            is None
+        )
+
+        # 404 return_error_info False vs True (lines 356-362)
+        seq[:] = [(404, "text/plain", b"nf"), (404, "text/plain", b"nf")]
+        assert await fetch_with_retry(f"https://{domain}/r", max_retries=1, use_public_session=True) is None
+        err_payload = await fetch_with_retry(
+            f"https://{domain}/r", max_retries=1, use_public_session=True, return_error_info=True
+        )
+        assert isinstance(err_payload, dict) and err_payload["_status"] == 404
+
+        # 200 text fallback on non-JSON body with use_circuit_breaker False (lines 178-179, 363->365)
+        seq[:] = [(200, "text/plain", b"plain-not-json")]
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/r",
+                max_retries=1,
+                response_type="json",
+                use_public_session=True,
+                use_circuit_breaker=False,
+            )
+            == "plain-not-json"
+        )
+
+        # Guard error (SSRFViolationError & ValueError) with return_error_info True and False (lines 444-449)
+        async def _raise_ssrf(*_a, **_kw):
+            raise SSRFViolationError("blocked")
+
+        monkeypatch.setattr(
+            HttpClientFactory, "get_instance", lambda: types.SimpleNamespace(fetch_public_url=_raise_ssrf)
+        )
+        assert await fetch_with_retry(f"https://{domain}/r", max_retries=1, use_public_session=True) is None
+        ssrf_err = await fetch_with_retry(
+            f"https://{domain}/r", max_retries=1, use_public_session=True, return_error_info=True
+        )
+        assert isinstance(ssrf_err, dict) and ssrf_err["_status"] == 403
+
+        async def _raise_cap(*_a, **_kw):
+            raise ValueError("cap exceeded")
+
+        monkeypatch.setattr(
+            HttpClientFactory, "get_instance", lambda: types.SimpleNamespace(fetch_public_url=_raise_cap)
+        )
+        cap_err = await fetch_with_retry(
+            f"https://{domain}/r", max_retries=1, use_public_session=True, return_error_info=True
+        )
+        assert isinstance(cap_err, dict) and cap_err["_status"] == 413
+
+        # Trusted session 304 (with & without CB) and response_type='text' (lines 376-379, 438)
+        r304 = MagicMock(status=304, headers={})
+        rtxt = MagicMock(status=200, headers={}, text=AsyncMock(return_value="ok-text"))
+        req_ctxs = []
+        for r in (r304, r304, rtxt):
+            ctx = AsyncMock()
+            ctx.__aenter__.return_value = r
+            req_ctxs.append(ctx)
+        trusted_sess = MagicMock()
+        trusted_sess.request.side_effect = req_ctxs
+        assert await fetch_with_retry(f"https://{domain}/t", session=trusted_sess, use_circuit_breaker=True) is None
+        assert await fetch_with_retry(f"https://{domain}/t", session=trusted_sess, use_circuit_breaker=False) is None
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/t", session=trusted_sess, response_type="text", use_circuit_breaker=False
+            )
+            == "ok-text"
+        )

@@ -106,55 +106,28 @@ class DXYFetcher:
             "5y": "5y",
         }
         range_param = range_map.get(period, "1mo")
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
+        from monika.infrastructure.data_ingestion.sources._yahoo_chart import (
+            chart_result_to_close_records,
+            fetch_yahoo_chart_result,
+        )
 
-        for base_url in YAHOO_CHART_URLS:
-            url = f"{base_url.format(ticker=self.ticker)}?interval=1d&range={range_param}"
-            try:
-                res = await fetch_with_retry(
-                    url,
-                    headers=headers,
-                    timeout=12,
-                    max_retries=2,
-                    base_delay=0.5,
-                    response_type="json",
-                )
-                if not res or not isinstance(res, dict):
-                    continue
-                chart = res.get("chart", {})
-                results = chart.get("result")
-                if not results or not isinstance(results, list):
-                    continue
-                result_data = results[0]
-                timestamps = result_data.get("timestamp", [])
-                indicators = result_data.get("indicators", {}).get("quote", [{}])[0]
-                closes = indicators.get("close", [])
-                if not timestamps or not closes:
-                    continue
-
-                records = []
-                for ts, close_val in zip(timestamps, closes):
-                    if close_val is not None:
-                        records.append(
-                            {
-                                "Date": pd.to_datetime(ts, unit="s", utc=True),
-                                "Close": float(close_val),
-                            }
-                        )
-                if not records:
-                    continue
-                df = pd.DataFrame(records)
-                df.set_index("Date", inplace=True)
-                return df
-            except Exception as e:
-                logger.warning(f"DXY Tier 1 (Yahoo Direct) failed on {url}: {e}")
-                continue
-
-        return None
+        result_data = await fetch_yahoo_chart_result(
+            self.ticker,
+            range_param=range_param,
+            interval="1d",
+            timeout_seconds=12,
+            max_retries=2,
+            base_urls=YAHOO_CHART_URLS,
+            fetch_fn=fetch_with_retry,
+            require_closes=True,
+        )
+        if not result_data:
+            return None
+        parsed_pts = chart_result_to_close_records(result_data)
+        records = [{"Date": pd.to_datetime(ts, unit="s", utc=True), "Close": val} for ts, val in parsed_pts]
+        df = pd.DataFrame(records)
+        df.set_index("Date", inplace=True)
+        return df
 
     async def _fetch_yfinance(self, period: str = "10d") -> Optional[pd.DataFrame]:
         """Tier 2: Hardened yfinance download in worker thread with strict socket timeout."""

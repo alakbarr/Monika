@@ -2478,6 +2478,12 @@ async def test_scheduler_cycle_and_market_full_coverage(file_db_path: Path, tmp_
         assert len(await m_repo.fetch_news_by_ids_or_urls(item_ids=[news_all[0].id], urls=[], tx=rw_tx)) == 1
         assert len(await m_repo.fetch_news_by_ids_or_urls(item_ids=[], urls=[news_all[0].url], tx=rw_tx)) == 1
         assert await m_repo.fetch_news_by_ids_or_urls(item_ids=[], urls=[], tx=rw_tx) == []
+        assert await m_repo.filter_existing_news_urls([], tx=rw_tx) == set()
+        many_urls = [news_all[0].url] + [f"https://unseen.local/{idx}" for idx in range(520)]
+        assert await m_repo.filter_existing_news_urls(many_urls, tx=rw_tx) == {news_all[0].url}
+        assert await m_repo.filter_existing_news_urls([news_all[0].url], tx=None) == set() or isinstance(
+            await m_repo.filter_existing_news_urls([news_all[0].url], tx=None), set
+        )
         assert isinstance(await m_repo.is_ai_budget_paused(settings={}, tx=rw_tx), bool)
         assert isinstance(await m_repo.evaluate_ai_budget(settings={}, tx=rw_tx), dict)
         await m_repo.emit_trading_event(

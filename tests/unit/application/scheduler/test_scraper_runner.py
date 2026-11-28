@@ -726,3 +726,73 @@ class TestScraperRunner:
         assert res["saved"] == 5
         assert lingering_scraper.closed is True
         assert 7777 in stub_ingestion.killed_pids
+
+    @pytest.mark.asyncio
+    async def test_rss_pre_dedup_skips_prompt_injection_scan_for_existing_urls(self, settings, monkeypatch):
+        from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_base import RssBaseScraper
+
+        rss_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
+            b"<item><title>Seen Story Title</title><link>https://news.example/seen</link>"
+            b"<description>Already persisted body</description></item>"
+            b"<item><title>Fresh Story Title</title><link>https://news.example/fresh</link>"
+            b"<description>Brand new body</description></item>"
+            b"</channel></rss>"
+        )
+
+        class _TestRssScraper(RssBaseScraper):
+            def __init__(self) -> None:
+                super().__init__(source_name="TestRSS", feed_url="https://news.example/feed.xml")
+
+        saved_items: list[object] = []
+        filter_calls: list[list[str]] = []
+
+        mock_store = AsyncMock(spec=SchedulerMarketStorePort)
+        mock_store.open_tx = MagicMock(side_effect=lambda **_kw: _make_session_ctx())
+
+        async def _fake_filter_urls(urls, *, tx=None):
+            url_list = list(urls)
+            filter_calls.append(url_list)
+            return {"https://news.example/seen"}
+
+        async def _fake_save_news(tx, items):
+            saved_items.extend(items)
+            return len(items)
+
+        mock_store.filter_existing_news_urls = AsyncMock(side_effect=_fake_filter_urls)
+        mock_store.batch_save_news = AsyncMock(side_effect=_fake_save_news)
+
+        scan_calls: list[str] = []
+        orig_scan = PromptInjectionScanner.sanitize_or_block
+
+        def _spy_scan(text: str, source: str = "external_data", threshold: float = 0.70) -> str:
+            scan_calls.append(text)
+            return orig_scan(text, source=source, threshold=threshold)
+
+        fake_factory = SimpleNamespace(
+            fetch_public_url=AsyncMock(return_value=(200, "application/rss+xml", rss_xml)),
+        )
+        get_container().register("scheduler_market_store", mock_store)
+        get_container().register(
+            "scheduler_ingestion_port",
+            _StubIngestionPort(rss_factories=[("test_rss", _TestRssScraper)]),
+        )
+
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+                return_value=fake_factory,
+            ),
+            patch.object(PromptInjectionScanner, "sanitize_or_block", side_effect=_spy_scan),
+        ):
+            runner = ScraperRunner(settings)
+            res = await runner._run_rss_scrapers()
+
+        assert res["saved"] == 1
+        assert filter_calls == [["https://news.example/seen", "https://news.example/fresh"]]
+        assert len(saved_items) == 1
+        assert getattr(saved_items[0], "url") == "https://news.example/fresh"
+        assert "Seen Story Title" not in scan_calls
+        assert "Fresh Story Title" in scan_calls

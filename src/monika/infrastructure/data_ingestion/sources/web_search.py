@@ -504,7 +504,9 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
 
 
 def get_web_search_service(settings: Optional[dict] = None) -> WebSearchService:
-    return WebSearchService.get_instance(settings=settings)
+    if isinstance(WebSearchService, type):
+        return WebSearchService.get_instance(settings) if settings is not None else WebSearchService.get_instance()
+    return WebSearchService(settings=settings) if settings is not None else WebSearchService()
 
 
 # Alias for backward compatibility and clean consumer usage

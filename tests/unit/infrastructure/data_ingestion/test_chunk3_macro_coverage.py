@@ -237,7 +237,10 @@ async def test_bank_indonesia_full_coverage(monkeypatch: pytest.MonkeyPatch) -> 
             return {"results": [{"content": "BI rate at 6.25%", "title": "BI", "url": "https://bi.go.id"}]}
 
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.data_ingestion.sources.web_search.WebSearchService", lambda: _FakeWS("miss"))
+        mp.setattr(
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeWS("miss"),
+        )
         mp.setattr(bank_indonesia, "fetch_with_retry", _ret_none)
         assert (await bi.fetch_bi_rate())["status"] == "unavailable"
         mp.setattr(bank_indonesia, "fetch_with_retry", _ret_nomatch)
@@ -247,17 +250,65 @@ async def test_bank_indonesia_full_coverage(monkeypatch: pytest.MonkeyPatch) -> 
     async def _ret_raise(url: str, **kw: object) -> str:
         raise RuntimeError("bi down")
 
+    # Direct parser helpers + JISDOR Tier 2 Yahoo Chart fallback
+    assert bank_indonesia._extract_bi_rate_from_html("") is None
+    assert bank_indonesia._extract_bi_rate_from_html("\x00BI-Rate 6.25%") == 6.25
+    assert bank_indonesia._extract_bi_rate_from_html("<table><tr><td>BI-Rate</td><td>6.25%</td></tr></table>") == 6.25
+    assert (
+        bank_indonesia._extract_bi_rate_from_html('<div class="bi-rate">1.0%</div><div class="bi-rate">5.8%</div>')
+        == 5.8
+    )
+
+    async def _ret_yahoo_jisdor(url: str, **kw: object) -> object:
+        if "finance.yahoo.com" in url:
+            return {"chart": {"result": [{"timestamp": [1700000000], "indicators": {"quote": [{"close": [15975.5]}]}}]}}
+        return None
+
+    monkeypatch.setattr(bank_indonesia, "fetch_with_retry", _ret_yahoo_jisdor)
+    rj_t2 = await bi.fetch_jisdor_rate()
+    assert rj_t2["status"] == "fallback_success" and rj_t2["rate"] == 15975.5
+
+    async def _ret_yahoo_jisdor_err(*a: object, **kw: object) -> object:
+        raise RuntimeError("yahoo down")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(bank_indonesia, "fetch_with_retry", _ret_none)
+        mp.setattr(bank_indonesia, "fetch_yahoo_latest_close", _ret_yahoo_jisdor_err)
+        monkeypatch.setitem(
+            sys.modules,
+            "yfinance",
+            SimpleNamespace(Ticker=lambda sym: SimpleNamespace(history=lambda **kw: pd.DataFrame())),
+        )
+        assert (await bi.fetch_jisdor_rate())["status"] == "unavailable"
+
     monkeypatch.setattr(bank_indonesia, "fetch_with_retry", _ret_raise)
 
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.data_ingestion.sources.web_search.WebSearchService", lambda: _FakeWS("ok"))
+        mp.setattr(
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeWS("ok"),
+        )
         fb = await bi.fetch_bi_rate()
         assert fb["status"] == "fallback_success" and fb["rate_pct"] == 6.25
 
-        mp.setattr("monika.infrastructure.data_ingestion.sources.web_search.WebSearchService", lambda: _FakeWS("miss"))
+        with monkeypatch.context() as mp_cls:
+            mp_cls.setattr(
+                "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService",
+                lambda: _FakeWS("ok"),
+            )
+            fb_cls = await bi.fetch_bi_rate()
+            assert fb_cls["status"] == "fallback_success" and fb_cls["rate_pct"] == 6.25
+
+        mp.setattr(
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeWS("miss"),
+        )
         assert (await bi.fetch_bi_rate())["status"] == "unavailable"
 
-        mp.setattr("monika.infrastructure.data_ingestion.sources.web_search.WebSearchService", lambda: _FakeWS("err"))
+        mp.setattr(
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeWS("err"),
+        )
         assert (await bi.fetch_bi_rate())["status"] == "unavailable"
 
     # 2. JISDOR: HTML match, None/non-match -> yfinance ok / empty / raise -> unavailable
@@ -723,13 +774,28 @@ async def test_central_bank_doc_scraper_full_coverage(db_session, monkeypatch: p
         mp.setattr(central_bank_doc_scraper, "fetch_with_retry", _boj_nodate_save)
         assert (await cb.fetch_live_document("BOJ", "STATEMENT")) is not None
 
-        # Exception inside fetch_live_document (161-166)
+        # Exception inside fetch_live_document + invalid/empty HTML fragment helpers + nested drop_tree
         mp.setattr(
             central_bank_doc_scraper,
             "fetch_with_retry",
             lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("live err")),
         )
         assert await cb.fetch_live_document("FED", "STATEMENT") is None
+
+        assert central_bank_doc_scraper._extract_fed_link("", "STATEMENT") is None
+        assert central_bank_doc_scraper._extract_fed_paragraphs("") == []
+        assert central_bank_doc_scraper._extract_ecb_link("") is None
+        assert central_bank_doc_scraper._extract_ecb_paragraphs("") == []
+        assert central_bank_doc_scraper._extract_boj_link("") is None
+        assert central_bank_doc_scraper._extract_boj_paragraphs("") == []
+        with monkeypatch.context() as mp_doc:
+            mp_doc.setattr(
+                central_bank_doc_scraper.lxml_html,
+                "fromstring",
+                lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad doc")),
+            )
+            assert cb._extract_clean_paragraphs("<p>Bad html</p>") == []
+        assert cb._extract_clean_paragraphs(f"<div><nav><header>Nav</header></nav><p>{long_p}</p></div>") == [long_p]
 
     # purge_synthetic_benchmark_documents (0 -> >0)
     assert await cb.purge_synthetic_benchmark_documents(db_session) == 0

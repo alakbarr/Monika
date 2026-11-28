@@ -312,8 +312,8 @@ async def test_bps_brent_eia_fear_greed_gold_full_coverage(db_session, monkeypat
 
     with monkeypatch.context() as mp:
         mp.setattr(
-            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService",
-            lambda: _FakeBpsWS(
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeBpsWS(
                 {
                     "results": [
                         {"url": "https://evil.com", "snippet": "3.5%"},
@@ -327,8 +327,8 @@ async def test_bps_brent_eia_fear_greed_gold_full_coverage(db_session, monkeypat
         assert (await bps.fetch_indonesia_inflation())["value_pct"] == 2.85
 
         mp.setattr(
-            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService",
-            lambda: _FakeBpsWS(
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeBpsWS(
                 {
                     "results": [
                         {"url": "https://evil.com", "snippet": "surplus 3.0 miliar"},
@@ -342,15 +342,15 @@ async def test_bps_brent_eia_fear_greed_gold_full_coverage(db_session, monkeypat
         assert tb["value_usd_billion"] == -1.25 and tb["surplus"] is False
 
         mp.setattr(
-            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService",
-            lambda: _FakeBpsWS({"results": []}),
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeBpsWS({"results": []}),
         )
         assert (await bps.fetch_indonesia_inflation())["status"] == "unavailable"
         assert (await bps.fetch_indonesia_trade_balance())["status"] == "unavailable"
 
         mp.setattr(
-            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService",
-            lambda: _FakeBpsWS(exc=RuntimeError("ws down")),
+            "monika.infrastructure.data_ingestion.sources.web_search.WebSearchService.get_instance",
+            lambda *_a: _FakeBpsWS(exc=RuntimeError("ws down")),
         )
         assert (await bps.fetch_indonesia_inflation())["status"] == "unavailable"
         assert (await bps.fetch_indonesia_trade_balance())["status"] == "unavailable"
@@ -423,6 +423,15 @@ async def test_bps_brent_eia_fear_greed_gold_full_coverage(db_session, monkeypat
         with monkeypatch.context() as mp:
             mp.setattr(
                 "monika.infrastructure.database.db.get_session", lambda: (_ for _ in ()).throw(RuntimeError("no db"))
+            )
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_yahoo_latest_close",
+                lambda *a, **kw: _ret(73.25),
+            )
+            assert await brent_yfinance.get_brent_price() == pytest.approx(73.25)
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_yahoo_latest_close",
+                lambda *a, **kw: _ret(None),
             )
             mp.setattr(
                 brent_yfinance.yf,
@@ -542,11 +551,20 @@ async def test_bps_brent_eia_fear_greed_gold_full_coverage(db_session, monkeypat
                 return SimpleNamespace(status_code=self._c, content=self._p)
 
         with monkeypatch.context() as mp:
-            mp.setattr(gold_physical_radar.httpx, "Client", lambda **kw: _GldClient(500, b""))
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_with_retry",
+                lambda *a, **kw: _ret(None),
+            )
             assert (await gold_physical_radar.GoldPhysicalRadar.fetch_radar()).is_available is False
-            mp.setattr(gold_physical_radar.httpx, "Client", lambda **kw: _GldClient(200, b"{}"))
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (200, "application/json", b"{}"),
+            )
             assert gold_physical_radar.GoldPhysicalRadar.fetch_radar_sync().is_available is False
-            mp.setattr(gold_physical_radar.httpx, "Client", lambda **kw: _GldClient(200, RuntimeError("gld err")))
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("gld err")),
+            )
             assert gold_physical_radar.GoldPhysicalRadar.fetch_radar_sync().is_available is False
 
             for p, prev, exp_bias in [
@@ -569,8 +587,29 @@ async def test_bps_brent_eia_fear_greed_gold_full_coverage(db_session, monkeypat
                         }
                     }
                 ).encode("utf-8")
-                mp.setattr(gold_physical_radar.httpx, "Client", lambda **kw: _GldClient(200, body))
+                mp.setattr(
+                    "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                    lambda *a, b=body, **kw: (200, "application/json", b),
+                )
                 assert gold_physical_radar.GoldPhysicalRadar.fetch_radar_sync().institutional_flow_bias == exp_bias
+        assert gold_physical_radar._extract_gld_metrics({"meta": "bad"}) is None
+
+        from monika.infrastructure.data_ingestion.sources import _yahoo_chart
+
+        assert _yahoo_chart._finite_pos_float("not-a-float") is None
+        assert _yahoo_chart.extract_yahoo_price_and_prev_close({"meta": "bad"}) is None
+        assert _yahoo_chart.extract_yahoo_price_and_prev_close(
+            {"meta": {"regularMarketPrice": 100.0}, "indicators": {"quote": "bad"}}
+        ) == (100.0, 100.0)
+        assert _yahoo_chart.extract_yahoo_price_and_prev_close(
+            {"meta": {"regularMarketPrice": 100.0}, "indicators": {"quote": [{"close": [99.0]}]}}
+        ) == (100.0, 100.0)
+        assert _yahoo_chart.extract_yahoo_price_and_prev_close(
+            {"meta": {"regularMarketPrice": 100.0, "previousClose": 99.5}}
+        ) == (100.0, 99.5)
+        assert _yahoo_chart.extract_yahoo_price_and_prev_close(
+            {"meta": {"regularMarketPrice": 100.0}, "indicators": {"quote": [{"close": [97.0, 98.5, 100.0]}]}}
+        ) == (100.0, 98.5)
     finally:
         clock.reset_to_system_time()
 
@@ -640,9 +679,27 @@ async def test_cbw_and_cftc_cot_full_coverage(db_session, monkeypatch: pytest.Mo
                 )
                 assert await cbw.fetch_expectations() == {}
 
+            # Inject CentralBankRateExpectation DB exception (291-292) & direct parser helper coverage
+            assert central_bank_watch._parse_cbw_expectations_html("\x00") == []
+            assert central_bank_watch._parse_cbw_yields_html("\x00") is None
+            assert len(central_bank_watch._parse_cbw_expectations_html(cbw_html)) == 3
+            assert central_bank_watch._cbw_parse_html("<body><p>ok</p></body>") is not None
+
+            async def _cb_exp_boom_exec(stmt: object, *a: object, **kw: object):
+                if "central_bank_rate_expectations" in str(stmt):
+                    raise RuntimeError("exp query err")
+                return await orig_exec(stmt, *a, **kw)
+
+            mp.setattr(db_session, "execute", _cb_exp_boom_exec)
+            html_boj = (
+                '<div class="cb-card boj"><p class="cb-meeting-date">2026-12-19</p>'
+                '<p class="current-rate">0.50%</p></div>'
+            )
+            mp.setattr(central_bank_watch, "fetch_with_retry", lambda *a, **kw: _ret(html_boj))
+            assert await cbw.fetch_expectations() == {}
+
             # Inject InterestRate exception cleanly + new bank (RBA) with cur_rate > 0 (186-192)
             mp.setattr(db_session, "execute", _boj_boom_exec)
-            html_boj = '<div class="cb-card boj"><p class="cb-meeting-date">2026-12-19</p><p class="current-rate">0.50%</p></div>'
             mp.setattr(central_bank_watch, "fetch_with_retry", lambda *a, **kw: _ret(html_boj))
             assert "BOJ" in await cbw.fetch_expectations()
             mp.setattr(db_session, "execute", orig_exec)
@@ -1258,23 +1315,34 @@ async def test_fred_and_sovereign_spreads_full_coverage(db_session, monkeypatch:
             good_yc = json.dumps(
                 {"chart": {"result": [{"meta": {"regularMarketPrice": 4.25, "chartPreviousClose": 4.20}}]}}
             ).encode("utf-8")
-            mp.setattr(sovereign_yield_spreads.httpx, "Client", lambda **kw: _YcClient(200, good_yc))
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (200, "application/json", good_yc),
+            )
             assert sovereign_yield_spreads.SovereignYieldSpreads._fetch_yahoo_chart_sync("^TNX") == (4.25, 4.20)
             mp.setattr(
-                sovereign_yield_spreads.httpx,
-                "Client",
-                lambda **kw: _YcClient(200, json.dumps({"chart": {"result": []}}).encode("utf-8")),
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (200, "application/json", json.dumps({"chart": {"result": []}}).encode("utf-8")),
             )
             assert sovereign_yield_spreads.SovereignYieldSpreads._fetch_yahoo_chart_sync("^TNX") is None
             mp.setattr(
-                sovereign_yield_spreads.httpx,
-                "Client",
-                lambda **kw: _YcClient(200, json.dumps({"chart": {"result": [{"meta": {}}]}}).encode("utf-8")),
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (
+                    200,
+                    "application/json",
+                    json.dumps({"chart": {"result": [{"meta": {}}]}}).encode("utf-8"),
+                ),
             )
             assert sovereign_yield_spreads.SovereignYieldSpreads._fetch_yahoo_chart_sync("^TNX") is None
-            mp.setattr(sovereign_yield_spreads.httpx, "Client", lambda **kw: _YcClient(500, b""))
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (500, "text/plain", b""),
+            )
             assert sovereign_yield_spreads.SovereignYieldSpreads._fetch_yahoo_chart_sync("^TNX") is None
-            mp.setattr(sovereign_yield_spreads.httpx, "Client", lambda **kw: _YcClient(200, RuntimeError("yc err")))
+            mp.setattr(
+                "monika.infrastructure.data_ingestion.sources._yahoo_chart.fetch_public_url_sync",
+                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("yc err")),
+            )
             assert sovereign_yield_spreads.SovereignYieldSpreads._fetch_yahoo_chart_sync("^TNX") is None
 
             # Async chart helper
@@ -1300,6 +1368,14 @@ async def test_fred_and_sovereign_spreads_full_coverage(db_session, monkeypatch:
                 lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("async yc")),
             )
             assert await sovereign_yield_spreads.SovereignYieldSpreads._fetch_yahoo_chart_async("^TNX") is None
+            from monika.infrastructure.data_ingestion.sources._yahoo_chart import fetch_yahoo_latest_close
+
+            assert (
+                await fetch_yahoo_latest_close(
+                    "^TNX",
+                    fetch_fn=lambda *a, **kw: _ret({"chart": {"result": [{"meta": {"regularMarketPrice": 4.33}}]}}),
+                )
+            ) == 4.33
 
         # get_spreads_sync inside active loop -> fail closed
         assert sovereign_yield_spreads.SovereignYieldSpreads.get_spreads_sync()["status"] == "error"

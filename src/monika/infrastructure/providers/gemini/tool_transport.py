@@ -159,6 +159,7 @@ async def execute_tool_agent_loop(provider_obj: Any, payload: dict[str, Any], ef
             raise_on_429=True,
             return_error_info=True,
             use_circuit_breaker=False,
+            use_public_session=False,
         )
         if isinstance(data, dict) and data.get("_error"):
             raise APIStatusError(

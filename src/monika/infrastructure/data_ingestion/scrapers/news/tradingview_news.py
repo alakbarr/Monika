@@ -4,21 +4,21 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
-import json
 import logging
 import os
 import threading
 import time
 from typing import Any, List, Optional
 
-import httpx
-
 from monika.core.paths import DATA_DIR
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
+from monika.core.serialization import fast_json
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews, ScraperFetchError
+from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
 
 logger = logging.getLogger("TradingAgent.TradingViewNewsScraper")
 
@@ -95,8 +95,8 @@ class TradingViewNewsScraper(BaseScraper):
         session_file = self._find_session_file()
         if session_file is not None:
             try:
-                with open(session_file, "r", encoding="utf-8") as f:
-                    cookies = json.load(f)
+                with open(session_file, "rb") as f:
+                    cookies = fast_json.loads(f.read())
                 page_obj.get("https://www.tradingview.com/robots.txt")
                 page_obj.set.cookies(cookies)
                 try:
@@ -123,90 +123,139 @@ class TradingViewNewsScraper(BaseScraper):
             out_file = out_dir / "tradingview.jsonl"
             with open(out_file, "a", encoding="utf-8") as f:
                 for item in news_items:
-                    f.write(json.dumps(item, ensure_ascii=False) + "\n")
+                    f.write(fast_json.dumps(item) + "\n")
         except Exception as e:
             logger.debug(f"Failed to append TradingView news to jsonl: {e}")
 
-    def _fetch_via_http_api(self) -> list[dict[str, Any]]:
-        """Fetching berita TradingView melalui bounded SSRF-safe httpx REST API."""
-        endpoints = [
-            "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&client=screener&streaming=false",
-            "https://news-headlines.tradingview.com/v2/headlines?client=web&lang=en",
-        ]
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "application/json",
-        }
+    @staticmethod
+    def _parse_api_items(payload: Any) -> list[dict[str, Any]]:
+        raw_items = payload.get("items", []) if isinstance(payload, dict) else []
+        if not isinstance(raw_items, list) or not raw_items:
+            return []
 
         news_items: list[dict[str, Any]] = []
-        with httpx.Client(timeout=10.0, trust_env=False, follow_redirects=False) as client:
-            for url in endpoints:
-                try:
-                    safe_url = validate_request_url(url)
-                    resp = client.get(safe_url, headers=headers)
-                    if resp.status_code != 200 or len(resp.content) > _MAX_API_BYTES:
-                        continue
-                    payload = json.loads(resp.content.decode("utf-8"))
-                    raw_items = payload.get("items", []) if isinstance(payload, dict) else []
-                    if not raw_items:
-                        continue
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            raw_title = (it.get("title") or it.get("headline") or "").strip()
+            if not raw_title:
+                continue
+            title = PromptInjectionScanner.sanitize_or_block(raw_title, source="tradingview_news")
+            story_path = it.get("storyPath") or it.get("url") or ""
+            full_url = story_path if story_path.startswith("http") else f"https://www.tradingview.com{story_path}"
+            pub = it.get("published")
+            if isinstance(pub, (int, float)):
+                ts_str = datetime.fromtimestamp(pub, tz=timezone.utc).isoformat()
+            elif isinstance(pub, str) and pub:
+                ts_str = pub
+            else:
+                ts_str = now_iso
 
-                    for it in raw_items:
-                        if not isinstance(it, dict):
-                            continue
-                        raw_title = (it.get("title") or it.get("headline") or "").strip()
-                        if not raw_title:
-                            continue
-                        title = PromptInjectionScanner.sanitize_or_block(raw_title, source="tradingview_news")
-                        story_path = it.get("storyPath") or it.get("url") or ""
-                        full_url = (
-                            story_path if story_path.startswith("http") else f"https://www.tradingview.com{story_path}"
-                        )
-                        pub = it.get("published")
-                        if isinstance(pub, (int, float)):
-                            ts_str = datetime.fromtimestamp(pub, tz=timezone.utc).isoformat()
-                        elif isinstance(pub, str) and pub:
-                            ts_str = pub
-                        else:
-                            ts_str = datetime.now(timezone.utc).isoformat()
+            provider_val = it.get("provider") or it.get("source")
+            if isinstance(provider_val, dict):
+                source = str(provider_val.get("name") or "TradingView")
+            elif provider_val:
+                source = str(provider_val)
+            else:
+                source = "TradingView"
 
-                        provider_val = it.get("provider") or it.get("source")
-                        if isinstance(provider_val, dict):
-                            source = str(provider_val.get("name") or "TradingView")
-                        elif provider_val:
-                            source = str(provider_val)
-                        else:
-                            source = "TradingView"
+            raw_summary_val = it.get("summary") or it.get("description")
+            raw_summary = str(raw_summary_val).strip() if raw_summary_val else ""
+            if raw_summary and raw_summary != raw_title:
+                summary = PromptInjectionScanner.sanitize_or_block(raw_summary, source="tradingview_news")
+            else:
+                summary = title
 
-                        raw_summary_val = it.get("summary") or it.get("description")
-                        raw_summary = str(raw_summary_val).strip() if raw_summary_val else ""
-                        if raw_summary and raw_summary != raw_title:
-                            summary = PromptInjectionScanner.sanitize_or_block(raw_summary, source="tradingview_news")
-                        else:
-                            summary = title
+            news_items.append(
+                {
+                    "headline": title,
+                    "url": full_url,
+                    "source": source,
+                    "timestamp": ts_str,
+                    "summary": summary,
+                    "scraped_at": now_iso,
+                }
+            )
+        return news_items
 
-                        news_items.append(
-                            {
-                                "headline": title,
-                                "url": full_url,
-                                "source": source,
-                                "timestamp": ts_str,
-                                "summary": summary,
-                                "scraped_at": datetime.now(timezone.utc).isoformat(),
-                            }
-                        )
-                    if news_items:
-                        break
-                except Exception as ep_err:
-                    logger.debug(f"TradingView news API endpoint {url} failed: {ep_err}")
+    @staticmethod
+    def _build_scraped_news(api_items: list[dict[str, Any]], limit: int) -> List[ScrapedNews]:
+        return [
+            ScrapedNews(
+                title=str(it.get("headline") or it.get("title") or ""),
+                url=str(it.get("url", "")),
+                source=str(it.get("source", "TradingView")),
+                timestamp=str(it.get("timestamp", "")),
+                summary=str(it.get("summary") or it.get("headline") or it.get("title") or ""),
+            )
+            for it in api_items[:limit]
+        ]
+
+    _API_ENDPOINTS: tuple[str, ...] = (
+        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&client=screener&streaming=false",
+        "https://news-headlines.tradingview.com/v2/headlines?client=web&lang=en",
+    )
+    _API_HEADERS: dict[str, str] = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json",
+    }
+
+    def _fetch_via_http_api(self) -> list[dict[str, Any]]:
+        """Fetching berita TradingView melalui isolated SSRF-safe HTTP pool."""
+        news_items: list[dict[str, Any]] = []
+        for url in self._API_ENDPOINTS:
+            try:
+                status, _, body = fetch_public_url_sync(
+                    url,
+                    headers=self._API_HEADERS,
+                    max_bytes=_MAX_API_BYTES,
+                    timeout_seconds=10.0,
+                )
+                if status != 200 or len(body) > _MAX_API_BYTES:
                     continue
+                payload = fast_json.loads(body)
+                news_items = self._parse_api_items(payload)
+                if news_items:
+                    break
+            except Exception as ep_err:
+                logger.debug(f"TradingView news API endpoint {url} failed: {ep_err}")
+                continue
 
         if news_items:
             self._save_to_jsonl(news_items)
             logger.info(f"Fetched {len(news_items)} news items from TradingView public HTTP API.")
+
+        return news_items
+
+    async def _afetch_via_http_api(self) -> list[dict[str, Any]]:
+        """Async TradingView public news API fetch with pooled HTTP and threaded parsing/sanitization."""
+        factory = HttpClientFactory.get_instance()
+        news_items: list[dict[str, Any]] = []
+        for url in self._API_ENDPOINTS:
+            try:
+                status, _, body = await factory.fetch_public_url(
+                    url,
+                    headers=self._API_HEADERS,
+                    max_bytes=_MAX_API_BYTES,
+                    timeout_seconds=10.0,
+                )
+                if status != 200 or len(body) > _MAX_API_BYTES:
+                    continue
+                payload = await asyncio.to_thread(fast_json.loads, body)
+                news_items = await asyncio.to_thread(self._parse_api_items, payload)
+                if news_items:
+                    break
+            except Exception as ep_err:
+                logger.debug(f"TradingView async news API endpoint {url} failed: {ep_err}")
+                continue
+
+        if news_items:
+            await asyncio.to_thread(self._save_to_jsonl, news_items)
+            logger.info(f"Fetched {len(news_items)} news items from TradingView public HTTP API (async).")
 
         return news_items
 
@@ -349,26 +398,11 @@ class TradingViewNewsScraper(BaseScraper):
         if getattr(self, "is_closed", False):
             return []
 
-        api_error: Optional[Exception] = None
-        api_items: list[dict[str, Any]] = []
-        try:
-            api_items = self._fetch_via_http_api()
-        except Exception as exc:
-            api_error = exc
-            logger.warning(f"TradingView public HTTP API failed: {exc}")
+        api_items = self._fetch_via_http_api()
 
         if api_items:
             self.reset_http_failure_count()
-            news_list = [
-                ScrapedNews(
-                    title=str(it.get("headline") or it.get("title") or ""),
-                    url=str(it.get("url", "")),
-                    source=str(it.get("source", "TradingView")),
-                    timestamp=str(it.get("timestamp", "")),
-                    summary=str(it.get("summary") or it.get("headline") or it.get("title") or ""),
-                )
-                for it in api_items[:limit]
-            ]
+            news_list = self._build_scraped_news(api_items, limit)
             logger.info(f"Fetched {len(news_list)} news from TradingView.")
             return news_list
 
@@ -380,8 +414,6 @@ class TradingViewNewsScraper(BaseScraper):
             )
             logger.warning(msg)
             if raise_on_error:
-                if api_error is not None:
-                    raise ScraperFetchError(f"TradingView HTTP API failed: {api_error}") from api_error
                 raise ScraperFetchError(msg)
             return []
 
@@ -390,6 +422,48 @@ class TradingViewNewsScraper(BaseScraper):
             failures,
         )
         news_list, browser_failed = self._fetch_via_browser(limit=limit, fetch_full_content=fetch_full_content)
+        if not news_list and browser_failed and raise_on_error:
+            raise ScraperFetchError("TradingView news browser fallback failed and HTTP API returned 0 items")
+
+        logger.info(f"Fetched {len(news_list)} news from TradingView.")
+        return news_list
+
+    async def afetch_news(
+        self,
+        limit: int = 30,
+        fetch_full_content: bool = False,
+        raise_on_error: bool = False,
+    ) -> List[ScrapedNews]:
+        """Async TradingView news fetch using pooled HTTP-API first and gated dormant browser fallback."""
+        if getattr(self, "is_closed", False):
+            return []
+
+        api_items = await self._afetch_via_http_api()
+
+        if api_items:
+            self.reset_http_failure_count()
+            news_list = self._build_scraped_news(api_items, limit)
+            logger.info(f"Fetched {len(news_list)} news from TradingView.")
+            return news_list
+
+        failures = self._record_http_failure()
+        if not (self._requires_authenticated_browser() and failures >= self._BROWSER_FALLBACK_FAILURE_THRESHOLD):
+            msg = (
+                f"TradingView HTTP API returned 0 items "
+                f"(failures={failures}/{self._BROWSER_FALLBACK_FAILURE_THRESHOLD})"
+            )
+            logger.warning(msg)
+            if raise_on_error:
+                raise ScraperFetchError(msg)
+            return []
+
+        logger.info(
+            "TradingView HTTP API failed %d consecutive times with authenticated watchlist; launching dormant browser.",
+            failures,
+        )
+        news_list, browser_failed = await asyncio.to_thread(
+            self._fetch_via_browser, limit=limit, fetch_full_content=fetch_full_content
+        )
         if not news_list and browser_failed and raise_on_error:
             raise ScraperFetchError("TradingView news browser fallback failed and HTTP API returned 0 items")
 

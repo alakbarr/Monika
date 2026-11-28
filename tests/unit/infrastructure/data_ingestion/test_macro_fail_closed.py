@@ -108,8 +108,9 @@ async def test_generic_gov_stats_fetcher_fail_closed():
 async def test_gold_physical_radar_fail_closed():
     """Verify GoldPhysicalRadar marks snapshot as unavailable without fake $245 price."""
     with patch(
-        "monika.infrastructure.data_ingestion.sources.gold_physical_radar.httpx.Client",
-        side_effect=RuntimeError("Yahoo feed unreachable"),
+        "monika.infrastructure.data_ingestion.sources.gold_physical_radar.fetch_yahoo_chart_result",
+        new_callable=AsyncMock,
+        return_value=None,
     ):
         snapshot = await GoldPhysicalRadar.fetch_radar()
         assert snapshot.is_available is False

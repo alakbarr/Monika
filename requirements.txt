@@ -8,6 +8,7 @@ langchain-core>=0.1.0
 llmlingua>=0.2.2
 
 # Data Acquisition & Scraping
+curl_cffi>=0.16.0
 DrissionPage>=4.0.0
 playwright>=1.44.0
 yfinance>=0.2.40

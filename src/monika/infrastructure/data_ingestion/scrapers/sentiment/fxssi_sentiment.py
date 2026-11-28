@@ -11,23 +11,23 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import json
 import logging
 import re
 import threading
 import time
 from typing import Any, Optional
 
-from bs4 import BeautifulSoup
-import httpx
+import lxml.etree as lxml_etree
+import lxml.html as lxml_html
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.core.security.ssrf_guard import validate_request_url
+from monika.core.serialization import fast_json as json
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit
+from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
 
 logger = logging.getLogger("TradingAgent.FXSSISentiment")
 
@@ -103,13 +103,29 @@ class FXSSISentimentFetcher:
             logger.debug(f"FXSSI active scraper cleanup note: {err}")
 
     def _parse_html(self, html: str) -> dict:
-        soup = BeautifulSoup(html, "html.parser")
-        results = {}
+        if not html or not str(html).strip():
+            return {}
+        try:
+            parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+            doc = lxml_html.fromstring(str(html), parser=parser)
+            if doc.tag.lower() not in ("html", "body"):
+                wrapper = lxml_html.Element("body")
+                wrapper.append(doc)
+                doc = wrapper
+        except lxml_etree.ParserError, ValueError:
+            return {}
 
-        pair_cards = soup.select(".cur-rat-cur-pair, .cur-rat-pair, [data-filter]")
+        results: dict[str, dict[str, float]] = {}
+
+        pair_cards = doc.xpath(
+            ".//*[contains(concat(' ', normalize-space(@class), ' '), ' cur-rat-cur-pair ') "
+            "or contains(concat(' ', normalize-space(@class), ' '), ' cur-rat-pair ') "
+            "or @data-filter]"
+        )
         for card in pair_cards:
             filter_attr = card.get("data-filter")
-            filter_raw = " ".join(filter_attr) if isinstance(filter_attr, list) else (filter_attr or card.get_text())
+            card_text = " ".join(" ".join(chunk.split()) for chunk in card.itertext() if chunk.strip())
+            filter_raw = filter_attr if filter_attr is not None else card_text
             filter_val = filter_raw.upper().replace("/", "").replace(" ", "")
             matched_sym = None
             for standard_sym, aliases in SYMBOL_ALIASES.items():
@@ -118,16 +134,25 @@ class FXSSISentimentFetcher:
                     break
 
             if matched_sym and matched_sym not in results:
-                avg_broker = card.select_one(
-                    ".broker-average, .cur-rat-broker[data-name='Average'], .average-line, .cur-rat-broker"
+                avg_matches = card.xpath(
+                    ".//*[contains(concat(' ', normalize-space(@class), ' '), ' broker-average ') "
+                    "or (contains(concat(' ', normalize-space(@class), ' '), ' cur-rat-broker ') and @data-name='Average') "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' average-line ') "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' cur-rat-broker ')]"
                 )
-                target_ele = avg_broker if avg_broker else card
+                target_ele = avg_matches[0] if avg_matches else card
 
-                left_bar = target_ele.select_one(".ratio-bar-left")
-                right_bar = target_ele.select_one(".ratio-bar-right")
-                if left_bar and right_bar:
-                    left_text = re.search(r"(\d+(?:\.\d+)?)", left_bar.get_text() or "")
-                    right_text = re.search(r"(\d+(?:\.\d+)?)", right_bar.get_text() or "")
+                left_bars = target_ele.xpath(
+                    ".//*[contains(concat(' ', normalize-space(@class), ' '), ' ratio-bar-left ')]"
+                )
+                right_bars = target_ele.xpath(
+                    ".//*[contains(concat(' ', normalize-space(@class), ' '), ' ratio-bar-right ')]"
+                )
+                if left_bars and right_bars:
+                    left_raw = "".join(left_bars[0].itertext())
+                    right_raw = "".join(right_bars[0].itertext())
+                    left_text = re.search(r"(\d+(?:\.\d+)?)", left_raw)
+                    right_text = re.search(r"(\d+(?:\.\d+)?)", right_raw)
                     if left_text and right_text:
                         long_val = float(left_text.group(1))
                         short_val = float(right_text.group(1))
@@ -137,7 +162,7 @@ class FXSSISentimentFetcher:
                             "long_short_ratio": round(long_val / max(short_val, 0.1), 4),
                         }
 
-        text = soup.get_text(separator=" ", strip=True)
+        text = " ".join(" ".join(chunk.split()) for chunk in doc.itertext() if chunk.strip())
         for standard_sym, aliases in SYMBOL_ALIASES.items():
             if standard_sym in results:
                 continue
@@ -172,43 +197,45 @@ class FXSSISentimentFetcher:
 
         return results
 
+    _HTTP_HEADERS: dict[str, str] = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+
+    @staticmethod
+    def _decode_http_body(status: int, body: bytes) -> str:
+        if status != 200:
+            raise RuntimeError(f"HTTP GET returned status {status}")
+        if len(body) > _MAX_HTTP_BYTES:
+            raise RuntimeError(f"FXSSI HTTP body exceeded {_MAX_HTTP_BYTES} bytes")
+        return body.decode("utf-8", errors="replace")
+
     def _fetch_via_http(self) -> dict:
-        """Pengambilan cepat HTML SSR langsung via bounded SSRF-safe httpx GET."""
-        safe_url = validate_request_url(self.url)
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
-        with httpx.Client(timeout=12.0, trust_env=False, follow_redirects=False) as client:
-            resp = client.get(safe_url, headers=headers)
-            if resp.status_code != 200:
-                raise RuntimeError(f"HTTP GET returned status {resp.status_code}")
-            if len(resp.content) > _MAX_HTTP_BYTES:
-                raise RuntimeError(f"FXSSI HTTP body exceeded {_MAX_HTTP_BYTES} bytes")
-            html_text = resp.content.decode("utf-8", errors="replace")
-            return self._parse_html(html_text)
+        """Pengambilan cepat HTML SSR langsung via isolated SSRF-safe HTTP pool."""
+        status, _, body = fetch_public_url_sync(
+            self.url,
+            headers=self._HTTP_HEADERS,
+            max_bytes=_MAX_HTTP_BYTES,
+            timeout_seconds=12.0,
+        )
+        return self._parse_html(self._decode_http_body(status, body))
 
-    def fetch_sync(self) -> dict:
-        # 1. Coba jalur cepat HTTP langsung (SSR HTML)
-        t0 = time.monotonic()
-        try:
-            ratios = self._fetch_via_http()
-            if ratios and len(ratios) >= 3:
-                elapsed = time.monotonic() - t0
-                logger.info(f"Fetched FXSSI Sentiment via direct HTTP in {elapsed:.2f}s ({len(ratios)} pairs).")
-                return {
-                    "source": "fxssi",
-                    "ratios": ratios,
-                    "fetched_at": clock.now().isoformat(),
-                }
-        except Exception as http_err:
-            logger.debug(f"Direct HTTP fetch for FXSSI unviable ({http_err}); falling back to browser.")
+    async def afetch_via_http(self) -> dict:
+        """Pengambilan HTML SSR async via pooled HttpClientFactory dan threaded lxml parse."""
+        status, _, body = await HttpClientFactory.get_instance().fetch_public_url(
+            self.url,
+            headers=self._HTTP_HEADERS,
+            max_bytes=_MAX_HTTP_BYTES,
+            timeout_seconds=12.0,
+        )
+        html_text = self._decode_http_body(status, body)
+        return await asyncio.to_thread(self._parse_html, html_text)
 
-        # 2. Fallback browser DrissionPage dengan tracked active ref agar timeout dapat kill process tree
+    def _fetch_via_browser_sync(self) -> dict:
         scraper = None
         try:
             logger.info("Fetching FXSSI Sentiment via browser fallback (load_mode=eager)...")
@@ -252,6 +279,25 @@ class FXSSISentimentFetcher:
                     self._active_scraper = None
             if scraper is not None:
                 scraper.close()
+
+    def fetch_sync(self) -> dict:
+        # 1. Coba jalur cepat HTTP langsung (SSR HTML)
+        t0 = time.monotonic()
+        try:
+            ratios = self._fetch_via_http()
+            if ratios and len(ratios) >= 3:
+                elapsed = time.monotonic() - t0
+                logger.info(f"Fetched FXSSI Sentiment via direct HTTP in {elapsed:.2f}s ({len(ratios)} pairs).")
+                return {
+                    "source": "fxssi",
+                    "ratios": ratios,
+                    "fetched_at": clock.now().isoformat(),
+                }
+        except Exception as http_err:
+            logger.debug(f"Direct HTTP fetch for FXSSI unviable ({http_err}); falling back to browser.")
+
+        # 2. Fallback browser DrissionPage dengan tracked active ref agar timeout dapat kill process tree
+        return self._fetch_via_browser_sync()
 
     async def fetch(self) -> dict:
         if clock.is_simulated():
@@ -304,7 +350,24 @@ class FXSSISentimentFetcher:
 
         try:
             async with asyncio.timeout(30.0):
-                result = await asyncio.to_thread(self.fetch_sync)
+                t0 = time.monotonic()
+                http_ratios: dict = {}
+                try:
+                    http_ratios = await self.afetch_via_http()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as http_err:
+                    logger.debug(f"Async HTTP fetch for FXSSI unviable ({http_err}); falling back to browser.")
+                if http_ratios and len(http_ratios) >= 3:
+                    elapsed = time.monotonic() - t0
+                    logger.info(f"Fetched FXSSI Sentiment via async HTTP in {elapsed:.2f}s ({len(http_ratios)} pairs).")
+                    result = {
+                        "source": "fxssi",
+                        "ratios": http_ratios,
+                        "fetched_at": clock.now().isoformat(),
+                    }
+                else:
+                    result = await asyncio.to_thread(self._fetch_via_browser_sync)
         except TimeoutError, asyncio.TimeoutError:
             self._cleanup_active_scraper()
             logger.warning("FXSSI sentiment scrape timed out (30s budget exceeded)")

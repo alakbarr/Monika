@@ -705,56 +705,38 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
         assert await sc.afetch_today_events() == []
         http_retry._CIRCUIT_BREAKER.pop("finnhub.io", None)
 
-        # Sync httpx client responses: 403 -> [], 429 + 503 + exception -> ScraperFetchError, 400 -> ScraperFetchError, 200 -> events + heartbeat err
-        class _FhResp:
-            def __init__(self, code: int, payload: object = None) -> None:
-                self.status_code = code
-                self._p = payload or {}
-
-            def json(self) -> object:
-                return self._p
-
-        class _FhSyncClient:
-            def __init__(self, seq: list[object]) -> None:
-                self._seq = list(seq)
-
-            def __enter__(self) -> _FhSyncClient:
-                return self
-
-            def __exit__(self, *a: object) -> None:
-                return None
-
-            def get(self, url: str, params: dict | None = None) -> _FhResp:
-                nxt = self._seq.pop(0)
+        # Sync HTTP fetch responses via fetch_public_url_sync
+        def _use_sync_seq(mp: pytest.MonkeyPatch, seq: list[object]) -> None:
+            def _pop_sync(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+                nxt = seq.pop(0)
                 if isinstance(nxt, Exception):
                     raise nxt
+                assert isinstance(nxt, tuple)
                 return nxt
+
+            mp.setattr(calendar_finnhub, "fetch_public_url_sync", _pop_sync)
 
         # 403 sync
         with monkeypatch.context() as mp:
-            mp.setattr(calendar_finnhub.httpx, "Client", lambda **kw: _FhSyncClient([_FhResp(403)]))
+            _use_sync_seq(mp, [(403, "text/plain", b"")])
             assert sc.fetch_today_events() == []
         calendar_finnhub.FinnhubCalendarScraper._endpoint_403_detected = False
         calendar_finnhub.FinnhubCalendarScraper._endpoint_403_until = 0.0
 
         # 429, 503, RuntimeError exhausting retries
         with monkeypatch.context() as mp:
-            mp.setattr(
-                calendar_finnhub.httpx,
-                "Client",
-                lambda **kw: _FhSyncClient([_FhResp(429), _FhResp(503), RuntimeError("net err")]),
-            )
+            _use_sync_seq(mp, [(429, "text/plain", b""), (503, "text/plain", b""), RuntimeError("net err")])
             with pytest.raises(calendar_finnhub.ScraperFetchError, match="net err"):
                 sc.fetch_today_events()
         http_retry._CIRCUIT_BREAKER.pop("finnhub.io", None)
 
         # 400 immediate ScraperFetchError
         with monkeypatch.context() as mp:
-            mp.setattr(calendar_finnhub.httpx, "Client", lambda **kw: _FhSyncClient([_FhResp(400)]))
+            _use_sync_seq(mp, [(400, "text/plain", b"")])
             with pytest.raises(calendar_finnhub.ScraperFetchError, match="HTTP 400"):
                 sc.fetch_today_events()
 
-        # 200 success + parse edge cases + heartbeat exception (167-168)
+        # 200 success + parse edge cases + heartbeat exception
         sample_cal = {
             "economicCalendar": [
                 {
@@ -770,9 +752,9 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
                 "not-a-dict-raises-in-parse",
             ]
         }
-        # 200 success clean heartbeat (166) + parse edge cases + heartbeat exception (167-168)
+        sample_cal_bytes = json.dumps(sample_cal).encode("utf-8")
         with monkeypatch.context() as mp:
-            mp.setattr(calendar_finnhub.httpx, "Client", lambda **kw: _FhSyncClient([_FhResp(200, sample_cal)]))
+            _use_sync_seq(mp, [(200, "application/json", sample_cal_bytes)])
             mp.setattr(
                 "monika.infrastructure.data_ingestion.sources.circuit_breaker.record_feed_heartbeat",
                 lambda *a, **kw: None,
@@ -780,7 +762,7 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
             assert len(sc.fetch_today_events()) == 1
 
         with monkeypatch.context() as mp:
-            mp.setattr(calendar_finnhub.httpx, "Client", lambda **kw: _FhSyncClient([_FhResp(200, sample_cal)]))
+            _use_sync_seq(mp, [(200, "application/json", sample_cal_bytes)])
             mp.setattr(
                 "monika.infrastructure.data_ingestion.sources.circuit_breaker.record_feed_heartbeat",
                 lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("hb err")),
@@ -790,73 +772,50 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
 
         # Earnings sync: symbol & 200 vs 404 error
         with monkeypatch.context() as mp:
-            mp.setattr(
-                calendar_finnhub.httpx,
-                "Client",
-                lambda **kw: _FhSyncClient([_FhResp(200, {"earningsCalendar": [{"symbol": "AAPL"}]})]),
+            _use_sync_seq(
+                mp,
+                [(200, "application/json", json.dumps({"earningsCalendar": [{"symbol": "AAPL"}]}).encode("utf-8"))],
             )
             assert sc.fetch_earnings_calendar(symbol="aapl") == [{"symbol": "AAPL"}]
 
         with monkeypatch.context() as mp:
-            mp.setattr(calendar_finnhub.httpx, "Client", lambda **kw: _FhSyncClient([_FhResp(404)]))
+            _use_sync_seq(mp, [(404, "text/plain", b"")])
             with pytest.raises(calendar_finnhub.ScraperFetchError, match="earnings"):
                 sc.fetch_earnings_calendar()
 
-        # Async afetch_today_events + afetch_earnings_calendar via HttpClientFactory
-        class _FhAsyncResp:
-            def __init__(self, status: int, payload: object = None) -> None:
-                self.status = status
-                self._p = payload or {}
+        # Async afetch_today_events + afetch_earnings_calendar via HttpClientFactory.fetch_public_url
+        def _use_async_seq(seq: list[tuple[int, object] | Exception]) -> None:
+            queue = list(seq)
 
-            async def __aenter__(self) -> _FhAsyncResp:
-                return self
-
-            async def __aexit__(self, *a: object) -> None:
-                return None
-
-            def raise_for_status(self) -> None:
-                return None
-
-            async def json(self) -> object:
-                return self._p
-
-        class _FhAsyncSession:
-            def __init__(self, seq: list[object]) -> None:
-                self._seq = list(seq)
-
-            def get(self, url: str, params: dict | None = None, timeout: object = None) -> _FhAsyncResp:
-                nxt = self._seq.pop(0)
+            async def _fetch_pub(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+                nxt = queue.pop(0)
                 if isinstance(nxt, Exception):
                     raise nxt
-                return nxt
-
-        def _use_async_seq(seq: list[object]) -> None:
-            sess = _FhAsyncSession(seq)
-
-            async def _get_sess() -> _FhAsyncSession:
-                return sess
+                code, payload = nxt
+                body = json.dumps(payload).encode("utf-8") if payload is not None else b""
+                return code, "application/json", body
 
             monkeypatch.setattr(
                 calendar_finnhub.HttpClientFactory,
                 "get_instance",
-                lambda: SimpleNamespace(get_public_session=_get_sess),
+                lambda: SimpleNamespace(fetch_public_url=_fetch_pub),
             )
 
-        _use_async_seq([_FhAsyncResp(403)])
+        _use_async_seq([(403, None)])
         assert await sc.afetch_today_events() == []
         calendar_finnhub.FinnhubCalendarScraper._endpoint_403_detected = False
         calendar_finnhub.FinnhubCalendarScraper._endpoint_403_until = 0.0
 
-        _use_async_seq([_FhAsyncResp(429), _FhAsyncResp(502), RuntimeError("async net err")])
+        _use_async_seq([(429, None), (502, None), RuntimeError("async net err")])
         with pytest.raises(calendar_finnhub.ScraperFetchError, match="async net err"):
             await sc.afetch_today_events()
         http_retry._CIRCUIT_BREAKER.pop("finnhub.io", None)
 
-        _use_async_seq([_FhAsyncResp(400)])
+        _use_async_seq([(400, None)])
         with pytest.raises(calendar_finnhub.ScraperFetchError, match="HTTP 400"):
             await sc.afetch_today_events()
 
-        _use_async_seq([_FhAsyncResp(200, sample_cal)])
+        _use_async_seq([(200, sample_cal)])
         with monkeypatch.context() as mp:
             mp.setattr(
                 "monika.infrastructure.data_ingestion.sources.circuit_breaker.record_feed_heartbeat",
@@ -865,10 +824,10 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
             a_evs = await sc.afetch_today_events()
             assert len(a_evs) == 1
 
-        _use_async_seq([_FhAsyncResp(200, {"earningsCalendar": [{"symbol": "MSFT"}]})])
+        _use_async_seq([(200, {"earningsCalendar": [{"symbol": "MSFT"}]})])
         assert await sc.afetch_earnings_calendar(symbol="msft") == [{"symbol": "MSFT"}]
 
-        _use_async_seq([_FhAsyncResp(500)])
+        _use_async_seq([(500, None)])
         with pytest.raises(calendar_finnhub.ScraperFetchError, match="earnings"):
             await sc.afetch_earnings_calendar()
     finally:
@@ -898,38 +857,29 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
         with pytest.raises(RuntimeError, match="replace fail"):
             calendar_forexfactory._write_cache_atomic(cache_file, [{"title": "x"}])
 
-    # _fetch_faireconomy_feed_http branches (non-200, oversized, valid, non-list)
-    class _FfResp:
-        def __init__(self, code: int, body: bytes) -> None:
-            self.status_code = code
-            self.content = body
-
-    class _FfClient:
-        def __init__(self, r: _FfResp) -> None:
-            self._r = r
-
-        def __enter__(self) -> _FfClient:
-            return self
-
-        def __exit__(self, *a: object) -> None:
-            return None
-
-        def get(self, url: str, headers: dict | None = None) -> _FfResp:
-            return self._r
+    # _fetch_faireconomy_feed_http branches (SSRF, non-200, exception, oversized, non-list)
+    with pytest.raises(calendar_forexfactory.SSRFViolationError):
+        calendar_forexfactory._fetch_faireconomy_feed_http("http://127.0.0.1/private.json")
 
     with monkeypatch.context() as mp:
-        mp.setattr(calendar_forexfactory.httpx, "Client", lambda **kw: _FfClient(_FfResp(429, b"")))
+        mp.setattr(calendar_forexfactory, "fetch_public_url_sync", lambda *a, **kw: (429, "text/plain", b""))
         assert calendar_forexfactory._fetch_faireconomy_feed_http("https://nfs.faireconomy.media/x.json") is None
         mp.setattr(
-            calendar_forexfactory.httpx,
-            "Client",
-            lambda **kw: _FfClient(_FfResp(200, b"x" * (calendar_forexfactory._MAX_FEED_BYTES + 1))),
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (_ for _ in ()).throw(ValueError("exceeded cap")),
         )
         assert calendar_forexfactory._fetch_faireconomy_feed_http("https://nfs.faireconomy.media/x.json") is None
         mp.setattr(
-            calendar_forexfactory.httpx,
-            "Client",
-            lambda **kw: _FfClient(_FfResp(200, b'{"not": "a list"}')),
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (200, "application/json", b"x" * (calendar_forexfactory._MAX_FEED_BYTES + 1)),
+        )
+        assert calendar_forexfactory._fetch_faireconomy_feed_http("https://nfs.faireconomy.media/x.json") is None
+        mp.setattr(
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (200, "application/json", b'{"not": "a list"}'),
         )
         assert calendar_forexfactory._fetch_faireconomy_feed_http("https://nfs.faireconomy.media/x.json") is None
 
@@ -976,9 +926,9 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
     ff.page = ff_page
     with monkeypatch.context() as mp:
         mp.setattr(
-            calendar_forexfactory.httpx,
-            "Client",
-            lambda **kw: (_ for _ in ()).throw(RuntimeError("http fail")),
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("http fail")),
         )
         evs_js = ff.fetch_feed_events(ignore_cache=True)
         assert len(evs_js) == 1
@@ -991,7 +941,7 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
         assert ff.fetch_feed_events(ignore_cache=True) == []
 
         # _fetch_faireconomy_feed_http empty list + run_js non-'[' and dict JSON
-        mp.setattr(calendar_forexfactory.httpx, "Client", lambda **kw: _FfClient(_FfResp(200, b"[]")))
+        mp.setattr(calendar_forexfactory, "fetch_public_url_sync", lambda *a, **kw: (200, "application/json", b"[]"))
         ff_page.run_js_raises = False
         ff_page.run_js_map["document.body.innerText"] = "not json"
         assert ff.fetch_feed_events(ignore_cache=True) == []
@@ -1000,6 +950,24 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
         cache_file.unlink(missing_ok=True)
         ff_page.run_js_map["document.body.innerText"] = "{}"
         assert ff.fetch_feed_events(ignore_cache=True) == []
+
+        # page=None on empty HTTP response (234->246) + HTTP feed success + prefer_feed=True return (229, 270)
+        ff.page = None
+        assert ff.fetch_feed_events(ignore_cache=True) == []
+        mp.setattr(
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (
+                200,
+                "application/json",
+                b'[{"title":"CPI","country":"USD","impact":"High","date":"2026-11-20T08:30:00Z"}]',
+            ),
+        )
+        evs_direct = ff.fetch_events(prefer_feed=True, ignore_cache=True)
+        assert len(evs_direct) == 1 and evs_direct[0].event_name == "CPI"
+        assert len(ff.fetch_feed_events(ignore_cache=False)) == 1
+        cache_file.unlink(missing_ok=True)
+        ff.page = ff_page
 
     # fetch_events HTML scraper branches (prefer_feed=False, fail nav, no page, no table, rows parsing, is_closed breaks)
     html_ff = """
@@ -1179,22 +1147,19 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
     stale_ts = time.time() - 7200
     os.utime(cache_file, (stale_ts, stale_ts))
     with monkeypatch.context() as mp:
-        mp.setattr(calendar_forexfactory.httpx, "Client", lambda **kw: _FfClient(_FfResp(503, b"")))
+        mp.setattr(calendar_forexfactory, "fetch_public_url_sync", lambda *a, **kw: (503, "text/plain", b""))
         assert len(calendar_forexfactory.fetch_forexfactory_feed_direct(max_cache_age=60)) == 1
 
         cache_file.write_text("{corrupt", encoding="utf-8")
         assert calendar_forexfactory.fetch_forexfactory_feed_direct(ignore_cache=False) == []
 
         mp.setattr(
-            calendar_forexfactory.httpx,
-            "Client",
-            lambda **kw: _FfClient(
-                _FfResp(
-                    200,
-                    json.dumps([{"title": "FreshHTTP", "country": "EUR", "date": "2026-11-20T08:00:00Z"}]).encode(
-                        "utf-8"
-                    ),
-                )
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (
+                200,
+                "application/json",
+                json.dumps([{"title": "FreshHTTP", "country": "EUR", "date": "2026-11-20T08:00:00Z"}]).encode("utf-8"),
             ),
         )
         assert len(calendar_forexfactory.fetch_forexfactory_feed_direct(ignore_cache=True)) == 1
@@ -1202,13 +1167,66 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
         # Fresh non-list cache -> HTTP fail exception -> stale non-list / >86400 cache
         cache_file.write_text('{"not":"list"}', encoding="utf-8")
         mp.setattr(
-            calendar_forexfactory.httpx, "Client", lambda **kw: (_ for _ in ()).throw(RuntimeError("ff http boom"))
+            calendar_forexfactory,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("ff http boom")),
         )
         assert calendar_forexfactory.fetch_forexfactory_feed_direct(max_cache_age=999999) == []
 
         very_old = time.time() - 200000
         os.utime(cache_file, (very_old, very_old))
         assert calendar_forexfactory.fetch_forexfactory_feed_direct(max_cache_age=60) == []
+
+        # _parse_forexfactory_table_html invalid HTML ValueError + async afetch_forexfactory_feed_direct paths
+        assert calendar_forexfactory._parse_forexfactory_table_html("\x00", "https://ff.com") == []
+
+        import asyncio as _ff_asyncio
+
+        cache_file.unlink(missing_ok=True)
+
+        async def _ff_async_ok(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+            return (
+                200,
+                "application/json",
+                json.dumps([{"title": "AsyncDirect", "country": "USD", "date": "2026-11-20T08:00:00Z"}]).encode(
+                    "utf-8"
+                ),
+            )
+
+        mp.setattr(
+            calendar_forexfactory.HttpClientFactory,
+            "get_instance",
+            lambda: SimpleNamespace(fetch_public_url=_ff_async_ok),
+        )
+
+        assert len(_ff_asyncio.run(calendar_forexfactory.afetch_forexfactory_feed_direct(ignore_cache=True))) == 1
+        # Fresh cache hit on afetch_forexfactory_feed_direct
+        assert len(_ff_asyncio.run(calendar_forexfactory.afetch_forexfactory_feed_direct(max_cache_age=3600))) == 1
+
+        # Error, SSRF & ValueError paths on afetch_forexfactory_feed_direct / _afetch_faireconomy_feed_http
+        cache_file.unlink(missing_ok=True)
+        mp.setattr(
+            calendar_forexfactory.HttpClientFactory,
+            "get_instance",
+            lambda: SimpleNamespace(
+                fetch_public_url=lambda *a, **kw: (_ for _ in ()).throw(
+                    calendar_forexfactory.SSRFViolationError("loopback")
+                )
+            ),
+        )
+        assert _ff_asyncio.run(calendar_forexfactory.afetch_forexfactory_feed_direct(ignore_cache=True)) == []
+
+        mp.setattr(
+            calendar_forexfactory.HttpClientFactory,
+            "get_instance",
+            lambda: SimpleNamespace(
+                fetch_public_url=lambda *a, **kw: (_ for _ in ()).throw(ValueError("exceeded cap"))
+            ),
+        )
+        assert (
+            _ff_asyncio.run(calendar_forexfactory._afetch_faireconomy_feed_http("https://ff.local/feed.json")) is None
+        )
+        assert _ff_asyncio.run(calendar_forexfactory.afetch_forexfactory_feed_direct(ignore_cache=True)) == []
 
 
 def test_calendar_investing_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1452,12 +1470,20 @@ def test_calendar_investing_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_p
         def now(cls, tz=None):
             return orig_dt_cls(2027, 1, 2, 12, 0, tzinfo=tz)
 
-    soup_inv = calendar_investing.BeautifulSoup(sample_inv_html, "html.parser")
     with monkeypatch.context() as mp:
         mp.setattr(dt_mod, "datetime", _DecInvDT)
-        inv_no_page._parse_table_html(soup_inv, {})
+        inv_no_page._parse_table_html(sample_inv_html, {})
         mp.setattr(dt_mod, "datetime", _JanInvDT)
-        inv_no_page._parse_table_html(soup_inv, {})
+        inv_no_page._parse_table_html(sample_inv_html, {})
+    assert inv_no_page._parse_table_html("", {}) == []
+    with monkeypatch.context() as mp_inv:
+        mp_inv.setattr(
+            calendar_investing.lxml_html,
+            "fromstring",
+            lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad html")),
+        )
+        assert inv_no_page._parse_table_html("<table><tr></tr></table>", {}) == []
+    assert inv_no_page._parse_table_html(calendar_investing.lxml_html.fromstring("<table></table>"), {}) == []
 
     # Navigate success while is_closed flips True (454->456)
     inv_mid_close = calendar_investing.InvestingCalendarScraper(lazy_browser=True)

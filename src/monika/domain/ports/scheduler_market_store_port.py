@@ -200,6 +200,13 @@ class SchedulerMarketStorePort(Protocol):
         commit: bool = True,
     ) -> None: ...
 
+    async def filter_existing_news_urls(
+        self,
+        urls: Sequence[str],
+        *,
+        tx: Optional[object] = None,
+    ) -> set[str]: ...
+
 
 __all__ = [
     "CalendarEventSnapshot",

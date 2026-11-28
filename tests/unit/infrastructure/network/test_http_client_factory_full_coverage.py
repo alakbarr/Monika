@@ -178,5 +178,24 @@ async def test_fetch_public_url_all_branches() -> None:
         with pytest.raises(SSRFViolationError, match="Exceeded maximum redirects"):
             await factory.fetch_public_url("https://example.com/loop", max_redirects=1)
 
+        # 6. 304 without conditional cache + ConditionalHeaderCache partial header branches
+        fake_session.get.side_effect = [_FakeResp(304, {"ETag": '"tag-304"'}, [])]
+        status, ctype, body = await factory.fetch_public_url(
+            "https://example.com/nocache304", use_conditional_cache=False
+        )
+        assert (status, ctype, body) == (304, "", b"")
+
+    from monika.infrastructure.network._conditional_http import ConditionalHeaderCache
+
+    cond_cache = ConditionalHeaderCache()
+    cond_cache.store_from_response("https://example.com/only-etag", {"ETag": '"only-e"'})
+    hdrs_e: dict[str, str] = {"if-none-match": '"caller"'}
+    cond_cache.apply_headers("https://example.com/only-etag", hdrs_e)
+    assert hdrs_e == {"if-none-match": '"caller"'}
+    cond_cache.store_from_response("https://example.com/only-lm", {"Last-Modified": "Wed, 03 Jan 2024 00:00:00 GMT"})
+    hdrs_lm: dict[str, str] = {}
+    cond_cache.apply_headers("https://example.com/only-lm", hdrs_lm)
+    assert hdrs_lm == {"If-Modified-Since": "Wed, 03 Jan 2024 00:00:00 GMT"}
+
     await factory.close_all()
     HttpClientFactory.reset()

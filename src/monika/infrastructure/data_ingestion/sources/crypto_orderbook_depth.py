@@ -7,24 +7,18 @@
 Level-2 Orderbook Depth & Microstructure Liquidity Ladder for Crypto Assets.
 
 Fetches real-time L2 orderbooks from public exchange REST endpoints (Binance & OKX)
-without requiring API keys. Computes:
-1. Tightest Bid-Ask spread in basis points (bps)
-2. Normalized Depth Imbalance Score [-1.0, 1.0] across top 20 levels
-3. Market impact slippage simulation for $10k, $50k, and $100k taker orders
+without requiring API keys.
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+import logging
+from typing import Dict, List, Optional, Tuple
 
-import httpx
-
-from monika.core.security.ssrf_guard import validate_request_url
+from monika.core.serialization import fast_json
+from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync
 
 logger = logging.getLogger("TradingAgent.CryptoOrderbookDepth")
 
@@ -42,11 +36,11 @@ class OrderbookSnapshot:
     best_ask: float
     mid_price: float
     spread_bps: float
-    imbalance_score: float  # [-1.0 = heavy ask pressure, +1.0 = heavy bid support]
+    imbalance_score: float
     bid_liquidity_usd: float
     ask_liquidity_usd: float
-    slippage_estimates: Dict[str, Dict[str, float]]  # e.g. {"10k": {"buy_slip_bps": 1.2, "sell_slip_bps": 1.1}}
-    bids: List[Tuple[float, float]] = field(default_factory=list)  # (price, quantity)
+    slippage_estimates: Dict[str, Dict[str, float]]
+    bids: List[Tuple[float, float]] = field(default_factory=list)
     asks: List[Tuple[float, float]] = field(default_factory=list)
 
 
@@ -70,14 +64,35 @@ class CryptoOrderbookDepth:
     @classmethod
     def _fetch_url_json(cls, url: str) -> Optional[dict]:
         try:
-            safe_url = validate_request_url(url)
             headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"}
-            with httpx.Client(timeout=DEFAULT_TIMEOUT, trust_env=False, follow_redirects=False) as client:
-                response = client.get(safe_url, headers=headers)
-                if response.status_code == 200 and len(response.content) <= _MAX_ORDERBOOK_BYTES:
-                    return json.loads(response.content.decode("utf-8"))
+            status, _, body = fetch_public_url_sync(
+                url,
+                headers=headers,
+                max_bytes=_MAX_ORDERBOOK_BYTES,
+                timeout_seconds=DEFAULT_TIMEOUT,
+            )
+            if status == 200 and body:
+                parsed = fast_json.loads(body)
+                return parsed if isinstance(parsed, dict) else None
         except Exception as e:
             logger.debug(f"Orderbook fetch failed for {url}: {e}")
+        return None
+
+    @classmethod
+    async def _afetch_url_json(cls, url: str) -> Optional[dict]:
+        try:
+            headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"}
+            status, _, body = await HttpClientFactory.get_instance().fetch_public_url(
+                url,
+                headers=headers,
+                max_bytes=_MAX_ORDERBOOK_BYTES,
+                timeout_seconds=DEFAULT_TIMEOUT,
+            )
+            if status == 200 and body:
+                parsed = fast_json.loads(body)
+                return parsed if isinstance(parsed, dict) else None
+        except Exception as e:
+            logger.debug(f"Async orderbook fetch failed for {url}: {e}")
         return None
 
     @classmethod
@@ -103,50 +118,29 @@ class CryptoOrderbookDepth:
                 total_qty += fill_qty
                 remaining_usd = 0.0
                 break
-            else:
-                spent_usd += level_usd
-                total_qty += qty
-                remaining_usd -= level_usd
+            spent_usd += level_usd
+            total_qty += qty
+            remaining_usd -= level_usd
 
         if remaining_usd > 0 or total_qty <= 0.0:
-            # Depth exhausted: assign severe penalty
             return 50.0
 
         avg_fill_price = spent_usd / total_qty
-
         if is_buy:
             slip_bps = ((avg_fill_price - best_price) / best_price) * 10000.0
         else:
             slip_bps = ((best_price - avg_fill_price) / best_price) * 10000.0
-
         return round(max(float(slip_bps), 0.0), 2)
 
     @classmethod
-    def fetch_snapshot_sync(cls, symbol: str = "BTCUSD", limit: int = 20) -> Optional[OrderbookSnapshot]:
-        norm_sym = symbol.upper().replace("/", "")
-        binance_sym = cls.SYMBOL_MAP_BINANCE.get(norm_sym, "BTCUSDT")
-
-        # 1. Try Binance Depth
-        binance_url = f"https://api.binance.com/api/v3/depth?symbol={binance_sym}&limit={limit}"
-        data = cls._fetch_url_json(binance_url)
-
-        exchange = "Binance"
-        bids_raw: list = []
-        asks_raw: list = []
-
-        if data and "bids" in data and "asks" in data:
-            bids_raw = data["bids"]
-            asks_raw = data["asks"]
-        else:
-            # 2. Fallback to OKX Books
-            okx_sym = cls.SYMBOL_MAP_OKX.get(norm_sym, "BTC-USDT")
-            okx_url = f"https://www.okx.com/api/v5/market/books?instId={okx_sym}&sz={limit}"
-            okx_data = cls._fetch_url_json(okx_url)
-            if okx_data and okx_data.get("data"):
-                exchange = "OKX"
-                bids_raw = okx_data["data"][0].get("bids", [])
-                asks_raw = okx_data["data"][0].get("asks", [])
-
+    def _build_snapshot(
+        cls,
+        *,
+        norm_sym: str,
+        exchange: str,
+        bids_raw: list,
+        asks_raw: list,
+    ) -> Optional[OrderbookSnapshot]:
         if not bids_raw or not asks_raw:
             return None
 
@@ -163,10 +157,8 @@ class CryptoOrderbookDepth:
         bid_liquidity_usd = sum(p * q for p, q in bids)
         ask_liquidity_usd = sum(p * q for p, q in asks)
         total_liq = bid_liquidity_usd + ask_liquidity_usd
-
         imbalance_score = round((bid_liquidity_usd - ask_liquidity_usd) / max(total_liq, 1.0), 3)
 
-        # Slippage ladder simulation
         slippage_estimates = {}
         for tier_name, tier_usd in [("10k", 10000.0), ("50k", 50000.0), ("100k", 100000.0)]:
             buy_slip = cls._simulate_market_order_impact(asks, tier_usd, is_buy=True)
@@ -190,5 +182,51 @@ class CryptoOrderbookDepth:
         )
 
     @classmethod
+    def fetch_snapshot_sync(cls, symbol: str = "BTCUSD", limit: int = 20) -> Optional[OrderbookSnapshot]:
+        norm_sym = symbol.upper().replace("/", "")
+        binance_sym = cls.SYMBOL_MAP_BINANCE.get(norm_sym, "BTCUSDT")
+
+        binance_url = f"https://api.binance.com/api/v3/depth?symbol={binance_sym}&limit={limit}"
+        data = cls._fetch_url_json(binance_url)
+
+        exchange = "Binance"
+        bids_raw: list = []
+        asks_raw: list = []
+        if data and "bids" in data and "asks" in data:
+            bids_raw = data["bids"]
+            asks_raw = data["asks"]
+        else:
+            okx_sym = cls.SYMBOL_MAP_OKX.get(norm_sym, "BTC-USDT")
+            okx_url = f"https://www.okx.com/api/v5/market/books?instId={okx_sym}&sz={limit}"
+            okx_data = cls._fetch_url_json(okx_url)
+            if okx_data and okx_data.get("data"):
+                exchange = "OKX"
+                bids_raw = okx_data["data"][0].get("bids", [])
+                asks_raw = okx_data["data"][0].get("asks", [])
+
+        return cls._build_snapshot(norm_sym=norm_sym, exchange=exchange, bids_raw=bids_raw, asks_raw=asks_raw)
+
+    @classmethod
     async def fetch_snapshot(cls, symbol: str = "BTCUSD", limit: int = 20) -> Optional[OrderbookSnapshot]:
-        return await asyncio.to_thread(cls.fetch_snapshot_sync, symbol, limit)
+        norm_sym = symbol.upper().replace("/", "")
+        binance_sym = cls.SYMBOL_MAP_BINANCE.get(norm_sym, "BTCUSDT")
+
+        binance_url = f"https://api.binance.com/api/v3/depth?symbol={binance_sym}&limit={limit}"
+        data = await cls._afetch_url_json(binance_url)
+
+        exchange = "Binance"
+        bids_raw: list = []
+        asks_raw: list = []
+        if data and "bids" in data and "asks" in data:
+            bids_raw = data["bids"]
+            asks_raw = data["asks"]
+        else:
+            okx_sym = cls.SYMBOL_MAP_OKX.get(norm_sym, "BTC-USDT")
+            okx_url = f"https://www.okx.com/api/v5/market/books?instId={okx_sym}&sz={limit}"
+            okx_data = await cls._afetch_url_json(okx_url)
+            if okx_data and okx_data.get("data"):
+                exchange = "OKX"
+                bids_raw = okx_data["data"][0].get("bids", [])
+                asks_raw = okx_data["data"][0].get("asks", [])
+
+        return cls._build_snapshot(norm_sym=norm_sym, exchange=exchange, bids_raw=bids_raw, asks_raw=asks_raw)

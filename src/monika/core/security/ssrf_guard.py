@@ -26,6 +26,8 @@ from urllib.parse import urlparse
 
 from aiohttp.abc import AbstractResolver, ResolveResult
 
+from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
+
 logger = logging.getLogger("monika.core.security.ssrf_guard")
 
 
@@ -188,6 +190,11 @@ def _validate_url_base(url: str, allowed_ports: set[int] | None = None) -> tuple
         return cleaned_url, hostname, port, False
 
 
+def validate_url_syntax(url: str, allowed_ports: set[int] | None = None) -> tuple[str, str, int, bool]:
+    """Validate URL scheme, blocked hostnames, port, and literal IPs without DNS lookup."""
+    return _validate_url_base(url, allowed_ports=allowed_ports)
+
+
 def _verify_resolved_addrs(hostname: str, resolved_addrs: list[Any], port: int = 0) -> list[ResolveResult]:
     if not resolved_addrs:
         raise SSRFViolationError(f"DNS resolution returned no addresses for host '{hostname}'. SSRF blocked.")
@@ -253,10 +260,24 @@ async def async_resolve_and_validate_ips(
 class SSRFPinningResolver(AbstractResolver):
     """aiohttp DNS resolver pinning connections directly to SSRF-validated public IPs."""
 
+    def __init__(self, cache_ttl_seconds: float = 60.0, maxsize: int = 256) -> None:
+        self._dns_cache: BoundedLRUCache[tuple[str, int, int], list[ResolveResult]] = BoundedLRUCache(
+            maxsize=maxsize,
+            default_ttl_seconds=cache_ttl_seconds,
+        )
+
     async def resolve(
         self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_UNSPEC
     ) -> list[ResolveResult]:
-        return await async_resolve_and_validate_ips(host, port=port, family=int(family))
+        cache_key = (host.strip().rstrip(".").lower(), int(port), int(family))
+        cached = self._dns_cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
+        # Fail-closed errors (including SSRFViolationError) propagate and are NEVER cached.
+        results = await async_resolve_and_validate_ips(host, port=port, family=int(family))
+        if results:
+            self._dns_cache.put(cache_key, list(results))
+        return results
 
     async def close(self) -> None:
         return None

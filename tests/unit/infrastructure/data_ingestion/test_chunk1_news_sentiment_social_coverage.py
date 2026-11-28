@@ -219,7 +219,7 @@ async def test_rss_wrappers_and_rba_full_coverage(monkeypatch: pytest.MonkeyPatc
     )
 
     async def _fake_fetch(
-        url: str, headers: dict[str, str], timeout_seconds: float
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
         return 200, {}, rss_xml
 
@@ -263,6 +263,13 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
     assert rss_base._normalize_published_ts("2026-11-20T12:00:00") == "2026-11-20T12:00:00Z"
     assert rss_base._strip_html("") == ""
     assert rss_base._strip_html("<p>Alpha</p>") == "Alpha"
+    with monkeypatch.context() as mp_strip:
+        mp_strip.setattr(
+            rss_base.lxml_html,
+            "fromstring",
+            lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad html")),
+        )
+        assert rss_base._strip_html("<p>Fallback</p>") == "Fallback"
     assert rss_base._find_child_text(42, ("title",)) == ""
 
     scraper = rss_base.RssBaseScraper("test_feed", "https://example.com/rss.xml")
@@ -297,7 +304,7 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
         await scraper.afetch_news(feed_url="ftp://example.com/rss")
 
     async def _fetch_403_then_200(
-        url: str, headers: dict[str, str], timeout_seconds: float
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
         if headers.get("User-Agent") == rss_base._FALLBACK_UA:
             return 200, {}, custom_payload
@@ -310,8 +317,32 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
     )
     assert len(await scraper.afetch_news()) == 1
 
+    async def _fetch_304(
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
+    ) -> tuple[int, str, bytes]:
+        return 304, "", b""
+
+    monkeypatch.setattr(
+        rss_base.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fetch_304),
+    )
+    assert await scraper.afetch_news() == []
+
+    async def _fetch_empty_rss(
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
+    ) -> tuple[int, str, bytes]:
+        return 200, "application/rss+xml", b"<rss><channel></channel></rss>"
+
+    monkeypatch.setattr(
+        rss_base.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fetch_empty_rss),
+    )
+    assert await scraper.afetch_news() == []
+
     async def _fetch_500(
-        url: str, headers: dict[str, str], timeout_seconds: float
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
         return 500, {}, b""
 
@@ -324,7 +355,7 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
         await scraper.afetch_news()
 
     async def _fetch_ssrf(
-        url: str, headers: dict[str, str], timeout_seconds: float
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
         raise rss_base.SSRFViolationError("blocked loopback")
 
@@ -337,7 +368,7 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
         await scraper.afetch_news()
 
     async def _fetch_err(
-        url: str, headers: dict[str, str], timeout_seconds: float
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
         raise rss_base.ScraperFetchError("direct scraper error")
 
@@ -350,7 +381,7 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
         await scraper.afetch_news()
 
     async def _fetch_boom(
-        url: str, headers: dict[str, str], timeout_seconds: float
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
         raise RuntimeError("network down")
 
@@ -640,60 +671,64 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
     # HTTP API success paths (endpoint 1 non-200, endpoint 2 valid with dict/empty provider & distinct summary)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient(
-                [
-                    _FakeHttpxResp(503, b""),
-                    _FakeHttpxResp(
-                        200,
-                        {
-                            "items": [
-                                "bad-non-dict",
-                                {"title": "   "},
-                                {
-                                    "title": "API Headline",
-                                    "storyPath": "/news/api1",
-                                    "published": 1700000000,
-                                    "provider": {"name": "DJ"},
-                                    "summary": "Distinct API Summary",
-                                },
-                                {
-                                    "title": "API No Pub No Prov",
-                                    "url": "https://www.tradingview.com/news/api2",
-                                    "provider": "",
-                                },
-                            ]
-                        },
-                    ),
-                ]
+        tv_seq1 = [
+            (503, "text/plain", b""),
+            (
+                200,
+                "application/json",
+                json.dumps(
+                    {
+                        "items": [
+                            "bad-non-dict",
+                            {"title": "   "},
+                            {
+                                "title": "API Headline",
+                                "storyPath": "/news/api1",
+                                "published": 1700000000,
+                                "provider": {"name": "DJ"},
+                                "summary": "Distinct API Summary",
+                            },
+                            {
+                                "title": "API No Pub No Prov",
+                                "url": "https://www.tradingview.com/news/api2",
+                                "provider": "",
+                            },
+                        ]
+                    }
+                ).encode("utf-8"),
             ),
-        )
+        ]
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, s=tv_seq1, **kw: s.pop(0))
         api_news = tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news()
         assert len(api_news) == 2 and api_news[1].source == "TradingView"
 
     # Empty items from endpoint 1 + endpoint 2 raises -> 0 items
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(200, {"items": []}), RuntimeError("ep2 err")]),
-        )
+        tv_seq2: list[object] = [(200, "application/json", b'{"items": []}'), RuntimeError("ep2 err")]
+
+        def _tv_pop2(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+            nxt = tv_seq2.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            assert isinstance(nxt, tuple)
+            return nxt
+
+        mp.setattr(tradingview_news, "fetch_public_url_sync", _tv_pop2)
         assert tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news() == []
 
     # Both endpoints return only empty-title items -> []
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(200, {"items": [{"title": ""}]}), _FakeHttpxResp(404, b"")]),
-        )
+        tv_seq3 = [(200, "application/json", b'{"items": [{"title": ""}]}'), (404, "text/plain", b"")]
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, s=tv_seq3, **kw: s.pop(0))
         assert tradingview_news.TradingViewNewsScraper(watchlist_id="")._fetch_via_http_api() == []
 
-    # httpx.Client constructor raising -> raise_on_error=True raises ScraperFetchError
+    # Sync HTTP fetch raising -> raise_on_error=True raises ScraperFetchError
     with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news.httpx, "Client", lambda **kw: (_ for _ in ()).throw(RuntimeError("client fail")))
+        mp.setattr(
+            tradingview_news,
+            "fetch_public_url_sync",
+            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("client fail")),
+        )
         assert tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=False) == []
         with pytest.raises(tradingview_news.ScraperFetchError):
             tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=True)
@@ -733,11 +768,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
         tv_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         tv_full._cookies_injected = True
         res_full = tv_full.fetch_news(limit=2, fetch_full_content=True)
@@ -754,11 +785,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page2)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
         tv_no_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         tv_no_full._cookies_injected = True
         assert len(tv_no_full.fetch_news(limit=5, fetch_full_content=False)) == 2
@@ -785,11 +812,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page_close)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
         tv_close1 = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         _ClosingRef.scraper = tv_close1
         tv_close1.fetch_news(limit=5, fetch_full_content=False)
@@ -802,11 +825,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page_close2)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
         tv_close2 = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         tv_page_close2.on_get = lambda p, u: setattr(tv_close2, "is_closed", True) if "/news/f1" in u else None
         assert len(tv_close2.fetch_news(limit=5, fetch_full_content=True)) == 1
@@ -816,11 +835,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     fail_nav_page.wait_obj = _FakeWait(result=False)
     _install_fake_browser(monkeypatch, lambda opts: fail_nav_page)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (500, "text/plain", b""))
         tv_nav_fail = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         assert tv_nav_fail.fetch_news(raise_on_error=False) == []
         with pytest.raises(tradingview_news.ScraperFetchError):
@@ -831,11 +846,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     boom_page.eles_raises_for.add(art_sel)
     _install_fake_browser(monkeypatch, lambda opts: boom_page)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(404, b""), _FakeHttpxResp(404, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (404, "text/plain", b""))
         with pytest.raises(tradingview_news.ScraperFetchError):
             tradingview_news.TradingViewNewsScraper(watchlist_id="555").fetch_news(raise_on_error=True)
 
@@ -844,11 +855,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     tv_page_none_empty.wait_obj = _FakeWait(result=True)
     _install_fake_browser(monkeypatch, lambda opts: tv_page_none_empty)
     with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(404, b""), _FakeHttpxResp(404, b"")]),
-        )
+        mp.setattr(tradingview_news, "fetch_public_url_sync", lambda *a, **kw: (404, "text/plain", b""))
         tv_none_empty = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
         tv_none_empty._cookies_injected = True
         assert tv_none_empty.fetch_news(limit=1, raise_on_error=False) == []
@@ -1005,6 +1012,10 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         parsed_fx = fx._parse_html(edge_html)
         assert parsed_fx["EURUSD"]["long_percent"] == 55.0
         assert parsed_fx["USDJPY"]["short_percent"] == 30.0
+        assert (
+            fx._parse_html("<html><body><p>EURUSD Average 58% 42%</p></body></html>")["EURUSD"]["long_percent"] == 58.0
+        )
+        assert fx._parse_html("\x00") == {}
 
         # HTTP status error + body too large + <3 pairs falling back to browser
         class _FxHttpxResp:
@@ -1026,15 +1037,15 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
                 return self._r
 
         with monkeypatch.context() as mp:
-            mp.setattr(fxssi_sentiment.httpx, "Client", lambda **kw: _FxHttpxClient(_FxHttpxResp(502, b"bad")))
+            mp.setattr(fxssi_sentiment, "fetch_public_url_sync", lambda *a, **kw: (502, "text/html", b"bad"))
             with pytest.raises(RuntimeError, match="502"):
                 fx._fetch_via_http()
 
         with monkeypatch.context() as mp:
             mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, b"x" * (fxssi_sentiment._MAX_HTTP_BYTES + 1))),
+                fxssi_sentiment,
+                "fetch_public_url_sync",
+                lambda *a, **kw: (200, "text/html", b"x" * (fxssi_sentiment._MAX_HTTP_BYTES + 1)),
             )
             with pytest.raises(RuntimeError, match="exceeded"):
                 fx._fetch_via_http()
@@ -1042,9 +1053,9 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         # Browser wait raising + empty html + page=None + BaseScraper init crash
         with monkeypatch.context() as mp:
             mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, b"<p>EURUSD 50% 50%</p>")),
+                fxssi_sentiment,
+                "fetch_public_url_sync",
+                lambda *a, **kw: (200, "text/html", b"<p>EURUSD 50% 50%</p>"),
             )
             empty_fx_page = _FakeWaitMethodPage(raise_wait=True)
             _install_fake_browser(monkeypatch, lambda opts: empty_fx_page)
@@ -1056,6 +1067,22 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             assert fx.fetch_sync()["ratios"]["EURUSD"]["long_percent"] == 60.0
 
             mp.setattr(fxssi_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("boot crash")))
+            assert "boot crash" in fx.fetch_sync()["error"]
+
+            # Direct HTTP fast path >=3 pairs (289-295) & HTTP exception fallback (296-297)
+            mp.setattr(
+                fxssi_sentiment,
+                "fetch_public_url_sync",
+                lambda *a, **kw: (200, "text/html", b"<p>EURUSD 55% 45% GBPUSD 60% 40% USDJPY 52% 48%</p>"),
+            )
+            http_sync = fx.fetch_sync()
+            assert http_sync["source"] == "fxssi" and len(http_sync["ratios"]) == 3
+
+            mp.setattr(
+                fxssi_sentiment,
+                "fetch_public_url_sync",
+                lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("http net down")),
+            )
             assert "boot crash" in fx.fetch_sync()["error"]
 
         # FXSSI simulated clock (empty vs populated PriceOHLCV)
@@ -1078,15 +1105,21 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert fx_sim["ratios"]["XAUUSD"]["long_percent"] == 50.0
         clock.reset_to_system_time()
 
+        def _fake_fx_factory(status_code: int, body_bytes: bytes) -> SimpleNamespace:
+            async def _fetch_pub(*_a: object, **_kw: object) -> tuple[int, str, bytes]:
+                return status_code, "text/html", body_bytes
+
+            return SimpleNamespace(fetch_public_url=_fetch_pub)
+
         # FXSSI no-DB + empty-DB + timeout before DB save (returns "timed out")
         orig_timeout = asyncio.timeout
         gate_fx = threading.Event()
         with monkeypatch.context() as mp:
             mp.setattr(fxssi_sentiment.asyncio, "timeout", lambda s: orig_timeout(0.01))
             mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, b"")),
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: _fake_fx_factory(200, b""),
             )
 
             class _SlowFxScraper(fxssi_sentiment.BaseScraper):
@@ -1114,13 +1147,40 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             gate_fx.set()
             assert "timed out" in res_to_no_db["error"]
 
-        # FXSSI live fetch saving DB: first run creates BOTH latest and history cleanly
+        # FXSSI CancelledError propagation inside afetch_via_http (line 358)
+        with monkeypatch.context() as mp:
+
+            def _cancel_fx_factory() -> object:
+                raise asyncio.CancelledError()
+
+            mp.setattr(fxssi_sentiment.HttpClientFactory, "get_instance", _cancel_fx_factory)
+            with pytest.raises(asyncio.CancelledError):
+                await fx.fetch()
+
+        # FXSSI live fetch saving DB: HTTP <3 pairs falls through to browser sync (line 358), then HTTP 3 pairs succeeds
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: _fake_fx_factory(200, b"<p>EURUSD 50% 50%</p>"),
+            )
+            res_fx_fb = await fx.fetch()
+            assert res_fx_fb["ratios"]["EURUSD"]["long_percent"] == 60.0
+
+        latest_tmp = (
+            await db_session.execute(
+                __import__("sqlalchemy").select(SystemConfig).where(SystemConfig.key == "fxssi_sentiment_latest")
+            )
+        ).scalar_one()
+        latest_tmp.value = "{expired"
+        await db_session.flush()
+
         three_pairs_html = b"<p>EURUSD 55% 45% GBPUSD 60% 40% USDJPY 52% 48%</p>"
         with monkeypatch.context() as mp:
             mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, three_pairs_html)),
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: _fake_fx_factory(200, three_pairs_html),
             )
             res_fx1 = await fx.fetch()
             assert len(res_fx1["ratios"]) == 3
@@ -1128,9 +1188,9 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         # Pre-fetch <6h DB cache gate returns cached=True WITHOUT making any HTTP/browser call!
         with monkeypatch.context() as mp:
             mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip HTTP")),
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip HTTP")),
             )
             mp.setattr(
                 fxssi_sentiment,
@@ -1161,9 +1221,9 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             await db_session.flush()
             with monkeypatch.context() as mp:
                 mp.setattr(
-                    fxssi_sentiment.httpx,
-                    "Client",
-                    lambda **kw: _FxHttpxClient(_FxHttpxResp(200, three_pairs_html)),
+                    fxssi_sentiment.HttpClientFactory,
+                    "get_instance",
+                    lambda: _fake_fx_factory(200, three_pairs_html),
                 )
                 await fx.fetch()
 
@@ -1184,9 +1244,9 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
 
         with monkeypatch.context() as mp:
             mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, b"")),
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: _fake_fx_factory(200, b""),
             )
             mp.setattr(fxssi_sentiment, "BaseScraper", _CancelFxScraper)
             task = asyncio.create_task(fx.fetch())
@@ -1208,13 +1268,21 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             raise RuntimeError("down")
 
         with monkeypatch.context() as mp:
-            mp.setattr(fxssi_sentiment.httpx, "Client", lambda **kw: _FxHttpxClient(_FxHttpxResp(500, b"")))
+            mp.setattr(
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: _fake_fx_factory(500, b""),
+            )
             mp.setattr(fxssi_sentiment, "BaseScraper", _populate_fresh_during_scrape)
             cached_fresh = await fx.fetch()
             assert cached_fresh.get("fallback") is True
 
         with monkeypatch.context() as mp:
-            mp.setattr(fxssi_sentiment.httpx, "Client", lambda **kw: _FxHttpxClient(_FxHttpxResp(500, b"")))
+            mp.setattr(
+                fxssi_sentiment.HttpClientFactory,
+                "get_instance",
+                lambda: _fake_fx_factory(500, b""),
+            )
             mp.setattr(fxssi_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
             latest_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
             await db_session.flush()
@@ -1251,6 +1319,81 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             == 70.0
         )
 
+        assert mfb._parse_html("") == {}
+        with monkeypatch.context() as mp_bad:
+            mp_bad.setattr(
+                myfxbook_sentiment.lxml_html,
+                "fromstring",
+                lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad html")),
+            )
+            assert mfb._parse_html("<html></html>") == {}
+
+        # Stub CurlCffiClient for curl_cffi HTTP-first paths & browser fallback isolation
+        curl_state: dict[str, object] = {"mode": "http_403"}
+
+        class _FakeCurlClient:
+            def __init__(self, **_kw: object) -> None:
+                pass
+
+            async def __aenter__(self) -> _FakeCurlClient:
+                return self
+
+            async def __aexit__(self, *_a: object) -> None:
+                return None
+
+            async def fetch_public_url(self, *_a: object, **_kw: object) -> tuple[int, str, bytes]:
+                mode = curl_state["mode"]
+                if mode == "http_200":
+                    return (
+                        200,
+                        "text/html",
+                        b"<table><tr><td>EURUSD</td><td>SHORT 35%</td><td>LONG 65%</td></tr></table>",
+                    )
+                if mode == "http_empty_html":
+                    return 200, "text/html", b"<html><body>challenge</body></html>"
+                if mode == "ssrf":
+                    raise myfxbook_sentiment.SSRFViolationError("blocked loopback")
+                if mode == "boom":
+                    raise RuntimeError("curl failed")
+                if mode == "cancel":
+                    raise asyncio.CancelledError()
+                return 403, "text/html", b""
+
+        monkeypatch.setattr(myfxbook_sentiment, "CurlCffiClient", _FakeCurlClient)
+
+        # Verify curl_cffi HTTP-first works without browser, CancelledError propagates, SSRF fails closed, and fallback
+        curl_state["mode"] = "cancel"
+        with pytest.raises(asyncio.CancelledError):
+            await mfb.fetch()
+
+        curl_state["mode"] = "http_200"
+        with monkeypatch.context() as mp_nob:
+            mp_nob.setattr(
+                myfxbook_sentiment,
+                "BaseScraper",
+                lambda **_kw: (_ for _ in ()).throw(AssertionError("curl_cffi success should skip browser")),
+            )
+            res_curl = await mfb.fetch()
+            assert res_curl["ratios"]["EURUSD"]["long_percent"] == 65.0
+
+        # Clear fresh DB entry before testing SSRF and fallback paths
+        existing_mfb = (
+            await db_session.execute(sa_select(SystemConfig).where(SystemConfig.key == "myfxbook_sentiment_latest"))
+        ).scalar_one()
+        existing_mfb.value = "{expired"
+        await db_session.flush()
+
+        curl_state["mode"] = "ssrf"
+        assert "SSRF blocked" in (await mfb.fetch())["error"]
+
+        curl_state["mode"] = "boom"
+        _install_fake_browser(monkeypatch, lambda opts: None)
+        assert "Failed to initialize" in (await mfb.fetch())["error"]
+
+        curl_state["mode"] = "http_empty_html"
+        assert "Failed to initialize" in (await mfb.fetch())["error"]
+
+        curl_state["mode"] = "http_403"
         # fetch_sync page=None, exception, BaseScraper crash, valid
         _install_fake_browser(monkeypatch, lambda opts: None)
         assert "Failed to initialize" in mfb.fetch_sync()["error"]

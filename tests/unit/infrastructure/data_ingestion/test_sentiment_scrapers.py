@@ -281,20 +281,10 @@ def test_fxssi_fetch_via_http_success():
         </div>
     </body></html>
     """
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.content = sample_html.encode("utf-8")
-    mock_client = MagicMock()
-    mock_client.get.return_value = mock_resp
-
-    with (
-        patch(
-            "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.validate_request_url",
-            side_effect=lambda u: u,
-        ),
-        patch("monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.httpx.Client") as mock_cls,
+    with patch(
+        "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.fetch_public_url_sync",
+        return_value=(200, "text/html", sample_html.encode("utf-8")),
     ):
-        mock_cls.return_value.__enter__.return_value = mock_client
         res = fetcher.fetch_sync()
         assert res.get("source") == "fxssi"
         assert "EURUSD" in res.get("ratios", {})
@@ -307,7 +297,7 @@ def test_fxssi_fetch_sync_falls_back_to_browser_on_http_failure():
 
     # Mock HTTP failure -> falls back to browser scraper
     with patch(
-        "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.httpx.Client",
+        "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.fetch_public_url_sync",
         side_effect=RuntimeError("Cloudflare blocked"),
     ):
         mock_page = MagicMock()

@@ -4,27 +4,29 @@
 
 """
 MyFxBook Community Outlook — Data posisi trader ritel untuk Forex & Metals.
-Menggunakan DrissionPage melalui BaseScraper dengan timeout process cleanup dan TTL cache 6h.
+Menggunakan TTL DB cache 6h, SSRF-safe curl_cffi HTTP-first tier, dan dormant browser fallback.
 """
 
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import json
 import logging
 import re
 import threading
 from typing import Any, Optional
 
-from bs4 import BeautifulSoup
+import lxml.html as lxml_html
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
+from monika.core.security.ssrf_guard import SSRFViolationError
+from monika.core.serialization import fast_json
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit
+from monika.infrastructure.network.curl_cffi_client import CurlCffiClient
 
 logger = logging.getLogger("TradingAgent.MyFxBookSentiment")
 
@@ -71,7 +73,7 @@ class MyFxBookSentimentFetcher:
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
             ).scalar_one_or_none()
             if cached and cached.value:
-                cached_data = json.loads(cached.value)
+                cached_data = fast_json.loads(cached.value)
                 if (
                     isinstance(cached_data, dict)
                     and cached_data.get("ratios")
@@ -97,10 +99,17 @@ class MyFxBookSentimentFetcher:
             logger.debug(f"MyFxBook active scraper cleanup note: {err}")
 
     def _parse_html(self, html: str) -> dict:
-        soup = BeautifulSoup(html, "html.parser")
+        if not html or not str(html).strip():
+            return {}
+        try:
+            parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+            doc = lxml_html.fromstring(str(html), parser=parser)
+        except Exception:
+            return {}
+
         results = {}
-        for row in soup.find_all("tr"):
-            text = row.get_text(separator=" ", strip=True).upper()
+        for row in doc.xpath(".//tr"):
+            text = " ".join(" ".join(chunk.split()) for chunk in row.itertext() if chunk.strip()).upper()
             matched_asset = None
             for standard_sym, aliases in SYMBOL_ALIASES.items():
                 if any(alias in text for alias in aliases):
@@ -127,6 +136,29 @@ class MyFxBookSentimentFetcher:
                             "long_short_ratio": round(float(pcts[-1]) / max(float(pcts[-2]), 0.1), 4),
                         }
         return results
+
+    async def _fetch_via_curl_cffi(self) -> Optional[dict]:
+        """Try SSRF-safe curl_cffi HTTP-first extraction before booting dormant Chromium."""
+        async with CurlCffiClient(impersonate="chrome") as client:
+            status, _, body = await client.fetch_public_url(
+                self.url,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+                timeout_seconds=15.0,
+            )
+        if status != 200 or not body:
+            logger.info(
+                f"MyFxBook curl_cffi returned status={status} bytes={len(body)}; falling back to dormant browser."
+            )
+            return None
+        html = body.decode("utf-8", errors="replace")
+        ratios = await asyncio.to_thread(self._parse_html, html)
+        if not ratios:
+            logger.info("MyFxBook curl_cffi returned empty ratios (WAF/JS challenge); falling back to dormant browser.")
+            return None
+        return {"source": "myfxbook", "ratios": ratios, "fetched_at": clock.now().isoformat()}
 
     def fetch_sync(self) -> dict:
         result: dict[str, Any] = {"error": "Failed to extract MyFxBook data"}
@@ -215,29 +247,44 @@ class MyFxBookSentimentFetcher:
         pre_cached = await self._read_fresh_cached_sentiment(cfg_key)
         if pre_cached is not None:
             pre_cached["cached"] = True
-            logger.info("MyFxBook DB cache fresh (<6h); skipping browser scrape.")
+            logger.info("MyFxBook DB cache fresh (<6h); skipping HTTP and browser scrape.")
             return pre_cached
 
         try:
-            async with asyncio.timeout(30.0):
-                result = await asyncio.to_thread(self.fetch_sync)
-        except TimeoutError, asyncio.TimeoutError:
-            self._cleanup_active_scraper()
-            logger.warning("MyFxBook sentiment scrape timed out (30s budget exceeded)")
-            result = {"error": "Scrape timed out after 30s"}
+            curl_res = await self._fetch_via_curl_cffi()
+        except SSRFViolationError as ssrf_err:
+            logger.warning(f"MyFxBook curl_cffi blocked by SSRF guard: {ssrf_err}")
+            return {"error": f"SSRF blocked: {ssrf_err}"}
         except asyncio.CancelledError:
-            self._cleanup_active_scraper()
             raise
+        except Exception as curl_err:
+            logger.info(f"MyFxBook curl_cffi failed ({curl_err}); falling back to dormant browser.")
+            curl_res = None
+
+        if curl_res is not None:
+            result = curl_res
+        else:
+            try:
+                async with asyncio.timeout(30.0):
+                    result = await asyncio.to_thread(self.fetch_sync)
+            except TimeoutError, asyncio.TimeoutError:
+                self._cleanup_active_scraper()
+                logger.warning("MyFxBook sentiment scrape timed out (30s budget exceeded)")
+                result = {"error": "Scrape timed out after 30s"}
+            except asyncio.CancelledError:
+                self._cleanup_active_scraper()
+                raise
 
         if self.session and "ratios" in result and result["ratios"]:
             existing = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
             ).scalar_one_or_none()
 
+            serialized = fast_json.dumps(result)
             if existing:
-                existing.value = json.dumps(result)
+                existing.value = serialized
             else:
-                self.session.add(SystemConfig(key=cfg_key, value=json.dumps(result)))
+                self.session.add(SystemConfig(key=cfg_key, value=serialized))
             await safe_commit(self.session, label="MyfxbookSentiment")
         elif self.session and ("error" in result or not result.get("ratios")):
             fallback_data = await self._read_fresh_cached_sentiment(cfg_key)

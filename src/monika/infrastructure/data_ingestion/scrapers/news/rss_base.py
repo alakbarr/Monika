@@ -4,16 +4,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable, Sequence, Set as AbstractSet
 from datetime import timezone
 import logging
 import re
 from typing import List, Optional
 import urllib.request
 
-from bs4 import BeautifulSoup
 from dateutil import parser as dateutil_parser
 import lxml.etree as lxml_etree
+import lxml.html as lxml_html
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
@@ -58,7 +59,16 @@ def _normalize_published_ts(raw_published: str) -> str:
 def _strip_html(raw_text: str) -> str:
     if not raw_text:
         return ""
-    return BeautifulSoup(str(raw_text), "html.parser").get_text(" ", strip=True)[:1000]
+    text = str(raw_text)
+    if "<" not in text and "&" not in text:
+        return " ".join(text.split())[:1000]
+    try:
+        parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
+        doc = lxml_html.fromstring(f"<div>{text}</div>", parser=parser)
+        cleaned = " ".join(" ".join(chunk.split()) for chunk in doc.itertext() if chunk.strip())
+        return cleaned[:1000]
+    except Exception:
+        return " ".join(re.sub(r"<[^>]+>", " ", text).split())[:1000]
 
 
 def _local_tag(elem: object) -> str:
@@ -109,8 +119,8 @@ class RssBaseScraper:
             summary=clean_summary,
         )
 
-    def parse_xml_bytes(self, body: bytes, limit: int = 30) -> List[ScrapedNews]:
-        """Parse RSS 2.0 or Atom XML bytes strictly with entity resolution and network disabled."""
+    def extract_xml_candidates(self, body: bytes, limit: int = 30) -> list[tuple[str, str, str, str]]:
+        """Extract unique `(url, title, raw_ts, summary_raw)` entries via hardened XXE-safe XML parser."""
         parser = lxml_etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
         try:
             root = lxml_etree.fromstring(body, parser=parser)
@@ -130,10 +140,10 @@ class RssBaseScraper:
                 el for el in root.iter() if isinstance(el.tag, str) and _local_tag(el) in ("item", "entry")
             )
 
-        news_list: List[ScrapedNews] = []
+        candidates: list[tuple[str, str, str, str]] = []
         seen_urls: set[str] = set()
         for entry in items_or_entries:
-            if len(news_list) >= limit:
+            if len(candidates) >= limit:
                 break
             url = _find_child_text(entry, ("link", "id"))
             title = _find_child_text(entry, ("title",))
@@ -142,16 +152,44 @@ class RssBaseScraper:
             seen_urls.add(url)
             raw_ts = _find_child_text(entry, ("published", "pubDate", "updated", "date"))
             summary_raw = _find_child_text(entry, ("summary", "description", "content"))
-            news_list.append(self._build_news_item(title=title, url=url, raw_ts=raw_ts, summary_raw=summary_raw))
+            candidates.append((url, title, raw_ts, summary_raw))
+        return candidates
+
+    def build_news_items(
+        self,
+        candidates: Sequence[tuple[str, str, str, str]],
+        *,
+        skip_urls: Optional[AbstractSet[str]] = None,
+    ) -> List[ScrapedNews]:
+        """Convert extracted RSS entries to `ScrapedNews`, discarding known URLs before HTML/NLP scanning."""
+        news_list: List[ScrapedNews] = []
+        for url, title, raw_ts, summary_raw in candidates:
+            clean_url = str(url).strip()
+            if skip_urls is not None and (url in skip_urls or clean_url in skip_urls):
+                continue
+            news_list.append(self._build_news_item(title=title, url=clean_url, raw_ts=raw_ts, summary_raw=summary_raw))
         return news_list
+
+    def parse_xml_bytes(
+        self,
+        body: bytes,
+        limit: int = 30,
+        *,
+        skip_urls: Optional[AbstractSet[str]] = None,
+    ) -> List[ScrapedNews]:
+        """Parse RSS 2.0 or Atom XML bytes strictly with entity resolution and network disabled."""
+        candidates = self.extract_xml_candidates(body, limit=limit)
+        return self.build_news_items(candidates, skip_urls=skip_urls)
 
     async def afetch_news(
         self,
         limit: int = 30,
         fetch_full_text: bool = False,
         feed_url: Optional[str] = None,
+        *,
+        url_dedup_fn: Optional[Callable[[Sequence[str]], Awaitable[AbstractSet[str]]]] = None,
     ) -> List[ScrapedNews]:
-        """Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool and XXE-safe XMLParser."""
+        """Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml."""
         target_url = feed_url or self.feed_url
         if not target_url.startswith(("http://", "https://")):
             raise ScraperFetchError(f"Invalid RSS feed URL scheme: {target_url}")
@@ -162,6 +200,7 @@ class RssBaseScraper:
                 target_url,
                 headers={"User-Agent": _DEFAULT_UA, "Accept": "*/*"},
                 timeout_seconds=self.timeout,
+                use_conditional_cache=True,
             )
             if status == 403:
                 logger.info(f"RSS {self.source_name} got 403, retrying with fallback UA...")
@@ -169,6 +208,7 @@ class RssBaseScraper:
                     target_url,
                     headers={"User-Agent": _FALLBACK_UA, "Accept": "*/*"},
                     timeout_seconds=self.timeout,
+                    use_conditional_cache=True,
                 )
         except SSRFViolationError as exc:
             raise ScraperFetchError(f"RSS {self.source_name} blocked by SSRF guard: {exc}") from exc
@@ -177,10 +217,19 @@ class RssBaseScraper:
         except Exception as exc:
             raise ScraperFetchError(f"RSS {self.source_name} fetch failed: {exc}") from exc
 
+        if status == 304:
+            logger.debug(f"RSS {self.source_name}: 304 Not Modified (in-memory conditional cache hit)")
+            return []
+
         if status >= 400:
             raise ScraperFetchError(f"RSS {self.source_name} returned HTTP {status}")
 
-        return self.parse_xml_bytes(body, limit=limit)
+        candidates = await asyncio.to_thread(self.extract_xml_candidates, body, limit=limit)
+        if not candidates:
+            return []
+
+        skip_urls = await url_dedup_fn([c[0] for c in candidates]) if url_dedup_fn is not None else None
+        return await asyncio.to_thread(self.build_news_items, candidates, skip_urls=skip_urls)
 
     def fetch_news(
         self,
@@ -263,7 +312,7 @@ class RssBaseScraper:
                     if isinstance(val, list):
                         val = val[0].get("value", "") if val else ""
                     if val:
-                        summary = re.sub(r"<[^>]+>", "", str(val)).strip()[:1000]
+                        summary = _strip_html(str(val))
                         break
 
                 clean_title = self._sanitize_text(str(title).strip())

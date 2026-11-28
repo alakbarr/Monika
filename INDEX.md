@@ -1226,11 +1226,13 @@
 - **Classes**:
   - `class SSRFViolationError(PermissionError)`: Raised when an outbound URL violates SSRF safety rules.
   - `class SSRFPinningResolver(AbstractResolver)`: aiohttp DNS resolver pinning connections directly to SSRF-validated public IPs.
+    - `__init__(cache_ttl_seconds: float, maxsize: int) -> None`
     - `async resolve(host: str, port: int, family: socket.AddressFamily) -> list[ResolveResult]`
     - `async close() -> None`
 - **Top-Level Functions**:
   - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
   - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges.
+  - `validate_url_syntax(url: str, allowed_ports: set[int] | None) -> tuple[str, str, int, bool]`: Validate URL scheme, blocked hostnames, port, and literal IPs without DNS lookup.
   - `resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname synchronously and return pinned public IP ResolveResults or fail closed.
   - `async async_resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname asynchronously in a worker thread and return pinned public IP ResolveResults.
   - `validate_request_url(url: str, allowed_ports: set[int] | None) -> str`: Validates that a URL is safe for outbound requests.
@@ -5014,6 +5016,7 @@
     - `async list_open_positions_for_symbols() -> list[NewsOpenPositionSnapshot]`
     - `async count_trade_outcomes_between() -> int`
     - `async log_activity() -> None`
+    - `async filter_existing_news_urls(urls: Sequence[str]) -> set[str]`
 
 #### `scheduler_research_store_port.py` - *Typed Domain Persistence Port for Research, Digest, Playbook, Synthesis, and Cron*
 - **Path**: [`src/monika/domain/ports/scheduler_research_store_port.py`](src/monika/domain/ports/scheduler_research_store_port.py)
@@ -14596,6 +14599,7 @@
     - `fetch_events(prefer_feed: bool, max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]`
 - **Top-Level Functions**:
   - `fetch_forexfactory_feed_direct(max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]`: Lightweight zero-browser helper to fetch and parse FairEconomy JSON calendar feed.
+  - `async afetch_forexfactory_feed_direct(max_cache_age: int, ignore_cache: bool) -> List[CalendarEvent]`: Async zero-browser helper fetching FairEconomy JSON feed via pooled HttpClientFactory
 
 #### `calendar_investing.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_investing.py`](src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_investing.py)
@@ -14619,8 +14623,8 @@
 - **Classes**:
   - `class BankIndonesiaFetcher`: Fetcher for Bank Indonesia policy rate and USD/IDR reference JISDOR.
     - `__init__(timeout_seconds: int)`
-    - `async fetch_bi_rate() -> Dict[str, Any]` - *Fetches current BI-Rate from official Bank Indonesia endpoint,*
-    - `async fetch_jisdor_rate() -> Dict[str, Any]` - *Fetches official JISDOR (Jakarta Interbank Spot Dollar Rate) for USD/IDR,*
+    - `async fetch_bi_rate() -> Dict[str, Any]` - *Fetches current BI-Rate from official BI endpoint, with WebSearchService fallback.*
+    - `async fetch_jisdor_rate() -> Dict[str, Any]` - *Fetches official JISDOR USD/IDR rate, with pooled Yahoo Chart v8 and yfinance fallback.*
 
 #### `central_bank_doc_scraper.py` - *Central Bank Full-Document Scraper (Async).*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/central_bank_doc_scraper.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/central_bank_doc_scraper.py)
@@ -14674,8 +14678,10 @@
 - **Classes**:
   - `class RssBaseScraper`: RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, and async pooled fetching.
     - `__init__(source_name: str, feed_url: str, headless: bool, ...)`
+    - `extract_xml_candidates(body: bytes, limit: int) -> list[tuple[str, str, str, str]]` - *Extract unique `(url, title, raw_ts, summary_raw)` entries via hardened XXE-safe XML parser.*
+    - `build_news_items(candidates: Sequence[tuple[str, str, str, str]]) -> List[ScrapedNews]` - *Convert extracted RSS entries to `ScrapedNews`, discarding known URLs before HTML/NLP scanning.*
     - `parse_xml_bytes(body: bytes, limit: int) -> List[ScrapedNews]` - *Parse RSS 2.0 or Atom XML bytes strictly with entity resolution and network disabled.*
-    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool and XXE-safe XMLParser.*
+    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml.*
     - `fetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch news dari RSS feed secara sinkron dengan validasi SSRF.*
     - `close()` - *No-op: RSS scraper tidak membuka resource yang perlu di-close.*
 
@@ -14784,6 +14790,7 @@
     - `__init__(headless, profile_name, watchlist_id: Optional[str], ...)`
     - `reset_http_failure_count() -> None` - *Reset consecutive HTTP API failure counter.*
     - `fetch_news(limit: int, fetch_full_content: bool, raise_on_error: bool) -> List[ScrapedNews]`
+    - `async afetch_news(limit: int, fetch_full_content: bool, raise_on_error: bool) -> List[ScrapedNews]` - *Async TradingView news fetch using pooled HTTP-API first and gated dormant browser fallback.*
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/sentiment` <a id="folder-srcmonikainfrastructuredataingestionscraperssentiment"></a>
 
@@ -14802,6 +14809,7 @@
 - **Classes**:
   - `class FXSSISentimentFetcher`
     - `__init__(session: Optional[AsyncSession], headless, lazy: bool)`
+    - `async afetch_via_http() -> dict` - *Pengambilan HTML SSR async via pooled HttpClientFactory dan threaded lxml parse.*
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 
@@ -14988,8 +14996,6 @@
   - `class SovereignYieldSpreads`: Calculates macro sovereign bond yield differentials for FX pairs.
     - `get_spreads_sync() -> Dict[str, Any]` - *Synchronous wrapper around get_spreads().*
     - `async get_spreads(session: Optional[Any]) -> Dict[str, Any]` - *Asynchronously calculates macro yield spreads across core FX pairs.*
-- **Top-Level Functions**:
-  - `extract_yahoo_price_and_prev_close(result_item: dict[str, Any]) -> Optional[Tuple[float, float]]`: Extract (current_price, true_1d_prev_close) from a Yahoo Finance v8 chart result item.
 
 #### `validators.py` - *Backward-compatible re-export facade delegating to `monika.domain.market.feed_validators`.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/validators.py`](src/monika/infrastructure/data_ingestion/sources/validators.py)
@@ -16092,6 +16098,7 @@
     - `async count_dxy_rows() -> int`
     - `async fetch_new_news_since() -> list[object]`
     - `async fetch_news_by_ids_or_urls() -> list[object]`
+    - `async filter_existing_news_urls(urls: Sequence[str]) -> set[str]` - *Return subset of `urls` already persisted in `news_items` (chunked max 500 per IN query).*
     - `async is_ai_budget_paused() -> bool`
     - `async evaluate_ai_budget() -> dict[str, object]`
     - `async emit_trading_event() -> None`
@@ -17188,6 +17195,7 @@
     - `async close_all() -> None` - *Gracefully closes all open sessions and underlying pooled connectors.*
 - **Top-Level Functions**:
   - `assert_loopback_url(url: str) -> str`: Validate that a local service URL targets loopback strictly over HTTP(S).
+  - `fetch_public_url_sync(url: str) -> tuple[int, str, bytes]`: Run an SSRF-safe public GET synchronously using an isolated local HttpClientFactory.
 
 ### Folder: `src/monika/infrastructure/notifications` <a id="folder-srcmonikainfrastructurenotifications"></a>
 

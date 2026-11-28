@@ -109,18 +109,16 @@ class TestScraperLanguageIsolation:
 
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumPage")
     @patch("monika.infrastructure.data_ingestion.scrapers.base_scraper.ChromiumOptions")
-    @patch("monika.core.security.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo)
-    @patch("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.httpx.Client")
+    @patch(
+        "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync",
+        return_value=(503, "text/plain", b""),
+    )
     def test_tradingview_scraper_injects_english_cookies(
-        self, mock_client_cls, _mock_dns, mock_options, mock_page, monkeypatch, tmp_path: Path
+        self, _mock_fetch_sync, mock_options, mock_page, monkeypatch, tmp_path: Path
     ):
         fake_page = _fake_page()
         fake_page.wait.ele_displayed.return_value = True
         mock_page.return_value = fake_page
-
-        mock_client = MagicMock()
-        mock_client.get.return_value = MagicMock(status_code=503, content=b"")
-        mock_client_cls.return_value.__enter__.return_value = mock_client
 
         sessions_dir = tmp_path / "sessions"
         sessions_dir.mkdir(parents=True)
