@@ -8,12 +8,14 @@ Scraper Runner: Eksekutor periodik seluruh scraper (data disimpan ke DB).
 
 import asyncio
 from collections.abc import Sequence
+import datetime as _dt
 import inspect
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Optional
 
+from monika.core.validation.market_calendar import is_forex_market_closed
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
 from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
@@ -84,6 +86,14 @@ class ScraperRunner:
         sources_cfg = scraping_cfg.get("sources", {})
         self.enabled_sources = sources_cfg
         self.failure_alert_threshold: int = int(scraping_cfg.get("consecutive_failure_alert", 3))
+        if isinstance(scraping_cfg, dict) and scraping_cfg:
+            try:
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+                resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).configure_browser_runtime(scraping_cfg)
+            except Exception as exc:
+                logger.debug(f"[ScraperRunner] Browser runtime config note: {exc}")
         # Track consecutive failures per scraper name
         self._consecutive_failures: dict[str, int] = {}
         import threading
@@ -144,41 +154,23 @@ class ScraperRunner:
             return results
         await asyncio.sleep(self.scraper_stagger)
 
-        # Calendar
-        if not self._running:
-            return results
-        if self.enabled_sources.get("investing_calendar", {}).get("enabled", True):
-            results["calendar"] = await self._run_single("calendar", self._fetch_calendar)
+        fx_closed = is_forex_market_closed(datetime.now(timezone.utc))
+        for cfg_key, res_key, fetch_coro_fn in (
+            ("investing_calendar", "calendar", self._fetch_calendar),
+            ("tradingview", "tradingview", self._fetch_tradingview),
+            ("kitco", "kitco", self._fetch_kitco),
+            ("cme_fedwatch", "fedwatch", self._fetch_fedwatch),
+        ):
             if not self._running:
                 return results
-            await asyncio.sleep(self.scraper_stagger)
-
-        # TradingView news
-        if not self._running:
-            return results
-        if self.enabled_sources.get("tradingview", {}).get("enabled", True):
-            results["tradingview"] = await self._run_single("tradingview", self._fetch_tradingview)
-            if not self._running:
-                return results
-            await asyncio.sleep(self.scraper_stagger)
-
-        # Kitco news
-        if not self._running:
-            return results
-        if self.enabled_sources.get("kitco", {}).get("enabled", True):
-            results["kitco"] = await self._run_single("kitco", self._fetch_kitco)
-            if not self._running:
-                return results
-            await asyncio.sleep(self.scraper_stagger)
-
-        # FedWatch
-        if not self._running:
-            return results
-        if self.enabled_sources.get("cme_fedwatch", {}).get("enabled", True):
-            results["fedwatch"] = await self._run_single("fedwatch", self._fetch_fedwatch)
-            if not self._running:
-                return results
-            await asyncio.sleep(self.scraper_stagger)
+            if self.enabled_sources.get(cfg_key, {}).get("enabled", True):
+                if fx_closed:
+                    results[res_key] = {"status": "skipped_market_closed"}
+                    continue
+                results[res_key] = await self._run_single(res_key, fetch_coro_fn)
+                if not self._running:
+                    return results
+                await asyncio.sleep(self.scraper_stagger)
 
         # Twitter (optional, lower priority)
         if not self._running:
@@ -231,6 +223,9 @@ class ScraperRunner:
                     logger.debug(f"Failed to recycle executor: {ex_err}")
             return {"error": f"Scraper '{name}' timed out after {int(timeout_sec)}s", "consecutive_failures": count}
         except Exception as e:
+            if type(e).__name__ == "BrowserMemoryDeferredError":
+                logger.info(f"Scraper '{name}' deferred due to low RAM: {e}")
+                return {"saved": 0, "status": "deferred_low_ram"}
             self._consecutive_failures[name] = self._consecutive_failures.get(name, 0) + 1
             count = self._consecutive_failures[name]
             log_fn = logger.error if count >= self.failure_alert_threshold else logger.warning
@@ -481,6 +476,18 @@ class ScraperRunner:
         return {"saved": n}
 
     async def _fetch_fedwatch(self) -> dict:
+        latest_fw: Optional[datetime] = None
+        try:
+            async with get_session(read_only=True) as session:
+                latest_fw = await _market_store().get_latest_fedwatch_fetched_at(tx=session)
+        except Exception as exc:
+            logger.debug(f"[ScraperRunner] FedWatch freshness check skipped: {exc}")
+        if isinstance(latest_fw, _dt.datetime):
+            if latest_fw.tzinfo is None:
+                latest_fw = latest_fw.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - latest_fw).total_seconds() < 4 * 3600:
+                logger.info("[ScraperRunner] Skipping CME FedWatch scrape (<4h fresh cache).")
+                return {"saved": 0, "status": "skipped_fresh_4h"}
         scraper: Any = _ingestion_port().create_news_scraper("fedwatch", headless=True)
         awaitable = (
             scraper.afetch_probabilities()
@@ -519,6 +526,9 @@ class ScraperRunner:
                     "Twitter watch scraper returned 0 tweets (session pool rate-limited or empty feed); skipping failure alert."
                 )
                 return {"saved": 0, "status": "rate_limited_or_empty"}
+            if fetch_meta.get("status") == "deferred_low_ram":
+                logger.info("Twitter watch scraper deferred due to low RAM; skipping failure alert.")
+                return {"saved": 0, "status": "deferred_low_ram"}
         return {"saved": n}
 
     # ------------------------------------------------------------------
@@ -530,15 +540,15 @@ class ScraperRunner:
 
         sem = asyncio.Semaphore(4)
         db_lock = asyncio.Lock()
-        total_saved = 0
+        collected_news: list[Any] = []
+        seen_urls: set[str] = set()
 
         async def _filter_existing_urls(urls: Sequence[str]) -> set[str]:
             async with db_lock:
-                async with get_session() as session:
+                async with get_session(read_only=True) as session:
                     return await _market_store().filter_existing_news_urls(urls, tx=session)
 
         async def _run_one_rss(name: str, cls: Any) -> None:
-            nonlocal total_saved
             rss_name = f"rss_{name}"
             async with sem:
                 if not self._running:
@@ -560,11 +570,15 @@ class ScraperRunner:
                             self._run_in_executor(scraper.fetch_news, 15),
                             timeout=30.0,
                         )
-                    async with db_lock:
-                        async with get_session() as session:
-                            n = await batch_save_news(session, news_items)
-                            total_saved += n
-                    logger.info(f"RSS {name}: {n} items saved")
+                    for item in news_items or ():
+                        item_url = getattr(item, "url", None)
+                        if isinstance(item_url, str) and item_url:
+                            key_url = item_url[:1000]
+                            if key_url in seen_urls:
+                                continue
+                            seen_urls.add(key_url)
+                        collected_news.append(item)
+                    logger.info(f"RSS {name}: {len(news_items or ())} items fetched")
                     if news_items and rss_name in self._consecutive_failures:
                         del self._consecutive_failures[rss_name]
                 except asyncio.CancelledError:
@@ -597,5 +611,10 @@ class ScraperRunner:
         tasks = [_run_one_rss(name, cls) for name, cls in rss_factories]
         if tasks and self._running:
             await asyncio.gather(*tasks)
+
+        total_saved = 0
+        if collected_news:
+            async with get_session(read_only=False) as session:
+                total_saved = await batch_save_news(session, collected_news)
 
         return {"saved": total_saved}

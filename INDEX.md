@@ -3894,6 +3894,8 @@
     - `probe_broker_library_mode() -> str` - *Verify broker runtime library availability and return mode description.*
     - `create_broker_client(settings: Mapping[str, object]) -> object` - *Instantiate a broker client for startup connectivity probing.*
     - `prune_browser_profile_caches() -> None` - *Prune stale browser scraper profile caches.*
+    - `async aclose_browser_runtime() -> None` - *Gracefully close any active Playwright browser controller on shutdown.*
+    - `configure_browser_runtime(scraping_config: Mapping[str, object]) -> None` - *Apply scraping browser/quarantine settings to runtime singletons.*
     - `create_notifier() -> NotifierPort` - *Construct a fresh concrete outbound notifier instance.*
     - `get_spill_store_symbol(name: str) -> object` - *Resolve a canonical spill-store class or helper (`SpillRef`, `SpillStore`, etc.).*
     - `create_spill_ref() -> object` - *Construct a canonical SpillRef instance for a spilled tool output.*
@@ -4428,6 +4430,7 @@
     - `async get_news_digest_slices(since: datetime, end_time: datetime) -> List[Dict[str, Any]]`
     - `async save_news_digest(payload: Dict[str, Any]) -> None`
     - `async count_high_impact_news_since(since: datetime, end_time: datetime, currency: str) -> int`
+    - `async count_high_breaking_news_by_currency(since: datetime, end_time: datetime, currencies: Sequence[str]) -> Dict[str, int]`
     - `async get_all_cot_reports_until(as_of: Any) -> List[Dict[str, Any]]`
     - `async get_max_cot_report_date(as_of: Any) -> Optional[Any]`
     - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
@@ -4990,6 +4993,7 @@
   - `class NewsOpenPositionSnapshot`: Typed open position record used for breaking-news breakeven stop protection.
   - `class SchedulerMarketStorePort(Protocol)`: Typed persistence port backing market sync, calendar polling, post-release, news, and scrapers.
     - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
+    - `open_deferred_tx() -> AsyncContextManager[object]` - *Open an unlocked deferred async session for HTTP-interleaved macro fetchers.*
     - `async commit_tx(tx: object) -> None` - *Commit `tx` through managed write helpers.*
     - `async safe_expunge_tx(tx: object) -> None` - *Expunge identity-map objects from `tx` to control memory.*
     - `async batch_save_calendar(tx: object, events: Sequence[object]) -> int`
@@ -5001,6 +5005,9 @@
     - `async list_released_high_impact_calendar() -> list[CalendarEventSnapshot]`
     - `async update_calendar_actuals() -> list[dict[str, object]]`
     - `async get_latest_calendar_fetched_at() -> Optional[datetime]`
+    - `async get_latest_fedwatch_fetched_at() -> Optional[datetime]`
+    - `async count_upcoming_high_impact_calendar() -> int`
+    - `async get_next_high_impact_calendar_time() -> Optional[datetime]`
     - `async has_high_impact_calendar_near() -> bool`
     - `async record_pseudo_news_item() -> None`
     - `async fetch_recent_closes_for_regime() -> list[tuple[str, datetime, float]]`
@@ -11960,6 +11967,15 @@
     - `async publish_tick(symbol: str, bid: float, ask: float, ...) -> None` - *Publish a live TickPriceEvent to the centralized EventBus.*
     - `async request_fallback_consent(prompt_text: str) -> bool` - *Coordinate fallback consent request across CLI and Telegram channels.*
 
+#### `startup_choreography.py` - *Staged boot choreography and graceful browser shutdown helpers for TradingAgent.*
+- **Path**: [`src/monika/application/orchestrator/startup_choreography.py`](src/monika/application/orchestrator/startup_choreography.py)
+- **Top-Level Functions**:
+  - `async wait_cancellable_event(event: asyncio.Event) -> bool`: Wait for `event` up to `timeout` seconds unless any stop event fires.
+  - `async wait_cancellable_sleep(delay_seconds: float) -> bool`: Sleep `delay_seconds` while aborting immediately when a stop event sets.
+  - `async await_staged_boot_gate() -> bool`: Wait for `_recovery_complete` (capped) then a staggered startup delay.
+  - `make_staged_boot_runner(name: str, runner: Callable[[], Awaitable[Any]]) -> Callable[[], Awaitable[Any]]`: Wrap a Tier-2 background scheduler runner in the staged boot barrier.
+  - `async close_browser_runtime_on_shutdown() -> None`: Gracefully shut down any dormant or active Playwright browser runtime.
+
 ### Folder: `src/monika/application/planning` <a id="folder-srcmonikaapplicationplanning"></a>
 
 #### `session_plan.py` - *Session-scoped planning mechanism for trading analysis tasks.*
@@ -12407,7 +12423,7 @@
     - `__init__(settings: dict)`
     - `async start()`
     - `stop()`
-    - `async ensure_calendar_freshness(max_age_hours: float) -> bool` - *Verifies calendar freshness. If older than max_age_hours, proactively refreshes.*
+    - `async ensure_calendar_freshness(max_age_hours: float) -> bool` - *Verifies calendar freshness. If older than max_age_hours and no upcoming events exist, proactively refreshes.*
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
   - `InvestingCalendarScraper() -> Any`: Construct an Investing calendar scraper via SchedulerIngestionPort.
@@ -13603,6 +13619,8 @@
     - `probe_broker_library_mode() -> str`
     - `create_broker_client(settings: Mapping[str, object]) -> object`
     - `prune_browser_profile_caches() -> None`
+    - `async aclose_browser_runtime() -> None`
+    - `configure_browser_runtime(scraping_config: Mapping[str, object]) -> None`
     - `create_notifier() -> NotifierPort`
     - `get_spill_store_symbol(name: str) -> object`
     - `create_spill_ref() -> object`
@@ -14423,11 +14441,13 @@
   - `class BrowserPageSnapshot`: Compressed semantic DOM snapshot of a Playwright page.
     - `to_dict() -> Dict[str, Any]`
   - `class PlaywrightUnavailableError(RuntimeError)`: Raised fail-closed when Playwright or a live browser session is unavailable.
+  - `class BrowserMemoryDeferredError(PlaywrightUnavailableError)`: Raised fail-closed when cold browser launch is deferred under low free RAM.
   - `class BrowserSessionError(SSRFViolationError)`: Raised fail-closed when a browser session URL violates zero-trust navigation policy.
   - `class PlaywrightBrowserController`: Consolidated single-profile stealth Playwright controller with SSRF proxy, priority lock & idle reaper.
-    - `__init__(idle_ttl_seconds: float) -> None`
+    - `__init__(idle_ttl_seconds: float, min_browser_free_ram_mb: int, browser_tier_mode: Literal['auto', 'chrome', 'chromium']) -> None`
     - `async acquire_browser(priority: Literal['release_critical', 'normal']) -> AsyncIterator[Any]` - *Serialize access through the single Chromium tree with `release_critical` priority preemption.*
     - `async prune_idle() -> bool` - *Close idle browser + SSRF proxy when no interactive page or active operation is held.*
+    - `apply_scraping_config(scraping_cfg: Mapping[str, Any]) -> None` - *Apply validated scraping config limits (idle TTL, free RAM guard, browser tier mode).*
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
     - `async fetch_page(url: str) -> str` - *Fetch SSRF-validated HTML via an isolated ephemeral Playwright context under Semaphore(1).*
     - `resolve_selector(session_id: str, selector: str) -> str` - *Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered.*
@@ -14454,6 +14474,18 @@
     - `async stop() -> None`
 - **Top-Level Functions**:
   - `async resolve_and_validate_host(host: str, port: int, allowed_ports: Optional[Set[int]]) -> Tuple[str, int]`: Resolve `host` asynchronously and return the first safe non-private IP address.
+
+#### `stealth_helpers.py` - *Stealth Playwright launch helpers, cookie normalizer, and profile cache reaper.*
+- **Path**: [`src/monika/infrastructure/browser/stealth_helpers.py`](src/monika/infrastructure/browser/stealth_helpers.py)
+- **Top-Level Functions**:
+  - `build_stealth_context_kwargs() -> dict[str, Any]`: Return zero-trust hardened stealth Playwright browser context arguments.
+  - `should_abort_resource_type(resource_type: str, blocked_types: frozenset[str]) -> bool`: Return True when a Playwright request resource_type matches the blocked set.
+  - `async launch_browser_with_stealth_fallback(playwright_obj: Any) -> Any`: Launch stealth Chromium probing system chrome -> msedge -> bundled chromium fallback.
+  - `normalize_playwright_cookies(raw_cookies: Any) -> list[dict[str, Any]]`: Normalize dict (`{name: value}`) or list-of-dicts session cookies into Playwright cookie objects.
+  - `get_profiles_dir() -> Path`: Return (creating if absent) legacy browser profile storage directory under DATA_DIR.
+  - `prune_browser_profile_caches(max_cache_size_mb: float, profile_name: Optional[str]) -> int`: Prune disposable cache directories across `DATA_DIR/sessions/browser_profile` exceeding threshold.
+  - `prune_stale_test_profiles(max_age_days: float) -> int`: Purge stale temporary test/debug/bench browser profile directories older than `max_age_days`.
+  - `run_coro_sync(coro_fn: Callable[[], Awaitable[_T]]) -> _T`: Run an async coroutine cleanly from sync CLI scripts or legacy synchronous callers.
 
 ### Folder: `src/monika/infrastructure/catalogs` <a id="folder-srcmonikainfrastructurecatalogs"></a>
 
@@ -14817,10 +14849,12 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py`](src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py)
 - **Classes**:
   - `class TwitterWatchScraper`: X/Twitter list timeline scraper powered by stealth Playwright, clear_cookies, and 6h TTL quarantine.
-    - `__init__(headless: bool, list_url: Optional[str])`
+    - `__init__(headless: bool, list_url: Optional[str], quarantine_ttl_hours: Optional[int])`
     - `close() -> None`
     - `async afetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]` - *Fetch latest English timeline tweets via stealth Playwright with isolated cookies.*
     - `fetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]`
+- **Top-Level Functions**:
+  - `set_default_twitter_quarantine_ttl_hours(hours: int) -> None`: Update process-wide default Twitter session quarantine TTL in hours.
 
 ### Folder: `src/monika/infrastructure/data_ingestion/sources` <a id="folder-srcmonikainfrastructuredataingestionsources"></a>
 
@@ -15061,7 +15095,7 @@
   - `async batch_save_news(session, news_list: List[ScrapedNews]) -> int`: Konversi dan simpan berita secara batch, lewati duplikat berdasarkan URL.
   - `async batch_save_calendar(session, events: List[CalendarEvent]) -> int`: Konversi dan simpan event kalender secara batch dengan deduplikasi (mata uang, event, waktu).
   - `async batch_save_tweets(session, tweets: List[ScrapedTweet]) -> int`: Konversi dan simpan tweet secara batch sebagai berita, lewati duplikat.
-  - `async batch_save_fedwatch(session, meetings: List[FedMeeting]) -> int`: Konversi dan simpan data probabilitas FedWatch secara batch.
+  - `async batch_save_fedwatch(session, meetings: List[FedMeeting]) -> int`: Konversi dan simpan data probabilitas FedWatch secara batch (dedup per meeting_date + payload).
 
 #### `backup.py` - *Utilitas Backup Database — Membuat dump PostgreSQL berkala.*
 - **Path**: [`src/monika/infrastructure/database/backup.py`](src/monika/infrastructure/database/backup.py)
@@ -15147,6 +15181,8 @@
 #### `safe_ops.py` - *Safe database operation helpers that prevent PendingRollbackError cascades.*
 - **Path**: [`src/monika/infrastructure/database/safe_ops.py`](src/monika/infrastructure/database/safe_ops.py)
 - **Top-Level Functions**:
+  - `session_in_sync_transaction(session: Optional[AsyncSession]) -> bool`: Return True if session exposes a synchronous in_transaction() returning True.
+  - `async rollback_if_unowned_tx(session: Optional[AsyncSession]) -> None`: Roll back only an implicit read snapshot opened by this helper, never a caller tx.
   - `async safe_db_op(session: AsyncSession, operation: Callable) -> Any`: Execute a DB operation with automatic rollback/savepoint isolation on failure.
   - `async safe_nested_db_op(session: AsyncSession, operation: Callable) -> Any`: Convenience helper: Execute a DB operation isolated inside a SAVEPOINT.
   - `async with_db_retry(operation: Callable[..., Coroutine[Any, Any, T]]) -> T`: Execute an asynchronous database operation with exponential backoff on transient lock collisions.
@@ -15411,6 +15447,12 @@
 
 #### `0001_initial_schema.py` - *Consolidated initial schema (squashed from 0001..0023).*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/0001_initial_schema.py`](src/monika/infrastructure/database/migrations/versions/0001_initial_schema.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`
+  - `downgrade() -> None`
+
+#### `0002_scraper_perf_indexes.py` - *Add performance indexes for news_items, news_digest, and fedwatch_probabilities.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0002_scraper_perf_indexes.py`](src/monika/infrastructure/database/migrations/versions/0002_scraper_perf_indexes.py)
 - **Top-Level Functions**:
   - `upgrade() -> None`
   - `downgrade() -> None`
@@ -15853,6 +15895,7 @@
     - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
     - `async get_unclassified_news_items(since: datetime, end_time: datetime, limit: int) -> List[Any]`
     - `async count_news_items_by_impact(since: Optional[datetime], end_time: Optional[datetime], impact: Optional[str], ...) -> int`
+    - `async count_high_breaking_news_by_currency(since: datetime, end_time: datetime, currencies: Sequence[str]) -> Dict[str, int]` - *Count BREAKING and HIGH impact news items per currency tag in one query.*
     - `async get_recent_breaking_news_items(since: datetime, exclude_id: Optional[int]) -> List[Dict[str, Any]]`
     - `async get_latest_breaking_news_item() -> Optional[Dict[str, Any]]`
     - `async get_latest_news_digest_row(since: Optional[datetime], end_time: Optional[datetime]) -> Optional[Dict[str, Any]]`
@@ -16077,6 +16120,7 @@
 - **Classes**:
   - `class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort)`: Concrete SQLAlchemy store for market sync, calendar, post-release, news, and scrapers.
     - `open_tx() -> AsyncContextManager[object]`
+    - `open_deferred_tx() -> AsyncContextManager[object]`
     - `async commit_tx(tx: object) -> None`
     - `async safe_expunge_tx(tx: object) -> None`
     - `async batch_save_calendar(tx: object, events: Sequence[object]) -> int`
@@ -16088,6 +16132,9 @@
     - `async list_released_high_impact_calendar() -> list[CalendarEventSnapshot]`
     - `async update_calendar_actuals() -> list[dict[str, object]]`
     - `async get_latest_calendar_fetched_at() -> Optional[datetime]`
+    - `async get_latest_fedwatch_fetched_at() -> Optional[datetime]`
+    - `async count_upcoming_high_impact_calendar() -> int`
+    - `async get_next_high_impact_calendar_time() -> Optional[datetime]`
     - `async has_high_impact_calendar_near() -> bool`
     - `async record_pseudo_news_item() -> None`
     - `async fetch_recent_closes_for_regime() -> list[tuple[str, datetime, float]]`

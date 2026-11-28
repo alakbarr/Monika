@@ -19,6 +19,7 @@ import weakref
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Dict, Optional
 
+from monika.core.validation.market_calendar import is_forex_market_closed
 from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
 from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
@@ -39,7 +40,9 @@ def _ingestion_port() -> SchedulerIngestionPort:
 
 def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
     """Open a managed persistence transaction via SchedulerMarketStorePort."""
-    return _market_store().open_tx(read_only=read_only)
+    if read_only:
+        return _market_store().open_tx(read_only=True)
+    return _market_store().open_deferred_tx()
 
 
 class MacroDataScheduler:
@@ -128,100 +131,7 @@ class MacroDataScheduler:
                 logger.warning(f"MacroDataScheduler: Binance sentiment fetch failed: {err_msg}")
                 results["binance_sentiment"] = {"error": err_msg}
 
-            # 3. MyFxBook Sentiment
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("myfxbook_sentiment", session, settings=self.settings)
-                        sentiment = await fetcher.fetch()
-                        results["myfxbook_sentiment"] = sentiment
-                        logger.info("MacroDataScheduler: MyFxBook retail sentiment refreshed")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: MyFxBook sentiment fetch failed: {err_msg}")
-                results["myfxbook_sentiment"] = {"error": err_msg}
-
-            # 4. FXSSI Sentiment
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("fxssi_sentiment", session, settings=self.settings)
-                        sentiment = await fetcher.fetch()
-                        results["fxssi_sentiment"] = sentiment
-                        logger.info("MacroDataScheduler: FXSSI retail sentiment refreshed")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: FXSSI sentiment fetch failed: {err_msg}")
-                results["fxssi_sentiment"] = {"error": err_msg}
-
-            # 5. VIX (Multi-tier: Yahoo Direct, CBOE CDN, FRED, yfinance)
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("vix", session, settings=self.settings)
-                        n = await fetcher.fetch(period="5d")
-                        results["vix"] = {"saved": n}
-                        logger.info(f"MacroDataScheduler: VIX refreshed ({n} records)")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: VIX refresh failed: {err_msg}")
-                results["vix"] = {"error": err_msg}
-
-            # 6. FRED Treasury Yields
-            try:
-                t_fred0 = asyncio.get_running_loop().time()
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("fred", session, settings=self.settings)
-                        r = await fetcher.fetch_all()
-                        results["fred"] = r
-                        elapsed_s = asyncio.get_running_loop().time() - t_fred0
-                        logger.info(f"MacroDataScheduler: FRED refreshed: {r} (in {elapsed_s:.2f}s)")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: FRED refresh failed: {err_msg}")
-                results["fred"] = {"error": err_msg}
-
-            # 7. CFTC COT Report
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("cftc", session, settings=self.settings)
-                        n = await fetcher.fetch_all()
-                        results["cftc"] = {"saved": n}
-                        logger.info(f"MacroDataScheduler: CFTC COT refreshed ({n} records)")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: CFTC refresh failed: {err_msg}")
-                results["cftc"] = {"error": err_msg}
-
-            # 8. DXY (Yahoo Finance)
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("dxy", session, settings=self.settings)
-                        n = await fetcher.fetch(period="15d")
-                        results["dxy"] = {"saved": n}
-                        logger.info(f"MacroDataScheduler: DXY refreshed ({n} records)")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: DXY refresh failed: {err_msg}")
-                results["dxy"] = {"error": err_msg}
-
-            # 9. Bond Yields (Yahoo Finance)
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("bond_yields", session, settings=self.settings)
-                        r = await fetcher.fetch(period="15d", cache_ttl_sec=7200.0)
-                        results["bond_yields"] = r
-                        logger.info(f"MacroDataScheduler: Bond yields refreshed: {r}")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: Bond yields refresh failed: {err_msg}")
-                results["bond_yields"] = {"error": err_msg}
-
-            # 10. Crypto Fear & Greed Index
+            # 10. Crypto Fear & Greed Index (24/7)
             try:
                 async with asyncio.timeout(self.fetch_timeout_secs):
                     async with get_session() as session:
@@ -237,91 +147,209 @@ class MacroDataScheduler:
                 logger.warning(f"MacroDataScheduler: Fear & Greed fetch failed: {err_msg}")
                 results["fear_greed"] = {"error": err_msg}
 
-            # 11. EIA Oil Inventory (Wednesday regular release; Thursday holiday catch-up)
-            try:
-                utc_weekday = datetime.now(timezone.utc).weekday()
-                if utc_weekday in (2, 3):
+            if is_forex_market_closed(datetime.now(timezone.utc)):
+                for tradfi_key in (
+                    "myfxbook_sentiment",
+                    "fxssi_sentiment",
+                    "vix",
+                    "fred",
+                    "cftc",
+                    "dxy",
+                    "bond_yields",
+                    "eia_oil",
+                    "central_bank_watch",
+                    "systemic_liquidity_and_stress",
+                    "macro_docs_and_decomposition",
+                ):
+                    results[tradfi_key] = {"status": "skipped_market_closed"}
+                logger.info(
+                    "MacroDataScheduler: FX/TradFi market closed — hibernated TradFi scrapes (crypto kept active)."
+                )
+            else:
+                # 3. MyFxBook Sentiment
+                try:
                     async with asyncio.timeout(self.fetch_timeout_secs):
                         async with get_session() as session:
-                            fetcher = ingestion.create_macro_fetcher("eia_oil", session, settings=self.settings)
-                            eia = await fetcher.fetch()
-                            results["eia_oil"] = eia
-                            logger.info("MacroDataScheduler: EIA Oil inventory refreshed")
-                else:
-                    results["eia_oil"] = {"status": "skipped_outside_eia_window"}
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: EIA fetch failed: {err_msg}")
-                results["eia_oil"] = {"error": err_msg}
+                            fetcher = ingestion.create_macro_fetcher(
+                                "myfxbook_sentiment", session, settings=self.settings
+                            )
+                            sentiment = await fetcher.fetch()
+                            results["myfxbook_sentiment"] = sentiment
+                            logger.info("MacroDataScheduler: MyFxBook retail sentiment refreshed")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: MyFxBook sentiment fetch failed: {err_msg}")
+                    results["myfxbook_sentiment"] = {"error": err_msg}
 
-            # 12. Central Bank Watch Rate Expectations & Sovereign Curves (Fed, ECB, BoE, BoJ, RBA)
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fetcher = ingestion.create_macro_fetcher("central_bank_watch", session, settings=self.settings)
-                        cbw = await fetcher.fetch_all()
-                        results["central_bank_watch"] = {
-                            "expectations_count": len(cbw.get("expectations", {})),
-                            "yields_count": len(cbw.get("yields", {})),
+                # 4. FXSSI Sentiment
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("fxssi_sentiment", session, settings=self.settings)
+                            sentiment = await fetcher.fetch()
+                            results["fxssi_sentiment"] = sentiment
+                            logger.info("MacroDataScheduler: FXSSI retail sentiment refreshed")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: FXSSI sentiment fetch failed: {err_msg}")
+                    results["fxssi_sentiment"] = {"error": err_msg}
+
+                # 5. VIX (Multi-tier: Yahoo Direct, CBOE CDN, FRED, yfinance)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("vix", session, settings=self.settings)
+                            n = await fetcher.fetch(period="5d")
+                            results["vix"] = {"saved": n}
+                            logger.info(f"MacroDataScheduler: VIX refreshed ({n} records)")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: VIX refresh failed: {err_msg}")
+                    results["vix"] = {"error": err_msg}
+
+                # 6. FRED Treasury Yields
+                try:
+                    t_fred0 = asyncio.get_running_loop().time()
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("fred", session, settings=self.settings)
+                            r = await fetcher.fetch_all()
+                            results["fred"] = r
+                            elapsed_s = asyncio.get_running_loop().time() - t_fred0
+                            logger.info(f"MacroDataScheduler: FRED refreshed: {r} (in {elapsed_s:.2f}s)")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: FRED refresh failed: {err_msg}")
+                    results["fred"] = {"error": err_msg}
+
+                # 7. CFTC COT Report
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("cftc", session, settings=self.settings)
+                            n = await fetcher.fetch_all()
+                            results["cftc"] = {"saved": n}
+                            logger.info(f"MacroDataScheduler: CFTC COT refreshed ({n} records)")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: CFTC refresh failed: {err_msg}")
+                    results["cftc"] = {"error": err_msg}
+
+                # 8. DXY (Yahoo Finance)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("dxy", session, settings=self.settings)
+                            n = await fetcher.fetch(period="15d")
+                            results["dxy"] = {"saved": n}
+                            logger.info(f"MacroDataScheduler: DXY refreshed ({n} records)")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: DXY refresh failed: {err_msg}")
+                    results["dxy"] = {"error": err_msg}
+
+                # 9. Bond Yields (Yahoo Finance)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("bond_yields", session, settings=self.settings)
+                            r = await fetcher.fetch(period="15d", cache_ttl_sec=7200.0)
+                            results["bond_yields"] = r
+                            logger.info(f"MacroDataScheduler: Bond yields refreshed: {r}")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Bond yields refresh failed: {err_msg}")
+                    results["bond_yields"] = {"error": err_msg}
+
+                # 11. EIA Oil Inventory (Wednesday regular release; Thursday holiday catch-up)
+                try:
+                    utc_weekday = datetime.now(timezone.utc).weekday()
+                    if utc_weekday in (2, 3):
+                        async with asyncio.timeout(self.fetch_timeout_secs):
+                            async with get_session() as session:
+                                fetcher = ingestion.create_macro_fetcher("eia_oil", session, settings=self.settings)
+                                eia = await fetcher.fetch()
+                                results["eia_oil"] = eia
+                                logger.info("MacroDataScheduler: EIA Oil inventory refreshed")
+                    else:
+                        results["eia_oil"] = {"status": "skipped_outside_eia_window"}
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: EIA fetch failed: {err_msg}")
+                    results["eia_oil"] = {"error": err_msg}
+
+                # 12. Central Bank Watch Rate Expectations & Sovereign Curves (Fed, ECB, BoE, BoJ, RBA)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher(
+                                "central_bank_watch", session, settings=self.settings
+                            )
+                            cbw = await fetcher.fetch_all()
+                            results["central_bank_watch"] = {
+                                "expectations_count": len(cbw.get("expectations", {})),
+                                "yields_count": len(cbw.get("yields", {})),
+                            }
+                            logger.info(
+                                f"MacroDataScheduler: Central Bank Watch refreshed ({len(cbw.get('expectations', {}))} banks, {len(cbw.get('yields', {}))} curves)"
+                            )
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Central Bank Watch fetch failed: {err_msg}")
+                    results["central_bank_watch"] = {"error": err_msg}
+
+                # 13. Fed H.4.1 Net Liquidity, Treasury Auctions & Market Stress
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fed_fetcher: Any = ingestion.create_macro_fetcher(
+                                "fed_liquidity_h41", session, settings=self.settings
+                            )
+                            stress_fetcher: Any = ingestion.create_macro_fetcher(
+                                "market_stress_auction", session, settings=self.settings
+                            )
+                            fed_res = await fed_fetcher.fetch_and_store_liquidity()
+                            auc_res = await stress_fetcher.fetch_and_store_treasury_auction(tenor="10Y")
+                            stress_res = await stress_fetcher.fetch_and_store_credit_and_money_market()
+
+                        net_liq = fed_res.get("net_liquidity_billions")
+                        auc_yield = auc_res.get("value")
+                        results["systemic_liquidity_and_stress"] = {
+                            "net_liquidity_b": net_liq,
+                            "auction_yield": auc_yield,
+                            "stress_metrics": len(stress_res),
                         }
+                        net_liq_str = f"${net_liq:,.1f}B" if net_liq is not None else "unavailable"
+                        auc_str = f"{auc_yield:.3f}%" if auc_yield is not None else "unavailable"
                         logger.info(
-                            f"MacroDataScheduler: Central Bank Watch refreshed ({len(cbw.get('expectations', {}))} banks, {len(cbw.get('yields', {}))} curves)"
+                            f"MacroDataScheduler: Fed Net Liquidity ({net_liq_str}) and Treasury Auction ({auc_str}) refreshed"
                         )
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: Central Bank Watch fetch failed: {err_msg}")
-                results["central_bank_watch"] = {"error": err_msg}
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Systemic liquidity refresh failed: {err_msg}")
+                    results["systemic_liquidity_and_stress"] = {"error": err_msg}
 
-            # 13. Fed H.4.1 Net Liquidity, Treasury Auctions & Market Stress
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        fed_fetcher: Any = ingestion.create_macro_fetcher(
-                            "fed_liquidity_h41", session, settings=self.settings
-                        )
-                        stress_fetcher: Any = ingestion.create_macro_fetcher(
-                            "market_stress_auction", session, settings=self.settings
-                        )
-                        fed_res = await fed_fetcher.fetch_and_store_liquidity()
-                        auc_res = await stress_fetcher.fetch_and_store_treasury_auction(tenor="10Y")
-                        stress_res = await stress_fetcher.fetch_and_store_credit_and_money_market()
-
-                    net_liq = fed_res.get("net_liquidity_billions")
-                    auc_yield = auc_res.get("value")
-                    results["systemic_liquidity_and_stress"] = {
-                        "net_liquidity_b": net_liq,
-                        "auction_yield": auc_yield,
-                        "stress_metrics": len(stress_res),
-                    }
-                    net_liq_str = f"${net_liq:,.1f}B" if net_liq is not None else "unavailable"
-                    auc_str = f"{auc_yield:.3f}%" if auc_yield is not None else "unavailable"
-                    logger.info(
-                        f"MacroDataScheduler: Fed Net Liquidity ({net_liq_str}) and Treasury Auction ({auc_str}) refreshed"
-                    )
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: Systemic liquidity refresh failed: {err_msg}")
-                results["systemic_liquidity_and_stress"] = {"error": err_msg}
-
-            # 14. Central Bank Documents & Macro Decomposition Warmup
-            try:
-                async with asyncio.timeout(self.fetch_timeout_secs):
-                    async with get_session() as session:
-                        router: Any = ingestion.create_macro_fetcher(
-                            "macro_trigger_router", session, settings=self.settings
-                        )
-                        await router.ensure_cb_document_available(bank="FED", doc_type="MINUTES")
-                        await router.ensure_cb_document_available(bank="FED", doc_type="STATEMENT")
-                        await router.ensure_cb_document_available(bank="ECB", doc_type="STATEMENT")
-                        await router.ensure_cb_document_available(bank="BOJ", doc_type="STATEMENT")
-                        await router.ensure_report_available(report_type="CPI")
-                        await router.ensure_report_available(report_type="NFP")
-                        results["macro_docs_and_decomposition"] = {"status": "verified_and_warmed"}
-                        logger.info("MacroDataScheduler: Central bank documents and macro decomposition cache warmed")
-            except Exception as e:
-                err_msg = self._fmt_err(e)
-                logger.warning(f"MacroDataScheduler: Central bank docs warm failed: {err_msg}")
-                results["macro_docs_and_decomposition"] = {"error": err_msg}
+                # 14. Central Bank Documents & Macro Decomposition Warmup
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            router: Any = ingestion.create_macro_fetcher(
+                                "macro_trigger_router", session, settings=self.settings
+                            )
+                            await router.ensure_cb_document_available(bank="FED", doc_type="MINUTES")
+                            await router.ensure_cb_document_available(bank="FED", doc_type="STATEMENT")
+                            await router.ensure_cb_document_available(bank="ECB", doc_type="STATEMENT")
+                            await router.ensure_cb_document_available(bank="BOJ", doc_type="STATEMENT")
+                            await router.ensure_report_available(report_type="CPI")
+                            await router.ensure_report_available(report_type="NFP")
+                            results["macro_docs_and_decomposition"] = {"status": "verified_and_warmed"}
+                            logger.info(
+                                "MacroDataScheduler: Central bank documents and macro decomposition cache warmed"
+                            )
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Central bank docs warm failed: {err_msg}")
+                    results["macro_docs_and_decomposition"] = {"error": err_msg}
 
             self._last_refresh_time = datetime.now(timezone.utc)
             self._last_results = results

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Dict, List, Optional, Protocol, Sequence, runtime_checkable
 
 
 @runtime_checkable
@@ -131,6 +131,10 @@ class MacroDataPort(Protocol):
     async def save_news_digest(self, payload: Dict[str, Any]) -> None: ...
 
     async def count_high_impact_news_since(self, since: datetime, end_time: datetime, currency: str) -> int: ...
+
+    async def count_high_breaking_news_by_currency(
+        self, since: datetime, end_time: datetime, currencies: Sequence[str]
+    ) -> Dict[str, int]: ...
 
     async def get_all_cot_reports_until(self, as_of: Any) -> List[Dict[str, Any]]: ...
 

@@ -9,7 +9,7 @@ SQLAlchemy Concrete Repository for SchedulerMarketStorePort (PR R3.3 Wave B3 —
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncContextManager, AsyncIterator, Mapping, Optional, Sequence
 
 from sqlalchemy import func, select
@@ -33,6 +33,7 @@ from monika.infrastructure.database.models import (
     ActivityLog,
     DXYData,
     EconomicCalendar,
+    FedWatchProbability,
     NewsItem,
     Position,
     PriceOHLCV,
@@ -63,10 +64,27 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
         async def _scope() -> AsyncIterator[object]:
             if read_only:
                 async with db_mod.get_session(read_only=True) as session:
-                    yield session
+                    try:
+                        yield session
+                    finally:
+                        await _safe_expunge_all(session)
             else:
-                async with db_mod.get_session() as session:
+                async with db_mod.get_write_session() as session:
+                    try:
+                        yield session
+                    finally:
+                        await _safe_expunge_all(session)
+
+        return _scope()
+
+    def open_deferred_tx(self) -> AsyncContextManager[object]:
+        @asynccontextmanager
+        async def _scope() -> AsyncIterator[object]:
+            async with db_mod.get_session(read_only=False) as session:
+                try:
                     yield session
+                finally:
+                    await _safe_expunge_all(session)
 
         return _scope()
 
@@ -197,6 +215,52 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
         session: Any = tx
         res = await session.execute(select(func.max(EconomicCalendar.fetched_at)))
         return res.scalar()
+
+    async def get_latest_fedwatch_fetched_at(self, *, tx: object) -> Optional[datetime]:
+        session: Any = tx
+        res = await session.execute(select(func.max(FedWatchProbability.fetched_at)))
+        return res.scalar()
+
+    async def count_upcoming_high_impact_calendar(
+        self,
+        *,
+        min_time: datetime,
+        min_fetched_at: Optional[datetime] = None,
+        tx: object,
+    ) -> int:
+        session: Any = tx
+        stmt = (
+            select(func.count(EconomicCalendar.id))
+            .where(func.lower(EconomicCalendar.impact) == "high")
+            .where(EconomicCalendar.event_time >= min_time)
+        )
+        if min_fetched_at is not None:
+            stmt = stmt.where(EconomicCalendar.fetched_at >= min_fetched_at)
+        res = await session.execute(stmt)
+        return int(res.scalar() or 0)
+
+    async def get_next_high_impact_calendar_time(
+        self,
+        *,
+        now: datetime,
+        lookback_seconds: float = 0.0,
+        include_released: bool = False,
+        tx: object,
+    ) -> Optional[datetime]:
+        session: Any = tx
+        cutoff = now - timedelta(seconds=max(0.0, float(lookback_seconds)))
+        stmt = (
+            select(func.min(EconomicCalendar.event_time))
+            .where(func.lower(EconomicCalendar.impact) == "high")
+            .where(EconomicCalendar.event_time >= cutoff)
+        )
+        if not include_released:
+            stmt = stmt.where(EconomicCalendar.actual.is_(None))
+        res = await session.execute(stmt)
+        val = res.scalar()
+        if val is not None and val.tzinfo is None:
+            val = val.replace(tzinfo=timezone.utc)
+        return val
 
     async def has_high_impact_calendar_near(
         self,

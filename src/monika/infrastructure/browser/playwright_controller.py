@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 import heapq
@@ -11,6 +11,7 @@ import importlib
 import inspect
 import logging
 from pathlib import Path
+import psutil
 import re
 import time
 from typing import Any, Dict, List, Literal, Optional, Union
@@ -38,6 +39,9 @@ _ALLOWED_BROWSER_SCHEMES = frozenset({"http", "https"})
 _MAX_SESSIONS = 16
 _DOM_OP_TIMEOUT_SECONDS = 10.0
 DEFAULT_BROWSER_IDLE_TTL_SECONDS = 60.0
+DEFAULT_MIN_BROWSER_FREE_RAM_MB = 350
+DEFAULT_BROWSER_TIER_MODE: Literal["auto", "chrome", "chromium"] = "auto"
+_RAM_CHECK_CACHE_TTL_SECONDS = 5.0
 DEFAULT_BLOCK_TYPES = frozenset({"image", "media", "font"})
 
 _ARIA_REF_PATTERN = re.compile(r"^@?(e\d+)$")
@@ -99,6 +103,10 @@ class BrowserPageSnapshot:
 
 class PlaywrightUnavailableError(RuntimeError):
     """Raised fail-closed when Playwright or a live browser session is unavailable."""
+
+
+class BrowserMemoryDeferredError(PlaywrightUnavailableError):
+    """Raised fail-closed when cold browser launch is deferred under low free RAM."""
 
 
 class BrowserSessionError(SSRFViolationError):
@@ -168,7 +176,12 @@ async def _maybe_await(res: Any) -> Any:
 class PlaywrightBrowserController:
     """Consolidated single-profile stealth Playwright controller with SSRF proxy, priority lock & idle reaper."""
 
-    def __init__(self, idle_ttl_seconds: float = DEFAULT_BROWSER_IDLE_TTL_SECONDS) -> None:
+    def __init__(
+        self,
+        idle_ttl_seconds: float = DEFAULT_BROWSER_IDLE_TTL_SECONDS,
+        min_browser_free_ram_mb: int = DEFAULT_MIN_BROWSER_FREE_RAM_MB,
+        browser_tier_mode: Literal["auto", "chrome", "chromium"] = DEFAULT_BROWSER_TIER_MODE,
+    ) -> None:
         self._pages: Dict[str, Any] = {}
         self._session_last_used: Dict[str, float] = {}
         self._session_aria_selectors: Dict[str, Dict[str, str]] = {}
@@ -179,6 +192,10 @@ class PlaywrightBrowserController:
         self._job_handle: Optional[int] = None
         self._confined_pids: List[int] = []
         self._idle_ttl_seconds: float = float(idle_ttl_seconds)
+        self._min_browser_free_ram_mb: int = max(64, int(min_browser_free_ram_mb))
+        self._browser_tier_mode: Literal["auto", "chrome", "chromium"] = browser_tier_mode
+        self._ram_cache_ts: float = -_RAM_CHECK_CACHE_TTL_SECONDS
+        self._cached_avail_ram_mb: Optional[int] = None
         self._last_activity_at: float = time.monotonic()
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -249,7 +266,7 @@ class PlaywrightBrowserController:
         self._active_browser_ops += 1
         self._last_activity_at = time.monotonic()
         try:
-            yield await self._ensure_browser()
+            yield await self._ensure_browser(priority=priority)
         finally:
             self._active_browser_ops = max(0, self._active_browser_ops - 1)
             self._last_activity_at = time.monotonic()
@@ -283,7 +300,36 @@ class PlaywrightBrowserController:
         await self.close()
         return True
 
-    async def _ensure_browser(self) -> Any:
+    def apply_scraping_config(self, scraping_cfg: Mapping[str, Any]) -> None:
+        """Apply validated scraping config limits (idle TTL, free RAM guard, browser tier mode)."""
+        idle_ttl = scraping_cfg.get("browser_idle_ttl_seconds")
+        if isinstance(idle_ttl, int | float) and not isinstance(idle_ttl, bool) and float(idle_ttl) >= 5.0:
+            self._idle_ttl_seconds = float(idle_ttl)
+        min_ram = scraping_cfg.get("min_browser_free_ram_mb")
+        if isinstance(min_ram, int | float) and not isinstance(min_ram, bool) and int(min_ram) >= 64:
+            self._min_browser_free_ram_mb = int(min_ram)
+        tier_mode = scraping_cfg.get("browser_tier_mode")
+        if tier_mode in ("auto", "chrome", "chromium"):
+            self._browser_tier_mode = tier_mode
+
+    def _check_ram_budget_for_cold_launch(self, priority: Literal["release_critical", "normal"]) -> None:
+        if self._browser is not None or priority == "release_critical":
+            return
+        now = time.monotonic()
+        if self._cached_avail_ram_mb is None or (now - self._ram_cache_ts) >= _RAM_CHECK_CACHE_TTL_SECONDS:
+            self._cached_avail_ram_mb = int(psutil.virtual_memory().available // (1024 * 1024))
+            self._ram_cache_ts = now
+        if self._cached_avail_ram_mb < self._min_browser_free_ram_mb:
+            raise BrowserMemoryDeferredError(
+                f"Cold browser launch deferred: available RAM {self._cached_avail_ram_mb} MB "
+                f"< minimum {self._min_browser_free_ram_mb} MB."
+            )
+
+    async def _ensure_browser(
+        self,
+        *,
+        priority: Literal["release_critical", "normal"] = "normal",
+    ) -> Any:
         async with self._get_lock():
             if self._browser is not None:
                 is_connected_fn = getattr(self._browser, "is_connected", None)
@@ -292,6 +338,7 @@ class PlaywrightBrowserController:
                 else:
                     self._last_activity_at = time.monotonic()
                     return self._browser
+            self._check_ram_budget_for_cold_launch(priority)
             try:
                 pw_async = importlib.import_module("playwright.async_api")
             except ImportError as exc:
@@ -313,6 +360,7 @@ class PlaywrightBrowserController:
                     self._playwright,
                     headless=True,
                     proxy_config=proxy_cfg,
+                    tier_mode=self._browser_tier_mode,
                 )
             except Exception:
                 h_job, pids = track_and_confine_new_children(before_pids)

@@ -46,7 +46,9 @@ def _ingestion_port() -> SchedulerIngestionPort:
 
 def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
     """Open a managed persistence transaction via SchedulerMarketStorePort."""
-    return _market_store().open_tx(read_only=read_only)
+    if read_only:
+        return _market_store().open_tx(read_only=True)
+    return _market_store().open_deferred_tx()
 
 
 class MarketDataScheduler:

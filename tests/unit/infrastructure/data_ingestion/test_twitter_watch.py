@@ -302,3 +302,41 @@ class TestTwitterWatchScraper:
         assert isinstance(quarantined, dict)
         assert str(s1) in quarantined
         assert str(s2) not in quarantined
+
+    def test_custom_quarantine_ttl_hours(self, tmp_path):
+        import monika.infrastructure.data_ingestion.scrapers.social.twitter_watch as tw_mod
+
+        tw_mod.set_default_twitter_quarantine_ttl_hours(12)
+        try:
+            default_ttl_scraper = TwitterWatchScraper()
+            assert default_ttl_scraper._quarantine_ttl_seconds == 12 * 3600.0
+        finally:
+            tw_mod.set_default_twitter_quarantine_ttl_hours(6)
+
+        custom_scraper = TwitterWatchScraper(quarantine_ttl_hours=2)
+        _setup_scraper_dirs(custom_scraper, tmp_path)
+        assert custom_scraper._quarantine_ttl_seconds == 2 * 3600.0
+
+    def test_afetch_latest_tweets_handles_browser_memory_deferred(self, tmp_path):
+        from monika.infrastructure.browser.playwright_controller import BrowserMemoryDeferredError
+
+        s1 = tmp_path / "twitter_session_ok.json"
+        s1.write_text('[{"name": "auth_token", "value": "good", "domain": ".twitter.com"}]', encoding="utf-8")
+
+        class _DeferredCtrl:
+            @asynccontextmanager
+            async def acquire_browser(self, *, priority: str = "normal"):
+                raise BrowserMemoryDeferredError("RAM below 350 MB")
+                yield None
+
+        scraper = TwitterWatchScraper()
+        _setup_scraper_dirs(scraper, tmp_path)
+        scraper.rotation_state_file.write_text(json.dumps({"available": [str(s1)], "used": []}), encoding="utf-8")
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.get_playwright_browser_controller",
+            return_value=_DeferredCtrl(),
+        ):
+            tweets = asyncio.run(scraper.afetch_latest_tweets())
+
+        assert tweets == []
+        assert scraper.last_fetch_status == "deferred_low_ram"

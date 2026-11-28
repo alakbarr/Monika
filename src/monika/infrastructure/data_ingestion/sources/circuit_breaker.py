@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from monika.core.container import (
@@ -18,6 +19,7 @@ from monika.core.container import (
     resolve_container_singleton,
 )
 from monika.core.primitives import clock
+from monika.core.validation.market_calendar import is_forex_market_closed
 
 logger = logging.getLogger("TradingAgent.DataSources.CircuitBreaker")
 
@@ -64,6 +66,13 @@ class DataFeedCircuitBreaker(metaclass=ContainerSingletonMeta):
         "sentiment": 7200.0,
         "market_quotes": 300.0,
     }
+    WEEKEND_EXEMPT_MARKET_FEEDS: frozenset[str] = frozenset({"mt5_ticks", "market_quotes", "sentiment"})
+
+    @classmethod
+    def _is_expected_market_closure(cls, feed_key: str, now_ts: float) -> bool:
+        if feed_key not in cls.WEEKEND_EXEMPT_MARKET_FEEDS:
+            return False
+        return is_forex_market_closed(datetime.fromtimestamp(now_ts, tz=timezone.utc))
 
     def __init__(self, custom_ttls: Optional[Dict[str, float]] = None):
         self.ttls = dict(self.DEFAULT_TTLS)
@@ -118,11 +127,13 @@ class DataFeedCircuitBreaker(metaclass=ContainerSingletonMeta):
 
             now_ts = now if now is not None else _now_epoch()
             age = max(0.0, now_ts - feed.last_heartbeat) if feed.last_heartbeat else float("inf")
-            stale = age > feed.ttl_seconds
+            market_closed = self._is_expected_market_closure(key, now_ts)
+            stale = False if market_closed else age > feed.ttl_seconds
             return {
                 "name": key,
                 "registered": True,
                 "stale": stale,
+                "market_closed": market_closed,
                 "age_seconds": round(age, 2),
                 "ttl_seconds": feed.ttl_seconds,
                 "last_heartbeat": feed.last_heartbeat,
@@ -136,10 +147,12 @@ class DataFeedCircuitBreaker(metaclass=ContainerSingletonMeta):
         """Check if feed_name is older than its TTL or max_age_seconds."""
         key = feed_name.strip().lower()
         with self._lock:
+            now_ts = now if now is not None else _now_epoch()
+            if self._is_expected_market_closure(key, now_ts):
+                return False
             feed = self._feeds.get(key)
             if not feed or feed.last_heartbeat is None:
                 return True
-            now_ts = now if now is not None else _now_epoch()
             threshold = max_age_seconds if max_age_seconds is not None else feed.ttl_seconds
             return max(0.0, now_ts - feed.last_heartbeat) > threshold
 
@@ -219,9 +232,11 @@ class DataFeedCircuitBreaker(metaclass=ContainerSingletonMeta):
         with self._lock:
             for name, feed in self._feeds.items():
                 age = max(0.0, now_ts - feed.last_heartbeat) if feed.last_heartbeat else float("inf")
-                is_stale = age > feed.ttl_seconds
+                market_closed = self._is_expected_market_closure(name, now_ts)
+                is_stale = False if market_closed else age > feed.ttl_seconds
                 results[name] = {
                     "stale": is_stale,
+                    "market_closed": market_closed,
                     "age_seconds": round(age, 2),
                     "ttl_seconds": feed.ttl_seconds,
                     "tripped": feed.tripped,

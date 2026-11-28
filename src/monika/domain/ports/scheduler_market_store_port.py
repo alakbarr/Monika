@@ -49,6 +49,10 @@ class SchedulerMarketStorePort(Protocol):
         """Open a managed async transaction context."""
         ...
 
+    def open_deferred_tx(self) -> AsyncContextManager[object]:
+        """Open an unlocked deferred async session for HTTP-interleaved macro fetchers."""
+        ...
+
     async def commit_tx(self, tx: object, *, label: str = "") -> None:
         """Commit `tx` through managed write helpers."""
         ...
@@ -96,6 +100,25 @@ class SchedulerMarketStorePort(Protocol):
     ) -> list[dict[str, object]]: ...
 
     async def get_latest_calendar_fetched_at(self, *, tx: object) -> Optional[datetime]: ...
+
+    async def get_latest_fedwatch_fetched_at(self, *, tx: object) -> Optional[datetime]: ...
+
+    async def count_upcoming_high_impact_calendar(
+        self,
+        *,
+        min_time: datetime,
+        min_fetched_at: Optional[datetime] = None,
+        tx: object,
+    ) -> int: ...
+
+    async def get_next_high_impact_calendar_time(
+        self,
+        *,
+        now: datetime,
+        lookback_seconds: float = 0.0,
+        include_released: bool = False,
+        tx: object,
+    ) -> Optional[datetime]: ...
 
     async def has_high_impact_calendar_near(
         self,

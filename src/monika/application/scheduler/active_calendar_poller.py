@@ -27,8 +27,10 @@ def _ingestion_port() -> SchedulerIngestionPort:
     return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
 
 
-def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+def get_session(*, read_only: bool = False, deferred: bool = False) -> AsyncContextManager[Any]:
     """Open a managed persistence transaction via SchedulerMarketStorePort."""
+    if deferred:
+        return _market_store().open_deferred_tx()
     return _market_store().open_tx(read_only=read_only)
 
 
@@ -48,15 +50,36 @@ class ActiveCalendarPoller:
     def __init__(self, settings: dict):
         self.settings = settings
         self.running = False
+        self._stop_event = asyncio.Event()
         self.poll_interval = 15  # seconds
         self.active_polling_tasks = set()
         self._background_tasks: set[asyncio.Task] = set()
         self._news_watcher: Optional[Any] = None
         self._post_release_analyzer: Optional[Any] = None
 
+    async def _compute_next_sleep_seconds(self) -> float:
+        now = datetime.now(timezone.utc)
+        try:
+            async with get_session(read_only=True) as session:
+                next_event = await _market_store().get_next_high_impact_calendar_time(
+                    now=now, lookback_seconds=600.0, tx=session
+                )
+        except Exception as exc:
+            logger.debug(f"[ActiveCalendarPoller] Dynamic sleep lookup skipped: {exc}")
+            return 30.0
+        if next_event is None:
+            return 900.0
+        if next_event.tzinfo is None:
+            next_event = next_event.replace(tzinfo=timezone.utc)
+        delta = (next_event - now).total_seconds()
+        if delta <= 900.0:
+            return 30.0
+        return min(delta - 60.0, 900.0)
+
     async def start(self):
         self.running = True
-        logger.info("ActiveCalendarPoller started. Monitoring schedule every 30s.")
+        self._stop_event.clear()
+        logger.info("ActiveCalendarPoller started. Monitoring schedule dynamically.")
         try:
             await self.ensure_calendar_freshness()
         except Exception as e:
@@ -68,13 +91,18 @@ class ActiveCalendarPoller:
             except Exception as e:
                 logger.error(f"Error checking schedule: {e}")
 
+            sleep_seconds = await self._compute_next_sleep_seconds()
             try:
-                await asyncio.sleep(30)
+                await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
+                break
+            except asyncio.TimeoutError:
+                logging.getLogger("monika.suppressed").debug("suppressed")
             except asyncio.CancelledError:
                 break
 
     def stop(self):
         self.running = False
+        self._stop_event.set()
         logger.info("ActiveCalendarPoller stopped.")
 
     async def _check_schedule(self):
@@ -84,7 +112,7 @@ class ActiveCalendarPoller:
         # Don't poll for events older than 10 minutes (safety boundary)
         max_time = now - timedelta(minutes=10)
 
-        async with get_session() as session:
+        async with get_session(read_only=True) as session:
             pending_events = await _market_store().list_pending_high_impact_calendar(
                 min_time=max_time,
                 max_time=target_time,
@@ -134,7 +162,7 @@ class ActiveCalendarPoller:
             # Aggressive polling window: 4 minutes from event release time
             end_time = datetime.now(timezone.utc) + timedelta(minutes=4)
 
-            async with get_session() as session:
+            async with get_session(read_only=True) as session:
                 db_events = await _market_store().list_high_impact_calendar_at(
                     event_time=event_time,
                     tx=session,
@@ -288,7 +316,7 @@ class ActiveCalendarPoller:
 
                 async def _run_macro_trigger(name: str):
                     try:
-                        async with get_session() as bg_session:
+                        async with get_session(deferred=True) as bg_session:
                             router: Any = _ingestion_port().create_macro_fetcher(
                                 "macro_trigger_router", bg_session, settings=self.settings
                             )
@@ -304,23 +332,35 @@ class ActiveCalendarPoller:
                 r_task.add_done_callback(self._background_tasks.discard)
 
     async def ensure_calendar_freshness(self, max_age_hours: float = 6.0) -> bool:
-        """Verifies calendar freshness. If older than max_age_hours, proactively refreshes."""
-        async with get_session() as session:
-            max_fetched = await _market_store().get_latest_calendar_fetched_at(tx=session)
-            now = datetime.now(timezone.utc)
+        """Verifies calendar freshness. If older than max_age_hours and no upcoming events exist, proactively refreshes."""
+        now = datetime.now(timezone.utc)
+        stale_cutoff = now - timedelta(hours=max_age_hours)
+        async with get_session(read_only=True) as session:
+            store = _market_store()
+            max_fetched = await store.get_latest_calendar_fetched_at(tx=session)
             if max_fetched is not None and max_fetched.tzinfo is None:
                 max_fetched = max_fetched.replace(tzinfo=timezone.utc)
-            if not max_fetched or (now - max_fetched).total_seconds() > max_age_hours * 3600:
+            if max_fetched is not None and (now - max_fetched).total_seconds() <= max_age_hours * 3600:
+                return False
+            upcoming_fresh = await store.count_upcoming_high_impact_calendar(
+                min_time=now,
+                min_fetched_at=stale_cutoff,
+                tx=session,
+            )
+            if upcoming_fresh >= 1:
                 logger.info(
-                    f"[ActiveCalendarPoller] Calendar data is older than {max_age_hours}h. Proactively refreshing..."
+                    "[ActiveCalendarPoller] Skipping duplicate calendar scrape — %d fresh upcoming high-impact events in DB.",
+                    upcoming_fresh,
                 )
-                from monika.application.scheduler.scraper_runner import ScraperRunner
+                return False
 
-                runner = ScraperRunner(settings=self.settings)
-                try:
-                    res_dict = await runner.refresh_calendar()
-                    logger.info(f"[ActiveCalendarPoller] Proactively refreshed calendar: {res_dict}")
-                    return True
-                finally:
-                    runner.stop()
-        return False
+        logger.info(f"[ActiveCalendarPoller] Calendar data is older than {max_age_hours}h. Proactively refreshing...")
+        from monika.application.scheduler.scraper_runner import ScraperRunner
+
+        runner = ScraperRunner(settings=self.settings)
+        try:
+            res_dict = await runner.refresh_calendar()
+            logger.info(f"[ActiveCalendarPoller] Proactively refreshed calendar: {res_dict}")
+            return True
+        finally:
+            runner.stop()

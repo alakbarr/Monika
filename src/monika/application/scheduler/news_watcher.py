@@ -31,8 +31,10 @@ def _market_store() -> SchedulerMarketStorePort:
     return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
 
 
-def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
+def get_session(*, read_only: bool = False, deferred: bool = False) -> AsyncContextManager[Any]:
     """Open a managed persistence transaction via SchedulerMarketStorePort."""
+    if deferred:
+        return _market_store().open_deferred_tx()
     return _market_store().open_tx(read_only=read_only)
 
 
@@ -224,7 +226,7 @@ class NewsWatcher:
             except Exception as e:
                 logger.error(f"PositionGuardian error: {e}")
 
-        async with get_session() as session:
+        async with get_session(read_only=True) as session:
             new_items = await self._fetch_new_news(session)
 
         if not new_items:
@@ -268,7 +270,7 @@ class NewsWatcher:
                     )
                     processor = getattr(self, "_news_processor", None) or NewsDigestProcessor(self.settings)
                     self._news_processor = processor
-                    async with get_session() as session:
+                    async with get_session(deferred=True) as session:
                         budget_paused = False
                         try:
                             budget_paused = await _market_store().is_ai_budget_paused(
@@ -292,7 +294,7 @@ class NewsWatcher:
                                     f"[NewsWatcher] News classification timed out after {classify_timeout:.0f}s"
                                 )
 
-            async with get_session() as session:
+            async with get_session(read_only=True) as session:
                 item_ids = [int(n.id) for n in new_items if getattr(n, "id", None)]
                 urls = [str(n.url) for n in new_items if getattr(n, "url", None)]
                 classified: list[Any] = await _market_store().fetch_news_by_ids_or_urls(

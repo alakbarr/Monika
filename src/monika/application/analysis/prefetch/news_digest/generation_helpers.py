@@ -146,11 +146,17 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
             "priced_in_signal": self._compute_quick_priced_in(all_significant, theme_counts),
         }
 
-    async def _build_structured_metadata(self, session: Any, all_significant: Sequence[Any] | list) -> str:
+    async def _build_structured_metadata(
+        self, session: Any, all_significant: Sequence[Any] | list, *, metadata_dict: Optional[dict] = None
+    ) -> str:
         """Build structured metadata block for agent consumption."""
         import json
 
-        metadata = await self._build_structured_metadata_dict(session, all_significant)
+        metadata = (
+            metadata_dict
+            if metadata_dict is not None
+            else await self._build_structured_metadata_dict(session, all_significant)
+        )
         return f"```digest_metadata\n{json.dumps(metadata, indent=2)}\n```\n\n"
 
     def _extract_prior_metadata(self, text: str) -> dict:
@@ -362,17 +368,24 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
         now = clock.now()
         since = now - timedelta(hours=12)
         major_assets = ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC"]
+        counts_by_currency: Dict[str, int] = {}
+        if macro_port is not None:
+            if hasattr(macro_port, "count_high_breaking_news_by_currency"):
+                counts_by_currency = await macro_port.count_high_breaking_news_by_currency(
+                    since=since, end_time=now, currencies=major_assets
+                )
+            else:
+                for cur in major_assets:
+                    b_cnt = await macro_port.count_news_items_by_impact(
+                        since=since, end_time=now, impact="BREAKING", currency=cur
+                    )
+                    h_cnt = await macro_port.count_news_items_by_impact(
+                        since=since, end_time=now, impact="HIGH", currency=cur
+                    )
+                    counts_by_currency[cur] = b_cnt + h_cnt
         missing = []
         for cur in major_assets:
-            cnt = 0
-            if macro_port is not None:
-                b_cnt = await macro_port.count_news_items_by_impact(
-                    since=since, end_time=now, impact="BREAKING", currency=cur
-                )
-                h_cnt = await macro_port.count_news_items_by_impact(
-                    since=since, end_time=now, impact="HIGH", currency=cur
-                )
-                cnt = b_cnt + h_cnt
+            cnt = counts_by_currency.get(cur, 0)
             if cnt == 0 and f"{cur} Nuances" not in digest_text and f"{cur} Bias" not in digest_text:
                 missing.append(cur)
 

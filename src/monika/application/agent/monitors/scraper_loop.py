@@ -87,7 +87,7 @@ async def run_scraper_loop(agent: Any) -> None:
             if not should_wake_digest:
                 now_dt = datetime.now(timezone.utc)
                 since_dt = now_dt - timedelta(hours=2)
-                async with runtime_store.open_tx() as raw_session:
+                async with runtime_store.open_tx(read_only=True) as raw_session:
                     should_wake_digest = await runtime_store.has_unscored_news_items(
                         since=since_dt,
                         until=now_dt,
@@ -101,10 +101,11 @@ async def run_scraper_loop(agent: Any) -> None:
                 async with runtime_store.open_tx() as raw_session:
                     session: Any = raw_session
                     await processor.classify_unscored_news(session, hours_back=2)
-                    cycle_count += 1
-                    if cycle_count % 2 == 0:
-                        logger.info(f"Running Stage 2 News Digest (cycle {cycle_count})")
-                        await processor.create_news_digest(session, hours_back=12)
+                cycle_count += 1
+                if cycle_count % 2 == 0:
+                    logger.info(f"Running Stage 2 News Digest (cycle {cycle_count})")
+                    async with runtime_store.open_tx() as digest_session:
+                        await processor.create_news_digest(digest_session, hours_back=12)
         except Exception as e:
             logger.error(f"Scraper loop error (non-fatal): {e}")
 

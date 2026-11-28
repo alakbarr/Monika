@@ -274,7 +274,7 @@ async def test_lifecycle_signal_handlers_start_and_shutdown(tmp_path, monkeypatc
         agent4.task_registry = MagicMock()
         agent4.task_registry.register.side_effect = [RuntimeError("reg fail")] + [MagicMock() for _ in range(50)]
         agent4.task_registry.create_asyncio_task.side_effect = lambda _d: asyncio.create_task(_done_soon())
-        agent4.market_data_scheduler = SimpleNamespace(start=_done_soon, stop=AsyncMock())
+        agent4.market_data_scheduler = SimpleNamespace(start=_done_soon, stop=AsyncMock(), _stop_event=asyncio.Event())
         agent4.macro_data_scheduler = SimpleNamespace(start=_done_soon, stop=lambda: _done_soon())
         agent4.edge_strategy_runner = SimpleNamespace(
             start=_done_soon, stop=MagicMock(side_effect=RuntimeError("stop err"))

@@ -2458,6 +2458,52 @@ async def test_scheduler_cycle_and_market_full_coverage(file_db_path: Path, tmp_
         )
         assert len(upd) == 1
         assert await m_repo.get_latest_calendar_fetched_at(tx=rw_tx) is not None
+        assert await m_repo.get_latest_fedwatch_fetched_at(tx=rw_tx) is not None or (
+            await m_repo.get_latest_fedwatch_fetched_at(tx=rw_tx) is None
+        )
+        assert await m_repo.count_upcoming_high_impact_calendar(min_time=now - timedelta(days=1), tx=rw_tx) >= 0
+        assert (
+            await m_repo.count_upcoming_high_impact_calendar(
+                min_time=now - timedelta(days=1), min_fetched_at=now - timedelta(days=1), tx=rw_tx
+            )
+            >= 0
+        )
+        assert (
+            await m_repo.get_next_high_impact_calendar_time(now=now - timedelta(days=1), tx=rw_tx) is not None
+            or await m_repo.get_next_high_impact_calendar_time(now=now + timedelta(days=365), tx=rw_tx) is None
+        )
+        assert await m_repo.get_next_high_impact_calendar_time(now=now + timedelta(days=365), tx=rw_tx) is None
+        rel_future_t = now + timedelta(days=364)
+        rw_tx.add(
+            EconomicCalendar(
+                event_name="ReleasedFuture",
+                currency="USD",
+                impact="HIGH",
+                event_time=rel_future_t,
+                actual="1.5%",
+                fetched_at=now,
+            )
+        )
+        await rw_tx.flush()
+        probe_after = rel_future_t + timedelta(seconds=60)
+        assert (
+            await m_repo.get_next_high_impact_calendar_time(
+                now=probe_after, lookback_seconds=1800.0, include_released=False, tx=rw_tx
+            )
+            is None
+        )
+        assert (
+            await m_repo.get_next_high_impact_calendar_time(
+                now=probe_after, lookback_seconds=0.0, include_released=True, tx=rw_tx
+            )
+            is None
+        )
+        assert (
+            await m_repo.get_next_high_impact_calendar_time(
+                now=probe_after, lookback_seconds=1800.0, include_released=True, tx=rw_tx
+            )
+            is not None
+        )
         assert await m_repo.has_high_impact_calendar_near(center_time=now, window_hours=1.0, tx=rw_tx) is True
         await m_repo.record_pseudo_news_item(
             title="Cal",

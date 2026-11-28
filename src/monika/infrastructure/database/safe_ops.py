@@ -36,6 +36,21 @@ async def _safe_expunge_all(session: AsyncSession) -> None:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
 
+def session_in_sync_transaction(session: Optional[AsyncSession]) -> bool:
+    """Return True if session exposes a synchronous in_transaction() returning True."""
+    in_tx_fn = getattr(session, "in_transaction", None)
+    return callable(in_tx_fn) and not inspect.iscoroutinefunction(in_tx_fn) and (in_tx_fn() is True)
+
+
+async def rollback_if_unowned_tx(session: Optional[AsyncSession], *, was_in_tx: bool) -> None:
+    """Roll back only an implicit read snapshot opened by this helper, never a caller tx."""
+    if not was_in_tx and session is not None and session_in_sync_transaction(session):
+        try:
+            await session.rollback()
+        except Exception:
+            logger.debug("Implicit read-snapshot rollback skipped")
+
+
 async def safe_db_op(
     session: AsyncSession,
     operation: Callable,

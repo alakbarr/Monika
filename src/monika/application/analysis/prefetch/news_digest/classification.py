@@ -32,9 +32,10 @@ from monika.application.analysis.prefetch.news_digest.constants import (
 from monika.application.analysis.prefetch.news_digest.helpers import (
     _format_news_item_for_prompt,
     _is_zero_based_series,
-    _jaccard_title_similarity,
+    _jaccard_similarity_from_tokens,
     _keyword_fallback_classify,
     _resolve_item_index,
+    _tokenize_title_for_jaccard,
 )
 
 
@@ -88,13 +89,15 @@ class NewsClassificationComponent(_NewsDigestBase):
             return 0
 
         recent_titles = await self._get_recent_classified_titles(session, hours=12)
+        recent_title_tokens = [_tokenize_title_for_jaccard(seen_t) for seen_t in recent_titles]
         relevant_items, irrelevant_items = [], []
         for item in news_items:
             is_relevant = self._is_potentially_relevant(item.title, item.summary)
             is_duplicate = False
             if is_relevant:
-                for seen_t in recent_titles:
-                    if _jaccard_title_similarity(item.title or "", seen_t) > 0.75:
+                item_tok = _tokenize_title_for_jaccard(item.title or "")
+                for seen_tok in recent_title_tokens:
+                    if _jaccard_similarity_from_tokens(item_tok, seen_tok) > 0.75:
                         is_duplicate = True
                         break
 

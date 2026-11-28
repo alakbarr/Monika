@@ -474,17 +474,34 @@ class AgentBuilderComponent:
                     except Exception as ex:
                         logger.warning(f"Error applying ConfigManager scheduler update: {ex}")
 
+        def _apply_scraping_runtime(scraping_payload: Any) -> None:
+            if not isinstance(scraping_payload, dict) or not scraping_payload:
+                return
+            try:
+                from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+                resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).configure_browser_runtime(scraping_payload)
+            except Exception as ex:
+                logger.debug(f"Scraping runtime config note: {ex}")
+
+        _apply_scraping_runtime(self.settings.get("scraping"))
+
+        def _on_config_scraping_update(payload: dict):
+            _apply_scraping_runtime(payload)
+
         def _on_config_all_update(payload: dict):
             if isinstance(payload, dict):
                 with self._settings_lock:
                     self.settings.clear()
                     self.settings.update(payload)
+                _apply_scraping_runtime(payload.get("scraping"))
                 mt5_cli = getattr(self, "mt5_client", None)
                 if mt5_cli is not None and hasattr(mt5_cli, "_broker_utc_offset_seconds"):
                     mt5_cli._broker_utc_offset_seconds = None
 
         self.config_manager.subscribe("risk", _on_config_risk_update)
         self.config_manager.subscribe("scheduler", _on_config_scheduler_update)
+        self.config_manager.subscribe("scraping", _on_config_scraping_update)
         self.config_manager.subscribe("all", _on_config_all_update)
 
         # Wire EventBus subscribers for sub-second reactive protection & live observability

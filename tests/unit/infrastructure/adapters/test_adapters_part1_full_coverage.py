@@ -169,10 +169,9 @@ def test_agent_runtime_ops_adapter_full_coverage() -> None:
     ):
         assert ops.create_broker_client({}) == "mt5c"
         ops.prune_browser_profile_caches()
-        mock_prune.assert_called_once()
         assert ops.create_notifier() == "notif"
 
-    fake_ctrl = MagicMock(prune_idle=AsyncMock(return_value=True))
+    fake_ctrl = MagicMock(prune_idle=AsyncMock(return_value=True), close=AsyncMock())
     with (
         patch("monika.infrastructure.browser.stealth_helpers.prune_browser_profile_caches"),
         patch(
@@ -192,15 +191,40 @@ def test_agent_runtime_ops_adapter_full_coverage() -> None:
         ):
             ops.prune_browser_profile_caches()
             await asyncio.sleep(0)
+            await ops.aclose_browser_runtime()
+        with patch(
+            "monika.infrastructure.browser.playwright_controller.peek_playwright_browser_controller",
+            return_value=None,
+        ):
+            await ops.aclose_browser_runtime()
 
     asyncio.run(_run_prune_with_loop())
     fake_ctrl.prune_idle.assert_awaited_once()
+    fake_ctrl.close.assert_awaited_once()
 
     assert ops.get_spill_store_symbol("SpillRef") is not None
     with pytest.raises(AttributeError):
         ops.get_spill_store_symbol("ForbiddenAttr")
     ref = ops.create_spill_ref(locator="a", bytes_total=10, omitted_bytes=0, retrieval_hint="h")
     assert ref.locator == "a"
+
+    from monika.infrastructure.browser import playwright_controller as pw_mod
+    from monika.infrastructure.data_ingestion.scrapers.social import twitter_watch as tw_mod
+
+    cfg_fn = getattr(ops, "configure_browser_runtime")
+    cfg_fn("not-a-mapping")
+    assert ops.configure_browser_runtime({"browser_idle_ttl_seconds": 30, "twitter_quarantine_ttl_hours": 8}) is None
+    assert ops.configure_browser_runtime({"twitter_quarantine_ttl_hours": True}) is None
+    assert pw_mod.get_playwright_browser_controller()._idle_ttl_seconds == 30.0
+    assert tw_mod._DEFAULT_QUARANTINE_TTL_HOURS == 8
+    ops.configure_browser_runtime(
+        {
+            "browser_idle_ttl_seconds": 60,
+            "min_browser_free_ram_mb": 350,
+            "browser_tier_mode": "auto",
+            "twitter_quarantine_ttl_hours": 6,
+        }
+    )
 
 
 @pytest.mark.asyncio

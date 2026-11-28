@@ -237,7 +237,8 @@ class TestCycleScheduler:
         mock_cbw.return_value.fetch_all = AsyncMock(return_value={"expectations": {}, "yields": {}})
 
         scheduler = CycleScheduler(settings)
-        res = await scheduler._refresh_data_sources()
+        with patch("monika.application.scheduler.macro_data_scheduler.is_forex_market_closed", return_value=False):
+            res = await scheduler._refresh_data_sources()
 
         assert res["vix"]["saved"] == 5
         assert res["fred"]["10Y"] == 1

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -527,6 +527,30 @@ class SqlAlchemyMacroDataRepository:
         if currency is not None:
             stmt = stmt.where(NewsItem.currency_tags.contains(currency))
         return int((await self._session.execute(stmt)).scalar_one_or_none() or 0)
+
+    async def count_high_breaking_news_by_currency(
+        self, since: datetime, end_time: datetime, currencies: Sequence[str]
+    ) -> Dict[str, int]:
+        """Count BREAKING and HIGH impact news items per currency tag in one query."""
+        counts: Dict[str, int] = dict.fromkeys(currencies, 0)
+        if not counts:
+            return counts
+
+        from monika.infrastructure.database.models import NewsItem
+
+        stmt = select(NewsItem.currency_tags).where(
+            NewsItem.fetched_at >= since,
+            NewsItem.fetched_at <= end_time,
+            NewsItem.impact.in_(["BREAKING", "HIGH"]),
+            NewsItem.currency_tags.is_not(None),
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        for raw_tags in rows:
+            tags = raw_tags or ""
+            for cur in counts:
+                if cur in tags:
+                    counts[cur] += 1
+        return counts
 
     async def get_recent_breaking_news_items(
         self, since: datetime, exclude_id: Optional[int] = None

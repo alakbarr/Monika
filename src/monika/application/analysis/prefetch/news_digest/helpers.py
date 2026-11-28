@@ -8,7 +8,8 @@ Text normalization, similarity, numeric claim parsing, and classification helper
 
 from __future__ import annotations
 
-import re
+from collections.abc import Set as AbstractSet
+from functools import lru_cache
 import re as _re
 import string as _string
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -29,36 +30,45 @@ from monika.application.analysis.prefetch.news_digest.constants import (
 )
 
 
-def _get_polarity_group(toks: set) -> Optional[str]:
+def _get_polarity_group(toks: AbstractSet[str]) -> Optional[str]:
     for group, words in _POLARITY_GROUPS.items():
         if toks & words:
             return group
     return None
 
 
-def _jaccard_title_similarity(title_a: str, title_b: str) -> float:
-    def _clean_tokens(title: str) -> set:
-        toks = set()
-        for raw in (title or "").lower().split():
-            clean = raw.strip(_string.punctuation)
-            if len(clean) > 3 or clean in _FINANCIAL_SHORT_TOKENS:
-                toks.add(clean)
-        return toks
+@lru_cache(maxsize=512)
+def _tokenize_title_for_jaccard(title: str) -> tuple[frozenset[str], Optional[str]]:
+    """Pre-tokenize title and extract semantic polarity group once for O(N) comparisons."""
+    toks: set[str] = set()
+    for raw in (title or "").lower().split():
+        clean = raw.strip(_string.punctuation)
+        if len(clean) > 3 or clean in _FINANCIAL_SHORT_TOKENS:
+            toks.add(clean)
+    frozen = frozenset(toks)
+    return frozen, (_get_polarity_group(frozen) if frozen else None)
 
-    tokens_a = _clean_tokens(title_a)
-    tokens_b = _clean_tokens(title_b)
+
+def _jaccard_similarity_from_tokens(
+    tok_a: tuple[frozenset[str], Optional[str]],
+    tok_b: tuple[frozenset[str], Optional[str]],
+) -> float:
+    tokens_a, grp_a = tok_a
+    tokens_b, grp_b = tok_b
     if not tokens_a or not tokens_b:
         return 0.0
-
-    # Polarity conflict guard: if titles have truly opposing semantic polarity, reject duplicate
-    grp_a = _get_polarity_group(tokens_a)
-    grp_b = _get_polarity_group(tokens_b)
     if grp_a and grp_b and grp_a != grp_b:
         return 0.0
-
     intersection = len(tokens_a & tokens_b)
     union = len(tokens_a | tokens_b)
     return intersection / union if union > 0 else 0.0
+
+
+def _jaccard_title_similarity(title_a: str, title_b: str) -> float:
+    return _jaccard_similarity_from_tokens(
+        _tokenize_title_for_jaccard(title_a),
+        _tokenize_title_for_jaccard(title_b),
+    )
 
 
 def _extract_numeric_claims(text: str) -> list[str]:
@@ -312,10 +322,12 @@ def _sanitize_ungrounded_tokens(text: str, ungrounded_tokens: Sequence[str]) -> 
 
 def _deduplicate_items_by_title(items: list, threshold: float = 0.78) -> list:
     unique = []
+    seen_tokens: list[tuple[frozenset[str], Optional[str]]] = []
     for item in items:
-        title = item.title or ""
-        if not any(_jaccard_title_similarity(title, (u.title or "")) > threshold for u in unique):
+        tok = _tokenize_title_for_jaccard(item.title or "")
+        if not any(_jaccard_similarity_from_tokens(tok, st) > threshold for st in seen_tokens):
             unique.append(item)
+            seen_tokens.append(tok)
     return unique
 
 

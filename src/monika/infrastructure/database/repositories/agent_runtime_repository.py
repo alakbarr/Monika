@@ -32,8 +32,16 @@ logger = logging.getLogger("Monika.Infrastructure.AgentRuntimeRepository")
 class SqlAlchemyAgentRuntimeRepository:
     """Concrete persistence repository backing `AgentRuntimeStorePort`."""
 
-    def open_tx(self) -> AsyncContextManager[object]:
-        return db_mod.get_session()
+    def open_tx(self, *, read_only: bool = False) -> AsyncContextManager[object]:
+        @asynccontextmanager
+        async def _scope() -> AsyncIterator[object]:
+            async with db_mod.get_session(read_only=read_only) as session:
+                try:
+                    yield session
+                finally:
+                    await safe_ops_mod.safe_expunge_all(session)
+
+        return _scope()
 
     @asynccontextmanager
     async def open_direct_tx(self) -> AsyncIterator[object]:

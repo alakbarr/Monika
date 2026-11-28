@@ -44,6 +44,8 @@ class NewsItem(Base):
     __table_args__ = (
         Index("idx_news_source_fetched", "source", "fetched_at"),
         Index("idx_news_url", "url"),
+        Index("idx_news_fetched_at", "fetched_at"),
+        Index("idx_news_impact_fetched", "impact", "fetched_at"),
     )
 
 
@@ -57,6 +59,8 @@ class NewsDigest(Base):
     period_hours: Mapped[int] = mapped_column(Integer)
     digest_text: Mapped[str] = mapped_column(Text)
     items_processed: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (Index("idx_news_digest_generated_at", "generated_at"),)
 
 
 class NewsDigestSlice(Base):

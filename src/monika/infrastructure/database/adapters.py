@@ -185,14 +185,13 @@ async def batch_save_news(session, news_list: List[ScrapedNews]) -> int:
     if vix_row and vix_row.close > 30.0:
         is_high_vix = True
 
-    # Bulk deduplikasi URL untuk menghindari N+1 query
+    # Bulk deduplikasi URL untuk menghindari N+1 query (chunked IN <= 500)
     candidate_urls = [n.url[:1000] for n in news_list if getattr(n, "url", None)]
-    existing_urls = set()
-    if candidate_urls:
-        existing_rows = (
-            (await session.execute(select(NewsItem.url).where(NewsItem.url.in_(candidate_urls)))).scalars().all()
-        )
-        existing_urls = set(existing_rows)
+    existing_urls: set[str] = set()
+    for start in range(0, len(candidate_urls), 500):
+        chunk = candidate_urls[start : start + 500]
+        existing_rows = (await session.execute(select(NewsItem.url).where(NewsItem.url.in_(chunk)))).scalars().all()
+        existing_urls.update(existing_rows)
 
     saved = 0
     for news in news_list:
@@ -330,7 +329,6 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
                     existing_lookup.setdefault((model.currency, model.event_name), []).append(model)
                 saved += 1
             else:
-                existing.fetched_at = now_utc
                 changed = False
                 if model.actual and model.actual != existing.actual:
                     existing.actual = model.actual
@@ -342,10 +340,11 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
                     existing.previous = model.previous
                     changed = True
                 if changed:
+                    existing.fetched_at = now_utc
                     updated += 1
 
-    # Catat metadata timestamp scraping kalender terakhir ke SystemConfig
-    if len(events) > 0:
+    # Catat metadata timestamp scraping kalender terakhir ke SystemConfig hanya bila ada mutasi
+    if saved > 0 or updated > 0:
         cfg = (
             await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
         ).scalar_one_or_none()
@@ -354,15 +353,13 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
         else:
             session.add(SystemConfig(key="last_calendar_fetch_at", value=now_utc.isoformat()))
 
-    if saved > 0 or updated > 0 or len(events) > 0:
         committed = await safe_commit(session, label="batch_save_calendar")
         if not committed:
             logger.warning(f"Failed to commit calendar batch (saved={saved}, updated={updated}); rolled back.")
             return 0
-        if saved > 0 or updated > 0:
-            logger.info(
-                f"Saved {saved} new calendar events (skipped/refreshed {len(events) - saved - updated} duplicates, updated {updated})"
-            )
+        logger.info(
+            f"Saved {saved} new calendar events (skipped/refreshed {len(events) - saved - updated} duplicates, updated {updated})"
+        )
 
     return saved
 
@@ -374,20 +371,23 @@ async def batch_save_tweets(session, tweets: List[ScrapedTweet]) -> int:
     candidate_urls = [t.url[:1000] for t in tweets if getattr(t, "url", None)]
     existing_urls: set[str] = set()
 
-    if candidate_urls:
-        res = await session.execute(select(NewsItem.url).where(NewsItem.url.in_(candidate_urls)))
+    for start in range(0, len(candidate_urls), 500):
+        chunk = candidate_urls[start : start + 500]
+        res = await session.execute(select(NewsItem.url).where(NewsItem.url.in_(chunk)))
         scalars_fn = getattr(res, "scalars", None)
+        chunk_found = False
         if callable(scalars_fn):
             scalars_res = scalars_fn()
             all_fn = getattr(scalars_res, "all", None)
             if callable(all_fn):
                 fetched = all_fn()
                 if isinstance(fetched, (list, tuple, set)):
-                    existing_urls = set(str(u) for u in fetched)
-        if not existing_urls and len(candidate_urls) == 1:
+                    existing_urls.update(str(u) for u in fetched)
+                    chunk_found = True
+        if not chunk_found and len(chunk) == 1:
             one_fn = getattr(res, "scalar_one_or_none", None)
             if callable(one_fn) and one_fn() is not None:
-                existing_urls.add(candidate_urls[0])
+                existing_urls.add(chunk[0])
 
     saved = 0
     for tweet in tweets:
@@ -411,11 +411,36 @@ async def batch_save_tweets(session, tweets: List[ScrapedTweet]) -> int:
 
 
 async def batch_save_fedwatch(session, meetings: List[FedMeeting]) -> int:
-    """Konversi dan simpan data probabilitas FedWatch secara batch."""
+    """Konversi dan simpan data probabilitas FedWatch secara batch (dedup per meeting_date + payload)."""
+    from sqlalchemy import select
+
+    from monika.infrastructure.database.models import FedWatchProbability
+
+    latest_by_date: dict[str, str] = {}
+    meeting_dates = list({getattr(m, "meeting_date", None) for m in meetings if getattr(m, "meeting_date", None)})
+    if meeting_dates:
+        res = await session.execute(
+            select(FedWatchProbability)
+            .where(FedWatchProbability.meeting_date.in_(meeting_dates))
+            .order_by(FedWatchProbability.fetched_at.desc(), FedWatchProbability.id.desc())
+        )
+        rows = res.scalars().all()
+        if isinstance(rows, (list, tuple)):
+            for row in rows:
+                m_date = getattr(row, "meeting_date", None)
+                if isinstance(m_date, str) and m_date not in latest_by_date:
+                    latest_by_date[m_date] = str(getattr(row, "probabilities_json", "") or "")
+
     saved = 0
     for meeting in meetings:
         models = fed_meeting_to_models(meeting)
         for model in models:
+            m_date = str(getattr(model, "meeting_date", "") or "")
+            p_json = str(getattr(model, "probabilities_json", "") or "")
+            if m_date and latest_by_date.get(m_date) == p_json:
+                continue
+            if m_date:
+                latest_by_date[m_date] = p_json
             session.add(model)
             saved += 1
 

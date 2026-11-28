@@ -31,9 +31,10 @@ from monika.application.analysis.prefetch.news_digest.constants import (
 from monika.application.analysis.prefetch.news_digest.helpers import (
     _deduplicate_items_by_title,
     _is_zero_based_series,
-    _jaccard_title_similarity,
+    _jaccard_similarity_from_tokens,
     _keyword_fallback_classify,
     _resolve_item_index,
+    _tokenize_title_for_jaccard,
 )
 
 from monika.application.analysis.prefetch.news_digest.verification_escalation import (
@@ -170,8 +171,9 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                     item_result["impact"] = "HIGH"
                     item_result["_downgraded_reason"] = "duplicate_breaking_in_db"
                 else:
+                    news_tok = _tokenize_title_for_jaccard(news_item.title or "")
                     is_similar_to_seen = any(
-                        _jaccard_title_similarity(news_item.title or "", seen_title) >= 0.5
+                        _jaccard_similarity_from_tokens(news_tok, _tokenize_title_for_jaccard(seen_title)) >= 0.5
                         for seen_title in seen_breaking_titles
                     )
                     if is_similar_to_seen:

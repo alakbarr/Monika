@@ -76,8 +76,10 @@ def test_circuit_breaker_manual_trip_and_reset():
 
 
 def test_evaluate_all_feeds_auto_trip():
+    from datetime import datetime, timezone
+
     breaker = DataFeedCircuitBreaker()
-    now = time.time()
+    now = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc).timestamp()
 
     # mt5_ticks: TTL 120s, set heartbeat 300s ago
     breaker.record_feed_heartbeat("mt5_ticks", timestamp=now - 300)
@@ -90,6 +92,27 @@ def test_evaluate_all_feeds_auto_trip():
     assert "fred" not in report["stale_critical"]
     assert breaker.is_tripped("mt5_ticks") is True
     assert breaker.is_tripped() is True
+
+
+def test_weekend_fx_closure_no_false_stale_trips():
+    from datetime import datetime, timezone
+
+    breaker = DataFeedCircuitBreaker(custom_ttls={"crypto_24_7": 120.0})
+    sat_noon = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc).timestamp()
+    breaker.record_feed_heartbeat("mt5_ticks", timestamp=sat_noon - 7200)
+    breaker.record_feed_heartbeat("crypto_24_7", timestamp=sat_noon - 7200)
+
+    mt5_status = breaker.check_feed("mt5_ticks", now=sat_noon)
+    assert mt5_status["stale"] is False
+    assert mt5_status["market_closed"] is True
+    assert breaker.is_feed_stale("mt5_ticks", now=sat_noon) is False
+    assert breaker.is_feed_stale("crypto_24_7", now=sat_noon) is True
+
+    report = breaker.evaluate_all_feeds(auto_trip=True, now=sat_noon)
+    assert "mt5_ticks" not in report["stale_critical"]
+    assert breaker.is_tripped("mt5_ticks") is False
+    assert "crypto_24_7" in report["stale_critical"]
+    assert breaker.is_tripped("crypto_24_7") is True
 
 
 def test_auto_reset_on_fresh_data():

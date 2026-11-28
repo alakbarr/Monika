@@ -14,6 +14,18 @@ class TestCFTCCOTFetcher:
         assert res == 0
 
     @pytest.mark.asyncio
+    @patch("monika.infrastructure.data_ingestion.sources.cftc_cot.fetch_with_retry", new_callable=AsyncMock)
+    async def test_fetch_all_skips_when_db_fresh_within_6_days(self, mock_retry):
+        sess = create_mock_async_session()
+        scalar_res = MagicMock()
+        scalar_res.scalar.return_value = 2
+        sess.execute = AsyncMock(return_value=scalar_res)
+        fetcher = CFTCCOTFetcher(sess, {"markets": {"gold": "088691", "gbp": "096742"}})
+        res = await fetcher.fetch_all()
+        assert res == 0
+        mock_retry.assert_not_awaited()
+
+    @pytest.mark.asyncio
     @patch(
         "monika.infrastructure.data_ingestion.sources.cftc_cot.fetch_with_retry",
         new_callable=AsyncMock,
@@ -234,6 +246,17 @@ class TestCFTCCOTFetcher:
         assert res == 0
         # Should stop after checking the 2 newest weeks instead of querying all 4
         assert mock_session.execute.call_count == 2
+
+    @pytest.mark.asyncio
+    @patch("monika.infrastructure.data_ingestion.sources.cftc_cot.asyncio.sleep", new_callable=AsyncMock)
+    async def test_fetch_all_tolerates_freshness_check_error(self, mock_sleep):
+        mock_session = create_mock_async_session()
+        mock_session.execute = AsyncMock(side_effect=RuntimeError("db freshness down"))
+        fetcher = CFTCCOTFetcher(mock_session, {"markets": {"gold": "088691"}})
+        fetcher._fetch_and_save = AsyncMock(return_value=0)
+        res = await fetcher.fetch_all()
+        assert res == 0
+        fetcher._fetch_and_save.assert_awaited_once()
 
     def test_macro_data_scheduler_formats_empty_timeout_error(self):
         from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler

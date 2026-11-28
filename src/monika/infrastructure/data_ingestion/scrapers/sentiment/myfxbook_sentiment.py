@@ -23,6 +23,10 @@ from monika.core.primitives import clock
 from monika.core.security.ssrf_guard import SSRFViolationError
 from monika.core.serialization import fast_json
 from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
+from monika.infrastructure.database.safe_ops import (
+    rollback_if_unowned_tx,
+    session_in_sync_transaction,
+)
 from monika.infrastructure.browser.stealth_helpers import run_coro_sync
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit
@@ -66,6 +70,7 @@ class MyFxBookSentimentFetcher:
     async def _read_fresh_cached_sentiment(self, cfg_key: str) -> Optional[dict]:
         if not self.session:
             return None
+        was_in_tx = session_in_sync_transaction(self.session)
         try:
             cached = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
@@ -80,6 +85,8 @@ class MyFxBookSentimentFetcher:
                     return cached_data
         except Exception as cache_err:
             logger.debug(f"MyFxBook cache check failed: {cache_err}")
+        finally:
+            await rollback_if_unowned_tx(self.session, was_in_tx=was_in_tx)
         return None
 
     def _parse_html(self, html: str) -> dict:

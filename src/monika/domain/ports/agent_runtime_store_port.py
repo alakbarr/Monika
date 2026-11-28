@@ -50,7 +50,7 @@ class SessionWalStorePort(Protocol):
 class AgentRuntimeStorePort(Protocol):
     """Typed persistence port for agent runtime loops, monitors, harness state, and startup checks."""
 
-    def open_tx(self) -> AsyncContextManager[object]:
+    def open_tx(self, *, read_only: bool = False) -> AsyncContextManager[object]:
         """Open a managed async transaction context."""
         ...
 

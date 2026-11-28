@@ -458,6 +458,14 @@ async def test_agent_builder_all_branches(monkeypatch: pytest.MonkeyPatch) -> No
         agent2.config_manager.publish("scheduler", {"analysis_cycle_hours": "6"})
         agent2.mt5_client = None
         agent2.config_manager.publish("all", _base_settings())
+        agent2.config_manager.publish("scraping", {"min_browser_free_ram_mb": 350})
+        ports["agent_runtime_ops_port"] = SimpleNamespace(
+            configure_browser_runtime=MagicMock(side_effect=RuntimeError("no ops"))
+        )
+        try:
+            agent2.config_manager.publish("scraping", {"min_browser_free_ram_mb": 350})
+        finally:
+            ports.pop("agent_runtime_ops_port", None)
         pre_exec.risk_gate = None
         # Also trigger _on_config_risk_update when rg was falsy at subscription time
         c_norg = ServiceContainer()

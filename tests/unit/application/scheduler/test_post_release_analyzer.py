@@ -140,3 +140,45 @@ class TestPostReleaseAnalyzer:
 
         assert self.analyzer.is_event_handled(999)
         assert self.analyzer._run_targeted_reanalysis.called
+
+    @pytest.mark.asyncio
+    async def test_compute_next_sleep_seconds_dynamic_ranges(self):
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        import monika.application.scheduler.post_release_analyzer as pra_mod
+
+        now_fixed = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+
+        class _TxCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, *_a):
+                return False
+
+        fake_store = SimpleNamespace(
+            open_tx=lambda **_kw: _TxCtx(),
+            get_next_high_impact_calendar_time=AsyncMock(return_value=None),
+        )
+        with (
+            patch.object(pra_mod.clock, "now", return_value=now_fixed.replace(tzinfo=None)),
+            patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        ):
+            assert await self.analyzer._compute_next_sleep_seconds() == 900.0
+            fake_store.get_next_high_impact_calendar_time.return_value = now_fixed + timedelta(seconds=600)
+            assert await self.analyzer._compute_next_sleep_seconds() == 120.0
+            assert fake_store.get_next_high_impact_calendar_time.call_args.kwargs["lookback_seconds"] == 1800.0
+            assert fake_store.get_next_high_impact_calendar_time.call_args.kwargs["include_released"] is True
+            fake_store.get_next_high_impact_calendar_time.return_value = now_fixed - timedelta(seconds=300)
+            assert await self.analyzer._compute_next_sleep_seconds() == 120.0
+            fake_store.get_next_high_impact_calendar_time.return_value = (now_fixed + timedelta(seconds=930)).replace(
+                tzinfo=None
+            )
+            assert await self.analyzer._compute_next_sleep_seconds() == 870.0
+            fake_store.get_next_high_impact_calendar_time.return_value = now_fixed + timedelta(seconds=3600)
+            assert await self.analyzer._compute_next_sleep_seconds() == 900.0
+
+        with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("store err")):
+            assert await self.analyzer._compute_next_sleep_seconds() == 120.0

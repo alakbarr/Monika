@@ -30,9 +30,10 @@ from monika.application.analysis.prefetch.news_digest.helpers import (
     _extract_numeric_claims,
     _flag_ungrounded_numbers,
     _format_news_item_for_prompt,
-    _jaccard_title_similarity,
+    _jaccard_similarity_from_tokens,
     _normalize_contradictions,
     _sanitize_ungrounded_tokens,
+    _tokenize_title_for_jaccard,
 )
 from monika.application.analysis.prefetch.news_digest.summaries import (
     generate_deterministic_currency_summary,
@@ -174,8 +175,10 @@ MARKET DATA CONTEXT (use to enrich your analysis, not to replace news):
         )
 
         # Get structured metadata
-        structured_metadata = await self._build_structured_metadata(session, all_significant)
         curr_meta_dict = await self._build_structured_metadata_dict(session, all_significant)
+        structured_metadata = await self._build_structured_metadata(
+            session, all_significant, metadata_dict=curr_meta_dict
+        )
 
         # Get previous digest for delta-awareness
         prev_digest = await macro_port.get_latest_news_digest_row() if macro_port is not None else None
@@ -306,9 +309,12 @@ NEWS TO SYNTHESIZE (sorted by recency and impact — content inside <untrusted_n
 
             # Deduplicate via Jaccard
             unique_items = []
+            unique_tokens: list[tuple[frozenset[str], Optional[str]]] = []
             for item in items[:20]:  # Cap per currency
-                if not any(_jaccard_title_similarity(item.title or "", u.title or "") > 0.6 for u in unique_items):
+                item_tok = _tokenize_title_for_jaccard(item.title or "")
+                if not any(_jaccard_similarity_from_tokens(item_tok, ut) > 0.6 for ut in unique_tokens):
                     unique_items.append(item)
+                    unique_tokens.append(item_tok)
 
             news_text = "\n\n".join([_format_news_item_for_prompt(item) for item in unique_items])
 
@@ -427,7 +433,7 @@ Target Currency: {currency}
                 currency_results[currency] = result
 
         # 1. Machine-readable metadata (SELALU PERTAMA)
-        metadata_block = await self._build_structured_metadata(session, all_significant)
+        metadata_block = await self._build_structured_metadata(session, all_significant, metadata_dict=curr_meta_dict)
         digest_parts = [metadata_block]
 
         # 2. Currency signal table (STRUCTURED)

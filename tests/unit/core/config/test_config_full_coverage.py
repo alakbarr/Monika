@@ -1035,3 +1035,25 @@ def test_audit_task_role_references_skips_unparseable_python_files(tmp_path: Pat
     broken = tmp_path / "broken_role.py"
     broken.write_text("task_role = (\n", encoding="utf-8")
     assert validate_literal_task_roles_in_src(tmp_path) == []
+
+
+def test_scraping_config_wave3_fields() -> None:
+    from monika.core.config._schemas_platform import ScrapingConfig
+
+    cfg = ScrapingConfig()
+    assert cfg.browser_idle_ttl_seconds == 60
+    assert cfg.min_browser_free_ram_mb == 350
+    assert cfg.browser_tier_mode == "auto"
+    assert cfg.twitter_quarantine_ttl_hours == 6
+
+    custom = ScrapingConfig(
+        browser_idle_ttl_seconds=120,
+        min_browser_free_ram_mb=512,
+        browser_tier_mode="chromium",
+        twitter_quarantine_ttl_hours=12,
+    )
+    assert custom.browser_tier_mode == "chromium"
+    with pytest.raises(ValidationError):
+        ScrapingConfig(min_browser_free_ram_mb=32)
+    with pytest.raises(ValidationError):
+        ScrapingConfig.model_validate({"browser_tier_mode": "opera"})

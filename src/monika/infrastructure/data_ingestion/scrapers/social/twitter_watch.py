@@ -22,6 +22,7 @@ from monika.core.primitives import clock
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.serialization import fast_json
 from monika.infrastructure.browser.playwright_controller import (
+    BrowserMemoryDeferredError,
     DEFAULT_BLOCK_TYPES,
     _guarded_context_route,
     get_playwright_browser_controller,
@@ -37,7 +38,14 @@ from monika.infrastructure.data_ingestion.scrapers.models import ScrapedTweet
 logger = logging.getLogger("TradingAgent.TwitterScraper")
 
 _QUARANTINE_TTL_SECONDS = 6 * 3600
+_DEFAULT_QUARANTINE_TTL_HOURS = 6
 _STATUS_HREF_RE = re.compile(r'href="(/[^/]+/status/\d+)"')
+
+
+def set_default_twitter_quarantine_ttl_hours(hours: int) -> None:
+    """Update process-wide default Twitter session quarantine TTL in hours."""
+    global _DEFAULT_QUARANTINE_TTL_HOURS
+    _DEFAULT_QUARANTINE_TTL_HOURS = max(1, int(hours))
 
 
 def _parse_iso_dt(iso_string: str) -> Optional[datetime]:
@@ -138,13 +146,20 @@ def _parse_twitter_article_html(
 class TwitterWatchScraper:
     """X/Twitter list timeline scraper powered by stealth Playwright, clear_cookies, and 6h TTL quarantine."""
 
-    def __init__(self, headless: bool = True, list_url: Optional[str] = None):
+    def __init__(
+        self,
+        headless: bool = True,
+        list_url: Optional[str] = None,
+        quarantine_ttl_hours: Optional[int] = None,
+    ):
         self.headless = headless
         self.session_dir = DATA_DIR / "sessions"
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.rotation_state_file = self.session_dir / "twitter_pool_state.json"
         self.quarantined_file = self.session_dir / "twitter_quarantined.json"
         self.target_list_url = list_url or "https://x.com/i/lists/2024453847716970688"
+        ttl_hours = _DEFAULT_QUARANTINE_TTL_HOURS if quarantine_ttl_hours is None else max(1, int(quarantine_ttl_hours))
+        self._quarantine_ttl_seconds: float = float(ttl_hours * 3600)
         self.max_fetch_limit = 200
         self.seen_urls: set[str] = set()
         self.had_rendered_articles: bool = False
@@ -161,8 +176,9 @@ class TwitterWatchScraper:
     def close(self) -> None:
         self.is_closed = True
 
-    def _load_quarantined(self, *, ttl_seconds: float = _QUARANTINE_TTL_SECONDS) -> dict[str, str]:
-        """Load non-expired (<6h TTL) quarantined session records."""
+    def _load_quarantined(self, *, ttl_seconds: Optional[float] = None) -> dict[str, str]:
+        """Load non-expired (<configured TTL) quarantined session records."""
+        effective_ttl = self._quarantine_ttl_seconds if ttl_seconds is None else ttl_seconds
         if not self.quarantined_file.exists():
             return {}
         try:
@@ -185,7 +201,7 @@ class TwitterWatchScraper:
                 if not isinstance(s_file, str) or not isinstance(ts_raw, str):
                     continue
                 q_dt = _parse_iso_dt(ts_raw)
-                if q_dt is not None and 0.0 <= (now_utc - q_dt).total_seconds() < ttl_seconds:
+                if q_dt is not None and 0.0 <= (now_utc - q_dt).total_seconds() < effective_ttl:
                     active[s_file] = ts_raw
         return active
 
@@ -424,6 +440,10 @@ class TwitterWatchScraper:
                         logger.debug(f"[TwitterWatch] Context close note: {close_err}")
         except asyncio.CancelledError:
             raise
+        except BrowserMemoryDeferredError as err:
+            self.last_fetch_status = "deferred_low_ram"
+            logger.info(f"TwitterWatchScraper deferred due to low RAM: {err}")
+            return []
         except Exception as err:
             self.last_fetch_status = "error"
             logger.warning(f"TwitterWatchScraper failed cleanly: {err}")

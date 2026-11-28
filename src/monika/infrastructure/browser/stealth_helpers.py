@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import time
-from typing import Any, Optional, TypeVar
+from typing import Any, Literal, Optional, TypeVar
 
 from monika.core.paths import DATA_DIR
 
@@ -76,6 +76,7 @@ async def launch_browser_with_stealth_fallback(
     *,
     headless: bool = True,
     proxy_config: Optional[dict[str, Any]] = None,
+    tier_mode: Literal["auto", "chrome", "chromium"] = "auto",
 ) -> Any:
     """Launch stealth Chromium probing system chrome -> msedge -> bundled chromium fallback."""
     common_kwargs: dict[str, Any] = {
@@ -86,7 +87,12 @@ async def launch_browser_with_stealth_fallback(
     if proxy_config is not None:
         common_kwargs["proxy"] = proxy_config
 
-    attempts: tuple[Optional[str], ...] = ("chrome", "msedge", None)
+    if tier_mode == "chrome":
+        attempts: tuple[Optional[str], ...] = ("chrome",)
+    elif tier_mode == "chromium":
+        attempts = (None,)
+    else:
+        attempts = ("chrome", "msedge", None)
     last_exc: Optional[Exception] = None
     for idx, channel in enumerate(attempts):
         launch_kwargs = dict(common_kwargs)

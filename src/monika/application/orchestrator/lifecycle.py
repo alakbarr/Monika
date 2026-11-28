@@ -335,16 +335,45 @@ class AgentLifecycleComponent:
         from monika.application.agent.task_registry import _run_with_restart
 
         def _launch_task(name: str, runner: Callable[..., Any], task_name: str) -> asyncio.Task[Any]:
+            effective_runner = runner
+            stagger_delay = 0.0
+            comp_stop: Optional[asyncio.Event] = None
+            from monika.application.orchestrator.startup_choreography import (
+                STAGED_BOOT_DELAYS_SECONDS,
+                make_staged_boot_runner,
+            )
+
+            if task_name in STAGED_BOOT_DELAYS_SECONDS:
+                stagger_delay = STAGED_BOOT_DELAYS_SECONDS[task_name]
+                comp_map = {
+                    "market_data_scheduler": getattr(self, "market_data_scheduler", None),
+                    "active_calendar_poller": getattr(self, "active_calendar_poller", None),
+                    "digest_slice_scheduler": getattr(self, "digest_slice_scheduler", None),
+                }
+                comp_obj = comp_map.get(task_name)
+                candidate_stop = getattr(comp_obj, "_stop_event", None) if comp_obj is not None else None
+                if isinstance(candidate_stop, asyncio.Event):
+                    comp_stop = candidate_stop
+                effective_runner = make_staged_boot_runner(
+                    name,
+                    runner,
+                    recovery_event=getattr(self, "_recovery_complete", None),
+                    startup_delay_seconds=stagger_delay,
+                    stop_events=(self.shutdown_event, comp_stop),
+                )
+
             t: asyncio.Task[Any]
             if hasattr(self, "task_registry") and self.task_registry:
                 try:
-                    defn = self.task_registry.register(name, runner, task_id=task_name)
+                    defn = self.task_registry.register(name, effective_runner, task_id=task_name)
                     t = self.task_registry.create_asyncio_task(defn)
                 except Exception as ex:
                     logger.warning(f"Failed to register task {name} in task_registry ({ex}), fallback to direct task.")
-                    t = asyncio.create_task(_run_with_restart(name, runner, self.shutdown_event), name=task_name)
+                    t = asyncio.create_task(
+                        _run_with_restart(name, effective_runner, self.shutdown_event), name=task_name
+                    )
             else:
-                t = asyncio.create_task(_run_with_restart(name, runner, self.shutdown_event), name=task_name)
+                t = asyncio.create_task(_run_with_restart(name, effective_runner, self.shutdown_event), name=task_name)
             tasks_list.append(t)
             return t
 
@@ -693,6 +722,10 @@ class AgentLifecycleComponent:
         if all_pending_tasks:
             await asyncio.gather(*all_pending_tasks, return_exceptions=True)
             logger.info(f"  [OK] Cancelled {len(all_pending_tasks)} active agent and background tasks")
+
+        from monika.application.orchestrator.startup_choreography import close_browser_runtime_on_shutdown
+
+        await close_browser_runtime_on_shutdown()
 
         # Flush and stop batched telemetry before closing DB pool
         try:

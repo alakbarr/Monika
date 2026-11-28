@@ -769,7 +769,8 @@ Monika/
 │       │   │   ├── entrypoints.py
 │       │   │   ├── lifecycle.py
 │       │   │   ├── monitors.py
-│       │   │   └── recovery.py
+│       │   │   ├── recovery.py
+│       │   │   └── startup_choreography.py
 │       │   ├── planning/
 │       │   │   └── session_plan.py
 │       │   ├── plugins/
@@ -1649,7 +1650,8 @@ Monika/
 │       │   ├── browser/
 │       │   │   ├── __init__.py
 │       │   │   ├── playwright_controller.py
-│       │   │   └── ssrf_proxy.py
+│       │   │   ├── ssrf_proxy.py
+│       │   │   └── stealth_helpers.py
 │       │   ├── catalogs/
 │       │   │   ├── __init__.py
 │       │   │   └── alpha_catalog_loader.py
@@ -1750,6 +1752,7 @@ Monika/
 │       │   │   ├── migrations/
 │       │   │   │   ├── versions/
 │       │   │   │   │   ├── 0001_initial_schema.py
+│       │   │   │   │   ├── 0002_scraper_perf_indexes.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -2928,6 +2931,7 @@ Monika/
 │   │   │   │   │   ├── test_news_digest.py
 │   │   │   │   │   ├── test_news_digest_boundary_negation.py
 │   │   │   │   │   ├── test_news_digest_full_coverage.py
+│   │   │   │   │   ├── test_news_digest_wave3.py
 │   │   │   │   │   ├── test_prefetch_core_full_coverage.py
 │   │   │   │   │   ├── test_sentiment_aggregator.py
 │   │   │   │   │   ├── test_stage1_prefetcher.py
@@ -3224,7 +3228,8 @@ Monika/
 │   │   │   │   └── test_workflow_authoritative_checkpointer.py
 │   │   │   ├── orchestrator/
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
-│   │   │   │   └── test_orchestrator_monitors_and_recovery.py
+│   │   │   │   ├── test_orchestrator_monitors_and_recovery.py
+│   │   │   │   └── test_startup_choreography.py
 │   │   │   ├── planning/
 │   │   │   │   ├── test_session_plan.py
 │   │   │   │   └── test_session_plan_full_coverage.py
@@ -4109,4 +4114,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 440 | **Total Tracked Files**: 3638
+**Total Tracked Directories**: 440 | **Total Tracked Files**: 3652

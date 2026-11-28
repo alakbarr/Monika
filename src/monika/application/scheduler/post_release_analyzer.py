@@ -97,11 +97,35 @@ class PostReleaseAnalyzer:
             universe if universe else ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XTIUSD", "BTCUSD", "XBRUSD"]
         )
 
+    async def _compute_next_sleep_seconds(self) -> float:
+        now = clock.now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        try:
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+
+            store = resolve_port("scheduler_market_store", SchedulerMarketStorePort)
+            async with store.open_tx(read_only=True) as session:
+                next_event = await store.get_next_high_impact_calendar_time(
+                    now=now, lookback_seconds=1800.0, include_released=True, tx=session
+                )
+        except Exception:
+            return float(self._poll_seconds)
+        if next_event is None:
+            return 900.0
+        if next_event.tzinfo is None:
+            next_event = next_event.replace(tzinfo=timezone.utc)
+        delta = (next_event - now).total_seconds()
+        if delta <= 900.0:
+            return float(self._poll_seconds)
+        return min(max(delta - 60.0, float(self._poll_seconds)), 900.0)
+
     async def start(self):
         """Main loop — polls for released calendar events."""
         self._running = True
         logger.info(
-            "[PostReleaseAnalyzer] Started — polling every %ds, settle delay %ds, max %d reruns/day",
+            "[PostReleaseAnalyzer] Started — polling dynamically (base %ds), settle delay %ds, max %d reruns/day",
             self._poll_seconds,
             self._settle_seconds,
             self._max_reruns_per_day,
@@ -113,8 +137,9 @@ class PostReleaseAnalyzer:
                 break
             except Exception as e:
                 logger.error(f"[PostReleaseAnalyzer] Error in check loop: {e}")
+            sleep_seconds = await self._compute_next_sleep_seconds()
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_seconds)
+                await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
                 break
             except asyncio.TimeoutError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
@@ -193,7 +218,7 @@ class PostReleaseAnalyzer:
         # Find high-impact events released in last 30 minutes with actual data
         window_start = now - timedelta(minutes=30)
 
-        async with store.open_tx() as session:
+        async with store.open_tx(read_only=True) as session:
             events = await store.list_released_high_impact_calendar(
                 window_start=window_start,
                 window_end=now,

@@ -1097,6 +1097,14 @@ async def test_agent_runtime_repository(tmp_path: Path, monkeypatch: pytest.Monk
     try:
         async with repo.open_tx() as tx1:
             assert tx1 is not None
+        async with repo.open_tx(read_only=True) as tx_ro:
+            assert tx_ro is not None
+        from monika.infrastructure.database.repositories.scheduler_market_repository import (
+            SqlAlchemySchedulerMarketRepository,
+        )
+
+        async with SqlAlchemySchedulerMarketRepository().open_deferred_tx() as tx_def:
+            assert tx_def is not None
         async with repo.open_direct_tx() as tx2:
             assert tx2 is not None
             await repo.commit_tx(tx2, label="test_commit")
@@ -3042,6 +3050,10 @@ async def test_macro_data_repository(db_session: AsyncSession) -> None:
     assert await repo.get_recent_classified_news_titles(now - timedelta(hours=1), now + timedelta(hours=1)) == [
         "BREAKING news"
     ]
+    assert await repo.count_high_breaking_news_by_currency(
+        now - timedelta(hours=1), now + timedelta(hours=1), ["USD", "EUR"]
+    ) == {"USD": 1, "EUR": 0}
+    assert await repo.count_high_breaking_news_by_currency(now, now, []) == {}
 
 
 @pytest.mark.asyncio

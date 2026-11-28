@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import threading
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -188,7 +189,11 @@ class TestScraperRunner:
         get_container().register("scheduler_ingestion_port", stub_ingestion)
 
         runner = ScraperRunner(settings)
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
         with (
+            patch(
+                "monika.application.scheduler.scraper_runner.datetime", MagicMock(now=MagicMock(return_value=wed_dt))
+            ),
             patch("monika.application.scheduler.scraper_runner.get_session", return_value=_make_session_ctx()),
             patch("monika.application.scheduler.scraper_runner.batch_save_news", AsyncMock(return_value=5)),
             patch("monika.application.scheduler.scraper_runner.batch_save_calendar", AsyncMock(return_value=4)),
@@ -312,11 +317,52 @@ class TestScraperRunner:
         )
 
         runner = ScraperRunner(settings)
-        with patch("asyncio.sleep", new_callable=AsyncMock):
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+        with (
+            patch(
+                "monika.application.scheduler.scraper_runner.datetime", MagicMock(now=MagicMock(return_value=wed_dt))
+            ),
+            patch("asyncio.sleep", new_callable=AsyncMock),
+        ):
             res = await runner.run_all()
 
         assert "error" in res["fedwatch"]
         assert "Failed to scrape" in res["fedwatch"]["error"]
+
+    @pytest.mark.asyncio
+    async def test_run_all_weekend_hibernates_tradfi_keeps_rss(self, settings):
+        stub_ingestion = _StubIngestionPort(
+            rss_factories=[("bloomberg", lambda: _StubScraper(fetch_result=[{"title": "rss"}]))],
+            calendar_scrapers={"investing": lambda: _StubScraper(error=RuntimeError("should not run"))},
+            news_scrapers={
+                "tradingview": lambda: _StubScraper(error=RuntimeError("should not run")),
+                "kitco": lambda: _StubScraper(error=RuntimeError("should not run")),
+                "fedwatch": lambda: _StubScraper(error=RuntimeError("should not run")),
+                "twitter": lambda: _StubScraper(fetch_result=[{"text": "tweet"}]),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_ingestion)
+
+        sat_dt = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+        runner = ScraperRunner(settings)
+        with (
+            patch(
+                "monika.application.scheduler.scraper_runner.datetime", MagicMock(now=MagicMock(return_value=sat_dt))
+            ),
+            patch("monika.application.scheduler.scraper_runner.get_session", return_value=_make_session_ctx()),
+            patch("monika.application.scheduler.scraper_runner.batch_save_news", AsyncMock(return_value=1)),
+            patch("monika.application.scheduler.scraper_runner.batch_save_tweets", AsyncMock(return_value=1)),
+            patch("asyncio.sleep", new_callable=AsyncMock),
+        ):
+            res = await runner.run_all()
+
+        assert res["rss"]["saved"] == 1
+        assert res["calendar"] == {"status": "skipped_market_closed"}
+        assert res["tradingview"] == {"status": "skipped_market_closed"}
+        assert res["kitco"] == {"status": "skipped_market_closed"}
+        assert res["fedwatch"] == {"status": "skipped_market_closed"}
+        assert res["twitter"]["saved"] == 1
+        assert stub_ingestion.created_news == ["twitter"]
 
     @pytest.mark.asyncio
     async def test_consecutive_failure_alert(self, settings):
@@ -340,7 +386,13 @@ class TestScraperRunner:
         )
 
         runner = ScraperRunner(settings)
-        with patch("asyncio.sleep", new_callable=AsyncMock):
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+        with (
+            patch(
+                "monika.application.scheduler.scraper_runner.datetime", MagicMock(now=MagicMock(return_value=wed_dt))
+            ),
+            patch("asyncio.sleep", new_callable=AsyncMock),
+        ):
             for _ in range(3):
                 res = await runner.run_all()
                 assert "error" in res["tradingview"]
@@ -614,7 +666,11 @@ class TestScraperRunner:
         runner = ScraperRunner(settings)
         assert runner.failure_alert_threshold == 3
 
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
         with (
+            patch(
+                "monika.application.scheduler.scraper_runner.datetime", MagicMock(now=MagicMock(return_value=wed_dt))
+            ),
             caplog.at_level(logging.WARNING, logger="TradingAgent.ScraperRunner"),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
@@ -690,8 +746,15 @@ class TestScraperRunner:
         monkeypatch.setitem(sr_mod.DEFAULT_SCRAPER_TIMEOUTS, "tradingview", 0.05)
 
         runner = ScraperRunner(settings)
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
         try:
-            with patch("asyncio.sleep", new_callable=AsyncMock):
+            with (
+                patch(
+                    "monika.application.scheduler.scraper_runner.datetime",
+                    MagicMock(now=MagicMock(return_value=wed_dt)),
+                ),
+                patch("asyncio.sleep", new_callable=AsyncMock),
+            ):
                 res = await runner.run_all()
         finally:
             release_event.set()
@@ -939,3 +1002,67 @@ class TestScraperRunner:
         runner._cleanup_timed_out_scrapers()
         assert len(runner._active_scrapers) == 0
         assert set(port_to.killed_pids) == {9001, 9002, 9003, 9004}
+
+    @pytest.mark.asyncio
+    @patch("monika.application.scheduler.scraper_runner.get_session")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_news")
+    async def test_rss_dedups_duplicate_urls_across_feeds_and_init_tolerates_missing_ops_port(
+        self, mock_save_news, mock_get_session, settings, monkeypatch
+    ):
+        from monika.application import bootstrap as bootstrap_mod
+
+        with monkeypatch.context() as mp:
+            mp.setattr(bootstrap_mod, "resolve_port", MagicMock(side_effect=RuntimeError("no ops port")))
+            runner = ScraperRunner({"scraping": {"min_browser_free_ram_mb": 350, "sources": {}}})
+
+        mock_get_session.return_value = _make_session_ctx()
+        mock_save_news.return_value = 1
+
+        dup_item_1 = SimpleNamespace(url="https://dup.example/1", title="First")
+        dup_item_2 = SimpleNamespace(url="https://dup.example/1", title="Duplicate")
+        stub_ingestion = _StubIngestionPort(
+            rss_factories=[
+                ("feed_a", lambda: _StubScraper(fetch_result=[dup_item_1])),
+                ("feed_b", lambda: _StubScraper(fetch_result=[dup_item_2])),
+            ]
+        )
+        get_container().register("scheduler_ingestion_port", stub_ingestion)
+
+        res = await runner._run_rss_scrapers()
+        assert res == {"saved": 1}
+        saved_items = mock_save_news.call_args[0][1]
+        assert len(saved_items) == 1
+        assert saved_items[0].title == "First"
+
+    @pytest.mark.asyncio
+    @patch("monika.application.scheduler.scraper_runner.get_session")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_tweets")
+    async def test_deferred_low_ram_skips_failure_counters_and_alerts(
+        self, mock_save_tweets, mock_get_session, settings
+    ):
+        from monika.infrastructure.browser.playwright_controller import BrowserMemoryDeferredError
+
+        runner = ScraperRunner(settings)
+
+        async def _raise_deferred():
+            raise BrowserMemoryDeferredError("Low RAM < 350 MB")
+
+        res_single = await runner._run_single("twitter", _raise_deferred)
+        assert res_single == {"saved": 0, "status": "deferred_low_ram"}
+        assert runner._consecutive_failures == {}
+
+        mock_get_session.return_value = _make_session_ctx()
+        mock_save_tweets.return_value = 0
+
+        class _TwDeferred:
+            had_rendered_articles = False
+            last_fetch_status = "deferred_low_ram"
+            afetch_latest_tweets = AsyncMock(return_value=[])
+
+        tw_deferred = _TwDeferred()
+        get_container().register(
+            "scheduler_ingestion_port",
+            _StubIngestionPort(news_scrapers={"twitter": lambda: tw_deferred}),
+        )
+        res_tw = await runner._fetch_twitter()
+        assert res_tw == {"saved": 0, "status": "deferred_low_ram"}

@@ -212,7 +212,7 @@ async def test_scraper_loop_all_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         async def has_unscored_news_items(self, **_kw):
             return next(unscored_seq, False)
 
-        def open_tx(self):
+        def open_tx(self, *, read_only: bool = False):
             return _TxCtx()
 
     prune_calls = {"n": 0}

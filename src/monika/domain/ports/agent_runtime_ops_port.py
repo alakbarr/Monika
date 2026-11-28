@@ -165,6 +165,14 @@ class AgentRuntimeOpsPort(Protocol):
         """Prune stale browser scraper profile caches."""
         ...
 
+    async def aclose_browser_runtime(self) -> None:
+        """Gracefully close any active Playwright browser controller on shutdown."""
+        ...
+
+    def configure_browser_runtime(self, scraping_config: Mapping[str, object]) -> None:
+        """Apply scraping browser/quarantine settings to runtime singletons."""
+        ...
+
     def create_notifier(self) -> NotifierPort:
         """Construct a fresh concrete outbound notifier instance."""
         ...

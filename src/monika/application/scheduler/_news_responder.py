@@ -20,7 +20,7 @@ async def trigger_reanalysis(
 
     store = _nw._market_store()
     try:
-        async with _nw.get_session() as session_inner:
+        async with _nw.get_session(deferred=True) as session_inner:
             try:
                 from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
                 from monika.application.analysis.prefetch.digest_slice_generator import DigestSliceGenerator
@@ -129,7 +129,7 @@ async def trigger_reanalysis(
                 affected_ccys = list(
                     {sym[:3] for sym in affected_symbols} | {sym[3:6] for sym in affected_symbols if len(sym) >= 6}
                 )
-                async with _nw.get_session() as session:
+                async with _nw.get_session(deferred=True) as session:
                     await watcher._fundamental_stage.patch_brief(
                         session,
                         catalyst_text=catalyst_summary,
@@ -239,7 +239,7 @@ async def trigger_reanalysis(
 
     async def _do_stage1_patch() -> None:
         if watcher._fundamental_stage:
-            async with _nw.get_session() as session:
+            async with _nw.get_session(deferred=True) as session:
                 await watcher._fundamental_stage.patch_brief(
                     session,
                     catalyst_text=catalyst_summary,
@@ -371,7 +371,7 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
     if not watcher._execution_service or not affected_symbols:
         return
     try:
-        async with _nw.get_session() as session:
+        async with _nw.get_session(read_only=True) as session:
             positions = await _nw._market_store().list_open_positions_for_symbols(
                 symbols=affected_symbols,
                 tx=session,

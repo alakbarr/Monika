@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -28,7 +29,12 @@ class TestMacroDataScheduler:
         scheduler = MacroDataScheduler(settings)
 
         mock_session = create_mock_async_session()
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
         with (
+            patch(
+                "monika.application.scheduler.macro_data_scheduler.datetime",
+                MagicMock(now=MagicMock(return_value=wed_dt)),
+            ),
             patch("monika.application.scheduler.macro_data_scheduler.get_session") as mock_get_session,
             patch(
                 "monika.infrastructure.data_ingestion.sources.coinglass_funding.CoinglasFundingFetcher"
@@ -152,7 +158,12 @@ class TestMacroDataScheduler:
         scheduler = MacroDataScheduler(settings)
 
         mock_session = create_mock_async_session()
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
         with (
+            patch(
+                "monika.application.scheduler.macro_data_scheduler.datetime",
+                MagicMock(now=MagicMock(return_value=wed_dt)),
+            ),
             patch("monika.application.scheduler.macro_data_scheduler.get_session") as mock_get_session,
             patch(
                 "monika.infrastructure.data_ingestion.sources.coinglass_funding.CoinglasFundingFetcher"
@@ -270,6 +281,43 @@ class TestMacroDataScheduler:
             mock_stress_cls.assert_called_once_with(mock_session, api_key="dummy")
 
     @pytest.mark.asyncio
+    async def test_refresh_macro_data_weekend_hibernates_tradfi_keeps_crypto(self, settings):
+        scheduler = MacroDataScheduler(settings)
+        sat_dt = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+        mock_session = create_mock_async_session()
+        with (
+            patch(
+                "monika.application.scheduler.macro_data_scheduler.datetime",
+                MagicMock(now=MagicMock(return_value=sat_dt)),
+            ),
+            patch("monika.application.scheduler.macro_data_scheduler.get_session") as mock_get_session,
+            patch(
+                "monika.infrastructure.data_ingestion.sources.coinglass_funding.CoinglasFundingFetcher"
+            ) as mock_cg_cls,
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.sentiment.binance_sentiment.BinanceSentimentFetcher"
+            ) as mock_bn_cls,
+            patch("monika.infrastructure.data_ingestion.sources.fear_greed.FearGreedFetcher") as mock_fg_cls,
+            patch("monika.infrastructure.data_ingestion.sources.fred_treasury_yield.FREDDataFetcher") as mock_fred_cls,
+        ):
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+            mock_cg_cls.return_value = AsyncMock(fetch=AsyncMock(return_value={"funding_rate": 0.0002}))
+            mock_bn_cls.return_value = AsyncMock(fetch=AsyncMock(return_value={"long_ratio": 0.6}))
+            mock_fg_cls.return_value = AsyncMock(
+                fetch=AsyncMock(return_value={"current_value": 50, "classification": "Neutral"})
+            )
+
+            res = await scheduler.refresh_macro_data()
+
+        assert res["btc_funding"] == {"funding_rate": 0.0002}
+        assert res["binance_sentiment"] == {"long_ratio": 0.6}
+        assert res["fear_greed"]["value"] == 50
+        assert res["fred"] == {"status": "skipped_market_closed"}
+        assert res["cftc"] == {"status": "skipped_market_closed"}
+        assert res["vix"] == {"status": "skipped_market_closed"}
+        mock_fred_cls.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_macro_data_scheduler_start_and_stop(self, settings):
         scheduler = MacroDataScheduler(settings)
         scheduler.refresh_macro_data = AsyncMock(return_value={"status": "ok"})
@@ -284,3 +332,25 @@ class TestMacroDataScheduler:
         with contextlib.suppress(asyncio.CancelledError):
             await task
         assert scheduler._running is False
+
+    @pytest.mark.asyncio
+    async def test_get_session_read_only_delegates_to_market_store(self):
+        import contextlib
+
+        from monika.application.scheduler import macro_data_scheduler as mds_mod
+        from monika.core.container import get_container
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+
+        called: list[bool] = []
+
+        @contextlib.asynccontextmanager
+        async def _open_tx(*, read_only: bool = False):
+            called.append(read_only)
+            yield "ro_sess"
+
+        fake_store = MagicMock(spec=SchedulerMarketStorePort)
+        fake_store.open_tx = _open_tx
+        get_container().register("scheduler_market_store", fake_store)
+        async with mds_mod.get_session(read_only=True) as sess:
+            assert sess == "ro_sess"
+        assert called == [True]

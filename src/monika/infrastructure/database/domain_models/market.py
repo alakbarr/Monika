@@ -55,6 +55,8 @@ class FedWatchProbability(Base):
     probabilities_json: Mapped[str] = mapped_column(Text)  # JSON: {"hold": 85.2, "cut_25": 14.8, ...}
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
+    __table_args__ = (Index("idx_fedwatch_fetched_at", "fetched_at"),)
+
 
 class CentralBankRateExpectation(Base):
     """Ekspektasi keputusan suku bunga bank sentral (FED, ECB, BOE, BOJ, RBA)."""

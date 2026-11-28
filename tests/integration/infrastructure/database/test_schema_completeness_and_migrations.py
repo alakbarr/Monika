@@ -66,10 +66,12 @@ def test_alembic_migration_chain_continuity():
         spec.loader.exec_module(mod)
         nodes[mod.revision] = {"file": os.path.basename(f), "down": mod.down_revision}
 
-    # Trace from root to head (consolidated single initial schema)
+    # Trace linear chain from consolidated root to latest head
     root_rev = "0001_initial_schema"
-    assert len(nodes) == 1, f"Expected single consolidated initial migration, found {len(nodes)}: {nodes}"
+    head_rev = "0002_scraper_perf_indexes"
+    assert len(nodes) == 2, f"Expected 2 migrations (0001 + 0002), found {len(nodes)}: {nodes}"
     assert root_rev in nodes, f"Root revision {root_rev} not found"
+    assert head_rev in nodes, f"Head revision {head_rev} not found"
     assert nodes[root_rev]["down"] is None, "Root down_revision must be None"
 
     visited = []
@@ -85,7 +87,7 @@ def test_alembic_migration_chain_continuity():
 
     assert len(visited) == len(nodes), f"Broken chain! Total nodes: {len(nodes)}, Visited in sequence: {len(visited)}"
     assert visited[0] == "0001_initial_schema", f"Expected root revision to be 0001_initial_schema, got {visited[0]}"
-    assert visited[-1] == "0001_initial_schema", f"Expected head revision to be 0001_initial_schema, got {visited[-1]}"
+    assert visited[-1] == head_rev, f"Expected head revision to be {head_rev}, got {visited[-1]}"
 
 
 def _make_alembic_config(db_path) -> Config:
@@ -149,7 +151,7 @@ def test_schema_completeness_all_models(tmp_path):
             assert fk_errors == [], f"PRAGMA foreign_key_check failed: {fk_errors}"
 
             ver = raw_conn.execute("SELECT version_num FROM alembic_version").fetchone()
-            assert ver is not None and ver[0] == "0001_initial_schema"
+            assert ver is not None and ver[0] == "0002_scraper_perf_indexes"
 
             # Verify 64-bit ticket storage (> 2**32) and PARTIALLY_FILLED partial unique index enforcement
             raw_conn.execute(
@@ -429,3 +431,53 @@ async def test_multi_strategy_scoped_unique_indexes_on_orders_and_positions():
         await session.rollback()
 
     await engine.dispose()
+
+
+def test_0002_scraper_perf_indexes_idempotent(tmp_path):
+    """Verify 0002_scraper_perf_indexes upgrade/downgrade/idempotency and offline SQL mode."""
+    mod_0001 = _load_migration_module("0001_initial_schema.py")
+    mod_0002 = _load_migration_module("0002_scraper_perf_indexes.py")
+    db_file = tmp_path / "m0002_idx.db"
+    engine = sa.create_engine(f"sqlite:///{db_file.as_posix()}")
+    expected = {
+        "news_items": {"idx_news_fetched_at", "idx_news_impact_fetched"},
+        "news_digest": {"idx_news_digest_generated_at"},
+        "fedwatch_probabilities": {"idx_fedwatch_fetched_at"},
+    }
+    try:
+        with engine.begin() as conn:
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                mod_0001.upgrade()
+                mod_0002.upgrade()
+                mod_0002.upgrade()  # Idempotent repeat call
+            insp = sa.inspect(conn)
+            for tbl, names in expected.items():
+                idx_names = {idx["name"] for idx in insp.get_indexes(tbl)}
+                assert names.issubset(idx_names), f"Missing {names - idx_names} on {tbl}"
+
+            with Operations.context(ctx):
+                mod_0002.downgrade()
+                mod_0002.downgrade()  # Idempotent repeat downgrade
+            insp2 = sa.inspect(conn)
+            for tbl, names in expected.items():
+                idx_names2 = {idx["name"] for idx in insp2.get_indexes(tbl)}
+                assert names.isdisjoint(idx_names2), f"Leftover indexes on {tbl}: {names & idx_names2}"
+    finally:
+        engine.dispose()
+
+    # Offline SQL verification (mock dialect, no live DB inspection)
+    import io
+
+    offline_buf = io.StringIO()
+    ctx_off = MigrationContext.configure(
+        dialect=sa.dialects.sqlite.dialect(),
+        opts={"as_sql": True, "output_buffer": offline_buf},
+    )
+    with Operations.context(ctx_off):
+        mod_0002.upgrade()
+        mod_0002.downgrade()
+    joined = offline_buf.getvalue()
+    assert "CREATE INDEX idx_news_fetched_at" in joined
+    assert "CREATE INDEX idx_fedwatch_fetched_at" in joined
+    assert "DROP INDEX idx_news_digest_generated_at" in joined

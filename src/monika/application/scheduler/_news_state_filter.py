@@ -193,7 +193,7 @@ async def matches_recent_calendar_window(news: Any) -> bool:
 
     try:
         check_time = news.fetched_at or datetime.now(timezone.utc)
-        async with _nw.get_session() as session:
+        async with _nw.get_session(read_only=True) as session:
             return await _nw._market_store().has_high_impact_calendar_near(
                 center_time=check_time,
                 window_hours=2.0,

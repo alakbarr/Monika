@@ -273,6 +273,24 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
             pw_mod._IDLE_PRUNE_TASKS.add(task)
             task.add_done_callback(pw_mod._IDLE_PRUNE_TASKS.discard)
 
+    async def aclose_browser_runtime(self) -> None:
+        from monika.infrastructure.browser import playwright_controller as pw_mod
+
+        ctrl = pw_mod.peek_playwright_browser_controller()
+        if ctrl is not None:
+            await ctrl.close()
+
+    def configure_browser_runtime(self, scraping_config: Mapping[str, object]) -> None:
+        from monika.infrastructure.browser import playwright_controller as pw_mod
+        from monika.infrastructure.data_ingestion.scrapers.social import twitter_watch as tw_mod
+
+        if not isinstance(scraping_config, Mapping):
+            return
+        pw_mod.get_playwright_browser_controller().apply_scraping_config(scraping_config)
+        raw_ttl = scraping_config.get("twitter_quarantine_ttl_hours")
+        if isinstance(raw_ttl, int | float) and not isinstance(raw_ttl, bool) and int(raw_ttl) >= 1:
+            tw_mod.set_default_twitter_quarantine_ttl_hours(int(raw_ttl))
+
     def create_notifier(self) -> NotifierPort:
         from monika.infrastructure.notifications import telegram_notifier as notifier_mod
 

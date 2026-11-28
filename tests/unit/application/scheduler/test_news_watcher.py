@@ -685,3 +685,34 @@ class TestNewsWatcherPersistence:
         saved = json.loads(state_file.read_text(encoding="utf-8"))
         assert saved["targeted_reruns_today"] == 1
         assert "EURUSD" in saved["last_reanalysis"]
+
+    @pytest.mark.asyncio
+    async def test_get_session_deferred_routes_to_open_deferred_tx(self):
+        from contextlib import asynccontextmanager
+
+        from monika.application.scheduler import news_watcher as nw_mod
+        from monika.core.container import get_container
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+
+        calls: list[str] = []
+
+        @asynccontextmanager
+        async def _open_tx(*, read_only: bool = False):
+            calls.append(f"tx:{read_only}")
+            yield "tx_sess"
+
+        @asynccontextmanager
+        async def _open_deferred():
+            calls.append("deferred")
+            yield "def_sess"
+
+        fake_store = MagicMock(spec=SchedulerMarketStorePort)
+        fake_store.open_tx = _open_tx
+        fake_store.open_deferred_tx = _open_deferred
+        get_container().register("scheduler_market_store", fake_store)
+
+        async with nw_mod.get_session(deferred=True) as s_def:
+            assert s_def == "def_sess"
+        async with nw_mod.get_session(read_only=True) as s_ro:
+            assert s_ro == "tx_sess"
+        assert calls == ["deferred", "tx:True"]

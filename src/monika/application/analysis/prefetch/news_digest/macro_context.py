@@ -26,7 +26,8 @@ from monika.application.analysis.prefetch.news_digest.base import (
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.helpers import (
-    _jaccard_title_similarity,
+    _jaccard_similarity_from_tokens,
+    _tokenize_title_for_jaccard,
 )
 
 
@@ -243,15 +244,16 @@ class MacroContextComponent(_NewsDigestBase):
             )
 
             theme_lines = []
-            seen_titles = []
+            seen_title_tokens: list[tuple[frozenset[str], Optional[str]]] = []
             for row in recent_high_items:
                 t = row.get("title")
                 if not t:
                     continue
                 # Filter similar titles to keep the theme list compact and high-signal
-                if any(_jaccard_title_similarity(t, st) > 0.40 for st in seen_titles):
+                t_tok = _tokenize_title_for_jaccard(t)
+                if any(_jaccard_similarity_from_tokens(t_tok, st) > 0.40 for st in seen_title_tokens):
                     continue
-                seen_titles.append(t)
+                seen_title_tokens.append(t_tok)
                 cur = row.get("currency_tags") or "MACRO"
                 imp = row.get("impact")
                 fetched_at = row.get("fetched_at")
@@ -308,33 +310,63 @@ class MacroContextComponent(_NewsDigestBase):
     ) -> dict[int, Optional[str]]:
         macro_port = get_macro_data_port(session)
 
-        priors: dict[int, Optional[str]] = {}
+        priors: dict[int, Optional[str]] = {idx: None for idx in range(1, len(batch) + 1)}
         MIN_TOKEN_OVERLAP = 2  # FIX: sebelumnya 1 — terlalu longgar, rawan false-match
         MIN_OVERLAP_RATIO = 0.25  # FIX BARU: overlap harus jadi porsi berarti dari nama event
 
+        if macro_port is None:
+            return priors
+
+        pending_specs: list[tuple[int, Any, datetime, set[str]]] = []
+        all_currencies: set[str] = set()
+        min_start: Optional[datetime] = None
+        max_end: Optional[datetime] = None
+
         for idx, item in enumerate(batch, start=1):
-            priors[idx] = None
             if not item.currency_tags:
                 continue
-            currencies = [c.strip().upper() for c in item.currency_tags.split(",") if c.strip() and c.strip() != "NON"]
+            currencies = {c.strip().upper() for c in item.currency_tags.split(",") if c.strip() and c.strip() != "NON"}
             if not currencies:
                 continue
             check_time = ensure_utc(item.fetched_at) or now_utc
-            candidates = (
-                await macro_port.get_economic_calendar(
-                    start_time=check_time - timedelta(hours=2),
-                    end_time=check_time + timedelta(hours=1),
-                    currencies=currencies,
-                )
-                if macro_port is not None
-                else []
-            )
+            win_start = check_time - timedelta(hours=2)
+            win_end = check_time + timedelta(hours=1)
+            min_start = win_start if min_start is None or win_start < min_start else min_start
+            max_end = win_end if max_end is None or win_end > max_end else max_end
+            all_currencies.update(currencies)
+            pending_specs.append((idx, item, check_time, currencies))
+
+        if not pending_specs or min_start is None or max_end is None:
+            return priors
+
+        all_events = await macro_port.get_economic_calendar(
+            start_time=min_start,
+            end_time=max_end,
+            currencies=sorted(all_currencies),
+        )
+        if not all_events:
+            return priors
+
+        tokenized_events: list[tuple[dict[str, Any], Optional[datetime], str, set[str]]] = []
+        for ev in all_events:
+            ev_dt = ensure_utc(ev["event_time"]) if ev.get("event_time") is not None else None
+            ev_cur = str(ev.get("currency") or "").strip().upper()
+            ev_tokens = {w for w in (ev.get("event_name") or "").lower().split() if len(w) > 4}
+            tokenized_events.append((ev, ev_dt, ev_cur, ev_tokens))
+
+        for idx, item, check_time, currencies in pending_specs:
+            win_start = check_time - timedelta(hours=2)
+            win_end = check_time + timedelta(hours=1)
+            candidates = [
+                (ev, ev_dt, ev_tokens)
+                for ev, ev_dt, ev_cur, ev_tokens in tokenized_events
+                if (not ev_cur or ev_cur in currencies) and (ev_dt is None or win_start <= ev_dt <= win_end)
+            ]
             if not candidates:
                 continue
-            title_tokens = set(w for w in (item.title or "").lower().split() if len(w) > 4)
+            title_tokens = {w for w in (item.title or "").lower().split() if len(w) > 4}
             best_match, best_overlap, best_ratio = None, 0, 0.0
-            for ev in candidates:
-                ev_tokens = set(w for w in (ev.get("event_name") or "").lower().split() if len(w) > 4)
+            for ev, _ev_dt, ev_tokens in candidates:
                 if not ev_tokens:
                     continue
                 overlap = len(title_tokens & ev_tokens)
@@ -344,15 +376,12 @@ class MacroContextComponent(_NewsDigestBase):
             if best_match and best_overlap >= MIN_TOKEN_OVERLAP and (best_ratio >= MIN_OVERLAP_RATIO):
                 priors[idx] = (best_match.get("impact") or "").lower()
             else:
-                # NEW fallback: judul tidak match via token overlap (paraphrase umum, e.g. "US jobs
-                # beat forecast" vs event_name "Non-Farm Payrolls"), tapi ada event HIGH currency-sama
-                # dalam window WAKTU SANGAT SEMPIT (±20 menit) — itu sangat mungkin event yang sama.
+                # Fallback: umumkan "high" bila ada release HIGH mata uang sama dalam ±20 menit.
                 tight_candidates = [
                     ev
-                    for ev in candidates
+                    for ev, ev_dt, _ev_tokens in candidates
                     if (ev.get("impact") or "").lower() == "high"
-                    and ev.get("event_time") is not None
-                    and (ev_dt := ensure_utc(ev["event_time"])) is not None
+                    and ev_dt is not None
                     and abs((ev_dt - check_time).total_seconds()) <= 1200
                 ]
                 if tight_candidates:

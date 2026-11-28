@@ -235,9 +235,16 @@ class _FakeMarketStore:
         self.emit_error: Optional[Exception] = None
         self.activity_logs: list[str] = []
         self.trading_events: list[dict[str, Any]] = []
+        self.upcoming_high_impact_count = 0
+        self.next_high_impact_time: Optional[datetime] = None
+        self.latest_fedwatch_fetched_at: Optional[datetime] = None
 
     @asynccontextmanager
     async def open_tx(self, *, read_only: bool = False):
+        yield self.tx
+
+    @asynccontextmanager
+    async def open_deferred_tx(self):
         yield self.tx
 
     async def commit_tx(self, tx: object, *, label: str = "") -> None:
@@ -304,6 +311,24 @@ class _FakeMarketStore:
 
     async def get_latest_calendar_fetched_at(self, *, tx: object) -> Optional[datetime]:
         return self.latest_cal_fetched_at
+
+    async def get_latest_fedwatch_fetched_at(self, *, tx: object) -> Optional[datetime]:
+        return self.latest_fedwatch_fetched_at
+
+    async def count_upcoming_high_impact_calendar(
+        self, *, min_time: datetime, min_fetched_at: Optional[datetime] = None, tx: object
+    ) -> int:
+        return self.upcoming_high_impact_count
+
+    async def get_next_high_impact_calendar_time(
+        self,
+        *,
+        now: datetime,
+        lookback_seconds: float = 0.0,
+        include_released: bool = False,
+        tx: object,
+    ) -> Optional[datetime]:
+        return self.next_high_impact_time
 
     async def has_high_impact_calendar_near(self, *, center_time: datetime, window_hours: float, tx: object) -> bool:
         if self.calendar_near_error is not None:
@@ -424,6 +449,10 @@ class _FakeResearchStore:
     async def open_tx(self, *, read_only: bool = False):
         yield self.tx
 
+    @asynccontextmanager
+    async def open_deferred_tx(self):
+        yield self.tx
+
     async def commit_tx(self, tx: object, *, label: str = "") -> None:
         await self.tx.commit()
 
@@ -516,6 +545,10 @@ class _FakeRiskStore:
 
     @asynccontextmanager
     async def open_tx(self, *, read_only: bool = False):
+        yield self.tx
+
+    @asynccontextmanager
+    async def open_deferred_tx(self):
         yield self.tx
 
     def is_tx_factory_initialized(self) -> bool:
@@ -1465,6 +1498,8 @@ async def test_macro_data_and_market_data_scheduler_full_coverage(ops_ports, mon
         mac_mod.MacroDataScheduler._default_lock = orig_def
 
     mac = mac_mod.MacroDataScheduler(settings={})
+    async with mkt_mod.get_session(read_only=True) as ro_s, mkt_mod.get_session() as def_s:
+        assert ro_s is ops_ports.market.tx and def_s is ops_ports.market.tx
     assert mac._fmt_err(TimeoutError()) == "TimeoutError (exceeded 120s)"
     assert mac._fmt_err(ValueError()) == "ValueError"
     assert mac._fmt_err(RuntimeError("boom")) == "boom"
@@ -2190,26 +2225,67 @@ async def test_active_calendar_poller_and_scraper_runner_full_coverage(ops_ports
     )
     await asyncio.sleep(0)
 
-    # ensure_calendar_freshness: fresh -> False, stale -> refreshes via ScraperRunner -> True
+    # ensure_calendar_freshness: fresh -> False, upcoming fresh event -> False, stale & empty -> True
     ops_ports.market.latest_cal_fetched_at = datetime.now(timezone.utc)
     assert await acp.ensure_calendar_freshness() is False
     ops_ports.market.latest_cal_fetched_at = (datetime.now(timezone.utc) - timedelta(hours=10)).replace(tzinfo=None)
+    ops_ports.market.upcoming_high_impact_count = 2
+    assert await acp.ensure_calendar_freshness() is False
+    ops_ports.market.upcoming_high_impact_count = 0
     monkeypatch.setattr(sr_mod.ScraperRunner, "refresh_calendar", lambda _s: _const_coro({"saved": 1}))
     assert await acp.ensure_calendar_freshness() is True
 
-    # start & stop loop
+    # _compute_next_sleep_seconds branches
+    ops_ports.market.next_high_impact_time = None
+    assert await acp._compute_next_sleep_seconds() == 900.0
+    ops_ports.market.next_high_impact_time = datetime.now(timezone.utc) + timedelta(seconds=300)
+    assert await acp._compute_next_sleep_seconds() == 30.0
+    ops_ports.market.next_high_impact_time = (datetime.now(timezone.utc) + timedelta(seconds=1200)).replace(tzinfo=None)
+    sleep_far = await acp._compute_next_sleep_seconds()
+    assert sleep_far == 900.0
+    ops_ports.market.next_high_impact_time = datetime.now(timezone.utc) + timedelta(seconds=930)
+    sleep_mid = await acp._compute_next_sleep_seconds()
+    assert 860.0 <= sleep_mid <= 875.0
+    ops_ports.market.next_high_impact_time = datetime.now(timezone.utc) - timedelta(seconds=300)
+    assert await acp._compute_next_sleep_seconds() == 30.0
+    async with acp_mod.get_session(deferred=True) as def_acp_s:
+        assert def_acp_s is ops_ports.market.tx
+
+    # start & stop loop (cancellable _stop_event + TimeoutError + CancelledError + DB error fallback)
     acp_l = acp_mod.ActiveCalendarPoller(settings={})
     monkeypatch.setattr(acp_l, "ensure_calendar_freshness", lambda: _err_coro(RuntimeError("fresh fail")))
     monkeypatch.setattr(acp_l, "_check_schedule", lambda: _err_coro(RuntimeError("chk fail")))
 
-    async def _sleep_stop(_s):
-        acp_l.stop()
+    orig_next_cal = ops_ports.market.get_next_high_impact_calendar_time
+    monkeypatch.setattr(
+        ops_ports.market,
+        "get_next_high_impact_calendar_time",
+        lambda **_k: _err_coro(RuntimeError("db down")),
+    )
+    assert await acp_l._compute_next_sleep_seconds() == 30.0
+    monkeypatch.setattr(ops_ports.market, "get_next_high_impact_calendar_time", orig_next_cal)
 
-    monkeypatch.setattr(asyncio, "sleep", _sleep_stop)
+    wf_acp = 0
+
+    async def _wf_acp(coro, timeout):
+        nonlocal wf_acp
+        coro.close()
+        wf_acp += 1
+        if wf_acp == 1:
+            acp_l.running = False
+            raise asyncio.TimeoutError()
+        return True
+
+    monkeypatch.setattr(asyncio, "wait_for", _wf_acp)
     await acp_l.start()
-    monkeypatch.setattr(asyncio, "sleep", lambda _s: _err_coro(asyncio.CancelledError()))
+    monkeypatch.setattr(asyncio, "wait_for", lambda c, timeout: c.close() or _const_coro(True))
     acp_l.running = True
     await acp_l.start()
+    monkeypatch.setattr(asyncio, "wait_for", lambda c, timeout: c.close() or _err_coro(asyncio.CancelledError()))
+    acp_l.running = True
+    await acp_l.start()
+    acp_l.stop()
+    assert acp_l._stop_event.is_set()
     monkeypatch.undo()
 
     # Rebind ports after undo
@@ -2295,6 +2371,12 @@ async def test_active_calendar_poller_and_scraper_runner_full_coverage(ops_ports
         sr_ctx.stop()
 
     # run_all stop checkpoints at EVERY single stage (steps 1..11 cover every post-await check)
+    class _WedRunDt(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 8, 19, 12, 0, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(sr_mod, "datetime", _WedRunDt)
     for stop_step in range(1, 12):
         sr_s = sr_mod.ScraperRunner(settings={"trading": {"schedule": {"scraper_stagger_seconds": 0}}})
         cnt_s = 0
@@ -2311,6 +2393,23 @@ async def test_active_calendar_poller_and_scraper_runner_full_coverage(ops_ports
         monkeypatch.setattr(asyncio, "sleep", lambda _t: _hit())
         await sr_s.run_all()
         sr_s.stop()
+
+    # Weekend hibernation keeps RSS + Twitter active, skips TradFi sources
+    class _SatRunDt(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 28, 12, 0, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(sr_mod, "datetime", _SatRunDt)
+    sr_wk = sr_mod.ScraperRunner(settings={"trading": {"schedule": {"scraper_stagger_seconds": 0}}})
+    monkeypatch.setattr(sr_wk, "_run_rss_scrapers", lambda: _const_coro({"saved": 2}))
+    monkeypatch.setattr(sr_wk, "_run_single", lambda *_a: _const_coro({"saved": 1}))
+    wk_res = await sr_wk.run_all()
+    assert wk_res["rss"] == {"saved": 2}
+    assert wk_res["calendar"] == {"status": "skipped_market_closed"}
+    assert wk_res["fedwatch"] == {"status": "skipped_market_closed"}
+    assert wk_res["twitter"] == {"saved": 1}
+    monkeypatch.setattr(sr_mod, "datetime", _WedRunDt)
 
     # _fetch_calendar: Tier 1 FF direct (with Fri night NextWeek via Finnhub & Investing) -> Tier 2 Finnhub -> Tier 3 Investing -> fail weekday vs weekend
     class _FriNightDt(datetime):
@@ -2406,6 +2505,18 @@ async def test_active_calendar_poller_and_scraper_runner_full_coverage(ops_ports
         afetch_news=lambda **_k: _const_coro([1]), close=lambda: None
     )
     assert (await sr._fetch_kitco())["saved"] == 1
+
+    # FedWatch 4h DB cache gate (<4h skips scraper, >=4h scrapes)
+    ops_ports.market.latest_fedwatch_fetched_at = (datetime(2026, 8, 23, 10, 0, tzinfo=timezone.utc)).replace(
+        tzinfo=None
+    )
+    assert await sr._fetch_fedwatch() == {"saved": 0, "status": "skipped_fresh_4h"}
+    ops_ports.market.latest_fedwatch_fetched_at = datetime(2026, 8, 23, 6, 0, tzinfo=timezone.utc)
+    ops_ports.ingestion.news_scrapers["fedwatch"] = lambda: _HashableNS(
+        fetch_probabilities=lambda: [1], close=lambda: None
+    )
+    assert (await sr._fetch_fedwatch())["saved"] == 1
+    ops_ports.market.latest_fedwatch_fetched_at = None
 
     # _fetch_tradingview / _fetch_kitco / _fetch_fedwatch / _fetch_twitter
     for src_key, method in (

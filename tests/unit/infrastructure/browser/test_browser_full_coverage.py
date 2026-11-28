@@ -487,6 +487,12 @@ async def test_ssrf_pinning_resolver_stealth_helpers_and_wave2_controller_full_c
     )
     assert br_ok == "chromium_br"
 
+    mock_pw.chromium.launch = AsyncMock(side_effect=["only_chrome", "only_chromium"])
+    assert (await stealth_helpers.launch_browser_with_stealth_fallback(mock_pw, tier_mode="chrome")) == "only_chrome"
+    assert (
+        await stealth_helpers.launch_browser_with_stealth_fallback(mock_pw, tier_mode="chromium")
+    ) == "only_chromium"
+
     mock_pw.chromium.launch = AsyncMock(side_effect=RuntimeError("all failed"))
     with pytest.raises(RuntimeError, match="all failed"):
         await stealth_helpers.launch_browser_with_stealth_fallback(mock_pw)
@@ -737,3 +743,43 @@ async def test_ssrf_pinning_resolver_stealth_helpers_and_wave2_controller_full_c
         with pytest.raises(RuntimeError, match="launch failed"):
             await ctrl_pw_err._ensure_browser()
     await ctrl_pw_err.close()
+
+    # ScrapingConfig application + cached 5s psutil RAM guard (defer normal, allow release_critical)
+    ctrl_cfg = PlaywrightBrowserController()
+    ctrl_cfg.apply_scraping_config(
+        {
+            "browser_idle_ttl_seconds": 15,
+            "min_browser_free_ram_mb": 400,
+            "browser_tier_mode": "chromium",
+        }
+    )
+    assert ctrl_cfg._idle_ttl_seconds == 15.0
+    assert ctrl_cfg._min_browser_free_ram_mb == 400
+    assert ctrl_cfg._browser_tier_mode == "chromium"
+    ctrl_cfg.apply_scraping_config(
+        {"browser_idle_ttl_seconds": True, "min_browser_free_ram_mb": 10, "browser_tier_mode": "unknown"}
+    )
+    assert ctrl_cfg._idle_ttl_seconds == 15.0
+    assert ctrl_cfg._min_browser_free_ram_mb == 400
+    assert ctrl_cfg._browser_tier_mode == "chromium"
+
+    low_mem = MagicMock(available=200 * 1024 * 1024)
+    high_mem = MagicMock(available=1024 * 1024 * 1024)
+    vm_mock = MagicMock(side_effect=[low_mem, high_mem])
+    with patch.object(pc_mod.psutil, "virtual_memory", vm_mock):
+        with pytest.raises(pc_mod.BrowserMemoryDeferredError, match="Cold browser launch deferred"):
+            await ctrl_cfg._ensure_browser(priority="normal")
+        # Within 5s cache TTL: second call hits cache without another psutil lookup
+        with pytest.raises(pc_mod.BrowserMemoryDeferredError, match="Cold browser launch deferred"):
+            await ctrl_cfg._ensure_browser(priority="normal")
+        assert vm_mock.call_count == 1
+        # release_critical bypasses low-RAM deferral even under cached low RAM
+        with (
+            patch("playwright.async_api.async_playwright", pw_none_start),
+            patch.object(
+                pc_mod, "launch_browser_with_stealth_fallback", AsyncMock(side_effect=RuntimeError("crit launch"))
+            ),
+        ):
+            with pytest.raises(RuntimeError, match="crit launch"):
+                await ctrl_cfg._ensure_browser(priority="release_critical")
+    await ctrl_cfg.close()

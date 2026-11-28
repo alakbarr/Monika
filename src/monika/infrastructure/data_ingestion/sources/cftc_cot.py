@@ -14,16 +14,21 @@ Kode market dikonfigurasi di config/settings.yaml (data_sources.cftc_cot.markets
 """
 
 import asyncio
+import inspect
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import aiohttp
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 from monika.infrastructure.database.models import COTReport
+from monika.infrastructure.database.safe_ops import (
+    rollback_if_unowned_tx,
+    session_in_sync_transaction,
+)
 
 logger = logging.getLogger("TradingAgent.CFTC")
 
@@ -69,6 +74,29 @@ class CFTCCOTFetcher:
         if not self.markets:
             logger.warning("No COT markets configured. Check data_sources.cftc_cot.markets in settings.yaml")
             return 0
+
+        now_utc = datetime.now(timezone.utc)
+        cutoff = now_utc - timedelta(days=6)
+        market_codes = list(self.markets.values())
+        was_in_tx = session_in_sync_transaction(self.session)
+        try:
+            res = await self.session.execute(
+                select(func.count(func.distinct(COTReport.market_code)))
+                .where(COTReport.market_code.in_(market_codes))
+                .where(COTReport.fetched_at >= cutoff)
+            )
+            scalar_fn = getattr(res, "scalar", None)
+            fresh_count = scalar_fn() if callable(scalar_fn) and not inspect.iscoroutinefunction(scalar_fn) else None
+            if isinstance(fresh_count, int) and not isinstance(fresh_count, bool) and fresh_count >= len(market_codes):
+                logger.info(
+                    "[CFTC] Skipping Socrata fetch — all %d configured markets refreshed within 6 days.",
+                    len(market_codes),
+                )
+                return 0
+        except Exception as exc:
+            logger.debug(f"[CFTC] Weekly freshness check skipped: {exc}")
+        finally:
+            await rollback_if_unowned_tx(self.session, was_in_tx=was_in_tx)
 
         total_saved = 0
         from monika.infrastructure.network.http_client_factory import HttpClientFactory
