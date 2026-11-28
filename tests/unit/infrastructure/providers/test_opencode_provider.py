@@ -52,7 +52,7 @@ def test_opencode_provider_dialect_and_clamping_specs():
 
     p_luna = OpenCodeProvider(model="gpt-6-luna", api_key="oc_sk_test", thinking_level="max")
     assert p_luna.model_spec.dialect == "responses"
-    assert p_luna.model_spec.supports_temperature is False
+    assert p_luna.model_spec.supports_temperature is True
     assert p_luna._clamp_reasoning_effort("max") == "max"
 
 

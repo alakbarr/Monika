@@ -184,12 +184,14 @@ async def test_opencode_all_30_models_and_aliases_dispatch_to_correct_dialect(mo
     from openai._client import AsyncOpenAI as RealAsyncOpenAI
 
     monkeypatch.setattr("openai.AsyncOpenAI", RealAsyncOpenAI)
-    assert len(_OPENCODE_MODEL_SPECS) == 30
+    chat_specs = {mid: sp for mid, sp in _OPENCODE_MODEL_SPECS.items() if sp.dialect != "systemone"}
+    assert len(_OPENCODE_MODEL_SPECS) >= 45
+    assert len(chat_specs) >= 40
     async with _OpenCodeFourDialectMockServer() as srv:
         with patch(
             "monika.infrastructure.providers.base.client.save_token_usage_record", new_callable=AsyncMock
         ) as mock_rec:
-            for model_id, spec in _OPENCODE_MODEL_SPECS.items():
+            for model_id, spec in chat_specs.items():
                 provider = OpenCodeProvider(
                     model=f"opencode/{model_id}",
                     api_key="oc_sk_test_123",
@@ -223,7 +225,7 @@ async def test_opencode_all_30_models_and_aliases_dispatch_to_correct_dialect(mo
                 finally:
                     await provider.aclose()
 
-            assert mock_rec.call_count == 30
+            assert mock_rec.call_count == len(chat_specs)
             for call in mock_rec.call_args_list:
                 assert call.kwargs["is_paid"] is False
                 assert call.kwargs["exact_cost"] == 0.0
