@@ -53,12 +53,11 @@ async def batch_save_tweets(session: Any, tweets: Any) -> int:
 
 
 DEFAULT_SCRAPER_TIMEOUTS: dict[str, float] = {
-    "calendar": 180.0,
-    "fedwatch": 120.0,
-    "tradingview": 90.0,
-    "kitco": 90.0,
-    "twitter": 120.0,
-    "rss": 60.0,
+    "calendar": 90.0,
+    "fedwatch": 90.0,
+    "tradingview": 30.0,
+    "kitco": 30.0,
+    "twitter": 90.0,
 }
 
 
@@ -292,95 +291,123 @@ class ScraperRunner:
     # ------------------------------------------------------------------
 
     async def _fetch_calendar(self) -> dict:
-        events = []
-        source = "investing"
+        events: list[Any] = []
+        source = "forexfactory"
+        now_utc = datetime.now(timezone.utc)
+        is_forward_window = now_utc.weekday() >= 4 and (now_utc.weekday() > 4 or now_utc.hour >= 18)
 
-        def _fetch_investing():
+        # Tier 1: Fast direct HTTP ForexFactory/FairEconomy JSON feed (zero browser)
+        def _fetch_ff_direct():
+            return _ingestion_port().fetch_forexfactory_direct()
+
+        try:
+            events = list(await asyncio.wait_for(self._run_in_executor(_fetch_ff_direct), timeout=15.0) or [])
+            if events:
+                logger.info(f"ForexFactory direct feed: got {len(events)} events")
+        except (asyncio.TimeoutError, Exception) as ff_err:
+            ff_err_msg = type(ff_err).__name__ if not str(ff_err) else f"{type(ff_err).__name__}: {ff_err}"
+            logger.warning(f"ForexFactory direct feed failed or timed out: {ff_err_msg}")
+            events = []
+
+        async def _fetch_finnhub() -> list[Any]:
+            try:
+                scraper: Any = _ingestion_port().create_calendar_scraper("finnhub")
+                if hasattr(scraper, "afetch_today_events"):
+                    return list(await asyncio.wait_for(scraper.afetch_today_events(), timeout=15.0) or [])
+                return list(
+                    await asyncio.wait_for(self._run_in_executor(scraper.fetch_today_events), timeout=15.0) or []
+                )
+            except Exception as finnhub_err:
+                logger.error(f"Finnhub calendar fetch failed: {finnhub_err}")
+                return []
+
+        def _cal_key(ev: object) -> Optional[str]:
+            t = getattr(ev, "time", None)
+            c = getattr(ev, "currency", None)
+            n = getattr(ev, "event_name", None)
+            if t is None and c is None and n is None:
+                return None
+            return f"{t}_{c}_{n}"
+
+        def _fetch_investing(filters: list[str]) -> list[Any]:
             scraper: Any = self._register_scraper(
                 _ingestion_port().create_calendar_scraper("investing", headless=True, lazy_browser=True)
             )
             try:
-                now_utc = datetime.now(timezone.utc)
-                # Intraday scrape fokus pada "This Week" (minggu berjalan) untuk kecepatan dan reliabilitas maksimal
-                events = scraper.fetch_events(fast_mode=False, time_filter="This Week")
-                # Pada akhir pekan atau Jumat malam (>= 18 UTC), sertakan juga data "Next Week" untuk forward planning
-                if now_utc.weekday() >= 4 and (now_utc.weekday() > 4 or now_utc.hour >= 18) and events:
+                collected: list[Any] = []
+                seen_keys: set[str] = set()
+                for time_flt in filters:
                     try:
-                        nw_events = scraper.fetch_events(fast_mode=False, time_filter="Next Week")
-                        if nw_events:
-                            existing_hashes = {f"{e.time}_{e.currency}_{e.event_name}" for e in events}
-                            for nw in nw_events:
-                                if f"{nw.time}_{nw.currency}_{nw.event_name}" not in existing_hashes:
-                                    events.append(nw)
-                    except Exception as nw_err:
-                        logger.debug(f"Optional next week calendar fetch note: {nw_err}")
-                return events
+                        batch = scraper.fetch_events(fast_mode=False, time_filter=time_flt)
+                        if batch:
+                            for ev in batch:
+                                ev_key = _cal_key(ev)
+                                if ev_key is None:
+                                    collected.append(ev)
+                                elif ev_key not in seen_keys:
+                                    seen_keys.add(ev_key)
+                                    collected.append(ev)
+                    except asyncio.TimeoutError, asyncio.CancelledError:
+                        raise
+                    except Exception as flt_err:
+                        logger.debug(f"Investing calendar filter '{time_flt}' note: {flt_err}")
+                return collected
             finally:
                 self._unregister_scraper(scraper)
                 scraper.close()
 
-        # 1. Coba Investing.com (Provider Utama, timeout 120s)
-        try:
-            events = await asyncio.wait_for(self._run_in_executor(_fetch_investing), timeout=120.0)
-        except (asyncio.TimeoutError, Exception) as inv_err:
-            inv_err_msg = type(inv_err).__name__ if not str(inv_err) else f"{type(inv_err).__name__}: {inv_err}"
-            logger.warning(f"InvestingCalendarScraper failed or timed out: {inv_err_msg}")
-            if isinstance(inv_err, asyncio.TimeoutError):
-                self._cleanup_timed_out_scrapers()
-            events = []
-
-        # 2. Coba ForexFactory (Fallback Utama, timeout 45s)
+        # Tier 2: Finnhub REST API fallback when Tier 1 returned 0 events
         if not events:
-            logger.warning("InvestingCalendarScraper returned 0 events — activating ForexFactory fallback")
+            logger.warning("ForexFactory direct feed returned 0 events — activating Finnhub tier")
+            events = await _fetch_finnhub()
+            if events:
+                logger.info(f"Finnhub fallback: got {len(events)} events")
+                source = "finnhub"
 
-            def _fetch_ff():
-                ingestion = _ingestion_port()
-                try:
-                    direct_events = ingestion.fetch_forexfactory_direct()
-                    if direct_events:
-                        return direct_events
-                except Exception as direct_err:
-                    logger.debug(f"ForexFactory direct feed unviable ({direct_err}); attempting browser.")
-
-                scraper: Any = self._register_scraper(ingestion.create_calendar_scraper("forexfactory", headless=True))
-                try:
-                    return scraper.fetch_events()
-                finally:
-                    self._unregister_scraper(scraper)
-                    scraper.close()
-
+        # Tier 3: Dormant InvestingCalendar (fallback when Tier 1 & 2 failed, or Next Week in forward window)
+        if not events:
+            logger.warning("Finnhub tier returned 0 events — activating dormant InvestingCalendar fallback")
+            fallback_filters = ["This Week", "Next Week"] if is_forward_window else ["This Week"]
             try:
-                events = await asyncio.wait_for(self._run_in_executor(_fetch_ff), timeout=45.0)
+                events = await asyncio.wait_for(self._run_in_executor(_fetch_investing, fallback_filters), timeout=60.0)
                 if events:
-                    logger.info(f"ForexFactory fallback: got {len(events)} events")
-                    source = "forexfactory"
-            except (asyncio.TimeoutError, Exception) as ff_err:
-                ff_err_msg = type(ff_err).__name__ if not str(ff_err) else f"{type(ff_err).__name__}: {ff_err}"
-                logger.error(f"ForexFactory fallback failed or timed out: {ff_err_msg}")
-                if isinstance(ff_err, asyncio.TimeoutError):
+                    source = "investing"
+            except (asyncio.TimeoutError, Exception) as inv_err:
+                inv_err_msg = type(inv_err).__name__ if not str(inv_err) else f"{type(inv_err).__name__}: {inv_err}"
+                logger.warning(f"InvestingCalendarScraper fallback failed or timed out: {inv_err_msg}")
+                if isinstance(inv_err, asyncio.TimeoutError):
                     self._cleanup_timed_out_scrapers()
                 events = []
-
-        # 3. Coba Finnhub (Fallback Sekunder API, timeout 15s)
-        if not events:
-            logger.warning("ForexFactory fallback returned 0 events — activating Finnhub fallback")
-            try:
-                scraper: Any = _ingestion_port().create_calendar_scraper("finnhub")
-                if hasattr(scraper, "afetch_today_events"):
-                    events = await asyncio.wait_for(scraper.afetch_today_events(), timeout=15.0)
-                else:
-                    events = await asyncio.wait_for(self._run_in_executor(scraper.fetch_today_events), timeout=15.0)
-                if events:
-                    logger.info(f"Finnhub fallback: got {len(events)} events")
-                    source = "finnhub"
-            except Exception as finnhub_err:
-                logger.error(f"Finnhub fallback failed: {finnhub_err}")
-                events = []
+        elif is_forward_window and source == "forexfactory":
+            # Forward-planning window (Fri >= 18 UTC / weekend): supplement Next Week via Finnhub or Investing
+            existing_keys = {k for e in events if (k := _cal_key(e)) is not None}
+            added_forward = 0
+            for fw_ev in await _fetch_finnhub():
+                fw_key = _cal_key(fw_ev)
+                if fw_key is None or fw_key not in existing_keys:
+                    if fw_key is not None:
+                        existing_keys.add(fw_key)
+                    events.append(fw_ev)
+                    added_forward += 1
+            if added_forward == 0:
+                try:
+                    nw_events = await asyncio.wait_for(
+                        self._run_in_executor(_fetch_investing, ["Next Week"]), timeout=45.0
+                    )
+                    for nw in nw_events:
+                        nw_key = _cal_key(nw)
+                        if nw_key is None or nw_key not in existing_keys:
+                            if nw_key is not None:
+                                existing_keys.add(nw_key)
+                            events.append(nw)
+                except (asyncio.TimeoutError, Exception) as nw_err:
+                    if isinstance(nw_err, asyncio.TimeoutError):
+                        self._cleanup_timed_out_scrapers()
+                    logger.debug(f"Optional next week calendar fetch note: {nw_err}")
 
         async with get_session() as session:
             n = await batch_save_calendar(session, events)
         if n == 0 and not events:
-            now_utc = datetime.now(timezone.utc)
             if now_utc.weekday() < 5:
                 raise RuntimeError("All calendar scraper sources failed to return events")
         return {"saved": n, "source": source}
@@ -404,15 +431,15 @@ class ScraperRunner:
         return {"saved": n}
 
     async def _fetch_kitco(self) -> dict:
-        def _fetch():
-            scraper: Any = self._register_scraper(_ingestion_port().create_news_scraper("kitco", headless=True))
-            try:
-                return scraper.fetch_news(limit=15, raise_on_error=True)
-            finally:
-                self._unregister_scraper(scraper)
-                scraper.close()
-
-        news_items = await self._run_in_executor(_fetch)
+        scraper: Any = self._register_scraper(_ingestion_port().create_news_scraper("kitco", headless=True))
+        try:
+            if hasattr(scraper, "afetch_news"):
+                news_items = await scraper.afetch_news(limit=15, raise_on_error=True)
+            else:
+                news_items = await self._run_in_executor(lambda: scraper.fetch_news(limit=15, raise_on_error=True))
+        finally:
+            self._unregister_scraper(scraper)
+            scraper.close()
         async with get_session() as session:
             n = await batch_save_news(session, news_items)
         if n == 0 and not news_items:

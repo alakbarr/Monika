@@ -196,14 +196,21 @@ async def test_scraper_loop_all_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     raise_store = {"flag": False}
 
+    upserts: list[tuple[str, str]] = []
+    unscored_seq = iter([False, False, True, True])
+
     class _FakeStore:
         async def get_system_config_value(self, _key: str):
             if raise_store["flag"]:
                 raise RuntimeError("store error")
             return next(last_vals, None)
 
-        async def upsert_system_config(self, **_kw):
+        async def upsert_system_config(self, **kw):
+            upserts.append((str(kw.get("key")), str(kw.get("value"))))
             return None
+
+        async def has_unscored_news_items(self, **_kw):
+            return next(unscored_seq, False)
 
         def open_tx(self):
             return _TxCtx()
@@ -228,10 +235,13 @@ async def test_scraper_loop_all_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, _settings) -> None:
             pass
 
-        async def run_all(self) -> None:
+        async def run_all(self) -> dict[str, object]:
             run_calls["n"] += 1
             if run_calls["n"] == 1:
                 raise asyncio.TimeoutError()
+            if run_calls["n"] == 2:
+                return {"rss": {"saved": 2}, "saved": 0}
+            return None
 
         def stop(self) -> None:
             pass
@@ -271,6 +281,11 @@ async def test_scraper_loop_all_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         scraper_loop.asyncio.wait_for = real_wait_for
     assert run_calls["n"] >= 2
     assert digest_mock.await_count >= 1
+    # Timed-out scrape does NOT stamp last_scraper_run_at; subsequent non-timeout cycles do
+    assert run_calls["n"] == 3
+    assert len([k for k, _ in upserts if k == "last_scraper_run_at"]) == 2
+    # Cycle 1 (skipped, unscored=False) & Cycle 2 (timed out, unscored=False) skip classify; cycles 3..5 wake it
+    assert classify_mock.await_count >= 2
 
 
 # ---------------------------------------------------------------------------

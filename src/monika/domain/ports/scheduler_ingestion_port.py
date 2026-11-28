@@ -31,7 +31,7 @@ class SchedulerIngestionPort(Protocol):
         source: str,
         *,
         headless: bool = True,
-        lazy_browser: bool = False,
+        lazy_browser: bool = True,
         profile_name: Optional[str] = None,
     ) -> object:
         """Instantiate an economic calendar scraper ('investing', 'forexfactory', 'finnhub')."""

@@ -4,11 +4,13 @@ Scraper background loop and news digest classification.
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import logging
-from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger("TradingAgent.ScraperLoop")
+
+_NEWS_RESULT_KEYS = ("rss", "tradingview", "kitco", "twitter")
 
 
 async def run_scraper_loop(agent: Any) -> None:
@@ -45,12 +47,17 @@ async def run_scraper_loop(agent: Any) -> None:
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 
+            scrape_results: dict[str, Any] = {}
             if not skip_scrape:
+                scrape_timed_out = False
                 runner = ScraperRunner(agent.settings)
                 agent._active_scraper_runner = runner
                 try:
-                    await asyncio.wait_for(runner.run_all(), timeout=360.0)
+                    raw_results = await asyncio.wait_for(runner.run_all(), timeout=360.0)
+                    if isinstance(raw_results, dict):
+                        scrape_results = raw_results
                 except asyncio.TimeoutError:
+                    scrape_timed_out = True
                     logger.error("[ScraperLoop] ScraperRunner.run_all() timed out after 360s")
                 finally:
                     runner.stop()
@@ -60,23 +67,44 @@ async def run_scraper_loop(agent: Any) -> None:
                     except Exception as reap_err:
                         logger.debug(f"ProfileReaper note: {reap_err}")
 
-                now_iso = datetime.now(timezone.utc).isoformat()
-                await runtime_store.upsert_system_config(
-                    key="last_scraper_run_at",
-                    value=now_iso,
-                    commit_label="scraper_last_run_at",
-                )
+                if not scrape_timed_out:
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    await runtime_store.upsert_system_config(
+                        key="last_scraper_run_at",
+                        value=now_iso,
+                        commit_label="scraper_last_run_at",
+                    )
 
-            from monika.application.analysis.prefetch.news_digest import NewsDigestProcessor
+            saved_news = 0
+            if isinstance(scrape_results.get("saved"), int):
+                saved_news += int(scrape_results["saved"])
+            for key in _NEWS_RESULT_KEYS:
+                entry = scrape_results.get(key)
+                if isinstance(entry, dict) and isinstance(entry.get("saved"), int):
+                    saved_news += int(entry["saved"])
 
-            processor = NewsDigestProcessor(agent.settings)
-            async with runtime_store.open_tx() as raw_session:
-                session: Any = raw_session
-                await processor.classify_unscored_news(session, hours_back=2)
-                cycle_count += 1
-                if cycle_count % 2 == 0:
-                    logger.info(f"Running Stage 2 News Digest (cycle {cycle_count})")
-                    await processor.create_news_digest(session, hours_back=12)
+            should_wake_digest = saved_news > 0
+            if not should_wake_digest:
+                now_dt = datetime.now(timezone.utc)
+                since_dt = now_dt - timedelta(hours=2)
+                async with runtime_store.open_tx() as raw_session:
+                    should_wake_digest = await runtime_store.has_unscored_news_items(
+                        since=since_dt,
+                        until=now_dt,
+                        tx=raw_session,
+                    )
+
+            if should_wake_digest:
+                from monika.application.analysis.prefetch.news_digest import NewsDigestProcessor
+
+                processor = NewsDigestProcessor(agent.settings)
+                async with runtime_store.open_tx() as raw_session:
+                    session: Any = raw_session
+                    await processor.classify_unscored_news(session, hours_back=2)
+                    cycle_count += 1
+                    if cycle_count % 2 == 0:
+                        logger.info(f"Running Stage 2 News Digest (cycle {cycle_count})")
+                        await processor.create_news_digest(session, hours_back=12)
         except Exception as e:
             logger.error(f"Scraper loop error (non-fatal): {e}")
 

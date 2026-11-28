@@ -12,10 +12,13 @@ remain fully transparent.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
+import logging
 from typing import Any, Mapping, Optional, Sequence
 
 from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+
+logger = logging.getLogger("Monika.Infrastructure.ToolMarketRuntimeAdapter")
 
 
 class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
@@ -127,6 +130,7 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
         source_name: str,
         *,
         headless: bool = True,
+        lazy_browser: bool = True,
         profile_name: Optional[str] = None,
     ) -> object:
         if source_name == "finnhub_calendar":
@@ -136,7 +140,7 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
         if source_name == "investing_calendar":
             from monika.infrastructure.data_ingestion.scrapers.calendar import calendar_investing as mod
 
-            kwargs: dict[str, Any] = {"headless": headless}
+            kwargs: dict[str, Any] = {"headless": headless, "lazy_browser": lazy_browser}
             if profile_name is not None:
                 kwargs["profile_name"] = profile_name
             return mod.InvestingCalendarScraper(**kwargs)
@@ -145,6 +149,66 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
 
             return mod.TwitterWatchScraper(headless=headless)
         raise ValueError(f"Unsupported tool market scraper source: {source_name}")
+
+    async def list_recent_twitter_news(
+        self,
+        *,
+        query: str,
+        hours_back: int = 24,
+        limit: int = 10,
+        tx: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        from sqlalchemy import func, or_, select
+
+        import monika.core.primitives.clock as clock
+        from monika.infrastructure.database import db as db_mod
+        from monika.infrastructure.database.models import NewsItem
+
+        cutoff = clock.now() - timedelta(hours=max(1, int(hours_back)))
+        clean_query = query.strip()
+        eff_limit = max(1, int(limit))
+
+        stmt = select(NewsItem).where(NewsItem.source == "twitter").where(NewsItem.fetched_at >= cutoff)
+        if clean_query:
+            escaped_query = clean_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped_query}%"
+            stmt = stmt.where(
+                or_(
+                    NewsItem.title.ilike(pattern, escape="\\"),
+                    NewsItem.summary.ilike(pattern, escape="\\"),
+                    NewsItem.currency_tags.ilike(pattern, escape="\\"),
+                )
+            )
+        stmt = stmt.order_by(func.coalesce(NewsItem.published_at, NewsItem.fetched_at).desc()).limit(eff_limit)
+
+        def _serialize(rows: Sequence[Any]) -> list[dict[str, object]]:
+            return [
+                {
+                    "id": getattr(r, "id", None),
+                    "title": getattr(r, "title", ""),
+                    "summary": getattr(r, "summary", ""),
+                    "url": getattr(r, "url", ""),
+                    "source": getattr(r, "source", "twitter"),
+                    "currency_tags": getattr(r, "currency_tags", None),
+                    "published_at": r.published_at.isoformat()
+                    if getattr(r, "published_at", None) is not None
+                    else None,
+                    "fetched_at": r.fetched_at.isoformat() if getattr(r, "fetched_at", None) is not None else None,
+                }
+                for r in rows
+            ]
+
+        try:
+            if tx is not None:
+                session: Any = tx
+                rows = (await session.execute(stmt)).scalars().all()
+                return _serialize(rows)
+            async with db_mod.get_session(read_only=True) as session:
+                rows = (await session.execute(stmt)).scalars().all()
+                return _serialize(rows)
+        except Exception as exc:
+            logger.warning(f"Failed querying persisted twitter NewsItem rows (failing closed): {exc}")
+            return []
 
     def get_web_search_service(
         self,

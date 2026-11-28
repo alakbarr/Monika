@@ -52,20 +52,41 @@ def _is_cache_fresh(fetched_at_raw: Any, now_dt: datetime, max_age_sec: int = _M
         ts = datetime.fromisoformat(fetched_at_raw.replace("Z", "+00:00"))
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
-        age = (now_dt - ts.astimezone(timezone.utc)).total_seconds()
+        now_utc = now_dt.replace(tzinfo=timezone.utc) if now_dt.tzinfo is None else now_dt.astimezone(timezone.utc)
+        age = (now_utc - ts.astimezone(timezone.utc)).total_seconds()
         return 0 <= age <= max_age_sec
     except Exception:
         return False
 
 
 class FXSSISentimentFetcher:
-    def __init__(self, session: Optional[AsyncSession], headless=True):
+    def __init__(self, session: Optional[AsyncSession], headless=True, lazy: bool = True):
         self.headless = headless
+        self.lazy = lazy
         self.session = session
         self.url = "https://fxssi.com/tools/current-ratio"
         self.symbols = list(SYMBOL_ALIASES.keys())
         self._scraper_lock = threading.Lock()
         self._active_scraper: Optional[BaseScraper] = None
+
+    async def _read_fresh_cached_sentiment(self, cfg_key: str) -> Optional[dict]:
+        if not self.session:
+            return None
+        try:
+            cached = (
+                await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
+            ).scalar_one_or_none()
+            if cached and cached.value:
+                cached_data = json.loads(cached.value)
+                if (
+                    isinstance(cached_data, dict)
+                    and cached_data.get("ratios")
+                    and _is_cache_fresh(cached_data.get("fetched_at"), clock.now())
+                ):
+                    return cached_data
+        except Exception as cache_err:
+            logger.debug(f"FXSSI cache check failed: {cache_err}")
+        return None
 
     def _cleanup_active_scraper(self) -> None:
         with self._scraper_lock:
@@ -191,7 +212,9 @@ class FXSSISentimentFetcher:
         scraper = None
         try:
             logger.info("Fetching FXSSI Sentiment via browser fallback (load_mode=eager)...")
-            scraper = BaseScraper(headless=self.headless, profile_name="fxssi", load_mode="eager", no_imgs=True)
+            scraper = BaseScraper(
+                headless=self.headless, profile_name="fxssi", load_mode="eager", no_imgs=True, lazy=self.lazy
+            )
             with self._scraper_lock:
                 self._active_scraper = scraper
 
@@ -271,6 +294,14 @@ class FXSSISentimentFetcher:
                 "fetched_at": now_dt.isoformat(),
             }
 
+        cfg_key = "fxssi_sentiment_latest"
+        hist_key = "fxssi_sentiment_history"
+        pre_cached = await self._read_fresh_cached_sentiment(cfg_key)
+        if pre_cached is not None:
+            pre_cached["cached"] = True
+            logger.info("FXSSI DB cache fresh (<6h); skipping HTTP/browser scrape.")
+            return pre_cached
+
         try:
             async with asyncio.timeout(30.0):
                 result = await asyncio.to_thread(self.fetch_sync)
@@ -283,9 +314,6 @@ class FXSSISentimentFetcher:
             raise
 
         if self.session and "ratios" in result and result.get("ratios"):
-            cfg_key = "fxssi_sentiment_latest"
-            hist_key = "fxssi_sentiment_history"
-
             existing = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
             ).scalar_one_or_none()
@@ -323,23 +351,11 @@ class FXSSISentimentFetcher:
 
             await safe_commit(self.session, label="FxssiSentiment")
         elif self.session and ("error" in result or not result.get("ratios")):
-            try:
-                cfg_key = "fxssi_sentiment_latest"
-                cached = (
-                    await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
-                ).scalar_one_or_none()
-                if cached and cached.value:
-                    cached_data = json.loads(cached.value)
-                    if (
-                        isinstance(cached_data, dict)
-                        and cached_data.get("ratios")
-                        and _is_cache_fresh(cached_data.get("fetched_at"), clock.now())
-                    ):
-                        cached_data["fallback"] = True
-                        logger.info("FXSSI scrape failed/timed out, serving fresh (<6h) DB sentiment cache.")
-                        return cached_data
-                    logger.info("FXSSI DB cache expired (>6h) or invalid; failing closed without stale sentiment.")
-            except Exception as cache_err:
-                logger.debug(f"FXSSI cache fallback check failed: {cache_err}")
+            fallback_data = await self._read_fresh_cached_sentiment(cfg_key)
+            if fallback_data is not None:
+                fallback_data["fallback"] = True
+                logger.info("FXSSI scrape failed/timed out, serving fresh (<6h) DB sentiment cache.")
+                return fallback_data
+            logger.info("FXSSI DB cache expired (>6h), missing, or invalid; failing closed without stale sentiment.")
 
         return result

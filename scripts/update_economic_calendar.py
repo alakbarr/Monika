@@ -37,46 +37,23 @@ async def update_calendar(headless: bool = True) -> dict:
     await init_db()
 
     events = []
-    source = "investing"
+    source = "forexfactory"
 
-    # 1. Fetch from Investing.com (primary source: covers this week and next week)
-    logger.info("Fetching economic calendar events from Investing.com (This Week & Next Week)...")
+    # 1. Tier 1: Fast direct HTTP ForexFactory / FairEconomy JSON feed
+    logger.info("Fetching economic calendar events from ForexFactory direct HTTP feed...")
     try:
-        from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import InvestingCalendarScraper
+        from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import (
+            fetch_forexfactory_feed_direct,
+        )
 
-        scraper = InvestingCalendarScraper(headless=headless)
-        try:
-            loop = asyncio.get_running_loop()
-            events = await loop.run_in_executor(None, lambda: scraper.fetch_events(fast_mode=False))
-            if events:
-                logger.info(f"Retrieved {len(events)} events from Investing.com")
-        finally:
-            scraper.close()
+        events = await asyncio.to_thread(fetch_forexfactory_feed_direct, ignore_cache=True)
+        if events:
+            logger.info(f"Retrieved {len(events)} events from ForexFactory direct feed")
     except Exception as e:
-        logger.warning(f"Investing.com fetch failed: {e}")
+        logger.warning(f"ForexFactory direct feed failed: {e}")
         events = []
 
-    # 2. Fallback to ForexFactory if Investing failed
-    if not events:
-        logger.info("Falling back to ForexFactory scraper...")
-        source = "forexfactory"
-        try:
-            from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import (
-                ForexFactoryCalendarScraper,
-            )
-
-            ff = ForexFactoryCalendarScraper(headless=headless)
-            try:
-                events = ff.fetch_feed_events(ignore_cache=True)
-                if events:
-                    logger.info(f"Retrieved {len(events)} events from ForexFactory feed")
-            finally:
-                ff.close()
-        except Exception as e:
-            logger.warning(f"ForexFactory fallback failed: {e}")
-            events = []
-
-    # 3. Fallback to Finnhub if both failed
+    # 2. Tier 2: Fallback to Finnhub REST API if ForexFactory failed
     if not events:
         logger.info("Falling back to Finnhub calendar scraper...")
         source = "finnhub"
@@ -92,6 +69,26 @@ async def update_calendar(headless: bool = True) -> dict:
                 logger.info(f"Retrieved {len(events)} events from Finnhub")
         except Exception as e:
             logger.warning(f"Finnhub fallback failed: {e}")
+            events = []
+
+    # 3. Tier 3: Fallback to dormant Investing.com scraper (forward/Next Week or recovery)
+    if not events:
+        logger.info("Falling back to dormant Investing.com calendar scraper...")
+        source = "investing"
+        try:
+            from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import (
+                InvestingCalendarScraper,
+            )
+
+            scraper = InvestingCalendarScraper(headless=headless, lazy_browser=True)
+            try:
+                events = await asyncio.to_thread(scraper.fetch_events, fast_mode=False)
+                if events:
+                    logger.info(f"Retrieved {len(events)} events from Investing.com")
+            finally:
+                scraper.close()
+        except Exception as e:
+            logger.warning(f"Investing.com fallback failed: {e}")
             events = []
 
     if not events:

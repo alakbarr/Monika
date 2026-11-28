@@ -484,10 +484,43 @@ async def test_update_economic_calendar_all_sources(monkeypatch) -> None:
 
         return _gs
 
-    # 1. Investing succeeds
+    # 1. Tier 1 ForexFactory direct succeeds (Investing stays dormant)
+    monkeypatch.setattr(ff_mod, "fetch_forexfactory_feed_direct", lambda ignore_cache=True: [{"event": "NFP"}])
+    monkeypatch.setattr(db_mod, "get_session", _make_gs(SimpleNamespace(value="2026-01-01")))
+    res1 = await mod.update_calendar(headless=True)
+    assert res1["status"] == "success" and res1["source"] == "forexfactory"
+
+    # 2. Tier 1 raises -> Tier 2 Finnhub async succeeds
+    def _ff_raise(ignore_cache=True):
+        raise RuntimeError("ff err")
+
+    class _FHAsync:
+        async def afetch_today_events(self):
+            return [{"event": "GDP"}]
+
+    monkeypatch.setattr(ff_mod, "fetch_forexfactory_feed_direct", _ff_raise)
+    monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _FHAsync)
+    monkeypatch.setattr(db_mod, "get_session", _make_gs(None))
+    res2 = await mod.update_calendar()
+    assert res2["source"] == "finnhub"
+
+    # 3. Tier 1 empty, Tier 2 Finnhub sync succeeds
+    class _FHSync:
+        def fetch_today_events(self):
+            return [{"event": "PMI"}]
+
+    monkeypatch.setattr(ff_mod, "fetch_forexfactory_feed_direct", lambda ignore_cache=True: [])
+    monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _FHSync)
+    monkeypatch.setattr(db_mod, "get_session", _make_gs(None))
+    res3 = await mod.update_calendar()
+    assert res3["source"] == "finnhub"
+
+    # 4. Tier 1 empty, Tier 2 raises -> Tier 3 Investing (lazy_browser=True) succeeds
+    seen_inv_kwargs: list[dict] = []
+
     class _InvOk:
-        def __init__(self, headless=True):
-            pass
+        def __init__(self, **kw):
+            seen_inv_kwargs.append(kw)
 
         def fetch_events(self, fast_mode=False):
             return [{"event": "CPI"}]
@@ -495,81 +528,38 @@ async def test_update_economic_calendar_all_sources(monkeypatch) -> None:
         def close(self):
             pass
 
-    monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _InvOk)
-    monkeypatch.setattr(db_mod, "get_session", _make_gs(SimpleNamespace(value="2026-01-01")))
-    res1 = await mod.update_calendar(headless=True)
-    assert res1["status"] == "success" and res1["source"] == "investing"
-
-    # 2. Investing raises -> ForexFactory succeeds (empty investing branch too)
-    class _InvFail:
-        def __init__(self, headless=True):
-            pass
-
-        def fetch_events(self, fast_mode=False):
-            raise RuntimeError("blocked")
-
-        def close(self):
-            pass
-
-    class _FFOk:
-        def __init__(self, headless=True):
-            pass
-
-        def fetch_feed_events(self, ignore_cache=True):
-            return [{"event": "NFP"}]
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _InvFail)
-    monkeypatch.setattr(ff_mod, "ForexFactoryCalendarScraper", _FFOk)
-    monkeypatch.setattr(db_mod, "get_session", _make_gs(None))
-    res2 = await mod.update_calendar()
-    assert res2["source"] == "forexfactory"
-
-    # 3. Investing empty, ForexFactory fails -> Finnhub async
-    class _InvEmpty(_InvOk):
-        def fetch_events(self, fast_mode=False):
-            return []
-
-    class _FFFail(_FFOk):
-        def fetch_feed_events(self, ignore_cache=True):
-            raise RuntimeError("ff err")
-
-    class _FHAsync:
-        async def afetch_today_events(self):
-            return [{"event": "GDP"}]
-
-    monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _InvEmpty)
-    monkeypatch.setattr(ff_mod, "ForexFactoryCalendarScraper", _FFFail)
-    monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _FHAsync)
-    monkeypatch.setattr(db_mod, "get_session", _make_gs(None))
-    res3 = await mod.update_calendar()
-    assert res3["source"] == "finnhub"
-
-    # 4. Finnhub sync (no afetch_today_events)
-    class _FHSync:
-        def fetch_today_events(self):
-            return [{"event": "PMI"}]
-
-    monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _FHSync)
-    monkeypatch.setattr(db_mod, "get_session", _make_gs(None))
-    res4 = await mod.update_calendar()
-    assert res4["source"] == "finnhub"
-
-    # 5. All fail (FF returns [], Finnhub raises)
-    class _FFEmpty(_FFOk):
-        def fetch_feed_events(self, ignore_cache=True):
-            return []
-
     class _FHFail:
         def fetch_today_events(self):
             raise RuntimeError("fh err")
 
-    monkeypatch.setattr(ff_mod, "ForexFactoryCalendarScraper", _FFEmpty)
     monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _FHFail)
+    monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _InvOk)
+    monkeypatch.setattr(db_mod, "get_session", _make_gs(None))
+    res4 = await mod.update_calendar(headless=True)
+    assert res4["status"] == "success" and res4["source"] == "investing"
+    assert seen_inv_kwargs == [{"headless": True, "lazy_browser": True}]
+
+    # 5. All fail (FF empty, Finnhub empty, Investing raises) & Investing empty
+    class _InvFail(_InvOk):
+        def fetch_events(self, fast_mode=False):
+            raise RuntimeError("blocked")
+
+    class _FHEmpty:
+        def fetch_today_events(self):
+            return []
+
+    monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _FHEmpty)
+    monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _InvFail)
     res5 = await mod.update_calendar()
     assert res5["status"] == "failed"
+
+    class _InvEmpty(_InvOk):
+        def fetch_events(self, fast_mode=False):
+            return []
+
+    monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _InvEmpty)
+    res6 = await mod.update_calendar()
+    assert res6["status"] == "failed"
 
 
 def test_update_economic_calendar_main_and_guard(monkeypatch) -> None:
@@ -620,8 +610,8 @@ def test_update_economic_calendar_main_and_guard(monkeypatch) -> None:
 
     monkeypatch.setattr(db_mod, "init_db", _noop)
     monkeypatch.setattr(db_mod, "close_db", _noop)
+    monkeypatch.setattr(ff_mod, "fetch_forexfactory_feed_direct", lambda **_kw: [])
     monkeypatch.setattr(inv_mod, "InvestingCalendarScraper", _Empty)
-    monkeypatch.setattr(ff_mod, "ForexFactoryCalendarScraper", _Empty)
     monkeypatch.setattr(fh_mod, "FinnhubCalendarScraper", _Empty)
     src_dir = str(REPO_ROOT / "src")
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p != src_dir])

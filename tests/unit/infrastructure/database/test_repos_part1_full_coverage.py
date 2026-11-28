@@ -1188,6 +1188,11 @@ async def test_agent_runtime_repository(tmp_path: Path, monkeypatch: pytest.Monk
             assert await repo.get_latest_close_price(tx=rt_sess, symbol="MISSING", as_of=now) is None
             ev_id = await repo.emit_trading_event(tx=rt_sess, event_type="runtime.ok", payload={"k": 1})
             assert ev_id != ""
+
+            assert await repo.has_unscored_news_items(since=now - timedelta(hours=2), until=now, tx=rt_sess) is False
+            rt_sess.add(NewsItem(source="rss", title="Unscored", url="https://u/1", fetched_at=now, impact=None))
+            await rt_sess.flush()
+            assert await repo.has_unscored_news_items(since=now - timedelta(hours=2), until=now, tx=rt_sess) is True
     finally:
         await rt_engine.dispose()
 

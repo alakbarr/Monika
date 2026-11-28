@@ -100,15 +100,13 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
         source: str,
         *,
         headless: bool = True,
-        lazy_browser: bool = False,
+        lazy_browser: bool = True,
         profile_name: Optional[str] = None,
     ) -> object:
         if source == "investing":
             from monika.infrastructure.data_ingestion.scrapers.calendar import calendar_investing as mod
 
-            kwargs: dict[str, Any] = {"headless": headless}
-            if lazy_browser:
-                kwargs["lazy_browser"] = True
+            kwargs: dict[str, Any] = {"headless": headless, "lazy_browser": lazy_browser}
             if profile_name is not None:
                 kwargs["profile_name"] = profile_name
             return mod.InvestingCalendarScraper(**kwargs)

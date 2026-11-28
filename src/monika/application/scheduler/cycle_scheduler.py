@@ -86,9 +86,6 @@ class CycleScheduler:
         asset_cfg = settings.get("trading", {})
         self.asset_universe: list[str] = asset_cfg.get("asset_universe", ["XAUUSD", "EURUSD"])
         self.mt5_timeframes: list[str] = asset_cfg.get("mt5", {}).get("timeframes", ["H1", "H4", "D1"])
-        from monika.application.scheduler.scraper_runner import ScraperRunner
-
-        self._scraper_runner = ScraperRunner(settings)
         self._stage1_consecutive_failures = 0
         self._max_stage1_failures_before_alert = 2
         from monika.application.analytics.paper_tracker import PaperTracker

@@ -467,11 +467,19 @@ async def test_news_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
             return SimpleNamespace(search_papers=search_papers)
 
-        def create_scraper(self, name: str, headless: bool = True) -> object:
-            return SimpleNamespace(
-                fetch_latest_tweets=lambda: [TweetDC(text="XAUUSD rally"), TweetObj(), "XAUUSD plain"],
-                close=lambda: (_ for _ in ()).throw(RuntimeError("close err")),
-            )
+        async def list_recent_twitter_news(
+            self,
+            *,
+            query: str,
+            hours_back: int = 24,
+            limit: int = 10,
+            tx: object = None,
+        ) -> list[dict[str, object]]:
+            return [
+                {"source": "twitter", "title": "XAUUSD rally"},
+                {"source": "twitter", "title": "XAUUSD breakout"},
+                {"source": "twitter", "title": "XAUUSD plain"},
+            ]
 
         def create_web_search_client(self) -> object:
             async def search(q: str, max_results: int = 5) -> list[str]:
@@ -487,7 +495,7 @@ async def test_news_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "error" in await news_tools.handle_search_academic({})
     assert (await news_tools.handle_search_academic({"query": "vol", "max_results": "bad"}))["papers"] == []
 
-    res_tw = await news_tools.handle_search_social_sentiment({"query": "XAUUSD"})
+    res_tw = await news_tools.handle_search_social_sentiment({"query": "XAUUSD", "hours_back": "bad"})
     assert res_tw["source"] == "twitter"
     assert len(res_tw["items"]) == 3
 
@@ -501,8 +509,15 @@ async def test_news_tools(monkeypatch: pytest.MonkeyPatch) -> None:
         def create_academic_search_client(self) -> object:
             raise RuntimeError("acad err")
 
-        def create_scraper(self, name: str, headless: bool = True) -> object:
-            return SimpleNamespace(fetch_latest_tweets=lambda: ["unrelated"], close=lambda: None)
+        async def list_recent_twitter_news(
+            self,
+            *,
+            query: str,
+            hours_back: int = 24,
+            limit: int = 10,
+            tx: object = None,
+        ) -> list[dict[str, object]]:
+            return []
 
     monkeypatch.setattr(news_tools, "_runtime_port", lambda: RuntimeFallback())
     assert (await news_tools.handle_web_search({"query": "gold"}))["status"] == "error"
@@ -511,13 +526,22 @@ async def test_news_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (await news_tools.handle_search_social_sentiment({"query": "XAUUSD"}))["status"] == "fallback_success"
 
     class RuntimeCrash(RuntimeFallback):
-        def create_scraper(self, name: str, headless: bool = True) -> object:
-            raise RuntimeError("tw err")
+        async def list_recent_twitter_news(
+            self,
+            *,
+            query: str,
+            hours_back: int = 24,
+            limit: int = 10,
+            tx: object = None,
+        ) -> list[dict[str, object]]:
+            raise RuntimeError("tw store err")
 
         def create_web_search_client(self) -> object:
             raise RuntimeError("ws fallback err")
 
     monkeypatch.setattr(news_tools, "_runtime_port", lambda: RuntimeCrash())
+    assert (await news_tools.handle_search_social_sentiment({"query": "XAUUSD"}))["status"] == "error"
+    monkeypatch.setattr(news_tools, "_runtime_port", lambda: (_ for _ in ()).throw(RuntimeError("port missing")))
     assert (await news_tools.handle_search_social_sentiment({"query": "XAUUSD"}))["status"] == "error"
     monkeypatch.setattr(asyncio, "sleep", orig_sleep)
 
@@ -878,8 +902,8 @@ async def test_chunk3_edge_gaps(monkeypatch: pytest.MonkeyPatch) -> None:
         def get_web_search_service(self, settings: object) -> object:
             return SimpleNamespace(search=lambda **kw: _async_val({"status": "ok", "results": []}))
 
-        def create_scraper(self, name: str, headless: bool = True) -> object:
-            return SimpleNamespace(fetch_latest_tweets=lambda: [], close=lambda: None)
+        async def list_recent_twitter_news(self, **kw: object) -> list[dict[str, object]]:
+            return []
 
         def create_web_search_client(self) -> object:
             return SimpleNamespace(search=lambda q, max_results=5: _async_val([]))

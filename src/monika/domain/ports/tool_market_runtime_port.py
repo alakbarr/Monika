@@ -62,9 +62,21 @@ class ToolMarketRuntimePort(Protocol):
         source_name: str,
         *,
         headless: bool = True,
+        lazy_browser: bool = True,
         profile_name: Optional[str] = None,
     ) -> object:
         """Instantiate an external calendar or social scraper by `source_name`."""
+        ...
+
+    async def list_recent_twitter_news(
+        self,
+        *,
+        query: str,
+        hours_back: int = 24,
+        limit: int = 10,
+        tx: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        """Return recent persisted NewsItem rows where `source == 'twitter'` matching `query`."""
         ...
 
     def get_web_search_service(

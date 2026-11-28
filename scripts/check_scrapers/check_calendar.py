@@ -108,7 +108,9 @@ def check_investing(headless: bool = False, pause: int = 3) -> dict:
     scraper = None
     start_time = time.time()
     try:
-        scraper = InvestingCalendarScraper(headless=headless, profile_name="check_investing_calendar")
+        scraper = InvestingCalendarScraper(
+            headless=headless, profile_name="check_investing_calendar", lazy_browser=True
+        )
         events = scraper.fetch_events()
         duration = round(time.time() - start_time, 2)
         logger.info(f"[OK] Investing.com: Berhasil mengekstrak {len(events)} events ({duration}s)")

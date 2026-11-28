@@ -350,33 +350,30 @@ async def handle_search_academic(args: dict, **ctx) -> dict:
 
 
 async def handle_search_social_sentiment(args: dict, **ctx) -> dict:
-    """Search for real-time social trader sentiment on Twitter/X or financial forums, with web search fallback."""
-    query = (args.get("query") or args.get("symbol") or "XAUUSD").strip()
-    runtime = _runtime_port()
-    scraper: Any = None
+    """Search recent persisted Twitter/X social sentiment items, with web search fallback."""
+    session, _ = _get_session(args, ctx)
+    query = str(args.get("query") or args.get("symbol") or "XAUUSD").strip()
     try:
-        scraper = runtime.create_scraper("twitter_watch", headless=True)
-        tweets = await asyncio.wait_for(asyncio.to_thread(scraper.fetch_latest_tweets), timeout=3.0)
-        if tweets:
-            import dataclasses
+        hours_back = int(args.get("hours_back", 24))
+    except ValueError, TypeError:
+        hours_back = 24
 
-            matching = [
-                dataclasses.asdict(t)
-                if dataclasses.is_dataclass(t) and not isinstance(t, type)
-                else (getattr(t, "to_dict")() if hasattr(t, "to_dict") else str(t))
-                for t in tweets
-                if query.lower() in str(t).lower()
-            ]
-            if matching:
-                return {"query": query, "source": "twitter", "items": matching[:10], "status": "success"}
+    try:
+        runtime = _runtime_port()
+    except Exception as err:
+        return {"query": query, "error": str(err), "status": "error"}
+
+    try:
+        matching = await runtime.list_recent_twitter_news(
+            query=query,
+            hours_back=hours_back,
+            limit=10,
+            tx=session,
+        )
+        if matching:
+            return {"query": query, "source": "twitter", "items": list(matching[:10]), "status": "success"}
     except Exception as e:
-        logger.debug(f"Direct Twitter fetch failed for {query}: {e}")
-    finally:
-        if scraper:
-            try:
-                scraper.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        logger.debug(f"Persisted Twitter news query failed for {query}: {e}")
 
     try:
         searcher: Any = runtime.create_web_search_client()
@@ -387,7 +384,7 @@ async def handle_search_social_sentiment(args: dict, **ctx) -> dict:
             "source": "web_search_fallback",
             "items": results,
             "status": "fallback_success",
-            "message": "Direct Twitter scrape unavailable; retrieved latest web social sentiment via web search.",
+            "message": "No recent persisted Twitter sentiment matched; retrieved latest web social sentiment via web search.",
         }
     except Exception as err:
         return {"query": query, "error": str(err), "status": "error"}

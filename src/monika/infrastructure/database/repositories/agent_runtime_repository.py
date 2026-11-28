@@ -24,7 +24,7 @@ from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database import event_store as event_store_mod
 from monika.infrastructure.database import safe_ops as safe_ops_mod
 from monika.infrastructure.database import sqlite_wal as sqlite_wal_mod
-from monika.infrastructure.database.models import Base, PriceOHLCV, SessionStreamIndex, SystemConfig
+from monika.infrastructure.database.models import Base, NewsItem, PriceOHLCV, SessionStreamIndex, SystemConfig
 
 logger = logging.getLogger("Monika.Infrastructure.AgentRuntimeRepository")
 
@@ -445,6 +445,25 @@ class SqlAlchemyAgentRuntimeRepository:
                 correlation_id=correlation_id,
             )
         )
+
+    async def has_unscored_news_items(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        tx: object,
+    ) -> bool:
+        session: Any = tx
+        row = (
+            await session.execute(
+                select(NewsItem.id)
+                .where(NewsItem.fetched_at >= since)
+                .where(NewsItem.fetched_at <= until)
+                .where(NewsItem.impact.is_(None))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return row is not None
 
 
 __all__ = ["SqlAlchemyAgentRuntimeRepository"]

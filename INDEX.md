@@ -3925,6 +3925,7 @@
     - `get_subagent_run() -> Optional[dict[str, object]]` - *Retrieve a persisted subagent execution record by `run_id`.*
     - `async get_latest_close_price() -> Optional[float]` - *Return the latest OHLCV close price for `symbol` at or before `as_of`.*
     - `async emit_trading_event() -> str` - *Append an immutable trading event inside an existing transaction.*
+    - `async has_unscored_news_items() -> bool` - *Return True if at least one NewsItem with `impact IS NULL` exists in `[since, until]`.*
 
 #### `analysis_repository.py` - *Domain port for analysis market structure, OHLCV, indicators, and paper/strategy persistence.*
 - **Path**: [`src/monika/domain/ports/analysis_repository.py`](src/monika/domain/ports/analysis_repository.py)
@@ -5301,6 +5302,7 @@
     - `validate_ohlcv_freshness(bars: Sequence[Mapping[str, object]]) -> None` - *Validate OHLCV bar freshness; raises on stale market data.*
     - `create_data_fetcher(source_name: str) -> object` - *Instantiate a named macro/sentiment/commodity data fetcher optionally bound to `tx`.*
     - `create_scraper(source_name: str) -> object` - *Instantiate an external calendar or social scraper by `source_name`.*
+    - `async list_recent_twitter_news() -> list[dict[str, object]]` - *Return recent persisted NewsItem rows where `source == 'twitter'` matching `query`.*
     - `get_web_search_service(settings: Optional[Mapping[str, object]]) -> object` - *Return the configured financial web search service.*
     - `create_web_search_client() -> object` - *Instantiate a standalone web search client for fallback lookups.*
     - `create_web_reader() -> object` - *Instantiate a web URL content reader bounded to `max_chars`.*
@@ -9894,7 +9896,7 @@
   - `async handle_web_search(args: dict) -> dict`
   - `async handle_read_url(args: dict) -> dict`
   - `async handle_search_academic(args: dict) -> dict`
-  - `async handle_search_social_sentiment(args: dict) -> dict`: Search for real-time social trader sentiment on Twitter/X or financial forums, with web search fallback.
+  - `async handle_search_social_sentiment(args: dict) -> dict`: Search recent persisted Twitter/X social sentiment items, with web search fallback.
   - `register_news_tools()`
 
 #### `pattern_similarity_tools.py` - *Tool handler for historical chart pattern similarity screening.*
@@ -13819,6 +13821,7 @@
     - `validate_ohlcv_freshness(bars: Sequence[Mapping[str, object]]) -> None`
     - `create_data_fetcher(source_name: str) -> object`
     - `create_scraper(source_name: str) -> object`
+    - `async list_recent_twitter_news() -> list[dict[str, object]]`
     - `get_web_search_service(settings: Optional[Mapping[str, object]]) -> object`
     - `create_web_search_client() -> object`
     - `create_web_reader() -> object`
@@ -14660,9 +14663,11 @@
 #### `kitco_news.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/kitco_news.py`](src/monika/infrastructure/data_ingestion/scrapers/news/kitco_news.py)
 - **Classes**:
-  - `class KitcoNewsScraper(BaseScraper)`
-    - `__init__(headless, lazy)`
-    - `fetch_news(limit: int, raise_on_error: bool) -> List[ScrapedNews]`
+  - `class KitcoNewsScraper`: HTTP-first Kitco Commodities News scraper powered by HttpClientFactory and lxml.
+    - `__init__(headless: bool, lazy: bool, timeout: float) -> None`
+    - `close() -> None` - *Mark scraper closed (no browser process held).*
+    - `async afetch_news(limit: int, raise_on_error: bool, http_factory: Optional[HttpClientFactory]) -> List[ScrapedNews]` - *Fetch Kitco commodities news asynchronously via SSRF-safe HttpClientFactory and lxml.*
+    - `fetch_news(limit: int, raise_on_error: bool) -> List[ScrapedNews]` - *Synchronous wrapper around `afetch_news` using an isolated local HttpClientFactory.*
 
 #### `rss_base.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py)
@@ -14775,8 +14780,9 @@
 #### `tradingview_news.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/tradingview_news.py`](src/monika/infrastructure/data_ingestion/scrapers/news/tradingview_news.py)
 - **Classes**:
-  - `class TradingViewNewsScraper(BaseScraper)`
+  - `class TradingViewNewsScraper(BaseScraper)`: TradingView financial news scraper: HTTP-API first with gated dormant browser fallback.
     - `__init__(headless, profile_name, watchlist_id: Optional[str], ...)`
+    - `reset_http_failure_count() -> None` - *Reset consecutive HTTP API failure counter.*
     - `fetch_news(limit: int, fetch_full_content: bool, raise_on_error: bool) -> List[ScrapedNews]`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/sentiment` <a id="folder-srcmonikainfrastructuredataingestionscraperssentiment"></a>
@@ -14795,7 +14801,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/fxssi_sentiment.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/fxssi_sentiment.py)
 - **Classes**:
   - `class FXSSISentimentFetcher`
-    - `__init__(session: Optional[AsyncSession], headless)`
+    - `__init__(session: Optional[AsyncSession], headless, lazy: bool)`
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 
@@ -14803,7 +14809,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/myfxbook_sentiment.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/myfxbook_sentiment.py)
 - **Classes**:
   - `class MyFxBookSentimentFetcher`
-    - `__init__(session: Optional[AsyncSession], headless)`
+    - `__init__(session: Optional[AsyncSession], headless, lazy: bool)`
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 
@@ -15573,6 +15579,7 @@
     - `get_subagent_run() -> Optional[dict[str, object]]`
     - `async get_latest_close_price() -> Optional[float]`
     - `async emit_trading_event() -> str`
+    - `async has_unscored_news_items() -> bool`
 
 #### `analysis_data_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.analysis_repository.AnalysisDataPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/analysis_data_repository.py`](src/monika/infrastructure/database/repositories/analysis_data_repository.py)

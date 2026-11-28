@@ -2306,7 +2306,7 @@ async def test_active_calendar_poller_and_scraper_runner_full_coverage(ops_ports
         await sr_s.run_all()
         sr_s.stop()
 
-    # _fetch_calendar: Fri night NextWeek merge & error -> FF direct/browser -> Finnhub afetch/fetch -> fail weekday vs weekend
+    # _fetch_calendar: Tier 1 FF direct (with Fri night NextWeek via Finnhub & Investing) -> Tier 2 Finnhub -> Tier 3 Investing -> fail weekday vs weekend
     class _FriNightDt(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -2317,71 +2317,89 @@ async def test_active_calendar_poller_and_scraper_runner_full_coverage(ops_ports
         def now(cls, tz=None):
             return datetime(2026, 8, 23, 12, 0, tzinfo=tz or timezone.utc)  # Sun
 
-    monkeypatch.setattr(sr_mod, "datetime", _FriNightDt)
+    class _WedDt(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 8, 19, 12, 0, tzinfo=tz or timezone.utc)  # Wed 12:00
+
     ev1 = SimpleNamespace(time="12:00", currency="USD", event_name="CPI")
     ev2 = SimpleNamespace(time="14:00", currency="EUR", event_name="GDP")
+
+    # Wed (non-forward): Tier 1 FF direct succeeds without Finnhub or Investing
+    monkeypatch.setattr(sr_mod, "datetime", _WedDt)
+    ops_ports.ingestion.forexfactory_direct_res = [ev1]
+    assert (await sr.refresh_calendar())["source"] == "forexfactory"
+
+    # Fri night forward window: FF direct + Finnhub merges ev2
+    monkeypatch.setattr(sr_mod, "datetime", _FriNightDt)
+    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(
+        afetch_today_events=lambda: _const_coro([ev1, ev2])
+    )
+    assert (await sr.refresh_calendar())["saved"] == 2
+
+    # Fri night forward window: Finnhub empty -> Investing Next Week merges ev2, skips dup ev1, handles timeout/err
+    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(afetch_today_events=lambda: _const_coro([]))
+    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
+        fetch_events=lambda fast_mode=False, time_filter="Next Week": [ev1, ev2],
+        close=lambda: None,
+    )
+    assert (await sr.refresh_calendar())["saved"] == 2
+    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
+        fetch_events=lambda **_k: (_ for _ in ()).throw(asyncio.TimeoutError()),
+        close=lambda: None,
+    )
+    assert (await sr.refresh_calendar())["source"] == "forexfactory"
+    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
+        fetch_events=lambda **_k: (_ for _ in ()).throw(RuntimeError("nw fail")),
+        close=lambda: None,
+    )
+    assert (await sr.refresh_calendar())["source"] == "forexfactory"
+
+    # Tier 1 FF direct fails -> Tier 2 Finnhub afetch / sync fetch succeeds
+    ops_ports.ingestion.forexfactory_direct_res = RuntimeError("ff direct down")
+    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(
+        afetch_today_events=lambda: _const_coro([ev1])
+    )
+    assert (await sr.refresh_calendar())["source"] == "finnhub"
+
+    ops_ports.ingestion.forexfactory_direct_res = []
+    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(fetch_today_events=lambda: [ev2])
+    assert (await sr.refresh_calendar())["source"] == "finnhub"
+
+    # Tier 1 & 2 empty/fail -> Tier 3 Investing succeeds (This Week + Next Week)
+    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: (_ for _ in ()).throw(RuntimeError("fh fail"))
     ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
         fetch_events=lambda fast_mode=False, time_filter="This Week": (
             [ev1] if time_filter == "This Week" else [ev1, ev2]
         ),
         close=lambda: None,
     )
-    assert (await sr.refresh_calendar())["saved"] == 2
-
-    # Next Week returns empty + Next Week raises
-    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
-        fetch_events=lambda fast_mode=False, time_filter="This Week": [ev1] if time_filter == "This Week" else [],
-        close=lambda: None,
-    )
-    assert (await sr.refresh_calendar())["source"] == "investing"
-    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
-        fetch_events=lambda fast_mode=False, time_filter="This Week": (
-            [ev1] if time_filter == "This Week" else (_ for _ in ()).throw(RuntimeError("nw fail"))
-        ),
-        close=lambda: None,
-    )
     assert (await sr.refresh_calendar())["source"] == "investing"
 
-    # Investing fail -> FF direct empty + ok -> FF direct fail -> FF browser empty + non-Timeout err -> Finnhub empty + afetch
-    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
-        fetch_events=lambda **_k: (_ for _ in ()).throw(asyncio.TimeoutError()), close=lambda: None
-    )
-    ops_ports.ingestion.forexfactory_direct_res = []
-    ops_ports.ingestion.calendar_scrapers["forexfactory"] = lambda: _HashableNS(
-        fetch_events=lambda: [], close=lambda: None
-    )
+    # Tier 3 Investing filter error -> weekday raises RuntimeError, weekend returns saved=0
     ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(afetch_today_events=lambda: _const_coro([]))
+    ops_ports.ingestion.calendar_scrapers["investing"] = lambda: _HashableNS(
+        fetch_events=lambda **_k: (_ for _ in ()).throw(RuntimeError("inv flt fail")),
+        close=lambda: None,
+    )
     with pytest.raises(RuntimeError):
         await sr.refresh_calendar()
-    ops_ports.ingestion.forexfactory_direct_res = [ev1]
-    assert (await sr.refresh_calendar())["source"] == "forexfactory"
 
-    ops_ports.ingestion.forexfactory_direct_res = RuntimeError("ff direct down")
-    ops_ports.ingestion.calendar_scrapers["forexfactory"] = lambda: _HashableNS(
-        fetch_events=lambda: [ev2], close=lambda: None
-    )
-    assert (await sr.refresh_calendar())["source"] == "forexfactory"
-
-    ops_ports.ingestion.calendar_scrapers["forexfactory"] = lambda: _HashableNS(
-        fetch_events=lambda: (_ for _ in ()).throw(RuntimeError("ff non-timeout")), close=lambda: None
-    )
-    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(
-        afetch_today_events=lambda: _const_coro([ev1])
-    )
-    assert (await sr.refresh_calendar())["source"] == "finnhub"
-    ops_ports.ingestion.calendar_scrapers["forexfactory"] = lambda: _HashableNS(
-        fetch_events=lambda: (_ for _ in ()).throw(asyncio.TimeoutError()), close=lambda: None
-    )
-    assert (await sr.refresh_calendar())["source"] == "finnhub"
-
-    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: _HashableNS(fetch_today_events=lambda: [ev2])
-    assert (await sr.refresh_calendar())["source"] == "finnhub"
-
-    ops_ports.ingestion.calendar_scrapers["finnhub"] = lambda: (_ for _ in ()).throw(RuntimeError("fh fail"))
+    # Tier 3 Investing executor timeout on weekday raises, on Sunday returns saved=0
+    monkeypatch.setattr(sr, "_run_in_executor", lambda *_a, **_k: _err_coro(asyncio.TimeoutError()))
     with pytest.raises(RuntimeError):
         await sr.refresh_calendar()
     monkeypatch.setattr(sr_mod, "datetime", _SunDt)
-    assert await sr.refresh_calendar() == {"saved": 0, "source": "investing"}
+    assert await sr.refresh_calendar() == {"saved": 0, "source": "forexfactory"}
+    monkeypatch.undo()
+    _rebind_ops_ports(ops_ports)
+    monkeypatch.setattr(sr_mod, "datetime", _SunDt)
+
+    # _fetch_kitco afetch_news branch too
+    ops_ports.ingestion.news_scrapers["kitco"] = lambda: _HashableNS(
+        afetch_news=lambda **_k: _const_coro([1]), close=lambda: None
+    )
+    assert (await sr._fetch_kitco())["saved"] == 1
 
     # _fetch_tradingview / _fetch_kitco / _fetch_fedwatch / _fetch_twitter
     for src_key, method in (

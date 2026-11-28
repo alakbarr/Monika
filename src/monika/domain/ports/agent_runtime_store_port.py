@@ -224,6 +224,16 @@ class AgentRuntimeStorePort(Protocol):
         """Append an immutable trading event inside an existing transaction."""
         ...
 
+    async def has_unscored_news_items(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        tx: object,
+    ) -> bool:
+        """Return True if at least one NewsItem with `impact IS NULL` exists in `[since, until]`."""
+        ...
+
 
 __all__ = [
     "AgentRuntimeStorePort",

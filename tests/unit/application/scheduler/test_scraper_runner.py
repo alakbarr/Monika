@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -366,15 +367,26 @@ class TestScraperRunner:
     async def test_fetch_calendar_investing_success(self, mock_save_cal, mock_get_session, settings):
         mock_get_session.return_value = _make_session_ctx()
         mock_save_cal.return_value = 15
+        seen_lazy: list[bool] = []
+
+        class _LazyCapturingStub(_StubIngestionPort):
+            def create_calendar_scraper(self, source, *, headless=True, lazy_browser=False, profile_name=None):
+                if source == "investing":
+                    seen_lazy.append(lazy_browser)
+                return super().create_calendar_scraper(
+                    source, headless=headless, lazy_browser=lazy_browser, profile_name=profile_name
+                )
+
         get_container().register(
             "scheduler_ingestion_port",
-            _StubIngestionPort(calendar_scrapers={"investing": lambda: _StubScraper(fetch_result=[object()])}),
+            _LazyCapturingStub(calendar_scrapers={"investing": lambda: _StubScraper(fetch_result=[object()])}),
         )
 
         runner = ScraperRunner(settings)
         res = await runner.refresh_calendar()
         assert res["saved"] == 15
         assert res["source"] == "investing"
+        assert seen_lazy == [True]
 
     @pytest.mark.asyncio
     @patch("monika.application.scheduler.scraper_runner.get_session")
@@ -382,28 +394,198 @@ class TestScraperRunner:
     async def test_fetch_calendar_fallback_to_forexfactory(self, mock_save_cal, mock_get_session, settings):
         mock_get_session.return_value = _make_session_ctx()
         mock_save_cal.return_value = 8
-        get_container().register(
-            "scheduler_ingestion_port",
-            _StubIngestionPort(
-                calendar_scrapers={"investing": lambda: _StubScraper(error=RuntimeError("Investing timeout"))},
-                ff_direct=[object()],
-            ),
+        stub_ingestion = _StubIngestionPort(
+            calendar_scrapers={"investing": lambda: _StubScraper(error=RuntimeError("Investing should stay dormant"))},
+            ff_direct=[object()],
         )
+        get_container().register("scheduler_ingestion_port", stub_ingestion)
+
+        runner = ScraperRunner(settings)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=1), hour=10))),
+        ):
+            res = await runner.refresh_calendar()
+        assert res["saved"] == 8
+        assert res["source"] == "forexfactory"
+        assert "investing" not in stub_ingestion.created_calendar
+
+    @pytest.mark.asyncio
+    @patch("monika.application.scheduler.scraper_runner.get_session")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_calendar")
+    async def test_fetch_calendar_forward_window_supplements_next_week(self, mock_save_cal, mock_get_session, settings):
+        mock_get_session.return_value = _make_session_ctx()
+        mock_save_cal.side_effect = lambda _s, evs: len(evs)
+        ev1 = SimpleNamespace(time="2026-11-27 10:00", currency="USD", event_name="NFP")
+        ev2 = SimpleNamespace(time="2026-11-30 14:00", currency="USD", event_name="ISM")
+
+        class _FinnhubFwdStub:
+            async def afetch_today_events(self):
+                return [ev1, ev2]
+
+        stub_fh = _StubIngestionPort(
+            ff_direct=[ev1],
+            calendar_scrapers={
+                "finnhub": lambda: _FinnhubFwdStub(),
+                "investing": lambda: _StubScraper(error=RuntimeError("Investing should stay dormant")),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_fh)
+        runner = ScraperRunner(settings)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res = await runner.refresh_calendar()
+        assert res["saved"] == 2
+        assert res["source"] == "forexfactory"
+        assert "investing" not in stub_fh.created_calendar
+
+        # When Finnhub returns empty on weekend, Investing Next Week supplements non-duplicate & keyless events
+        ev3 = SimpleNamespace(time="2026-12-01 10:00", currency="USD", event_name="ADP")
+        stub_inv_ok = _StubIngestionPort(
+            ff_direct=[ev1],
+            calendar_scrapers={
+                "finnhub": lambda: _StubScraper(),
+                "investing": lambda: _StubScraper(fetch_result=[ev1, ev3, object()]),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_inv_ok)
+        runner_ok = ScraperRunner(settings)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res_ok = await runner_ok.refresh_calendar()
+        assert res_ok["saved"] == 3
+
+        # When Finnhub returns a keyless object, fw_key is None; if it only adds 0, check Investing empty + non-timeout errors
+        stub_fh_keyless = _StubIngestionPort(
+            ff_direct=[ev1],
+            calendar_scrapers={
+                "finnhub": lambda: _StubScraper(),
+                "investing": lambda: _StubScraper(fetch_result=[]),
+            },
+        )
+
+        # First verify Finnhub forward path with keyless object (fw_key is None)
+        class _FinnhubKeylessFwd:
+            async def afetch_today_events(self):
+                return [object()]
+
+        stub_fh_obj = _StubIngestionPort(
+            ff_direct=[ev1],
+            calendar_scrapers={
+                "finnhub": lambda: _FinnhubKeylessFwd(),
+                "investing": lambda: _StubScraper(fetch_result=[]),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_fh_obj)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res_obj = await ScraperRunner(settings).refresh_calendar()
+        assert res_obj["saved"] == 2
+
+        # Investing Next Week empty list -> batch falsy branch; non-timeout error -> non-TimeoutError branch
+        get_container().register("scheduler_ingestion_port", stub_fh_keyless)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res_empty_nw = await ScraperRunner(settings).refresh_calendar()
+        assert res_empty_nw["saved"] == 1
+
+        stub_nw_err = _StubIngestionPort(
+            ff_direct=[ev1],
+            calendar_scrapers={
+                "finnhub": lambda: _StubScraper(),
+                "investing": lambda: (_ for _ in ()).throw(RuntimeError("nw error")),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_nw_err)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res_nw_err = await ScraperRunner(settings).refresh_calendar()
+        assert res_nw_err["saved"] == 1
+
+        # And Tier 3 fallback non-timeout RuntimeError on weekend returns saved from mock
+        stub_t3_err = _StubIngestionPort(
+            ff_direct=[],
+            calendar_scrapers={
+                "finnhub": lambda: _StubScraper(),
+                "investing": lambda: (_ for _ in ()).throw(RuntimeError("t3 err")),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_t3_err)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res_t3_err = await ScraperRunner(settings).refresh_calendar()
+        assert res_t3_err["saved"] == 0
+
+        # And if Investing Next Week times out on weekend, lingering scrapers are cleaned up
+        lingering = _StubScraper(browser_pid=8888)
+        stub_inv = _StubIngestionPort(
+            ff_direct=[ev1],
+            calendar_scrapers={
+                "finnhub": lambda: _StubScraper(),
+                "investing": lambda: _StubScraper(error=asyncio.TimeoutError()),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_inv)
+        runner2 = ScraperRunner(settings)
+        runner2._register_scraper(lingering)
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=10))),
+        ):
+            res2 = await runner2.refresh_calendar()
+        assert res2["saved"] == 1
+        assert lingering.closed is True
+        assert 8888 in stub_inv.killed_pids
+
+    @pytest.mark.asyncio
+    @patch("monika.application.scheduler.scraper_runner.get_session")
+    @patch("monika.application.scheduler.scraper_runner.batch_save_calendar")
+    async def test_fetch_calendar_tier2_finnhub_skips_investing(self, mock_save_cal, mock_get_session, settings):
+        mock_get_session.return_value = _make_session_ctx()
+        mock_save_cal.return_value = 6
+
+        class _FinnhubStub:
+            async def afetch_today_events(self):
+                return [object()]
+
+        stub_ingestion = _StubIngestionPort(
+            ff_direct=[],
+            calendar_scrapers={
+                "finnhub": lambda: _FinnhubStub(),
+                "investing": lambda: _StubScraper(error=RuntimeError("Investing should stay dormant")),
+            },
+        )
+        get_container().register("scheduler_ingestion_port", stub_ingestion)
 
         runner = ScraperRunner(settings)
         res = await runner.refresh_calendar()
-        assert res["saved"] == 8
-        assert res["source"] == "forexfactory"
+        assert res["saved"] == 6
+        assert res["source"] == "finnhub"
+        assert "investing" not in stub_ingestion.created_calendar
 
     @pytest.mark.asyncio
     async def test_scraper_custom_timeouts(self, settings):
         _ = ScraperRunner(settings)
         from monika.application.scheduler.scraper_runner import DEFAULT_SCRAPER_TIMEOUTS
 
-        assert DEFAULT_SCRAPER_TIMEOUTS["calendar"] == 180.0
-        assert DEFAULT_SCRAPER_TIMEOUTS["fedwatch"] == 120.0
-        assert DEFAULT_SCRAPER_TIMEOUTS["twitter"] == 120.0
-        assert DEFAULT_SCRAPER_TIMEOUTS["rss"] == 60.0
+        assert "rss" not in DEFAULT_SCRAPER_TIMEOUTS
+        assert DEFAULT_SCRAPER_TIMEOUTS["calendar"] == 90.0
+        assert DEFAULT_SCRAPER_TIMEOUTS["fedwatch"] == 90.0
+        assert DEFAULT_SCRAPER_TIMEOUTS["tradingview"] == 30.0
+        assert DEFAULT_SCRAPER_TIMEOUTS["kitco"] == 30.0
+        assert DEFAULT_SCRAPER_TIMEOUTS["twitter"] == 90.0
 
     @pytest.mark.asyncio
     async def test_run_single_failure_logging_threshold(self, settings, caplog):
@@ -525,16 +707,22 @@ class TestScraperRunner:
 
         lingering_scraper = _StubScraper(browser_pid=7777)
         stub_ingestion = _StubIngestionPort(
-            calendar_scrapers={"investing": lambda: _StubScraper(error=asyncio.TimeoutError())},
-            ff_direct=[object()],
+            ff_direct=[],
+            calendar_scrapers={
+                "finnhub": lambda: _StubScraper(),
+                "investing": lambda: _StubScraper(error=asyncio.TimeoutError()),
+            },
         )
         get_container().register("scheduler_ingestion_port", stub_ingestion)
 
         runner = ScraperRunner(settings)
         runner._register_scraper(lingering_scraper)
 
-        res = await runner.refresh_calendar()
+        with patch(
+            "monika.application.scheduler.scraper_runner.datetime",
+            MagicMock(now=MagicMock(return_value=MagicMock(weekday=MagicMock(return_value=5), hour=12))),
+        ):
+            res = await runner.refresh_calendar()
         assert res["saved"] == 5
-        assert res["source"] == "forexfactory"
         assert lingering_scraper.closed is True
         assert 7777 in stub_ingestion.killed_pids

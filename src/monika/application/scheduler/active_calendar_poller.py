@@ -31,11 +31,14 @@ def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
     return _market_store().open_tx(read_only=read_only)
 
 
-def InvestingCalendarScraper(*, headless: bool = True, profile_name: Optional[str] = None) -> Any:
+def InvestingCalendarScraper(
+    *, headless: bool = True, profile_name: Optional[str] = None, lazy_browser: bool = True
+) -> Any:
     """Construct an Investing calendar scraper via SchedulerIngestionPort."""
     return _ingestion_port().create_calendar_scraper(
         "investing",
         headless=headless,
+        lazy_browser=lazy_browser,
         profile_name=profile_name,
     )
 
@@ -187,6 +190,7 @@ class ActiveCalendarPoller:
                                 s = InvestingCalendarScraper(
                                     headless=True,
                                     profile_name="active_calendar_poller",
+                                    lazy_browser=True,
                                 )
                                 try:
                                     return s.fetch_events(True)

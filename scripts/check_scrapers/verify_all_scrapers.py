@@ -169,7 +169,7 @@ async def verify_calendar() -> Dict[str, Any]:
     from monika.infrastructure.database.db import get_session
 
     t0 = time.monotonic()
-    scraper = InvestingCalendarScraper(headless=True)
+    scraper = InvestingCalendarScraper(headless=True, lazy_browser=True)
     try:
         events = await asyncio.to_thread(scraper.fetch_events, fast_mode=False)
         fetch_duration = time.monotonic() - t0

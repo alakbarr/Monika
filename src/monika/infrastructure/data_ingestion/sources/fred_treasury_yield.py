@@ -163,7 +163,8 @@ class FREDDataFetcher:
 
             for res in results:
                 if isinstance(res, tuple):
-                    self._obs_cache.put(res[0], res[1])
+                    if res[1]:
+                        self._obs_cache.put(res[0], res[1])
                 else:
                     logger.warning(f"FRED concurrent prefetch note: {res}")
 
@@ -206,7 +207,6 @@ class FREDDataFetcher:
                         logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             self._active_http_session = None
-            self._obs_cache.clear()
 
         logger.info(
             f"FRED fetch complete. Treasury: {treasury_saved} new, Interest rates: {rate_saved} new, Macro metrics: {macro_saved} new."
@@ -393,7 +393,6 @@ class FREDDataFetcher:
         """Memanggil endpoint observasi FRED. Mengembalikan daftar dictionary observasi."""
         cached_obs = self._obs_cache.get(series_id)
         if cached_obs is not None:
-            self._obs_cache.invalidate(series_id)
             return cached_obs
 
         params = {
@@ -417,7 +416,11 @@ class FREDDataFetcher:
             return []
 
         observations = data.get("observations", [])
-        return observations if isinstance(observations, list) else []
+        if isinstance(observations, list):
+            if observations:
+                self._obs_cache.put(series_id, observations)
+            return observations
+        return []
 
     # ------------------------------------------------------------------
     # Utility

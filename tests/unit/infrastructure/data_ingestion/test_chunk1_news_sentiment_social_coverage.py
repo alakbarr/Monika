@@ -414,72 +414,157 @@ async def test_rss_base_all_branches_full_coverage(monkeypatch: pytest.MonkeyPat
     assert scraper.fetch_news() == []
 
 
-def test_kitco_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.asyncio
+async def test_kitco_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
 
-    # Navigate failure with raise_on_error=True
-    fail_page = _FakePage()
-    fail_page.wait_obj = _FakeWait(result=False)
-    _install_fake_browser(monkeypatch, lambda opts: fail_page)
-    kitco = kitco_news.KitcoNewsScraper(lazy=True)
+    async def _fake_404(url: str, headers: dict[str, str], timeout_seconds: float) -> tuple[int, str, bytes]:
+        return 404, "text/html", b"Not Found"
+
+    monkeypatch.setattr(
+        kitco_news.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fake_404),
+    )
+    kitco = kitco_news.KitcoNewsScraper()
+    assert await kitco.afetch_news(raise_on_error=False) == []
     with pytest.raises(kitco_news.ScraperFetchError):
-        kitco.fetch_news(raise_on_error=True)
-    kitco.close()
+        await kitco.afetch_news(raise_on_error=True)
 
-    # Articles parsing across relative times, TZ conversion, duplicates, limit, and error inside loop
-    good_page = _FakePage()
-    good_page.wait_obj = _FakeWait(result=True)
-    good_page._eles_map['css:a[href*="/news/article/"]'] = [
-        _FakeElement(text="", attrs={"href": "/news/article/boom"}, raise_on_text=True),
-        _FakeElement(text="Short", attrs={"href": "/news/article/0"}),
-        _FakeElement(text="Gold rallies strongly above resistance\n5 minutes ago", attrs={"href": "/news/article/min"}),
-        _FakeElement(
-            text="Gold rallies strongly above resistance\nDuplicate skip\n5 minutes ago",
-            attrs={"href": "/news/article/min"},
-        ),
-        _FakeElement(
-            text="Silver breaks key technical level\nSummary text here\n15 minutes ago",
-            attrs={"href": "https://www.kitco.com/news/article/m2"},
-        ),
-        _FakeElement(
-            text="Oil volatility climbs higher\nEnergy summary line\n2 hours ago", attrs={"href": "/news/article/hr"}
-        ),
-        _FakeElement(
-            text="Copper supply tightens further\nMetals note\n3 days ago", attrs={"href": "/news/article/day"}
-        ),
-        _FakeElement(
-            text="Platinum ticks higher quickly\nFlash move\n10 seconds ago", attrs={"href": "/news/article/sec"}
-        ),
-        _FakeElement(
-            text="Treasury yields steady today\nMacro detail\n2026-11-20 14:30", attrs={"href": "/news/article/tz1"}
-        ),
-        _FakeElement(
-            text="Dollar index consolidates range\nFX detail\n2026-11-20T14:30:00Z", attrs={"href": "/news/article/tz2"}
-        ),
-        _FakeElement(
-            text="Bad timestamp text still accepted\nBody detail\nnot a parseable date",
-            attrs={"href": "/news/article/badts"},
-        ),
-        _FakeElement(text="Over limit article headline skipped", attrs={"href": "/news/article/over"}),
-    ]
-    _install_fake_browser(monkeypatch, lambda opts: good_page)
-    kitco2 = kitco_news.KitcoNewsScraper(lazy=True)
-    items = kitco2.fetch_news(limit=8)
+    # Empty body, malformed HTML, relative times (min/hr/day/sec/TZ/badts), duplicates, limit, and is_closed
+    assert kitco._parse_html_bytes(b"   ") == []
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            kitco_news.lxml_html,
+            "fromstring",
+            lambda _b: (_ for _ in ()).throw(kitco_news.lxml_etree.ParserError("bad html")),
+        )
+        assert kitco._parse_html_bytes(b"<html>bad</html>") == []
+
+    html_doc = (
+        b"<html><body>"
+        b'<a href="/news/article/0">Short</a>'
+        b'<a href="">Missing href headline exceeding twenty chars</a>'
+        b'<a href="/news/article/min">Gold rallies strongly above resistance\n5 minutes ago</a>'
+        b'<a href="/news/article/min">Gold rallies strongly above resistance\nDuplicate skip\n5 minutes ago</a>'
+        b'<a href="https://www.kitco.com/news/article/m2">Silver breaks key technical level\nSummary text here\n15 minutes ago</a>'
+        b'<a href="/news/article/hr">Oil volatility climbs higher\nEnergy summary line\n2 hours ago</a>'
+        b'<a href="/news/article/day">Copper supply tightens further\nMetals note\n3 days ago</a>'
+        b'<a href="/news/article/sec">Platinum ticks higher quickly\nFlash move\n10 seconds ago</a>'
+        b'<a href="/news/article/tz1">Treasury yields steady today\nMacro detail\n2026-11-20 14:30</a>'
+        b'<a href="/news/article/tz2">Dollar index consolidates range\nFX detail\n2026-11-20T14:30:00Z</a>'
+        b'<a href="/news/article/badts">Bad timestamp text still accepted\nBody detail\nnot a parseable date</a>'
+        b'<a href="/news/article/over">Over limit article headline skipped</a>'
+        b"</body></html>"
+    )
+
+    async def _fake_ok(url: str, headers: dict[str, str], timeout_seconds: float) -> tuple[int, str, bytes]:
+        return 200, "text/html", html_doc
+
+    monkeypatch.setattr(
+        kitco_news.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fake_ok),
+    )
+    kitco2 = kitco_news.KitcoNewsScraper()
+    items = await kitco2.afetch_news(limit=8)
     assert len(items) == 8
     assert items[-1].url.endswith("/badts")
-    kitco2.close()
 
-    # Outer exception with raise_on_error False & True
-    err_page = _FakePage()
-    err_page.wait_obj = _FakeWait(result=True)
-    err_page.eles_raises_for.add('css:a[href*="/news/article/"]')
-    _install_fake_browser(monkeypatch, lambda opts: err_page)
-    kitco3 = kitco_news.KitcoNewsScraper(lazy=True)
-    assert kitco3.fetch_news(raise_on_error=False) == []
+    # __NEXT_DATA__ branches: absent script, invalid JSON, short title skipped, dup URL skipped, valid extraction, limit break
+    assert kitco2._parse_html_bytes(b"<html><body><p>Empty</p></body></html>") == []
+    bad_next_html = b'<html><body><script id="__NEXT_DATA__">{bad</script></body></html>'
+    assert kitco2._parse_html_bytes(bad_next_html) == []
+
+    next_payload = {
+        "props": {
+            "items": [
+                {"url": "/news/article/short", "title": "Short"},
+                {
+                    "url": "/news/article/nd1",
+                    "title": "NextData gold climbs strongly on inflation print",
+                    "teaser": "Gold moves higher.",
+                    "createdAt": "2026-11-20T10:00:00Z",
+                },
+                {
+                    "url": "/news/article/nd1",
+                    "title": "Duplicate NextData gold climbs strongly on inflation print",
+                },
+                {
+                    "urlAlias": "https://www.kitco.com/news/article/nd2",
+                    "headline": "NextData silver breaks multi-month resistance level",
+                },
+            ]
+        }
+    }
+    good_next_html = (
+        f'<html><body><script id="__NEXT_DATA__">{json.dumps(next_payload)}</script></body></html>'
+    ).encode("utf-8")
+    assert len(kitco2._parse_html_bytes(good_next_html, limit=1)) == 1
+    assert len(kitco2._parse_html_bytes(good_next_html, limit=5)) == 2
+
+    # Generic exception & SSRFViolationError
+    async def _fake_err(url: str, headers: dict[str, str], timeout_seconds: float) -> tuple[int, str, bytes]:
+        raise RuntimeError("network err")
+
+    monkeypatch.setattr(
+        kitco_news.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fake_err),
+    )
+    assert await kitco2.afetch_news(raise_on_error=False) == []
     with pytest.raises(kitco_news.ScraperFetchError):
-        kitco3.fetch_news(raise_on_error=True)
-    kitco3.close()
+        await kitco2.afetch_news(raise_on_error=True)
+
+    async def _fake_ssrf(url: str, headers: dict[str, str], timeout_seconds: float) -> tuple[int, str, bytes]:
+        raise kitco_news.SSRFViolationError("blocked")
+
+    monkeypatch.setattr(
+        kitco_news.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fake_ssrf),
+    )
+    assert await kitco2.afetch_news(raise_on_error=False) == []
+    with pytest.raises(kitco_news.ScraperFetchError):
+        await kitco2.afetch_news(raise_on_error=True)
+
+    # Running-loop sync fetch_news branch + isolated local factory close_all (sync, async, missing) & singleton untouched
+    async def _fake_ok_sync(url: str, headers: dict[str, str], timeout_seconds: float) -> tuple[int, str, bytes]:
+        return 200, "text/html", html_doc
+
+    async def _async_close_all() -> None:
+        return None
+
+    singleton_calls = {"closed": False}
+
+    async def _singleton_close_all() -> None:
+        singleton_calls["closed"] = True
+
+    def _make_factory_cls(close_impl: object) -> type:
+        class _LocalHttpFactory:
+            def __init__(self) -> None:
+                self.fetch_public_url = _fake_ok_sync
+                if close_impl is not None:
+                    self.close_all = close_impl
+
+            @classmethod
+            def get_instance(cls) -> SimpleNamespace:
+                return SimpleNamespace(fetch_public_url=_fake_ok_sync, close_all=_singleton_close_all)
+
+        return _LocalHttpFactory
+
+    with monkeypatch.context() as mp_sync:
+        mp_sync.setattr(kitco_news, "HttpClientFactory", _make_factory_cls(lambda: None))
+        assert len(kitco2.fetch_news(limit=2)) == 2
+        mp_sync.setattr(kitco_news, "HttpClientFactory", _make_factory_cls(_async_close_all))
+        assert len(kitco2.fetch_news(limit=1)) == 1
+        mp_sync.setattr(kitco_news, "HttpClientFactory", _make_factory_cls(None))
+        assert len(kitco2.fetch_news(limit=1)) == 1
+    assert singleton_calls["closed"] is False
+
+    kitco2.close()
+    assert await kitco2.afetch_news() == []
+    assert kitco2.fetch_news() == []
 
 
 def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -488,6 +573,31 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     monkeypatch.setattr(tradingview_news.time, "sleep", lambda s: None)
     monkeypatch.setenv("TRADINGVIEW_WATCHLIST_ID", "")
     monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
+    tradingview_news.TradingViewNewsScraper.reset_http_failure_count()
+
+    class _FakeHttpxResp:
+        def __init__(self, status_code: int, payload: object) -> None:
+            self.status_code = status_code
+            self.content = json.dumps(payload).encode("utf-8") if not isinstance(payload, bytes) else payload
+
+    class _FakeHttpxClient:
+        def __init__(self, responses: list[object], fail_enter: bool = False) -> None:
+            self._responses = list(responses)
+            self._fail_enter = fail_enter
+
+        def __enter__(self) -> _FakeHttpxClient:
+            if self._fail_enter:
+                raise RuntimeError("httpx client init error")
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeHttpxResp:
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
 
     # Watchlist empty from env/settings + closed fetch_news + _save_to_jsonl empty
     base_page = _FakePage()
@@ -504,15 +614,18 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     sess_file = sess_dir / "tv_session.json"
     sess_file.write_text("{bad-json", encoding="utf-8")
 
-    tv_wl = tradingview_news.TradingViewNewsScraper(settings={"scraping": {"tradingview_watchlist_id": "12345"}})
+    tv_wl = tradingview_news.TradingViewNewsScraper(
+        settings={"scraping": {"tradingview_watchlist_id": "12345"}}, lazy=False
+    )
     tv_wl._prepare_session()  # hits invalid JSON warning
 
     sess_file.write_text('[{"name": "sid", "value": "x"}]', encoding="utf-8")
     base_page.set = _FakeCookiesSetter(fail_on_call=2)
     tv_wl._prepare_session()  # second cookies() raises cleanly -> _cookies_injected=True
+    tv_wl.close()
 
-    # Outer _prepare_session error via os.path.exists raising
-    tv_err = tradingview_news.TradingViewNewsScraper(watchlist_id="99")
+    # Outer _find_session_file error via os.path.exists raising
+    tv_err = tradingview_news.TradingViewNewsScraper(watchlist_id="99", lazy=False)
     with monkeypatch.context() as mp:
         mp.setattr(os.path, "exists", lambda p: (_ for _ in ()).throw(OSError("stat fail")))
         tv_err._prepare_session()
@@ -525,15 +638,73 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
         mp.setattr(tradingview_news, "DATA_DIR", bad_dir_file)
         tv_wl._save_to_jsonl([{"headline": "A"}])
 
-    # Empty state handling + article parse + full_content fetch + limit & close break
+    # HTTP API success paths (endpoint 1 non-200, endpoint 2 valid with dict/empty provider & distinct summary)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient(
+                [
+                    _FakeHttpxResp(503, b""),
+                    _FakeHttpxResp(
+                        200,
+                        {
+                            "items": [
+                                "bad-non-dict",
+                                {"title": "   "},
+                                {
+                                    "title": "API Headline",
+                                    "storyPath": "/news/api1",
+                                    "published": 1700000000,
+                                    "provider": {"name": "DJ"},
+                                    "summary": "Distinct API Summary",
+                                },
+                                {
+                                    "title": "API No Pub No Prov",
+                                    "url": "https://www.tradingview.com/news/api2",
+                                    "provider": "",
+                                },
+                            ]
+                        },
+                    ),
+                ]
+            ),
+        )
+        api_news = tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news()
+        assert len(api_news) == 2 and api_news[1].source == "TradingView"
+
+    # Empty items from endpoint 1 + endpoint 2 raises -> 0 items
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(200, {"items": []}), RuntimeError("ep2 err")]),
+        )
+        assert tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news() == []
+
+    # Both endpoints return only empty-title items -> []
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(200, {"items": [{"title": ""}]}), _FakeHttpxResp(404, b"")]),
+        )
+        assert tradingview_news.TradingViewNewsScraper(watchlist_id="")._fetch_via_http_api() == []
+
+    # httpx.Client constructor raising -> raise_on_error=True raises ScraperFetchError
+    with monkeypatch.context() as mp:
+        mp.setattr(tradingview_news.httpx, "Client", lambda **kw: (_ for _ in ()).throw(RuntimeError("client fail")))
+        assert tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=False) == []
+        with pytest.raises(tradingview_news.ScraperFetchError):
+            tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=True)
+
+    # Browser fallback paths (after 3 consecutive HTTP failures with authenticated watchlist)
     wait_sel = 'css:[data-qa-id="news-headline-card"], [data-name="news-headline-card"], a[href*="/news/"], article, [data-qa-id="empty-state-cards"]'
     art_sel = 'css:[data-qa-id="news-headline-card"], [data-name="news-headline-card"], a[href*="/news/"], article'
 
     tv_page = _FakePage()
     tv_page.wait_obj = _FakeWait(result=True)
     tv_page._ele_map['css:[data-qa-id="empty-state-cards"]'] = _FakeElement(text="Empty")
-
-    # Full-content p tags & error URL
     tv_page._eles_map["tag:p"] = [
         _FakeElement(text="Too short"),
         _FakeElement(text="A very detailed macro paragraph exceeding twenty chars."),
@@ -561,13 +732,19 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
         _FakeElement(text="Limit Break Headline Over Fifteen", attrs={"href": "/news/extra"}),
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page)
-    tv_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-    tv_full._cookies_injected = True  # keep watchlist= in target_url for empty_state branch
-    res_full = tv_full.fetch_news(limit=2, fetch_full_content=True)
-    assert len(res_full) == 1  # second item raised during page.get and was skipped cleanly
-    tv_full.close()
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
+        )
+        tv_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        tv_full._cookies_injected = True
+        res_full = tv_full.fetch_news(limit=2, fetch_full_content=True)
+        assert len(res_full) == 1
+        tv_full.close()
 
-    # Empty state raising + no full content + is_closed mid-loop break
+    # Empty state raising + no full content + empty paragraphs in full_content fallback
     tv_page2 = _FakePage()
     tv_page2.wait_obj = _FakeWait(result=True)
     tv_page2.ele_raises_for.add('css:[data-qa-id="empty-state-cards"]')
@@ -576,12 +753,19 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
         _FakeElement(text="Headline Two Exceeding Fifteen", attrs={"href": "/news/two"}),
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page2)
-    tv_no_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-    tv_no_full._cookies_injected = True
-    assert len(tv_no_full.fetch_news(limit=5, fetch_full_content=False)) == 2
-    tv_no_full.close()
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
+        )
+        tv_no_full = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        tv_no_full._cookies_injected = True
+        assert len(tv_no_full.fetch_news(limit=5, fetch_full_content=False)) == 2
+        assert len(tv_no_full.fetch_news(limit=1, fetch_full_content=True)) == 1
+        tv_no_full.close()
 
-    # is_closed set mid-iteration for both article loop and full_content loop
+    # is_closed mid-loop in article loop & full_content loop + browser without cookies + navigate fail
     tv_page_close = _FakePage()
     tv_page_close.wait_obj = _FakeWait(result=True)
 
@@ -600,11 +784,16 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
         _ClosingEle(text="Second Headline Triggers Close", attrs={"href": "/news/second"}),
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page_close)
-    tv_close1 = tradingview_news.TradingViewNewsScraper(watchlist_id="")
-    _ClosingRef.scraper = tv_close1
-    tv_close1.fetch_news(limit=5, fetch_full_content=False)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
+        )
+        tv_close1 = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        _ClosingRef.scraper = tv_close1
+        tv_close1.fetch_news(limit=5, fetch_full_content=False)
 
-    # Now close during full_content loop via page.get callback
     tv_page_close2 = _FakePage()
     tv_page_close2.wait_obj = _FakeWait(result=True)
     tv_page_close2._eles_map[art_sel] = [
@@ -612,108 +801,31 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
         _FakeElement(text="Full Two Headline Exceeding Fifteen", attrs={"href": "/news/f2"}),
     ]
     _install_fake_browser(monkeypatch, lambda opts: tv_page_close2)
-    tv_close2 = tradingview_news.TradingViewNewsScraper(watchlist_id="")
-    tv_page_close2.on_get = lambda p, u: setattr(tv_close2, "is_closed", True) if "/news/f1" in u else None
-    assert len(tv_close2.fetch_news(limit=5, fetch_full_content=True)) == 1
-
-    # HTTP API fallback branches via mocked httpx.Client
-    empty_dom_page = _FakePage()
-    empty_dom_page.wait_obj = _FakeWait(result=True)
-    _install_fake_browser(monkeypatch, lambda opts: empty_dom_page)
-
-    class _FakeHttpxResp:
-        def __init__(self, status_code: int, payload: object) -> None:
-            self.status_code = status_code
-            self.content = json.dumps(payload).encode("utf-8") if not isinstance(payload, bytes) else payload
-
-    class _FakeHttpxClient:
-        def __init__(self, responses: list[object], fail_enter: bool = False) -> None:
-            self._responses = list(responses)
-            self._fail_enter = fail_enter
-
-        def __enter__(self) -> _FakeHttpxClient:
-            if self._fail_enter:
-                raise RuntimeError("httpx client init error")
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeHttpxResp:
-            nxt = self._responses.pop(0)
-            if isinstance(nxt, Exception):
-                raise nxt
-            return nxt
-
-    # Endpoint 1 returns empty items, endpoint 2 raises -> 0 items
     with monkeypatch.context() as mp:
         mp.setattr(
             tradingview_news.httpx,
             "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(200, {"items": []}), RuntimeError("ep2 err")]),
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
         )
-        assert tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news() == []
+        tv_close2 = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        tv_page_close2.on_get = lambda p, u: setattr(tv_close2, "is_closed", True) if "/news/f1" in u else None
+        assert len(tv_close2.fetch_news(limit=5, fetch_full_content=True)) == 1
 
-    # Endpoint 1 non-200, endpoint 2 has valid items with missing published/provider + non-dict + empty title
+    # Browser navigate fail & outer browser exception with raise_on_error=True + session missing in browser
+    fail_nav_page = _FakePage()
+    fail_nav_page.wait_obj = _FakeWait(result=False)
+    _install_fake_browser(monkeypatch, lambda opts: fail_nav_page)
     with monkeypatch.context() as mp:
         mp.setattr(
             tradingview_news.httpx,
             "Client",
-            lambda **kw: _FakeHttpxClient(
-                [
-                    _FakeHttpxResp(503, b""),
-                    _FakeHttpxResp(
-                        200,
-                        {
-                            "items": [
-                                "bad-non-dict",
-                                {"title": "   "},
-                                {
-                                    "title": "API Headline",
-                                    "storyPath": "/news/api1",
-                                    "published": 1700000000,
-                                    "provider": {"name": "DJ"},
-                                },
-                                {
-                                    "title": "API No Pub No Prov",
-                                    "url": "https://www.tradingview.com/news/api2",
-                                    "provider": "",
-                                },
-                            ]
-                        },
-                    ),
-                ]
-            ),
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(500, b""), _FakeHttpxResp(500, b"")]),
         )
-        api_news = tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news()
-        assert len(api_news) == 2 and api_news[1].source == "TradingView"
-
-    # Both endpoints return only empty-title items so if news_items is False and loop completes cleanly
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            tradingview_news.httpx,
-            "Client",
-            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(200, {"items": [{"title": ""}]}), _FakeHttpxResp(404, b"")]),
-        )
-        assert tradingview_news.TradingViewNewsScraper(watchlist_id="")._fetch_via_http_api() == []
-
-    # Empty state None branch (212->222)
-    tv_page_none_empty = _FakePage()
-    tv_page_none_empty.wait_obj = _FakeWait(result=True)
-    _install_fake_browser(monkeypatch, lambda opts: tv_page_none_empty)
-    tv_none_empty = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
-    tv_none_empty._cookies_injected = True
-    tv_none_empty.fetch_news(limit=1)
-    tv_none_empty.close()
-
-    # httpx.Client constructor raising -> raise_on_error=True vs False (329->332)
-    with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news.httpx, "Client", lambda **kw: (_ for _ in ()).throw(RuntimeError("client fail")))
-        assert tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=False) == []
+        tv_nav_fail = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        assert tv_nav_fail.fetch_news(raise_on_error=False) == []
         with pytest.raises(tradingview_news.ScraperFetchError):
-            tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=True)
+            tv_nav_fail.fetch_news(raise_on_error=True)
 
-    # Outer browser try exception (306-308 via page_obj.eles raising) + raise_on_error=True
     boom_page = _FakePage()
     boom_page.wait_obj = _FakeWait(result=True)
     boom_page.eles_raises_for.add(art_sel)
@@ -725,8 +837,23 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
             lambda **kw: _FakeHttpxClient([_FakeHttpxResp(404, b""), _FakeHttpxResp(404, b"")]),
         )
         with pytest.raises(tradingview_news.ScraperFetchError):
-            tradingview_news.TradingViewNewsScraper(watchlist_id="").fetch_news(raise_on_error=True)
-    # Use _FakeWait with wait_sel referenced so lint stays happy
+            tradingview_news.TradingViewNewsScraper(watchlist_id="555").fetch_news(raise_on_error=True)
+
+    # Empty state None branch
+    tv_page_none_empty = _FakePage()
+    tv_page_none_empty.wait_obj = _FakeWait(result=True)
+    _install_fake_browser(monkeypatch, lambda opts: tv_page_none_empty)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            tradingview_news.httpx,
+            "Client",
+            lambda **kw: _FakeHttpxClient([_FakeHttpxResp(404, b""), _FakeHttpxResp(404, b"")]),
+        )
+        tv_none_empty = tradingview_news.TradingViewNewsScraper(watchlist_id="555")
+        tv_none_empty._cookies_injected = True
+        assert tv_none_empty.fetch_news(limit=1, raise_on_error=False) == []
+        tv_none_empty.close()
+    tradingview_news.TradingViewNewsScraper.reset_http_failure_count()
     assert wait_sel
 
 
@@ -849,6 +976,7 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert fxssi_sentiment._is_cache_fresh("", now_utc) is False
         assert fxssi_sentiment._is_cache_fresh("bad-ts", now_utc) is False
         assert fxssi_sentiment._is_cache_fresh("2026-11-20T11:00:00", now_utc) is True
+        assert fxssi_sentiment._is_cache_fresh("2026-11-20T11:00:00Z", datetime(2026, 11, 20, 12, 0)) is True
 
         fx = fxssi_sentiment.FXSSISentimentFetcher(db_session)
         fx._cleanup_active_scraper()
@@ -986,7 +1114,7 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             gate_fx.set()
             assert "timed out" in res_to_no_db["error"]
 
-        # FXSSI live fetch saving DB: first run creates BOTH latest and history cleanly (300->308, 320)
+        # FXSSI live fetch saving DB: first run creates BOTH latest and history cleanly
         three_pairs_html = b"<p>EURUSD 55% 45% GBPUSD 60% 40% USDJPY 52% 48%</p>"
         with monkeypatch.context() as mp:
             mp.setattr(
@@ -997,43 +1125,51 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             res_fx1 = await fx.fetch()
             assert len(res_fx1["ratios"]) == 3
 
-        # Overwrite with dict non-list history (304) then >360 history entries & existing latest config
+        # Pre-fetch <6h DB cache gate returns cached=True WITHOUT making any HTTP/browser call!
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                fxssi_sentiment.httpx,
+                "Client",
+                lambda **kw: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip HTTP")),
+            )
+            mp.setattr(
+                fxssi_sentiment,
+                "BaseScraper",
+                lambda **kw: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip browser")),
+            )
+            res_fx_cached = await fx.fetch()
+            assert res_fx_cached.get("cached") is True
+            assert len(res_fx_cached["ratios"]) == 3
+
+        # Overwrite with dict non-list history (304) then >360 history entries & existing latest config (expire cache between runs)
         from sqlalchemy import select as sa_select
 
+        latest_row = (
+            await db_session.execute(sa_select(SystemConfig).where(SystemConfig.key == "fxssi_sentiment_latest"))
+        ).scalar_one()
         hist_row = (
             await db_session.execute(sa_select(SystemConfig).where(SystemConfig.key == "fxssi_sentiment_history"))
         ).scalar_one()
-        hist_row.value = "{bad-json"
-        await db_session.flush()
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, three_pairs_html)),
-            )
-            await fx.fetch()
 
-        hist_row.value = '{"not": "a list"}'
-        await db_session.flush()
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, three_pairs_html)),
-            )
-            await fx.fetch()
+        for hist_val in (
+            "{bad-json",
+            '{"not": "a list"}',
+            json.dumps([{"timestamp": "t", "ratios": {}}] * 365),
+        ):
+            latest_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
+            hist_row.value = hist_val
+            await db_session.flush()
+            with monkeypatch.context() as mp:
+                mp.setattr(
+                    fxssi_sentiment.httpx,
+                    "Client",
+                    lambda **kw: _FxHttpxClient(_FxHttpxResp(200, three_pairs_html)),
+                )
+                await fx.fetch()
 
-        hist_row.value = json.dumps([{"timestamp": "t", "ratios": {}}] * 365)
+        # CancelledError (expire latest cache first so live scrape runs)
+        latest_row.value = "{corrupt"
         await db_session.flush()
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                fxssi_sentiment.httpx,
-                "Client",
-                lambda **kw: _FxHttpxClient(_FxHttpxResp(200, three_pairs_html)),
-            )
-            await fx.fetch()
-
-        # CancelledError (279-281)
         gate_cancel = threading.Event()
         entered_cancel = threading.Event()
 
@@ -1061,16 +1197,25 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             with pytest.raises(asyncio.CancelledError):
                 await task
 
-        # DB fallback fresh -> expired -> corrupt
+        # Concurrent DB fallback fresh -> expired -> corrupt (populate fresh cache during scrape so fallback branch fires)
+        latest_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
+        await db_session.flush()
+
+        def _populate_fresh_during_scrape(**_kw):
+            latest_row.value = json.dumps(
+                {"ratios": {"EURUSD": {"long_percent": 55.0}}, "fetched_at": datetime.now(UTC).isoformat()}
+            )
+            raise RuntimeError("down")
+
         with monkeypatch.context() as mp:
             mp.setattr(fxssi_sentiment.httpx, "Client", lambda **kw: _FxHttpxClient(_FxHttpxResp(500, b"")))
-            mp.setattr(fxssi_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
+            mp.setattr(fxssi_sentiment, "BaseScraper", _populate_fresh_during_scrape)
             cached_fresh = await fx.fetch()
             assert cached_fresh.get("fallback") is True
 
-            latest_row = (
-                await db_session.execute(sa_select(SystemConfig).where(SystemConfig.key == "fxssi_sentiment_latest"))
-            ).scalar_one()
+        with monkeypatch.context() as mp:
+            mp.setattr(fxssi_sentiment.httpx, "Client", lambda **kw: _FxHttpxClient(_FxHttpxResp(500, b"")))
+            mp.setattr(fxssi_sentiment, "BaseScraper", lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
             latest_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
             await db_session.flush()
             expired_res = await fx.fetch()
@@ -1085,6 +1230,7 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
         assert myfxbook_sentiment._is_cache_fresh("", now_utc) is False
         assert myfxbook_sentiment._is_cache_fresh("bad", now_utc) is False
         assert myfxbook_sentiment._is_cache_fresh("2026-11-20T11:00:00", now_utc) is True
+        assert myfxbook_sentiment._is_cache_fresh("2026-11-20T11:00:00Z", datetime(2026, 11, 20, 12, 0)) is True
 
         mfb = myfxbook_sentiment.MyFxBookSentimentFetcher(db_session)
         mfb._cleanup_active_scraper()
@@ -1167,11 +1313,27 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             gate_mfb.set()
             assert "timed out" in res_mfb_nodb["error"]
 
-        # live fetch insert + update DB
+        # live fetch insert -> pre-fetch <6h cache hit -> stale cache re-fetches and updates DB
         _install_fake_browser(monkeypatch, lambda opts: mfb_good_page)
         assert (await mfb.fetch())["source"] == "myfxbook"
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                myfxbook_sentiment,
+                "BaseScraper",
+                lambda **kw: (_ for _ in ()).throw(AssertionError("pre-fetch <6h cache should skip browser")),
+            )
+            assert (await mfb.fetch()).get("cached") is True
+
+        mfb_row = (
+            await db_session.execute(sa_select(SystemConfig).where(SystemConfig.key == "myfxbook_sentiment_latest"))
+        ).scalar_one()
+        mfb_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
+        await db_session.flush()
         assert (await mfb.fetch())["source"] == "myfxbook"
 
+        mfb_row.value = "{corrupt"
+        await db_session.flush()
         gate_mc = threading.Event()
         entered_mc = threading.Event()
 
@@ -1202,12 +1364,20 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             with pytest.raises(asyncio.CancelledError):
                 await task_m
 
-        # DB fallback fresh -> expired -> corrupt
-        _install_fake_browser(monkeypatch, lambda opts: mfb_empty_page)
+        # Concurrent DB fallback fresh -> expired -> corrupt
+        mfb_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
+        await db_session.flush()
+
+        def _mfb_populate_and_empty(_opts=None, **_kw):
+            mfb_row.value = json.dumps(
+                {"ratios": {"EURUSD": {"long_percent": 60.0}}, "fetched_at": datetime.now(UTC).isoformat()}
+            )
+            return mfb_empty_page
+
+        _install_fake_browser(monkeypatch, _mfb_populate_and_empty)
         assert (await mfb.fetch()).get("fallback") is True
-        mfb_row = (
-            await db_session.execute(sa_select(SystemConfig).where(SystemConfig.key == "myfxbook_sentiment_latest"))
-        ).scalar_one()
+
+        _install_fake_browser(monkeypatch, lambda opts: mfb_empty_page)
         mfb_row.value = json.dumps({"ratios": {"EURUSD": {}}, "fetched_at": "2020-01-01T00:00:00Z"})
         await db_session.flush()
         assert "error" in (await mfb.fetch())

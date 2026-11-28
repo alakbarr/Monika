@@ -1153,7 +1153,13 @@ async def test_fred_and_sovereign_spreads_full_coverage(db_session, monkeypatch:
         mp.setattr(fred_treasury_yield, "fetch_with_retry", _fred_retry)
         res1 = await fred.fetch_all()
         assert res1 == {"treasury": 2, "interest_rates": 2, "macro_metrics": 2}
-        # Second call exercises duplicate skip paths + interest rate rollback + heartbeat exception
+        # _obs_cache is retained after fetch_all() (not cleared in finally); second fetch_all() hits cache
+        assert fred._obs_cache.get("DGS10") is not None
+        mp.setattr(
+            fred_treasury_yield,
+            "fetch_with_retry",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("expected cache hit without HTTP call")),
+        )
         mp.setattr(
             "monika.infrastructure.data_ingestion.sources.circuit_breaker.record_feed_heartbeat",
             lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("hb err")),
@@ -1161,27 +1167,30 @@ async def test_fred_and_sovereign_spreads_full_coverage(db_session, monkeypatch:
         res2 = await fred.fetch_all()
         assert res2 == {"treasury": 0, "interest_rates": 0, "macro_metrics": 0}
 
-        # Invalid/empty interest rate obs branches (287, 292, 296, 300-301) & non-dict _call_fred (416-417)
+        # Invalid/empty interest rate obs branches (287, 292, 296, 300-301, 420->422) on distinct uncached series
+        fred_neg = fred_treasury_yield.FREDDataFetcher(db_session, cfg, api_key="fkey")
         mp.setattr(fred_treasury_yield, "fetch_with_retry", lambda *a, **kw: _ret(None))
-        assert await fred._fetch_interest_rate("FEDFUNDS", "FED") == 0
+        assert await fred_neg._fetch_interest_rate("FEDFUNDS_NONE", "FED") == 0
+        mp.setattr(fred_treasury_yield, "fetch_with_retry", lambda *a, **kw: _ret({"observations": []}))
+        assert await fred_neg._call_fred("FRED_EMPTY_OBS") == []
         mp.setattr(
             fred_treasury_yield,
             "fetch_with_retry",
             lambda *a, **kw: _ret({"observations": [{"date": "2026-11-18", "value": "."}]}),
         )
-        assert await fred._fetch_interest_rate("FEDFUNDS", "FED") == 0
+        assert await fred_neg._fetch_interest_rate("FEDFUNDS_DOT", "FED") == 0
         mp.setattr(
             fred_treasury_yield,
             "fetch_with_retry",
             lambda *a, **kw: _ret({"observations": [{"date": "", "value": "4.5"}]}),
         )
-        assert await fred._fetch_interest_rate("FEDFUNDS", "FED") == 0
+        assert await fred_neg._fetch_interest_rate("FEDFUNDS_NODATE", "FED") == 0
         mp.setattr(
             fred_treasury_yield,
             "fetch_with_retry",
             lambda *a, **kw: _ret({"observations": [{"date": "2026-11-18", "value": "bad"}]}),
         )
-        assert await fred._fetch_interest_rate("FEDFUNDS", "FED") == 0
+        assert await fred_neg._fetch_interest_rate("FEDFUNDS_BAD", "FED") == 0
 
         # Prefetch timeout + gather exception + per-series rollback (close unawaited coros cleanly!)
         async def _gather_close_timeout(*coros, **kw):

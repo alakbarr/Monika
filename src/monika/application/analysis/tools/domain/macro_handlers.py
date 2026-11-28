@@ -192,7 +192,7 @@ class MacroToolHandlers:
 
             def _fetch():
                 scraper_ctx: Any = runtime.create_scraper(
-                    "investing_calendar", headless=True, profile_name="macro_tool"
+                    "investing_calendar", headless=True, lazy_browser=True, profile_name="macro_tool"
                 )
                 with scraper_ctx as scraper:
                     return scraper.fetch_events()

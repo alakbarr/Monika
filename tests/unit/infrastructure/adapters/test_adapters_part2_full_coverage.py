@@ -317,7 +317,7 @@ async def test_persistence_and_sandbox_storage_adapters(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_scheduler_and_tool_adapters_full_coverage() -> None:
+async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
     sched = InfrastructureSchedulerIngestionAdapter()
     tx = MagicMock()
     for src in (
@@ -451,7 +451,7 @@ async def test_scheduler_and_tool_adapters_full_coverage() -> None:
     ):
         assert tmr.create_scraper("finnhub_calendar") == "fh"
         assert tmr.create_scraper("investing_calendar", profile_name="p") == "inv"
-        assert tmr.create_scraper("investing_calendar", profile_name=None) == "inv"
+        assert tmr.create_scraper("investing_calendar", lazy_browser=False, profile_name=None) == "inv"
         assert tmr.create_scraper("twitter_watch") == "tw"
         assert tmr.get_web_search_service({"a": 1}) == "ws"
         assert tmr.create_web_search_client() == "wsc"
@@ -459,6 +459,43 @@ async def test_scheduler_and_tool_adapters_full_coverage() -> None:
         assert tmr.create_academic_search_client() == "acad"
     with pytest.raises(ValueError, match="Unsupported tool market scraper"):
         tmr.create_scraper("bad")
+
+    # ToolMarketRuntimeAdapter.list_recent_twitter_news (tx=db_session, query="", tx=None fail-closed, error fail-closed)
+    from monika.infrastructure.database.models import NewsItem
+
+    now_tw = datetime.now(timezone.utc)
+    db_session.add(
+        NewsItem(
+            source="twitter",
+            title="@fed: XAUUSD rallies on CPI miss",
+            summary="Gold pushes higher",
+            url="https://x.com/fed/1",
+            currency_tags="USD,XAU",
+            fetched_at=now_tw,
+        )
+    )
+    db_session.add(
+        NewsItem(
+            source="rss_reuters",
+            title="XAUUSD unrelated source",
+            summary="Should be excluded",
+            url="https://reuters.com/1",
+            fetched_at=now_tw,
+        )
+    )
+    await db_session.flush()
+    tw_match = await tmr.list_recent_twitter_news(query="XAUUSD", hours_back=24, limit=10, tx=db_session)
+    assert len(tw_match) == 1
+    assert tw_match[0]["source"] == "twitter"
+    assert len(await tmr.list_recent_twitter_news(query="", hours_back=24, limit=10, tx=db_session)) == 1
+    assert await tmr.list_recent_twitter_news(query="EURUSD", hours_back=24, limit=10, tx=db_session) == []
+    # LIKE wildcards '%' and '_' must be escaped (never act as match-all wildcards)
+    assert await tmr.list_recent_twitter_news(query="%", hours_back=24, limit=10, tx=db_session) == []
+    assert await tmr.list_recent_twitter_news(query="_", hours_back=24, limit=10, tx=db_session) == []
+    # Missing DB / uninitialized sessionmaker fails closed returning []
+    assert await tmr.list_recent_twitter_news(query="XAUUSD", tx=None) == []
+    with patch("monika.infrastructure.database.db.get_session", side_effect=RuntimeError("db down")):
+        assert await tmr.list_recent_twitter_news(query="XAUUSD", tx=None) == []
 
     # ToolRuntimeAdapter
     tr = InfrastructureToolRuntimeAdapter()

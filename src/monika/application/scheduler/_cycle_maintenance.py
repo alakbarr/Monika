@@ -237,8 +237,6 @@ async def safe_run_once(scheduler: Any) -> None:
         if hasattr(scheduler, "_per_asset") and scheduler._per_asset:
             scheduler._per_asset.settings = scheduler.settings
             scheduler._per_asset.asset_universe = scheduler.asset_universe
-        if hasattr(scheduler, "_scraper_runner") and scheduler._scraper_runner:
-            scheduler._scraper_runner.settings = scheduler.settings
         if hasattr(scheduler, "_execution_service") and scheduler._execution_service:
             scheduler._execution_service.settings = scheduler.settings
         if hasattr(scheduler, "_risk_gate") and scheduler._risk_gate:
