@@ -161,9 +161,9 @@ def _register_strategy_subparser(subparsers: argparse._SubParsersAction) -> argp
     list_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
     prof_p = act_sub.add_parser(
         "profile",
-        help="Switch active strategy profile (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
+        help="Switch active strategy profile (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
     )
-    prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. a, b, c, profile_b_optimal, ai_only)")
+    prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. council, hybrid_macro_council, a, b, c, ai_only)")
     prof_p.add_argument(
         "--decision-mode",
         choices=["quant_profile", "hybrid", "ai_only"],

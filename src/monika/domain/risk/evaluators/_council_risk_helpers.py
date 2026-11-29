@@ -30,14 +30,18 @@ US_EQUITY_STRATEGY_ID: str = "connors_rsi2_equity"
 _ISOLATED_LEGS: frozenset[str] = frozenset({"ai_council", "index_ibs", "us_equity"})
 
 
-def _extract_entry_fields(entry: Any) -> tuple[str, str | None, str | None]:
-    """Extract (symbol, source_strategy_id, decision_source) from dict or ORM/dataclass entry."""
+def _extract_entry_fields(entry: Any, *, default_symbol: str = "") -> tuple[str, str | None, str | None]:
+    """Extract (symbol, source_strategy_id, decision_source) from dict, 4-tuple snapshot row, or ORM/dataclass."""
+    if isinstance(entry, (tuple, list)):
+        strat = entry[1] if len(entry) >= 2 else None
+        dec = entry[3] if len(entry) >= 4 else None
+        return default_symbol, (str(strat) if strat else None), (str(dec) if dec else None)
     if isinstance(entry, dict):
-        sym = str(entry.get("symbol") or "").strip()
+        sym = str(entry.get("symbol") or default_symbol).strip()
         strat = entry.get("source_strategy_id") or entry.get("strategy_id")
         dec = entry.get("decision_source")
         return sym, (str(strat) if strat else None), (str(dec) if dec else None)
-    sym = str(getattr(entry, "symbol", None) or "").strip()
+    sym = str(getattr(entry, "symbol", None) or default_symbol).strip()
     strat = getattr(entry, "source_strategy_id", None) or getattr(entry, "strategy_id", None)
     dec = getattr(entry, "decision_source", None)
     return sym, (str(strat) if strat else None), (str(dec) if dec else None)
@@ -133,6 +137,7 @@ def check_index_overlap_policy(
     source_strategy_id: str | None = None,
     decision_source: str | None = None,
     risk_cfg: dict[str, Any] | None = None,
+    entries_already_symbol_filtered: bool = False,
 ) -> tuple[bool, str]:
     """Enforce ``quant_priority_exclusive`` on US100/US500/US30 so Quant IBS never starves."""
     cfg = risk_cfg if isinstance(risk_cfg, dict) else {}
@@ -147,8 +152,9 @@ def check_index_overlap_policy(
     if not is_macro_council_source(source_strategy_id, decision_source):
         return True, "index_overlap_quant_priority_granted"
 
+    fallback_sym = symbol if entries_already_symbol_filtered else ""
     for entry in entries:
-        e_sym, e_strat, e_dec = _extract_entry_fields(entry)
+        e_sym, e_strat, e_dec = _extract_entry_fields(entry, default_symbol=fallback_sym)
         if not e_sym or canonical_symbol(e_sym) != canon_target:
             continue
         if classify_engine_leg(e_strat, e_dec, symbol=e_sym) == "index_ibs":

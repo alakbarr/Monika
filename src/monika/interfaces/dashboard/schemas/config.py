@@ -37,6 +37,7 @@ class StrategyProfileSpec(BaseSchema):
     short_name: str
     description: str
     decision_mode: str
+    ai_engine: str = "classic_confluence"
     expected_trades_per_year: str
     expected_win_rate_pct: str
     expected_cagr_pct: str
@@ -52,6 +53,7 @@ class StrategyProfilesResponse(BaseSchema):
     status: str = "success"
     active_profile: str
     decision_mode: str
+    ai_engine: str = "classic_confluence"
     paper_trading_enabled: bool = True
     risk_percent_per_trade: float = 1.25
     max_risk_amount_usd: Optional[float] = None
@@ -64,6 +66,7 @@ class StrategyProfileSelectResponse(BaseSchema):
     status: str = "success"
     strategy_profile: str
     decision_mode: str
+    ai_engine: str = "classic_confluence"
     paper_trading_enabled: bool = True
     reloaded: bool = False
     message: str = ""

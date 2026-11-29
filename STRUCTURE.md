@@ -138,6 +138,7 @@ Monika/
 │       │   │   │   ├── liquidity_sweep_detector.py
 │       │   │   │   ├── macro_bias_filter.py
 │       │   │   │   ├── macro_priced_in_calculator.py
+│       │   │   │   ├── macro_regime_grounding.py
 │       │   │   │   ├── quant_plateau_optimizer.py
 │       │   │   │   ├── seasonality.py
 │       │   │   │   ├── stage1_priced_in.py
@@ -148,6 +149,10 @@ Monika/
 │       │   │   │   ├── universal_liquidity_analyzer.py
 │       │   │   │   ├── universal_macro_analyzer.py
 │       │   │   │   └── volume_profile.py
+│       │   │   ├── council/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── macro_council_dispatch.py
+│       │   │   │   └── macro_council_runner.py
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adjustment_validator.py
@@ -232,6 +237,7 @@ Monika/
 │       │   │   │   └── stage2_report.py
 │       │   │   ├── prompt/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── macro_council_schemas.py
 │       │   │   │   ├── prompt_agentic_builders.py
 │       │   │   │   ├── prompt_assembler.py
 │       │   │   │   ├── prompt_compiler.py
@@ -3138,6 +3144,7 @@ Monika/
 │   │   │   │   ├── test_debate_prefix_cache_sharing.py
 │   │   │   │   ├── test_forked_subagent_cache.py
 │   │   │   │   ├── test_lsp_tool.py
+│   │   │   │   ├── test_macro_council_application.py
 │   │   │   │   ├── test_pipeline_audit_commit2_fixes.py
 │   │   │   │   ├── test_plan_mode_guard.py
 │   │   │   │   ├── test_prompt_section_registry.py
@@ -4139,4 +4146,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3666
+**Total Tracked Directories**: 443 | **Total Tracked Files**: 3672

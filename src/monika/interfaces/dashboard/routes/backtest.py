@@ -33,7 +33,7 @@ class BacktestRunRequest(BaseModel):
     step_hours: int = Field(default=6, ge=1, le=24, description="Step hours")
     strategy_profile: Optional[str] = Field(
         default=None,
-        description="Optional strategy profile override (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+        description="Optional strategy profile override (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
     )
     decision_mode: Optional[str] = Field(
         default=None, description="Optional decision mode override (quant_profile, hybrid, ai_only)"

@@ -179,7 +179,7 @@ class MacroCouncilRunner:
             asset_class=str(grounding["asset_class"]),
             archetype_id=str(grounding["archetype_id"]),
             direction=str(grounding["direction"]),
-            judge_decision="APPROVE",
+            judge_decision="EXECUTE",
             judge_tier=tier,
             judge_tier_mult=tier_mult,
             entry_price=float(grounding["entry_price"]),
@@ -226,7 +226,8 @@ class MacroCouncilRunner:
     ) -> dict[str, Any]:
         """Scan symbols causally, rank Top-K within CAP8 budget, and run Council deliberation."""
         risk_cfg = self.settings.get("trading", {}).get("risk", {})
-        cap8 = int(risk_cfg.get("ai_council_max_concurrent", 8))
+        raw_cap8 = risk_cfg.get("ai_council_max_concurrent")
+        cap8 = int(8 if raw_cap8 is None else raw_cap8)
         available_slots = max(0, cap8 - max(0, int(open_council_positions)))
         top_k = min(_MAX_TOP_K_PER_CYCLE, available_slots)
         if top_k <= 0:

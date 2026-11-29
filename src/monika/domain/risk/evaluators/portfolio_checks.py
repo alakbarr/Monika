@@ -69,13 +69,18 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             factor_family = get_strategy_factor_family(strat_id)
 
         risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
+
+        def _cfg_int(key: str, default: int) -> int:
+            raw_v = risk_cfg.get(key)
+            return int(default if raw_v is None else raw_v)
+
         family_defaults = {
-            "mean_reversion_equity": int(risk_cfg.get("us_equity_max_concurrent", 12)),
-            "mean_reversion_index": int(risk_cfg.get("index_ibs_max_concurrent", 3)),
-            "breakout_metals": int(risk_cfg.get("metals_breakout_max_concurrent", 1)),
-            "trend_metals": int(risk_cfg.get("metals_trend_max_concurrent", 1)),
-            "ai_discretionary": int(risk_cfg.get("max_concurrent_positions", 10)),
-            "ai_macro_council": int(risk_cfg.get("ai_council_max_concurrent", 8)),
+            "mean_reversion_equity": _cfg_int("us_equity_max_concurrent", 12),
+            "mean_reversion_index": _cfg_int("index_ibs_max_concurrent", 3),
+            "breakout_metals": _cfg_int("metals_breakout_max_concurrent", 1),
+            "trend_metals": _cfg_int("metals_trend_max_concurrent", 1),
+            "ai_discretionary": _cfg_int("max_concurrent_positions", 10),
+            "ai_macro_council": _cfg_int("ai_council_max_concurrent", 8),
         }
         limit_val = risk_cfg.get("max_positions_per_factor_family")
         if isinstance(limit_val, dict):

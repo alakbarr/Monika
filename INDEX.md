@@ -55,6 +55,7 @@
 - [`src/monika/application/analysis`](#folder-srcmonikaapplicationanalysis)
 - [`src/monika/application/analysis/arbitration`](#folder-srcmonikaapplicationanalysisarbitration)
 - [`src/monika/application/analysis/calculators`](#folder-srcmonikaapplicationanalysiscalculators)
+- [`src/monika/application/analysis/council`](#folder-srcmonikaapplicationanalysiscouncil)
 - [`src/monika/application/analysis/debate`](#folder-srcmonikaapplicationanalysisdebate)
 - [`src/monika/application/analysis/evaluation`](#folder-srcmonikaapplicationanalysisevaluation)
 - [`src/monika/application/analysis/grounding`](#folder-srcmonikaapplicationanalysisgrounding)
@@ -4440,7 +4441,7 @@
     - `async get_treasury_yields(limit: int, as_of: Optional[Any], tenor: Optional[str], ...) -> List[Dict[str, Any]]`
     - `async get_latest_vix(as_of: Optional[Any]) -> Optional[Dict[str, Any]]`
     - `async get_latest_dxy(limit: int, as_of: Optional[Any]) -> List[Dict[str, Any]]`
-    - `async get_cot_reports(cot_code: str, limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_cot_reports(cot_code: str, limit: int, as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
     - `async get_fedwatch_probabilities(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_news_digests(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_economic_calendar(start_time: Optional[datetime], end_time: Optional[datetime], as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
@@ -7397,6 +7398,15 @@
 - **Top-Level Functions**:
   - `async calculate_macro_priced_in_baseline(session: Any, as_of: Optional[datetime]) -> dict[str, Any]`: Mirror dari calculate_priced_in_subscores() di Stage 2, tapi untuk level MACRO.
 
+#### `macro_regime_grounding.py` - *Strictly causal Macro-Regime & Archetype Grounding Calculator for Macro-Regime Council.*
+- **Path**: [`src/monika/application/analysis/calculators/macro_regime_grounding.py`](src/monika/application/analysis/calculators/macro_regime_grounding.py)
+- **Top-Level Functions**:
+  - `classify_council_asset_class(symbol: str) -> Optional[str]`: Map canonical symbol to one of the 5 Macro-Regime Council asset classes, or None.
+  - `is_us3_quiet_window_et(ts_utc: datetime) -> bool`: Return True during the [08:55, 09:45] ET US cash open quiet window for US100/US500/US30.
+  - `compute_macro_regime_pillars(macro_snapshot: Mapping[str, Any]) -> dict[str, Any]`: Compute 5 deterministic macro pillars + exact TW/RK grounding tags from causal data.
+  - `detect_council_archetype(symbol: str, asset_class: str) -> Optional[dict[str, Any]]`: Detect the highest-priority frozen archetype on strictly closed H1/H4/D1 bars.
+  - `async build_grounding_packet() -> Optional[dict[str, Any]]`: Assemble a strictly causal, fail-closed Macro-Regime Council grounding packet.
+
 #### `quant_plateau_optimizer.py` - *Quant Plateau Optimizer: Anti-Overfitting Parameter Optimization Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/quant_plateau_optimizer.py`](src/monika/application/analysis/calculators/quant_plateau_optimizer.py)
 - **Classes**:
@@ -7473,6 +7483,25 @@
 - **Top-Level Functions**:
   - `async compute_anchored_vwap(session: Any, symbol: str, as_of: Optional[datetime], ...) -> dict`: Compute Anchored VWAP with flexible anchor points: session, weekly_low, weekly_high, swing_low, custom.
   - `async compute_volume_profile(session: Any, symbol: str, settings: Optional[dict], ...) -> dict`: NOTE: MT5 FX/CFD 'volume' is broker TICK volume (no consolidated OTC
+
+### Folder: `src/monika/application/analysis/council` <a id="folder-srcmonikaapplicationanalysiscouncil"></a>
+
+#### `__init__.py` - *Macro-Regime Archetype Council orchestration package.*
+- **Path**: [`src/monika/application/analysis/council/__init__.py`](src/monika/application/analysis/council/__init__.py)
+
+#### `macro_council_dispatch.py` - *GraphCycleScheduler dispatch bridge for Macro-Regime Archetype Council cycles.*
+- **Path**: [`src/monika/application/analysis/council/macro_council_dispatch.py`](src/monika/application/analysis/council/macro_council_dispatch.py)
+- **Top-Level Functions**:
+  - `async dispatch_macro_council_cycle(scheduler: Any) -> dict[str, Any]`: Run one Macro-Regime Council cycle under GraphCycleScheduler's cycle lock.
+
+#### `macro_council_runner.py` - *Self-contained 8-agent Macro-Regime Archetype Council runner.*
+- **Path**: [`src/monika/application/analysis/council/macro_council_runner.py`](src/monika/application/analysis/council/macro_council_runner.py)
+- **Classes**:
+  - `class MacroCouncilRunner`: Orchestrates deterministic grounding + 8-agent Council deliberation + fail-closed execution.
+    - `__init__() -> None`
+    - `async evaluate_candidate(grounding: Mapping[str, Any]) -> dict[str, Any]` - *Run the full 8-agent council for one grounded candidate; fail closed on any anomaly.*
+    - `async run_cycle() -> dict[str, Any]` - *Scan symbols causally, rank Top-K within CAP8 budget, and run Council deliberation.*
+    - `build_analysis_payload(approved_item: Mapping[str, Any]) -> dict[str, Any]` - *Build canonical AssetAnalysis kwargs & trailing override for ExecutionService dispatch.*
 
 ### Folder: `src/monika/application/analysis/debate` <a id="folder-srcmonikaapplicationanalysisdebate"></a>
 
@@ -8111,6 +8140,16 @@
 
 #### `__init__.py` - *Prompt Assembly and Engineering Engine.*
 - **Path**: [`src/monika/application/analysis/prompt/__init__.py`](src/monika/application/analysis/prompt/__init__.py)
+
+#### `macro_council_schemas.py` - *Isolated Gemini structured-output schemas, prompt builders, and zero-hallucination guard.*
+- **Path**: [`src/monika/application/analysis/prompt/macro_council_schemas.py`](src/monika/application/analysis/prompt/macro_council_schemas.py)
+- **Top-Level Functions**:
+  - `build_stage1_macro_prompt(grounding: Mapping[str, Any]) -> tuple[str, str]`: Build isolated system & user prompt for Stage 1 Macro Regime Synthesizer.
+  - `build_specialist_prompt(role: str, grounding: Mapping[str, Any], stage1: Mapping[str, Any]) -> tuple[str, str]`: Build isolated prompt for technical/sentiment/macro specialist.
+  - `build_adjudicator_prompt(grounding: Mapping[str, Any], stage1: Mapping[str, Any], specialists: Mapping[str, Mapping[str, Any]]) -> tuple[str, str]`: Build isolated prompt for Stage 2 Pre-Debate Adjudicator.
+  - `build_debate_prompt(side: str, grounding: Mapping[str, Any], adjudicator: Mapping[str, Any]) -> tuple[str, str]`: Build isolated prompt for Bull or Bear debate advocate.
+  - `build_judge_prompt(grounding: Mapping[str, Any], adjudicator: Mapping[str, Any], bull: Mapping[str, Any], ...) -> tuple[str, str]`: Build isolated prompt for Final Council Judge (APPROVE/REJECT + tier).
+  - `validate_zero_hallucination_payload(grounding: Mapping[str, Any], payload: Mapping[str, Any] | None) -> tuple[bool, int, int, str]`: Verify strict zero-hallucination and zero-score-drift against server grounding.
 
 #### `prompt_agentic_builders.py` - *Agentic Stage 1 and Stage 2 prompt builders.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_agentic_builders.py`](src/monika/application/analysis/prompt/prompt_agentic_builders.py)

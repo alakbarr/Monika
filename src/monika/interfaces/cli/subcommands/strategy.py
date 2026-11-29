@@ -35,9 +35,11 @@ class StrategySubcommand(Subcommand):
 
         prof_p = act_sub.add_parser(
             "profile",
-            help="Switch active strategy profile (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
+            help="Switch active strategy profile (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
         )
-        prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. a, b, c, profile_b_optimal, ai_only)")
+        prof_p.add_argument(
+            "profile_id", help="Profile ID or alias (e.g. council, hybrid_macro_council, a, b, c, ai_only)"
+        )
         prof_p.add_argument(
             "--decision-mode",
             choices=["quant_profile", "hybrid", "ai_only"],
@@ -85,12 +87,14 @@ class StrategySubcommand(Subcommand):
             )
             active_profile = str(trading_cfg.get("strategy_profile") or "ai_only")
             decision_mode = str(trading_cfg.get("decision_mode") or "ai_only")
+            ai_engine = str(trading_cfg.get("ai_engine") or "classic_confluence")
             pt_cfg = trading_cfg.get("paper_trading") or settings.get("paper_trading") or {}
             is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
 
             console.print(
                 f"\n[bold]Active Profile:[/bold] [cyan]{active_profile}[/cyan]  |  "
                 f"[bold]Decision Mode:[/bold] [yellow]{decision_mode}[/yellow]  |  "
+                f"[bold]AI Engine:[/bold] [magenta]{ai_engine}[/magenta]  |  "
                 f"[bold]Paper Mode:[/bold] [green]{is_paper}[/green]  |  "
                 f"[bold]Risk/Trade:[/bold] {risk_cfg.get('risk_percent_per_trade', 1.25)}%  |  "
                 f"[bold]Max Risk USD:[/bold] {risk_cfg.get('max_risk_amount_usd', 'None')}\n"
@@ -100,6 +104,7 @@ class StrategySubcommand(Subcommand):
             table.add_column("Active", justify="center", no_wrap=True)
             table.add_column("Profile ID", style="cyan", no_wrap=True)
             table.add_column("Mode", style="yellow", no_wrap=True)
+            table.add_column("AI Engine", style="magenta", no_wrap=True)
             table.add_column("Trades/Yr", justify="right", no_wrap=True)
             table.add_column("Win Rate", justify="right", no_wrap=True)
             table.add_column("CAGR", justify="right", no_wrap=True)
@@ -111,6 +116,7 @@ class StrategySubcommand(Subcommand):
                     mark,
                     prof.profile_id,
                     prof.decision_mode,
+                    str(getattr(prof, "ai_engine", "classic_confluence")),
                     prof.expected_trades_per_year,
                     prof.expected_win_rate_pct,
                     prof.expected_cagr_pct,

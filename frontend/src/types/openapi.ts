@@ -1460,6 +1460,7 @@ export interface StrategyProfileSelectRequest {
 }
 
 export interface StrategyProfileSelectResponse {
+  ai_engine?: string;
   decision_mode: string;
   message?: string;
   paper_trading_enabled?: boolean;
@@ -1469,6 +1470,7 @@ export interface StrategyProfileSelectResponse {
 }
 
 export interface StrategyProfileSpec {
+  ai_engine?: string;
   aliases?: string[];
   asset_universe?: string[];
   auto_execute_min_confluence?: number | null;
@@ -1487,6 +1489,7 @@ export interface StrategyProfileSpec {
 
 export interface StrategyProfilesResponse {
   active_profile: string;
+  ai_engine?: string;
   decision_mode: string;
   max_portfolio_heat_pct?: number;
   max_risk_amount_usd?: number | null;

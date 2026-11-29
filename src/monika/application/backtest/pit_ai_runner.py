@@ -375,8 +375,10 @@ async def _run_macro_council_pit_step(
         return
 
     risk_cfg = cfg_settings.get("trading", {}).get("risk", {})
-    cap8 = int(risk_cfg.get("ai_council_max_concurrent", 8))
-    base_risk = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+    raw_cap8 = risk_cfg.get("ai_council_max_concurrent")
+    cap8 = int(8 if raw_cap8 is None else raw_cap8)
+    raw_base_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
+    base_risk = float(0.40 if raw_base_risk is None else raw_base_risk)
     open_snap = self._active_positions_snapshot(active_positions, current_time)
     open_council = sum(
         1 for p in open_snap if is_macro_council_source(p.get("source_strategy_id"), p.get("decision_source"))
@@ -438,7 +440,7 @@ async def _run_macro_council_pit_step(
             asset_class=str(pkt["asset_class"]),
             archetype_id=str(pkt["archetype_id"]),
             direction=str(pkt["direction"]),
-            judge_decision="APPROVE",
+            judge_decision="EXECUTE",
             judge_tier=tier,
             judge_tier_mult=tier_mult,
             entry_price=float(pkt["entry_price"]),

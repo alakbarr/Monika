@@ -283,6 +283,20 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     });
     const profiles = [
       {
+        profile_id: 'hybrid_macro_council',
+        short_name: 'Hybrid Macro Council',
+        decision_mode: 'hybrid',
+        ai_engine: 'macro_regime_council',
+        auto_execute_min_confluence: 78,
+        asset_universe: ['US500', 'DE30', 'XAUUSD'],
+        risk: { max_positions: 17 },
+        strategies: { connors_rsi2_equity: { enabled: true }, index_ibs_pullback: { enabled: true } },
+        expected_trades_per_year: '1,170',
+        expected_win_rate_pct: '81.6%',
+        expected_cagr_pct: '28.2%',
+        expected_max_dd_pct: '10.8%',
+      },
+      {
         profile_id: 'hybrid_optimal',
         short_name: 'Hybrid Optimal',
         decision_mode: 'hybrid',
@@ -321,10 +335,15 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
       />,
     );
     expect(screen.getByText('MODE: LIVE BROKER')).toBeInTheDocument();
-    expect(screen.getByText('Recommended')).toBeInTheDocument();
+    expect(screen.getAllByText('Recommended').length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Hybrid Macro Council/i }));
+    expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('hybrid_macro_council');
+    expect((configState.trading as Record<string, unknown>).ai_engine).toBe('macro_regime_council');
 
     fireEvent.click(screen.getByRole('button', { name: /Hybrid Optimal/i }));
     expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('hybrid_optimal');
+    expect((configState.trading as Record<string, unknown>).ai_engine).toBe('classic_confluence');
     expect((configState.trading as Record<string, unknown>).paper_trading).toEqual({ enabled: false });
 
     // Empty previous config + optional fields omitted

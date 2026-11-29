@@ -647,7 +647,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional strategy profile override (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+            "description": "Optional strategy profile override (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
             "title": "Strategy Profile"
           }
         },
@@ -8892,7 +8892,7 @@
             "title": "Max Risk Amount Usd"
           },
           "profile_id": {
-            "description": "Profile ID or alias (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+            "description": "Profile ID or alias (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
             "title": "Profile Id",
             "type": "string"
           },
@@ -8918,6 +8918,11 @@
       },
       "StrategyProfileSelectResponse": {
         "properties": {
+          "ai_engine": {
+            "default": "classic_confluence",
+            "title": "Ai Engine",
+            "type": "string"
+          },
           "decision_mode": {
             "title": "Decision Mode",
             "type": "string"
@@ -8956,6 +8961,11 @@
       },
       "StrategyProfileSpec": {
         "properties": {
+          "ai_engine": {
+            "default": "classic_confluence",
+            "title": "Ai Engine",
+            "type": "string"
+          },
           "aliases": {
             "items": {
               "type": "string"
@@ -9046,6 +9056,11 @@
         "properties": {
           "active_profile": {
             "title": "Active Profile",
+            "type": "string"
+          },
+          "ai_engine": {
+            "default": "classic_confluence",
+            "title": "Ai Engine",
             "type": "string"
           },
           "decision_mode": {

@@ -223,6 +223,20 @@ def test_council_risk_helpers_all_branches() -> None:
     assert not check_index_overlap_policy(
         entries, symbol="US100", source_strategy_id=MACRO_COUNCIL_SLOT, risk_cfg=cfg_exc
     )[0]
+    assert not check_index_overlap_policy(
+        [(1, "index_ibs_pullback", "buy", "quant_rule")],
+        symbol="US500",
+        source_strategy_id=MACRO_COUNCIL_SLOT,
+        risk_cfg=cfg_exc,
+        entries_already_symbol_filtered=True,
+    )[0]
+    assert check_index_overlap_policy(
+        [(2,)],
+        symbol="US500",
+        source_strategy_id=MACRO_COUNCIL_SLOT,
+        risk_cfg=cfg_exc,
+        entries_already_symbol_filtered=True,
+    )[0]
     assert check_index_overlap_policy(
         [
             {"symbol": "", "source_strategy_id": "index_ibs_pullback"},
@@ -820,3 +834,77 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         source_strategy_id="connors_rsi2_equity",
     )
     assert sz_non_council.is_valid is False
+
+    from monika.domain.risk.evaluators._council_risk_helpers import (
+        evaluate_min_rr_with_council,
+        evaluate_paper_fallback_spread_to_tp,
+    )
+
+    assert evaluate_min_rr_with_council(SimpleNamespace(rr_ratio=None), None, {})[0] is False
+    assert evaluate_min_rr_with_council(SimpleNamespace(rr_ratio=0.5), None, {})[0] is False
+    assert evaluate_min_rr_with_council(SimpleNamespace(rr_ratio=2.0), None, {})[0] is True
+    assert (
+        evaluate_paper_fallback_spread_to_tp(
+            symbol="EURUSD",
+            sizing=None,
+            settings={},
+            source_strategy_id=None,
+            decision_source=None,
+            skip_reason="paper_skip",
+        )[0]
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_explicit_none_risk_cfg_defaults_do_not_raise() -> None:
+    """Pydantic RiskConfig serializes optional council/IBS limits as None on legacy profiles."""
+    legacy_settings = {
+        "trading": {
+            "risk": {
+                "us_equity_max_concurrent": 12,
+                "max_concurrent_positions": 14,
+                "index_ibs_max_concurrent": None,
+                "metals_breakout_max_concurrent": None,
+                "metals_trend_max_concurrent": None,
+                "ai_council_max_concurrent": None,
+                "ai_council_risk_percent_per_trade": None,
+                "ai_council_use_judge_tier_sizing": None,
+            }
+        }
+    }
+    gate = RiskGate(settings=legacy_settings)
+    ok_fac, msg_fac = await gate.portfolio_checks.check_strategy_factor_exposure(
+        None,
+        {"source_strategy_id": "connors_rsi2_equity", "decision_source": "quant_rule"},
+        simulated_positions=[],
+    )
+    assert ok_fac is True, msg_fac
+
+    sizer = PositionSizer(settings=legacy_settings)
+    sz_sync = sizer.calculate(
+        symbol="DE30",
+        direction="buy",
+        entry_price=20000.0,
+        stop_loss=19680.0,
+        take_profit=20500.0,
+        account_equity=10_000.0,
+        source_strategy_id=MACRO_COUNCIL_SLOT,
+        decision_source=MACRO_COUNCIL_SLOT,
+        judge_tier_multiplier=0.85,
+    )
+    assert sz_sync.is_valid is True and sz_sync.risk_percent == pytest.approx(0.34, abs=0.01)
+    sz_async = await sizer.calculate_with_session(
+        session=None,
+        symbol="DE30",
+        direction="buy",
+        entry_price=20000.0,
+        stop_loss=19680.0,
+        take_profit=20500.0,
+        account_equity=10_000.0,
+        deterministic_quant=True,
+        source_strategy_id=MACRO_COUNCIL_SLOT,
+        decision_source=MACRO_COUNCIL_SLOT,
+        judge_tier_multiplier=0.85,
+    )
+    assert sz_async.is_valid is True and sz_async.risk_percent == pytest.approx(0.34, abs=0.01)

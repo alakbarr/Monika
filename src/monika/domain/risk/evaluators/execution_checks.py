@@ -632,6 +632,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
             risk_cfg=risk_cfg,
+            entries_already_symbol_filtered=True,
         )
         if not ok_ov:
             return False, reason_ov

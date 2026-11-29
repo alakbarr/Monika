@@ -353,10 +353,12 @@ class PositionSizer:
             from monika.core.risk.quant_scorecard import is_macro_council_source
 
             if is_macro_council_source(kwargs.get("source_strategy_id"), kwargs.get("decision_source")):
-                raw_input_risk = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+                raw_cfg_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
+                raw_input_risk = float(0.40 if raw_cfg_risk is None else raw_cfg_risk)
+                use_tier_cfg = risk_cfg.get("ai_council_use_judge_tier_sizing")
                 jt_mult = kwargs.get("judge_tier_multiplier")
                 if (
-                    risk_cfg.get("ai_council_use_judge_tier_sizing", True)
+                    (True if use_tier_cfg is None else bool(use_tier_cfg))
                     and jt_mult is not None
                     and not isinstance(jt_mult, bool)
                     and math.isfinite(float(jt_mult))
@@ -483,10 +485,12 @@ class PositionSizer:
             from monika.core.risk.quant_scorecard import is_macro_council_source
 
             if is_macro_council_source(kwargs.get("source_strategy_id"), kwargs.get("decision_source")):
-                raw_input_risk = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+                raw_cfg_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
+                raw_input_risk = float(0.40 if raw_cfg_risk is None else raw_cfg_risk)
+                use_tier_cfg = risk_cfg.get("ai_council_use_judge_tier_sizing")
                 jt_mult = kwargs.get("judge_tier_multiplier")
                 if (
-                    risk_cfg.get("ai_council_use_judge_tier_sizing", True)
+                    (True if use_tier_cfg is None else bool(use_tier_cfg))
                     and jt_mult is not None
                     and not isinstance(jt_mult, bool)
                     and math.isfinite(float(jt_mult))

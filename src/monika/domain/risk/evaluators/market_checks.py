@@ -451,7 +451,7 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 "london_gold_breakout",
                 MACRO_COUNCIL_SLOT,
             )
-            exempt_strategies = set(default_exempt)
+            exempt_strategies: set[str] = set(default_exempt)
             if raw_exempt is not None:
                 exempt_strategies.update(str(s).strip() for s in raw_exempt if str(s).strip())
             if p_strat and p_strat in exempt_strategies:

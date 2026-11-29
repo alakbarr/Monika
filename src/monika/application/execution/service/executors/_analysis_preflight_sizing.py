@@ -358,7 +358,8 @@ async def run_preflight_entry_and_sizing(
     is_slot_decay_eligible = bool(t_meta.get("slot_decay_eligible")) or ana_strat_id == "connors_rsi2_equity"
 
     if is_council_signal:
-        risk_percent_override = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+        raw_council_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
+        risk_percent_override = float(0.40 if raw_council_risk is None else raw_council_risk)
     elif is_profile_quant:
         risk_percent_override = base_risk_pct
     else:

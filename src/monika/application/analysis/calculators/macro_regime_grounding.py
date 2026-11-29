@@ -106,6 +106,10 @@ def _bars_to_df(bars: list[dict[str, Any]]) -> Optional[pd.DataFrame]:
     return df
 
 
+def _col_series(df: pd.DataFrame, col: str) -> pd.Series:
+    return pd.Series(df[col].to_numpy(dtype=float))
+
+
 def _last_finite(series: pd.Series) -> Optional[float]:
     if series.empty:
         return None
@@ -228,21 +232,31 @@ def detect_council_archetype(
 
     atr_tf, sl_mult, tp_mult, max_hold_hours = COUNCIL_BRACKET_SPECS[asset_class]
     atr_df = df_h1 if atr_tf == "H1" else df_h4
-    atr_val = _last_finite(compute_atr(atr_df["high"], atr_df["low"], atr_df["close"], period=14))
+    atr_val = _last_finite(
+        compute_atr(_col_series(atr_df, "high"), _col_series(atr_df, "low"), _col_series(atr_df, "close"), period=14)
+    )
     if atr_val is None or atr_val <= 0.0:
         return None
 
     entry_price = float(df_h1["close"].iloc[-1])
-    h4_rsi14 = _last_finite(compute_rsi(df_h4["close"], period=14))
-    h4_rsi2 = _last_finite(compute_rsi(df_h4["close"], period=2))
-    h4_adx_s, _, _ = compute_adx(df_h4["high"], df_h4["low"], df_h4["close"], period=14)
+    h4_close_s = _col_series(df_h4, "close")
+    h4_rsi14 = _last_finite(compute_rsi(h4_close_s, period=14))
+    h4_rsi2 = _last_finite(compute_rsi(h4_close_s, period=2))
+    h4_adx_s, _, _ = compute_adx(_col_series(df_h4, "high"), _col_series(df_h4, "low"), h4_close_s, period=14)
     h4_adx = _last_finite(h4_adx_s)
-    h4_mas = compute_moving_averages(df_h4["close"], sma_periods=(20,), ema_periods=(21, 50))
-    d1_mas = compute_moving_averages(df_d1["close"], sma_periods=(20,), ema_periods=(21,))
+    h4_mas = compute_moving_averages(h4_close_s, sma_periods=(20,), ema_periods=(21, 50))
+    d1_mas = compute_moving_averages(_col_series(df_d1, "close"), sma_periods=(20,), ema_periods=(21,))
     h4_ema21 = _last_finite(h4_mas["EMA_21"])
     h4_ema50 = _last_finite(h4_mas["EMA_50"])
     d1_sma20 = _last_finite(d1_mas["SMA_20"])
-    if None in (h4_rsi14, h4_rsi2, h4_adx, h4_ema21, h4_ema50, d1_sma20):
+    if (
+        h4_rsi14 is None
+        or h4_rsi2 is None
+        or h4_adx is None
+        or h4_ema21 is None
+        or h4_ema50 is None
+        or d1_sma20 is None
+    ):
         return None
 
     d1_uptrend = float(df_d1["close"].iloc[-1]) > float(d1_sma20)
@@ -378,7 +392,7 @@ async def build_grounding_packet(
         spread_cost=eff_spread,
         asset_class=asset_class,
         archetype_id=setup["archetype_id"],
-        settings=settings,
+        settings=dict(settings),
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
     )
     if not spread_ok or not ev_ok:

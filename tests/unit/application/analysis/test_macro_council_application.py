@@ -603,9 +603,12 @@ async def test_macro_council_runner_happy_path_cache_and_all_fail_closed_roles()
         analysis_data=a_port,
         macro_data=m_port,
     )
+    from monika.core.risk.quant_scorecard import validate_macro_council_scorecard
+
     cycle_res = await runner.run_cycle(symbols=["DE30"], decision_time_utc=now, open_council_positions=0)
     assert cycle_res["status"] == "completed"
     assert len(cycle_res["approved"]) == 1
+    assert validate_macro_council_scorecard(cycle_res["approved"][0]["scorecard"], min_rr_ratio=0.20)[0] is True
     assert len(cycle_res["approved"][0]["key_evidence"]) == 2
     ana_payload = MacroCouncilRunner.build_analysis_payload(cycle_res["approved"][0], generated_at=now)
     assert ana_payload["source_strategy_id"] == MACRO_COUNCIL_SLOT
@@ -1047,3 +1050,93 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
     )
     assert all(t.symbol != "US500" for t in fake_engine.trades)  # quant_priority_exclusive blocked US500!
     assert any(t.symbol == "DE30" and t.source_strategy_id == MACRO_COUNCIL_SLOT for t in fake_engine.trades)
+
+    # 10. PIT _pit_ai_runner__run_ai_confluence_step dispatch + edge branches (missing ports, cap8 full, duplicate slot, veto, invalid sizing, gate, evaluator)
+    from monika.application.backtest.pit_ai_runner import _pit_ai_runner__run_ai_confluence_step
+
+    fake_engine_gate = SimpleNamespace(
+        settings=settings,
+        sizer=sizer,
+        gate=SimpleNamespace(check=AsyncMock(return_value=SimpleNamespace(approved=False))),
+        equity=10000.0,
+        trades=[],
+        _evaluator=object(),
+        _record_and_evaluate_trade=AsyncMock(return_value={"exit_time": now + timedelta(hours=24)}),
+        _active_positions_snapshot=lambda ap, _t: list(ap.values()),
+        _get_daily_pnl_for_dt=lambda _t: 0.0,
+    )
+    # Gate rejects DE30 via _pit_ai_runner__run_ai_confluence_step dispatch
+    await _pit_ai_runner__run_ai_confluence_step(
+        fake_engine_gate,
+        session=MagicMock(),
+        symbols=["DE30"],
+        current_time=now,
+        active_positions={},
+    )
+    assert fake_engine_gate.trades == []
+
+    # Gate approves DE30 + evaluator records outcome + duplicate slot skipped + vetoed symbol skipped
+    fake_engine_gate.gate = SimpleNamespace(check=AsyncMock(return_value=SimpleNamespace(approved=True)))
+    ap_dup = {
+        f"JP225:{MACRO_COUNCIL_SLOT}": {
+            "symbol": "JP225",
+            "source_strategy_id": MACRO_COUNCIL_SLOT,
+            "decision_source": MACRO_COUNCIL_SLOT,
+            "direction": "buy",
+            "volume": 0.1,
+            "entry_price": 38000.0,
+            "sl": 37000.0,
+            "expiry": now + timedelta(hours=48),
+        }
+    }
+    await _pit_ai_runner__run_ai_confluence_step(
+        fake_engine_gate,
+        session=MagicMock(),
+        symbols=["JP225", "UNKNOWN_SYM", "DE30"],
+        current_time=now,
+        active_positions=ap_dup,
+    )
+    assert f"DE30:{MACRO_COUNCIL_SLOT}" in ap_dup
+    fake_engine_gate._record_and_evaluate_trade.assert_awaited_once()
+
+    # Invalid sizing skipped cleanly
+    bad_sizer = SimpleNamespace(calculate=lambda **_kw: SimpleNamespace(is_valid=False, recommended_lots=0.0))
+    await _run_macro_council_pit_step(
+        fake_engine_gate,
+        session=MagicMock(),
+        symbols=["DE30"],
+        current_time=now,
+        active_positions={},
+        cfg_settings=settings,
+        cfg_sizer=bad_sizer,
+        cfg_gate=None,
+    )
+
+    # CAP8 full -> early return
+    cap_settings = {
+        **settings,
+        "trading": {**settings["trading"], "risk": {**settings["trading"]["risk"], "ai_council_max_concurrent": 1}},
+    }
+    await _run_macro_council_pit_step(
+        fake_engine_gate,
+        session=MagicMock(),
+        symbols=["DE30"],
+        current_time=now,
+        active_positions=ap_dup,
+        cfg_settings=cap_settings,
+        cfg_sizer=sizer,
+        cfg_gate=None,
+    )
+
+    # Missing analysis/macro ports -> fail-closed early return
+    monkeypatch.setattr(ar_mod, "get_analysis_data_port", lambda _s: None)
+    await _run_macro_council_pit_step(
+        fake_engine_gate,
+        session=MagicMock(),
+        symbols=["DE30"],
+        current_time=now,
+        active_positions={},
+        cfg_settings=settings,
+        cfg_sizer=sizer,
+        cfg_gate=None,
+    )

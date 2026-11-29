@@ -28,7 +28,7 @@ _SETTINGS_FILE_LOCK = asyncio.Lock()
 
 class StrategyProfileSelectRequest(BaseModel):
     profile_id: str = Field(
-        description="Profile ID or alias (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)"
+        description="Profile ID or alias (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)"
     )
     decision_mode: Optional[str] = Field(
         default=None, description="Optional decision mode override (quant_profile, hybrid, ai_only)"
@@ -113,6 +113,7 @@ async def list_strategy_profiles_impl(
         "status": "success",
         "active_profile": trading_cfg.get("strategy_profile", "ai_only"),
         "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
+        "ai_engine": trading_cfg.get("ai_engine", "classic_confluence"),
         "paper_trading_enabled": is_paper,
         "risk_percent_per_trade": risk_cfg.get("risk_percent_per_trade", 1.25),
         "max_risk_amount_usd": risk_cfg.get("max_risk_amount_usd"),
@@ -125,6 +126,7 @@ async def list_strategy_profiles_impl(
                 "short_name": p.short_name,
                 "description": p.description,
                 "decision_mode": p.decision_mode,
+                "ai_engine": getattr(p, "ai_engine", "classic_confluence"),
                 "expected_trades_per_year": p.expected_trades_per_year,
                 "expected_win_rate_pct": p.expected_win_rate_pct,
                 "expected_cagr_pct": p.expected_cagr_pct,
@@ -216,6 +218,7 @@ async def select_strategy_profile_impl(
         "status": "success",
         "strategy_profile": spec.profile_id,
         "decision_mode": dm_override or spec.decision_mode,
+        "ai_engine": getattr(spec, "ai_engine", "classic_confluence"),
         "paper_trading_enabled": bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True,
         "reloaded": reloaded,
         "message": f"Profile '{spec.profile_id}' applied and hot-reloaded.",

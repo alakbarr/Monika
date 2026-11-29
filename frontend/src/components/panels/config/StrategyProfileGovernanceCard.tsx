@@ -13,6 +13,7 @@ interface StrategyProfileGovernanceCardProps {
 
 const CORE_STRATEGIES = [
   { id: 'connors_rsi2_equity', title: 'Connors RSI(2) D1 Equities (303 US CFDs)' },
+  { id: 'index_ibs_pullback', title: 'Index IBS Pullback D1 (US500/US100/US30)' },
   { id: 'asia_brk_metals', title: 'Asia Breakout M15 Metals (XAU/XAG)' },
   { id: 'metals_donchian_trend', title: 'Donchian(20) H4 Trend Metals (XAU/XAG)' },
   { id: 'london_gold_breakout', title: 'London Gold Breakout H1 (XAUUSD)' },
@@ -38,6 +39,7 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
         next.trading && typeof next.trading === 'object' ? (next.trading as Record<string, unknown>) : {};
       trading.strategy_profile = prof.profile_id;
       trading.decision_mode = prof.decision_mode;
+      trading.ai_engine = prof.ai_engine || 'classic_confluence';
       trading.allow_hedging = false;
       if (typeof prof.auto_execute_min_confluence === 'number') {
         trading.auto_execute_min_confluence = prof.auto_execute_min_confluence;
@@ -129,7 +131,10 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginBottom: '12px' }}>
           {profilesInfo.profiles.map((prof) => {
             const selected = currentProfile === prof.profile_id;
-            const isRec = prof.profile_id === 'hybrid_optimal' || prof.profile_id === 'profile_b_optimal';
+            const isRec =
+              prof.profile_id === 'hybrid_macro_council' ||
+              prof.profile_id === 'hybrid_optimal' ||
+              prof.profile_id === 'profile_b_optimal';
             return (
               <button
                 key={prof.profile_id}

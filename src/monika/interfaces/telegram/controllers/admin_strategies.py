@@ -44,14 +44,15 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
         is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
         active_profile = html.escape(str(trading_cfg.get("strategy_profile") or "ai_only"))
         decision_mode = html.escape(str(trading_cfg.get("decision_mode") or "ai_only"))
+        ai_engine = html.escape(str(trading_cfg.get("ai_engine") or "classic_confluence"))
         strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
 
         lines = [
             "[STRATEGI] <b>Konfigurasi &amp; Registry Strategi Aktif</b>\n"
-            f"• Profil Aktif: <code>{active_profile}</code> | Mode: <code>{decision_mode}</code>\n"
+            f"• Profil Aktif: <code>{active_profile}</code> | Mode: <code>{decision_mode}</code> | Engine: <code>{ai_engine}</code>\n"
             f"• Eksekusi: <b>{'PAPER' if is_paper else 'LIVE'}</b> | Risk/Trade: <b>{risk_cfg.get('risk_percent_per_trade', 1.25)}%</b>\n"
         ]
-        core_ids = ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
+        core_ids = ("connors_rsi2_equity", "index_ibs_pullback", "asia_brk_metals", "metals_donchian_trend")
         all_ids = list(core_ids) + [s for s in StrategyRegistry.list_strategies() if s not in core_ids]
         lines.append("<b>Core &amp; Registered Edge Strategies:</b>")
         for sid in all_ids[:12]:
@@ -123,7 +124,9 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
                 f"  Trades/yr: {html.escape(prof.expected_trades_per_year)} | WR: {html.escape(prof.expected_win_rate_pct)} | "
                 f"CAGR: {html.escape(prof.expected_cagr_pct)} | MaxDD: {html.escape(prof.expected_max_dd_pct)}"
             )
-        lines.append("\nContoh switch (Admin): <code>/profile b hybrid</code> atau <code>/profile c -y</code>")
+        lines.append(
+            "\nContoh switch (Admin): <code>/profile council</code>, <code>/profile b hybrid</code>, atau <code>/profile c -y</code>"
+        )
         await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
         return
 

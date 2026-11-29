@@ -72,7 +72,7 @@ async def dispatch_macro_council_cycle(
             payload = MacroCouncilRunner.build_analysis_payload(item, generated_at=start)
             trailing_json = payload.pop("_trailing_override_json")
             confluence_json = payload.pop("confluence_factors_json")
-            analysis = strategy_store.build_edge_asset_analysis(**payload)
+            analysis: Any = strategy_store.build_edge_asset_analysis(**payload)
             analysis.confluence_factors_json = confluence_json
             setattr(analysis, "_trailing_override_json", trailing_json)
             session.add(analysis)

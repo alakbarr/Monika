@@ -30,7 +30,11 @@ class MacroDataPort(Protocol):
     async def get_latest_dxy(self, limit: int = 5, as_of: Optional[Any] = None) -> List[Dict[str, Any]]: ...
 
     async def get_cot_reports(
-        self, cot_code: str, limit: int = 10, as_of: Optional[datetime] = None
+        self,
+        cot_code: str,
+        limit: int = 10,
+        as_of: Optional[datetime] = None,
+        publication_lag_days: int = 0,
     ) -> List[Dict[str, Any]]: ...
 
     async def get_fedwatch_probabilities(
