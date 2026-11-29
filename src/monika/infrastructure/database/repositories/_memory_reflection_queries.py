@@ -538,3 +538,64 @@ async def get_activity_logs_by_category(repo: Any, category: str, limit: int = 3
         }
         for r in rows
     ]
+
+
+async def list_settled_council_precedents(
+    repo: Any,
+    asset_class: str,
+    archetype: str,
+    closed_before_utc: datetime,
+    limit: int = 60,
+) -> List[Dict[str, Any]]:
+    """Return strictly causal settled Macro-Regime Council trades closed before ``closed_before_utc``."""
+    from monika.core.risk.quant_scorecard import (
+        MACRO_COUNCIL_SLOT,
+        extract_macro_council_scorecard,
+    )
+    from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord
+
+    ac_target = str(asset_class or "").strip().lower()
+    arch_target = str(archetype or "").strip().upper()
+    max_rows = max(1, int(limit))
+    stmt = (
+        select(PaperTradeRecord, AssetAnalysis)
+        .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
+        .where(PaperTradeRecord.status == "closed")
+        .where(PaperTradeRecord.source_strategy_id == MACRO_COUNCIL_SLOT)
+        .where(PaperTradeRecord.closed_at.is_not(None))
+        .where(PaperTradeRecord.closed_at < closed_before_utc)
+        .order_by(desc(PaperTradeRecord.closed_at))
+        .limit(max_rows * 4)
+    )
+    rows = (await repo._session.execute(stmt)).all()
+    precedents: List[Dict[str, Any]] = []
+    for trade, analysis in rows:
+        sc = extract_macro_council_scorecard(analysis) if analysis is not None else None
+        if not isinstance(sc, dict):
+            continue
+        sc_ac = str(sc.get("asset_class") or "").strip().lower()
+        sc_arch = str(sc.get("archetype_id") or "").strip().upper()
+        if ac_target and sc_ac != ac_target:
+            continue
+        if arch_target and sc_arch != arch_target:
+            continue
+        pnl = getattr(trade, "pnl_pct", None)
+        precedents.append(
+            {
+                "trade_id": trade.id,
+                "symbol": trade.symbol,
+                "direction": trade.direction,
+                "asset_class": sc.get("asset_class"),
+                "archetype_id": sc.get("archetype_id"),
+                "judge_tier": sc.get("judge_tier"),
+                "pnl_pct": float(pnl) if pnl is not None else 0.0,
+                "exit_reason": getattr(trade, "exit_reason", None),
+                "was_profitable": bool(
+                    getattr(trade, "exit_reason", None) == "tp_hit" or (pnl is not None and float(pnl) > 0.0)
+                ),
+                "closed_at": getattr(trade, "closed_at", None),
+            }
+        )
+        if len(precedents) >= max_rows:
+            break
+    return precedents

@@ -47,11 +47,18 @@ def _resolve_broker_symbol(symbol: str) -> str:
         mt5: Any = _mt5
 
         # 1. Direct match check (prefer exact symbol before wildcard lookups)
+        from monika.domain.market._global_council_specs import GLOBAL_ALIAS_MAP, GLOBAL_BROKER_ALIASES
+
         candidates: list[str] = [clean_sym]
         if not clean_sym.startswith("#"):
             candidates.append(f"#{clean_sym}")
-        if clean_sym == "US500":
-            candidates.extend(["SPX500", "US500.cash", "SP500", "SPX"])
+        alias_cands = GLOBAL_BROKER_ALIASES.get(clean_sym) or GLOBAL_BROKER_ALIASES.get(
+            GLOBAL_ALIAS_MAP.get(clean_sym, "")
+        )
+        if alias_cands:
+            candidates.extend(c for c in alias_cands if c not in candidates)
+        elif clean_sym == "USTEC":
+            candidates.extend(c for c in GLOBAL_BROKER_ALIASES["US100"] if c not in candidates)
         stripped_hash = clean_sym.lstrip("#")
         common_suffixes = [
             "m",

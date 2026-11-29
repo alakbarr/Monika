@@ -3676,6 +3676,9 @@
 #### `__init__.py` - *Domain market utilities and playbook screener.*
 - **Path**: [`src/monika/domain/market/__init__.py`](src/monika/domain/market/__init__.py)
 
+#### `_global_council_specs.py` - *Single source of truth for the 35-symbol Macro-Regime Archetype Council universe.*
+- **Path**: [`src/monika/domain/market/_global_council_specs.py`](src/monika/domain/market/_global_council_specs.py)
+
 #### `_playbook_matchers.py` - *Deterministic Archetype Matchers for PlaybookScreener (Archetypes 1-13).*
 - **Path**: [`src/monika/domain/market/_playbook_matchers.py`](src/monika/domain/market/_playbook_matchers.py)
 - **Classes**:
@@ -5867,6 +5870,18 @@
 
 #### `__init__.py` - *Modular RiskGate Evaluators Package.*
 - **Path**: [`src/monika/domain/risk/evaluators/__init__.py`](src/monika/domain/risk/evaluators/__init__.py)
+
+#### `_council_risk_helpers.py` - *Isolated risk helper functions for Macro-Regime Archetype Council and Hybrid leg scoping.*
+- **Path**: [`src/monika/domain/risk/evaluators/_council_risk_helpers.py`](src/monika/domain/risk/evaluators/_council_risk_helpers.py)
+- **Top-Level Functions**:
+  - `classify_engine_leg(source_strategy_id: str | None, decision_source: str | None, symbol: str | None) -> str`: Classify a candidate or open position into its isolated hybrid engine leg.
+  - `scope_entries_to_engine_leg(entries: list[Any]) -> list[Any]`: Filter exposure entries to the candidate's engine leg while keeping untagged manual positions fail-closed.
+  - `check_per_leg_position_cap(entries: list[Any]) -> tuple[bool, str]`: Enforce per-leg concurrency ceilings (6 US Eq / 3 Index IBS / 8 AI Council) inside global cap.
+  - `check_index_overlap_policy(entries: list[Any]) -> tuple[bool, str]`: Enforce ``quant_priority_exclusive`` on US100/US500/US30 so Quant IBS never starves.
+  - `validate_council_spread_to_tp() -> tuple[bool, str]`: Enforce ``spread_cost / tp_dist <= max_spread_to_tp_ratio`` (fail-closed) when applicable.
+  - `extract_analysis_strategy_slots(analysis: Any | None) -> tuple[str | None, str | None]`: Extract (source_strategy_id, decision_source) from an analysis object or dict.
+  - `evaluate_min_rr_with_council(sizing: Any, analysis: Any | None, settings: dict[str, Any] | None) -> tuple[bool, str]`: Validate R:R ratio against global floor or server-derived EV-positive Council policy.
+  - `evaluate_paper_fallback_spread_to_tp() -> tuple[bool, str]`: Check paper-mode fallback spread/TP ratio for Council orders when broker feed is offline.
 
 #### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate evaluators.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
@@ -15561,6 +15576,7 @@
   - `async index_reflection_fts(repo: Any, reflection_id: int, custom_text: Optional[str]) -> bool`
   - `async update_reflection_outcome_db(repo: Any, reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
   - `async get_activity_logs_by_category(repo: Any, category: str, limit: int) -> List[Dict[str, Any]]`
+  - `async list_settled_council_precedents(repo: Any, asset_class: str, archetype: str, ...) -> List[Dict[str, Any]]`: Return strictly causal settled Macro-Regime Council trades closed before ``closed_before_utc``.
 
 #### `_risk_base.py` - *Shared internal base helpers for RiskRepository mixins.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_base.py`](src/monika/infrastructure/database/repositories/_risk_base.py)
@@ -15912,7 +15928,7 @@
     - `async get_treasury_yields(limit: int, as_of: Optional[datetime], tenor: Optional[str], ...) -> List[Dict[str, Any]]`
     - `async get_latest_vix(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
     - `async get_latest_dxy(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
-    - `async get_cot_reports(cot_code: str, limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_cot_reports(cot_code: str, limit: int, as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
     - `async get_fedwatch_probabilities(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_news_digests(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_economic_calendar(start_time: Optional[datetime], end_time: Optional[datetime], as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
@@ -15940,6 +15956,10 @@
     - `async delete_old_news_digests(cutoff: datetime) -> None`
     - `async get_treasury_yield_values(tenors: List[str], limit: int) -> List[float]`
     - `async get_recent_classified_news_titles(since: datetime, end_time: datetime) -> List[str]`
+    - `async get_macro_metrics_by_type(metric_types: Sequence[str], per_type_limit: int, as_of: Optional[datetime]) -> Dict[str, List[Dict[str, Any]]]` - *Return per-metric_type time series ordered newest-first without cross-series limit starvation.*
+    - `async get_vix_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]` - *Return newest-first VIX close series up to ``as_of``.*
+    - `async get_fear_greed_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]` - *Return newest-first daily Crypto Fear & Greed series from MacroLiquidityCreditMetric.*
+    - `async has_upcoming_high_impact_event(currencies: Sequence[str], now_utc: datetime, horizon_hours: float) -> bool` - *Case-insensitive high-impact calendar check within ``[now_utc, now_utc + horizon_hours]``.*
 
 #### `market_data_repository.py` - *Concrete SQLAlchemy implementation of MarketDataRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/market_data_repository.py`](src/monika/infrastructure/database/repositories/market_data_repository.py)
@@ -16010,6 +16030,7 @@
     - `async index_reflection_fts(reflection_id: int, custom_text: Optional[str]) -> bool`
     - `async update_reflection_outcome_db(reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
     - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
+    - `async list_settled_council_precedents(asset_class: str, archetype: str, closed_before_utc: datetime, ...) -> List[Dict[str, Any]]`
 
 #### `orchestrator_repository.py` - *SQLAlchemy Concrete Repository for OrchestratorStorePort (PR R3.3 Wave B2 / F6-HIGH-06).*
 - **Path**: [`src/monika/infrastructure/database/repositories/orchestrator_repository.py`](src/monika/infrastructure/database/repositories/orchestrator_repository.py)

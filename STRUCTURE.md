@@ -1482,6 +1482,7 @@ Monika/
 │       │   │   └── regime_classifier.py
 │       │   ├── market/
 │       │   │   ├── __init__.py
+│       │   │   ├── _global_council_specs.py
 │       │   │   ├── _playbook_matchers.py
 │       │   │   ├── _playbook_models.py
 │       │   │   ├── bias_utils.py
@@ -1558,6 +1559,7 @@ Monika/
 │       │   ├── risk/
 │       │   │   ├── evaluators/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _council_risk_helpers.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── execution_checks.py
 │       │   │   │   ├── intelligence_checks.py
@@ -3520,6 +3522,7 @@ Monika/
 │   │   │       ├── test_hot_reload.py
 │   │   │       ├── test_invariant_registry.py
 │   │   │       ├── test_invariants_and_replay.py
+│   │   │       ├── test_macro_council_domain_fortress.py
 │   │   │       ├── test_module_import_integrity.py
 │   │   │       ├── test_portfolio_correlation_gate.py
 │   │   │       ├── test_position_sizing.py
@@ -4134,4 +4137,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3661
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3664

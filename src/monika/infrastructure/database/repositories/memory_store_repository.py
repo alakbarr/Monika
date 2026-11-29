@@ -625,3 +625,18 @@ class SqlAlchemyMemoryStoreRepository:
 
     async def get_activity_logs_by_category(self, category: str, limit: int = 3) -> List[Dict[str, Any]]:
         return await _memory_reflection_queries.get_activity_logs_by_category(self, category, limit)
+
+    async def list_settled_council_precedents(
+        self,
+        asset_class: str,
+        archetype: str,
+        closed_before_utc: datetime,
+        limit: int = 60,
+    ) -> List[Dict[str, Any]]:
+        return await _memory_reflection_queries.list_settled_council_precedents(
+            self,
+            asset_class=asset_class,
+            archetype=archetype,
+            closed_before_utc=closed_before_utc,
+            limit=limit,
+        )

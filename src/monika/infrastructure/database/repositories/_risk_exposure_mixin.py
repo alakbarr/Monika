@@ -47,6 +47,8 @@ class _RiskExposureComponent(_RiskRepositoryBase):
                         "entry_price": float(rec.entry_price or 0.0),
                         "stop_loss": float(rec.stop_loss or 0.0) if rec.stop_loss else None,
                         "take_profit": float(rec.take_profit or 0.0) if rec.take_profit else None,
+                        "source_strategy_id": getattr(rec, "source_strategy_id", None),
+                        "decision_source": getattr(rec, "decision_source", None),
                         "is_paper": True,
                     }
                 )
@@ -65,6 +67,8 @@ class _RiskExposureComponent(_RiskRepositoryBase):
                         "entry_price": float(pos.entry_price or 0.0),
                         "stop_loss": float(pos.sl or 0.0) if pos.sl else None,
                         "take_profit": float(pos.tp or 0.0) if pos.tp else None,
+                        "source_strategy_id": getattr(pos, "source_strategy_id", None),
+                        "decision_source": getattr(pos, "decision_source", None),
                         "is_paper": False,
                     }
                 )
@@ -176,6 +180,8 @@ class _RiskExposureComponent(_RiskRepositoryBase):
                     "volume": vol,
                     "lots": vol,
                     "entry_price": getattr(o, "requested_price", None),
+                    "source_strategy_id": getattr(o, "source_strategy_id", None),
+                    "decision_source": getattr(o, "decision_source", None),
                     "is_pending": True,
                 }
             )

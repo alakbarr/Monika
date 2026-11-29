@@ -93,17 +93,27 @@ class SqlAlchemyMacroDataRepository:
         return [{"date": getattr(r, "date", None), "close": float(getattr(r, "close", 0.0) or 0.0)} for r in rows]
 
     async def get_cot_reports(
-        self, cot_code: str, limit: int = 10, as_of: Optional[datetime] = None
+        self,
+        cot_code: str,
+        limit: int = 10,
+        as_of: Optional[datetime] = None,
+        publication_lag_days: int = 0,
     ) -> List[Dict[str, Any]]:
+        from datetime import timedelta
+
         stmt = select(COTReport).where(COTReport.market_code == cot_code)
         if as_of is not None:
-            ref_d = as_of.date() if isinstance(as_of, datetime) else as_of
-            stmt = stmt.where(COTReport.report_date <= ref_d)
+            cutoff = as_of - timedelta(days=max(0, int(publication_lag_days)))
+            stmt = stmt.where(COTReport.report_date <= cutoff)
         rows = (await self._session.execute(stmt.order_by(desc(COTReport.report_date)).limit(limit))).scalars().all()
         return [
             {
                 "market_code": getattr(r, "market_code", None),
                 "report_date": r.report_date,
+                "dealer_long": getattr(r, "dealer_long", None),
+                "dealer_short": getattr(r, "dealer_short", None),
+                "asset_mgr_long": getattr(r, "asset_mgr_long", None),
+                "asset_mgr_short": getattr(r, "asset_mgr_short", None),
                 "leveraged_long": getattr(r, "leveraged_long", None),
                 "leveraged_short": getattr(r, "leveraged_short", None),
                 "noncommercial_net": getattr(r, "noncommercial_net", None),
@@ -634,3 +644,100 @@ class SqlAlchemyMacroDataRepository:
             .where(NewsItem.impact.in_(["BREAKING", "HIGH"]))
         )
         return [r for r in res.scalars() if r]
+
+    async def get_macro_metrics_by_type(
+        self,
+        metric_types: Sequence[str],
+        per_type_limit: int = 80,
+        as_of: Optional[datetime] = None,
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """Return per-metric_type time series ordered newest-first without cross-series limit starvation."""
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        lim = max(1, int(per_type_limit))
+        for mtype in metric_types:
+            stmt = select(MacroLiquidityCreditMetric).where(MacroLiquidityCreditMetric.metric_type == mtype)
+            if as_of is not None:
+                stmt = stmt.where(MacroLiquidityCreditMetric.record_date <= as_of)
+            rows = (
+                (await self._session.execute(stmt.order_by(desc(MacroLiquidityCreditMetric.record_date)).limit(lim)))
+                .scalars()
+                .all()
+            )
+            grouped[mtype] = [
+                {
+                    "metric_type": r.metric_type,
+                    "value": float(r.value),
+                    "change_value": getattr(r, "change_value", None),
+                    "regime": getattr(r, "regime", None),
+                    "unit": getattr(r, "unit", None),
+                    "record_date": getattr(r, "record_date", None),
+                }
+                for r in rows
+            ]
+        return grouped
+
+    async def get_vix_series(
+        self,
+        limit: int = 30,
+        as_of: Optional[datetime] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return newest-first VIX close series up to ``as_of``."""
+        stmt = select(VIXData)
+        if as_of is not None:
+            stmt = stmt.where(VIXData.date <= as_of)
+        rows = (
+            (await self._session.execute(stmt.order_by(desc(VIXData.date)).limit(max(1, int(limit))))).scalars().all()
+        )
+        return [{"date": getattr(r, "date", None), "close": float(getattr(r, "close", 0.0) or 0.0)} for r in rows]
+
+    async def get_fear_greed_series(
+        self,
+        limit: int = 15,
+        as_of: Optional[datetime] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return newest-first daily Crypto Fear & Greed series from MacroLiquidityCreditMetric."""
+        stmt = select(MacroLiquidityCreditMetric).where(MacroLiquidityCreditMetric.metric_type == "CRYPTO_FEAR_GREED")
+        if as_of is not None:
+            stmt = stmt.where(MacroLiquidityCreditMetric.record_date <= as_of)
+        rows = (
+            (
+                await self._session.execute(
+                    stmt.order_by(desc(MacroLiquidityCreditMetric.record_date)).limit(max(1, int(limit)))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [
+            {
+                "record_date": getattr(r, "record_date", None),
+                "value": float(r.value),
+                "classification": getattr(r, "regime", None),
+            }
+            for r in rows
+        ]
+
+    async def has_upcoming_high_impact_event(
+        self,
+        currencies: Sequence[str],
+        now_utc: datetime,
+        horizon_hours: float = 4.0,
+    ) -> bool:
+        """Case-insensitive high-impact calendar check within ``[now_utc, now_utc + horizon_hours]``."""
+        from datetime import timedelta
+
+        from sqlalchemy import func
+
+        clean_curs = [str(c).strip().upper() for c in currencies if str(c).strip()]
+        if not clean_curs or horizon_hours <= 0.0:
+            return False
+        end_dt = now_utc + timedelta(hours=float(horizon_hours))
+        stmt = (
+            select(EconomicCalendar.id)
+            .where(func.upper(EconomicCalendar.currency).in_(clean_curs))
+            .where(func.lower(EconomicCalendar.impact) == "high")
+            .where(EconomicCalendar.event_time >= now_utc)
+            .where(EconomicCalendar.event_time <= end_dt)
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none() is not None

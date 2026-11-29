@@ -123,6 +123,50 @@ class FearGreedFetcher:
         else:
             self.session.add(SystemConfig(key=cfg_key, value=json.dumps(result)))
 
+        # Also persist daily history into MacroLiquidityCreditMetric (0 new DB tables)
+        from datetime import UTC, datetime
+
+        from monika.infrastructure.database.models import MacroLiquidityCreditMetric
+
+        existing_fg_dates = {
+            (dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)).date()
+            for dt in (
+                await self.session.execute(
+                    select(MacroLiquidityCreditMetric.record_date).where(
+                        MacroLiquidityCreditMetric.metric_type == "CRYPTO_FEAR_GREED",
+                        MacroLiquidityCreditMetric.country == "GLOBAL",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+            if isinstance(dt, datetime)
+        }
+        seen_fg_days: set[object] = set()
+        for entry in history:
+            raw_ts = str(entry.get("timestamp") or "").strip()
+            try:
+                rec_dt_full = (
+                    datetime.fromtimestamp(int(raw_ts), tz=UTC) if raw_ts.isdigit() else clock.now().astimezone(UTC)
+                )
+            except ValueError, OSError, OverflowError:
+                rec_dt_full = clock.now().astimezone(UTC)
+            day_key = rec_dt_full.date()
+            if day_key in existing_fg_dates or day_key in seen_fg_days:
+                continue
+            seen_fg_days.add(day_key)
+            rec_dt = datetime(day_key.year, day_key.month, day_key.day, tzinfo=UTC)
+            self.session.add(
+                MacroLiquidityCreditMetric(
+                    metric_type="CRYPTO_FEAR_GREED",
+                    country="GLOBAL",
+                    record_date=rec_dt,
+                    value=float(entry["value"]),
+                    unit="INDEX",
+                    regime=str(entry.get("classification") or "Unknown")[:30],
+                )
+            )
+
         from monika.infrastructure.database.safe_ops import safe_commit
 
         await safe_commit(self.session, label="FearGreed")

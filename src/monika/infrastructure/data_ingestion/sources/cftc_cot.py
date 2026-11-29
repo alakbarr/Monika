@@ -42,7 +42,7 @@ FINANCIAL_DATASET = "gpe5-46if"
 FINANCIAL_URL = f"https://publicreporting.cftc.gov/resource/{FINANCIAL_DATASET}.json"
 
 # Market yang menggunakan dataset komoditas (disaggregated) - berdasarkan market code
-COMMODITY_CODES = {"088691", "067651"}  # Gold, WTI Crude Oil
+COMMODITY_CODES = {"088691", "084691", "067651"}  # Gold, Silver, WTI Crude Oil
 
 
 class CFTCCOTFetcher:

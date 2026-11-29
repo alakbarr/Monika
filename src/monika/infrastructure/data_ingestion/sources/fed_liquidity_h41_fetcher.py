@@ -12,7 +12,7 @@ Persists records to `macro_liquidity_credit_metrics` table.
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Dict, Optional
 
 import aiohttp
@@ -56,6 +56,7 @@ class FedLiquidityH41Fetcher:
         walcl = walcl_override_b
         tga = tga_override_b
         rrp = rrp_override_b
+        fetched_series: dict[str, list[tuple[str, float]]] = {}
 
         # Live FRED Ingestion for H.4.1 Components
         if (walcl is None or tga is None or rrp is None) and api_key:
@@ -69,20 +70,28 @@ class FedLiquidityH41Fetcher:
                     "TGA": FRED_SERIES_TGA,
                     "RRP": FRED_SERIES_RRP,
                 }
-                fetched_vals = {}
+                fetched_vals: dict[str, float] = {}
+                fetched_series: dict[str, list[tuple[str, float]]] = {}
                 for key, s_id in series_map.items():
-                    url = f"https://api.stlouisfed.org/fred/series/observations?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                    url = f"https://api.stlouisfed.org/fred/series/observations?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=12"
                     async with http_client.get(
                         url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
                     ) as resp:
                         if resp.status == 200:
                             data = await resp.json()
                             obs = data.get("observations", [])
-                            if obs and obs[0].get("value"):
-                                try:
-                                    fetched_vals[key] = float(obs[0]["value"])
-                                except ValueError, TypeError:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                            parsed_pts: list[tuple[str, float]] = []
+                            for row in obs:
+                                raw_v = row.get("value")
+                                raw_d = str(row.get("date") or "").strip()
+                                if raw_v:
+                                    try:
+                                        parsed_pts.append((raw_d, float(raw_v)))
+                                    except ValueError, TypeError:
+                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                            if parsed_pts:
+                                fetched_vals[key] = parsed_pts[0][1]
+                                fetched_series[key] = parsed_pts
 
                 if walcl is None and "WALCL" in fetched_vals:
                     walcl = round(fetched_vals["WALCL"] / 1000.0, 2)  # Millions to Billions
@@ -196,6 +205,40 @@ class FedLiquidityH41Fetcher:
                 update_cols=["value", "previous_value", "change_value", "regime", "metadata_json", "fetched_at"],
             )
             inserted_records.append(rec)
+
+        # Backfill up to 12 weekly historical FED_NET_LIQUIDITY points on cold-start
+        walcl_pts = fetched_series.get("WALCL", [])
+        tga_pts = fetched_series.get("TGA", [])
+        rrp_pts = fetched_series.get("RRP", [])
+        if len(walcl_pts) > 1 and tga_pts and rrp_pts:
+            for d_str, w_val in walcl_pts[1:]:
+                if not d_str:
+                    continue
+                try:
+                    hist_dt = datetime.strptime(d_str, "%Y-%m-%d").replace(tzinfo=UTC)
+                except ValueError:
+                    continue
+                tga_match = next((v for td, v in tga_pts if td <= d_str), tga_pts[-1][1])
+                rrp_match = next((v for rd, v in rrp_pts if rd <= d_str), rrp_pts[-1][1])
+                hist_net = round((w_val / 1000.0) - (tga_match / 1000.0) - rrp_match, 2)
+                await safe_upsert(
+                    session=self.session,
+                    model=MacroLiquidityCreditMetric,
+                    values={
+                        "metric_type": "FED_NET_LIQUIDITY",
+                        "country": "US",
+                        "record_date": hist_dt,
+                        "value": hist_net,
+                        "previous_value": None,
+                        "change_value": None,
+                        "unit": "USD_BILLIONS",
+                        "regime": "BACKFILL",
+                        "metadata_json": json.dumps({"formula": "WALCL - TGA - RRP", "source": "FRED_H41_Backfill"}),
+                        "fetched_at": clock.now(),
+                    },
+                    index_elements=["metric_type", "country", "record_date"],
+                    update_cols=["value", "fetched_at"],
+                )
 
         await safe_commit(self.session)
         delta_str = f"{diff_net:+.1f}B" if diff_net is not None else "N/A"

@@ -151,7 +151,10 @@ class FREDDataFetcher:
                     return s_id, await self._call_fred(s_id, limit=lim)
 
             tasks = [
-                _preload(s_id, 1 if (s_id in INTEREST_RATE_SERIES or lbl.endswith("_rate")) else 10)
+                _preload(
+                    s_id,
+                    1 if (s_id in INTEREST_RATE_SERIES or lbl.endswith("_rate")) else (12 if s_id == "WALCL" else 45),
+                )
                 for lbl, s_id in active_series.items()
             ]
             try:
@@ -232,7 +235,7 @@ class FREDDataFetcher:
 
     async def _fetch_treasury_series(self, series_id: str, tenor: str) -> int:
         """Mengambil data terbaru untuk satu series treasury. Mengembalikan jumlah baris yang disimpan."""
-        observations = await self._call_fred(series_id, limit=10)
+        observations = await self._call_fred(series_id, limit=45)
         saved = 0
 
         with self.session.no_autoflush:
@@ -329,7 +332,8 @@ class FREDDataFetcher:
 
     async def _fetch_macro_metric(self, series_id: str, spec: dict) -> int:
         """Mengambil data makro/likuiditas dan menyimpannya ke MacroLiquidityCreditMetric."""
-        observations = await self._call_fred(series_id, limit=10)
+        obs_limit = 12 if series_id == "WALCL" else 45
+        observations = await self._call_fred(series_id, limit=obs_limit)
         saved = 0
         metric_type = spec["metric_type"]
         country = spec.get("country", "US")
