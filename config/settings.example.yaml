@@ -1,3 +1,4 @@
+_config_version: 4
 installation_tier: full
 app_name: Monika
 environment: development
@@ -24,17 +25,9 @@ trading:
     auto_close_on_invalidation: true
     auto_close_min_holding_hours: 2.0
     auto_close_max_loss_pct: 0.5
-    auto_close_require_negative_pnl: true
   min_reanalysis_minutes: 30
   min_paper_trades_before_live: 50
   min_paper_win_rate_pct: 55.0
-  paper_trading:
-    enabled: true
-    initial_balance: 10000.0
-    streak_loss_policy: warn_and_scale
-    pause_system_on_daily_sl_limit: false
-    streak_risk_scale_factor: 0.5
-    suspension_hours: 12
   asset_universe:
     - XAUUSD
     - EURUSD
@@ -47,7 +40,6 @@ trading:
   position_guardian:
     enabled: true
     strategy: close_before_news
-    close_if_near_event_minutes: 15
     check_interval_seconds: 300
     warning_minutes: 30
     impact_levels:
@@ -61,7 +53,6 @@ trading:
       - ETHUSD
       - SOLUSD
     profit_threshold_pct: 0.5
-    alert_hour_utc: 17
     auto_close_friday_positions: false
   risk:
     max_risk_amount_usd: 1000.0
@@ -173,6 +164,9 @@ trading:
         XBRUSD:
           atr_multiplier: 4.5
           min_pct_move: 2.5
+    is_cent_account: false
+    broker_timezone: "Etc/GMT-3"
+    min_margin_level_pct: 200.0
   signal_arbitration:
     enabled: true
     concordant_boost_conf: 0.05
@@ -199,19 +193,6 @@ trading:
       max_tp_adr_multiple: 1.5
     gap_fade:
       enabled: true
-      min_gap_pips:
-        EURUSD: 5
-        GBPUSD: 5
-        AUDUSD: 5
-        USDJPY: 5
-      assumed_spread_pips:
-        EURUSD: 1.2
-        GBPUSD: 1.5
-        AUDUSD: 1.5
-        USDJPY: 1.2
-        XAUUSD: 3.0
-        BTCUSD: 15.0
-      assumed_slippage_pips: 0.5
       max_hold_minutes: 60
     tsm_momentum:
       enabled: true
@@ -260,18 +241,17 @@ trading:
     analysis_cycle_hours: 8
     trigger_check_minutes: 2
     news_check_minutes: 5
-    price_fetch_minutes: 2
     scraper_stagger_seconds: 10
     max_news_reruns_per_day: 8
     warmup_timeout_seconds: 360
     timezone: Asia/Jakarta
     cycle_times_local:
-      - 07:00
+      - '07:00'
       - '15:00'
       - '20:00'
       - '03:30'
     session_trigger_enabled: false
-    daily_report_time_local: 08:00
+    daily_report_time_local: '08:00'
     weekly_report_weekday: 5
     run_immediately_on_first_start: false
     catch_up_missed_cycles: true
@@ -303,13 +283,9 @@ trading:
       - XTIUSD
     expectancy_gate:
       enabled: true
-      min_probabilistic_expectancy: 1.05
       default_horizon_steps: 6
       noise_cone_buffer_ratio: 0.2
     volatility_trailing_adjustment: true
-    sizing_tail_risk_adjustment: true
-    stat_arb_confirmation: true
-    momentum_anti_exhaustion: true
   mt5:
     broker_utc_offset_hours: 3
     timeframes:
@@ -346,8 +322,6 @@ trading:
 execution:
   max_price_staleness_seconds: 120
   max_analysis_age_for_execute_minutes: 30
-  max_analysis_age_hours: 0.5
-  max_brief_age_hours: 12.0
   max_spread_multiplier:
     XAUUSD: 5
     EURUSD: 5
@@ -361,8 +335,6 @@ execution:
   remote_gateway_url: http://127.0.0.1:8080
   remote_gateway_token: ''
   mt5_common_dir: ''
-  mt5_linux_host: 127.0.0.1
-  mt5_linux_port: 18812
   ibkr:
     enabled: false
     host: 127.0.0.1
@@ -377,7 +349,12 @@ execution:
 paper_trading:
   enabled: true
   initial_balance: 10000.0
-  allow_offline_spread_skip: false
+  min_trades_for_live: 50
+  min_win_rate_for_live: 0.55
+  streak_loss_policy: warn_and_scale
+  pause_system_on_daily_sl_limit: false
+  streak_risk_scale_factor: 0.5
+  suspension_hours: 12
   tp_detection_method: close_price
   realistic_sl_tp_conflict: sl_wins
   max_paper_trade_holding_hours: 24
@@ -391,8 +368,7 @@ paper_trading:
 adversarial_check:
   enabled: true
   alert_on_extreme_only: false
-  hard_block_on_rr_error: true
-  hard_block_on_direction_conflict: true
+  fail_closed: true
 confidence_calibration:
   check_interval_cycles: 10
   min_trades_for_calibration: 20
@@ -422,7 +398,7 @@ data_quality:
     fedwatch: 7.0
   key_data_tolerance:
     treasury_10y_yield_bp: 15.0
-    cot_leveraged_pct:
+    cot_leveraged_pct: 5.0
 ssvp:
   enabled: true
   cds_thresholds:
@@ -434,9 +410,7 @@ ssvp:
   max_score_discrepancy_by_symbol:
     BTCUSD: 3
     XTIUSD: 3
-  require_adjudication_in_rationale: true
   validate_precomputed_signals: true
-  precomputed_signal_confidence_threshold: 0.7
   cross_agent_sync_enabled: true
   cross_agent_contradiction_threshold: 0.65
   temporal_cds_max_age_spread_hours: 3.0
@@ -449,25 +423,11 @@ ssvp:
     XTIUSD: 0.8
     BTCUSD: 1.5
     default: 0.35
-  require_substantive_adjudication: true
-  adjudication_min_explanation_chars: 30
-  post_event_brief_staleness_check: true
-  post_event_surprise_threshold_pct: 20
-  post_event_lookback_hours: 4
-  cds_calibration_enabled: true
-  cds_calibration_interval_hours: 24
-  cds_calibration_min_trades: 20
-  cds_predictive_threshold_gap: 8.0
-  specialist_conflict_detection: true
-  specialist_conflict_requires_adjudication: true
-  context_split_detection: true
-  context_split_alert_on_actionable: true
 news_classification_control:
   max_breaking_per_day: 10
   max_targeted_reruns_per_day: 10
 scraping:
   min_interval_minutes: 45
-  rate_limit_seconds: 5
   max_retries: 3
   timeout: 30
   consecutive_failure_alert: 3
@@ -543,8 +503,6 @@ scraping:
     rss_ft:
       enabled: true
       priority: high
-  finnhub_calendar_fallback:
-    enabled: true
 data_sources:
   fred:
     api_url: https://api.stlouisfed.org/fred/series/observations
@@ -574,12 +532,12 @@ data_sources:
     api_url: https://publicreporting.cftc.gov/resource
     report_type: disaggregated_futopt
     markets:
-      gold: 088691
-      silver: 084691
+      gold: '088691'
+      silver: '084691'
       crude_oil: '067651'
-      euro_fx: 099741
-      british_pound: 096742
-      japanese_yen: 097741
+      euro_fx: '099741'
+      british_pound: '096742'
+      japanese_yen: '097741'
       australian_dollar: '232741'
       canadian_dollar: '090741'
       swiss_franc: '092741'
@@ -602,13 +560,6 @@ notifications:
   discord:
     enabled: false
     webhook_url: ""
-claude:
-  fundamental_model_escalation: claude-opus-5
-  fundamental_escalation_threshold: 0.6
-  fundamental_max_retries: 3
-  fundamental_retry_base_delay: 5
-  stage2_max_tool_turns: 25
-  stage2_max_tool_turns_fallback: 30
 database:
   backup:
     enabled: true
@@ -653,7 +604,6 @@ backtest:
   default_mode: "full"
   step_hours: 6
   initial_equity: 10000.0
-  min_bars_between_signals: 10
   latency_ms: 50.0
   commission_per_lot_usd: 5.0
   max_holding_hours: 72
@@ -686,13 +636,16 @@ analysis:
   agentic:
     enabled: true
     max_turns: 30
-    allow_web_search_escalation: true
+  fundamental_model_escalation: claude-opus-5
+  fundamental_escalation_threshold: 0.6
+  fundamental_max_retries: 3
+  fundamental_retry_base_delay: 5
+  stage2_max_tool_turns: 25
+  stage2_max_tool_turns_fallback: 30
 agent_architecture:
   specialist_decomposition: true
   enable_debate: true
   debate_rounds: 2
-  risk_debate_rounds: 1
-  memory_reflection: true
   paper_whatifs: true
   deterministic_risk_gate: true
 search:
@@ -707,7 +660,6 @@ llm:
   default_provider: gemini
   embedding_model: gemini-embedding-2
   per_turn_timeout_seconds: 360.0
-  stage_timeout_seconds: 900.0
   chat_sticky_model: true  # Keep model affinity consistent across chat turns to maximize KV cache reuse
   small_roles_anchor:
     enabled: true
@@ -715,6 +667,10 @@ llm:
   cache_warming:
     enabled: true
     min_savings_threshold_usd: 0.05
+  cycle_budget:
+    enforce: true
+    max_cycle_cost_usd: 1.5
+    max_cycle_tokens: 500000
   credential_pool:
     enabled: true
     exponential_backoff: true
@@ -826,7 +782,7 @@ llm:
     openai_compatible:
       enabled: false
       api_style: openai_compatible
-      base_url: http://localhost:8000/v1
+      base_url: "http://localhost:1234/v1"
       timeout_seconds: 360
       streaming:
         enabled: true
@@ -943,7 +899,7 @@ llm:
       enabled: false
       plan: go  # "free" (keyless local ACP), "go" (fixed-price Go/Go Plus subscription), or "zen" (Console pay-per-token)
       transport: auto  # "auto" (ACP for free/keyless, HTTP for Go/Console), "acp", or "http"
-      cli_path: null  # optional override for local opencode v2 binary
+      cli_path:       # optional override for local opencode v2 binary
       zdr_only: false  # set true to fail-closed block non-ZDR free models
       api_style: multi_dialect
       base_url: https://opencode.ai/inference/go/openai/v1
@@ -971,214 +927,214 @@ llm:
   model_catalog:
     # ── 9Router Free & Upstream Models ──
     kr/claude-sonnet-4.5:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
     kr/claude-sonnet-4.5-thinking:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
       default_thinking: high
     kr/claude-opus-5:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
     kr/claude-opus-5-thinking:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
       default_thinking: high
     kr/claude-haiku-4.5:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
     kr/glm-5:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     kr/minimax-m2.5:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     kr/deepseek-3.2:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     kr/qwen3-coder-next:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     oc/union-alpha:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     oc/muse-spark-1.2-contributor-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     oc/muse-spark-1.3-contributor-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     oc/jev-1.13-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 64000
       supports_tool_calling: false
       supports_caching: false
       cost_tier: free
     ocz/deepseek-v4-flash-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     ocz/mimo-v2.6-flash-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     ocz/ling-3.0-flash-fin-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     ocz/nemotron-3-ultra-free:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     if/kimi-k2:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     if/qwen3-coder-plus:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     if/deepseek-v3.2:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     if/deepseek-r1:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: false
       supports_caching: false
       cost_tier: free
       default_thinking: high
     if/glm-4.7:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     mmf/mimo-auto:
-      provider: 9router
+      provider: ninerouter
       context_window: 32768
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     gc/gemini-3.5-flash:
-      provider: 9router
+      provider: ninerouter
       context_window: 1048576
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
     gc/gemini-3-flash-preview:
-      provider: 9router
+      provider: ninerouter
       context_window: 1048576
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
     af/gpt-oss-120b:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     af/kimi-k2.7-code:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     ag/gemini-3.8-flash-high:
-      provider: 9router
+      provider: ninerouter
       context_window: 1048576
       supports_tool_calling: true
       supports_caching: true
       cost_tier: low
     ag/claude-sonnet-4-6:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: medium
     cx/gpt-5.6-sol:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: high
     cx/gpt-5.4-mini:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: low
     cc/claude-opus-5:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: high
     gh/claude-sonnet-4.6:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
       cost_tier: medium
     combo/free-fallback:
-      provider: 9router
+      provider: ninerouter
       context_window: 128000
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
     combo/smart-code:
-      provider: 9router
+      provider: ninerouter
       context_window: 200000
       supports_tool_calling: true
       supports_caching: true
@@ -1762,6 +1718,26 @@ llm:
       supports_tool_calling: true
       supports_caching: false
       cost_tier: free
+    gemma-4-31b-it:
+      provider: gemini
+      model_name: gemma-4-31b-it
+      context_window: 262144
+      supports_tool_calling: true
+      cost_tier: free
+      rate_limits:
+        rpm: 30
+        tpm: 16000
+        rpd: 14400
+    gemma-4-26b-a4b-it:
+      provider: gemini
+      model_name: gemma-4-26b-a4b-it
+      context_window: 262144
+      supports_tool_calling: true
+      cost_tier: free
+      rate_limits:
+        rpm: 30
+        tpm: 16000
+        rpd: 14400
     gemma-4-31b:free:
       provider: openrouter
       context_window: 262144
@@ -2030,6 +2006,34 @@ llm:
       provider: openrouter
       model_name: google/gemini-4-argon
       context_window: 1000000
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: high
+    gemini-4-neon-openrouter:
+      provider: openrouter
+      model_name: google/gemini-4-neon
+      context_window: 1000000
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: high
+    gemini-4-carbon-openrouter:
+      provider: openrouter
+      model_name: google/gemini-4-carbon
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: high
+    gemini-4-carbon:
+      provider: gemini
+      model_name: gemini-4-carbon
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: high
+    gemini-4-neon:
+      provider: gemini
+      model_name: gemini-4-neon
+      context_window: 1048576
       supports_tool_calling: true
       supports_caching: true
       cost_tier: high
@@ -2620,6 +2624,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
+      thinking: none
     decision_trigger_validator:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
@@ -2631,6 +2636,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
+      thinking: none
     decision_position_guard:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
@@ -2642,6 +2648,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
+      thinking: none
     decision_telegram_intent:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
@@ -2653,6 +2660,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
+      thinking: none
     decision_exit_prescreen:
       primary: gemini-decision-1
       max_wall_clock_seconds: 30.0
@@ -2664,6 +2672,7 @@ llm:
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
+      thinking: none
     news_classification_escalation:
       primary: glm-5.3-flash
       thinking:
@@ -3341,7 +3350,6 @@ pattern_similarity:
   top_k: 20
   min_similarity: 0.75
   min_matches_for_signal: 5
-  significance_level: 0.10
   cross_symbol_enabled: true
   cross_symbol_weight: 0.5
   cross_symbol_max_symbols: 3
@@ -3355,28 +3363,14 @@ pattern_similarity:
     D1: 4.0
     H4: 3.0
     H1: 1.5
-  auto_bootstrap:
-    seed_macro_milestones: true
-    yfinance_backfill_years: 5
-    ohlcv_fallback_enabled: true
-
 scenario_tree:
   enabled: true
   ev_threshold: 0.40
   min_dominant_prob: 0.45
-  branch_types:
-    - bull
-    - bear
-    - chop
-  persist_trees: true
 context_compaction:
   enabled: true
-  synthesis_threshold: 0.5
-  emergency_threshold: 0.85
-progressive_tools:
-  enabled: true
-  core_primitives_only: true
-  enable_category_loading: true
+  spill_threshold_tokens: 4000
+  tool_condense_threshold_tokens: 2000
 gepa_evolution:
   enabled: true
   schedule_interval_days: 14
@@ -3412,8 +3406,6 @@ news_classification:
 
 ui:
   theme: "retro_vintage"
-  steer_mode: "one-at-a-time"
-
 workspace:
   obsidian:
     enabled: true
@@ -3441,13 +3433,6 @@ mcp:
         args: ["-m", "monika.infrastructure.mcp.servers.sqlite_server"]
         description: "Read-only access to local checkpointer and trading metrics"
 
-      local_market_fs:
-        enabled: true
-        transport: "stdio"
-        command: "python"
-        args: ["-m", "monika.infrastructure.mcp.servers.filesystem_server", "--read-only"]
-        description: "Sandboxed read-only access to playbooks and trading files"
-
       web_fetch:
         enabled: true
         transport: "stdio"
@@ -3468,8 +3453,7 @@ mcp:
         transport: "stdio"
         command: "python"
         args: ["-m", "monika.infrastructure.mcp.servers.excel_server"]
-        description: "Direct inspection, reading, and appending of Excel (.xlsx) and
-          CSV spreadsheets"
+        description: "Direct inspection, reading, and appending of Excel (.xlsx) and CSV spreadsheets"
 
       notion_workspace:
         enabled: false
@@ -3478,16 +3462,14 @@ mcp:
         args: ["-y", "@modelcontextprotocol/server-notion"]
         env:
           NOTION_API_KEY: "${NOTION_API_KEY}"
-        description: "Notion workspace integration (enable when NOTION_API_KEY is
-          set in .env)"
+        description: "Notion workspace integration (enable when NOTION_API_KEY is set in .env)"
 
       google_workspace:
-        enabled: true
+        enabled: false
         transport: "stdio"
         command: "python"
         args: ["-m", "monika.infrastructure.mcp.servers.google_sheets_server"]
-        description: "Google Sheets and Google Docs integration via Service Account
-          in Google Drive"
+        description: "Google Sheets and Google Docs integration via Service Account in Google Drive"
 
       # --- PAID / PROPRIETARY MCP SERVERS (Ready-to-fill config blocks) ---
       # brave_search:
@@ -3602,8 +3584,8 @@ plugins:
 
 benchmark:
   max_drift_pct: 15.0
-  default_judge_model: "anthropic:claude-3-5-sonnet-20241022"
-  default_reference_model: "anthropic:claude-3-5-sonnet-20241022"
+  default_judge_model: "openrouter:google/gemini-4-neon"
+  default_reference_model: "openrouter:google/gemini-4-neon"
   default_symbol: "EURUSD"
   use_fixtures: false
   tiers:
@@ -3614,19 +3596,20 @@ benchmark:
         - "stage1_fundamental"
         - "stage2_per_asset_primary"
         - "chat_interactive_balanced"
-        - "coding_implement"
+        - "coding_agent"
       models:
         - "ollama:qwen3:8b"
         - "ollama:qwen3:14b"
         - "ollama:llama3.1:8b"
         - "openrouter/free"
         - "z-ai/glm-5.2:free"
-        - "google/gemma-4-31b:free"
+        - "openrouter:google/gemma-4-31b-it:free"
         - "groq:groq-gpt-oss-20b"
+        - "gemini:gemma-4-31b-it"
+        - "gemini:gemma-4-26b-a4b-it"
     decision_model:
       name: "Decision Model Fast Deciders (<100ms)"
-      description: "Sub-100ms deterministic classification for realtime market shocks
-        and stop guards"
+      description: "Sub-100ms deterministic classification for realtime market shocks and stop guards"
       target_tasks:
         - "decision_news_realtime"
         - "decision_trigger_validator"
@@ -3641,10 +3624,10 @@ benchmark:
         - "openrouter:typesafe/jev-latest"
         - "gemini:gemini-3.5-flash-lite"
         - "openrouter:google/gemma-4-26b-a4b-it:free"
+        - "gemini:gemma-4-26b-a4b-it"
     cheap_efficient:
       name: "Cheap & Token-Efficient (<$0.001/call)"
-      description: "Low-cost high-speed models for routine verification and feature
-        extraction"
+      description: "Low-cost high-speed models for routine verification and feature extraction"
       target_tasks:
         - "news_classification"
         - "fundamental_verifier"
@@ -3655,10 +3638,10 @@ benchmark:
         - "openrouter:google/gemma-4-31b-it:free"
         - "groq:groq-qwen3.8-27b"
         - "openrouter:minimax/minimax-m3:free"
+        - "gemini:gemma-4-31b-it"
     cheap_smart:
       name: "Smart Balanced ($0.001 - $0.01/call)"
-      description: "High quality reasoning for technical analysis, debate, and risk
-        review"
+      description: "High quality reasoning for technical analysis, debate, and risk review"
       target_tasks:
         - "stage2_per_asset_primary"
         - "debate_bull"
@@ -3688,17 +3671,18 @@ benchmark:
     "claude-3.5-sonnet":
       - "anthropic:claude-3-5-sonnet-20241022"
       - "openrouter:anthropic/claude-3.5-sonnet"
-      - "9router:anthropic/claude-3.5-sonnet"
+      - "ninerouter:anthropic/claude-3.5-sonnet"
     "gemini-flash":
       - "gemini:gemini-3.5-flash"
       - "gemini:gemini-3.5-flash-lite"
       - "openrouter:google/gemini-3.5-flash"
-      - "9router:google/gemini-3.5-flash"
+      - "ninerouter:google/gemini-3.5-flash"
     "qwen-27b":
       - "groq:groq-qwen3.8-27b"
       - "openrouter:qwen/qwen-2.5-72b-instruct"
-      - "9router:qwen/qwen-2.5-72b-instruct"
-
+      - "ninerouter:qwen/qwen-2.5-72b-instruct"
+cron:
+  allow_shell_execution: false
 security:
   quarantine_days: 30
   prompt_injection_threshold: 0.85
@@ -3716,6 +3700,8 @@ harness:
   max_context_chars: 100000
   retain_recent_turns: 2
   preserve_tool_prefix: true                # Appends dynamically loaded tools after baseline tools to prevent shifting indices at token 0
+  per_turn_timeout_seconds: 360.0
+  unified_loop_enabled: true
   domain_budgets:
     trading:
       max_turn_cost_usd: 1.50

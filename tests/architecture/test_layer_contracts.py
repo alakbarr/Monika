@@ -894,19 +894,23 @@ def test_r6_test_honesty_ast_guards():
 
 
 def test_paper_trading_defaults_to_enabled_in_config_and_schema():
-    """Fail-closed safety guard: paper_trading.enabled must default to True in config and schema."""
+    """Fail-closed safety guard: paper_trading.enabled must default to True in canonical root YAML, loaded settings, and schema."""
     example_cfg = _REPO_ROOT / "config" / "settings.example.yaml"
     assert example_cfg.is_file(), f"Missing settings.example.yaml: {example_cfg}"
     parsed = yaml.safe_load(example_cfg.read_text(encoding="utf-8")) or {}
     assert parsed.get("paper_trading", {}).get("enabled") is True, (
         "config/settings.example.yaml root paper_trading.enabled must default to true"
     )
-    assert parsed.get("trading", {}).get("paper_trading", {}).get("enabled") is True, (
-        "config/settings.example.yaml trading.paper_trading.enabled must default to true"
+    assert "paper_trading" not in (parsed.get("trading") or {}), (
+        "config/settings.example.yaml must consolidate paper_trading at root (no split trading.paper_trading)"
     )
 
     from monika.core.config._schemas_trading import PaperTradingConfig
+    from monika.core.config.settings import load_settings
 
+    loaded = load_settings(path=example_cfg)
+    assert loaded["paper_trading"]["enabled"] is True
+    assert loaded["trading"]["paper_trading"]["enabled"] is True
     assert PaperTradingConfig.model_fields["enabled"].default is True
     assert PaperTradingConfig().enabled is True
 
