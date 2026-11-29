@@ -258,9 +258,13 @@ def test_v4_migration_consolidates_and_strips_retired_keys():
     assert AlphaDiscoveryConfig().max_drawdown_limit == 20.0
     assert BenchmarkConfig().default_judge_model == "openrouter:google/gemini-4-neon"
     assert BenchmarkConfig().default_reference_model == "openrouter:google/gemini-4-neon"
-    assert cost_usd("gemini-4-neon", 1_000_000, 0) == pytest.approx(2.0)
-    assert cost_usd("google/gemini-4-neon", 1_000_000, 0) == pytest.approx(2.0)
-    assert cost_usd("gemini-4-neon-openrouter", 1_000_000, 0) == pytest.approx(2.0)
+    assert cost_usd("gemini-4-hydrogen", 1_000_000, 0, is_direct_free_tier=False) == pytest.approx(1.5)
+    assert cost_usd("gemini-4-neon", 1_000_000, 0, is_direct_free_tier=False) == pytest.approx(3.0)
+    assert cost_usd("google/gemini-4-neon", 1_000_000, 0) == pytest.approx(3.0)
+    assert cost_usd("gemini-4-neon-openrouter", 1_000_000, 0) == pytest.approx(3.0)
+    assert cost_usd("gemini-4-carbon", 1_000_000, 0, is_direct_free_tier=False) == pytest.approx(4.0)
+    assert cost_usd("google/gemini-4-carbon", 1_000_000, 0) == pytest.approx(4.0)
+    assert cost_usd("gemini-4-argon", 1_000_000, 0, is_direct_free_tier=False) == pytest.approx(4.0)
 
     legacy_v3 = {
         "_config_version": 3,

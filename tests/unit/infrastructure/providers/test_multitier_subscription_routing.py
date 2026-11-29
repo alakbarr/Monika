@@ -178,8 +178,53 @@ def test_antigravity_model_compatibility_and_hydrogen_effort():
 
     assert map_effort_for_model("xhigh", model_name="gemini-4-hydrogen", provider_name="antigravity") == "xhigh"
     assert map_effort_for_model("max", model_name="gemini-4-hydrogen-xhigh", provider_name="agy") == "xhigh"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-neon", provider_name="antigravity") == "xhigh"
+    assert map_effort_for_model("max", model_name="gemini-4-neon", provider_name="agy") == "xhigh"
     assert map_effort_for_model("xhigh", model_name="gemini-4-argon", provider_name="antigravity") == "high"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-carbon", provider_name="antigravity") == "high"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-neon", provider_name="gemini") == "xhigh"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-hydrogen", provider_name="gemini") == "xhigh"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-carbon", provider_name="gemini") == "high"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-argon", provider_name="gemini") == "high"
+    assert map_effort_for_model("xhigh", model_name="google/gemini-4-neon", provider_name="openrouter") == "xhigh"
+    assert map_effort_for_model("xhigh", model_name="google/gemini-4-hydrogen", provider_name="openrouter") == "xhigh"
+    assert map_effort_for_model("xhigh", model_name="google/gemini-4-carbon", provider_name="openrouter") == "high"
+    assert map_effort_for_model("xhigh", model_name="google/gemini-4-argon", provider_name="openrouter") == "high"
     assert map_effort_for_model("minimal", model_name="gemini-3.8-flash", provider_name="antigravity") == "low"
+
+    from types import SimpleNamespace
+    from monika.infrastructure.providers.gemini.auth_cooldown import set_thinking_budget_and_level
+    from monika.infrastructure.providers.gemini.request_builder import build_thinking_config
+
+    neon_obj = SimpleNamespace(
+        model="gemini-4-neon",
+        resolved_model="gemini-4-neon",
+        thinking_level="xhigh",
+        resolved_thinking_level="XHIGH",
+        thinking_budget=16000,
+    )
+    carbon_obj = SimpleNamespace(
+        model="gemini-4-carbon",
+        resolved_model="gemini-4-carbon",
+        thinking_level="xhigh",
+        resolved_thinking_level="HIGH",
+        thinking_budget=16000,
+    )
+    argon_obj = SimpleNamespace(
+        model="gemini-4-argon",
+        resolved_model="gemini-4-argon",
+        thinking_level="xhigh",
+        resolved_thinking_level="HIGH",
+        thinking_budget=16000,
+    )
+    assert build_thinking_config(neon_obj, thinking_level_override="xhigh") == {"thinkingLevel": "XHIGH"}
+    assert build_thinking_config(carbon_obj, thinking_level_override="xhigh") == {"thinkingLevel": "HIGH"}
+    assert build_thinking_config(argon_obj, thinking_level_override="xhigh") == {"thinkingLevel": "HIGH"}
+    assert build_thinking_config(neon_obj, thinking_level_override="unknown") == {"thinkingLevel": "XHIGH"}
+    set_thinking_budget_and_level(neon_obj, 16000)
+    assert neon_obj.resolved_thinking_level == "XHIGH"
+    set_thinking_budget_and_level(carbon_obj, 16000)
+    assert carbon_obj.resolved_thinking_level == "HIGH"
 
 
 @pytest.mark.asyncio

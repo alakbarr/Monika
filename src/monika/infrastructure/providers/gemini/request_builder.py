@@ -44,20 +44,12 @@ def build_thinking_config(
     if is_thinking_off:
         return {"thinkingLevel": "MINIMAL"}
     if thinking_level_override is not None:
-        level_map = {
-            "LOW": "LOW",
-            "MEDIUM": "MEDIUM",
-            "HIGH": "HIGH",
-            "XHIGH": "HIGH",
-            "EXTENDED": "HIGH",
-            "MAX": "HIGH",
-            "MINIMAL": "MINIMAL",
-        }
-        return {
-            "thinkingLevel": level_map.get(
-                str(thinking_level_override).strip().upper(), provider_obj.resolved_thinking_level
-            )
-        }
+        from monika.infrastructure.providers.gemini_protocol import resolve_gemini_thinking_level
+
+        override_str = str(thinking_level_override).strip().lower()
+        if override_str in ("minimal", "low", "medium", "high", "xhigh", "extended", "max"):
+            return {"thinkingLevel": resolve_gemini_thinking_level(resolved, override_str)}
+        return {"thinkingLevel": provider_obj.resolved_thinking_level}
     return {"thinkingLevel": provider_obj.resolved_thinking_level}
 
 

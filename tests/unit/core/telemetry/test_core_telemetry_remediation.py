@@ -38,10 +38,18 @@ from monika.core.telemetry.trading_cycle_event_log import TradingCycleEventLog
 
 def test_pricing_gemini_commercial_and_free():
     """Verify Gemini commercial models under paid key or vertex are billed, and free tiers are $0."""
-    # Paid key / vertex models are billed at rate card
-    assert cost_usd("gemini-4-argon", 1_000_000, 500_000, is_direct_free_tier=False) == pytest.approx(7.0)
+    # Paid key / vertex models are billed at official standard rate card (Carbon/Argon $4/$20, Neon $3/$15, Hydrogen $1.50/$7.50)
+    assert cost_usd("gemini-4-argon", 1_000_000, 500_000, is_direct_free_tier=False) == pytest.approx(14.0)
+    assert cost_usd("gemini-4-carbon", 1_000_000, 500_000, is_direct_free_tier=False) == pytest.approx(14.0)
+    assert cost_usd("gemini-4-neon", 1_000_000, 500_000, is_direct_free_tier=False) == pytest.approx(10.5)
+    assert cost_usd("gemini-4-hydrogen", 1_000_000, 500_000, is_direct_free_tier=False) == pytest.approx(5.25)
     assert not is_free_tier("gemini-4-argon", is_direct_free_tier=False)
     assert not is_free_tier("vertex/gemini-1.5-pro")
+    # Direct Google AI Studio Gemma 4 31B & 26B are free tier ($0)
+    assert is_free_tier("gemma-4-31b-it", provider="gemini")
+    assert is_free_tier("gemma-4-26b-a4b-it", provider="gemini")
+    assert cost_usd("gemma-4-31b-it", 100_000, 50_000, provider="gemini") == 0.0
+    assert cost_usd("gemma-4-26b-a4b-it", 100_000, 50_000, provider="gemini") == 0.0
 
     # Free tier models must be $0
     assert is_free_tier("gemini-2.0-flash:free")

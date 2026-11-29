@@ -31,7 +31,11 @@ from monika.infrastructure.providers.gemini.request_builder import (
 )
 from monika.infrastructure.providers.gemini.tool_transport import execute_tool_agent_loop
 from monika.infrastructure.providers.gemini.transport import execute_generate_loop
-from monika.infrastructure.providers.gemini_protocol import GEMINI_MODEL_ALIASES, GEMINI_THINKING_LEVEL_MAP
+from monika.infrastructure.providers.gemini_protocol import (
+    GEMINI_MODEL_ALIASES,
+    GEMINI_THINKING_LEVEL_MAP,
+    resolve_gemini_thinking_level,
+)
 
 
 class GeminiProvider(BaseLLMClient):
@@ -56,11 +60,12 @@ class GeminiProvider(BaseLLMClient):
         self.provider_name = "gemini"
         self.resolved_model = GEMINI_MODEL_ALIASES.get(model, model)
         self.thinking_level = thinking_level or "none"
-        self.resolved_thinking_level = GEMINI_THINKING_LEVEL_MAP.get(str(self.thinking_level).lower(), "MINIMAL")
+        self.resolved_thinking_level = resolve_gemini_thinking_level(self.resolved_model, self.thinking_level)
         self.canonical_model = canonical_gemini_model_name(self.model)
         self.gemini_tier = kwargs.get("gemini_tier") or kwargs.get("tier")
         if not self.gemini_tier:
-            if "pro" in self.model.lower() or "argon" in self.model.lower() or "ultra" in self.model.lower():
+            low_m = self.model.lower()
+            if any(k in low_m for k in ("pro", "argon", "carbon", "neon", "ultra")):
                 self.gemini_tier = "paid"
             else:
                 self.gemini_tier = "free"

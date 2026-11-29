@@ -593,21 +593,20 @@ def set_thinking_budget_and_level(provider_obj: Any, budget: int) -> None:
     except Exception:
         quantized_budget = 4096 if budget >= 4000 else 1024
     provider_obj.thinking_budget = quantized_budget
+    from monika.infrastructure.providers.gemini_protocol import resolve_gemini_thinking_level
+
+    model_id = str(getattr(provider_obj, "resolved_model", None) or getattr(provider_obj, "model", "") or "")
     if quantized_budget >= 24000:
-        provider_obj.resolved_thinking_level = "HIGH"
         provider_obj.thinking_level = "max"
     elif quantized_budget >= 13000:
-        provider_obj.resolved_thinking_level = "HIGH"
         provider_obj.thinking_level = "xhigh"
     elif quantized_budget >= 7000:
-        provider_obj.resolved_thinking_level = "HIGH"
         provider_obj.thinking_level = "high"
     elif quantized_budget >= 2500:
-        provider_obj.resolved_thinking_level = "MEDIUM"
         provider_obj.thinking_level = "medium"
     else:
-        provider_obj.resolved_thinking_level = "LOW"
         provider_obj.thinking_level = "low"
+    provider_obj.resolved_thinking_level = resolve_gemini_thinking_level(model_id, provider_obj.thinking_level)
 
 
 __all__ = [

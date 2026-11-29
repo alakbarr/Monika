@@ -162,7 +162,16 @@ def map_effort_for_model(
     if clean_prov == "anthropic":
         return {"minimal": "low"}.get(lvl, lvl if lvl in ("low", "medium", "high", "xhigh", "max") else "medium")
 
-    if clean_prov in ("openrouter", "9router"):
+    if clean_prov in ("openrouter", "9router", "ninerouter"):
+        if "gemini-4-hydrogen" in clean_model or "gemini-4-neon" in clean_model:
+            return {
+                "minimal": "minimal",
+                "low": "low",
+                "medium": "medium",
+                "high": "high",
+                "xhigh": "xhigh",
+                "max": "xhigh",
+            }.get(lvl, "medium")
         supports_max = any(
             k in clean_model
             for k in (
@@ -175,8 +184,6 @@ def map_effort_for_model(
                 "gpt-6",
                 "gpt-oss",
                 "grok-4",
-                "gemini-4",
-                "argon",
             )
         )
         if supports_max:
@@ -204,8 +211,8 @@ def map_effort_for_model(
 
     from monika.core.config.antigravity_spec import is_antigravity_provider
 
-    if is_antigravity_provider(clean_prov):
-        if "hydrogen" in clean_model:
+    if is_antigravity_provider(clean_prov) or clean_prov == "gemini":
+        if "hydrogen" in clean_model or "neon" in clean_model:
             return {"minimal": "low", "max": "xhigh"}.get(
                 lvl, lvl if lvl in ("low", "medium", "high", "xhigh") else "medium"
             )

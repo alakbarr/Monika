@@ -60,6 +60,12 @@ OPENROUTER_MODEL_ALIASES: dict[str, str] = {
     "z-ai/glm-5.1": "z-ai/glm-5.1",
     "z-ai/glm-5": "z-ai/glm-5",
     # --- Google Pro/Preview (OpenRouter routing) ---
+    "gemini-4-hydrogen": "google/gemini-4-hydrogen",
+    "google/gemini-4-hydrogen": "google/gemini-4-hydrogen",
+    "gemini-4-neon": "google/gemini-4-neon",
+    "google/gemini-4-neon": "google/gemini-4-neon",
+    "gemini-4-carbon": "google/gemini-4-carbon",
+    "google/gemini-4-carbon": "google/gemini-4-carbon",
     "gemini-4-argon": "google/gemini-4-argon",
     "google/gemini-4-argon": "google/gemini-4-argon",
     "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",

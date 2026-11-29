@@ -147,7 +147,21 @@
     },
     "gemini-4-hydrogen": {
       "max_output_tokens": 65536,
-      "context_window": 1000000,
+      "context_window": 1048576,
+      "prompt_cache_strategy": "gemini_context",
+      "supports_caching": true,
+      "supports_native_thinking": true
+    },
+    "gemini-4-neon": {
+      "max_output_tokens": 65536,
+      "context_window": 1048576,
+      "prompt_cache_strategy": "gemini_context",
+      "supports_caching": true,
+      "supports_native_thinking": true
+    },
+    "gemini-4-carbon": {
+      "max_output_tokens": 65536,
+      "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
       "supports_native_thinking": true
@@ -161,7 +175,7 @@
     },
     "gemini-4-argon": {
       "max_output_tokens": 65536,
-      "context_window": 1000000,
+      "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
       "supports_native_thinking": true
@@ -932,22 +946,22 @@
     },
     "gemma-4-26b": {
       "max_output_tokens": 16384,
-      "context_window": 128000,
+      "context_window": 262144,
       "supports_caching": true
     },
     "gemma-4-26b-a4b-it": {
       "max_output_tokens": 16384,
-      "context_window": 128000,
+      "context_window": 262144,
       "supports_caching": true
     },
     "gemma-4-31b": {
       "max_output_tokens": 16384,
-      "context_window": 128000,
+      "context_window": 262144,
       "supports_caching": true
     },
     "gemma-4-31b-it": {
       "max_output_tokens": 16384,
-      "context_window": 128000,
+      "context_window": 262144,
       "supports_caching": true
     },
     "mimo-auto": {

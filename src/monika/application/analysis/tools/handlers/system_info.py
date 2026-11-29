@@ -360,19 +360,17 @@ async def handle_update_config_parameter(
     normalized_key = str(key).strip().lower()
 
     # Fail-closed guard: chat tools may never weaken live/paper or security boundaries
-    forbidden_exact = {
-        "paper_trading.enabled",
-        "trading.paper_trading.enabled",
-        "trading.force_live_override",
-        "execution.force_live_override",
-        "execution.ibkr.allow_live_ports",
-    }
-    if normalized_key in forbidden_exact or normalized_key.startswith("security."):
-        return {
-            "status": "REJECTED",
-            "error": f"Perubahan parameter keselamatan '{key}' tidak diizinkan melalui chat tool (fail-closed).",
-            "key": key,
+    forbidden_exact = frozenset(
+        {
+            "paper_trading.enabled",
+            "trading.paper_trading.enabled",
+            "trading.force_live_override",
+            "execution.force_live_override",
+            "execution.ibkr.allow_live_ports",
         }
+    )
+    if normalized_key in forbidden_exact or normalized_key.startswith("security."):
+        return {"status": "REJECTED", "error": f"Parameter keselamatan '{key}' ditolak (fail-closed).", "key": key}
 
     # Safety ceiling clamps to prevent reckless configuration (canonical + legacy aliases)
     SAFE_LIMITS = {
@@ -393,36 +391,24 @@ async def handle_update_config_parameter(
     for limit_k, (min_v, max_v) in SAFE_LIMITS.items():
         if limit_k in normalized_key:
             if isinstance(val, bool):
-                return {
-                    "status": "REJECTED",
-                    "error": f"Nilai boolean '{val}' tidak valid untuk parameter numerik '{key}' (fail-closed).",
-                    "key": key,
-                }
+                return {"status": "REJECTED", "error": f"Boolean '{val}' tidak valid untuk '{key}'.", "key": key}
             try:
                 num_v = float(val)
             except ValueError, TypeError:
-                return {
-                    "status": "REJECTED",
-                    "error": f"Nilai '{val}' bukan angka valid untuk '{key}' (fail-closed).",
-                    "key": key,
-                }
+                return {"status": "REJECTED", "error": f"Nilai '{val}' bukan angka valid untuk '{key}'.", "key": key}
             if not math.isfinite(num_v):
-                return {
-                    "status": "REJECTED",
-                    "error": f"Nilai non-finite '{val}' ditolak untuk '{key}' (fail-closed).",
-                    "key": key,
-                }
+                return {"status": "REJECTED", "error": f"Nilai non-finite '{val}' ditolak untuk '{key}'.", "key": key}
             if num_v > max_v:
                 return {
                     "status": "REJECTED",
-                    "error": f"Nilai {val} melampaui batas batas aman maksimum ({max_v}) untuk '{key}'. Pembatasan safety fortress menolak perubahan ini.",
+                    "error": f"Nilai {val} > maksimum aman ({max_v}) untuk '{key}'.",
                     "key": key,
                     "ceiling": max_v,
                 }
             if num_v < min_v:
                 return {
                     "status": "REJECTED",
-                    "error": f"Nilai {val} berada di bawah batas minimum ({min_v}) untuk '{key}'.",
+                    "error": f"Nilai {val} < minimum aman ({min_v}) untuk '{key}'.",
                     "key": key,
                     "floor": min_v,
                 }
@@ -431,11 +417,7 @@ async def handle_update_config_parameter(
 
     key_err = validate_config_key(str(key).strip())
     if key_err:
-        return {
-            "status": "REJECTED",
-            "error": key_err,
-            "key": key,
-        }
+        return {"status": "REJECTED", "error": key_err, "key": key}
 
     try:
         from monika.core.config.atomic_writer import AtomicConfigWriter

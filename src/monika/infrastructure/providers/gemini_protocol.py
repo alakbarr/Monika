@@ -134,8 +134,16 @@ def _sanitize_schema_for_gemini(schema: dict) -> dict:
 
 GEMINI_MODEL_ALIASES = {
     # Safe Gemini 3.x & 4.x Models (Active)
+    "gemini-4-hydrogen": "gemini-4-hydrogen",
+    "gemini-4-neon": "gemini-4-neon",
+    "gemini-4-carbon": "gemini-4-carbon",
     "gemini-4-argon": "gemini-4-argon",
     "gemini-4": "gemini-4-argon",
+    # Direct Google AI Studio Gemma 4 Open-Weights Endpoints (Free via GEMINI_API_KEYS)
+    "gemma-4-31b-it": "gemma-4-31b-it",
+    "gemma-4-31b": "gemma-4-31b-it",
+    "gemma-4-26b-a4b-it": "gemma-4-26b-a4b-it",
+    "gemma-4-26b": "gemma-4-26b-a4b-it",
     "gemini-3.5-flash": "gemini-3.5-flash",
     "gemini-3.6-flash": "gemini-3.6-flash",
     "gemini-3.7-flash": "gemini-3.7-flash",
@@ -171,6 +179,20 @@ GEMINI_THINKING_LEVEL_MAP = {
 }
 
 
+def supports_gemini_xhigh_thinking(model_name: str) -> bool:
+    """Only Gemini 4 Hydrogen and Gemini 4 Neon support XHIGH; Carbon and Argon cap at HIGH."""
+    lower = str(model_name or "").strip().lower()
+    return "gemini-4-hydrogen" in lower or "gemini-4-neon" in lower
+
+
+def resolve_gemini_thinking_level(model_name: str, thinking_level: Optional[str]) -> str:
+    """Resolve vendor Gemini API thinkingLevel respecting model-specific XHIGH vs HIGH caps."""
+    lvl = str(thinking_level or "none").strip().lower()
+    if lvl in ("xhigh", "extended", "max"):
+        return "XHIGH" if supports_gemini_xhigh_thinking(model_name) else "HIGH"
+    return GEMINI_THINKING_LEVEL_MAP.get(lvl, "MINIMAL")
+
+
 def _check_gemini_block(data: Any) -> Optional[str]:
     """Return block reason if response was blocked or empty, None if OK."""
     if not isinstance(data, dict):
@@ -198,4 +220,6 @@ __all__ = [
     "_check_gemini_block",
     "_gemini_stream_parser",
     "_sanitize_schema_for_gemini",
+    "resolve_gemini_thinking_level",
+    "supports_gemini_xhigh_thinking",
 ]

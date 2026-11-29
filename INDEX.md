@@ -585,9 +585,6 @@
   - `resolve_config_path() -> str`: Resolve the active settings YAML path respecting ProfileManager before canonical config/.
   - `save_lkg_good_backup(path: str, raw_content: str | None) -> None`: Atomically update `<path>.good` ONLY during explicit config writes after validation passes.
   - `get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]`: Extract and normalize paper_trading configuration safely whether specified
-  - `get_analysis_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Merge legacy `claude` section (base) with canonical `analysis` section (override).
-  - `get_edge_strategy_config(settings: Mapping[str, Any] | None, strategy_id: str) -> dict[str, Any]`: Resolve per-strategy config merging legacy `edge_strategy.<id>` under canonical `edge_strategy.strategies.<id>`.
-  - `get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized `security` config with fail-closed defaults.
   - `get_paper_graduation_thresholds(settings: dict[str, Any] | None) -> PaperGraduationThresholds`: Resolve canonical paper graduation thresholds (trades + win rate) from settings.
   - `validate_config(settings: dict[str, Any]) -> TradingAgentConfig`: Validate settings dict against TradingAgentConfig schema and return strongly-typed model.
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool) -> TradingAgentConfig`
@@ -17490,6 +17487,9 @@
 
 #### `gemini_protocol.py` - *Gemini Protocol, Schema Sanitization, and Response Liveness Checkers.*
 - **Path**: [`src/monika/infrastructure/providers/gemini_protocol.py`](src/monika/infrastructure/providers/gemini_protocol.py)
+- **Top-Level Functions**:
+  - `supports_gemini_xhigh_thinking(model_name: str) -> bool`: Only Gemini 4 Hydrogen and Gemini 4 Neon support XHIGH; Carbon and Argon cap at HIGH.
+  - `resolve_gemini_thinking_level(model_name: str, thinking_level: Optional[str]) -> str`: Resolve vendor Gemini API thinkingLevel respecting model-specific XHIGH vs HIGH caps.
 
 #### `gemini_provider.py` - *Backwards-compatible facade for modularized GeminiProvider.*
 - **Path**: [`src/monika/infrastructure/providers/gemini_provider.py`](src/monika/infrastructure/providers/gemini_provider.py)

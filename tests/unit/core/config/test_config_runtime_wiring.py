@@ -56,10 +56,15 @@ def test_core_settings_helpers_merge_and_fail_closed():
     }
     merged_analysis = get_analysis_config(
         {
-            "claude": {"fundamental_model_escalation": "claude-opus-5", "stage2_max_tool_turns": 25},
-            "analysis": {"stage2_max_bundle_chars": 14000, "stage2_max_tool_turns": 20},
+            "claude": {
+                "fundamental_model_escalation": "claude-opus-5",
+                "stage2_max_tool_turns": 25,
+                "agentic": {"enabled": True, "max_turns": 10},
+            },
+            "analysis": {"stage2_max_bundle_chars": 14000, "stage2_max_tool_turns": 20, "agentic": {"max_turns": 30}},
         }
     )
+    assert merged_analysis["agentic"] == {"enabled": True, "max_turns": 30}
     assert merged_analysis["fundamental_model_escalation"] == "claude-opus-5"
     assert merged_analysis["stage2_max_bundle_chars"] == 14000
     assert merged_analysis["stage2_max_tool_turns"] == 20

@@ -147,7 +147,7 @@ def _builtin_per_key_quota(canon_lower: str, tier: str = "free") -> tuple[int, i
         return (10, 250_000, _CUSTOM_QUOTAS.get("flash_lite_daily_quota", 20))
     if "lite" in canon_lower:
         return (15, 250_000, _CUSTOM_QUOTAS.get("flash_lite_daily_quota", 500))
-    if "pro" in canon_lower or "argon" in canon_lower or "ultra" in canon_lower:
+    if any(k in canon_lower for k in ("pro", "argon", "carbon", "neon", "ultra")):
         if tier == "free":
             return (2, 125_000, 25)
         return (360, 2_000_000, _CUSTOM_QUOTAS.get("pro_daily_quota", 10_000))
@@ -213,7 +213,7 @@ def get_model_quota(
 def get_quota_for_model(model_name: str, *, per_key: bool = False) -> dict[str, int]:
     """Return backward-compatible {'rpd': ..., 'rpm': ...} quota dict."""
     canon_lower = canonical_gemini_model_name(model_name).lower()
-    tier = "paid" if ("pro" in canon_lower or "argon" in canon_lower or "ultra" in canon_lower) else "free"
+    tier = "paid" if any(k in canon_lower for k in ("pro", "argon", "carbon", "neon", "ultra")) else "free"
     q = get_model_quota(model_name, tier=tier)
     mult = 1 if (per_key or tier == "paid") else _get_num_keys()
     return {"rpd": q.rpd * mult, "rpm": q.rpm * mult}
