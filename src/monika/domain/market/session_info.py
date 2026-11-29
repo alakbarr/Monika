@@ -12,9 +12,24 @@ NY_TZ = ZoneInfo("America/New_York")
 SYDNEY_TZ = ZoneInfo("Australia/Sydney")
 
 ASIA_SESSION_SYMBOLS: frozenset[str] = frozenset(
-    {"USDJPY", "AUDUSD", "NZDUSD", "AUDJPY", "GBPJPY", "EURJPY", "JP225", "BTCUSD", "ETHUSD"}
+    {
+        "USDJPY",
+        "AUDUSD",
+        "NZDUSD",
+        "AUDJPY",
+        "GBPJPY",
+        "EURJPY",
+        "CADJPY",
+        "CHFJPY",
+        "NZDJPY",
+        "JP225",
+        "AU200",
+        "HK50",
+        "BTCUSD",
+        "ETHUSD",
+    }
 )
-METALS_SESSION_SYMBOLS: frozenset[str] = frozenset({"XAUUSD", "XAGUSD"})
+METALS_SESSION_SYMBOLS: frozenset[str] = frozenset({"XAUUSD", "XAGUSD", "XAUEUR", "XAUGBP", "XAGEUR"})
 
 
 def is_symbol_eligible_outside_active_hours(symbol: str, hour_utc: int) -> bool:

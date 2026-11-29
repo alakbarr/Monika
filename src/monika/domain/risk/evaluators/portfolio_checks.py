@@ -71,9 +71,11 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
         family_defaults = {
             "mean_reversion_equity": int(risk_cfg.get("us_equity_max_concurrent", 12)),
+            "mean_reversion_index": int(risk_cfg.get("index_ibs_max_concurrent", 3)),
             "breakout_metals": int(risk_cfg.get("metals_breakout_max_concurrent", 1)),
             "trend_metals": int(risk_cfg.get("metals_trend_max_concurrent", 1)),
             "ai_discretionary": int(risk_cfg.get("max_concurrent_positions", 10)),
+            "ai_macro_council": int(risk_cfg.get("ai_council_max_concurrent", 8)),
         }
         limit_val = risk_cfg.get("max_positions_per_factor_family")
         if isinstance(limit_val, dict):
@@ -334,9 +336,12 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         is_paper: bool | None = None,
         sizing: SizingResult | None = None,
         account_equity: float | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit."""
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+        from monika.domain.risk.evaluators._council_risk_helpers import scope_entries_to_engine_leg
         from monika.domain.risk.portfolio_correlation_gate import (
             check_single_proposal_concentration,
             fetch_open_exposure_positions,
@@ -351,6 +356,13 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             else:
                 open_positions = await fetch_open_exposure_positions(session, is_paper=is_paper)
 
+        open_positions = scope_entries_to_engine_leg(
+            list(open_positions),
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
+            symbol=symbol,
+        )
+
         if not open_positions:
             ok_conc, conc_reason = check_single_proposal_concentration(
                 symbol=symbol,
@@ -358,6 +370,8 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                 open_positions=[],
                 max_usd_exposure=int(getattr(host, "correlation_limit", 3) or 3),
                 settings=settings or None,
+                source_strategy_id=source_strategy_id,
+                decision_source=decision_source,
             )
             if not ok_conc:
                 return False, conc_reason
@@ -469,6 +483,8 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             open_positions=open_positions,
             max_usd_exposure=int(corr_limit_val),
             settings=settings,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
         if not conc_ok:
             return False, conc_reason
@@ -486,6 +502,8 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         is_paper: bool | None = None,
         sizing: SizingResult | None = None,
         account_equity: float | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang."""
         return await self.check_correlation_exposure(
@@ -498,6 +516,8 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             is_paper=is_paper,
             sizing=sizing,
             account_equity=account_equity,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def get_dynamic_correlation(

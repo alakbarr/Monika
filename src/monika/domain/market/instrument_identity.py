@@ -8,6 +8,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Dict, Optional, Tuple
 
+from monika.domain.market._global_council_specs import (
+    GLOBAL_ALIAS_MAP,
+    GLOBAL_BROKER_ALIASES,
+    GLOBAL_KNOWN_IDENTITY_DEFS,
+)
+
 logger = logging.getLogger(__name__)
 
 _KNOWN_BROKER_SUFFIXES: tuple[str, ...] = (
@@ -376,6 +382,24 @@ KNOWN_INSTRUMENTS: Dict[str, InstrumentIdentity] = {
     ),
 }
 
+for _sym, _spec_def in GLOBAL_KNOWN_IDENTITY_DEFS.items():
+    KNOWN_INSTRUMENTS.setdefault(
+        _sym,
+        InstrumentIdentity(
+            symbol=_sym,
+            canonical_symbol=_sym,
+            official_name=str(_spec_def["official_name"]),
+            asset_class=str(_spec_def["asset_class"]),
+            base_currency=str(_spec_def["base_currency"]),
+            quote_currency=str(_spec_def["quote_currency"]),
+            pip_size=float(_spec_def["pip_size"]),
+            point_size=float(_spec_def["point_size"]),
+            cot_code=_spec_def["cot_code"],
+            trading_sessions=tuple(_spec_def["trading_sessions"]),
+            is_24_7=bool(_spec_def["is_24_7"]),
+        ),
+    )
+
 _KNOWN_FX_CURRENCIES = frozenset(
     {
         "EUR",
@@ -443,6 +467,7 @@ ALIAS_MAP: Dict[str, str] = {
     "US30": "US30",
     "IDR": "USDIDR",
     "RUPIAH": "USDIDR",
+    **GLOBAL_ALIAS_MAP,
 }
 
 
@@ -563,13 +588,23 @@ def canonical_tick_symbol(symbol: str) -> str:
 
 
 def symbol_query_aliases(symbol: str) -> set[str]:
-    """Return all DB lookup aliases (raw, stripped, #-prefixed, .US) for a symbol."""
+    """Return all DB lookup aliases (raw, stripped, #-prefixed, .US, index aliases) for a symbol."""
     raw = (symbol or "").strip().upper()
     if not raw:
         return set()
     no_slash = raw.replace("/", "")
     canon = canonical_tick_symbol(no_slash)
     aliases = {raw, no_slash, canon}
+    mapped = ALIAS_MAP.get(no_slash)
+    if mapped:
+        aliases.add(mapped)
+    for primary, broker_alts in GLOBAL_BROKER_ALIASES.items():
+        upper_alts = {alt.upper() for alt in broker_alts}
+        if no_slash == primary or no_slash in upper_alts or (mapped and mapped in upper_alts):
+            aliases.add(primary)
+            if primary == "US100":
+                aliases.add("USTEC")
+            break
     if raw.startswith("#") or no_slash.endswith(".US") or is_equity_cfd_symbol(no_slash):
         aliases.update({f"#{canon}", f"{canon}.US", f"#{canon}.US"})
     return {a for a in aliases if a}

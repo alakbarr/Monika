@@ -244,6 +244,7 @@ async def apply_dynamic_session_risk_multipliers(
     as_of: datetime | None,
     is_paper: bool,
     enforce_ceiling: bool,
+    source_strategy_id: str | None = None,
 ) -> tuple[float, bool, float]:
     """Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers."""
     streak_applied = False
@@ -322,11 +323,19 @@ async def apply_dynamic_session_risk_multipliers(
                 settings_dict.get("paper_trading", {}) if isinstance(settings_dict.get("paper_trading"), dict) else {}
             )
         if paper_cfg.get("streak_loss_policy", "warn_and_scale") == "warn_and_scale":
+            import inspect
+
             from monika.domain.ports import get_default_risk_data_provider
 
             repo = get_default_risk_data_provider(session=session)
             if repo is not None:
-                streak_count = await repo.get_loss_streak(is_paper=is_paper, as_of=as_of, session=session)
+                streak_kw: dict[str, Any] = {"is_paper": is_paper, "as_of": as_of, "session": session}
+                sig_p = inspect.signature(repo.get_loss_streak).parameters
+                if "symbol" in sig_p:
+                    streak_kw["symbol"] = symbol
+                if "source_strategy_id" in sig_p:
+                    streak_kw["source_strategy_id"] = source_strategy_id
+                streak_count = await repo.get_loss_streak(**streak_kw)
                 if streak_count >= 3:
                     scale_mult = float(paper_cfg.get("streak_risk_scale_factor", 0.5))
                     risk_pct *= scale_mult
@@ -434,7 +443,21 @@ def calculate_core_sizing(
             msg = f"Invalid mt5_margin_usd={mt5_margin_usd!r} (must be finite >= 0, fail-closed)"
             return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])
 
-    min_rr_val = _parse_finite_float(getattr(sizer, "min_rr", 1.5), allow_zero=True)
+    raw_min_rr = getattr(sizer, "min_rr", 1.5)
+    src_strat = kwargs.get("source_strategy_id")
+    dec_src = kwargs.get("decision_source")
+    if src_strat or dec_src:
+        from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
+        from monika.core.risk.quant_scorecard import is_macro_council_source
+
+        if is_macro_council_source(src_strat, dec_src):
+            raw_min_rr = float(
+                resolve_effective_min_rr(
+                    getattr(sizer, "settings", None),
+                    source_strategy_id=str(src_strat or dec_src or ""),
+                )
+            )
+    min_rr_val = _parse_finite_float(raw_min_rr, allow_zero=True)
     if min_rr_val is None:
         msg = f"Invalid min_rr configuration {getattr(sizer, 'min_rr', None)!r} (fail-closed)"
         return sizer._invalid(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, [msg])

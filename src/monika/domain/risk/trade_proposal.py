@@ -200,6 +200,7 @@ class FortressAdmissionValidator:
         require_provenance: bool = False,
         is_backtest: bool = False,
         min_rr_ratio: float = 1.5,
+        settings: dict[str, Any] | None = None,
     ) -> tuple[bool, list[str]]:
         """
         Validates that a proposal satisfies Financial Fortress admission rules:
@@ -250,12 +251,23 @@ class FortressAdmissionValidator:
 
             # R:R ratio check (only explicitly opted-in open TP bypasses TP check)
             if not proposal.allow_open_tp:
+                eff_min_rr = float(min_rr_ratio)
+                if settings is not None:
+                    from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
+                    from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
+
+                    p_ana = getattr(proposal, "analysis", None)
+                    p_meta = proposal.metadata if isinstance(proposal.metadata, dict) else {}
+                    p_strat = getattr(p_ana, "source_strategy_id", None) or p_meta.get("source_strategy_id")
+                    p_dec = getattr(p_ana, "decision_source", None) or p_meta.get("decision_source")
+                    eff_slot = resolve_effective_strategy_slot(p_strat, p_dec) or p_strat
+                    eff_min_rr = float(resolve_effective_min_rr(settings, source_strategy_id=eff_slot))
                 risk = abs(proposal.entry_price - proposal.stop_loss)
                 reward = abs(proposal.take_profit - proposal.entry_price)
                 if risk > 0:
                     rr = reward / risk
-                    if rr < min_rr_ratio:
-                        rejections.append(f"Unacceptable Risk:Reward ratio {rr:.2f} (< {min_rr_ratio})")
+                    if rr < eff_min_rr:
+                        rejections.append(f"Unacceptable Risk:Reward ratio {rr:.2f} (< {eff_min_rr})")
 
         admitted = len(rejections) == 0
         return admitted, rejections

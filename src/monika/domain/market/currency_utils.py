@@ -9,6 +9,8 @@ Digunakan secara terpusat oleh RiskGate, ExecutionService, Schedulers, dan Analy
 
 from typing import Tuple
 
+from monika.domain.market._global_council_specs import GLOBAL_SYMBOL_CURRENCIES
+
 SYMBOL_CURRENCIES: dict[str, Tuple[str, ...]] = {
     "XAUUSD": ("XAU", "USD"),
     "XAGUSD": ("XAG", "USD"),
@@ -28,6 +30,7 @@ SYMBOL_CURRENCIES: dict[str, Tuple[str, ...]] = {
     "US30": ("USD",),
     "USTEC": ("USD",),
     "US500": ("USD",),
+    **GLOBAL_SYMBOL_CURRENCIES,
 }
 
 

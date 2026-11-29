@@ -47,7 +47,7 @@ def build_entry_checks(
         ),
         ("trading_not_paused", gate._check_not_paused(session, is_backtest=is_backtest)),
         ("edge_status_not_paused", gate._check_edge_status_not_paused(session, is_backtest=is_backtest)),
-        ("vix_threshold", gate._check_vix_threshold(session, as_of=as_of, is_backtest=is_backtest)),
+        ("vix_threshold", gate._check_vix_threshold(session, as_of=as_of, is_backtest=is_backtest, symbol=symbol)),
         ("flash_crash_cooldown", gate._check_flash_crash_cooldown(symbol, is_backtest=is_backtest)),
         ("sizing_valid", gate._check_sizing_valid(sizing)),
         ("lot_size", gate._check_lot_size(sizing)),
@@ -67,7 +67,14 @@ def build_entry_checks(
         ),
         (
             "max_concurrent_positions",
-            gate._check_max_positions(session, simulated_positions=simulated_positions, is_paper=effective_is_paper),
+            gate._check_max_positions(
+                session,
+                simulated_positions=simulated_positions,
+                is_paper=effective_is_paper,
+                symbol=symbol,
+                source_strategy_id=effective_slot,
+                decision_source=decision_source,
+            ),
         ),
         (
             "no_duplicate_symbol",
@@ -117,6 +124,8 @@ def build_entry_checks(
                 is_paper=effective_is_paper,
                 sizing=sizing,
                 account_equity=equity,
+                source_strategy_id=effective_slot,
+                decision_source=decision_source,
             ),
         ),
         (
@@ -145,6 +154,8 @@ def build_entry_checks(
                 simulated_positions=simulated_positions,
                 is_backtest=is_backtest,
                 is_paper=effective_is_paper,
+                source_strategy_id=effective_slot,
+                decision_source=decision_source,
             ),
         ),
         (
@@ -186,8 +197,18 @@ def build_entry_checks(
                 is_paper=effective_is_paper,
             ),
         ),
-        ("min_rr_ratio", gate._check_min_rr_ratio(sizing)),
-        ("max_spread", gate._check_max_spread(session, symbol, is_backtest=is_backtest, is_paper=effective_is_paper)),
+        ("min_rr_ratio", gate._check_min_rr_ratio(sizing, analysis=analysis)),
+        (
+            "max_spread",
+            gate._check_max_spread(
+                session,
+                symbol,
+                is_backtest=is_backtest,
+                is_paper=effective_is_paper,
+                sizing=sizing,
+                analysis=analysis,
+            ),
+        ),
     ]
 
     if analysis is not None:

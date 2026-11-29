@@ -142,6 +142,32 @@ class MacroDataPort(Protocol):
 
     async def count_new_surprise_events_since(self, last_time: datetime, end_time: datetime) -> int: ...
 
+    async def get_macro_metrics_by_type(
+        self,
+        metric_types: Sequence[str],
+        per_type_limit: int = 80,
+        as_of: Optional[datetime] = None,
+    ) -> Dict[str, List[Dict[str, Any]]]: ...
+
+    async def get_vix_series(
+        self,
+        limit: int = 30,
+        as_of: Optional[datetime] = None,
+    ) -> List[Dict[str, Any]]: ...
+
+    async def get_fear_greed_series(
+        self,
+        limit: int = 15,
+        as_of: Optional[datetime] = None,
+    ) -> List[Dict[str, Any]]: ...
+
+    async def has_upcoming_high_impact_event(
+        self,
+        currencies: Sequence[str],
+        now_utc: datetime,
+        horizon_hours: float = 4.0,
+    ) -> bool: ...
+
 
 _MACRO_DATA_PORT_FACTORY: Any = None
 

@@ -1070,6 +1070,7 @@ Monika/
 │       │   │   └── worktree.py
 │       │   ├── risk/
 │       │   │   ├── __init__.py
+│       │   │   ├── ev_rr_policy.py
 │       │   │   ├── quant_scorecard.py
 │       │   │   └── trailing_math.py
 │       │   ├── security/
@@ -3405,6 +3406,7 @@ Monika/
 │   │   │   │   ├── test_time_machine.py
 │   │   │   │   └── test_typesafe_provider.py
 │   │   │   ├── risk/
+│   │   │   │   ├── test_ev_rr_policy_and_council_contracts.py
 │   │   │   │   ├── test_quant_scorecard_gate.py
 │   │   │   │   └── test_risk_core_full_coverage.py
 │   │   │   ├── security/
@@ -4013,6 +4015,7 @@ Monika/
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
+│   │   ├── macro_regime_archetype_council.md
 │   │   ├── main_pipeline_edge_optimization_v2.md
 │   │   ├── modular_refactor_of_god_modules.md
 │   │   ├── monika_autonomous_agent_harness_evolution.md
@@ -4131,4 +4134,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3658
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3661

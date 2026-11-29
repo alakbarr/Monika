@@ -356,19 +356,43 @@ class RiskGate:
     async def _check_lot_size(self, sizing: SizingResult) -> tuple[bool, str]:
         return await self.execution_checks.check_lot_size(sizing)
 
-    async def _check_min_rr_ratio(self, sizing: SizingResult) -> tuple[bool, str]:
-        return await self.execution_checks.check_min_rr_ratio(sizing)
+    async def _check_min_rr_ratio(self, sizing: SizingResult, analysis: Any | None = None) -> tuple[bool, str]:
+        return await self.execution_checks.check_min_rr_ratio(sizing, analysis=analysis)
 
     async def _check_max_spread(
-        self, session: Any, symbol: str, is_backtest: bool = False, is_paper: bool | None = None
+        self,
+        session: Any,
+        symbol: str,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
+        sizing: SizingResult | None = None,
+        analysis: Any | None = None,
     ) -> tuple[bool, str]:
-        return await self.execution_checks.check_max_spread(session, symbol, is_backtest=is_backtest, is_paper=is_paper)
+        return await self.execution_checks.check_max_spread(
+            session,
+            symbol,
+            is_backtest=is_backtest,
+            is_paper=is_paper,
+            sizing=sizing,
+            analysis=analysis,
+        )
 
     async def _check_max_positions(
-        self, session: Any, simulated_positions: list | None = None, is_paper: bool | None = None
+        self,
+        session: Any,
+        simulated_positions: list | None = None,
+        is_paper: bool | None = None,
+        symbol: str | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         return await self.execution_checks.check_max_positions(
-            session, simulated_positions=simulated_positions, is_paper=is_paper
+            session,
+            simulated_positions=simulated_positions,
+            is_paper=is_paper,
+            symbol=symbol,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def _check_no_duplicate(
@@ -449,6 +473,8 @@ class RiskGate:
         is_paper: bool | None = None,
         sizing: SizingResult | None = None,
         account_equity: float | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         return await self.portfolio_checks.check_correlation_exposure(
             session,
@@ -461,6 +487,8 @@ class RiskGate:
             is_paper=is_paper,
             sizing=sizing,
             account_equity=account_equity,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def _check_correlation(
@@ -474,6 +502,8 @@ class RiskGate:
         is_paper: bool | None = None,
         sizing: SizingResult | None = None,
         account_equity: float | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         return await self.portfolio_checks.check_correlation(
             session,
@@ -485,6 +515,8 @@ class RiskGate:
             is_paper=is_paper,
             sizing=sizing,
             account_equity=account_equity,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def _get_dynamic_correlation(
@@ -531,9 +563,15 @@ class RiskGate:
         return await self.market_checks.check_flash_crash_cooldown(symbol, is_backtest=is_backtest)
 
     async def _check_vix_threshold(
-        self, session: Any, as_of: datetime | None = None, is_backtest: bool = False
+        self,
+        session: Any,
+        as_of: datetime | None = None,
+        is_backtest: bool = False,
+        symbol: str | None = None,
     ) -> tuple[bool, str]:
-        return await self.market_checks.check_vix_threshold(session, as_of=as_of, is_backtest=is_backtest)
+        return await self.market_checks.check_vix_threshold(
+            session, as_of=as_of, is_backtest=is_backtest, symbol=symbol
+        )
 
     async def assess_weekend_gap_risk(
         self, session: Any, symbol: str, as_of: datetime | None = None
@@ -557,9 +595,17 @@ class RiskGate:
         simulated_positions: list | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
         return await self.market_checks.check_schmitt_regime(
-            session, symbol, simulated_positions=simulated_positions, is_backtest=is_backtest, is_paper=is_paper
+            session,
+            symbol,
+            simulated_positions=simulated_positions,
+            is_backtest=is_backtest,
+            is_paper=is_paper,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
 
     async def _check_macro_regime(

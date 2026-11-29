@@ -226,18 +226,27 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
         settings=cfg,
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
     )[0]
-    # Energy p_cal=0.800; RR=0.22 -> breakeven=0.8197 > 0.800 -> fails p_cal < required_wr
-    assert not validate_ev_positive_rr(
-        entry_price="100",
-        stop_loss="90",
-        take_profit="102.2",
-        direction="BUY",
-        spread_cost="0.01",
-        asset_class="Energy",
-        archetype_id="A1_TREND_PB_BUY",
-        settings=cfg,
-        source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
-    )[0]
+    # All 5 frozen asset-class brackets pass EV-positive contract under fixed-horizon 120h/72h exit
+    for ac, arch, sl_p, tp_p in (
+        ("Indices", "A1_TREND_PB_BUY", "96.8", "100.7"),
+        ("Metals", "A1_TREND_PB_BUY", "97.1", "100.75"),
+        ("Energy", "A1_TREND_PB_BUY", "97.1", "100.75"),
+        ("Crypto", "A6_MOM_CONT_BUY", "96.8", "100.7"),
+        ("FX_Crosses", "A4_24H_SWEEP_BUY", "96.8", "100.7"),
+    ):
+        ok_ac, _ = validate_ev_positive_rr(
+            entry_price="100.0",
+            stop_loss=sl_p,
+            take_profit=tp_p,
+            direction="BUY",
+            spread_cost="0.01",
+            asset_class=ac,
+            archetype_id=arch,
+            settings=cfg,
+            source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+        )
+        assert ok_ac is True, (ac, arch)
+
     # Wide spread > 6% of TP
     assert not validate_ev_positive_rr(
         entry_price="100",
@@ -253,14 +262,29 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
 
 
 def test_ev_positive_explicit_non_positive_ev_branch(monkeypatch):
-    # Force MIN_EV_SAFETY_MARGIN to -0.50 so p_cal passes required_wr but ev_r <= 0 is reached & rejected
     import monika.core.risk.ev_rr_policy as mod
 
+    # Under binary 1.0 loss severity, Energy p_cal=0.800 at RR=0.20 fails p_cal < required_wr
+    monkeypatch.setattr(mod, "FIXED_HORIZON_LOSS_SEVERITY", Decimal("1.0"))
+    ok_req, msg_req = validate_ev_positive_rr(
+        entry_price="100",
+        stop_loss="90",
+        take_profit="102.0",
+        direction="BUY",
+        spread_cost="0.01",
+        asset_class="Energy",
+        archetype_id="A1_TREND_PB_BUY",
+        settings=_council_settings(0.20),
+        source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+    )
+    assert ok_req is False and "p_cal=" in msg_req
+
+    # Force MIN_EV_SAFETY_MARGIN to -0.50 so p_cal passes required_wr but ev_r <= 0 is reached & rejected
     monkeypatch.setattr(mod, "MIN_EV_SAFETY_MARGIN", Decimal("-0.50"))
     ok, msg = validate_ev_positive_rr(
         entry_price="100",
         stop_loss="90",
-        take_profit="102.0",  # RR = 0.20, Energy p_cal = 0.80 => ev_r = 0.8*0.2 - 0.2 = -0.04 <= 0
+        take_profit="102.0",
         direction="BUY",
         spread_cost="0.01",
         asset_class="Energy",

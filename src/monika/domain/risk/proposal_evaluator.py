@@ -73,10 +73,29 @@ async def evaluate_trade_proposal(
     is_paper: bool | None = None,
 ) -> RiskVerdict:
     """Validate an immutable TradeProposal via FortressAdmissionValidator, invariants, and RiskGate.evaluate."""
+    from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
+    from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
     from monika.domain.risk.position_sizing import SizingResult
     from monika.domain.risk.trade_proposal import FortressAdmissionValidator
 
-    admitted, rejections = FortressAdmissionValidator.validate_proposal(proposal, is_backtest=is_backtest)
+    eff_analysis = analysis if analysis is not None else getattr(proposal, "analysis", None)
+    p_meta = getattr(proposal, "metadata", None) or {}
+    eff_strat = (
+        getattr(eff_analysis, "source_strategy_id", None)
+        or (eff_analysis.get("source_strategy_id") if isinstance(eff_analysis, dict) else None)
+        or (p_meta.get("source_strategy_id") if isinstance(p_meta, dict) else None)
+    )
+    eff_dec = (
+        getattr(eff_analysis, "decision_source", None)
+        or (eff_analysis.get("decision_source") if isinstance(eff_analysis, dict) else None)
+        or (p_meta.get("decision_source") if isinstance(p_meta, dict) else None)
+    )
+    eff_slot = resolve_effective_strategy_slot(eff_strat, eff_dec) or eff_strat
+    eff_min_rr = float(resolve_effective_min_rr(gate.settings, source_strategy_id=eff_slot))
+
+    admitted, rejections = FortressAdmissionValidator.validate_proposal(
+        proposal, is_backtest=is_backtest, min_rr_ratio=eff_min_rr
+    )
     if not admitted:
         logger.warning(f"[{proposal.symbol}] Fortress admission rejected proposal {proposal.proposal_id}: {rejections}")
         return RiskVerdict(
@@ -172,7 +191,7 @@ async def evaluate_trade_proposal(
             "proposal": proposal,
             "max_drawdown_limit": gate.max_daily_drawdown_pct,
             "current_drawdown_pct": current_dd_pct,
-            "min_rr_ratio": float(gate.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)),
+            "min_rr_ratio": eff_min_rr,
             "open_positions": open_pos_list,
             "max_concurrent_positions": gate.max_concurrent,
         }

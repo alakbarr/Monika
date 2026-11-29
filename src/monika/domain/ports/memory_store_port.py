@@ -159,6 +159,14 @@ class MemoryStorePort(Protocol):
 
     async def get_activity_logs_by_category(self, category: str, limit: int = 3) -> List[Dict[str, Any]]: ...
 
+    async def list_settled_council_precedents(
+        self,
+        asset_class: str,
+        archetype: str,
+        closed_before_utc: datetime,
+        limit: int = 60,
+    ) -> List[Dict[str, Any]]: ...
+
 
 _MEMORY_STORE_PORT_FACTORY: Any = None
 

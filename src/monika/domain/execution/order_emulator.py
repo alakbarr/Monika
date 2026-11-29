@@ -24,7 +24,12 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import EventBus, TickPriceEvent
-from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop, parse_trailing_override
+from monika.core.risk.trailing_math import (
+    FIXED_HORIZON_MODE,
+    R_TRAILING_MODES,
+    compute_r_ratchet_stop,
+    parse_trailing_override,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -428,7 +433,7 @@ class ClientOrderEmulator:
                 return None
 
             custom_mode = override_cfg.get("mode")
-            if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
+            if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail", FIXED_HORIZON_MODE):
                 return None
 
             atr = pos.atr

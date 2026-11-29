@@ -143,7 +143,19 @@ def check_risk_gate_invariant(context: dict[str, Any]) -> Any:
         current_drawdown_pct = float("nan")
     try:
         max_drawdown_limit = float(context.get("max_drawdown_limit", 4.0))
-        min_rr_ratio = float(context.get("min_rr_ratio", 1.0))
+        if "settings" in context and context.get("settings") is not None and "min_rr_ratio" not in context:
+            from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
+            from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
+
+            p_ana = getattr(proposal, "analysis", None)
+            p_meta = getattr(proposal, "metadata", None) if not isinstance(proposal, dict) else proposal
+            p_meta_d = p_meta if isinstance(p_meta, dict) else {}
+            p_strat = getattr(p_ana, "source_strategy_id", None) or p_meta_d.get("source_strategy_id")
+            p_dec = getattr(p_ana, "decision_source", None) or p_meta_d.get("decision_source")
+            eff_slot = resolve_effective_strategy_slot(p_strat, p_dec) or p_strat
+            min_rr_ratio = float(resolve_effective_min_rr(context.get("settings"), source_strategy_id=eff_slot))
+        else:
+            min_rr_ratio = float(context.get("min_rr_ratio", 1.0))
     except TypeError, ValueError:
         max_drawdown_limit = float("nan")
         min_rr_ratio = 1.0

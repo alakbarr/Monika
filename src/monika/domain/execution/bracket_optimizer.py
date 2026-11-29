@@ -75,6 +75,7 @@ class BracketOptimizer:
         min_sl_atr_multiplier: float = 1.0,
         structural_buffer: Optional[float] = None,
         enforce_structural_buffer: bool = False,
+        preserve_exact_bracket: bool = False,
     ) -> OptimizedBrackets:
         """
         Calculates optimized brackets respecting ATR noise floors, ADR bands,
@@ -145,6 +146,30 @@ class BracketOptimizer:
 
         # 2. Stop Loss Floor Alignment (ATR Floor & Structural Invalidation Buffer)
         raw_sl_dist = abs(entry_price - cur_sl) if cur_sl > 0 else 0.0
+        if preserve_exact_bracket:
+            aligned_sl = round(cur_sl, decimals)
+            aligned_tp = round(cur_tp, decimals)
+            final_sl_dist = round(abs(entry_price - aligned_sl), decimals)
+            final_tp_dist = round(abs(aligned_tp - entry_price), decimals)
+            if final_sl_dist <= 0.0 or final_tp_dist <= 0.0:
+                return _reject("Exact bracket SL or TP distance resolved to non-positive value")
+            final_rr = final_tp_dist / final_sl_dist
+            if (final_rr + 1e-6) < target_min_rr:
+                return _reject(
+                    f"Exact bracket R:R {final_rr:.3f} below minimum {target_min_rr:.2f} (refusing TP expansion)"
+                )
+            return OptimizedBrackets(
+                symbol=symbol,
+                direction=dir_clean,
+                entry_price=round(entry_price, decimals),
+                stop_loss=aligned_sl,
+                take_profit=aligned_tp,
+                risk_distance=final_sl_dist,
+                reward_distance=final_tp_dist,
+                rr_ratio=round(final_rr, 4),
+                adjusted=False,
+                adjustments=[],
+            )
         effective_atr = float(atr) if atr is not None and atr > 0 else None
 
         # Determine structural buffer

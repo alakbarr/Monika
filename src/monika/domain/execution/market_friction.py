@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+from monika.domain.market._global_council_specs import GLOBAL_FRICTION_PROFILES
 
 ASSET_FRICTION_PROFILE: Dict[str, Dict[str, float]] = {
     "EURUSD": {"spread_pips": 1.2, "slippage_pips": 0.4},
@@ -39,6 +40,7 @@ ASSET_FRICTION_PROFILE: Dict[str, Dict[str, float]] = {
     "BTCUSD": {"spread_pips": 20.0, "slippage_pips": 10.0},
     "ETHUSD": {"spread_pips": 15.0, "slippage_pips": 8.0},
     "SOLUSD": {"spread_pips": 12.0, "slippage_pips": 6.0},
+    **GLOBAL_FRICTION_PROFILES,
 }
 
 
@@ -134,12 +136,25 @@ class MarketFrictionModel:
         contract_size: float,
         exit_price: float,
         spec_pip_value: Optional[float] = None,
+        quote_usd_rate: Optional[float] = None,
     ) -> float:
-        """Compute exact USD pip value per standard lot using live/exit price for JPY/USD-base pairs."""
+        """Compute exact USD pip value per standard lot supporting USD, JPY, and arbitrary G10/HKD quote currencies."""
         sym_u = (symbol or "").upper().replace("/", "")
+        if (
+            quote_usd_rate is not None
+            and math.isfinite(quote_usd_rate)
+            and quote_usd_rate > 0
+            and pip_size > 0
+            and contract_size > 0
+        ):
+            return float(pip_size * contract_size * quote_usd_rate)
         if pip_size > 0 and exit_price > 0 and math.isfinite(exit_price):
-            if sym_u.endswith("JPY"):
+            if sym_u == "USDJPY":
                 return float((pip_size * contract_size) / exit_price)
+            if sym_u.endswith("JPY"):
+                if spec_pip_value is not None and spec_pip_value > 0:
+                    return float(spec_pip_value)
+                return float((pip_size * contract_size) / 150.0)
             if sym_u.startswith("USD") and not sym_u.endswith("USD"):
                 return float((pip_size * contract_size) / exit_price)
             if sym_u.endswith("USD"):

@@ -346,8 +346,25 @@ class PositionSizer:
         elif is_cent and account_equity > 1000 and kwargs.get("normalize_cent", True):
             account_equity = account_equity / 100.0
 
-        raw_input_risk = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
         risk_cfg = self._risk_cfg()
+        if risk_percent_override is not None:
+            raw_input_risk = risk_percent_override
+        else:
+            from monika.core.risk.quant_scorecard import is_macro_council_source
+
+            if is_macro_council_source(kwargs.get("source_strategy_id"), kwargs.get("decision_source")):
+                raw_input_risk = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+                jt_mult = kwargs.get("judge_tier_multiplier")
+                if (
+                    risk_cfg.get("ai_council_use_judge_tier_sizing", True)
+                    and jt_mult is not None
+                    and not isinstance(jt_mult, bool)
+                    and math.isfinite(float(jt_mult))
+                    and float(jt_mult) > 0.0
+                ):
+                    raw_input_risk *= float(jt_mult)
+            else:
+                raw_input_risk = self._current_risk_percent()
         deterministic_quant = bool(kwargs.get("deterministic_quant", False))
         enforce_ceiling = bool(kwargs.get("enforce_risk_ceiling", False))
 
@@ -389,6 +406,7 @@ class PositionSizer:
                 as_of,
                 is_paper,
                 enforce_ceiling,
+                source_strategy_id=kwargs.get("source_strategy_id"),
             )
 
         spec = await self._get_instrument_spec_dynamic(session, symbol, as_of=as_of)
@@ -458,8 +476,25 @@ class PositionSizer:
             "[PositionSizer] calculate() (sync) called — ADX regime multiplier NOT applied. "
             "Use calculate_with_session() for production trading."
         )
-        raw_input_risk = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
         risk_cfg = self._risk_cfg()
+        if risk_percent_override is not None:
+            raw_input_risk = risk_percent_override
+        else:
+            from monika.core.risk.quant_scorecard import is_macro_council_source
+
+            if is_macro_council_source(kwargs.get("source_strategy_id"), kwargs.get("decision_source")):
+                raw_input_risk = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+                jt_mult = kwargs.get("judge_tier_multiplier")
+                if (
+                    risk_cfg.get("ai_council_use_judge_tier_sizing", True)
+                    and jt_mult is not None
+                    and not isinstance(jt_mult, bool)
+                    and math.isfinite(float(jt_mult))
+                    and float(jt_mult) > 0.0
+                ):
+                    raw_input_risk *= float(jt_mult)
+            else:
+                raw_input_risk = self._current_risk_percent()
         enforce_ceiling = bool(kwargs.get("enforce_risk_ceiling", False))
         risk_pct, risk_ceiling = self._resolve_bounded_risk_percent(
             raw_input_risk,

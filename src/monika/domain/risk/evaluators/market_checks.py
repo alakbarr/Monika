@@ -17,11 +17,17 @@ from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
+from monika.core.risk.quant_scorecard import MACRO_COUNCIL_SLOT
 from monika.domain.macro.regime_classifier import RegimeClassifier
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import canonical_symbol
-from monika.domain.market.session_info import assess_ny_weekend_gap_window
+from monika.domain.market.session_info import NY_TZ, assess_ny_weekend_gap_window
+from monika.domain.risk.evaluators._council_risk_helpers import (
+    classify_engine_leg,
+    scope_entries_to_engine_leg,
+)
 from monika.domain.risk.evaluators.base import RiskEvaluatorBase
+from monika.domain.market._global_council_specs import GLOBAL_ZERO_VOL_INDICES
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
@@ -77,7 +83,11 @@ class RiskMarketChecks(RiskEvaluatorBase):
         return True, "flash_crash_not_active"
 
     async def check_vix_threshold(
-        self, session: Any, as_of: datetime | None = None, is_backtest: bool = False
+        self,
+        session: Any,
+        as_of: datetime | None = None,
+        is_backtest: bool = False,
+        symbol: str | None = None,
     ) -> tuple[bool, str]:
         """Block new positions when VIX exceeds the configured pause threshold."""
         if is_backtest:
@@ -141,8 +151,14 @@ class RiskMarketChecks(RiskEvaluatorBase):
 
         if vix_rec is not None and vix_age_days > 3.0:
             is_weekend_or_monday = now.weekday() in (5, 6, 0)
+            sym_u = canonical_symbol(symbol) if symbol else ""
+            is_crypto_24_7 = bool(sym_u) and (
+                sym_u in ("BTCUSD", "ETHUSD", "SOLUSD") or any(k in sym_u for k in ("BTC", "ETH", "SOL"))
+            )
             if is_weekend_or_monday and vix_age_days <= 4.5:
                 vix_str_info += " (weekend/Monday expected delay)"
+            elif is_crypto_24_7 and vix_age_days <= 5.5:
+                vix_str_info += " (24/7 crypto NYSE holiday tolerance)"
             else:
                 return (
                     False,
@@ -345,8 +361,10 @@ class RiskMarketChecks(RiskEvaluatorBase):
         simulated_positions: list | None = None,
         is_backtest: bool = False,
         is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
-        """Check systemic correlation regime via Schmitt trigger."""
+        """Check systemic correlation regime via Schmitt trigger (scoped per isolated hybrid engine leg)."""
         if is_backtest:
             return True, "schmitt_regime_backtest_exempt"
         try:
@@ -363,9 +381,24 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 repo = self._resolve_risk_provider(session)
                 if repo is None:
                     return False, "schmitt_regime_check_failed: RiskDataProvider unavailable"
-                open_count = await repo.count_open_positions(is_paper=is_paper, session=session)
-                if simulated_positions:
-                    open_count += len(simulated_positions)
+                req_leg = classify_engine_leg(source_strategy_id, decision_source, symbol=symbol)
+                if req_leg != "default":
+                    if simulated_positions is not None:
+                        entries = list(simulated_positions)
+                    else:
+                        entries = list(await repo.get_open_positions_detailed(is_paper=is_paper, session=session))
+                    open_count = len(
+                        scope_entries_to_engine_leg(
+                            entries,
+                            source_strategy_id=source_strategy_id,
+                            decision_source=decision_source,
+                            symbol=symbol,
+                        )
+                    )
+                else:
+                    open_count = await repo.count_open_positions(is_paper=is_paper, session=session)
+                    if simulated_positions:
+                        open_count += len(simulated_positions)
                 if open_count >= 2:
                     return (
                         False,
@@ -416,12 +449,11 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 "cta_d1_trend",
                 "index_ibs_pullback",
                 "london_gold_breakout",
+                MACRO_COUNCIL_SLOT,
             )
-            exempt_strategies = (
-                {str(s).strip() for s in raw_exempt if str(s).strip()}
-                if raw_exempt is not None
-                else set(default_exempt)
-            )
+            exempt_strategies = set(default_exempt)
+            if raw_exempt is not None:
+                exempt_strategies.update(str(s).strip() for s in raw_exempt if str(s).strip())
             if p_strat and p_strat in exempt_strategies:
                 return True, f"Macro gate exempt for strategy {p_strat}"
 
@@ -512,12 +544,20 @@ class RiskMarketChecks(RiskEvaluatorBase):
     ) -> tuple[bool, str]:
         """Subsystem 5: ADV (Average Daily Volume) liquidity floor."""
         now = as_of or clock.now()
-        hour = now.hour
-        if (hour == 21 and now.minute >= 55) or (hour == 22 and now.minute <= 15):
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        sym_clean = canonical_symbol(symbol)
+        is_crypto_24_7 = sym_clean in ("BTCUSD", "ETHUSD", "SOLUSD") or any(
+            k in sym_clean for k in ("BTC", "ETH", "SOL")
+        )
+        ny_now = now.astimezone(NY_TZ)
+        in_ny_rollover = (ny_now.hour == 16 and ny_now.minute >= 55) or (ny_now.hour == 17 and ny_now.minute <= 15)
+        in_utc_rollover = (now.hour == 21 and now.minute >= 55) or (now.hour == 22 and now.minute <= 15)
+        if not is_crypto_24_7 and (in_ny_rollover or in_utc_rollover):
             if sizing.recommended_lots > 0.5:
                 return (
                     False,
-                    f"Illiquid rollover window (21:55-22:15 UTC): lots={sizing.recommended_lots} exceeds 0.5 lot ceiling",
+                    f"Illiquid rollover window (16:55-17:15 NY / 21:55-22:15 UTC): lots={sizing.recommended_lots} exceeds 0.5 lot ceiling",
                 )
 
         try:
@@ -543,12 +583,9 @@ class RiskMarketChecks(RiskEvaluatorBase):
                 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
                 if not math.isfinite(adv) or adv <= 0:
-                    is_cfd_equity_or_idx = is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) in {
-                        "US500",
-                        "US100",
-                        "USTEC",
-                        "US30",
-                    }
+                    is_cfd_equity_or_idx = (
+                        is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) in GLOBAL_ZERO_VOL_INDICES
+                    )
                     if adv == 0 and is_cfd_equity_or_idx:
                         mt5_c = getattr(self._host(), "_mt5", None)
                         if mt5_c is not None and hasattr(mt5_c, "get_spread"):

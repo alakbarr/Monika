@@ -626,6 +626,7 @@ _BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
     "cta_d1_trend": "trend_cta",
     "london_gold_breakout": "trend_metals",
     "ai_confluence": "ai_discretionary",
+    "macro_regime_council": "ai_macro_council",
 }
 
 

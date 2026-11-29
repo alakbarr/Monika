@@ -445,11 +445,11 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
             "strategy_min_rr_overrides": {"macro_regime_council": 0.20},
             "max_spread_to_tp_ratio": 0.06,
             "group_position_limits": {
-                "INDICES": 2,
+                "INDICES": 4,
                 "METALS": 2,
                 "ENERGY": 2,
                 "CRYPTO": 2,
-                "FX_CROSSES": 2,
+                "FX_CROSSES": 3,
                 "US_EQUITIES": 6,
                 "USD_MAJORS": 3,
             },

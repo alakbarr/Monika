@@ -22,6 +22,7 @@ MIN_SCOPED_RR_FLOOR = Decimal("0.20")
 MAX_SCOPED_RR_CEILING = Decimal("10.0")
 MIN_CALIBRATED_WIN_PROB = Decimal("0.80")
 MIN_EV_SAFETY_MARGIN = Decimal("0.02")
+FIXED_HORIZON_LOSS_SEVERITY = Decimal("0.65")
 DEFAULT_MAX_SPREAD_TO_TP_RATIO = Decimal("0.06")
 
 # Server-derived calibrated win probabilities from 7-year zero-lookahead CAP8 parity
@@ -186,12 +187,13 @@ def validate_ev_positive_rr(
     if p_cal is None:
         return False, f"EV-positive R:R rejected: unknown server calibration for ({asset_class}, {archetype_id})"
 
-    breakeven_wr = sl_dist / (sl_dist + tp_dist)
+    effective_sl = sl_dist * FIXED_HORIZON_LOSS_SEVERITY
+    breakeven_wr = effective_sl / (effective_sl + tp_dist)
     required_wr = max(MIN_CALIBRATED_WIN_PROB, breakeven_wr + MIN_EV_SAFETY_MARGIN)
     if p_cal < required_wr:
         return False, f"EV-positive R:R rejected: p_cal={p_cal:.4f} < required={required_wr:.4f}"
 
-    ev_r = p_cal * rr - (Decimal("1") - p_cal)
+    ev_r = p_cal * rr - (Decimal("1") - p_cal) * FIXED_HORIZON_LOSS_SEVERITY
     if ev_r <= Decimal("0"):
         return False, f"EV-positive R:R rejected: non-positive expectancy ev_r={ev_r:.4f}"
 
@@ -215,6 +217,7 @@ def validate_ev_positive_rr(
 __all__ = [
     "DEFAULT_MAX_SPREAD_TO_TP_RATIO",
     "EV_RR_ALLOWED_STRATEGIES",
+    "FIXED_HORIZON_LOSS_SEVERITY",
     "MACRO_COUNCIL_STRATEGY_ID",
     "MAX_SCOPED_RR_CEILING",
     "MIN_CALIBRATED_WIN_PROB",

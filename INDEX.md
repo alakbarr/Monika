@@ -1094,6 +1094,17 @@
 #### `__init__.py` - *Risk-domain primitives shared by the domain and application layers.*
 - **Path**: [`src/monika/core/risk/__init__.py`](src/monika/core/risk/__init__.py)
 
+#### `ev_rr_policy.py` - *Strategy-scoped EV-positive Risk-to-Reward (R:R) & spread/TP policy (pure Decimal, fail-closed).*
+- **Path**: [`src/monika/core/risk/ev_rr_policy.py`](src/monika/core/risk/ev_rr_policy.py)
+- **Top-Level Functions**:
+  - `to_positive_decimal(value: Any) -> Decimal | None`: Parse a finite strictly positive Decimal from scalar input; fail closed on bool/NaN/<=0.
+  - `to_non_negative_decimal(value: Any) -> Decimal | None`: Parse a finite non-negative Decimal; fail closed on bool/NaN/<0.
+  - `lookup_server_win_prob(asset_class: str | None, archetype_id: str | None) -> Decimal | None`: Return server-derived calibrated win probability for ``(asset_class, archetype_id)``.
+  - `resolve_effective_min_rr(settings: dict[str, Any] | None) -> Decimal`: Resolve effective minimum R:R ratio as Decimal (global default 1.50; scoped override only for whitelist).
+  - `resolve_effective_min_rr_float(settings: dict[str, Any] | None) -> float`: Float convenience wrapper around :func:`resolve_effective_min_rr`.
+  - `validate_spread_to_tp_ratio() -> tuple[bool, str]`: Fail-closed check enforcing ``spread_cost / tp_distance <= max_ratio``.
+  - `validate_ev_positive_rr() -> tuple[bool, str]`: Fail-closed validation of strategy-scoped EV-positive R:R contract.
+
 #### `quant_scorecard.py` - *Explicit, persisted scorecard for quantitative (non-LLM) trade proposals.*
 - **Path**: [`src/monika/core/risk/quant_scorecard.py`](src/monika/core/risk/quant_scorecard.py)
 - **Top-Level Functions**:
@@ -1779,7 +1790,7 @@
     - `volatility_spread_multiplier(bar_high: float, bar_low: float, pip_size: float, ...) -> float` - *Dynamic spread widening multiplier during intraday volatility surges.*
     - `volatility_slippage_pips(bar_high: float, bar_low: float, base_slippage: float, ...) -> float` - *Dynamic slippage scaling with intraday bar range volatility and ATR.*
     - `symmetric_exit_friction_pips(direction: str, reason: str, effective_spread: float, ...) -> float` - *Compute symmetric exit friction in pips (half-spread parity with PaperTracker).*
-    - `pip_value_per_lot(symbol: str, pip_size: float, contract_size: float, ...) -> float` - *Compute exact USD pip value per standard lot using live/exit price for JPY/USD-base pairs.*
+    - `pip_value_per_lot(symbol: str, pip_size: float, contract_size: float, ...) -> float` - *Compute exact USD pip value per standard lot supporting USD, JPY, and arbitrary G10/HKD quote currencies.*
     - `compute_pnl_breakdown(net_usd: float, entry_price: float, lots: float, ...) -> Dict[str, Optional[float]]` - *Return strictly separated pnl_usd, pnl_notional_pct, and pnl_equity_pct.*
   - `class CryptoMarketRules`
   - `class CryptoFriction`: Crypto perpetual execution costs, funding fees, and liquidation checks.
@@ -3786,7 +3797,7 @@
   - `get_cot_code_for_symbol(symbol: str) -> Optional[str]`: Deterministically returns the CFTC COT code for any symbol or alias.
   - `get_symbol_for_cot_code(cot_code: str) -> Optional[str]`: Deterministically returns the canonical symbol for a CFTC COT code.
   - `canonical_tick_symbol(symbol: str) -> str`: Normalize symbol for in-memory tick/cache matching while preserving unknown tickers.
-  - `symbol_query_aliases(symbol: str) -> set[str]`: Return all DB lookup aliases (raw, stripped, #-prefixed, .US) for a symbol.
+  - `symbol_query_aliases(symbol: str) -> set[str]`: Return all DB lookup aliases (raw, stripped, #-prefixed, .US, index aliases) for a symbol.
 
 #### `market_data_bus.py` - *Monika In-Memory Real-Time Market Data Bus.*
 - **Path**: [`src/monika/domain/market/market_data_bus.py`](src/monika/domain/market/market_data_bus.py)
@@ -4454,6 +4465,10 @@
     - `async get_all_cot_reports_until(as_of: Any) -> List[Dict[str, Any]]`
     - `async get_max_cot_report_date(as_of: Any) -> Optional[Any]`
     - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
+    - `async get_macro_metrics_by_type(metric_types: Sequence[str], per_type_limit: int, as_of: Optional[datetime]) -> Dict[str, List[Dict[str, Any]]]`
+    - `async get_vix_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_fear_greed_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async has_upcoming_high_impact_event(currencies: Sequence[str], now_utc: datetime, horizon_hours: float) -> bool`
 - **Top-Level Functions**:
   - `register_macro_data_port_factory(factory: Any) -> None`
   - `get_macro_data_port(session: Any) -> Optional[MacroDataPort]`
@@ -4545,6 +4560,7 @@
     - `async index_reflection_fts(reflection_id: int, custom_text: Optional[str]) -> bool`
     - `async update_reflection_outcome_db(reflection_id: int, outcome_data: Dict[str, Any]) -> bool`
     - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
+    - `async list_settled_council_precedents(asset_class: str, archetype: str, closed_before_utc: datetime, ...) -> List[Dict[str, Any]]`
 - **Top-Level Functions**:
   - `register_memory_store_port_factory(factory: Any) -> None`
   - `get_memory_store_port(session: Any) -> Optional[MemoryStorePort]`
@@ -5869,9 +5885,9 @@
     - `async check_daily_trade_count(session: Any, is_backtest: bool, is_paper: bool | None) -> tuple[bool, str]` - *Hard limit: max N trades per day regardless of other conditions*
     - `async check_sizing_valid(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa position sizing sebelumnya (engine) telah sukses.*
     - `async check_lot_size(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa ukuran lot berada dalam batas aman.*
-    - `async check_min_rr_ratio(sizing: SizingResult) -> tuple[bool, str]` - *Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum (FR-4.1).*
-    - `async check_max_spread(session: Any, symbol: str, is_backtest: bool, ...) -> tuple[bool, str]` - *Validasi batas spread pasar tidak sedang melebar (FR-4.1).*
-    - `async check_max_positions(session: Any, simulated_positions: list | None, is_paper: bool | None) -> tuple[bool, str]` - *Pastikan batas maksimal posisi terbuka (concurrent) belum terlewati.*
+    - `async check_min_rr_ratio(sizing: SizingResult, analysis: Any | None) -> tuple[bool, str]` - *Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum atau EV-positive policy (FR-4.1).*
+    - `async check_max_spread(session: Any, symbol: str, is_backtest: bool, ...) -> tuple[bool, str]` - *Validasi batas spread pasar tidak sedang melebar (FR-4.1) + fail-closed spread/TP budget.*
+    - `async check_max_positions(session: Any, simulated_positions: list | None, is_paper: bool | None, ...) -> tuple[bool, str]` - *Pastikan batas maksimal posisi terbuka global dan per-leg belum terlewati.*
     - `async check_no_duplicate(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, slot) atau opposite direction saat netting.*
     - `async check_post_loss_cooldown(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Blokir re-entry pada simbol yang sama selama N jam jika baru saja terkena Stop Loss (isolated is_paper/strategy).*
 
@@ -5891,11 +5907,11 @@
   - `class RiskMarketChecks(RiskEvaluatorBase)`: Market condition, VIX, news event, and liquidity risk validation evaluator.
     - `async check_data_freshness(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Tolak order jika data pasar (OHLCV/Indikator) basi atau tidak segar (hard gate).*
     - `async check_flash_crash_cooldown(symbol: str, is_backtest: bool) -> tuple[bool, str]` - *Pastikan simbol tidak sedang dalam status karantina Flash Crash circuit breaker.*
-    - `async check_vix_threshold(session: Any, as_of: datetime | None, is_backtest: bool) -> tuple[bool, str]` - *Block new positions when VIX exceeds the configured pause threshold.*
+    - `async check_vix_threshold(session: Any, as_of: datetime | None, is_backtest: bool, ...) -> tuple[bool, str]` - *Block new positions when VIX exceeds the configured pause threshold.*
     - `async assess_weekend_gap_risk(session: Any, symbol: str, as_of: datetime | None) -> tuple[bool, str]` - *Blokir entri saat akhir pekan untuk aset non-24/7 (America/New_York DST-aware).*
     - `async check_rollover_window(symbol: str, as_of: datetime | None) -> tuple[bool, str]` - *Blokir entri saat jeda rollover harian (spread membesar). BTC/ETH/SOL 24/7 kebal.*
     - `async check_news_window(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]`
-    - `async check_schmitt_regime(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Check systemic correlation regime via Schmitt trigger.*
+    - `async check_schmitt_regime(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Check systemic correlation regime via Schmitt trigger (scoped per isolated hybrid engine leg).*
     - `async check_macro_regime(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Deterministic Macro Regime & Sovereign Flow admissibility (RegimeClassifier).*
     - `async check_vpin_toxicity(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Check VPIN order flow toxicity for high-volatility assets (BTCUSD, XAUUSD).*
     - `async check_adv_liquidity(session: Any, symbol: str, sizing: SizingResult, ...) -> tuple[bool, str]` - *Subsystem 5: ADV (Average Daily Volume) liquidity floor.*

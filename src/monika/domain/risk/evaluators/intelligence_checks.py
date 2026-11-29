@@ -17,11 +17,15 @@ from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MIN_RR_RATIO,
 )
+from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
 from monika.core.risk.quant_scorecard import (
     AI_DISCRETIONARY_SLOT,
+    MACRO_COUNCIL_SLOT,
     evaluate_analysis_scorecard,
+    extract_macro_council_scorecard,
     extract_quant_scorecard,
     is_concordant_source,
+    is_macro_council_source,
     is_quantitative_source,
 )
 from monika.domain.risk.evaluators.base import RiskEvaluatorBase
@@ -71,9 +75,18 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
             or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
             or ""
         ).strip()
-        swing_exempt = tuple(
-            tfm_cfg.get("expectancy_gate", {}).get("swing_exempt_strategies")
-            or ("connors_rsi2_equity", "metals_donchian_trend", "cta_d1_trend", "index_ibs_pullback")
+        default_swing_exempt = (
+            "connors_rsi2_equity",
+            "metals_donchian_trend",
+            "cta_d1_trend",
+            "index_ibs_pullback",
+            MACRO_COUNCIL_SLOT,
+        )
+        cfg_swing_exempt = tfm_cfg.get("expectancy_gate", {}).get("swing_exempt_strategies")
+        swing_exempt = (
+            tuple(cfg_swing_exempt) + (MACRO_COUNCIL_SLOT,)
+            if cfg_swing_exempt is not None and MACRO_COUNCIL_SLOT not in cfg_swing_exempt
+            else tuple(cfg_swing_exempt or default_swing_exempt)
         )
         if p_strat and p_strat in swing_exempt:
             return True, f"TimesFM H1 24h cone bypassed for swing strategy ({p_strat})"
@@ -227,7 +240,11 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
         trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
         risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
         min_confidence = float(trading_cfg.get("auto_execute_min_confidence", DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE))
-        min_rr_ratio = float(risk_cfg.get("min_rr_ratio", DEFAULT_MIN_RR_RATIO))
+        source_strategy_id = getattr(analysis, "source_strategy_id", None)
+        eff_slot = (
+            MACRO_COUNCIL_SLOT if is_macro_council_source(source_strategy_id, decision_source) else source_strategy_id
+        )
+        min_rr_ratio = float(resolve_effective_min_rr(settings, source_strategy_id=eff_slot))
         min_confluence = int(trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE))
 
         if session and getattr(analysis, "symbol", None):
@@ -268,6 +285,7 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
             except Exception as e:
                 logger.debug(f"Unified threshold lookup in RiskGate non-fatal: {e}")
 
+        council_scorecard = extract_macro_council_scorecard(analysis)
         passed, reason = evaluate_analysis_scorecard(
             decision_source=decision_source,
             quant_scorecard=extract_quant_scorecard(analysis),
@@ -276,9 +294,21 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
             min_confidence=min_confidence,
             min_rr_ratio=min_rr_ratio,
             min_confluence=min_confluence,
+            macro_council_scorecard=council_scorecard,
         )
         if not passed:
             return False, reason
+
+        if is_macro_council_source(source_strategy_id, decision_source):
+            analysis_direction = str(getattr(analysis, "decision", "") or "").lower()
+            sc_dir = str((council_scorecard or {}).get("direction", "")).lower()
+            if analysis_direction in ("buy", "sell") and sc_dir and analysis_direction != sc_dir:
+                return (
+                    False,
+                    f"macro_council_scorecard direction {sc_dir} does not match analysis decision "
+                    f"{analysis_direction}. Execution blocked.",
+                )
+            return True, f"macro_regime_council_signal_passed ({reason})"
 
         if is_quantitative_source(decision_source):
             scorecard = extract_quant_scorecard(analysis) or {}

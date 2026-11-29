@@ -17,9 +17,20 @@ from typing import Any
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import (
     find_conflicting_exposure_row,
+    is_macro_council_source,
     resolve_effective_strategy_slot,
 )
+from monika.domain.risk.evaluators._council_risk_helpers import (
+    check_index_overlap_policy,
+    check_per_leg_position_cap,
+    classify_engine_leg,
+    evaluate_min_rr_with_council,
+    evaluate_paper_fallback_spread_to_tp,
+    extract_analysis_strategy_slots,
+    validate_council_spread_to_tp,
+)
 from monika.domain.risk.evaluators.base import RiskEvaluatorBase, get_trading_day_start
+from monika.domain.market._global_council_specs import GLOBAL_MAX_SPREAD_POINTS
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
@@ -37,6 +48,7 @@ DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
     "US30": 150.0,
     "XTIUSD": 150.0,
     "XBRUSD": 150.0,
+    **GLOBAL_MAX_SPREAD_POINTS,
 }
 
 
@@ -299,28 +311,37 @@ class RiskExecutionChecks(RiskEvaluatorBase):
 
         return True, f"lot_size={sizing.recommended_lots} (valid)"
 
-    async def check_min_rr_ratio(self, sizing: SizingResult) -> tuple[bool, str]:
-        """Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum (FR-4.1)."""
-        rr = getattr(sizing, "rr_ratio", None)
-        if rr is None or not math.isfinite(rr) or rr <= 0:
-            return (
-                False,
-                "Risk-to-reward ratio missing, non-finite, or non-positive; rejected by FR-4.1 fail-closed protection",
-            )
-        min_rr = float(self._host_settings().get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
-        if rr < min_rr:
-            return False, f"Risk-to-reward ratio {rr:.2f} is below minimum requirement {min_rr:.2f}"
-        return True, f"rr_ratio={rr:.2f} >= {min_rr:.2f} (valid)"
+    async def check_min_rr_ratio(self, sizing: SizingResult, analysis: Any | None = None) -> tuple[bool, str]:
+        """Validasi bahwa Risk-to-Reward ratio proposal memenuhi batas minimum atau EV-positive policy (FR-4.1)."""
+        return evaluate_min_rr_with_council(sizing, analysis, self._host_settings())
 
     async def check_max_spread(
-        self, session: Any, symbol: str, is_backtest: bool = False, is_paper: bool | None = None
+        self,
+        session: Any,
+        symbol: str,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
+        sizing: SizingResult | None = None,
+        analysis: Any | None = None,
     ) -> tuple[bool, str]:
-        """Validasi batas spread pasar tidak sedang melebar (FR-4.1)."""
+        """Validasi batas spread pasar tidak sedang melebar (FR-4.1) + fail-closed spread/TP budget."""
         if is_backtest:
             return True, "backtest_spread_ok"
         effective_paper = self._resolve_is_paper(is_paper)
         host = self._host()
         settings = self._host_settings()
+        strat, dec = extract_analysis_strategy_slots(analysis)
+
+        def _paper_fallback_spread_check(skip_reason: str) -> tuple[bool, str]:
+            return evaluate_paper_fallback_spread_to_tp(
+                symbol=symbol,
+                sizing=sizing,
+                settings=settings,
+                source_strategy_id=strat,
+                decision_source=dec,
+                skip_reason=skip_reason,
+            )
+
         try:
             client: Any = getattr(host, "_mt5", None)
             if client is None:
@@ -329,7 +350,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                 client = get_default_broker_client(getattr(host, "settings", None))
             if client is None:
                 if effective_paper:
-                    return True, "no_client_spread_skipped"
+                    return _paper_fallback_spread_check("no_client_spread_skipped")
                 return False, "mt5_client_unavailable_spread_blocked"
             is_conn = (
                 await client.is_connected()
@@ -340,7 +361,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                 is_conn = await is_conn
             if not is_conn:
                 if effective_paper:
-                    return True, "client_disconnected_spread_skipped"
+                    return _paper_fallback_spread_check("client_disconnected_spread_skipped")
                 return False, "client_disconnected_spread_blocked"
             if hasattr(client, "get_spread"):
                 spread_info = await client.get_spread(symbol)
@@ -394,8 +415,10 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                 spread_info = await spread_info
             if not isinstance(spread_info, dict) or not spread_info:
                 if effective_paper:
-                    return True, "spread_data_unavailable_paper_skipped"
+                    return _paper_fallback_spread_check("spread_data_unavailable_paper_skipped")
                 return False, f"Spread data unavailable from broker for {symbol} (fail-closed)"
+            if spread_info.get("error"):
+                return False, f"Broker spread error for {symbol}: {spread_info.get('error')} (fail-closed)"
 
             bid_opt: float | None = None
             ask_opt: float | None = None
@@ -434,8 +457,10 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                 return False, f"Unparseable spread points {raw_pts!r} for {symbol} (fail-closed)"
             if not math.isfinite(spread_pts) or spread_pts < 0.0:
                 return False, f"Invalid or non-finite spread points for {symbol} (fail-closed)"
+            if not effective_paper and spread_pts <= 0.0:
+                return False, f"Non-positive live spread {spread_pts} pts for {symbol} (fail-closed)"
 
-            from monika.domain.market.instrument_identity import canonical_symbol
+            from monika.domain.market.instrument_identity import canonical_symbol, resolve_instrument_identity
 
             sym_canon = canonical_symbol(symbol)
             max_spread_cfg = settings.get("trading", {}).get("risk", {}).get("max_spread_points") or {}
@@ -451,6 +476,22 @@ class RiskExecutionChecks(RiskEvaluatorBase):
 
             if spread_pts > max_spread:
                 return False, f"Current spread {spread_pts} pts exceeds maximum allowed {max_spread} pts"
+            raw_scost = spread_info.get("spread_cost")
+            if raw_scost is not None and not isinstance(raw_scost, bool):
+                spread_cost_val: float | None = float(raw_scost)
+            elif bid_opt is not None and ask_opt is not None:
+                spread_cost_val = ask_opt - bid_opt
+            else:
+                spread_cost_val = spread_pts * float(resolve_instrument_identity(symbol).point_size)
+            ok_stp, reason_stp = validate_council_spread_to_tp(
+                spread_cost=spread_cost_val,
+                sizing=sizing,
+                settings=settings,
+                source_strategy_id=strat,
+                decision_source=dec,
+            )
+            if not ok_stp:
+                return False, reason_stp
             return True, "ok"
         except Exception as e:
             logger.warning(f"Spread check error (fail-closed): {e}")
@@ -461,13 +502,26 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         session: Any,
         simulated_positions: list | None = None,
         is_paper: bool | None = None,
+        symbol: str | None = None,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
-        """Pastikan batas maksimal posisi terbuka (concurrent) belum terlewati."""
+        """Pastikan batas maksimal posisi terbuka global dan per-leg belum terlewati."""
         max_concurrent = int(getattr(self._host(), "max_concurrent", 5))
+        risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
         if simulated_positions is not None:
             count = len(simulated_positions)
             if count >= max_concurrent:
                 return False, f"Max concurrent positions reached (simulated): {count}/{max_concurrent}"
+            ok_leg, reason_leg = check_per_leg_position_cap(
+                simulated_positions,
+                source_strategy_id=source_strategy_id,
+                decision_source=decision_source,
+                symbol=symbol,
+                risk_cfg=risk_cfg,
+            )
+            if not ok_leg:
+                return False, reason_leg
             return True, f"open_positions={count}/{max_concurrent}"
 
         repo = self._resolve_risk_provider(session)
@@ -489,6 +543,18 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                 f"Max concurrent exposure reached: {total_exposure}/{max_concurrent} "
                 f"(open={count}, pending={pending_count})"
             )
+        if classify_engine_leg(source_strategy_id, decision_source, symbol=symbol) != "default":
+            open_rows = await repo.get_open_positions_detailed(is_paper=is_paper, session=session)
+            pending_rows = list(snap.get("pending_rows") or [])
+            ok_leg, reason_leg = check_per_leg_position_cap(
+                list(open_rows) + pending_rows,
+                source_strategy_id=source_strategy_id,
+                decision_source=decision_source,
+                symbol=symbol,
+                risk_cfg=risk_cfg,
+            )
+            if not ok_leg:
+                return False, reason_leg
         return True, f"open_positions={count}, pending={pending_count}, total={total_exposure}/{max_concurrent}"
 
     async def check_no_duplicate(
@@ -506,8 +572,18 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         req_dir = str(direction).lower().strip() if direction else None
         allow_hedging = self._is_hedging_allowed()
         req_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
+        risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
 
         if simulated_positions is not None:
+            ok_ov, reason_ov = check_index_overlap_policy(
+                simulated_positions,
+                symbol=symbol,
+                source_strategy_id=source_strategy_id,
+                decision_source=decision_source,
+                risk_cfg=risk_cfg,
+            )
+            if not ok_ov:
+                return False, reason_ov
             from monika.domain.market.instrument_identity import canonical_symbol
 
             canon_target = canonical_symbol(symbol)
@@ -547,6 +623,18 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             pair_group_id=pair_group_id,
             session=session,
         )
+
+        ok_ov, reason_ov = check_index_overlap_policy(
+            list(snap.get("pending_rows") or [])
+            + list(snap.get("paper_rows") or [])
+            + list(snap.get("existing_rows") or []),
+            symbol=symbol,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
+            risk_cfg=risk_cfg,
+        )
+        if not ok_ov:
+            return False, reason_ov
 
         pending_order = find_conflicting_exposure_row(
             snap.get("pending_rows") or [],
@@ -617,6 +705,8 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         cooldown_hours = self._host_settings().get("trading", {}).get("risk", {}).get("post_sl_cooldown_hours", 6)
         if cooldown_hours <= 0:
             return True, "cooldown disabled"
+        if is_macro_council_source(source_strategy_id, None):
+            cooldown_hours = min(float(cooldown_hours), 1.0)
 
         now = as_of or clock.now()
         if now.tzinfo is None:

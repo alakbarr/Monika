@@ -1,0 +1,275 @@
+"""Isolated risk helper functions for Macro-Regime Archetype Council and Hybrid leg scoping.
+
+Keeps ``execution_checks.py``, ``market_checks.py``, ``portfolio_checks.py``,
+and ``portfolio_correlation_gate.py`` well under the 800 LOC ceiling while
+enforcing per-leg capacity, ``quant_priority_exclusive`` index overlap,
+leg-scoped contagion isolation, and fail-closed spread-to-TP budgets.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from monika.core.risk.ev_rr_policy import (
+    resolve_effective_min_rr,
+    validate_ev_positive_rr,
+    validate_spread_to_tp_ratio,
+)
+from monika.core.risk.quant_scorecard import (
+    MACRO_COUNCIL_SLOT,
+    extract_macro_council_scorecard,
+    is_macro_council_source,
+    resolve_effective_strategy_slot,
+)
+from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
+
+US_INDEX_OVERLAP_SYMBOLS: frozenset[str] = frozenset({"US100", "USTEC", "US500", "US30"})
+INDEX_IBS_STRATEGY_ID: str = "index_ibs_pullback"
+US_EQUITY_STRATEGY_ID: str = "connors_rsi2_equity"
+_ISOLATED_LEGS: frozenset[str] = frozenset({"ai_council", "index_ibs", "us_equity"})
+
+
+def _extract_entry_fields(entry: Any) -> tuple[str, str | None, str | None]:
+    """Extract (symbol, source_strategy_id, decision_source) from dict or ORM/dataclass entry."""
+    if isinstance(entry, dict):
+        sym = str(entry.get("symbol") or "").strip()
+        strat = entry.get("source_strategy_id") or entry.get("strategy_id")
+        dec = entry.get("decision_source")
+        return sym, (str(strat) if strat else None), (str(dec) if dec else None)
+    sym = str(getattr(entry, "symbol", None) or "").strip()
+    strat = getattr(entry, "source_strategy_id", None) or getattr(entry, "strategy_id", None)
+    dec = getattr(entry, "decision_source", None)
+    return sym, (str(strat) if strat else None), (str(dec) if dec else None)
+
+
+def classify_engine_leg(
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+    symbol: str | None = None,
+) -> str:
+    """Classify a candidate or open position into its isolated hybrid engine leg."""
+    if is_macro_council_source(source_strategy_id, decision_source):
+        return "ai_council"
+    slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
+    if slot == INDEX_IBS_STRATEGY_ID:
+        return "index_ibs"
+    if slot == US_EQUITY_STRATEGY_ID:
+        return "us_equity"
+    if slot is None and symbol and is_equity_cfd_symbol(symbol):
+        return "us_equity"
+    return "default"
+
+
+def scope_entries_to_engine_leg(
+    entries: list[Any],
+    *,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+    symbol: str | None = None,
+) -> list[Any]:
+    """Filter exposure entries to the candidate's engine leg while keeping untagged manual positions fail-closed.
+
+    For legacy/non-hybrid callers (leg == ``default``), returns ``entries`` unchanged.
+    """
+    req_leg = classify_engine_leg(source_strategy_id, decision_source, symbol=symbol)
+    if req_leg not in _ISOLATED_LEGS:
+        return list(entries)
+
+    scoped: list[Any] = []
+    for entry in entries:
+        e_sym, e_strat, e_dec = _extract_entry_fields(entry)
+        e_leg = classify_engine_leg(e_strat, e_dec, symbol=e_sym)
+        if e_leg == req_leg or e_leg == "default":
+            scoped.append(entry)
+    return scoped
+
+
+def check_per_leg_position_cap(
+    entries: list[Any],
+    *,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+    symbol: str | None = None,
+    risk_cfg: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Enforce per-leg concurrency ceilings (6 US Eq / 3 Index IBS / 8 AI Council) inside global cap."""
+    cfg = risk_cfg if isinstance(risk_cfg, dict) else {}
+    req_leg = classify_engine_leg(source_strategy_id, decision_source, symbol=symbol)
+    if req_leg == "ai_council":
+        raw_cap = cfg.get("ai_council_max_concurrent")
+        cap = int(raw_cap) if raw_cap is not None else 8
+        leg_label = "ai_council"
+    elif req_leg == "index_ibs":
+        raw_cap = cfg.get("index_ibs_max_concurrent")
+        if raw_cap is None:
+            return True, "per_leg_cap_not_configured"
+        cap = int(raw_cap)
+        leg_label = "index_ibs"
+    elif req_leg == "us_equity":
+        raw_cap = cfg.get("us_equity_max_concurrent")
+        if raw_cap is None:
+            return True, "per_leg_cap_not_configured"
+        cap = int(raw_cap)
+        leg_label = "us_equity"
+    else:
+        return True, "per_leg_cap_na"
+
+    leg_count = 0
+    for entry in entries:
+        e_sym, e_strat, e_dec = _extract_entry_fields(entry)
+        if classify_engine_leg(e_strat, e_dec, symbol=e_sym) == req_leg:
+            leg_count += 1
+
+    if leg_count >= cap:
+        return False, f"Per-leg max concurrent reached for {leg_label}: {leg_count}/{cap}"
+    return True, f"per_leg_ok({leg_label}={leg_count}/{cap})"
+
+
+def check_index_overlap_policy(
+    entries: list[Any],
+    *,
+    symbol: str,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+    risk_cfg: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Enforce ``quant_priority_exclusive`` on US100/US500/US30 so Quant IBS never starves."""
+    cfg = risk_cfg if isinstance(risk_cfg, dict) else {}
+    policy = str(cfg.get("index_overlap_policy") or "allow_both").strip().lower()
+    if policy != "quant_priority_exclusive":
+        return True, "index_overlap_policy_allow_both"
+
+    canon_target = canonical_symbol(symbol)
+    if canon_target not in US_INDEX_OVERLAP_SYMBOLS:
+        return True, "index_overlap_non_us_index"
+
+    if not is_macro_council_source(source_strategy_id, decision_source):
+        return True, "index_overlap_quant_priority_granted"
+
+    for entry in entries:
+        e_sym, e_strat, e_dec = _extract_entry_fields(entry)
+        if not e_sym or canonical_symbol(e_sym) != canon_target:
+            continue
+        if classify_engine_leg(e_strat, e_dec, symbol=e_sym) == "index_ibs":
+            return (
+                False,
+                f"quant_priority_exclusive: active {INDEX_IBS_STRATEGY_ID} exposure on {symbol} blocks {MACRO_COUNCIL_SLOT}",
+            )
+    return True, "index_overlap_clear"
+
+
+def validate_council_spread_to_tp(
+    *,
+    spread_cost: float | None,
+    sizing: Any | None,
+    settings: dict[str, Any] | None,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+) -> tuple[bool, str]:
+    """Enforce ``spread_cost / tp_dist <= max_spread_to_tp_ratio`` (fail-closed) when applicable."""
+    if sizing is None:
+        return True, "spread_to_tp_skipped_no_sizing"
+    risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
+    raw_cap = risk_cfg.get("max_spread_to_tp_ratio") if isinstance(risk_cfg, dict) else None
+    is_council = is_macro_council_source(source_strategy_id, decision_source)
+    if raw_cap is None and not is_council:
+        return True, "spread_to_tp_not_configured"
+
+    entry = getattr(sizing, "entry_price", None)
+    tp = getattr(sizing, "take_profit", None)
+    if entry is None or tp is None:
+        if is_council:
+            return False, "spread_to_tp_failed: missing entry_price or take_profit (fail-closed)"
+        return True, "spread_to_tp_skipped_no_tp"
+    try:
+        entry_f = float(entry)
+        tp_f = float(tp)
+        tp_dist = abs(tp_f - entry_f)
+    except TypeError, ValueError:
+        return False, "spread_to_tp_failed: unparseable entry/tp (fail-closed)"
+    if not math.isfinite(tp_dist) or tp_dist <= 0.0:
+        return False, "spread_to_tp_failed: non-positive TP distance (fail-closed)"
+
+    max_ratio = float(raw_cap) if raw_cap is not None else 0.06
+    return validate_spread_to_tp_ratio(spread_cost=spread_cost, tp_distance=tp_dist, max_ratio=max_ratio)
+
+
+def extract_analysis_strategy_slots(analysis: Any | None) -> tuple[str | None, str | None]:
+    """Extract (source_strategy_id, decision_source) from an analysis object or dict."""
+    if analysis is None:
+        return None, None
+    if isinstance(analysis, dict):
+        strat = analysis.get("source_strategy_id")
+        dec = analysis.get("decision_source")
+    else:
+        strat = getattr(analysis, "source_strategy_id", None)
+        dec = getattr(analysis, "decision_source", None)
+    return (str(strat) if strat else None), (str(dec) if dec else None)
+
+
+def evaluate_min_rr_with_council(
+    sizing: Any,
+    analysis: Any | None,
+    settings: dict[str, Any] | None,
+) -> tuple[bool, str]:
+    """Validate R:R ratio against global floor or server-derived EV-positive Council policy."""
+    rr = getattr(sizing, "rr_ratio", None)
+    if rr is None or not math.isfinite(rr) or rr <= 0:
+        return (
+            False,
+            "Risk-to-reward ratio missing, non-finite, or non-positive; rejected by FR-4.1 fail-closed protection",
+        )
+    strat, dec = extract_analysis_strategy_slots(analysis)
+    eff_slot = resolve_effective_strategy_slot(strat, dec) or strat
+    min_rr = float(resolve_effective_min_rr(settings, source_strategy_id=eff_slot))
+    if rr < min_rr:
+        return False, f"Risk-to-reward ratio {rr:.2f} is below minimum requirement {min_rr:.2f}"
+    if is_macro_council_source(strat, dec):
+        sc = extract_macro_council_scorecard(analysis)
+        if not isinstance(sc, dict):
+            return False, "macro_regime_council requires macro_council_scorecard for EV R:R check (fail-closed)"
+        ev_ok, ev_reason = validate_ev_positive_rr(
+            entry_price=getattr(sizing, "entry_price", None),
+            stop_loss=getattr(sizing, "stop_loss", None),
+            take_profit=getattr(sizing, "take_profit", None),
+            direction=getattr(sizing, "direction", None),
+            spread_cost=0.0,
+            asset_class=sc.get("asset_class"),
+            archetype_id=sc.get("archetype_id") or sc.get("archetype"),
+            settings=settings,
+            source_strategy_id=eff_slot,
+        )
+        if not ev_ok:
+            return False, ev_reason
+    return True, f"rr_ratio={rr:.2f} >= {min_rr:.2f} (valid)"
+
+
+def evaluate_paper_fallback_spread_to_tp(
+    *,
+    symbol: str,
+    sizing: Any | None,
+    settings: dict[str, Any] | None,
+    source_strategy_id: str | None,
+    decision_source: str | None,
+    skip_reason: str,
+) -> tuple[bool, str]:
+    """Check paper-mode fallback spread/TP ratio for Council orders when broker feed is offline."""
+    if sizing is not None and is_macro_council_source(source_strategy_id, decision_source):
+        from monika.domain.execution.market_friction import default_friction_for_symbol
+        from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+        spec = get_instrument_spec(symbol)
+        if spec is None or spec.pip_size <= 0:
+            return False, f"Paper spread-to-TP check failed: missing spec for {symbol} (fail-closed)"
+        est_cost = float(default_friction_for_symbol(symbol)["spread_pips"]) * float(spec.pip_size)
+        ok_r, msg_r = validate_council_spread_to_tp(
+            spread_cost=est_cost,
+            sizing=sizing,
+            settings=settings,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
+        )
+        if not ok_r:
+            return False, msg_r
+    return True, skip_reason

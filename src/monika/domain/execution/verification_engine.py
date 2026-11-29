@@ -17,8 +17,11 @@ from monika.core.config.risk_defaults import (
     DEFAULT_MAX_CONFLUENCE_SCORE,
     DEFAULT_MIN_RR_RATIO,
 )
+from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
 from monika.core.risk.quant_scorecard import (
     evaluate_analysis_scorecard,
+    extract_macro_council_scorecard,
+    is_macro_council_source,
     is_quantitative_source,
 )
 
@@ -163,6 +166,20 @@ class EvidenceFirstVerifier:
                         f"ASSERT_3: Stop Loss distance ({sl_dist_pips:.1f} pips) is below minimum ({self.minimum_sl_pips:.1f} pips)."
                     )
 
+        source_strategy_id = signal.get("source_strategy_id")
+        decision_source = str(signal.get("decision_source") or "").lower()
+        is_council_signal = is_macro_council_source(source_strategy_id, decision_source)
+        eff_min_rr = (
+            float(
+                resolve_effective_min_rr(
+                    self.settings,
+                    source_strategy_id=str(source_strategy_id or decision_source or ""),
+                )
+            )
+            if is_council_signal
+            else self.min_rr_ratio
+        )
+
         # 4. Take Profit Validity, Directional Geometry & R:R
         if (
             not math.isnan(take_profit)
@@ -182,8 +199,8 @@ class EvidenceFirstVerifier:
             tp_dist = abs(take_profit - entry_price)
             if sl_dist > 0:
                 rr = tp_dist / sl_dist
-                if rr < self.min_rr_ratio:
-                    violations.append(f"ASSERT_4: R:R ratio ({rr:.2f}) is below minimum ({self.min_rr_ratio}).")
+                if rr < eff_min_rr:
+                    violations.append(f"ASSERT_4: R:R ratio ({rr:.2f}) is below minimum ({eff_min_rr}).")
 
         # 4b. Risk-Per-Trade Ceiling Check (when risk fields are attached to signal)
         raw_risk_pct = signal.get("risk_percent", signal.get("risk_pct"))
@@ -216,7 +233,6 @@ class EvidenceFirstVerifier:
                 violations.append("ASSERT_5: Invalidation condition missing or too vague (minimum 10 characters).")
 
         # 6. Confidence Score
-        decision_source = str(signal.get("decision_source") or "").lower()
         is_edge_signal = is_quantitative_source(decision_source)
         min_confidence = self.min_edge_confidence if is_edge_signal else 0.50
         if not math.isfinite(confidence) or confidence < min_confidence:
@@ -225,7 +241,7 @@ class EvidenceFirstVerifier:
             )
 
         # 6b. Scorecard requirement: quantitative signals need an explicit scorecard,
-        # LLM signals need the confluence/priced-in scorecard, concordant signals accept either.
+        # macro_regime_council signals need macro_council_scorecard, LLM signals need confluence/priced-in.
         scorecard = signal.get("quant_scorecard")
         if isinstance(scorecard, str):
             try:
@@ -242,23 +258,32 @@ class EvidenceFirstVerifier:
             if isinstance(raw_factors, dict):
                 scorecard = raw_factors.get("quant_scorecard")
 
+        council_scorecard = extract_macro_council_scorecard(signal)
         scorecard_ok, scorecard_reason = evaluate_analysis_scorecard(
             decision_source=decision_source,
             quant_scorecard=scorecard if isinstance(scorecard, dict) else None,
             confluence_score=signal.get("confluence_score"),
             priced_in_score=signal.get("priced_in_score"),
             min_confidence=self.min_edge_confidence,
-            min_rr_ratio=self.min_rr_ratio,
+            min_rr_ratio=eff_min_rr,
             min_confluence=int(signal.get("min_confluence") or getattr(self, "min_confluence", 4)),
+            macro_council_scorecard=council_scorecard,
         )
         if not scorecard_ok:
             violations.append(f"ASSERT_6b: {scorecard_reason}")
         elif isinstance(scorecard, dict) and scorecard.get("direction"):
             if str(scorecard.get("direction", "")).lower() != decision.lower():
                 violations.append("ASSERT_6b: quant_scorecard direction does not match the order direction.")
+        elif is_council_signal and isinstance(council_scorecard, dict) and council_scorecard.get("direction"):
+            if str(council_scorecard.get("direction", "")).lower() != decision.lower():
+                violations.append("ASSERT_6b: macro_council_scorecard direction does not match the order direction.")
 
-        # 7. Confluence Score (LLM Stage 2 signals require 0-20 confluence scorecard, quantitative edge signals are exempted)
-        if not is_edge_signal and not (isinstance(scorecard, dict) and scorecard.get("valid") is True):
+        # 7. Confluence Score (LLM Stage 2 signals require 0-20 confluence scorecard, quantitative/council signals are exempted)
+        if (
+            not is_edge_signal
+            and not is_council_signal
+            and not (isinstance(scorecard, dict) and scorecard.get("valid") is True)
+        ):
             min_conf = float(signal.get("min_confluence") or getattr(self, "min_confluence", 4))
             if confluence_score < min_conf:
                 violations.append(

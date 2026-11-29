@@ -7,6 +7,12 @@ from dataclasses import dataclass, replace
 import math
 from typing import Any
 
+from monika.domain.market._global_council_specs import (
+    GLOBAL_COUNCIL_INSTRUMENT_DEFS,
+    GLOBAL_G10_USD_RATES_EXTRA,
+    GLOBAL_GROUP_MAP,
+)
+
 
 @dataclass
 class InstrumentSpec:
@@ -272,6 +278,7 @@ G10_USD_RATES: dict[str, float] = {
     "CAD": 1.35,  # USD/CAD
     "CHF": 0.88,  # USD/CHF
     "JPY": 150.0,  # USD/JPY
+    **GLOBAL_G10_USD_RATES_EXTRA,
 }
 
 KNOWN_FX_CURRENCIES: frozenset[str] = frozenset(G10_USD_RATES.keys()) | {"USD"}
@@ -286,6 +293,9 @@ DEFAULT_INSTRUMENTS["SOLUSD"] = InstrumentSpec(
     lot_step=0.01,
     digits=2,
 )
+
+for _csym, _cdef in GLOBAL_COUNCIL_INSTRUMENT_DEFS.items():
+    DEFAULT_INSTRUMENTS.setdefault(_csym, InstrumentSpec(symbol=_csym, **_cdef))
 
 DEFAULT_GROUP_MAP: dict[str, str] = {
     "EURUSD": "USD_MAJORS",
@@ -320,6 +330,7 @@ DEFAULT_GROUP_MAP: dict[str, str] = {
     "BTC": "CRYPTO",
     "ETH": "CRYPTO",
     "SOL": "CRYPTO",
+    **GLOBAL_GROUP_MAP,
 }
 
 DEFAULT_GROUP_CAPS: dict[str, float] = {
@@ -329,6 +340,7 @@ DEFAULT_GROUP_CAPS: dict[str, float] = {
     "INDICES": 0.15,
     "ENERGY": 0.15,
     "CRYPTO": 0.20,
+    "FX_CROSSES": 0.25,
 }
 
 
