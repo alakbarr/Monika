@@ -479,7 +479,7 @@
 - **Path**: [`src/monika/core/config/atomic_writer.py`](src/monika/core/config/atomic_writer.py)
 - **Classes**:
   - `class AtomicConfigWriter`: Safely updates or writes YAML configuration files atomically without destroying comments.
-    - `__init__(config_path: str)`
+    - `__init__(config_path: Optional[str])`
     - `update_setting(dot_key: str, value: Any) -> bool` - *Instance method to update a single dotted key path atomically, preserving comments.*
     - `backup(path: Union[str, Path], max_backups: int) -> Path | None` - *Creates a timestamped backup of the target config file in a 'backups' subdirectory.*
     - `write(path: Union[str, Path], data: dict[str, Any]) -> Path` - *Atomically writes full data dict to YAML path using temporary file and atomic replace.*

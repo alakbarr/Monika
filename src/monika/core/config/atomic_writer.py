@@ -53,15 +53,20 @@ class AtomicConfigWriter:
                 time.sleep(initial_delay * (2**attempt))
         os.replace(src, dst)
 
-    def __init__(self, config_path: str = "config/settings.yaml"):
+    def __init__(self, config_path: Optional[str] = None):
         self.config_path = config_path
 
-    def update_setting(self, dot_key: str, value: Any) -> bool:
-        """Instance method to update a single dotted key path atomically, preserving comments."""
-        from monika.core.paths import get_repo_root
+    def _resolve_target_path(self) -> Path:
+        from monika.core.paths import get_config_dir, get_repo_root
 
+        if self.config_path is None:
+            return get_config_dir() / "settings.yaml"
         p = Path(self.config_path)
-        target_path = p if p.is_absolute() else (get_repo_root() / p)
+        return p if p.is_absolute() else (get_repo_root() / p)
+
+    def update_setting(self, dot_key: str, value: Any, *, validate: bool = False) -> bool:
+        """Instance method to update a single dotted key path atomically, preserving comments."""
+        target_path = self._resolve_target_path()
 
         parts = dot_key.split(".")
         curr_delta: dict[str, Any] = {}
@@ -85,6 +90,17 @@ class AtomicConfigWriter:
                     except ValueError:
                         logging.getLogger("monika.suppressed").debug("suppressed")
         temp[parts[-1]] = val
+
+        if validate:
+            from monika.core.config.schemas import TradingAgentConfig
+            from monika.core.config.settings import _deep_merge
+
+            existing: dict[str, Any] = {}
+            if target_path.exists():
+                raw_loaded = yaml.safe_load(target_path.read_text(encoding="utf-8"))
+                if isinstance(raw_loaded, dict):
+                    existing = raw_loaded
+            TradingAgentConfig.model_validate(_deep_merge(existing, curr_delta))
 
         self.update_in_place(target_path, curr_delta, create_backup=True)
         logger.info(f"[AtomicConfigWriter] Atomically updated {dot_key} = {val} in {target_path} (comments preserved)")
@@ -270,7 +286,8 @@ class AtomicConfigWriter:
 
         if target.exists():
             with open(target, encoding="utf-8") as f:
-                doc = ryaml.load(f) or {}
+                loaded_doc = ryaml.load(f)
+                doc = loaded_doc if isinstance(loaded_doc, dict) else {}
         else:
             doc = {}
 

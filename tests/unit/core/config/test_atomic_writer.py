@@ -166,3 +166,34 @@ app:
     assert "${DB_PASS}" in raw_text
     assert "Monika-Renamed" in raw_text
     assert "secret123" not in raw_text
+
+
+def test_atomic_writer_default_respects_monika_config_dir_and_validate(tmp_path: Path, monkeypatch):
+    import pytest
+    import yaml
+    from pydantic import ValidationError
+
+    cfg_dir = tmp_path / "isolated_cfg"
+    cfg_dir.mkdir()
+    monkeypatch.setenv("MONIKA_CONFIG_DIR", str(cfg_dir))
+
+    writer = AtomicConfigWriter()
+    assert writer._resolve_target_path() == cfg_dir / "settings.yaml"
+
+    # validate=True creates file cleanly when nonexistent and rejects invalid schema
+    assert writer.update_setting("trading.cost_mode", "standard", validate=True) is True
+    loaded = yaml.safe_load((cfg_dir / "settings.yaml").read_text(encoding="utf-8"))
+    assert loaded["trading"]["cost_mode"] == "standard"
+
+    # Existing non-dict YAML handled safely when validate=True
+    non_dict_yaml = tmp_path / "non_dict.yaml"
+    non_dict_yaml.write_text("- item1\n", encoding="utf-8")
+    w_nd = AtomicConfigWriter(str(non_dict_yaml))
+    assert w_nd.update_setting("app_name", "Monika", validate=True) is True
+
+    # Existing valid YAML + valid update passes validate=True
+    assert writer.update_setting("trading.risk.risk_percent_per_trade", "1.5", validate=True) is True
+
+    # Unknown nested field rejected by extra="forbid" when validate=True
+    with pytest.raises(ValidationError):
+        writer.update_setting("trading.risk.bogus_field_xyz", "1.0", validate=True)

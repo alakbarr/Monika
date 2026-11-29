@@ -1010,36 +1010,72 @@ async def test_system_info_trading_and_position_mgmt(monkeypatch: pytest.MonkeyP
     assert (await system_info.RestartMT5ServiceHandler().execute({}, None))["status"] == "SUCCESS"
     monkeypatch.setattr(asyncio, "sleep", orig_sleep)
 
+    monkeypatch.setattr(aw_mod, "AtomicConfigWriter", lambda: SimpleNamespace(update_setting=lambda k, v: True))
     assert (
         await system_info.UpdateConfigParameterHandler().execute({}, None, executor=SimpleNamespace(is_admin=False))
     )["status"] == "REJECTED"
     assert (await system_info.UpdateConfigParameterHandler().execute({}, None))["status"] == "ERROR"
-    assert (await system_info.UpdateConfigParameterHandler().execute({"key": "a.b"}, None))["status"] == "ERROR"
-    assert (await system_info.UpdateConfigParameterHandler().execute({"key": "risk_per_trade_pct", "value": 99}, None))[
+    assert (await system_info.UpdateConfigParameterHandler().execute({"key": "trading.cost_mode"}, None))[
         "status"
-    ] == "REJECTED"
+    ] == "ERROR"
     assert (
-        await system_info.UpdateConfigParameterHandler().execute({"key": "risk_per_trade_pct", "value": 0.01}, None)
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.risk.risk_percent_per_trade", "value": 99}, None
+        )
     )["status"] == "REJECTED"
     assert (
         await system_info.UpdateConfigParameterHandler().execute(
-            {"key": "risk_per_trade_pct", "value": "nan_str"}, None
+            {"key": "trading.risk.risk_percent_per_trade", "value": 0.01}, None
         )
-    )["status"] in ("ERROR", "FAILED", "SUCCESS")
-
-    monkeypatch.setattr(aw_mod, "AtomicConfigWriter", lambda: SimpleNamespace(update_setting=lambda k, v: True))
-    ex_cfg = SimpleNamespace(settings={"a": "not_a_dict"})
+    )["status"] == "REJECTED"
     assert (
-        await system_info.UpdateConfigParameterHandler().execute({"key": "a.b.c", "value": 1}, None, executor=ex_cfg)
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.risk.risk_percent_per_trade", "value": "nan_str"}, None
+        )
+    )["status"] == "REJECTED"
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.risk.risk_percent_per_trade", "value": float("nan")}, None
+        )
+    )["status"] == "REJECTED"
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.risk.risk_percent_per_trade", "value": True}, None
+        )
+    )["status"] == "REJECTED"
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute({"key": "paper_trading.enabled", "value": False}, None)
+    )["status"] == "REJECTED"
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute({"key": "security.quarantine_days", "value": 0}, None)
+    )["status"] == "REJECTED"
+    assert (await system_info.UpdateConfigParameterHandler().execute({"key": "unknown_root_xyz", "value": 1}, None))[
+        "status"
+    ] == "REJECTED"
+
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.cost_mode", "value": "standard"}, None
+        )
+    )["status"] == "SUCCESS"
+    ex_cfg = SimpleNamespace(settings={"trading": "not_a_dict"})
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.cost_mode", "value": "standard"}, None, executor=ex_cfg
+        )
     )["status"] == "SUCCESS"
     monkeypatch.setattr(aw_mod, "AtomicConfigWriter", lambda: SimpleNamespace(update_setting=lambda k, v: False))
-    assert (await system_info.UpdateConfigParameterHandler().execute({"key": "x", "value": 1}, None))[
-        "status"
-    ] == "FAILED"
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.cost_mode", "value": "standard"}, None
+        )
+    )["status"] == "FAILED"
     monkeypatch.setattr(aw_mod, "AtomicConfigWriter", lambda: (_ for _ in ()).throw(RuntimeError("cfg err")))
-    assert (await system_info.UpdateConfigParameterHandler().execute({"key": "x", "value": 1}, None))[
-        "status"
-    ] == "ERROR"
+    assert (
+        await system_info.UpdateConfigParameterHandler().execute(
+            {"key": "trading.cost_mode", "value": "standard"}, None
+        )
+    )["status"] == "ERROR"
 
     # Market session & regime
     class FakeMacroH:

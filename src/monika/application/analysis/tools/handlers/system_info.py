@@ -9,6 +9,7 @@ Direct execution without circular trampolines.
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -352,39 +353,89 @@ async def handle_update_config_parameter(
     val = args.get("value")
     reason = args.get("reason", "Updated via chat tool")
     if not key:
-        return {"status": "ERROR", "error": "Parameter 'key' is required (e.g. 'trading.risk.risk_per_trade_pct')."}
+        return {"status": "ERROR", "error": "Parameter 'key' is required (e.g. 'trading.risk.risk_percent_per_trade')."}
     if val is None:
         return {"status": "ERROR", "error": "Parameter 'value' is required."}
 
-    # Safety ceiling clamps to prevent reckless configuration
+    normalized_key = str(key).strip().lower()
+
+    # Fail-closed guard: chat tools may never weaken live/paper or security boundaries
+    forbidden_exact = {
+        "paper_trading.enabled",
+        "trading.paper_trading.enabled",
+        "trading.force_live_override",
+        "execution.force_live_override",
+        "execution.ibkr.allow_live_ports",
+    }
+    if normalized_key in forbidden_exact or normalized_key.startswith("security."):
+        return {
+            "status": "REJECTED",
+            "error": f"Perubahan parameter keselamatan '{key}' tidak diizinkan melalui chat tool (fail-closed).",
+            "key": key,
+        }
+
+    # Safety ceiling clamps to prevent reckless configuration (canonical + legacy aliases)
     SAFE_LIMITS = {
+        "risk_percent_per_trade": (0.1, 3.0),
         "risk_per_trade_pct": (0.1, 3.0),
+        "ai_council_risk_percent_per_trade": (0.1, 3.0),
+        "max_daily_drawdown_percent": (1.0, 10.0),
         "max_daily_drawdown_pct": (1.0, 10.0),
+        "daily_drawdown_limit": (1.0, 10.0),
+        "max_weekly_drawdown_percent": (1.0, 20.0),
         "max_drawdown_pct": (1.0, 15.0),
+        "max_concurrent_positions": (1, 25),
         "max_open_trades": (1, 10),
         "max_daily_loss": (1.0, 10.0),
+        "max_portfolio_heat_pct": (1.0, 20.0),
+        "max_lot_per_symbol": (0.01, 100.0),
     }
-    normalized_key = key.lower()
     for limit_k, (min_v, max_v) in SAFE_LIMITS.items():
         if limit_k in normalized_key:
+            if isinstance(val, bool):
+                return {
+                    "status": "REJECTED",
+                    "error": f"Nilai boolean '{val}' tidak valid untuk parameter numerik '{key}' (fail-closed).",
+                    "key": key,
+                }
             try:
                 num_v = float(val)
-                if num_v > max_v:
-                    return {
-                        "status": "REJECTED",
-                        "error": f"Nilai {val} melampaui batas batas aman maksimum ({max_v}) untuk '{key}'. Pembatasan safety fortress menolak perubahan ini.",
-                        "key": key,
-                        "ceiling": max_v,
-                    }
-                if num_v < min_v:
-                    return {
-                        "status": "REJECTED",
-                        "error": f"Nilai {val} berada di bawah batas minimum ({min_v}) untuk '{key}'.",
-                        "key": key,
-                        "floor": min_v,
-                    }
             except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                return {
+                    "status": "REJECTED",
+                    "error": f"Nilai '{val}' bukan angka valid untuk '{key}' (fail-closed).",
+                    "key": key,
+                }
+            if not math.isfinite(num_v):
+                return {
+                    "status": "REJECTED",
+                    "error": f"Nilai non-finite '{val}' ditolak untuk '{key}' (fail-closed).",
+                    "key": key,
+                }
+            if num_v > max_v:
+                return {
+                    "status": "REJECTED",
+                    "error": f"Nilai {val} melampaui batas batas aman maksimum ({max_v}) untuk '{key}'. Pembatasan safety fortress menolak perubahan ini.",
+                    "key": key,
+                    "ceiling": max_v,
+                }
+            if num_v < min_v:
+                return {
+                    "status": "REJECTED",
+                    "error": f"Nilai {val} berada di bawah batas minimum ({min_v}) untuk '{key}'.",
+                    "key": key,
+                    "floor": min_v,
+                }
+
+    from monika.core.config.key_validator import validate_config_key
+
+    key_err = validate_config_key(str(key).strip())
+    if key_err:
+        return {
+            "status": "REJECTED",
+            "error": key_err,
+            "key": key,
+        }
 
     try:
         from monika.core.config.atomic_writer import AtomicConfigWriter
