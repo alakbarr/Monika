@@ -221,7 +221,7 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     assert StrategyProfileService.resolve_profile_id("c13") == "hybrid_optimal"
 
     profiles = StrategyProfileService.list_profiles()
-    assert len(profiles) == 5
+    assert len(profiles) == 6
     spec = StrategyProfileService.get_profile("hybrid_optimal")
     assert spec.decision_mode == "hybrid"
     assert spec.auto_execute_min_confluence == 12

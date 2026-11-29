@@ -15,9 +15,12 @@ from typing import Any
 
 QUANT_SCORECARD_KEY = "quant_scorecard"
 QUANT_SCORECARD_VERSION = 1
+MACRO_COUNCIL_SCORECARD_KEY = "macro_council_scorecard"
+MACRO_COUNCIL_SCORECARD_VERSION = 1
 
 _QUANT_DECISION_SOURCES = ("edge_registry",)
 AI_DISCRETIONARY_SLOT = "ai_confluence"
+MACRO_COUNCIL_SLOT = "macro_regime_council"
 _AI_DECISION_SOURCES = frozenset(
     {
         "llm_stage2",
@@ -30,17 +33,29 @@ _AI_DECISION_SOURCES = frozenset(
 )
 
 
+def is_macro_council_source(
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+) -> bool:
+    """Return True when a proposal belongs to the isolated Macro-Regime Archetype Council."""
+    src = str(source_strategy_id or "").strip().lower()
+    dec = str(decision_source or "").strip().lower()
+    return src == MACRO_COUNCIL_SLOT or dec == MACRO_COUNCIL_SLOT
+
+
 def resolve_effective_strategy_slot(
     source_strategy_id: str | None,
     decision_source: str | None = None,
 ) -> str | None:
     """Resolve canonical slot ownership for duplicate, cooldown, and hedging guards.
 
-    Discretionary AI analyses map to the single canonical ``"ai_confluence"``
-    slot even when historical DB rows left ``source_strategy_id=None`` or stored
-    an arbitrary playbook label, while unknown/manual ``(None, None)`` rows
+    Macro-Regime Council trades resolve to their dedicated ``"macro_regime_council"``
+    slot before classic ``_AI_DECISION_SOURCES`` collapse. Classic discretionary AI
+    analyses map to ``"ai_confluence"``, while unknown/manual ``(None, None)`` rows
     return ``None`` so callers fail closed as a symbol-wide blocker.
     """
+    if is_macro_council_source(source_strategy_id, decision_source):
+        return MACRO_COUNCIL_SLOT
     dec = str(decision_source or "").strip().lower()
     if dec in _AI_DECISION_SOURCES and not is_quantitative_source(dec) and not is_concordant_source(dec):
         return AI_DISCRETIONARY_SLOT
@@ -55,8 +70,17 @@ def is_ai_discretionary_source(
     source_strategy_id: str | None = None,
     decision_source: str | None = None,
 ) -> bool:
-    """Return True when the trade resolves to the canonical AI discretionary slot."""
+    """Return True strictly for the classic ``ai_confluence`` discretionary AI slot."""
     return resolve_effective_strategy_slot(source_strategy_id, decision_source) == AI_DISCRETIONARY_SLOT
+
+
+def is_quant_brier_exempt_source(
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+) -> bool:
+    """Return True for any AI-originated slot that must never pollute Quant Brier weights."""
+    slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
+    return slot in (AI_DISCRETIONARY_SLOT, MACRO_COUNCIL_SLOT)
 
 
 def find_conflicting_exposure_row(
@@ -120,9 +144,12 @@ def evaluate_analysis_scorecard(
     min_confidence: float,
     min_rr_ratio: float,
     min_confluence: int,
+    macro_council_scorecard: dict[str, Any] | None = None,
+    source_strategy_id: str | None = None,
 ) -> tuple[bool, str]:
     """Single source of truth for the analysis scorecard requirement.
 
+    * Macro-Regime Council sources must carry a verified ``macro_council_scorecard``.
     * Quantitative sources must carry an explicit, valid ``quant_scorecard``.
     * LLM sources must carry the equivalent LLM scorecard (confluence + priced-in).
     * Concordant sources accept either one, because the analysis may originate
@@ -131,6 +158,13 @@ def evaluate_analysis_scorecard(
     """
     source = str(decision_source or "").strip().lower()
     label = source or "analysis"
+
+    if is_macro_council_source(source_strategy_id, source):
+        ok, reason = validate_macro_council_scorecard(
+            macro_council_scorecard,
+            min_rr_ratio=min_rr_ratio,
+        )
+        return (True, reason) if ok else (False, f"{label}: {reason}")
 
     if is_quantitative_source(source):
         ok, reason = validate_quant_scorecard(
@@ -369,19 +403,145 @@ def validate_quant_scorecard(
     )
 
 
+_COUNCIL_REQUIRED_FIELDS = (
+    "strategy_id",
+    "asset_class",
+    "archetype_id",
+    "direction",
+    "judge_decision",
+    "judge_tier",
+    "judge_tier_mult",
+    "rr_ratio",
+    "hard_veto",
+    "hallucination_count",
+    "score_drift",
+    "ev_positive",
+    "scorecard_version",
+)
+
+
+def extract_macro_council_scorecard(analysis: Any) -> dict[str, Any] | None:
+    """Extract persisted ``macro_council_scorecard`` dict from ``AssetAnalysis.confluence_factors_json``."""
+    raw = (
+        analysis.get("confluence_factors_json")
+        if isinstance(analysis, dict)
+        else getattr(analysis, "confluence_factors_json", None)
+    )
+    if isinstance(raw, dict):
+        parsed: Any = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except TypeError, ValueError, json.JSONDecodeError:
+            return None
+    else:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    sc = parsed.get(MACRO_COUNCIL_SCORECARD_KEY)
+    return sc if isinstance(sc, dict) else None
+
+
+def build_macro_council_scorecard(
+    *,
+    asset_class: str,
+    archetype_id: str,
+    direction: str,
+    judge_decision: str,
+    judge_tier: str,
+    judge_tier_mult: float,
+    entry_price: Any,
+    stop_loss: Any,
+    take_profit: Any,
+    hard_veto: bool,
+    hallucination_count: int,
+    score_drift: int,
+    ev_positive: bool,
+    trailing_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Construct canonical persisted scorecard for ``macro_regime_council`` trades."""
+    rr_val = _risk_reward(entry_price, stop_loss, take_profit, direction)
+    payload: dict[str, Any] = {
+        "strategy_id": MACRO_COUNCIL_SLOT,
+        "asset_class": str(asset_class).strip(),
+        "archetype_id": str(archetype_id).strip().upper(),
+        "direction": str(direction).strip().lower(),
+        "judge_decision": str(judge_decision).strip().upper(),
+        "judge_tier": str(judge_tier).strip().upper(),
+        "judge_tier_mult": round(float(judge_tier_mult), 4),
+        "rr_ratio": rr_val,
+        "hard_veto": bool(hard_veto),
+        "hallucination_count": int(hallucination_count),
+        "score_drift": int(score_drift),
+        "ev_positive": bool(ev_positive),
+        "scorecard_version": MACRO_COUNCIL_SCORECARD_VERSION,
+    }
+    if isinstance(trailing_override, dict):
+        payload["trailing_override"] = dict(trailing_override)
+    return payload
+
+
+def validate_macro_council_scorecard(
+    scorecard: dict[str, Any] | None,
+    *,
+    min_rr_ratio: float,
+) -> tuple[bool, str]:
+    """Fail-closed validation of ``macro_council_scorecard`` against zero-hallucination & EV invariants."""
+    if not isinstance(scorecard, dict):
+        return False, "macro_council_scorecard missing or malformed; execution blocked."
+    missing = [key for key in _COUNCIL_REQUIRED_FIELDS if key not in scorecard]
+    if missing:
+        return False, f"macro_council_scorecard missing required fields: {', '.join(missing)}."
+    if int(scorecard.get("scorecard_version") or 0) != MACRO_COUNCIL_SCORECARD_VERSION:
+        return False, "macro_council_scorecard version is unsupported; execution blocked."
+    if str(scorecard.get("strategy_id") or "").strip().lower() != MACRO_COUNCIL_SLOT:
+        return False, "macro_council_scorecard strategy_id mismatch; execution blocked."
+    if str(scorecard.get("direction") or "").strip().lower() not in ("buy", "sell"):
+        return False, "macro_council_scorecard has no actionable direction; execution blocked."
+    if str(scorecard.get("judge_decision") or "").strip().upper() != "EXECUTE":
+        return False, "macro_council_scorecard judge_decision is not EXECUTE; execution blocked."
+    if scorecard.get("hard_veto") is not False:
+        return False, "macro_council_scorecard hard_veto is active; execution blocked."
+    if int(scorecard.get("hallucination_count") or 0) != 0 or int(scorecard.get("score_drift") or 0) != 0:
+        return False, "macro_council_scorecard failed zero-hallucination/zero-drift check; execution blocked."
+    if scorecard.get("ev_positive") is not True:
+        return False, "macro_council_scorecard ev_positive is not True; execution blocked."
+    tier_mult = _finite_float(scorecard.get("judge_tier_mult"))
+    if tier_mult is None or not (0.50 <= tier_mult <= 1.00):
+        return False, "macro_council_scorecard judge_tier_mult out of bounds [0.50, 1.00]; execution blocked."
+    rr_ratio = _finite_float(scorecard.get("rr_ratio"))
+    if rr_ratio is None or rr_ratio < float(min_rr_ratio):
+        return (
+            False,
+            f"macro_council_scorecard R:R {rr_ratio} < {float(min_rr_ratio):.2f}; execution blocked.",
+        )
+    return True, (
+        f"macro_council_scorecard_ok(arch={scorecard.get('archetype_id')}, "
+        f"tier={scorecard.get('judge_tier')}, rr={rr_ratio:.2f})"
+    )
+
+
 __all__ = [
     "AI_DISCRETIONARY_SLOT",
+    "MACRO_COUNCIL_SCORECARD_KEY",
+    "MACRO_COUNCIL_SCORECARD_VERSION",
+    "MACRO_COUNCIL_SLOT",
     "QUANT_SCORECARD_KEY",
     "QUANT_SCORECARD_VERSION",
     "attach_quant_scorecard",
+    "build_macro_council_scorecard",
     "build_quant_scorecard",
     "evaluate_analysis_scorecard",
     "extract_confluence_factors",
+    "extract_macro_council_scorecard",
     "extract_quant_scorecard",
     "find_conflicting_exposure_row",
     "is_ai_discretionary_source",
     "is_concordant_source",
+    "is_macro_council_source",
+    "is_quant_brier_exempt_source",
     "is_quantitative_source",
     "resolve_effective_strategy_slot",
+    "validate_macro_council_scorecard",
     "validate_quant_scorecard",
 ]

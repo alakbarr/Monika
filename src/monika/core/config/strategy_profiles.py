@@ -27,6 +27,7 @@ from monika.core.config.risk_defaults import (
 logger = logging.getLogger("TradingAgent.Config.StrategyProfiles")
 
 DecisionMode = Literal["ai_only", "hybrid", "quant_profile"]
+AIEngineMode = Literal["classic_confluence", "macro_regime_council"]
 
 
 class _UnsetSentinel:
@@ -55,6 +56,7 @@ class StrategyProfileSpec:
     quant_universe_file: str | None = None
     aliases: tuple[str, ...] = field(default_factory=tuple)
     auto_execute_min_confluence: int | None = None
+    ai_engine: AIEngineMode = "classic_confluence"
 
 
 DEFAULT_QUANT_SLOT_DECAY_12: list[float] = [
@@ -96,7 +98,55 @@ CLASSIC_ASSET_UNIVERSE: list[str] = [
     "BTCUSD",
     "XBRUSD",
 ]
+MACRO_COUNCIL_35_UNIVERSE: list[str] = [
+    "US500",
+    "US100",
+    "US30",
+    "JP225",
+    "DE30",
+    "UK100",
+    "EU50",
+    "FR40",
+    "AU200",
+    "HK50",
+    "XAUUSD",
+    "XAGUSD",
+    "XAUEUR",
+    "XAUGBP",
+    "XAGEUR",
+    "XTIUSD",
+    "XBRUSD",
+    "BTCUSD",
+    "ETHUSD",
+    "AUDCAD",
+    "AUDCHF",
+    "AUDJPY",
+    "AUDNZD",
+    "CADJPY",
+    "CHFJPY",
+    "EURAUD",
+    "EURCAD",
+    "EURJPY",
+    "EURNZD",
+    "GBPAUD",
+    "GBPCAD",
+    "GBPCHF",
+    "GBPJPY",
+    "GBPNZD",
+    "NZDJPY",
+]
 US_EQUITIES_303_UNIVERSE_FILE = "config/universes/us_equities_303.json"
+
+_COUNCIL_RESET_RISK_KEYS: tuple[str, ...] = (
+    "index_ibs_max_concurrent",
+    "ai_council_max_concurrent",
+    "ai_council_risk_percent_per_trade",
+    "ai_council_use_judge_tier_sizing",
+    "strategy_min_rr_overrides",
+    "max_spread_to_tp_ratio",
+    "group_position_limits",
+    "index_overlap_policy",
+)
 
 KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
     "asia_brk_metals",
@@ -357,6 +407,88 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
         aliases=("hybrid", "c13", "balanced_hybrid", "hybrid_c13", "fortress", "hybrid_fortress"),
         auto_execute_min_confluence=12,
     ),
+    "hybrid_macro_council": StrategyProfileSpec(
+        profile_id="hybrid_macro_council",
+        label="Hybrid Macro Council — Quant CORE-2 + 8-Agent Macro-Regime AI (OPT-A)",
+        short_name="Hybrid Macro Council",
+        description=(
+            "Parallel Hybrid Fortress (OPT-A): OOS-proven Quant CORE-2 (303 US Equities Connors RSI(2) + "
+            "US100/US500/US30 Index IBS) paired with 8-Agent Macro-Regime Archetype Council "
+            "(35 symbols across 5 non-correlated asset pillars, zero-lookahead H1/H4/D1 archetypes, "
+            "pure CAP8 + JudgeTier 0.40% risk, quant_priority_exclusive on US3 indices)."
+        ),
+        decision_mode="hybrid",
+        expected_trades_per_year="~1,100 AI + ~87 Quant (~22.7/wk)",
+        expected_win_rate_pct="~81.6% combined (~82.2% AI / ~74.2% Quant)",
+        expected_cagr_pct="not claimed (7Y unified OOS + blind WR/PF/MTM-DD verified)",
+        expected_max_dd_pct="~10.8% combined MTM (~11.9% at 1.5x stress)",
+        risk={
+            "risk_percent_per_trade": 1.5,
+            "dynamic_risk_scaling": False,
+            "dynamic_risk_max_pct": 1.5,
+            "max_risk_amount_usd": None,
+            "max_daily_drawdown_percent": 5.0,
+            "daily_drawdown_limit": 5.0,
+            "max_weekly_drawdown_percent": 10.0,
+            "max_portfolio_heat_pct": 14.0,
+            "max_concurrent_positions": 17,
+            "us_equity_max_concurrent": 6,
+            "index_ibs_max_concurrent": 3,
+            "ai_council_max_concurrent": 8,
+            "ai_council_risk_percent_per_trade": 0.40,
+            "ai_council_use_judge_tier_sizing": True,
+            "metals_max_concurrent": 2,
+            "metals_risk_multiplier": 1.0,
+            "ai_risk_multiplier": 1.0,
+            "max_daily_trades": 30,
+            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
+            "strategy_min_rr_overrides": {"macro_regime_council": 0.20},
+            "max_spread_to_tp_ratio": 0.06,
+            "group_position_limits": {
+                "INDICES": 2,
+                "METALS": 2,
+                "ENERGY": 2,
+                "CRYPTO": 2,
+                "FX_CROSSES": 2,
+                "US_EQUITIES": 6,
+                "USD_MAJORS": 3,
+            },
+            "index_overlap_policy": "quant_priority_exclusive",
+            "slot_decay_weights": [1.0, 0.80, 0.65, 0.55, 0.45, 0.40],
+        },
+        strategies={
+            "connors_rsi2_equity": {
+                "enabled": True,
+                "rsi_entry_max": 20.0,
+                "max_hold_trading_days": 8,
+                "min_price_usd": 10.0,
+                "atr_sl_mult": 3.0,
+                "atr_tp_mult": 4.5,
+                "min_atr_pct": 0.03,
+                "max_open_gap_atr": -0.20,
+                "spx_rsi2_max": 35.0,
+                "ranking_mode": "atr_pct",
+            },
+            "asia_brk_metals": {"enabled": False},
+            "metals_donchian_trend": {"enabled": False},
+            "cta_d1_trend": {"enabled": False},
+            "index_ibs_pullback": {
+                "enabled": True,
+                "applicable_symbols": ["US100", "US500", "US30"],
+                "ibs_max": 0.20,
+                "rsi2_max": 20.0,
+                "max_open_gap_atr": 0.50,
+                "sl_atr_mult": 3.0,
+                "tp_rr_mult": 4.0,
+                "max_hold_trading_days": 7,
+            },
+            "london_gold_breakout": {"enabled": False},
+        },
+        asset_universe=list(MACRO_COUNCIL_35_UNIVERSE),
+        quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
+        aliases=("macro_council", "hybrid_council", "council", "council_hybrid"),
+        ai_engine="macro_regime_council",
+    ),
 }
 
 
@@ -394,6 +526,7 @@ class StrategyProfileService:
     def list_profiles() -> list[StrategyProfileSpec]:
         """Return ordered list of all available strategy profiles."""
         return [
+            STRATEGY_PROFILES["hybrid_macro_council"],
             STRATEGY_PROFILES["hybrid_optimal"],
             STRATEGY_PROFILES["profile_a_conservative"],
             STRATEGY_PROFILES["profile_b_optimal"],
@@ -412,6 +545,8 @@ class StrategyProfileService:
         """Construct the atomic configuration update dict for a given profile."""
         spec = cls.get_profile(profile_name)
         risk_patch = copy.deepcopy(spec.risk)
+        for reset_key in _COUNCIL_RESET_RISK_KEYS:
+            risk_patch.setdefault(reset_key, None)
         if not isinstance(max_risk_amount_usd_override, _UnsetSentinel):
             risk_patch["max_risk_amount_usd"] = max_risk_amount_usd_override
 
@@ -423,6 +558,7 @@ class StrategyProfileService:
         trading_patch: dict[str, Any] = {
             "strategy_profile": spec.profile_id,
             "decision_mode": eff_decision_mode,
+            "ai_engine": spec.ai_engine,
             "allow_hedging": False,
             "asset_universe": list(spec.asset_universe),
             "symbols": list(spec.asset_universe),
@@ -526,13 +662,35 @@ class StrategyProfileService:
         return written
 
 
+def get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tuple[str, ...]:
+    """Return active strategy IDs scoped for Paper Graduation under the current profile."""
+    trading = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    if not isinstance(trading, dict):
+        return ()
+    active_prof = str(trading.get("strategy_profile") or "").strip().lower()
+    ai_engine = str(trading.get("ai_engine") or "classic_confluence").strip().lower()
+    decision_mode = str(trading.get("decision_mode") or "ai_only").strip().lower()
+    ids: list[str] = []
+    spec = STRATEGY_PROFILES.get(active_prof)
+    if spec is not None and decision_mode != "ai_only":
+        for sid, scfg in spec.strategies.items():
+            if isinstance(scfg, dict) and scfg.get("enabled", False):
+                ids.append(sid)
+    if ai_engine == "macro_regime_council":
+        ids.append("macro_regime_council")
+    return tuple(dict.fromkeys(ids))
+
+
 __all__ = [
+    "AIEngineMode",
     "DecisionMode",
     "StrategyProfileSpec",
     "KNOWN_BUILTIN_STRATEGY_IDS",
+    "MACRO_COUNCIL_35_UNIVERSE",
     "STRATEGY_PROFILES",
     "StrategyProfileService",
     "QUANT_ASSET_UNIVERSE",
     "CLASSIC_ASSET_UNIVERSE",
     "US_EQUITIES_303_UNIVERSE_FILE",
+    "get_profile_graduation_strategy_ids",
 ]

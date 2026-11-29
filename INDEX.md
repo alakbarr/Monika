@@ -422,6 +422,7 @@
   - `class FlashCrashConfig(SubscriptableConfig)`
   - `class VolatilityParityConfig(SubscriptableConfig)`
   - `class RiskConfig(SubscriptableConfig)`
+    - `validate_council_risk_overrides() -> RiskConfig`
   - `class PaperTradingConfig(SubscriptableConfig)`
   - `class TaskRoleConfig(SubscriptableConfig)`
   - `class SmallRolesAnchorConfig(SubscriptableConfig)`
@@ -608,6 +609,8 @@
     - `list_profiles() -> list[StrategyProfileSpec]` - *Return ordered list of all available strategy profiles.*
     - `build_settings_patch(profile_name: str) -> dict[str, Any]` - *Construct the atomic configuration update dict for a given profile.*
     - `apply_profile(profile_name: str) -> Path` - *Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.*
+- **Top-Level Functions**:
+  - `get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tuple[str, ...]`: Return active strategy IDs scoped for Paper Graduation under the current profile.
 
 ### Folder: `src/monika/core/contracts` <a id="folder-srcmonikacorecontracts"></a>
 
@@ -1094,8 +1097,10 @@
 #### `quant_scorecard.py` - *Explicit, persisted scorecard for quantitative (non-LLM) trade proposals.*
 - **Path**: [`src/monika/core/risk/quant_scorecard.py`](src/monika/core/risk/quant_scorecard.py)
 - **Top-Level Functions**:
+  - `is_macro_council_source(source_strategy_id: str | None, decision_source: str | None) -> bool`: Return True when a proposal belongs to the isolated Macro-Regime Archetype Council.
   - `resolve_effective_strategy_slot(source_strategy_id: str | None, decision_source: str | None) -> str | None`: Resolve canonical slot ownership for duplicate, cooldown, and hedging guards.
-  - `is_ai_discretionary_source(source_strategy_id: str | None, decision_source: str | None) -> bool`: Return True when the trade resolves to the canonical AI discretionary slot.
+  - `is_ai_discretionary_source(source_strategy_id: str | None, decision_source: str | None) -> bool`: Return True strictly for the classic ``ai_confluence`` discretionary AI slot.
+  - `is_quant_brier_exempt_source(source_strategy_id: str | None, decision_source: str | None) -> bool`: Return True for any AI-originated slot that must never pollute Quant Brier weights.
   - `find_conflicting_exposure_row(res_obj: Any) -> Any | None`: Inspect ``(id, source_strategy_id, direction, [decision_source])`` rows for slot/hedging conflicts.
   - `is_quantitative_source(decision_source: str | None) -> bool`: Return True when a decision source is a quantitative (non-LLM) proposal.
   - `is_concordant_source(decision_source: str | None) -> bool`: Return True for the concordant source (LLM and quant agreed).
@@ -1105,10 +1110,14 @@
   - `attach_quant_scorecard(analysis: Any, scorecard: dict[str, Any]) -> None`: Persist a scorecard on an ``AssetAnalysis`` while preserving existing confluence factors.
   - `extract_quant_scorecard(analysis: Any) -> dict[str, Any] | None`: Return the explicit scorecard, or ``None`` when it is missing/malformed.
   - `validate_quant_scorecard(scorecard: dict[str, Any] | None) -> tuple[bool, str]`: Validate an explicit quant scorecard against the canonical risk contract.
+  - `extract_macro_council_scorecard(analysis: Any) -> dict[str, Any] | None`: Extract persisted ``macro_council_scorecard`` dict from ``AssetAnalysis.confluence_factors_json``.
+  - `build_macro_council_scorecard() -> dict[str, Any]`: Construct canonical persisted scorecard for ``macro_regime_council`` trades.
+  - `validate_macro_council_scorecard(scorecard: dict[str, Any] | None) -> tuple[bool, str]`: Fail-closed validation of ``macro_council_scorecard`` against zero-hallucination & EV invariants.
 
 #### `trailing_math.py` - *Shared R-multiple trailing and breakeven stop math across live, paper, and backtest paths.*
 - **Path**: [`src/monika/core/risk/trailing_math.py`](src/monika/core/risk/trailing_math.py)
 - **Top-Level Functions**:
+  - `build_macro_council_exit_override(asset_class: str | None) -> dict[str, Any]`: Return canonical deterministic fixed-horizon exit contract for Macro-Regime Council.
   - `parse_trailing_override(raw: Any) -> dict[str, Any]`: Decode dict/JSON trailing override payload into a normalized dict.
   - `compute_r_ratchet_stop() -> tuple[float | None, str]`: Return a stricter ``(new_sl, reason)`` if an R-multiple BE or ratchet tier triggered.
 

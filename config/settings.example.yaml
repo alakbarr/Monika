@@ -6,6 +6,7 @@ learning:
 trading:
   strategy_profile: ai_only
   decision_mode: ai_only
+  ai_engine: classic_confluence
   allow_hedging: false
   cost_mode: standard
   stage1_self_consistency_enabled: true
@@ -123,8 +124,22 @@ trading:
       BTCUSD: 3500.0
       ETHUSD: 2500.0
       XAUUSD: 150.0
+      XAGUSD: 150.0
+      XAUEUR: 250.0
+      XAUGBP: 250.0
+      XAGEUR: 200.0
       XTIUSD: 150.0
       XBRUSD: 150.0
+      US500: 150.0
+      US100: 350.0
+      US30: 500.0
+      DE30: 350.0
+      UK100: 250.0
+      EU50: 250.0
+      FR40: 250.0
+      JP225: 500.0
+      AU200: 300.0
+      HK50: 800.0
       default: 100.0
     flash_crash:
       enabled: true
@@ -553,17 +568,22 @@ data_sources:
       us_real_gdp: A191RL1Q225SBEA
       eurozone_real_gdp: CLVMNACSCAB1GQEA19
       ecb_total_assets: ECBASSETSW
+      gold_iv: GVZCLS
     update_frequency: daily
   cftc_cot:
     api_url: https://publicreporting.cftc.gov/resource
     report_type: disaggregated_futopt
     markets:
       gold: 088691
+      silver: 084691
       crude_oil: '067651'
       euro_fx: 099741
       british_pound: 096742
       japanese_yen: 097741
       australian_dollar: '232741'
+      canadian_dollar: '090741'
+      swiss_franc: '092741'
+      new_zealand_dollar: '112741'
       bitcoin: '133741'
     update_frequency: weekly
   vix:

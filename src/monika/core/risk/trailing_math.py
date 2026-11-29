@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 AI_R_RATCHET_MODE = "ai_r_ratchet"
+FIXED_HORIZON_MODE = "macro_council_fixed_horizon"
 
 AI_R_RATCHET_OVERRIDE: dict[str, Any] = {
     "mode": AI_R_RATCHET_MODE,
@@ -16,6 +17,22 @@ AI_R_RATCHET_OVERRIDE: dict[str, Any] = {
     "ratchet_lock_r": 1.00,
     "skip_trade_plan": True,
 }
+
+
+def build_macro_council_exit_override(asset_class: str | None = None) -> dict[str, Any]:
+    """Return canonical deterministic fixed-horizon exit contract for Macro-Regime Council."""
+    ac_low = str(asset_class or "").strip().lower()
+    max_hold_hours = 72 if ac_low == "crypto" else 120
+    return {
+        "mode": FIXED_HORIZON_MODE,
+        "max_hold_hours": max_hold_hours,
+        "disabled": True,
+        "exempt_llm_exit_review": True,
+        "exempt_friday_close": True,
+        "exempt_news_close": True,
+        "skip_trade_plan": True,
+    }
+
 
 # Canonical (be_trigger_r, be_lock_r, ratchet_trigger_r, ratchet_lock_r) presets by mode.
 _MODE_R_PRESETS: dict[str, tuple[float, float, float | None, float | None]] = {
@@ -67,6 +84,8 @@ def compute_r_ratchet_stop(
     """
     cfg = override_cfg if isinstance(override_cfg, dict) else {}
     mode = str(cfg.get("mode") or "").strip().lower()
+    if mode == FIXED_HORIZON_MODE or cfg.get("disabled") is True:
+        return None, ""
     preset = _MODE_R_PRESETS.get(mode)
     if preset is None and "be_trigger_r" not in cfg and "ratchet_trigger_r" not in cfg:
         return None, ""

@@ -143,5 +143,34 @@
     "status": "FRESH",
     "evidence_age_days": 1,
     "updated_at": 1795478400.0
+  },
+  {
+    "strategy_id": "macro_regime_council",
+    "symbol": "*",
+    "timeframe": "H1",
+    "data_window_end": "2026-11-24",
+    "gross_return": 1.326,
+    "total_trades": 7590,
+    "avg_position_size": 0.4,
+    "max_concurrent_positions": 8,
+    "breakeven_bps": 6.5,
+    "regime_breakdown": {
+      "ALL": {
+        "regime": "ALL",
+        "sharpe_ratio": 1.45,
+        "win_rate": 0.8217,
+        "profit_factor": 1.185,
+        "trade_count": 7590,
+        "max_drawdown_pct": 7.56,
+        "t_statistic": 4.21,
+        "trades_per_year": 1100.0,
+        "window_days": 2519.0,
+        "annualized_sharpe": 1.45,
+        "is_reliable": true
+      }
+    },
+    "status": "FRESH",
+    "evidence_age_days": 1,
+    "updated_at": 1795478400.0
   }
 ]

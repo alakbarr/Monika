@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from monika.core.config.risk_defaults import (
     DEFAULT_AI_RISK_MULTIPLIER,
@@ -156,6 +156,52 @@ class RiskConfig(SubscriptableConfig):
     slippage_sandbox_enabled: bool | None = True
     min_risk_multiplier_floor: float | None = Field(default=0.20, ge=0.05, le=1.0)
     min_margin_level_pct: float | None = Field(default=200.0, ge=0.0, le=5000.0)
+    index_ibs_max_concurrent: int | None = Field(default=None, ge=0, le=10)
+    ai_council_max_concurrent: int | None = Field(default=None, ge=1, le=14)
+    ai_council_risk_percent_per_trade: float | None = Field(default=None, ge=0.1, le=2.0)
+    ai_council_use_judge_tier_sizing: bool | None = None
+    strategy_min_rr_overrides: dict[str, float] | None = None
+    max_spread_to_tp_ratio: float | None = Field(default=None, gt=0.0, le=0.25)
+    group_position_limits: dict[str, int] | None = None
+    index_overlap_policy: Literal["quant_priority_exclusive", "symbol_exclusive", "slot_scoped"] | None = None
+
+    @model_validator(mode="after")
+    def validate_council_risk_overrides(self) -> RiskConfig:
+        if self.strategy_min_rr_overrides is not None:
+            from monika.core.risk.ev_rr_policy import (
+                EV_RR_ALLOWED_STRATEGIES,
+                MAX_SCOPED_RR_CEILING,
+                MIN_SCOPED_RR_FLOOR,
+                to_positive_decimal,
+            )
+
+            for raw_sid, raw_val in self.strategy_min_rr_overrides.items():
+                sid = str(raw_sid or "").strip().lower()
+                if sid not in EV_RR_ALLOWED_STRATEGIES:
+                    raise ValueError(
+                        f"strategy_min_rr_overrides key '{raw_sid}' is not in EV-positive whitelist "
+                        f"{sorted(EV_RR_ALLOWED_STRATEGIES)}"
+                    )
+                dec_val = to_positive_decimal(raw_val)
+                if dec_val is None or dec_val < MIN_SCOPED_RR_FLOOR or dec_val > MAX_SCOPED_RR_CEILING:
+                    raise ValueError(
+                        f"strategy_min_rr_overrides['{sid}'] must be in "
+                        f"[{MIN_SCOPED_RR_FLOOR}, {MAX_SCOPED_RR_CEILING}], got {raw_val!r}"
+                    )
+        if self.group_position_limits is not None:
+            for grp, cap in self.group_position_limits.items():
+                if cap < 0 or cap > 50:
+                    raise ValueError(f"group_position_limits['{grp}'] must be int in [0, 50], got {cap!r}")
+        return self
+
+    @field_validator("group_position_limits", mode="before")
+    @classmethod
+    def _reject_bool_group_position_limits(cls, val: Any) -> Any:
+        if isinstance(val, dict):
+            for grp, cap in val.items():
+                if isinstance(cap, bool):
+                    raise ValueError(f"group_position_limits['{grp}'] cannot be bool (got {cap!r})")
+        return val
 
 
 class PaperTradingConfig(SubscriptableConfig):
@@ -521,6 +567,7 @@ class MT5Config(SubscriptableConfig):
 class TradingConfig(SubscriptableConfig):
     strategy_profile: str | None = Field(default="ai_only")
     decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="ai_only")
+    ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default="classic_confluence")
     allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
     cost_mode: str | None = "standard"
     stage1_self_consistency_enabled: bool | None = True
