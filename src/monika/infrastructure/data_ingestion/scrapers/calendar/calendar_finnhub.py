@@ -84,7 +84,7 @@ class FinnhubCalendarScraper:
     @classmethod
     def _record_403(cls) -> None:
         cls._endpoint_403_detected = True
-        cls._endpoint_403_until = time.time() + 1800.0
+        cls._endpoint_403_until = time.time() + 21600.0
 
     def fetch_today_events(self) -> List[CalendarEvent]:
         """Mengambil berita ekonomi hari ini sampai days_ahead secara sinkron."""
@@ -119,7 +119,7 @@ class FinnhubCalendarScraper:
                 status, _, body = fetch_public_url_sync(req_url, timeout_seconds=15.0)
                 if status == 403:
                     self._record_403()
-                    logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 30m")
+                    logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 6h")
                     return []
 
                 if status == 429:
@@ -234,7 +234,7 @@ class FinnhubCalendarScraper:
                 status, _, body = await factory.fetch_public_url(req_url, timeout_seconds=15.0)
                 if status == 403:
                     self._record_403()
-                    logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 30m")
+                    logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 6h")
                     return []
 
                 if status == 429:

@@ -376,3 +376,37 @@ class TestTwitterWatchScraper:
             asyncio.run(captured_routes[0](r_tel))
         r_css.abort.assert_awaited_once_with("blockedbyclient")
         r_tel.abort.assert_awaited_once_with("blockedbyclient")
+
+    def test_mask_session_filename_and_masked_logs(self, tmp_path, caplog):
+        import logging
+        from monika.infrastructure.data_ingestion.scrapers.social.twitter_watch import _mask_session_filename
+
+        assert (
+            _mask_session_filename("data/sessions/twitter_session_aswandarauf.json") == "twitter_session_***rauf.json"
+        )
+        assert _mask_session_filename("twitter_session_ok.json") == "twitter_session_***.json"
+        assert _mask_session_filename("twitter_session_1234.json") == "twitter_session_***.json"
+        assert _mask_session_filename("twitter_session_12345.json") == "twitter_session_***2345.json"
+        assert _mask_session_filename("custom_acct.json") == "***acct.json"
+        assert _mask_session_filename("foo.json") == "***.json"
+
+        s1 = tmp_path / "twitter_session_aswandarauf.json"
+        s1.write_text('[{"name": "auth_token", "value": "expired", "domain": ".twitter.com"}]', encoding="utf-8")
+        ctrl, fake_page, _ctx, _batches, _clear = _make_playwright_twitter(
+            page_url="https://x.com/i/flow/login", wait_side_effect=TimeoutError("no articles")
+        )
+        fake_page.url = "https://x.com/i/flow/login"
+        scraper = TwitterWatchScraper()
+        _setup_scraper_dirs(scraper, tmp_path)
+        scraper.rotation_state_file.write_text(json.dumps({"available": [str(s1)], "used": []}), encoding="utf-8")
+        with (
+            caplog.at_level(logging.INFO, logger="TradingAgent.TwitterScraper"),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.get_playwright_browser_controller",
+                return_value=ctrl,
+            ),
+        ):
+            caplog.clear()
+            asyncio.run(scraper.afetch_latest_tweets())
+        assert "aswandarauf" not in caplog.text
+        assert "twitter_session_***rauf.json" in caplog.text

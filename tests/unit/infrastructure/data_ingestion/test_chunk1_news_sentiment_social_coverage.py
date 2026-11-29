@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import shutil
 import sys
@@ -74,9 +75,12 @@ async def test_rss_wrappers_and_rba_full_coverage(monkeypatch: pytest.MonkeyPatc
         b"</channel></rss>"
     )
 
+    async_uas: list[str] = []
+
     async def _fake_fetch(
         url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
     ) -> tuple[int, dict[str, str], bytes]:
+        async_uas.append(headers.get("User-Agent", ""))
         return 200, {}, rss_xml
 
     monkeypatch.setattr(
@@ -85,10 +89,31 @@ async def test_rss_wrappers_and_rba_full_coverage(monkeypatch: pytest.MonkeyPatc
         lambda: SimpleNamespace(fetch_public_url=_fake_fetch),
     )
     rba = rss_rba.RbaRssScraper()
+    assert rba.primary_ua == rss_base._FALLBACK_UA
+    assert rba.fallback_ua == rss_base._DEFAULT_UA
     async_items = await rba.afetch_news(limit=10)
     assert len(async_items) == 2
+    assert async_uas == [rss_base._FALLBACK_UA, rss_base._FALLBACK_UA]
     async_single = await rba.afetch_news(limit=5, feed_url="https://www.rba.gov.au/rss/rss-cb-speeches.xml")
     assert len(async_single) == 2
+
+    # RBA 403 on primary curl UA falls back to _DEFAULT_UA (async + sync)
+    async_403_uas: list[str] = []
+
+    async def _fake_rba_403(
+        url: str, headers: dict[str, str], timeout_seconds: float, **_kw: object
+    ) -> tuple[int, dict[str, str], bytes]:
+        ua = headers.get("User-Agent", "")
+        async_403_uas.append(ua)
+        return (200, {}, rss_xml) if ua == rss_base._DEFAULT_UA else (403, {}, b"")
+
+    monkeypatch.setattr(
+        rss_base.HttpClientFactory,
+        "get_instance",
+        lambda: SimpleNamespace(fetch_public_url=_fake_rba_403),
+    )
+    assert len(await rba.afetch_news(limit=5, feed_url="https://www.rba.gov.au/rss/rss-cb-speeches.xml")) == 2
+    assert async_403_uas == [rss_base._FALLBACK_UA, rss_base._DEFAULT_UA]
 
     fake_feed = SimpleNamespace(
         status=200,
@@ -98,10 +123,17 @@ async def test_rss_wrappers_and_rba_full_coverage(monkeypatch: pytest.MonkeyPatc
             {"title": "Speech", "link": "https://rba.gov.au/2"},
         ],
     )
-    fake_feedparser = SimpleNamespace(parse=lambda *a, **kw: fake_feed)
+    sync_uas: list[str] = []
+
+    def _fake_parse(*a: object, **kw: object) -> object:
+        sync_uas.append(str(kw.get("agent", "")))
+        return fake_feed
+
+    fake_feedparser = SimpleNamespace(parse=_fake_parse)
     monkeypatch.setitem(sys.modules, "feedparser", fake_feedparser)
     sync_items = rba.fetch_news(limit=10)
     assert len(sync_items) == 2
+    assert sync_uas == [rss_base._FALLBACK_UA, rss_base._FALLBACK_UA]
     sync_single = rba.fetch_news(limit=5, feed_url="https://www.rba.gov.au/rss/rss-cb-speeches.xml")
     assert len(sync_single) == 2
 
@@ -744,7 +776,7 @@ def test_stealth_helpers_profile_reaper_full_coverage(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
-    db_session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    db_session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
     try:
@@ -1198,7 +1230,11 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             await mfb.fetch()
 
         curl_state["mode"] = "http_200"
-        with monkeypatch.context() as mp_nob:
+        with (
+            caplog.at_level(logging.INFO, logger=myfxbook_sentiment.logger.name),
+            monkeypatch.context() as mp_nob,
+        ):
+            caplog.clear()
             mp_nob.setattr(
                 myfxbook_sentiment,
                 "get_playwright_browser_controller",
@@ -1206,6 +1242,7 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             )
             res_curl = await mfb.fetch()
             assert res_curl["ratios"]["EURUSD"]["long_percent"] == 65.0
+            assert "MyFxBook sentiment fetched via curl_cffi: 1 pairs in " in caplog.text
 
         # Clear fresh DB entry before testing SSRF and fallback paths
         existing_mfb = (
@@ -1238,7 +1275,10 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             "get_playwright_browser_controller",
             lambda: _make_pw_fetch_ctrl(AsyncMock(return_value=mfb_good_html)),
         )
-        assert mfb.fetch_sync()["ratios"]["EURUSD"]["long_percent"] == 60.0
+        with caplog.at_level(logging.INFO, logger=myfxbook_sentiment.logger.name):
+            caplog.clear()
+            assert mfb.fetch_sync()["ratios"]["EURUSD"]["long_percent"] == 60.0
+            assert "MyFxBook sentiment fetched via playwright: 1 pairs in " in caplog.text
 
         monkeypatch.setattr(
             myfxbook_sentiment,

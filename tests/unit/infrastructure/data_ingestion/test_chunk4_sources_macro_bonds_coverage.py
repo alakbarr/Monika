@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import runpy
 import sys
 import threading
@@ -837,7 +838,7 @@ async def test_cbw_and_cftc_cot_full_coverage(db_session, monkeypatch: pytest.Mo
 
 @pytest.mark.asyncio
 async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
-    db_session, monkeypatch: pytest.MonkeyPatch
+    db_session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     try:
         sim_now = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -1062,10 +1063,16 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
                 "get_instance",
                 lambda: SimpleNamespace(get_public_session=lambda: _ret(td_sess)),
             )
-            a1 = await ms.fetch_and_store_treasury_auction("10Y", when_issued_yield=4.26)
-            assert a1["regime"] == "STRONG_DEMAND"
-            for _ in range(3):
-                assert (await ms.fetch_and_store_treasury_auction("10Y"))["status"] == "unavailable"
+            with caplog.at_level(logging.INFO, logger=market_stress_auction_fetcher.logger.name):
+                caplog.clear()
+                a1 = await ms.fetch_and_store_treasury_auction("10Y", when_issued_yield=4.26)
+                assert a1["regime"] == "STRONG_DEMAND"
+                assert "Indirect=70.0%" in caplog.text
+                caplog.clear()
+                for _ in range(3):
+                    assert (await ms.fetch_and_store_treasury_auction("10Y"))["status"] == "unavailable"
+                assert "Indirect=N/A" in caplog.text
+                assert "Indirect=None%" not in caplog.text
             assert (await ms.fetch_and_store_treasury_auction("10Y", indirect_bidder_pct=50.0))[
                 "status"
             ] == "unavailable"

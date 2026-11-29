@@ -115,8 +115,9 @@ class MarketStressAuctionFetcher:
                                         )
                                     except Exception:
                                         logging.getLogger("monika.suppressed").debug("suppressed")
+                                ind_display = f"{ind_pct}%" if ind_pct is not None else "N/A"
                                 logger.info(
-                                    f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_pct}%"
+                                    f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_display}"
                                 )
             except Exception as e:
                 err_msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__

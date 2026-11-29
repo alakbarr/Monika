@@ -282,3 +282,83 @@ class TestFedWatchScraper:
             asyncio.run(captured_routes[0](r_tel))
         r_css.abort.assert_awaited_once_with("blockedbyclient")
         r_tel.abort.assert_awaited_once_with("blockedbyclient")
+
+    def test_lazy_fallback_policy_rate_and_lkg_cache(self, monkeypatch):
+        import monika.core.config.settings as settings_mod
+
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+
+        html_with_current = """
+        <html><table>
+          <tr><th>TARGET RATE</th><th>PROBABILITY</th><th>1D</th><th>1W</th><th>1M</th></tr>
+          <tr><td>4.50-4.75 (Current)</td><td>100.0%</td><td></td><td></td><td></td></tr>
+        </table></html>
+        """
+        mock_frame = MagicMock()
+        mock_frame.url = "https://quikstrike.net/tool"
+        mock_frame.locator = MagicMock(
+            side_effect=lambda sel: _FakeLocator(count=1, text="Dec 16, 2026") if "ctrl0" in sel else _FakeLocator()
+        )
+        mock_frame.evaluate = AsyncMock(return_value=False)
+        mock_frame.content = AsyncMock(return_value=html_with_current)
+        ctrl, _page = _make_playwright_fedwatch(frame=mock_frame)
+
+        db_spy = MagicMock()
+        cfg_spy = MagicMock(return_value={})
+        monkeypatch.setattr(settings_mod, "_LKG_SETTINGS_CACHE", {})
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.get_playwright_browser_controller",
+                return_value=ctrl,
+            ),
+            patch("monika.infrastructure.database.db.get_session", db_spy),
+            patch("monika.core.config.settings.get_settings", cfg_spy),
+        ):
+            meetings = FedWatchScraper().fetch_probabilities()
+        assert len(meetings) == 1
+        assert db_spy.call_count == 0
+        assert cfg_spy.call_count == 0
+
+        # When (Current) is absent across 2 meetings, fallback policy rate is queried ONCE with read_only=True
+        html_no_current = """
+        <html><table>
+          <tr><th>TARGET RATE</th><th>PROBABILITY</th><th>1D</th><th>1W</th><th>1M</th></tr>
+          <tr><td>4.50-4.75</td><td>100.0%</td><td></td><td></td><td></td></tr>
+        </table></html>
+        """
+        mock_frame.locator = MagicMock(
+            side_effect=lambda sel: (
+                _FakeLocator(count=1, text="Dec 16, 2026")
+                if "ctrl0" in sel
+                else (_FakeLocator(count=1, text="Jan 27, 2027") if "ctrl1" in sel else _FakeLocator())
+            )
+        )
+        mock_frame.content = AsyncMock(return_value=html_no_current)
+        ctrl2, _page2 = _make_playwright_fedwatch(frame=mock_frame)
+
+        class _NoDbCM:
+            async def __aenter__(self):
+                raise RuntimeError("no db")
+
+            async def __aexit__(self, *_a):
+                return False
+
+        db_spy_ro = MagicMock(return_value=_NoDbCM())
+        monkeypatch.setattr(settings_mod, "_LKG_SETTINGS_CACHE", {"macro": {"fed_funds_rate": 4.75}})
+        cfg_spy2 = MagicMock(side_effect=AssertionError("should use _LKG_SETTINGS_CACHE"))
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.get_playwright_browser_controller",
+                return_value=ctrl2,
+            ),
+            patch("monika.infrastructure.database.db.get_session", db_spy_ro),
+            patch("monika.core.config.settings.get_settings", cfg_spy2),
+        ):
+            scraper2 = FedWatchScraper()
+            scraper2.max_meetings = 2
+            meetings2 = scraper2.fetch_probabilities()
+        assert len(meetings2) == 2
+        db_spy_ro.assert_called_once_with(read_only=True)
+        assert cfg_spy2.call_count == 0
+        assert meetings2[0].current_rate_ref == 0.05
+        assert meetings2[1].current_rate_ref == 0.05

@@ -48,6 +48,20 @@ def set_default_twitter_quarantine_ttl_hours(hours: int) -> None:
     _DEFAULT_QUARANTINE_TTL_HOURS = max(1, int(hours))
 
 
+def _mask_session_filename(session_file: str) -> str:
+    """Mask account identifiers in Twitter session filenames before logging."""
+    p = Path(session_file)
+    stem = p.stem
+    suffix = p.suffix
+    prefix = "twitter_session_"
+    if stem.startswith(prefix):
+        acct = stem[len(prefix) :]
+        masked = f"***{acct[-4:]}" if len(acct) > 4 else "***"
+        return f"{prefix}{masked}{suffix}"
+    masked = f"***{stem[-4:]}" if len(stem) > 4 else "***"
+    return f"{masked}{suffix}"
+
+
 def _parse_iso_dt(iso_string: str) -> Optional[datetime]:
     try:
         dt = datetime.fromisoformat(str(iso_string).replace("Z", "+00:00"))
@@ -211,7 +225,7 @@ class TwitterWatchScraper:
         quarantined[session_file] = clock.now().isoformat()
         self.quarantined_file.parent.mkdir(parents=True, exist_ok=True)
         self.quarantined_file.write_bytes(fast_json.dumps_bytes(quarantined))
-        logger.warning(f"Quarantined session (6h TTL): {Path(session_file).name}")
+        logger.warning(f"Quarantined session (6h TTL): {_mask_session_filename(session_file)}")
 
     def _pick_session(self) -> Optional[str]:
         all_sessions = [str(p) for p in self.session_dir.glob("twitter_session*.json") if "poisoned" not in p.name]
@@ -285,7 +299,7 @@ class TwitterWatchScraper:
                 return None
             return norm
         except Exception as e:
-            logger.error(f"Error loading cookies from {Path(session_file).name}: {type(e).__name__}")
+            logger.error(f"Error loading cookies from {_mask_session_filename(session_file)}: {type(e).__name__}")
             return None
 
     @staticmethod
@@ -355,12 +369,14 @@ class TwitterWatchScraper:
                         if hasattr(context, "add_cookies"):
                             await context.add_cookies(cookies)
 
-                        logger.info(f"Navigating to Twitter/X list via Playwright ({Path(session_file).name})...")
+                        logger.info(
+                            f"Navigating to Twitter/X list via Playwright ({_mask_session_filename(session_file)})..."
+                        )
                         await page.goto(target_url, wait_until="domcontentloaded", timeout=20000)
 
                         if await self._is_login_wall(page):
                             logger.warning(
-                                f"Session {Path(session_file).name} expired/unauthorized. Quarantining 6h..."
+                                f"Session {_mask_session_filename(session_file)} expired/unauthorized. Quarantining 6h..."
                             )
                             self._mark_quarantined(session_file)
                             continue
@@ -373,12 +389,12 @@ class TwitterWatchScraper:
                         except Exception:
                             if await self._is_login_wall(page):
                                 logger.warning(
-                                    f"Session {Path(session_file).name} redirected to login after hydration. Quarantining 6h..."
+                                    f"Session {_mask_session_filename(session_file)} redirected to login after hydration. Quarantining 6h..."
                                 )
                                 self._mark_quarantined(session_file)
                                 continue
                             logger.warning(
-                                f"No articles rendered with session {Path(session_file).name}; trying next session if available..."
+                                f"No articles rendered with session {_mask_session_filename(session_file)}; trying next session if available..."
                             )
 
                     if not self.had_rendered_articles:

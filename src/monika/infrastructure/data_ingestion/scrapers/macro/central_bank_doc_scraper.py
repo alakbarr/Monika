@@ -10,14 +10,17 @@ Persists records to `central_bank_documents` table.
 """
 
 import asyncio
+from datetime import datetime, timezone
+import io
 import logging
 import re
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+import urllib.parse
 
 import aiohttp
 import lxml.etree as lxml_etree
 import lxml.html as lxml_html
+import pypdf
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -156,16 +159,34 @@ def _extract_ecb_paragraphs(doc_html: str) -> List[str]:
     return [p for p in raw_paras if len(p) > 50]
 
 
+_BOJ_NOISE_MARKERS = ("Location", "Guide Map", "Visiting the Bank", "Copyright", "Site Map")
+
+
 def _extract_boj_link(html: str) -> Optional[str]:
     doc = _parse_cb_doc_html(html)
     if doc is None:
         return None
     for a in doc.xpath(".//a[@href]"):
-        href = a.get("href") or ""
+        href = (a.get("href") or "").strip()
+        if not href:
+            continue
+        lower_href = href.lower()
+        clean_href = lower_href.split("?", 1)[0].split("#", 1)[0]
+        if clean_href.endswith(("index.htm", "index.html")):
+            continue
+        if not clean_href.endswith((".pdf", ".htm")):
+            continue
+        if clean_href.startswith(("http://", "https://", "/")) and "/en/mopo/" not in clean_href:
+            continue
         txt = "".join(a.itertext()).strip().lower()
-        if href and ("statement on monetary policy" in txt or "state_" in href) and href.endswith(".htm"):
+        if "statement on monetary policy" in txt or "state_" in lower_href:
             return href
     return None
+
+
+def _filter_boj_lines(raw_text: str) -> List[str]:
+    raw_lines = [line.strip() for line in raw_text.splitlines() if len(line.strip()) > 35]
+    return [line for line in raw_lines if not any(k in line for k in _BOJ_NOISE_MARKERS)]
 
 
 def _extract_boj_paragraphs(doc_html: str) -> List[str]:
@@ -174,12 +195,19 @@ def _extract_boj_paragraphs(doc_html: str) -> List[str]:
         return []
     mains = doc.xpath(".//main")
     container = mains[0] if mains else doc
-    raw_lines = [line.strip() for line in "".join(container.itertext()).splitlines() if len(line.strip()) > 35]
-    return [
-        line
-        for line in raw_lines
-        if not any(k in line for k in ["Location", "Guide Map", "Visiting the Bank", "Copyright", "Site Map"])
-    ]
+    return _filter_boj_lines("".join(container.itertext()))
+
+
+def _extract_boj_pdf_paragraphs(pdf_bytes: bytes) -> List[str]:
+    """Extract clean policy statement paragraphs from BOJ PDF bytes; fail closed with [] on invalid data."""
+    if not pdf_bytes:
+        return []
+    try:
+        reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+        raw_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    except Exception:
+        return []
+    return _filter_boj_lines(raw_text)
 
 
 class CentralBankDocScraper:
@@ -440,46 +468,58 @@ class CentralBankDocScraper:
                 target_link = await asyncio.to_thread(_extract_boj_link, html)
 
                 if target_link:
-                    if target_link.startswith("/"):
-                        target_link = "https://www.boj.or.jp" + target_link
+                    if not target_link.lower().startswith(("http://", "https://")):
+                        target_link = urllib.parse.urljoin(boj_url, target_link)
 
-                    doc_html = await fetch_with_retry(
-                        target_link,
-                        headers=headers,
-                        response_type="text",
-                        timeout=15,
-                        max_retries=2,
-                        session=session_pool,
-                    )
-                    if doc_html and isinstance(doc_html, str):
-                        paragraphs = await asyncio.to_thread(_extract_boj_paragraphs, doc_html)
+                    paragraphs: List[str] = []
+                    clean_target = target_link.lower().split("?", 1)[0].split("#", 1)[0]
+                    if clean_target.endswith(".pdf"):
+                        status, _, pdf_bytes = await HttpClientFactory.get_instance().fetch_public_url(
+                            target_link,
+                            headers=headers,
+                            max_bytes=5 * 1024 * 1024,
+                            timeout_seconds=15.0,
+                        )
+                        if status == 200 and pdf_bytes:
+                            paragraphs = await asyncio.to_thread(_extract_boj_pdf_paragraphs, pdf_bytes)
+                    else:
+                        doc_html = await fetch_with_retry(
+                            target_link,
+                            headers=headers,
+                            response_type="text",
+                            timeout=15,
+                            max_retries=2,
+                            session=session_pool,
+                        )
+                        if doc_html and isinstance(doc_html, str):
+                            paragraphs = await asyncio.to_thread(_extract_boj_paragraphs, doc_html)
 
-                        if paragraphs:
-                            tone_score, key_phrases = self._analyze_tone_polarity(paragraphs)
-                            logger.info(f"Live scraped BOJ {doc_type}: {len(paragraphs)} paragraphs from {target_link}")
+                    if paragraphs:
+                        tone_score, key_phrases = self._analyze_tone_polarity(paragraphs)
+                        logger.info(f"Live scraped BOJ {doc_type}: {len(paragraphs)} paragraphs from {target_link}")
 
-                            boj_date = _normalize_meeting_date(None)
-                            date_match = re.search(r"(\d{8})", target_link) or re.search(r"(\d{6})", target_link)
-                            if date_match:
-                                try:
-                                    ds = date_match.group(1)
-                                    if len(ds) == 8:
-                                        boj_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
-                                    else:
-                                        boj_date = datetime.strptime(ds, "%y%m%d").replace(tzinfo=timezone.utc)
-                                except Exception:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                        boj_date = _normalize_meeting_date(None)
+                        date_match = re.search(r"(\d{8})", target_link) or re.search(r"(\d{6})", target_link)
+                        if date_match:
+                            try:
+                                ds = date_match.group(1)
+                                if len(ds) == 8:
+                                    boj_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
+                                else:
+                                    boj_date = datetime.strptime(ds, "%y%m%d").replace(tzinfo=timezone.utc)
+                            except Exception:
+                                logging.getLogger("monika.suppressed").debug("suppressed")
 
-                            return await self._persist_document_record(
-                                bank="BOJ",
-                                doc_type=doc_type,
-                                meeting_date=boj_date,
-                                title=f"Bank of Japan Statement on Monetary Policy",
-                                source_url=target_link,
-                                paragraphs=paragraphs,
-                                tone_score=tone_score,
-                                key_phrases=key_phrases,
-                            )
+                        return await self._persist_document_record(
+                            bank="BOJ",
+                            doc_type=doc_type,
+                            meeting_date=boj_date,
+                            title="Bank of Japan Statement on Monetary Policy",
+                            source_url=target_link,
+                            paragraphs=paragraphs,
+                            tone_score=tone_score,
+                            key_phrases=key_phrases,
+                        )
             except Exception as e:
                 logger.debug(f"BoJ year {year} scrape failed: {e}")
 

@@ -102,10 +102,19 @@ def _find_child_text(parent: object, names: tuple[str, ...]) -> str:
 class RssBaseScraper:
     """RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, and async pooled fetching."""
 
-    def __init__(self, source_name: str, feed_url: str, headless: bool = True, timeout: float = 15.0):
+    def __init__(
+        self,
+        source_name: str,
+        feed_url: str,
+        headless: bool = True,
+        timeout: float = 15.0,
+        user_agent: Optional[str] = None,
+    ):
         self.source_name = source_name
         self.feed_url = feed_url
         self.timeout = timeout
+        self.primary_ua = user_agent or _DEFAULT_UA
+        self.fallback_ua = _DEFAULT_UA if self.primary_ua == _FALLBACK_UA else _FALLBACK_UA
 
     def _sanitize_text(self, value: str) -> str:
         if not value:
@@ -202,7 +211,7 @@ class RssBaseScraper:
         try:
             status, _, body = await factory.fetch_public_url(
                 target_url,
-                headers={"User-Agent": _DEFAULT_UA, "Accept": "*/*"},
+                headers={"User-Agent": self.primary_ua, "Accept": "*/*"},
                 timeout_seconds=self.timeout,
                 use_conditional_cache=True,
             )
@@ -210,7 +219,7 @@ class RssBaseScraper:
                 logger.info(f"RSS {self.source_name} got 403, retrying with fallback UA...")
                 status, _, body = await factory.fetch_public_url(
                     target_url,
-                    headers={"User-Agent": _FALLBACK_UA, "Accept": "*/*"},
+                    headers={"User-Agent": self.fallback_ua, "Accept": "*/*"},
                     timeout_seconds=self.timeout,
                     use_conditional_cache=True,
                 )
@@ -264,8 +273,8 @@ class RssBaseScraper:
             logger.info(f"Fetching RSS feed from {self.source_name}...")
             feed = feedparser.parse(
                 validated_url,
-                agent=_DEFAULT_UA,
-                request_headers={"User-Agent": _DEFAULT_UA, "Accept": "*/*"},
+                agent=self.primary_ua,
+                request_headers={"User-Agent": self.primary_ua, "Accept": "*/*"},
                 handlers=[_TimeoutHandler(self.timeout)],
             )
             status = getattr(feed, "status", None)
@@ -273,8 +282,8 @@ class RssBaseScraper:
                 logger.info(f"RSS {self.source_name} got 403, retrying with fallback UA...")
                 feed = feedparser.parse(
                     validated_url,
-                    agent=_FALLBACK_UA,
-                    request_headers={"User-Agent": _FALLBACK_UA, "Accept": "*/*"},
+                    agent=self.fallback_ua,
+                    request_headers={"User-Agent": self.fallback_ua, "Accept": "*/*"},
                     handlers=[_TimeoutHandler(self.timeout)],
                 )
                 status = getattr(feed, "status", None)

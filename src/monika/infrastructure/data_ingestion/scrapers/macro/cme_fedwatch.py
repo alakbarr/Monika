@@ -233,7 +233,7 @@ class FedWatchScraper:
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import InterestRate, SystemConfig
 
-            async with get_session() as session:
+            async with get_session(read_only=True) as session:
                 res = await session.execute(
                     select(InterestRate.rate_percent)
                     .where(InterestRate.bank.ilike("%FED%"))
@@ -255,9 +255,10 @@ class FedWatchScraper:
             logger.debug(f"[FedWatch] Could not fetch policy rate from DB: {e}")
 
         try:
-            from monika.core.config.settings import get_settings
+            import monika.core.config.settings as settings_mod
 
-            settings = get_settings()
+            cached_settings = settings_mod._LKG_SETTINGS_CACHE
+            settings = cached_settings if cached_settings else settings_mod.get_settings()
             macro_cfg = settings.get("macro") if isinstance(settings, dict) else getattr(settings, "macro", None)
             if macro_cfg:
                 cfg_rate = (
@@ -361,7 +362,8 @@ class FedWatchScraper:
                             )
                         return []
 
-                    fallback_rate = await self._aget_fallback_policy_rate()
+                    fallback_rate: Optional[float] = None
+                    fallback_loaded = False
                     for i in range(self.max_meetings):
                         if getattr(self, "is_closed", False):
                             break
@@ -384,6 +386,9 @@ class FedWatchScraper:
                                 await target_tab.click(timeout=5000)
                                 await self._wait_for_quikstrike_settled(frame, timeout=3.0)
                                 html = str((await frame.content()) or "")
+                                if "(Current)" not in html and not fallback_loaded:
+                                    fallback_rate = await self._aget_fallback_policy_rate()
+                                    fallback_loaded = True
                                 meeting = await asyncio.to_thread(
                                     _parse_fedwatch_meeting_html, html, meeting_date, fallback_rate
                                 )

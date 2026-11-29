@@ -13,6 +13,7 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import re
+import time
 from typing import Any, Optional
 
 import lxml.html as lxml_html
@@ -130,6 +131,7 @@ class MyFxBookSentimentFetcher:
 
     async def _fetch_via_curl_cffi(self) -> Optional[dict]:
         """Try SSRF-safe curl_cffi HTTP-first extraction before booting dormant Chromium."""
+        started = time.perf_counter()
         async with CurlCffiClient(impersonate="chrome") as client:
             status, _, body = await client.fetch_public_url(
                 self.url,
@@ -149,11 +151,15 @@ class MyFxBookSentimentFetcher:
         if not ratios:
             logger.info("MyFxBook curl_cffi returned empty ratios (WAF/JS challenge); falling back to dormant browser.")
             return None
+        logger.info(
+            "MyFxBook sentiment fetched via curl_cffi: %d pairs in %.2fs", len(ratios), time.perf_counter() - started
+        )
         return {"source": "myfxbook", "ratios": ratios, "fetched_at": clock.now().isoformat()}
 
     async def _afetch_via_browser(self) -> dict:
         """Fetch MyFxBook sentiment HTML via consolidated stealth Playwright controller."""
         try:
+            started = time.perf_counter()
             logger.info("Fetching MyFxBook Sentiment via stealth Playwright fallback...")
             controller = get_playwright_browser_controller()
             html = await controller.fetch_page(
@@ -163,6 +169,11 @@ class MyFxBookSentimentFetcher:
             )
             ratios = await asyncio.to_thread(self._parse_html, html)
             if ratios:
+                logger.info(
+                    "MyFxBook sentiment fetched via playwright: %d pairs in %.2fs",
+                    len(ratios),
+                    time.perf_counter() - started,
+                )
                 return {"source": "myfxbook", "ratios": ratios, "fetched_at": clock.now().isoformat()}
             logger.warning("All MyFxBook extraction methods failed or returned empty")
             return {"error": "All MyFxBook extraction methods failed or returned empty"}

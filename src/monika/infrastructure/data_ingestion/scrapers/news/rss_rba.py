@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Sequence, Set as AbstractSet
 from typing import List, Optional
 
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews
-from monika.infrastructure.data_ingestion.scrapers.news.rss_base import RssBaseScraper
+from monika.infrastructure.data_ingestion.scrapers.news.rss_base import _FALLBACK_UA, RssBaseScraper
 
 
 class RbaRssScraper(RssBaseScraper):
@@ -18,6 +18,7 @@ class RbaRssScraper(RssBaseScraper):
         super().__init__(
             source_name="rba_official",
             feed_url="https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
+            user_agent=_FALLBACK_UA,
         )
         self.feed_urls = [
             "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",

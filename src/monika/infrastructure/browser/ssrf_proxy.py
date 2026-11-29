@@ -384,6 +384,8 @@ class SSRFEnforcingProxy:
                 await self._send_status(client_writer, "431 Request Header Fields Too Large")
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
+        except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError, ConnectionAbortedError) as exc:
+            logger.debug(f"[SSRFProxy] Peer closed connection before request completed: {exc}")
         except Exception as exc:
             logger.warning(f"[SSRFProxy] Upstream proxy error: {exc}")
             try:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -218,7 +219,7 @@ async def _send_raw_to_proxy(port: int, payload: bytes, *, send_eof: bool = Fals
 
 
 @pytest.mark.asyncio
-async def test_ssrf_proxy_http_smuggling_connect_and_forwarding() -> None:
+async def test_ssrf_proxy_http_smuggling_connect_and_forwarding(caplog: pytest.LogCaptureFixture) -> None:
     proxy = SSRFEnforcingProxy(require_auth=True, allowed_ports={80, 443})
     port = await proxy.start()
     token = base64.b64encode(f"{proxy.username}:{proxy.password}".encode("utf-8")).decode("ascii")
@@ -424,6 +425,22 @@ async def test_ssrf_proxy_http_smuggling_connect_and_forwarding() -> None:
 
         fake_reader.readuntil = AsyncMock(side_effect=RuntimeError("boom"))
         await proxy._handle_client_inner(fake_reader, err_writer)
+
+        # Normal peer disconnect errors log at DEBUG and never write 502 Bad Gateway
+        no_502_writer = MagicMock()
+        no_502_writer.write = MagicMock()
+        no_502_writer.drain = AsyncMock()
+        no_502_writer.close = MagicMock()
+        with caplog.at_level(logging.DEBUG, logger="TradingAgent.Infrastructure.Browser.SSRFProxy"):
+            caplog.clear()
+            fake_reader.readuntil = AsyncMock(side_effect=asyncio.IncompleteReadError(b"", 10))
+            await proxy._handle_client_inner(fake_reader, no_502_writer)
+            fake_reader.readuntil = AsyncMock(side_effect=ConnectionResetError("peer reset"))
+            await proxy._handle_client_inner(fake_reader, no_502_writer)
+        no_502_writer.write.assert_not_called()
+        debug_msgs = [r for r in caplog.records if "Peer closed connection before request completed" in r.message]
+        assert len(debug_msgs) == 2
+        assert all(r.levelno == logging.DEBUG for r in debug_msgs)
 
         # _read_bounded_fixed_body(0) & remote_writer.close() error inside finally
         assert await proxy._read_bounded_fixed_body(MagicMock(), 0) == b""

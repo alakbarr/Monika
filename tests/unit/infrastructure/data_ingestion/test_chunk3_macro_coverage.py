@@ -749,6 +749,82 @@ async def test_central_bank_doc_scraper_full_coverage(db_session, monkeypatch: p
         mp.setattr(central_bank_doc_scraper, "fetch_with_retry", _boj_nodate_save)
         assert (await cb.fetch_live_document("BOJ", "STATEMENT")) is not None
 
+        # BOJ PDF statement support (_extract_boj_link, _extract_boj_pdf_paragraphs, _scrape_live_boj PDF & 404)
+        import io
+        import pypdf
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        def _build_boj_pdf(line_text: str) -> bytes:
+            writer = pypdf.PdfWriter()
+            page = writer.add_blank_page(width=300, height=300)
+            font_obj = DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type1"),
+                    NameObject("/BaseFont"): NameObject("/Helvetica"),
+                }
+            )
+            page[NameObject("/Resources")] = DictionaryObject(
+                {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font_obj)})}
+            )
+            stream = DecodedStreamObject()
+            stream.set_data(f"BT /F1 12 Tf 10 100 Td ({line_text}) Tj ET".encode("latin1"))
+            page[NameObject("/Contents")] = writer._add_object(stream)
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue()
+
+        boj_pdf_bytes = _build_boj_pdf(
+            "Bank of Japan decided to maintain the target interest rate unchanged at this meeting."
+        )
+        assert central_bank_doc_scraper._extract_boj_pdf_paragraphs(b"") == []
+        assert central_bank_doc_scraper._extract_boj_pdf_paragraphs(b"not-a-pdf") == []
+        extracted_pdf = central_bank_doc_scraper._extract_boj_pdf_paragraphs(boj_pdf_bytes)
+        assert len(extracted_pdf) == 1 and "Bank of Japan decided" in extracted_pdf[0]
+
+        boj_index_mix = (
+            '<a href="">Empty</a>'
+            '<a href="/en/mopo/mpmdeci/mpr_2026/index.htm">Statement on Monetary Policy</a>'
+            '<a href="/en/mopo/mpmdeci/mpr_2026/note.txt">Statement on Monetary Policy</a>'
+            '<a href="/mopo/mpmdeci/mpr_2026/k261030a.pdf">Statement on Monetary Policy</a>'
+            '<a href="/en/mopo/mpmdeci/mpr_2026/m261030.htm">Summary of Opinions</a>'
+            '<a href="/en/mopo/mpmdeci/mpr_2026/k261030a.pdf">Statement on Monetary Policy [PDF]</a>'
+        )
+        assert central_bank_doc_scraper._extract_boj_link(boj_index_mix) == "/en/mopo/mpmdeci/mpr_2026/k261030a.pdf"
+        assert (
+            central_bank_doc_scraper._extract_boj_link('<a href="k261030a.pdf">Statement on Monetary Policy</a>')
+            == "k261030a.pdf"
+        )
+
+        async def _boj_pdf_index(url: str, **kw: object) -> str | None:
+            if "mpr_2026/index.htm" in url:
+                return boj_index_mix
+            return None
+
+        mp.setattr(central_bank_doc_scraper, "fetch_with_retry", _boj_pdf_index)
+        mp.setattr(
+            central_bank_doc_scraper.HttpClientFactory,
+            "get_instance",
+            lambda: SimpleNamespace(
+                get_public_session=lambda: _async_ret(object()),
+                fetch_public_url=AsyncMock(return_value=(200, "application/pdf", boj_pdf_bytes)),
+            ),
+        )
+        boj_pdf_rec = await cb.fetch_live_document("BOJ", "STATEMENT")
+        assert boj_pdf_rec is not None
+        assert boj_pdf_rec["source_url"] == "https://www.boj.or.jp/en/mopo/mpmdeci/mpr_2026/k261030a.pdf"
+        assert boj_pdf_rec["meeting_date"].strftime("%Y-%m-%d") == "2026-10-30"
+
+        mp.setattr(
+            central_bank_doc_scraper.HttpClientFactory,
+            "get_instance",
+            lambda: SimpleNamespace(
+                get_public_session=lambda: _async_ret(object()),
+                fetch_public_url=AsyncMock(return_value=(404, "text/plain", b"")),
+            ),
+        )
+        assert await cb.fetch_live_document("BOJ", "STATEMENT") is None
+
         # Exception inside fetch_live_document + invalid/empty HTML fragment helpers + nested drop_tree
         mp.setattr(
             central_bank_doc_scraper,
@@ -925,7 +1001,8 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
             return False
 
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.database.db.get_session", lambda: _NoDbSessionCM())
+        mp.setattr("monika.core.config.settings._LKG_SETTINGS_CACHE", {})
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda *_a, **_kw: _NoDbSessionCM())
         mp.setattr("monika.core.config.settings.get_settings", lambda: {"macro": {"fed_funds_rate": None}})
         assert await fw._aget_fallback_policy_rate() is None
 
@@ -952,7 +1029,7 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
         await s_fw.commit()
 
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.database.db.get_session", lambda: sm())
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda *_a, **_kw: sm())
         assert await fw._aget_fallback_policy_rate() == pytest.approx(0.0465)
 
     async with sm() as s_fw2:
@@ -961,7 +1038,7 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
         await s_fw2.execute(sa_delete(InterestRate))
         await s_fw2.commit()
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.database.db.get_session", lambda: sm())
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda *_a, **_kw: sm())
         assert await fw._aget_fallback_policy_rate() == pytest.approx(0.0455)
 
     async with sm() as s_fw3:
@@ -970,7 +1047,8 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
         await s_fw3.execute(sa_delete2(SystemConfig))
         await s_fw3.commit()
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.database.db.get_session", lambda: sm())
+        mp.setattr("monika.core.config.settings._LKG_SETTINGS_CACHE", {})
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda *_a, **_kw: sm())
         mp.setenv("DEFAULT_FED_FUNDS_RATE", "")
         mp.setattr("monika.core.config.settings.get_settings", lambda: {})
         assert await fw._aget_fallback_policy_rate() is None
@@ -1020,7 +1098,8 @@ async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.Monkey
     fw_full = cme_fedwatch.FedWatchScraper()
     fw_full.max_meetings = 3
     with monkeypatch.context() as mp:
-        mp.setattr("monika.infrastructure.database.db.get_session", lambda: _NoDbSessionCM())
+        mp.setattr("monika.core.config.settings._LKG_SETTINGS_CACHE", {})
+        mp.setattr("monika.infrastructure.database.db.get_session", lambda *_a, **_kw: _NoDbSessionCM())
         mp.setattr(cme_fedwatch, "get_playwright_browser_controller", lambda: ctrl_full)
         mp.setattr(fw_full, "_locate_quikstrike_frame", AsyncMock(return_value=prob_frame))
         mp.setenv("DEFAULT_FED_FUNDS_RATE", "")
