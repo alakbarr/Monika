@@ -29,7 +29,9 @@ async def _confirm_with_volume(session: Any, symbol: str, sweep_bar: dict) -> bo
 async def _get_asian_session_range(
     session: Any, symbol: str, settings: dict, as_of: Optional[datetime] = None
 ) -> dict | None:
-    cfg = settings.get("trading", {}).get("edge_strategy", {}).get("liquidity_sweep", {})
+    from monika.core.config.settings import get_edge_strategy_config
+
+    cfg = get_edge_strategy_config(settings, "liquidity_sweep")
     start_h = int(cfg.get("asian_session_start_utc", 0))
     end_h = int(cfg.get("asian_session_end_utc", 8))
     now = as_of or clock.now()
@@ -98,7 +100,9 @@ async def detect_liquidity_sweep(
         "valid_for_direction": None,
         "reasons": [],
     }
-    cfg = settings.get("trading", {}).get("edge_strategy", {}).get("liquidity_sweep", {})
+    from monika.core.config.settings import get_edge_strategy_config
+
+    cfg = get_edge_strategy_config(settings, "liquidity_sweep")
     if not cfg.get("enabled", True):
         result["reasons"].append("disabled_in_settings")
         return result

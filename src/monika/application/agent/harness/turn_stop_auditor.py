@@ -22,6 +22,7 @@ from typing import Any, List, Optional, Set, Tuple
 
 from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
 from monika.application.agent.harness.trade_stop_gates import TradeStopGate
+from monika.application.agent.harness.turn_budget import resolve_domain_quality_policy
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
 from monika.application.agent.turn_stop_gates import apply_stop_gates
@@ -425,10 +426,17 @@ class TurnStopAuditor:
         if final_text:
             has_schema = getattr(harness, "_active_response_schema", None) is not None
             domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
+            quality_policy = resolve_domain_quality_policy(
+                getattr(harness, "settings", None),
+                domain_profile or "general",
+            )
             slop_verdict = AntiSlopQualityGate.evaluate(
                 final_text,
                 stage_name=stage_name,
-                require_quantitative_grounding=(domain_profile in ("trading", "subagent") and not has_schema),
+                require_quantitative_grounding=(
+                    (bool(quality_policy["require_quantitative_grounding"]) or domain_profile == "subagent")
+                    and not has_schema
+                ),
                 forbid_emojis=(domain_profile in ("trading", "coding")),
             )
             if not slop_verdict.passed:

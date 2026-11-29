@@ -161,14 +161,17 @@ async def compute_confidence_calibration(
     session: Any,
     *,
     store: Optional[CalibrationValidationStorePort] = None,
+    settings: Optional[dict[str, Any]] = None,
 ) -> dict:
     repo = _resolve_store(store)
+    cal_cfg = settings.get("confidence_calibration") if isinstance(settings, dict) else None
+    min_trades = max(1, int(cal_cfg.get("min_trades_for_calibration", 20))) if isinstance(cal_cfg, dict) else 20
     records = await repo.list_confidence_calibration_outcomes(
         exit_reasons=["sl_hit", "tp_hit"],
         tx=session,
     )
 
-    if len(records) < 20:
+    if len(records) < min_trades:
         return {"status": "insufficient_data", "count": len(records), "total_analyzed": len(records)}
 
     confidences = []

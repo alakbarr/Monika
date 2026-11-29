@@ -23,6 +23,7 @@ from monika.application.agent.harness.repetition_guard import detect_text_repeti
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_repair import repair_tool_name
+from monika.application.agent.harness.turn_budget import resolve_domain_quality_policy
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 
 logger = logging.getLogger("Monika.Application.Agent.TurnResponseGuards")
@@ -268,11 +269,15 @@ class TurnResponseGuards:
         meets_len = bool(final_text) and len(final_text.strip()) >= min_chars
         if meets_len and not slop_retry_done and turns < effective_max_turns:
             has_schema = getattr(harness, "_active_response_schema", None) is not None
+            domain_profile = str(getattr(harness, "domain_profile", "") or "general").lower()
+            quality_policy = resolve_domain_quality_policy(getattr(harness, "settings", None), domain_profile)
             slop_verdict = AntiSlopQualityGate.evaluate(
                 final_text,
                 stage_name=stage_name,
-                require_quantitative_grounding=(harness.domain_profile == "trading" and not has_schema),
-                forbid_emojis=(harness.domain_profile in ("trading", "coding")),
+                require_quantitative_grounding=(
+                    bool(quality_policy["require_quantitative_grounding"]) and not has_schema
+                ),
+                forbid_emojis=(domain_profile in ("trading", "coding")),
             )
             if not slop_verdict.passed:
                 active_surface.append_event(

@@ -348,20 +348,38 @@ class PromptInjectionScanner:
         )
 
     @classmethod
-    def assert_safe(cls, text: str, threshold: float = 0.70) -> str:
+    def resolve_threshold(cls, settings: Dict[str, Any] | None = None, default: float = 0.70) -> float:
+        """Resolve prompt injection threshold from `security.prompt_injection_threshold`."""
+        if isinstance(settings, dict):
+            sec_cfg = settings.get("security")
+            if isinstance(sec_cfg, dict) and sec_cfg.get("prompt_injection_threshold") is not None:
+                return float(sec_cfg["prompt_injection_threshold"])
+        return default
+
+    @classmethod
+    def assert_safe(cls, text: str, threshold: float | None = None, *, settings: Dict[str, Any] | None = None) -> str:
         """Helper that raises PromptInjectionThreatDetected if unsafe, or returns sanitized text."""
-        result = cls.scan(text, threshold=threshold)
+        eff_threshold = threshold if threshold is not None else cls.resolve_threshold(settings)
+        result = cls.scan(text, threshold=eff_threshold)
         if not result.is_safe:
             raise PromptInjectionThreatDetected(result.rejection_reason)
         return result.sanitized_text
 
     @classmethod
-    def sanitize_or_block(cls, text: str, source: str = "external_data", threshold: float = 0.70) -> str:
+    def sanitize_or_block(
+        cls,
+        text: str,
+        source: str = "external_data",
+        threshold: float | None = None,
+        *,
+        settings: Dict[str, Any] | None = None,
+    ) -> str:
         """
         Evaluates content for threats. If unsafe, blocks content and returns a safety warning.
         Compatible with utils.security.threat_scanner interface.
         """
-        result = cls.scan(text, threshold=threshold)
+        eff_threshold = threshold if threshold is not None else cls.resolve_threshold(settings)
+        result = cls.scan(text, threshold=eff_threshold)
         if not result.is_safe:
             names = ", ".join(result.detected_patterns)
             return (

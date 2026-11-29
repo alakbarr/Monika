@@ -76,9 +76,10 @@ class AgentNotifier(NotifierPort):
     _flush_lock: ClassVar[Optional[asyncio.Lock]] = None
     _flush_lock_loop: ClassVar[Optional[asyncio.AbstractEventLoop]] = None
 
-    def __init__(self):
+    def __init__(self, settings: Optional[dict[str, Any]] = None):
         from monika.core.container import get_container
 
+        self.settings: dict[str, Any] = settings if isinstance(settings, dict) else {}
         raw_token = os.getenv("TELEGRAM_BOT_TOKEN")
         self.token = None if is_placeholder_secret(raw_token) else (raw_token or "").strip()
         self.admin_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID") or None
@@ -201,9 +202,15 @@ class AgentNotifier(NotifierPort):
                 logger.debug(f"Periodic outbox flusher encountered non-fatal error: {e}")
 
     async def _forward_discord(self, full_msg: str) -> None:
-        discord_url = validate_notifier_webhook_url(os.getenv("DISCORD_WEBHOOK_URL", ""), _DISCORD_ALLOWED_HOSTS)
+        raw_discord = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+        if not raw_discord:
+            notif_cfg = getattr(self, "settings", {})
+            disc_cfg = (notif_cfg.get("notifications") or {}).get("discord") if isinstance(notif_cfg, dict) else None
+            if isinstance(disc_cfg, dict) and disc_cfg.get("enabled"):
+                raw_discord = str(disc_cfg.get("webhook_url") or "").strip()
+        discord_url = validate_notifier_webhook_url(raw_discord, _DISCORD_ALLOWED_HOSTS)
         if not discord_url:
-            if os.getenv("DISCORD_WEBHOOK_URL", "").strip():
+            if raw_discord:
                 logger.warning("[Notifier] Blocked DISCORD_WEBHOOK_URL failing strict HTTPS allowlist check.")
             return
         try:

@@ -95,6 +95,10 @@ async def cleanup_old_data(
     vix_days = int(retention_cfg.get("vix_data", 60))
     risk_state_days = int(retention_cfg.get("risk_state", 90))
     smc_days = int(retention_cfg.get("smc_zones", 60))
+    tech_ind_days = int(retention_cfg.get("technical_indicators", ohlcv_h1_h4_days))
+    swing_days = int(retention_cfg.get("swing_points", smc_days))
+    liquidity_days = int(retention_cfg.get("liquidity_zones", smc_days))
+    fvg_days = int(retention_cfg.get("fvg_zones_filled", smc_days))
     token_log_days = int(retention_cfg.get("token_usage_log", 90))
     prescreen_days = int(retention_cfg.get("prescreen_log", 30))
     digest_days = int(retention_cfg.get("news_digest", 30))
@@ -168,11 +172,11 @@ async def cleanup_old_data(
             (EconomicCalendar, "event_time", calendar_days, "EconomicCalendar"),
             (VIXData, "date", vix_days, "VIXData"),
             (RiskState, "date", risk_state_days, "RiskState"),
-            (TechnicalIndicator, "timestamp", ohlcv_h1_h4_days, "TechnicalIndicator"),
+            (TechnicalIndicator, "timestamp", tech_ind_days, "TechnicalIndicator"),
             (ConfluenceFactorOutcome, "recorded_at", analysis_days, "ConfluenceFactorOutcome"),
-            (SwingPoint, "timestamp", smc_days, "SwingPoint"),
-            (LiquidityZone, "identified_at", smc_days, "LiquidityZone"),
-            (FVGZone, "formed_at", smc_days, "FVGZone"),
+            (SwingPoint, "timestamp", swing_days, "SwingPoint"),
+            (LiquidityZone, "identified_at", liquidity_days, "LiquidityZone"),
+            (FVGZone, "formed_at", fvg_days, "FVGZone"),
             (OrderBlock, "formed_at", smc_days, "OrderBlock"),
             (StructureBreak, "formed_at", smc_days, "StructureBreak"),
             (TokenUsageLog, "timestamp", token_log_days, "TokenUsageLog"),

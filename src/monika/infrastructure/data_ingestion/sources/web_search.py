@@ -165,6 +165,7 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
         self._max_cache_size = int(search_cfg.get("max_cache_size", 500))
         self._cache: OrderedDict[str, tuple[datetime, dict]] = OrderedDict()
         self.default_provider = search_cfg.get("default_provider", "tavily")
+        self.max_results_per_query = max(1, int(search_cfg.get("max_results_per_query", 5)))
 
     @property
     def tavily_keys(self) -> List[str]:
@@ -201,12 +202,13 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
         topic: str = "finance",
         search_depth: str = "advanced",
         time_range: str = "day",
-        max_results: int = 5,
+        max_results: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Lakukan pencarian web dengan query yang diberikan.
         Mengembalikan dict hasil terstruktur dengan fallback berjenjang dan single-flight deduplication.
         """
+        eff_max_results = int(max_results) if max_results is not None else self.max_results_per_query
         if not query or not query.strip():
             return {
                 "query": "",
@@ -216,7 +218,7 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                 "cached": False,
             }
 
-        cache_key = self._get_cache_key(query, topic, time_range, max_results)
+        cache_key = self._get_cache_key(query, topic, time_range, eff_max_results)
 
         # Check Cache
         async with self._lock:
@@ -238,7 +240,7 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                 topic=topic,
                 search_depth=search_depth,
                 time_range=time_range,
-                max_results=max_results,
+                max_results=eff_max_results,
                 cache_key=cache_key,
             ),
         )

@@ -275,7 +275,9 @@ class FundamentalStage:
         )
 
         # IMP-9: Exponential backoff retry for transient API failures
-        analysis_cfg = self.settings.get("analysis", {}) or self.settings.get("claude", {})
+        from monika.core.config.settings import get_analysis_config
+
+        analysis_cfg = get_analysis_config(self.settings)
         max_retries = analysis_cfg.get("fundamental_max_retries", 3)
         base_delay = analysis_cfg.get("fundamental_retry_base_delay", 5)
         result = None

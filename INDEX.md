@@ -587,6 +587,9 @@
   - `resolve_config_path() -> str`: Resolve the active settings YAML path respecting ProfileManager before canonical config/.
   - `save_lkg_good_backup(path: str, raw_content: str | None) -> None`: Atomically update `<path>.good` ONLY during explicit config writes after validation passes.
   - `get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]`: Extract and normalize paper_trading configuration safely whether specified
+  - `get_analysis_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Merge legacy `claude` section (base) with canonical `analysis` section (override).
+  - `get_edge_strategy_config(settings: Mapping[str, Any] | None, strategy_id: str) -> dict[str, Any]`: Resolve per-strategy config merging legacy `edge_strategy.<id>` under canonical `edge_strategy.strategies.<id>`.
+  - `get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized `security` config with fail-closed defaults.
   - `get_paper_graduation_thresholds(settings: dict[str, Any] | None) -> PaperGraduationThresholds`: Resolve canonical paper graduation thresholds (trades + win rate) from settings.
   - `validate_config(settings: dict[str, Any]) -> TradingAgentConfig`: Validate settings dict against TradingAgentConfig schema and return strongly-typed model.
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool) -> TradingAgentConfig`
@@ -1248,8 +1251,9 @@
   - `class PromptInjectionScanner`: Multi-layer adversarial injection, jailbreak, and financial manipulation detector.
     - `sanitize_unicode(text: str) -> str` - *Strips invisible and BiDi characters, and applies NFKC normalization.*
     - `scan(text: str, threshold: float) -> InjectionScanResult` - *Scans input string using overlapping windows up to MAX_TOTAL_SCAN_CHARS and returns risk assessment.*
-    - `assert_safe(text: str, threshold: float) -> str` - *Helper that raises PromptInjectionThreatDetected if unsafe, or returns sanitized text.*
-    - `sanitize_or_block(text: str, source: str, threshold: float) -> str` - *Evaluates content for threats. If unsafe, blocks content and returns a safety warning.*
+    - `resolve_threshold(settings: Dict[str, Any] | None, default: float) -> float` - *Resolve prompt injection threshold from `security.prompt_injection_threshold`.*
+    - `assert_safe(text: str, threshold: float | None) -> str` - *Helper that raises PromptInjectionThreatDetected if unsafe, or returns sanitized text.*
+    - `sanitize_or_block(text: str, source: str, threshold: float | None) -> str` - *Evaluates content for threats. If unsafe, blocks content and returns a safety warning.*
     - `is_clean(text: str, threshold: float) -> bool` - *Returns True if input text contains zero detected threat patterns.*
 
 #### `ssrf_guard.py` - *SSRF Protection Firewall & DNS Resolver Guard.*
@@ -1263,6 +1267,7 @@
 - **Top-Level Functions**:
   - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
   - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges.
+  - `resolve_allowed_ports(settings: dict[str, Any] | None) -> set[int]`: Resolve SSRF allowed ports from `security.ssrf_allowed_ports` or fail-closed defaults.
   - `validate_url_syntax(url: str, allowed_ports: set[int] | None) -> tuple[str, str, int, bool]`: Validate URL scheme, blocked hostnames, port, and literal IPs without DNS lookup.
   - `resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname synchronously and return pinned public IP ResolveResults or fail closed.
   - `async async_resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname asynchronously in a worker thread and return pinned public IP ResolveResults.
@@ -1275,7 +1280,7 @@
 - **Classes**:
   - `class QuarantineVerdict`: Outcome of supply chain dependency quarantine assessment.
   - `class SupplyChainQuarantine`: Enforces supply chain security and quarantine rules for plugins and dynamically loaded modules.
-    - `__init__(quarantine_days: int, allowlist: set[str] | None, critical_libraries: set[str] | None)`
+    - `__init__(quarantine_days: int | None, allowlist: set[str] | None, critical_libraries: set[str] | None, ...)`
     - `check_typosquatting(package_name: str) -> tuple[str, float] | None` - *Calculates string similarity against core libraries.*
     - `evaluate_package(package_name: str, version: str, release_date: datetime | str | None, ...) -> QuarantineVerdict` - *Evaluates a package against quarantine rules, hash integrity, and typosquatting.*
 
@@ -6475,7 +6480,7 @@
     - `split_boundaries(messages: List[dict], tail_turns: int) -> Tuple[List[dict], List[dict], List[dict]]` - *Phase 2: Protected Boundary Split with Warm-Prefix Preservation and Tool-Pair Snap.*
     - `async summarize_middle(middle_messages: List[dict], domain_profile: Optional[str]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
     - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any], ...) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
-    - `async compress(messages: List[dict], max_context_chars: int, tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly executing the full 4-phase context compression pipeline.*
+    - `async compress(messages: List[dict], max_context_chars: Optional[int], tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly executing the full 4-phase context compression pipeline.*
     - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any], ...) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`.*
   - `class ContextCompressorRuntime`: Manages container-scoped singleton ContextCompressor instance.
     - `get(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`
@@ -6939,6 +6944,7 @@
 - **Top-Level Functions**:
   - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate estimated turn cost in USD via the canonical pricing engine.
   - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
+  - `resolve_domain_quality_policy(settings: Optional[Dict[str, Any]], domain_profile: str) -> Dict[str, Any]`: Resolve grounding, deliverable, and data-age policies from `harness.domain_budgets`.
 
 #### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
 - **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
@@ -17372,7 +17378,7 @@
 - **Path**: [`src/monika/infrastructure/notifications/telegram_notifier.py`](src/monika/infrastructure/notifications/telegram_notifier.py)
 - **Classes**:
   - `class AgentNotifier(NotifierPort)`: Mengirim notifikasi atau alert kritis ke admin via Telegram dengan Outbox Retry Queue persisten.
-    - `__init__()`
+    - `__init__(settings: Optional[dict[str, Any]])`
     - `async flush_outbox() -> int` - *Mencoba mengirim ulang pesan-pesan yang tertunda di outbox secara thread/async-safe.*
     - `async flush_outbox_loop(interval_seconds: int)` - *Background coroutine to periodically retry flushing pending outbox alerts.*
     - `async send_critical(message)`

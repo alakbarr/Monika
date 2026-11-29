@@ -75,7 +75,10 @@ def _load_model_aliases() -> Dict[str, str]:
         for k in settings.get("llm", {}).get("model_catalog", {}).keys():
             aliases[k.lower()] = k
 
-        for k, v in settings.get("llm", {}).get("router_matrix", {}).items():
+        router_matrix = settings.get("benchmark", {}).get("router_matrix") or settings.get("llm", {}).get(
+            "router_matrix", {}
+        )
+        for k, v in router_matrix.items():
             if isinstance(v, list) and v:
                 aliases[k.lower()] = v[0]
             elif isinstance(v, str):

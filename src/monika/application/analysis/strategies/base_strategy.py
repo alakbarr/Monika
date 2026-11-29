@@ -140,16 +140,9 @@ class EdgeStrategy(ABC):
     @staticmethod
     def resolve_strategy_cfg(settings: Optional[dict], strategy_id: str) -> dict[str, Any]:
         """Resolve per-strategy config supporting both edge_strategy.strategies.<id> and legacy edge_strategy.<id>."""
-        if not isinstance(settings, dict):
-            return {}
-        edge_root = settings.get("trading", {}).get("edge_strategy", {})
-        if not isinstance(edge_root, dict):
-            return {}
-        nested = edge_root.get("strategies", {})
-        if isinstance(nested, dict) and strategy_id in nested and isinstance(nested[strategy_id], dict):
-            return dict(nested[strategy_id])
-        legacy = edge_root.get(strategy_id, {})
-        return dict(legacy) if isinstance(legacy, dict) else {}
+        from monika.core.config.settings import get_edge_strategy_config
+
+        return get_edge_strategy_config(settings, strategy_id)
 
     @staticmethod
     def parse_candle_utc(ts_raw: Any) -> Optional[datetime]:

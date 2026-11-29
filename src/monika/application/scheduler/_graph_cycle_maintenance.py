@@ -86,13 +86,23 @@ async def run_post_cycle_housekeeping(
 
             from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
 
-            calibration = await compute_confidence_calibration(session)
-            if not calibration.get("confidence_is_calibrated") and calibration.get("total_analyzed", 0) >= 30:
-                await _gcs._notification_port().send_warning(
-                    f"[PERINGATAN] <b>Confidence Calibration Issue</b>\n"
-                    f"Higher confidence scores do NOT reliably predict higher win rates.\n"
-                    f"{calibration.get('recommendation', '')}"
-                )
+            cal_cfg = (scheduler.settings or {}).get("confidence_calibration")
+            cal_interval = max(1, int(cal_cfg.get("check_interval_cycles", 1))) if isinstance(cal_cfg, dict) else 1
+            cycle_count = int(getattr(scheduler, "_cycle_count", 0) or 0)
+            if cycle_count == 0 or cycle_count % cal_interval == 0:
+                import inspect
+
+                cal_params = inspect.signature(compute_confidence_calibration).parameters
+                if "settings" in cal_params:
+                    calibration = await compute_confidence_calibration(session, settings=scheduler.settings)
+                else:
+                    calibration = await compute_confidence_calibration(session)
+                if not calibration.get("confidence_is_calibrated") and calibration.get("total_analyzed", 0) >= 30:
+                    await _gcs._notification_port().send_warning(
+                        f"[PERINGATAN] <b>Confidence Calibration Issue</b>\n"
+                        f"Higher confidence scores do NOT reliably predict higher win rates.\n"
+                        f"{calibration.get('recommendation', '')}"
+                    )
     except Exception as e:
         logger.debug(f"Health trend check failed (non-fatal): {e}")
 

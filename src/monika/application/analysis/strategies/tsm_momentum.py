@@ -27,10 +27,19 @@ class TimeSeriesMomentum(EdgeStrategy):
 
     async def evaluate(self, session, symbol, settings, as_of: Optional[datetime] = None) -> EdgeSignal:
         now = as_of or clock.now()
+        raw_lbs = self.cfg.get("lookbacks_days")
+        if (
+            isinstance(raw_lbs, (list, tuple))
+            and len(raw_lbs) == 3
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and int(x) > 0 for x in raw_lbs)
+        ):
+            base_lbs = (int(raw_lbs[0]), int(raw_lbs[1]), int(raw_lbs[2]))
+        else:
+            base_lbs = LOOKBACKS
         lookbacks = (
-            int(self.cfg.get("lookback_short", LOOKBACKS[0])),
-            int(self.cfg.get("lookback_med", LOOKBACKS[1])),
-            int(self.cfg.get("lookback_long", LOOKBACKS[2])),
+            int(self.cfg.get("lookback_short", base_lbs[0])),
+            int(self.cfg.get("lookback_med", base_lbs[1])),
+            int(self.cfg.get("lookback_long", base_lbs[2])),
         )
         max_lb = max(lookbacks)
         min_lb = min(lookbacks)

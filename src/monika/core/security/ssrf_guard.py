@@ -190,9 +190,26 @@ def _validate_url_base(url: str, allowed_ports: set[int] | None = None) -> tuple
         return cleaned_url, hostname, port, False
 
 
-def validate_url_syntax(url: str, allowed_ports: set[int] | None = None) -> tuple[str, str, int, bool]:
+def resolve_allowed_ports(settings: dict[str, Any] | None = None) -> set[int]:
+    """Resolve SSRF allowed ports from `security.ssrf_allowed_ports` or fail-closed defaults."""
+    if isinstance(settings, dict):
+        sec_cfg = settings.get("security")
+        if isinstance(sec_cfg, dict) and isinstance(sec_cfg.get("ssrf_allowed_ports"), list):
+            ports = {int(p) for p in sec_cfg["ssrf_allowed_ports"] if isinstance(p, int) and 1 <= p <= 65535}
+            if ports:
+                return ports
+    return set(ALLOWED_DEFAULT_PORTS)
+
+
+def validate_url_syntax(
+    url: str,
+    allowed_ports: set[int] | None = None,
+    *,
+    settings: dict[str, Any] | None = None,
+) -> tuple[str, str, int, bool]:
     """Validate URL scheme, blocked hostnames, port, and literal IPs without DNS lookup."""
-    return _validate_url_base(url, allowed_ports=allowed_ports)
+    eff_ports = allowed_ports if allowed_ports is not None else (resolve_allowed_ports(settings) if settings else None)
+    return _validate_url_base(url, allowed_ports=eff_ports)
 
 
 def _verify_resolved_addrs(hostname: str, resolved_addrs: list[Any], port: int = 0) -> list[ResolveResult]:
@@ -283,14 +300,20 @@ class SSRFPinningResolver(AbstractResolver):
         return None
 
 
-def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str:
+def validate_request_url(
+    url: str,
+    allowed_ports: set[int] | None = None,
+    *,
+    settings: dict[str, Any] | None = None,
+) -> str:
     """
     Validates that a URL is safe for outbound requests.
     Resolves domain DNS and blocks private/metadata destinations.
     Enforces Fail-Closed security: unresolvable domains or non-standard IPs are rejected.
     Returns cleaned canonical URL, or raises SSRFViolationError.
     """
-    cleaned_url, hostname, port, is_literal_ip = _validate_url_base(url, allowed_ports=allowed_ports)
+    eff_ports = allowed_ports if allowed_ports is not None else (resolve_allowed_ports(settings) if settings else None)
+    cleaned_url, hostname, port, is_literal_ip = _validate_url_base(url, allowed_ports=eff_ports)
     if is_literal_ip:
         return cleaned_url
 

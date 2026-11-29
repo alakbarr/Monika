@@ -71,9 +71,11 @@ class CostTracker:
         Returns:
             cost_usd: Estimasi biaya siklus dalam USD.
         """
+        from monika.core.config.settings import get_analysis_config
+
         s = settings or {}
         task_roles = s.get("llm", {}).get("task_roles", {})
-        analysis_cfg = s.get("analysis", {}) or s.get("claude", {})
+        analysis_cfg = get_analysis_config(s)
         def_model = s.get("llm", {}).get("default_model", "")
         stage1_model = (
             task_roles.get("stage1_fundamental", {}).get("primary")
@@ -370,10 +372,15 @@ class CostTracker:
         )
 
         # 2. Limit validations (respect enforce_budget and 0 = disabled)
+        alert_threshold_pct = float(cost_cfg.get("alert_threshold_pct", 80.0) or 80.0)
         is_monthly_budget_exceeded = enforce_budget and budget_usd > 0 and usage_pct >= 95
         is_daily_budget_exceeded = enforce_budget and daily_budget_usd > 0 and daily_cost_usd >= daily_budget_usd
         is_weekly_budget_exceeded = enforce_budget and weekly_budget_usd > 0 and weekly_cost_usd >= weekly_budget_usd
         alerts = []
+        if enforce_budget and budget_usd > 0 and 0 < alert_threshold_pct <= usage_pct < 95:
+            alerts.append(
+                f"Monthly budget at {usage_pct:.1f}% (${mtd_cost:.2f}/${budget_usd:.2f}, alert threshold {alert_threshold_pct:.0f}%)"
+            )
         if limit_anthropic > 0 and daily_anthropic >= limit_anthropic * 0.9:
             alerts.append(
                 f"Anthropic limit at {daily_anthropic / limit_anthropic * 100:.1f}% ({daily_anthropic}/{limit_anthropic})"

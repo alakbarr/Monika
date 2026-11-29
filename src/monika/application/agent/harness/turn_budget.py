@@ -91,6 +91,26 @@ def resolve_domain_turn_budgets(
     return resolved_cost, resolved_wall
 
 
+def resolve_domain_quality_policy(
+    settings: Optional[Dict[str, Any]],
+    domain_profile: str = "trading",
+) -> Dict[str, Any]:
+    """Resolve grounding, deliverable, and data-age policies from `harness.domain_budgets`."""
+    cfg = settings or {}
+    harness_cfg = cfg.get("harness", {}) if isinstance(cfg, dict) else {}
+    domain_budgets = harness_cfg.get("domain_budgets", {}) if isinstance(harness_cfg, dict) else {}
+    prof_cfg = domain_budgets.get(domain_profile, {}) if isinstance(domain_budgets, dict) else {}
+    if not isinstance(prof_cfg, dict):
+        prof_cfg = {}
+    return {
+        "max_data_age_seconds": prof_cfg.get("max_data_age_seconds", 15.0 if domain_profile == "trading" else None),
+        "require_quantitative_grounding": bool(
+            prof_cfg.get("require_quantitative_grounding", domain_profile == "trading")
+        ),
+        "require_deliverable_files": bool(prof_cfg.get("require_deliverable_files", domain_profile == "coding")),
+    }
+
+
 RUN_BUDGET_WRAPUP_NOTICE = (
     "[SYSTEM NOTICE - WALL-CLOCK BUDGET WRAP-UP]: You have consumed 80% of your allotted "
     "execution time budget. Do NOT initiate any new tool calls, web searches, or exploratory steps. "

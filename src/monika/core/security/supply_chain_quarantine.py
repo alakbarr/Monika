@@ -73,11 +73,17 @@ class SupplyChainQuarantine:
 
     def __init__(
         self,
-        quarantine_days: int = DEFAULT_QUARANTINE_DAYS,
+        quarantine_days: int | None = None,
         allowlist: set[str] | None = None,
         critical_libraries: set[str] | None = None,
+        settings: dict[str, Any] | None = None,
     ):
-        self.quarantine_days = quarantine_days
+        if quarantine_days is not None:
+            self.quarantine_days = int(quarantine_days)
+        elif isinstance(settings, dict) and isinstance(settings.get("security"), dict):
+            self.quarantine_days = int(settings["security"].get("quarantine_days", DEFAULT_QUARANTINE_DAYS))
+        else:
+            self.quarantine_days = DEFAULT_QUARANTINE_DAYS
         self.allowlist = {pkg.lower() for pkg in (allowlist or set())}
         self.critical_libraries = {pkg.lower() for pkg in (critical_libraries or CRITICAL_CORE_LIBRARIES)}
 

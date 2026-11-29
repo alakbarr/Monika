@@ -53,7 +53,16 @@ class RecoveryComponent(_RunnerComponentBase):
                 {"role": "user", "content": recovery_nudge},
             ]
             if hasattr(active_client, "run_agent_from_messages"):
-                rec_turns = int((getattr(self, "settings", {}) or {}).get("stage2_recovery_max_tool_turns", 8))
+                from monika.core.config.settings import get_analysis_config
+
+                raw_settings = getattr(self, "settings", {}) or {}
+                analysis_cfg = get_analysis_config(raw_settings)
+                rec_turns = int(
+                    analysis_cfg.get(
+                        "stage2_recovery_max_tool_turns",
+                        raw_settings.get("stage2_recovery_max_tool_turns", 8),
+                    )
+                )
                 rec_result = await active_client.run_agent_from_messages(
                     session=session,
                     system_prompt=system_prompt,

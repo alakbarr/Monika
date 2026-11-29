@@ -35,7 +35,19 @@ class EvidenceFirstVerifier:
         self.settings = settings or {}
         trading_cfg = self.settings.get("trading", {})
         risk_cfg = trading_cfg.get("risk", {})
-        self.max_risk_per_trade_pct = float(risk_cfg.get("max_risk_per_trade", 0.01) or 0.01) * 100
+        ve_cfg = self.settings.get("verification_engine", {})
+        self.enabled: bool = bool(ve_cfg.get("enabled", True)) if isinstance(ve_cfg, dict) else True
+        self.strict_pre_trade_assertions: bool = (
+            bool(ve_cfg.get("strict_pre_trade_assertions", True)) if isinstance(ve_cfg, dict) else True
+        )
+        self.post_execution_reconciliation_enabled: bool = (
+            bool(ve_cfg.get("post_execution_reconciliation", True)) if isinstance(ve_cfg, dict) else True
+        )
+        raw_risk_pct = risk_cfg.get("risk_percent_per_trade")
+        if raw_risk_pct is not None:
+            self.max_risk_per_trade_pct = float(raw_risk_pct)
+        else:
+            self.max_risk_per_trade_pct = float(risk_cfg.get("max_risk_per_trade", 0.01) or 0.01) * 100
         self.min_rr_ratio = float(
             risk_cfg.get(
                 "min_rr_ratio",

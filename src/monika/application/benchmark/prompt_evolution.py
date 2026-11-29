@@ -265,7 +265,15 @@ class GEPAFullEvolver:
         self.settings = settings or {}
         self.lite_evolver = GEPALiteEvolver(settings)
         self.ssot_params = resolve_prompt_ssot_params(self.settings)
-        self.drawdown_breaker_pct = float(self.ssot_params.max_daily_drawdown_percent)
+        gepa_cfg = self.settings.get("gepa_evolution") if isinstance(self.settings.get("gepa_evolution"), dict) else {}
+        self.enabled: bool = bool(gepa_cfg.get("enabled", True))
+        self.scheduled_interval_days: int = int(gepa_cfg.get("schedule_interval_days", self.SCHEDULED_INTERVAL_DAYS))
+        self.trade_count_threshold: int = int(gepa_cfg.get("trade_count_threshold", self.TRADE_COUNT_THRESHOLD))
+        self.min_cooldown_days: int = int(gepa_cfg.get("min_cooldown_days", self.MIN_COOLDOWN_DAYS))
+        if gepa_cfg.get("drawdown_breaker_pct") is not None:
+            self.drawdown_breaker_pct = float(gepa_cfg["drawdown_breaker_pct"])
+        else:
+            self.drawdown_breaker_pct = float(self.ssot_params.max_daily_drawdown_percent)
 
     @classmethod
     def resolve_role_category(cls, target_component: str) -> str:
@@ -292,8 +300,11 @@ class GEPAFullEvolver:
         Determines whether a GEPA evolution round should be initiated.
         """
         breaker_pct = float(getattr(self, "drawdown_breaker_pct", self.DRAWDOWN_BREAKER_PCT))
-        if days_since_last_evolution < self.MIN_COOLDOWN_DAYS and rolling_drawdown_pct < breaker_pct:
-            return False, f"In cooldown period ({days_since_last_evolution}/{self.MIN_COOLDOWN_DAYS} days)."
+        min_cd = int(getattr(self, "min_cooldown_days", self.MIN_COOLDOWN_DAYS))
+        trade_thresh = int(getattr(self, "trade_count_threshold", self.TRADE_COUNT_THRESHOLD))
+        sched_days = int(getattr(self, "scheduled_interval_days", self.SCHEDULED_INTERVAL_DAYS))
+        if days_since_last_evolution < min_cd and rolling_drawdown_pct < breaker_pct:
+            return False, f"In cooldown period ({days_since_last_evolution}/{min_cd} days)."
 
         if rolling_drawdown_pct >= breaker_pct:
             return (
@@ -301,13 +312,13 @@ class GEPAFullEvolver:
                 f"Emergency trigger: Drawdown ({rolling_drawdown_pct:.1f}%) exceeded breaker ({breaker_pct:.1f}%).",
             )
 
-        if closed_trades_count >= self.TRADE_COUNT_THRESHOLD:
+        if closed_trades_count >= trade_thresh:
             return (
                 True,
-                f"Sample trigger: {closed_trades_count} closed trades reached threshold ({self.TRADE_COUNT_THRESHOLD}).",
+                f"Sample trigger: {closed_trades_count} closed trades reached threshold ({trade_thresh}).",
             )
 
-        if days_since_last_evolution >= self.SCHEDULED_INTERVAL_DAYS:
+        if days_since_last_evolution >= sched_days:
             return True, f"Scheduled cadence trigger: {days_since_last_evolution} days elapsed since last run."
 
         return False, "No active trigger criteria met."
@@ -503,6 +514,9 @@ class GEPAEvolutionRunner:
         Checks triggers against closed trades & drawdown, loads trajectories,
         and evolves candidate prompt variations respecting safety invariants.
         """
+        if not self.evolver.enabled and not force:
+            logger.debug("[GEPA] Evolution disabled in gepa_evolution settings.")
+            return None
         from monika.application.benchmark.trade_trajectory_logger import TradeTrajectoryLogger
 
         traj_logger = TradeTrajectoryLogger()

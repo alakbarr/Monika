@@ -23,7 +23,7 @@ class XTIPairsReadiness(EdgeStrategy):
 
     async def evaluate(self, session, symbol, settings, as_of: Optional[datetime] = None) -> EdgeSignal:
         now = as_of or clock.now()
-        cfg = settings.get("trading", {}).get("edge_strategy", {}).get("xti_pairs_readiness", {})
+        cfg = self.resolve_strategy_cfg(settings, self.strategy_id)
         if not cfg.get("enabled", False):
             return EdgeSignal(self.strategy_id, symbol, None, False, 0.0, rationale="strategy disabled in settings")
 

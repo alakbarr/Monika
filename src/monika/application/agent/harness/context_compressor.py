@@ -129,7 +129,19 @@ class ContextCompressor:
         self.domain_profile = domain_profile if domain_profile is not None else self.settings.get("domain_profile")
         self._ineffective_compression_count: int = 0
         self._locked_until: float = 0.0
-        self.cooldown_seconds: float = float(self.settings.get("compaction_cooldown_seconds", 120.0))
+        harness_cfg = self.settings.get("harness") if isinstance(self.settings.get("harness"), dict) else {}
+        self.cooldown_seconds: float = float(
+            harness_cfg.get(
+                "compaction_cooldown_seconds",
+                self.settings.get("compaction_cooldown_seconds", 120.0),
+            )
+        )
+        self.default_max_context_chars: int = int(
+            harness_cfg.get("max_context_chars", self.settings.get("max_context_chars", 100000))
+        )
+        self.default_retain_recent_turns: int = int(
+            harness_cfg.get("retain_recent_turns", self.settings.get("retain_recent_turns", 2))
+        )
         self.media_estimator = MediaTokenEstimator()
         self.budgeter = MessageBudgeter()
         self.summary_compactor = SummaryCompactor(
@@ -307,22 +319,23 @@ class ContextCompressor:
     async def compress(
         self,
         messages: List[dict],
-        max_context_chars: int = 100000,
+        max_context_chars: Optional[int] = None,
         tail_turns: int = 3,
         primary_client: Optional[Any] = None,
         domain_profile: Optional[str] = None,
     ) -> List[dict]:
         """Phase 4: Assembly executing the full 4-phase context compression pipeline."""
+        eff_max_chars = int(max_context_chars) if max_context_chars is not None else self.default_max_context_chars
         resolved_profile = self._resolve_profile(domain_profile, messages=messages)
         total_chars = MediaTokenEstimator.estimate_messages_chars(messages)
-        if total_chars <= max_context_chars:
+        if total_chars <= eff_max_chars:
             return messages
 
-        messages = offload_historical_charts(messages, retain_recent_turns=2)
+        messages = offload_historical_charts(messages, retain_recent_turns=self.default_retain_recent_turns)
         messages = prune_oversized_tool_results(messages)
 
         total_chars = MediaTokenEstimator.estimate_messages_chars(messages)
-        if total_chars <= max_context_chars:
+        if total_chars <= eff_max_chars:
             return messages
 
         if time.time() < self._locked_until:

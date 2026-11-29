@@ -209,11 +209,12 @@ class SetupWizard:
             "TELEGRAM_ADMIN_CHAT_ID", "Optional/Skipped"
         )
         console.print(f"  {stamp_ok('TELEGRAM')} Oversight: Admin ID [bold]{tele_id}[/]")
-        nine_r_status = (
-            "Enabled (localhost:20128)"
-            if settings_updates.get("llm", {}).get("nine_router", {}).get("enabled")
-            else "Optional (Skipped)"
+        llm_upd = settings_updates.get("llm", {})
+        prov_upd = llm_upd.get("providers", {}) if isinstance(llm_upd, dict) else {}
+        nine_r_enabled = bool(
+            (prov_upd.get("ninerouter") or prov_upd.get("9router") or llm_upd.get("nine_router") or {}).get("enabled")
         )
+        nine_r_status = "Enabled (localhost:20128)" if nine_r_enabled else "Optional (Skipped)"
         console.print(f"  {stamp_info('9ROUTER')}  Gateway: [bold]{nine_r_status}[/]\n")
 
         console.print(f"{stamp_info('PERSIST')} Saving configuration and credentials securely...")

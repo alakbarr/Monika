@@ -550,7 +550,14 @@ class SubmissionBracketValidator:
             latest_indicator_ts = await store.get_latest_indicator_timestamp(
                 symbol=symbol, timeframes=("H4", "H1"), as_of=clock.now(), tx=ctx.session
             )
-            max_indicator_age = max(float(ctx.settings.get("analysis", {}).get("max_indicator_age_hours", 14.0)), 12.0)
+            dq_ind = ctx.settings.get("data_quality", {}).get("max_indicator_age_hours")
+            if isinstance(dq_ind, dict):
+                raw_ind_age = max(float(dq_ind.get("H4", 14.0)), float(dq_ind.get("H1", 14.0)))
+            elif dq_ind is not None:
+                raw_ind_age = float(dq_ind)
+            else:
+                raw_ind_age = float(ctx.settings.get("analysis", {}).get("max_indicator_age_hours", 14.0))
+            max_indicator_age = max(raw_ind_age, 12.0)
             now_utc = clock.now()
             ind_fresh = False
             indicator_age_hours = 0.0

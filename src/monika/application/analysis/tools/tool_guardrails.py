@@ -474,7 +474,13 @@ class ToolGuardrailController:
         self.read_before_mutate = ReadBeforeMutateGuard()
         self.mandatory_sizing = MandatorySizingGuard()
         self.category_turn_cap = CategoryTurnCapGuard()
-        self.denial_breaker = DenialCircuitBreakerGuard(threshold=int(self.settings.get("denial_breaker_threshold", 3)))
+        sec_cfg = self.settings.get("security")
+        denial_thresh = (
+            sec_cfg.get("denial_breaker_threshold", 5)
+            if isinstance(sec_cfg, dict) and "denial_breaker_threshold" in sec_cfg
+            else self.settings.get("denial_breaker_threshold", 3)
+        )
+        self.denial_breaker = DenialCircuitBreakerGuard(threshold=int(denial_thresh))
         self.plan_mode = PlanModeGuard()
 
     def record_denial(self) -> bool:

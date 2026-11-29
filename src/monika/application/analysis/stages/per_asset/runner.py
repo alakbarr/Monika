@@ -69,11 +69,14 @@ class PerAssetRunner(
         self.specialist_pipeline = SpecialistPipeline(settings, runner=self)
         self.verifiers = VerifierService(settings, runner=self)
 
+        from monika.core.config.settings import get_analysis_config
+
         self._specialist_weights_cache: dict[str, Any] = {"weights": None, "ts": None}
-        analysis_cfg = settings.get("analysis", {}) or settings.get("claude", {})
+        analysis_cfg = get_analysis_config(settings)
 
         # Batas turn tool dikurangi karena data sudah dibundel (pre-bundled)
-        _stage2_tool_turns = analysis_cfg.get("stage2_max_tool_turns", 15)
+        self.stage2_max_tool_turns: int = int(analysis_cfg.get("stage2_max_tool_turns", 15))
+        self.stage2_max_tool_turns_fallback: int = int(analysis_cfg.get("stage2_max_tool_turns_fallback", 30))
 
         self.primary_client = get_client_for_task("stage2_per_asset_primary", settings)
         self.session_trigger_client = get_client_for_task("stage2_session_trigger", settings)
