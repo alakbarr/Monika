@@ -83,6 +83,7 @@ PRICING: dict[str, Price] = {
         2.00, 0.20, 10.00, "Google Antigravity Agent Preview 05-2026 (Interactions API)"
     ),
     "gemini-4-hydrogen": Price(2.00, 0.10, 10.00, "Google Gemini 4 Hydrogen frontier reasoning rate"),
+    "gemini-4-neon": Price(2.00, 0.10, 10.00, "Google Gemini 4 Neon frontier reasoning rate"),
     "gemini-pro-orchestrator-g1-pro": Price(2.00, 0.10, 10.00, "Google Gemini Pro Orchestrator G1 Pro rate"),
     "gemini-4-argon": Price(2.00, 0.10, 10.00, "Google Gemini 4 Argon frontier reasoning rate"),
     "gemini-3.8-flash": Price(1.50, 0.15, 7.50),
@@ -227,6 +228,8 @@ OPENROUTER_PRICING_MAP: dict[str, str] = {
     "openai/o1": "o1",
     "openai/o3-mini": "o3-mini",
     # Google
+    "google/gemini-4-neon": "gemini-4-neon",
+    "gemini-4-neon-openrouter": "gemini-4-neon",
     "google/gemini-4-argon": "gemini-4-argon",
     "google/gemini-3.8-flash": "gemini-3.8-flash",
     "google/gemini-3.7-flash": "gemini-3.7-flash",

@@ -69,6 +69,9 @@ class HarnessConfig(SubscriptableConfig):
     max_context_chars: int | None = Field(default=100000, ge=1000)
     retain_recent_turns: int | None = Field(default=2, ge=1)
     preserve_tool_prefix: bool | None = True
+    preserve_tool_prefix_order: bool | None = True
+    per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=600.0)
+    unified_loop_enabled: bool | None = True
     domain_budgets: dict[str, DomainBudgetConfig] = Field(default_factory=_default_domain_budgets)
 
 
@@ -98,8 +101,8 @@ class BenchmarkTierConfig(SubscriptableConfig):
 
 class BenchmarkConfig(SubscriptableConfig):
     max_drift_pct: float | None = Field(default=15.0, ge=0.0)
-    default_judge_model: str | None = "anthropic:claude-3-5-sonnet-20241022"
-    default_reference_model: str | None = "anthropic:claude-3-5-sonnet-20241022"
+    default_judge_model: str | None = "openrouter:google/gemini-4-neon"
+    default_reference_model: str | None = "openrouter:google/gemini-4-neon"
     default_symbol: str | None = "EURUSD"
     use_fixtures: bool | None = False
     candidates: list[BenchmarkCandidateConfig] | None = Field(default_factory=list)
@@ -140,6 +143,7 @@ class TelegramConfig(SubscriptableConfig):
     pool_timeout: float | None = Field(default=5.0, gt=0.0)
     get_updates_read_timeout: float | None = Field(default=30.0, gt=0.0)
     proxy_url: str | None = ""
+    streaming: bool | None = False
 
 
 class GuardianConfig(SubscriptableConfig):
@@ -174,8 +178,7 @@ class LearningConfig(SubscriptableConfig):
 class AdversarialCheckConfig(SubscriptableConfig):
     enabled: bool = True
     alert_on_extreme_only: bool = False
-    hard_block_on_rr_error: bool = True
-    hard_block_on_direction_conflict: bool = True
+    fail_closed: bool = True
 
 
 class ConfidenceCalibrationConfig(SubscriptableConfig):
@@ -189,17 +192,17 @@ class DataQualityConfig(SubscriptableConfig):
     brief_validity_hours: float | None = Field(default=12.0, gt=0.0)
     max_stage2_brief_age_hours: float | None = Field(default=12.0, gt=0.0)
     max_ohlcv_age_hours: dict[str, float] | None = None
-    max_indicator_age_hours: dict[str, float] | None = None
+    max_indicator_age_hours: dict[str, float] | float | None = None
     block_analysis_if_calendar_stale_hours: float | None = Field(default=24.0, gt=0.0)
     max_macro_age_days: dict[str, float] | None = None
     key_data_tolerance: dict[str, float | None] | None = None
 
 
 class SsvpCdsThresholdsConfig(SubscriptableConfig):
-    warning: float = Field(default=0.25, ge=0.0, le=1.0)
-    sync_trigger: float = Field(default=0.35, ge=0.0, le=1.0)
-    block_buysell: float = Field(default=0.50, ge=0.0, le=1.0)
-    abort_all: float = Field(default=0.70, ge=0.0, le=1.0)
+    warning: float = Field(default=0.35, ge=0.0, le=1.0)
+    sync_trigger: float = Field(default=0.50, ge=0.0, le=1.0)
+    block_buysell: float = Field(default=0.65, ge=0.0, le=1.0)
+    abort_all: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
 class SsvpConfig(SubscriptableConfig):
@@ -207,30 +210,16 @@ class SsvpConfig(SubscriptableConfig):
     cds_thresholds: SsvpCdsThresholdsConfig | None = None
     max_score_discrepancy_allowed: int = Field(default=3, ge=0, le=20)
     max_score_discrepancy_by_symbol: dict[str, int | float] | None = None
-    require_adjudication_in_rationale: bool = True
     validate_precomputed_signals: bool = True
-    precomputed_signal_confidence_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     cross_agent_sync_enabled: bool = True
-    cross_agent_contradiction_threshold: float = Field(default=0.4, ge=0.0, le=1.0)
-    temporal_cds_max_age_spread_hours: float = Field(default=6.0, ge=0.0)
+    cross_agent_contradiction_threshold: float = Field(default=0.65, ge=0.0, le=1.0)
+    temporal_cds_max_age_spread_hours: float = Field(default=3.0, ge=0.0)
     magnitude_staleness_thresholds: dict[str, float] | None = None
-    require_substantive_adjudication: bool = True
-    adjudication_min_explanation_chars: int = Field(default=20, ge=0)
-    post_event_brief_staleness_check: bool = True
-    post_event_surprise_threshold_pct: int = Field(default=10, ge=0)
-    post_event_lookback_hours: int = Field(default=4, ge=0)
-    cds_calibration_enabled: bool = True
-    cds_calibration_interval_hours: int = Field(default=24, ge=1)
-    cds_calibration_min_trades: int = Field(default=10, ge=1)
-    cds_predictive_threshold_gap: float = Field(default=0.1, ge=0.0)
-    specialist_conflict_detection: bool = True
-    specialist_conflict_requires_adjudication: bool = True
-    context_split_detection: bool = True
-    context_split_alert_on_actionable: bool = True
+    cot_divergence_thresholds: dict[str, Any] | None = None
 
 
 class NewsClassificationControlConfig(SubscriptableConfig):
-    max_breaking_per_day: int = Field(default=5, ge=0)
+    max_breaking_per_day: int = Field(default=10, ge=0)
     max_targeted_reruns_per_day: int = Field(default=10, ge=0)
 
 
@@ -241,8 +230,7 @@ class ScrapingSourceConfig(SubscriptableConfig):
 
 
 class ScrapingConfig(SubscriptableConfig):
-    min_interval_minutes: int = Field(default=5, ge=1)
-    rate_limit_seconds: int = Field(default=2, ge=0)
+    min_interval_minutes: int = Field(default=45, ge=1)
     max_retries: int = Field(default=3, ge=0)
     timeout: int = Field(default=30, ge=1)
     consecutive_failure_alert: int = Field(default=3, ge=1)
@@ -250,8 +238,8 @@ class ScrapingConfig(SubscriptableConfig):
     min_browser_free_ram_mb: int = Field(default=350, ge=64)
     browser_tier_mode: Literal["auto", "chrome", "chromium"] = "auto"
     twitter_quarantine_ttl_hours: int = Field(default=6, ge=1)
+    tradingview_watchlist_id: str | None = None
     sources: dict[str, ScrapingSourceConfig] | None = None
-    finnhub_calendar_fallback: dict[str, Any] | None = None
 
 
 class DataSourcesConfig(SubscriptableConfig):
@@ -269,64 +257,75 @@ class NotificationsConfig(SubscriptableConfig):
     discord: DiscordNotificationConfig | None = None
 
 
-class ClaudeConfig(SubscriptableConfig):
-    fundamental_model_escalation: str | None = "claude-opus-5"
-    fundamental_escalation_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
-    fundamental_max_retries: int = Field(default=3, ge=0)
-    fundamental_retry_base_delay: int = Field(default=2, ge=0)
-    stage2_max_tool_turns: int = Field(default=15, ge=1)
-    stage2_max_tool_turns_fallback: int = Field(default=10, ge=1)
-
-
 class DataRetentionDaysConfig(SubscriptableConfig):
-    ohlcv_m15: int = Field(default=90, ge=1)
-    ohlcv_d1: int = Field(default=1825, ge=1)
-    ohlcv_h1_h4: int = Field(default=365, ge=1)
-    news_items: int = Field(default=90, ge=1)
-    activity_log: int = Field(default=60, ge=1)
-    asset_analysis: int = Field(default=180, ge=1)
-    fundamental_brief: int = Field(default=180, ge=1)
-    order_log: int = Field(default=365, ge=1)
-    economic_calendar: int = Field(default=180, ge=1)
-    vix_data: int = Field(default=1825, ge=1)
-    risk_state: int = Field(default=180, ge=1)
-    technical_indicators: int = Field(default=180, ge=1)
-    swing_points: int = Field(default=365, ge=1)
-    liquidity_zones: int = Field(default=365, ge=1)
-    fvg_zones_filled: int = Field(default=90, ge=1)
+    ohlcv_m15: int = Field(default=7, ge=1)
+    ohlcv_d1: int = Field(default=400, ge=1)
+    ohlcv_h1_h4: int = Field(default=60, ge=1)
+    news_items: int = Field(default=30, ge=1)
+    activity_log: int = Field(default=90, ge=1)
+    asset_analysis: int = Field(default=30, ge=1)
+    fundamental_brief: int = Field(default=30, ge=1)
+    order_log: int = Field(default=90, ge=1)
+    economic_calendar: int = Field(default=30, ge=1)
+    vix_data: int = Field(default=60, ge=1)
+    risk_state: int = Field(default=90, ge=1)
+    technical_indicators: int = Field(default=14, ge=1)
+    swing_points: int = Field(default=30, ge=1)
+    liquidity_zones: int = Field(default=90, ge=1)
+    fvg_zones_filled: int = Field(default=30, ge=1)
+    smc_zones: int = Field(default=60, ge=1)
+    token_usage_log: int = Field(default=90, ge=1)
+    prescreen_log: int = Field(default=30, ge=1)
+    news_digest: int = Field(default=30, ge=1)
+    trading_events: int = Field(default=90, ge=1)
+    cycle_performance: int = Field(default=60, ge=1)
+    timesfm_forecasts: int = Field(default=30, ge=1)
+    debate_transcripts: int = Field(default=30, ge=1)
+    macro_liquidity_credit_metrics: int = Field(default=90, ge=1)
+    pattern_screening_cache: int = Field(default=14, ge=1)
+    cycle_events: int = Field(default=30, ge=1)
+    order_events: int = Field(default=90, ge=1)
+    trading_state_logs: int = Field(default=30, ge=1)
 
 
 class WalkForwardConfig(SubscriptableConfig):
-    is_window_days: int = Field(default=180, ge=1)
-    oos_window_days: int = Field(default=60, ge=1)
+    is_window_days: int = Field(default=90, ge=1)
+    oos_window_days: int = Field(default=30, ge=1)
     step_days: int = Field(default=30, ge=1)
     purge_days: int = Field(default=2, ge=0)
     embargo_pct: float = Field(default=0.05, ge=0.0, le=0.5)
-    n_trials: int = Field(default=10, ge=1)
+    n_trials: int = Field(default=20, ge=1)
 
 
 class BacktestConfig(SubscriptableConfig):
     enforce_risk_gate: bool = True
-    default_mode: str = "deterministic"
-    step_hours: int = Field(default=4, ge=1)
+    default_mode: str = "full"
+    step_hours: int = Field(default=6, ge=1)
     initial_equity: float = Field(default=10000.0, gt=0.0)
-    min_bars_between_signals: int = Field(default=3, ge=0)
     latency_ms: float = Field(default=50.0, ge=0.0)
-    commission_per_lot_usd: float = Field(default=7.0, ge=0.0)
-    max_holding_hours: int = Field(default=48, ge=1)
+    commission_per_lot_usd: float = Field(default=5.0, ge=0.0)
+    max_holding_hours: int = Field(default=72, ge=1)
+    use_execution_service: bool = False
     walk_forward: WalkForwardConfig | None = None
     friction_profiles: dict[str, Any] | None = None
 
 
 class AgenticAnalysisConfig(SubscriptableConfig):
     enabled: bool = True
-    max_turns: int = Field(default=6, ge=1)
-    allow_web_search_escalation: bool = True
+    max_turns: int = Field(default=30, ge=1)
 
 
 class AnalysisConfig(SubscriptableConfig):
-    stage2_max_bundle_chars: int = Field(default=120000, ge=1000)
-    stage2_recovery_max_tool_turns: int = Field(default=4, ge=1)
+    stage2_max_bundle_chars: int = Field(default=14000, ge=1000)
+    stage2_recovery_max_tool_turns: int = Field(default=8, ge=1)
+    fundamental_model_escalation: str | None = "claude-opus-5"
+    fundamental_escalation_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    fundamental_max_retries: int = Field(default=3, ge=0)
+    fundamental_retry_base_delay: int = Field(default=5, ge=0)
+    stage2_max_tool_turns: int = Field(default=25, ge=1)
+    stage2_max_tool_turns_fallback: int = Field(default=30, ge=1)
+    enable_fallback_brief: bool = True
+    enable_preflight_gate: bool = True
     agentic: AgenticAnalysisConfig | None = None
 
 
@@ -334,8 +333,6 @@ class AgentArchitectureConfig(SubscriptableConfig):
     specialist_decomposition: bool = True
     enable_debate: bool = True
     debate_rounds: int = Field(default=2, ge=1)
-    risk_debate_rounds: int = Field(default=1, ge=1)
-    memory_reflection: bool = True
     paper_whatifs: bool = True
     deterministic_risk_gate: bool = True
 
@@ -345,14 +342,9 @@ class SearchConfig(SubscriptableConfig):
     tavily_api_key: SecretStr | str | None = ""
     brave_api_key: SecretStr | str | None = ""
     default_provider: str = "tavily"
-    cache_ttl_minutes: int = Field(default=30, ge=0)
+    cache_ttl_minutes: int = Field(default=15, ge=0)
     max_results_per_query: int = Field(default=5, ge=1, le=50)
-
-
-class PatternAutoBootstrapConfig(SubscriptableConfig):
-    seed_macro_milestones: bool = True
-    yfinance_backfill_years: int = Field(default=10, ge=1)
-    ohlcv_fallback_enabled: bool = True
+    max_cache_size: int = Field(default=500, ge=1)
 
 
 class PatternSimilarityConfig(SubscriptableConfig):
@@ -361,7 +353,6 @@ class PatternSimilarityConfig(SubscriptableConfig):
     top_k: int = Field(default=5, ge=1)
     min_similarity: float = Field(default=0.75, ge=0.0, le=1.0)
     min_matches_for_signal: int = Field(default=3, ge=1)
-    significance_level: float = Field(default=0.05, gt=0.0, le=1.0)
     cross_symbol_enabled: bool = True
     cross_symbol_weight: float = Field(default=0.5, ge=0.0, le=1.0)
     cross_symbol_max_symbols: int = Field(default=3, ge=1)
@@ -369,27 +360,18 @@ class PatternSimilarityConfig(SubscriptableConfig):
     web_search_fallback: bool = False
     window_sizes: dict[str, int] | None = None
     lookback_years: dict[str, float] | None = None
-    auto_bootstrap: PatternAutoBootstrapConfig | None = None
 
 
 class ScenarioTreeConfig(SubscriptableConfig):
     enabled: bool = True
     ev_threshold: float = Field(default=0.25)
     min_dominant_prob: float = Field(default=0.55, ge=0.0, le=1.0)
-    branch_types: list[str] = Field(default_factory=list)
-    persist_trees: bool = True
 
 
 class ContextCompactionConfig(SubscriptableConfig):
     enabled: bool = True
-    synthesis_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
-    emergency_threshold: float = Field(default=0.90, ge=0.0, le=1.0)
-
-
-class ProgressiveToolsConfig(SubscriptableConfig):
-    enabled: bool = True
-    core_primitives_only: bool = False
-    enable_category_loading: bool = True
+    spill_threshold_tokens: int = Field(default=4000, ge=256)
+    tool_condense_threshold_tokens: int = Field(default=2000, ge=256)
 
 
 class GepaEvolutionConfig(SubscriptableConfig):
@@ -409,32 +391,45 @@ class VerificationEngineConfig(SubscriptableConfig):
 class AlphaDiscoveryConfig(SubscriptableConfig):
     enabled: bool = True
     interval_hours: float = Field(default=24.0, gt=0.0)
-    lookback_days: int = Field(default=365, ge=1)
-    is_window_days: int = Field(default=180, ge=1)
-    oos_window_days: int = Field(default=60, ge=1)
-    step_days: int = Field(default=30, ge=1)
-    min_wfe: float = Field(default=0.5)
+    startup_delay_seconds: float = Field(default=60.0, ge=0.0)
+    lookback_days: int = Field(default=120, ge=1)
+    is_window_days: int = Field(default=60, ge=1)
+    oos_window_days: int = Field(default=20, ge=1)
+    step_days: int = Field(default=20, ge=1)
+    min_wfe: float = Field(default=0.6)
     min_oos_sharpe: float = Field(default=0.5)
-    max_drawdown_limit: float = Field(default=0.15, gt=0.0)
+    max_drawdown_limit: float = Field(default=20.0, gt=0.0, le=100.0)
 
 
 class StrategySynthesisConfig(SubscriptableConfig):
     enabled: bool = False
-    interval_hours: float = Field(default=24.0, gt=0.0)
-    min_sharpe: float = Field(default=1.0)
-    max_drawdown_pct: float = Field(default=15.0, gt=0.0)
-    min_trades: int = Field(default=30, ge=1)
+    interval_hours: float = Field(default=48.0, gt=0.0)
+    startup_delay_seconds: float = Field(default=90.0, ge=0.0)
+    min_sharpe: float = Field(default=1.5)
+    max_drawdown_pct: float = Field(default=10.0, gt=0.0)
+    min_trades: int = Field(default=5, ge=1)
     walk_forward_enabled: bool = True
-    min_walk_forward_sharpe: float = Field(default=0.5)
-    min_walk_forward_efficiency: float = Field(default=0.5)
+    min_walk_forward_sharpe: float = Field(default=1.0)
+    min_walk_forward_efficiency: float = Field(default=0.4)
+    target_symbols: list[str] | None = None
+    concepts: list[str] | None = None
 
 
 class NewsSliceScheduleConfig(SubscriptableConfig):
-    interval_minutes: int = Field(default=15, ge=1)
+    interval_minutes: int = Field(default=120, ge=1)
 
 
 class NewsClassificationConfig(SubscriptableConfig):
     slice_schedule: NewsSliceScheduleConfig | None = None
+    batch_size: int = Field(default=25, ge=1)
+    batch_timeout_seconds: float = Field(default=35.0, gt=0.0)
+    max_classify_items: int = Field(default=400, ge=1)
+    max_pass_seconds: float = Field(default=75.0, gt=0.0)
+    watcher_timeout_seconds: float = Field(default=90.0, gt=0.0)
+
+
+class CronConfig(SubscriptableConfig):
+    allow_shell_execution: bool = False
 
 
 class ObsidianWorkspaceConfig(SubscriptableConfig):

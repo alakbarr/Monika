@@ -36,7 +36,6 @@ from monika.core.config._schemas_platform import (
     DataSourcesConfig as DataSourcesConfig,
     DiscordNotificationConfig as DiscordNotificationConfig,
     NotificationsConfig as NotificationsConfig,
-    ClaudeConfig as ClaudeConfig,
     DataRetentionDaysConfig as DataRetentionDaysConfig,
     WalkForwardConfig as WalkForwardConfig,
     BacktestConfig as BacktestConfig,
@@ -44,17 +43,16 @@ from monika.core.config._schemas_platform import (
     AnalysisConfig as AnalysisConfig,
     AgentArchitectureConfig as AgentArchitectureConfig,
     SearchConfig as SearchConfig,
-    PatternAutoBootstrapConfig as PatternAutoBootstrapConfig,
     PatternSimilarityConfig as PatternSimilarityConfig,
     ScenarioTreeConfig as ScenarioTreeConfig,
     ContextCompactionConfig as ContextCompactionConfig,
-    ProgressiveToolsConfig as ProgressiveToolsConfig,
     GepaEvolutionConfig as GepaEvolutionConfig,
     VerificationEngineConfig as VerificationEngineConfig,
     AlphaDiscoveryConfig as AlphaDiscoveryConfig,
     StrategySynthesisConfig as StrategySynthesisConfig,
     NewsSliceScheduleConfig as NewsSliceScheduleConfig,
     NewsClassificationConfig as NewsClassificationConfig,
+    CronConfig as CronConfig,
     ObsidianWorkspaceConfig as ObsidianWorkspaceConfig,
     ExcelWorkspaceConfig as ExcelWorkspaceConfig,
     GoogleWorkspaceConfig as GoogleWorkspaceConfig,
@@ -158,7 +156,6 @@ class TradingAgentConfig(SubscriptableConfig):
     scraping: ScrapingConfig | None = None
     data_sources: DataSourcesConfig | None = None
     notifications: NotificationsConfig | None = None
-    claude: ClaudeConfig | None = None
     cost_tracking: CostTrackingConfig | dict[str, Any] | None = Field(default_factory=CostTrackingConfig)
     data_retention_days: int | DataRetentionDaysConfig | None = None
     backtest: BacktestConfig | None = None
@@ -168,12 +165,12 @@ class TradingAgentConfig(SubscriptableConfig):
     pattern_similarity: PatternSimilarityConfig | None = None
     scenario_tree: ScenarioTreeConfig | None = None
     context_compaction: ContextCompactionConfig | None = None
-    progressive_tools: ProgressiveToolsConfig | None = None
     gepa_evolution: GepaEvolutionConfig | None = None
     verification_engine: VerificationEngineConfig | None = None
     alpha_discovery: AlphaDiscoveryConfig | None = None
     strategy_synthesis: StrategySynthesisConfig | None = None
     news_classification: NewsClassificationConfig | None = None
+    cron: CronConfig | None = None
     workspace: WorkspaceConfig | None = None
     mcp: McpConfig | None = None
 
@@ -183,7 +180,7 @@ class TradingAgentConfig(SubscriptableConfig):
             import difflib
 
             known_roots = set(TradingAgentConfig.model_fields.keys()) | {"_config_version"}
-            deprecated_roots = {"token_budget", "learning_loop"}
+            deprecated_roots = {"token_budget", "learning_loop", "claude", "progressive_tools"}
             for extra_key in self.model_extra:
                 if extra_key in deprecated_roots:
                     raise ValueError(

@@ -3365,6 +3365,7 @@ Monika/
 │   │   │   │   ├── test_config_hardening.py
 │   │   │   │   ├── test_config_manager.py
 │   │   │   │   ├── test_config_migrations.py
+│   │   │   │   ├── test_config_runtime_wiring.py
 │   │   │   │   ├── test_config_schemas.py
 │   │   │   │   ├── test_config_settings_full_coverage.py
 │   │   │   │   ├── test_env_file_manager.py
@@ -4146,4 +4147,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 443 | **Total Tracked Files**: 3672
+**Total Tracked Directories**: 443 | **Total Tracked Files**: 3673

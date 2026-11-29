@@ -382,7 +382,6 @@
   - `class DataSourcesConfig(SubscriptableConfig)`
   - `class DiscordNotificationConfig(SubscriptableConfig)`
   - `class NotificationsConfig(SubscriptableConfig)`
-  - `class ClaudeConfig(SubscriptableConfig)`
   - `class DataRetentionDaysConfig(SubscriptableConfig)`
   - `class WalkForwardConfig(SubscriptableConfig)`
   - `class BacktestConfig(SubscriptableConfig)`
@@ -390,17 +389,16 @@
   - `class AnalysisConfig(SubscriptableConfig)`
   - `class AgentArchitectureConfig(SubscriptableConfig)`
   - `class SearchConfig(SubscriptableConfig)`
-  - `class PatternAutoBootstrapConfig(SubscriptableConfig)`
   - `class PatternSimilarityConfig(SubscriptableConfig)`
   - `class ScenarioTreeConfig(SubscriptableConfig)`
   - `class ContextCompactionConfig(SubscriptableConfig)`
-  - `class ProgressiveToolsConfig(SubscriptableConfig)`
   - `class GepaEvolutionConfig(SubscriptableConfig)`
   - `class VerificationEngineConfig(SubscriptableConfig)`
   - `class AlphaDiscoveryConfig(SubscriptableConfig)`
   - `class StrategySynthesisConfig(SubscriptableConfig)`
   - `class NewsSliceScheduleConfig(SubscriptableConfig)`
   - `class NewsClassificationConfig(SubscriptableConfig)`
+  - `class CronConfig(SubscriptableConfig)`
   - `class ObsidianWorkspaceConfig(SubscriptableConfig)`
   - `class ExcelWorkspaceConfig(SubscriptableConfig)`
   - `class GoogleWorkspaceConfig(SubscriptableConfig)`

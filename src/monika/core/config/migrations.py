@@ -15,8 +15,58 @@ import yaml
 
 logger = logging.getLogger("TradingAgent.Config.Migrations")
 
-CURRENT_CONFIG_VERSION = 3
+CURRENT_CONFIG_VERSION = 4
 SUPPORT_FLOOR_VERSION = 1
+
+_RETIRED_SECTION_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
+    ("execution",): (
+        "broker",
+        "mt5_linux_host",
+        "mt5_linux_port",
+        "max_analysis_age_hours",
+        "max_brief_age_hours",
+    ),
+    ("telegram",): ("notification_events",),
+    ("harness",): ("enable_legacy_turn6_tool_stubbing", "enable_prefetch_distillation"),
+    ("paper_trading",): ("allow_offline_spread_skip",),
+    ("trading", "paper_trading"): ("allow_offline_spread_skip",),
+    ("trading", "schedule"): ("price_fetch_minutes",),
+    ("trading", "edge_strategy", "gap_fade"): ("min_gap_pips", "assumed_spread_pips", "assumed_slippage_pips"),
+    ("trading", "timesfm"): ("sizing_tail_risk_adjustment", "stat_arb_confirmation", "momentum_anti_exhaustion"),
+    ("trading", "timesfm", "expectancy_gate"): ("min_probabilistic_expectancy",),
+    ("timesfm",): ("sizing_tail_risk_adjustment", "stat_arb_confirmation", "momentum_anti_exhaustion"),
+    ("timesfm", "expectancy_gate"): ("min_probabilistic_expectancy",),
+    ("trading", "position_review"): ("auto_close_require_negative_pnl",),
+    ("trading", "position_guardian"): ("close_if_near_event_minutes",),
+    ("trading", "weekend_management"): ("alert_hour_utc",),
+    ("scraping",): ("rate_limit_seconds", "finnhub_calendar_fallback"),
+    ("context_compaction",): ("synthesis_threshold", "emergency_threshold"),
+    ("ssvp",): (
+        "require_adjudication_in_rationale",
+        "precomputed_signal_confidence_threshold",
+        "require_substantive_adjudication",
+        "adjudication_min_explanation_chars",
+        "post_event_brief_staleness_check",
+        "post_event_surprise_threshold_pct",
+        "post_event_lookback_hours",
+        "cds_calibration_enabled",
+        "cds_calibration_interval_hours",
+        "cds_calibration_min_trades",
+        "cds_predictive_threshold_gap",
+        "specialist_conflict_detection",
+        "specialist_conflict_requires_adjudication",
+        "context_split_detection",
+        "context_split_alert_on_actionable",
+    ),
+    ("adversarial_check",): ("hard_block_on_rr_error", "hard_block_on_direction_conflict"),
+    ("agent_architecture",): ("risk_debate_rounds", "memory_reflection"),
+    ("pattern_similarity",): ("significance_level", "auto_bootstrap"),
+    ("scenario_tree",): ("branch_types", "persist_trees"),
+    ("llm",): ("stage_timeout_seconds",),
+    ("backtest",): ("min_bars_between_signals",),
+    ("analysis", "agentic"): ("allow_web_search_escalation",),
+    ("ui",): ("steer_mode",),
+}
 
 DEFAULT_SUBSETS: dict[str, Any] = {
     "_config_version": CURRENT_CONFIG_VERSION,
@@ -90,9 +140,47 @@ def require_parseable_config(path: Union[str, Path]) -> None:
         ) from exc
 
 
+def _get_nested_dict(root: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any] | None:
+    cur: Any = root
+    for part in path:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(part)
+    return cur if isinstance(cur, dict) else None
+
+
+def _consolidate_v4_paper_trading(settings: dict[str, Any]) -> list[str]:
+    """Merge legacy `trading.paper_trading` into canonical root `paper_trading`."""
+    changes: list[str] = []
+    trading_sec = settings.get("trading")
+    if isinstance(trading_sec, dict) and "paper_trading" in trading_sec:
+        nested_pt = trading_sec.pop("paper_trading")
+        root_pt = settings.get("paper_trading")
+        if isinstance(root_pt, bool):
+            root_dict: dict[str, Any] = {"enabled": root_pt}
+        elif isinstance(root_pt, dict):
+            root_dict = dict(root_pt)
+        else:
+            root_dict = {}
+        if isinstance(nested_pt, bool):
+            root_dict.setdefault("enabled", nested_pt)
+        elif isinstance(nested_pt, dict):
+            for k, v in nested_pt.items():
+                if k not in root_dict:
+                    root_dict[k] = copy.deepcopy(v)
+        root_dict.setdefault("enabled", True)
+        settings["paper_trading"] = root_dict
+        changes.append("Consolidated 'trading.paper_trading' into canonical root 'paper_trading'")
+    return changes
+
+
 def _cleanup_legacy_keys(settings: dict[str, Any]) -> list[str]:
     """Translate or remove deprecated YAML keys so strict Pydantic validation passes."""
     cleaned: list[str] = []
+
+    if "risk_per_trade_pct" in settings:
+        settings.pop("risk_per_trade_pct", None)
+        cleaned.append("Removed stray root 'risk_per_trade_pct' key")
 
     if "token_budget" in settings:
         tb = settings.pop("token_budget")
@@ -113,24 +201,29 @@ def _cleanup_legacy_keys(settings: dict[str, Any]) -> list[str]:
         settings.pop("learning_loop", None)
         cleaned.append("Removed deprecated 'learning_loop' section")
 
-    exec_sec = settings.get("execution")
-    if isinstance(exec_sec, dict):
-        for dead_key in ("broker",):
-            if dead_key in exec_sec:
-                exec_sec.pop(dead_key, None)
-                cleaned.append(f"Removed deprecated 'execution.{dead_key}'")
+    if "claude" in settings:
+        legacy_claude = settings.pop("claude")
+        if isinstance(legacy_claude, dict):
+            analysis_sec = settings.setdefault("analysis", {})
+            if isinstance(analysis_sec, dict):
+                for k, v in legacy_claude.items():
+                    if k not in analysis_sec:
+                        analysis_sec[k] = copy.deepcopy(v)
+        cleaned.append("Migrated deprecated 'claude' section into 'analysis'")
 
-    tg_sec = settings.get("telegram")
-    if isinstance(tg_sec, dict) and "notification_events" in tg_sec:
-        tg_sec.pop("notification_events", None)
-        cleaned.append("Removed deprecated 'telegram.notification_events'")
+    if "progressive_tools" in settings:
+        settings.pop("progressive_tools", None)
+        cleaned.append("Removed retired 'progressive_tools' section")
 
-    harness_sec = settings.get("harness")
-    if isinstance(harness_sec, dict):
-        for dead_key in ("enable_legacy_turn6_tool_stubbing", "enable_prefetch_distillation"):
-            if dead_key in harness_sec:
-                harness_sec.pop(dead_key, None)
-                cleaned.append(f"Removed deprecated 'harness.{dead_key}'")
+    for section_path, dead_keys in _RETIRED_SECTION_KEYS.items():
+        target = _get_nested_dict(settings, section_path)
+        if target is None:
+            continue
+        prefix = ".".join(section_path)
+        for dead_key in dead_keys:
+            if dead_key in target:
+                target.pop(dead_key, None)
+                cleaned.append(f"Removed deprecated '{prefix}.{dead_key}'")
 
     # Normalize legacy risk.max_drawdown_pct alias into max_daily_drawdown_percent
     risk_containers: list[tuple[str, dict[str, Any]]] = []
@@ -220,8 +313,18 @@ def _apply_v2_to_v3(cfg: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _apply_v3_to_v4(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Applies schema updates from v3 to v4 (canonical analysis, root paper_trading, dead key retirement)."""
+    settings = copy.deepcopy(cfg)
+    _consolidate_v4_paper_trading(settings)
+    _cleanup_legacy_keys(settings)
+    settings["_config_version"] = 4
+    return settings
+
+
 MIGRATION_REGISTRY[2] = _apply_v1_to_v2
 MIGRATION_REGISTRY[3] = _apply_v2_to_v3
+MIGRATION_REGISTRY[4] = _apply_v3_to_v4
 
 
 def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -267,6 +370,12 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         settings["_config_version"] = 3
         applied.append("Upgraded config version to 3")
         version = 3
+
+    if version < 4:
+        applied.extend(_consolidate_v4_paper_trading(settings))
+        settings["_config_version"] = 4
+        applied.append("Upgraded config version to 4")
+        version = 4
 
     applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied

@@ -645,7 +645,10 @@ class StrategyProfileService:
                 merged.setdefault("paper_trading", {"enabled": True})
                 merged_trading.setdefault("paper_trading", {"enabled": True})
 
-        TradingAgentConfig.model_validate(merged)
+        from monika.core.config.migrations import migrate_config
+
+        migrated_merged, _ = migrate_config(merged)
+        TradingAgentConfig.model_validate(migrated_merged)
         written = AtomicConfigWriter.update_in_place(resolved_path, patch)
 
         if publish_reload:

@@ -50,6 +50,7 @@ from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
 def test_core_settings_helpers_merge_and_fail_closed():
     assert get_analysis_config(None) == {}
+    assert get_analysis_config({"analysis": {"stage2_max_bundle_chars": 14000}}) == {"stage2_max_bundle_chars": 14000}
     assert get_analysis_config({"claude": {"fundamental_model_escalation": "claude-opus-5"}}) == {
         "fundamental_model_escalation": "claude-opus-5"
     }

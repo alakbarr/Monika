@@ -207,7 +207,6 @@ class RiskConfig(SubscriptableConfig):
 class PaperTradingConfig(SubscriptableConfig):
     enabled: bool | None = True
     initial_balance: float | None = Field(default=10000.0, ge=1.0)
-    allow_offline_spread_skip: bool | None = False
     streak_loss_policy: str | None = Field(default="warn_and_scale", pattern="^(warn_and_scale|disabled|strict|block)$")
     pause_system_on_daily_sl_limit: bool | None = False
     streak_risk_scale_factor: float | None = Field(default=0.5, ge=0.1, le=1.0)
@@ -217,8 +216,8 @@ class PaperTradingConfig(SubscriptableConfig):
     max_paper_trade_holding_hours: float | None = Field(default=24.0, ge=1.0)
     spread_realistic_multiplier: float | None = Field(default=2.0, ge=0.0)
     spread_multipliers: dict[str, float] | None = None
-    min_trades_for_live: int | None = Field(default=None, ge=0)
-    min_win_rate_for_live: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_trades_for_live: int | None = Field(default=50, ge=0)
+    min_win_rate_for_live: float | None = Field(default=0.55, ge=0.0, le=1.0)
 
 
 class TaskRoleConfig(SubscriptableConfig):
@@ -280,6 +279,7 @@ class CostTrackingConfig(SubscriptableConfig):
     alert_threshold_pct: float = Field(default=80.0, ge=0.0, le=100.0)
     daily_anthropic_limit: int = Field(default=10_000_000, ge=0)
     daily_gemini_limit: int = Field(default=4_000_000, ge=0)
+    daily_token_limit: int = Field(default=4_000_000, ge=0)
     trading: CostBucketConfig | None = None
     general: CostBucketConfig | None = None
 
@@ -295,7 +295,6 @@ class LLMConfig(SubscriptableConfig):
     model_catalog: dict[str, Any] | None = None
     credential_pool: dict[str, Any] | None = None
     per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=600.0)
-    stage_timeout_seconds: float | None = Field(default=900.0, ge=5.0)
     chat_sticky_model: bool | None = Field(
         default=True, description="Keep model affinity consistent across chat turns to maximize KV cache reuse"
     )
@@ -339,16 +338,17 @@ class IBKRConfig(SubscriptableConfig):
 class ExecutionConfig(SubscriptableConfig):
     max_price_staleness_seconds: int | None = Field(default=120, ge=5, le=3600)
     max_analysis_age_for_execute_minutes: int | None = Field(default=30, ge=1, le=1440)
-    max_analysis_age_hours: float | None = Field(default=0.5, ge=0.1, le=72.0)
-    max_brief_age_hours: float | None = Field(default=12.0, ge=0.5, le=168.0)
     adapter_type: str | None = "live"
     remote_gateway_url: str | None = "http://127.0.0.1:8080"
     remote_gateway_token: SecretStr | None = None
     mt5_common_dir: str | None = ""
-    mt5_linux_host: str | None = "127.0.0.1"
-    mt5_linux_port: int | None = Field(default=18812, ge=1024, le=65535)
     max_spread_multiplier: dict[str, Any] | None = None
     force_live_override: bool | None = False
+    expected_trade_mode: str | None = None
+    max_trigger_slippage_pct: float | None = Field(default=0.5, ge=0.0, le=100.0)
+    rate_limiter: dict[str, Any] | None = None
+    reconciliation: dict[str, Any] | None = None
+    reconciliation_interval_seconds: int | None = Field(default=60, ge=1)
     ibkr: IBKRConfig | None = None
 
 
@@ -371,13 +371,11 @@ class PositionReviewConfig(SubscriptableConfig):
     auto_close_on_invalidation: bool = True
     auto_close_min_holding_hours: float = Field(default=2.0, ge=0.0)
     auto_close_max_loss_pct: float = Field(default=0.5, ge=0.0, le=100.0)
-    auto_close_require_negative_pnl: bool = True
 
 
 class PositionGuardianConfig(SubscriptableConfig):
     enabled: bool = True
     strategy: str = "close_before_news"
-    close_if_near_event_minutes: int = Field(default=15, ge=0, le=1440)
     check_interval_seconds: int = Field(default=300, ge=1, le=86400)
     warning_minutes: int = Field(default=30, ge=0, le=1440)
     impact_levels: list[str] = Field(default_factory=lambda: ["high"])
@@ -389,7 +387,6 @@ class WeekendManagementConfig(SubscriptableConfig):
     gap_protection_hours: int = Field(default=2, ge=0, le=48)
     exempted_symbols: list[str] = Field(default_factory=lambda: ["BTCUSD"])
     profit_threshold_pct: float = Field(default=0.5, ge=0.0, le=100.0)
-    alert_hour_utc: int = Field(default=17, ge=0, le=23)
     auto_close_friday_positions: bool = False
 
 
@@ -420,15 +417,15 @@ class EdgeTrendTrailingConfig(SubscriptableConfig):
 
 class EdgeGapFadeConfig(SubscriptableConfig):
     enabled: bool = True
-    min_gap_pips: dict[str, float] | None = None
-    assumed_spread_pips: dict[str, float] | None = None
-    assumed_slippage_pips: float = Field(default=0.5, ge=0.0)
     max_hold_minutes: int = Field(default=60, ge=1)
 
 
 class EdgeTsmMomentumConfig(SubscriptableConfig):
     enabled: bool = True
     lookbacks_days: list[int] = Field(default_factory=lambda: [63, 126, 252])
+    lookback_short: int | None = Field(default=None, ge=1)
+    lookback_med: int | None = Field(default=None, ge=1)
+    lookback_long: int | None = Field(default=None, ge=1)
 
 
 class EdgeXauTrendEngineConfig(SubscriptableConfig):
@@ -504,7 +501,9 @@ class TradingScheduleConfig(SubscriptableConfig):
     analysis_cycle_hours: float = Field(default=8.0, ge=0.1)
     trigger_check_minutes: int = Field(default=2, ge=1)
     news_check_minutes: int = Field(default=5, ge=1)
-    price_fetch_minutes: int = Field(default=2, ge=1)
+    macro_data_refresh_minutes: float = Field(default=30.0, gt=0.0)
+    macro_data_fetch_timeout_seconds: float = Field(default=120.0, gt=0.0)
+    market_data_sync_interval_seconds: int = Field(default=180, ge=5)
     scraper_stagger_seconds: int = Field(default=10, ge=0)
     max_news_reruns_per_day: int = Field(default=8, ge=0)
     warmup_timeout_seconds: int = Field(default=360, ge=1)
@@ -534,9 +533,9 @@ class TrailingStopConfig(SubscriptableConfig):
 
 class TimesFMExpectancyGateConfig(SubscriptableConfig):
     enabled: bool = True
-    min_probabilistic_expectancy: float = Field(default=1.05, ge=0.0)
     default_horizon_steps: int = Field(default=6, ge=1)
     noise_cone_buffer_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
+    swing_exempt_strategies: list[str] | None = None
 
 
 class TimesFMConfig(SubscriptableConfig):
@@ -553,9 +552,6 @@ class TimesFMConfig(SubscriptableConfig):
     multivariate_covariates: list[str] = Field(default_factory=list)
     expectancy_gate: TimesFMExpectancyGateConfig | None = None
     volatility_trailing_adjustment: bool = True
-    sizing_tail_risk_adjustment: bool = True
-    stat_arb_confirmation: bool = True
-    momentum_anti_exhaustion: bool = True
     allow_statistical_fallback: bool = False
 
 
@@ -590,6 +586,11 @@ class TradingConfig(SubscriptableConfig):
     quant_universe: list[str] | None = None
     quant_universe_file: str | None = None
     symbols: list[str] | None = None
+    always_open_assets: list[str] | None = Field(default=None, alias="24_7_assets")
+    dry_run: bool | None = False
+    default_leverage: float | None = Field(default=100.0, gt=0.0)
+    position_guardian_interval_seconds: int | None = Field(default=60, ge=1)
+    inline_bull_desk_swarm: bool | None = True
     lot_size: float | None = Field(default=None, ge=0.01, le=100.0)
     risk: RiskConfig | None = None
     paper_trading: PaperTradingConfig | None = None
@@ -607,4 +608,3 @@ class TradingConfig(SubscriptableConfig):
 
 class UIConfig(SubscriptableConfig):
     theme: str | None = Field(default="retro_vintage")
-    steer_mode: str | None = Field(default="one-at-a-time")

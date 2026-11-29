@@ -226,7 +226,8 @@ def test_wave4a_risk_and_paper_config_ssot_fields_and_migrations():
     )
     assert cfg.correlation_rolling_days == 30
     assert cfg.volatility_parity is not None and cfg.volatility_parity.enabled is True
-    assert PaperTradingConfig.model_validate({"allow_offline_spread_skip": False}).allow_offline_spread_skip is False
+    with pytest.raises(ValidationError):
+        PaperTradingConfig.model_validate({"allow_offline_spread_skip": False})
 
     # Legacy alias normalization before Pydantic validation
     migrated, _notes = migrate_config(
@@ -248,3 +249,163 @@ def test_wave4a_risk_and_paper_config_ssot_fields_and_migrations():
     assert RiskConfig.model_validate(risk_section).max_lot_per_symbol == 2.5
     assert DEFAULT_VIX_THRESHOLDS["defensive"] == 30
     assert DEFAULT_VIX_THRESHOLDS["pause"] == 40
+
+
+def test_v4_migration_consolidates_and_strips_retired_keys():
+    from monika.core.analytics.pricing import cost_usd
+    from monika.core.config.schemas import AlphaDiscoveryConfig, BenchmarkConfig
+
+    assert AlphaDiscoveryConfig().max_drawdown_limit == 20.0
+    assert BenchmarkConfig().default_judge_model == "openrouter:google/gemini-4-neon"
+    assert BenchmarkConfig().default_reference_model == "openrouter:google/gemini-4-neon"
+    assert cost_usd("gemini-4-neon", 1_000_000, 0) == pytest.approx(2.0)
+    assert cost_usd("google/gemini-4-neon", 1_000_000, 0) == pytest.approx(2.0)
+    assert cost_usd("gemini-4-neon-openrouter", 1_000_000, 0) == pytest.approx(2.0)
+
+    legacy_v3 = {
+        "_config_version": 3,
+        "risk_per_trade_pct": "nan_str",
+        "claude": {"fundamental_model_escalation": "claude-opus-5", "stage2_max_tool_turns": 25},
+        "analysis": {
+            "stage2_max_bundle_chars": 14000,
+            "stage2_max_tool_turns": 20,
+            "agentic": {"enabled": True, "allow_web_search_escalation": True},
+        },
+        "progressive_tools": {"enabled": True},
+        "paper_trading": {"enabled": True, "allow_offline_spread_skip": False},
+        "trading": {
+            "paper_trading": {"enabled": False, "min_trades_for_live": 50, "streak_loss_policy": "warn_and_scale"},
+            "schedule": {"price_fetch_minutes": 2},
+            "edge_strategy": {"gap_fade": {"enabled": False, "min_gap_pips": {"EURUSD": 15.0}}},
+            "timesfm": {
+                "enabled": True,
+                "sizing_tail_risk_adjustment": True,
+                "expectancy_gate": {"enabled": True, "min_probabilistic_expectancy": 1.05},
+            },
+            "position_review": {"auto_close_require_negative_pnl": True},
+            "position_guardian": {"close_if_near_event_minutes": 15},
+            "weekend_management": {"alert_hour_utc": 17},
+        },
+        "execution": {
+            "mt5_linux_host": "127.0.0.1",
+            "max_analysis_age_hours": 0.5,
+            "max_analysis_age_for_execute_minutes": 30,
+        },
+        "scraping": {"rate_limit_seconds": 5, "finnhub_calendar_fallback": {}},
+        "context_compaction": {"enabled": True, "synthesis_threshold": 0.75, "emergency_threshold": 0.9},
+        "ssvp": {"enabled": True, "require_adjudication_in_rationale": True, "context_split_detection": True},
+        "adversarial_check": {"enabled": True, "hard_block_on_rr_error": True},
+        "agent_architecture": {"debate_rounds": 2, "risk_debate_rounds": 1, "memory_reflection": True},
+        "pattern_similarity": {
+            "enabled": True,
+            "significance_level": 0.05,
+            "auto_bootstrap": {"seed_macro_milestones": True},
+        },
+        "scenario_tree": {"enabled": True, "branch_types": ["bull"], "persist_trees": True},
+        "llm": {"stage_timeout_seconds": 900.0},
+        "backtest": {"min_bars_between_signals": 10},
+        "ui": {"theme": "retro_vintage", "steer_mode": "one-at-a-time"},
+    }
+    migrated, was_mod = migrate_config(legacy_v3)
+    assert was_mod is True
+    assert migrated["_config_version"] == 4
+    assert "risk_per_trade_pct" not in migrated
+    assert "claude" not in migrated
+    assert "progressive_tools" not in migrated
+    assert "paper_trading" not in migrated["trading"]
+    assert migrated["paper_trading"]["enabled"] is True
+    assert migrated["paper_trading"]["min_trades_for_live"] == 50
+    assert migrated["analysis"]["fundamental_model_escalation"] == "claude-opus-5"
+    assert migrated["analysis"]["stage2_max_tool_turns"] == 20
+    validated = TradingAgentConfig.model_validate(migrated)
+    assert validated.config_version == 4
+
+    # Idempotence on already-clean v4 config
+    migrated2, was_mod2 = migrate_config(migrated)
+    assert was_mod2 is False
+    assert migrated2 == migrated
+
+    # Raw deprecated roots & retired dead keys are rejected fail-closed
+    for bad in (
+        {"claude": {"fundamental_model_escalation": "claude-opus-5"}},
+        {"progressive_tools": {"enabled": True}},
+        {"ui": {"steer_mode": "one-at-a-time"}},
+        {"ssvp": {"require_adjudication_in_rationale": True}},
+        {"execution": {"mt5_linux_host": "127.0.0.1"}},
+    ):
+        with pytest.raises(ValidationError):
+            TradingAgentConfig.model_validate(bad)
+
+    # Edge branches for _consolidate_v4_paper_trading & _cleanup_legacy_keys
+    m_bool_root, _ = migrate_config({"_config_version": 3, "paper_trading": False, "trading": {"paper_trading": True}})
+    assert m_bool_root["paper_trading"] == {"enabled": False}
+    m_no_root, _ = migrate_config({"_config_version": 3, "trading": {"paper_trading": True}})
+    assert m_no_root["paper_trading"] == {"enabled": True}
+    m_non_dict_nested, _ = migrate_config(
+        {
+            "_config_version": 3,
+            "paper_trading": "bad",
+            "trading": {"paper_trading": "bad", "edge_strategy": "bad"},
+            "claude": "bad",
+        }
+    )
+    assert m_non_dict_nested["paper_trading"] == {"enabled": True}
+    m_non_dict_analysis, _ = migrate_config(
+        {"_config_version": 4, "claude": {"stage2_max_tool_turns": 15}, "analysis": "bad"}
+    )
+    assert "claude" not in m_non_dict_analysis
+    # Validating active runtime keys registered in v4 strict schemas
+    TradingAgentConfig.model_validate(
+        {
+            "_config_version": 4,
+            "cron": {"allow_shell_execution": False},
+            "harness": {
+                "per_turn_timeout_seconds": 300.0,
+                "unified_loop_enabled": True,
+                "preserve_tool_prefix_order": True,
+            },
+            "context_compaction": {
+                "enabled": True,
+                "spill_threshold_tokens": 4000,
+                "tool_condense_threshold_tokens": 2000,
+            },
+            "trading": {
+                "24_7_assets": ["BTCUSD"],
+                "dry_run": False,
+                "default_leverage": 100.0,
+                "position_guardian_interval_seconds": 60,
+                "inline_bull_desk_swarm": True,
+                "schedule": {
+                    "macro_data_refresh_minutes": 30,
+                    "macro_data_fetch_timeout_seconds": 120,
+                    "market_data_sync_interval_seconds": 180,
+                },
+                "timesfm": {"expectancy_gate": {"swing_exempt_strategies": ["tsm_momentum"]}},
+                "edge_strategy": {"tsm_momentum": {"lookback_short": 20, "lookback_med": 60, "lookback_long": 120}},
+            },
+            "execution": {
+                "expected_trade_mode": "DEMO",
+                "max_trigger_slippage_pct": 0.5,
+                "rate_limiter": {},
+                "reconciliation": {},
+                "reconciliation_interval_seconds": 60,
+            },
+            "alpha_discovery": {"startup_delay_seconds": 60.0, "max_drawdown_limit": 20.0},
+            "strategy_synthesis": {"startup_delay_seconds": 90.0, "target_symbols": ["EURUSD"], "concepts": ["trend"]},
+            "news_classification": {
+                "batch_size": 25,
+                "batch_timeout_seconds": 35.0,
+                "max_classify_items": 400,
+                "max_pass_seconds": 75.0,
+                "watcher_timeout_seconds": 90.0,
+            },
+            "ssvp": {"cot_divergence_thresholds": {"EURUSD": 0.2}},
+            "search": {"max_cache_size": 500},
+            "adversarial_check": {"fail_closed": True},
+            "telegram": {"streaming": False},
+            "scraping": {"tradingview_watchlist_id": "wl-1"},
+            "backtest": {"use_execution_service": True},
+            "cost_tracking": {"daily_token_limit": 4_000_000},
+            "data_retention_days": {"smc_zones": 60, "order_events": 90, "trading_state_logs": 30},
+        }
+    )

@@ -609,8 +609,12 @@ def load_settings(
     # Apply schema versioning and migrations before strict alias sync & validation
     settings, _ = migrate_config(settings)
 
-    # Symmetric normalization of risk section (`risk` <-> `trading.risk`) & drawdown aliases
+    # Re-mirror root `paper_trading` -> `trading.paper_trading` in memory after v4 consolidation
     trading_cfg = settings.get("trading")
+    if isinstance(trading_cfg, dict) and isinstance(settings.get("paper_trading"), dict):
+        trading_cfg["paper_trading"] = settings["paper_trading"]
+
+    # Symmetric normalization of risk section (`risk` <-> `trading.risk`) & drawdown aliases
     root_risk = settings.get("risk")
     trading_risk = trading_cfg.get("risk") if isinstance(trading_cfg, dict) else None
     if isinstance(root_risk, dict) and isinstance(trading_cfg, dict):
