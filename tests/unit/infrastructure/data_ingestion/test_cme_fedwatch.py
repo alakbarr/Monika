@@ -247,3 +247,38 @@ class TestFedWatchScraper:
         assert len(meetings) == 1
         assert meetings[0].meeting_date == "Jan 27, 2027"
         assert clicks["count"] == 2
+
+    def test_route_handler_blocks_stylesheets_and_telemetry(self, monkeypatch):
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        ctrl, _page = _make_playwright_fedwatch(frame=None)
+        captured_routes: list[Any] = []
+        ctx = asyncio.run(ctrl.acquire_browser().__aenter__()).new_context.return_value
+
+        async def _capture_route(_pat: str, handler: Any) -> None:
+            captured_routes.append(handler)
+
+        ctx.route = AsyncMock(side_effect=_capture_route)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = FedWatchScraper()
+            monkeypatch.setattr(scraper, "_locate_quikstrike_frame", AsyncMock(return_value=None))
+            scraper.fetch_probabilities()
+        assert len(captured_routes) == 1
+        r_css = MagicMock(
+            request=MagicMock(url="https://www.cmegroup.com/app.css", resource_type="stylesheet"),
+            abort=AsyncMock(),
+        )
+        r_tel = MagicMock(
+            request=MagicMock(url="https://cdn.optimizely.com/js/1.js", resource_type="script"),
+            abort=AsyncMock(),
+        )
+        with patch(
+            "monika.infrastructure.browser.playwright_controller.async_validate_request_url",
+            AsyncMock(side_effect=lambda u: u),
+        ):
+            asyncio.run(captured_routes[0](r_css))
+            asyncio.run(captured_routes[0](r_tel))
+        r_css.abort.assert_awaited_once_with("blockedbyclient")
+        r_tel.abort.assert_awaited_once_with("blockedbyclient")

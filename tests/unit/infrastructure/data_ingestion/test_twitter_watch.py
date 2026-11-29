@@ -340,3 +340,39 @@ class TestTwitterWatchScraper:
 
         assert tweets == []
         assert scraper.last_fetch_status == "deferred_low_ram"
+
+    def test_route_handler_blocks_stylesheets_and_telemetry(self, tmp_path):
+        s1 = tmp_path / "twitter_session_ok.json"
+        s1.write_text('[{"name": "auth_token", "value": "good", "domain": ".twitter.com"}]', encoding="utf-8")
+        ctrl, _page, ctx, _batches, _clear = _make_playwright_twitter(wait_side_effect=TimeoutError("no articles"))
+        captured_routes: list[Any] = []
+
+        async def _capture_route(_pat: str, handler: Any) -> None:
+            captured_routes.append(handler)
+
+        ctx.route = AsyncMock(side_effect=_capture_route)
+        scraper = TwitterWatchScraper()
+        _setup_scraper_dirs(scraper, tmp_path)
+        scraper.rotation_state_file.write_text(json.dumps({"available": [str(s1)], "used": []}), encoding="utf-8")
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            asyncio.run(scraper.afetch_latest_tweets())
+        assert len(captured_routes) == 1
+        r_css = MagicMock(
+            request=MagicMock(url="https://abs.twimg.com/app.css", resource_type="stylesheet"),
+            abort=AsyncMock(),
+        )
+        r_tel = MagicMock(
+            request=MagicMock(url="https://analytics.doubleclick.net/track", resource_type="xhr"),
+            abort=AsyncMock(),
+        )
+        with patch(
+            "monika.infrastructure.browser.playwright_controller.async_validate_request_url",
+            AsyncMock(side_effect=lambda u: u),
+        ):
+            asyncio.run(captured_routes[0](r_css))
+            asyncio.run(captured_routes[0](r_tel))
+        r_css.abort.assert_awaited_once_with("blockedbyclient")
+        r_tel.abort.assert_awaited_once_with("blockedbyclient")

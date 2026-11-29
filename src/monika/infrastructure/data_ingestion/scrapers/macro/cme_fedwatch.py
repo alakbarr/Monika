@@ -14,7 +14,7 @@ import lxml.etree as lxml_etree
 import lxml.html as lxml_html
 
 from monika.infrastructure.browser.playwright_controller import (
-    DEFAULT_BLOCK_TYPES,
+    SCRAPER_BLOCK_TYPES,
     _guarded_context_route,
     get_playwright_browser_controller,
 )
@@ -345,7 +345,7 @@ class FedWatchScraper:
                     if hasattr(context, "route"):
 
                         async def _route_handler(route: Any) -> None:
-                            await _guarded_context_route(route, DEFAULT_BLOCK_TYPES)
+                            await _guarded_context_route(route, SCRAPER_BLOCK_TYPES, block_telemetry=True)
 
                         await context.route("**/*", _route_handler)
 

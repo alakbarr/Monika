@@ -1066,3 +1066,95 @@ class TestScraperRunner:
         )
         res_tw = await runner._fetch_twitter()
         assert res_tw == {"saved": 0, "status": "deferred_low_ram"}
+
+    @pytest.mark.asyncio
+    async def test_arecycle_idle_browser_and_run_all_stages(self, settings, monkeypatch):
+        from monika.application import bootstrap as bootstrap_mod
+
+        runner = ScraperRunner(settings)
+
+        fake_ops = SimpleNamespace(arecycle_idle_browser_runtime=AsyncMock(return_value=True))
+        with monkeypatch.context() as mp:
+            mp.setattr(bootstrap_mod, "resolve_port", lambda *_a: fake_ops)
+            assert await runner._arecycle_idle_browser() is True
+            fake_ops.arecycle_idle_browser_runtime.assert_awaited_once()
+
+        with monkeypatch.context() as mp:
+            mp.setattr(bootstrap_mod, "resolve_port", MagicMock(side_effect=RuntimeError("no ops port")))
+            assert await runner._arecycle_idle_browser() is False
+
+        cancel_ops = SimpleNamespace(arecycle_idle_browser_runtime=AsyncMock(side_effect=asyncio.CancelledError()))
+        with monkeypatch.context() as mp:
+            mp.setattr(bootstrap_mod, "resolve_port", lambda *_a: cancel_ops)
+            with pytest.raises(asyncio.CancelledError):
+                await runner._arecycle_idle_browser()
+
+        events: list[str] = []
+
+        class _TrackingScraper(_StubScraper):
+            def __init__(self, tag: str, **kwargs) -> None:
+                super().__init__(**kwargs)
+                self._tag = tag
+
+            def fetch_events(self, **kwargs):
+                events.append(f"run:{self._tag}")
+                return super().fetch_events(**kwargs)
+
+            async def afetch_news(self, *args, **kwargs):
+                events.append(f"run:{self._tag}")
+                return await super().afetch_news(*args, **kwargs)
+
+            def fetch_probabilities(self):
+                events.append(f"run:{self._tag}")
+                return super().fetch_probabilities()
+
+            def fetch_latest_tweets(self, **kwargs):
+                events.append(f"run:{self._tag}")
+                return super().fetch_latest_tweets(**kwargs)
+
+        stub_ingestion = _StubIngestionPort(
+            rss_factories=[("bloomberg", lambda: _TrackingScraper("rss", fetch_result=[{"title": "rss"}]))],
+            calendar_scrapers={"investing": lambda: _TrackingScraper("calendar", fetch_result=[object()])},
+            news_scrapers={
+                "tradingview": lambda: _TrackingScraper("tradingview", fetch_result=[{"title": "tv"}]),
+                "kitco": lambda: _TrackingScraper("kitco", fetch_result=[{"title": "kitco"}]),
+                "fedwatch": lambda: _TrackingScraper("fedwatch", fetch_result=[{"meeting": "2026-12"}]),
+                "twitter": lambda: _TrackingScraper("twitter", fetch_result=[{"text": "tweet"}]),
+            },
+        )
+        from monika.infrastructure.browser import playwright_controller as pc_mod
+
+        fake_ctrl = SimpleNamespace(
+            prune_idle=AsyncMock(side_effect=lambda **_kw: events.append("recycle") or True),
+        )
+        container = get_container()
+        container.register("scheduler_ingestion_port", stub_ingestion)
+
+        wed_dt = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+        with (
+            patch(
+                "monika.application.scheduler.scraper_runner.datetime", MagicMock(now=MagicMock(return_value=wed_dt))
+            ),
+            patch.object(pc_mod, "peek_playwright_browser_controller", return_value=fake_ctrl),
+            patch("monika.application.scheduler.scraper_runner.get_session", return_value=_make_session_ctx()),
+            patch("monika.application.scheduler.scraper_runner.batch_save_news", AsyncMock(return_value=5)),
+            patch("monika.application.scheduler.scraper_runner.batch_save_calendar", AsyncMock(return_value=4)),
+            patch("monika.application.scheduler.scraper_runner.batch_save_fedwatch", AsyncMock(return_value=3)),
+            patch("monika.application.scheduler.scraper_runner.batch_save_tweets", AsyncMock(return_value=2)),
+            patch("asyncio.sleep", new_callable=AsyncMock),
+        ):
+            await runner.run_all()
+
+        assert fake_ctrl.prune_idle.await_count == 3
+        fake_ctrl.prune_idle.assert_any_await(idle_ttl_seconds=0.0)
+        assert events == [
+            "run:rss",
+            "run:calendar",
+            "recycle",
+            "run:tradingview",
+            "run:kitco",
+            "run:fedwatch",
+            "recycle",
+            "run:twitter",
+            "recycle",
+        ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -783,3 +784,119 @@ async def test_ssrf_pinning_resolver_stealth_helpers_and_wave2_controller_full_c
             with pytest.raises(RuntimeError, match="crit launch"):
                 await ctrl_cfg._ensure_browser(priority="release_critical")
     await ctrl_cfg.close()
+
+
+def test_stealth_args_low_ram_flags_and_no_disable_features() -> None:
+    from monika.infrastructure.browser import stealth_helpers
+
+    expected_flags = (
+        "--in-process-gpu",
+        "--disable-software-rasterizer",
+        "--disable-site-isolation-trials",
+        "--disable-component-extensions-with-background-pages",
+        "--disable-component-update",
+        "--disable-default-apps",
+        "--disk-cache-size=1",
+        "--media-cache-size=1",
+    )
+    for flag in expected_flags:
+        assert flag in stealth_helpers.STEALTH_ARGS
+    assert not any(arg.startswith("--disable-features") for arg in stealth_helpers.STEALTH_ARGS)
+
+
+@pytest.mark.asyncio
+async def test_telemetry_denylist_guarded_route_and_atomic_prune_idle() -> None:
+    assert pc_mod.DEFAULT_BROWSER_IDLE_TTL_SECONDS == 30.0
+    assert pc_mod.DEFAULT_BLOCK_TYPES == frozenset({"image", "media", "font"})
+    assert pc_mod.SCRAPER_BLOCK_TYPES == frozenset({"image", "media", "font", "stylesheet"})
+
+    # Telemetry host matching: empty, exact, subdomain/trailing-dot, non-matching
+    assert pc_mod.is_blocked_telemetry_host("") is False
+    assert pc_mod.is_blocked_telemetry_host("about:blank") is False
+    assert pc_mod.is_blocked_telemetry_host("https://sentry.io/api/1/store/") is True
+    assert pc_mod.is_blocked_telemetry_host("HTTPS://PAGEAD2.GOOGLESYNDICATION.COM./pagead/js") is True
+    assert pc_mod.is_blocked_telemetry_host("https://www.investing.com/economic-calendar/") is False
+    assert pc_mod.is_blocked_telemetry_host("https://notsentry.io/script.js") is False
+
+    # SSRF check MUST execute before telemetry check
+    r_ssrf_tel = MagicMock(request=MagicMock(url="https://sentry.io/", resource_type="script"), abort=AsyncMock())
+    with (
+        patch.object(pc_mod, "async_validate_request_url", AsyncMock(side_effect=SSRFViolationError("private"))),
+        patch.object(pc_mod, "is_blocked_telemetry_host", return_value=True) as spy_tel,
+    ):
+        await pc_mod._guarded_context_route(r_ssrf_tel, pc_mod.SCRAPER_BLOCK_TYPES, block_telemetry=True)
+    r_ssrf_tel.abort.assert_awaited_once_with("blockedbyclient")
+    spy_tel.assert_not_called()
+
+    # Telemetry blocking enabled vs disabled
+    r_tel_block = MagicMock(
+        request=MagicMock(url="https://www.googletagmanager.com/gtm.js", resource_type="script"),
+        abort=AsyncMock(),
+        continue_=AsyncMock(),
+    )
+    r_tel_pass = MagicMock(
+        request=MagicMock(url="https://www.googletagmanager.com/gtm.js", resource_type="script"),
+        abort=AsyncMock(),
+        continue_=AsyncMock(),
+    )
+    r_css_block = MagicMock(
+        request=MagicMock(url="https://www.investing.com/main.css", resource_type="stylesheet"),
+        abort=AsyncMock(),
+        continue_=AsyncMock(),
+    )
+    r_doc_allow = MagicMock(
+        request=MagicMock(url="https://www.investing.com/calendar", resource_type="document"),
+        abort=AsyncMock(),
+        continue_=AsyncMock(),
+    )
+    with patch.object(pc_mod, "async_validate_request_url", AsyncMock(side_effect=lambda u: u)):
+        await pc_mod._guarded_context_route(r_tel_block, pc_mod.SCRAPER_BLOCK_TYPES, block_telemetry=True)
+        await pc_mod._guarded_context_route(r_tel_pass, pc_mod.SCRAPER_BLOCK_TYPES, block_telemetry=False)
+        await pc_mod._guarded_context_route(r_css_block, pc_mod.SCRAPER_BLOCK_TYPES, block_telemetry=True)
+        await pc_mod._guarded_context_route(r_doc_allow, pc_mod.SCRAPER_BLOCK_TYPES, block_telemetry=True)
+    r_tel_block.abort.assert_awaited_once_with("blockedbyclient")
+    r_tel_pass.continue_.assert_awaited_once()
+    r_css_block.abort.assert_awaited_once_with("blockedbyclient")
+    r_doc_allow.continue_.assert_awaited_once()
+
+    # Atomic prune_idle: fast-path guards (incl. _browser_waiters), in-lock race re-check, and 0.0 TTL
+    ctrl_race = PlaywrightBrowserController(idle_ttl_seconds=0.0)
+    fake_br = MagicMock(close=AsyncMock())
+    ctrl_race._browser = fake_br
+    ctrl_race._last_activity_at = time.monotonic()
+
+    waiter_fut = asyncio.get_running_loop().create_future()
+    ctrl_race._browser_waiters.append((1, 1, waiter_fut))
+    assert await ctrl_race.prune_idle(idle_ttl_seconds=0.0) is False
+    ctrl_race._browser_waiters.clear()
+    waiter_fut.cancel()
+
+    ctrl_race._active_browser_ops = 1
+    assert await ctrl_race.prune_idle(idle_ttl_seconds=0.0) is False
+    ctrl_race._active_browser_ops = 0
+
+    lock = ctrl_race._get_lock()
+    async with lock:
+        prune_task = asyncio.create_task(ctrl_race.prune_idle(idle_ttl_seconds=0.0))
+        await asyncio.sleep(0)
+        # Mutate state while prune_idle waits for lock -> in-lock re-check MUST abort prune
+        ctrl_race._browser_busy = True
+    assert await prune_task is False
+    fake_br.close.assert_not_awaited()
+
+    ctrl_race._browser_busy = False
+    assert await ctrl_race.prune_idle(idle_ttl_seconds=0.0) is True
+    fake_br.close.assert_awaited_once()
+
+    # Self-cancel guard when _idle_reaper_loop itself calls prune_idle() -> _close_unlocked()
+    ctrl_self = PlaywrightBrowserController(idle_ttl_seconds=0.01)
+    fake_br_self = MagicMock(close=AsyncMock())
+    ctrl_self._browser = fake_br_self
+    ctrl_self._last_activity_at = time.monotonic() - 10.0
+    reaper = asyncio.create_task(ctrl_self._idle_reaper_loop())
+    ctrl_self._reaper_task = reaper
+    await reaper
+    assert not reaper.cancelled()
+    assert ctrl_self._reaper_task is None
+    assert ctrl_self._browser is None
+    fake_br_self.close.assert_awaited_once()

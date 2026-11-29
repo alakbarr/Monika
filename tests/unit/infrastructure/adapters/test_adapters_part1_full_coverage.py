@@ -191,15 +191,18 @@ def test_agent_runtime_ops_adapter_full_coverage() -> None:
         ):
             ops.prune_browser_profile_caches()
             await asyncio.sleep(0)
+            assert await ops.arecycle_idle_browser_runtime() is True
             await ops.aclose_browser_runtime()
         with patch(
             "monika.infrastructure.browser.playwright_controller.peek_playwright_browser_controller",
             return_value=None,
         ):
+            assert await ops.arecycle_idle_browser_runtime() is False
             await ops.aclose_browser_runtime()
 
     asyncio.run(_run_prune_with_loop())
-    fake_ctrl.prune_idle.assert_awaited_once()
+    assert fake_ctrl.prune_idle.await_count == 2
+    fake_ctrl.prune_idle.assert_any_await(idle_ttl_seconds=0.0)
     fake_ctrl.close.assert_awaited_once()
 
     assert ops.get_spill_store_symbol("SpillRef") is not None

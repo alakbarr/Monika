@@ -169,6 +169,10 @@ class AgentRuntimeOpsPort(Protocol):
         """Gracefully close any active Playwright browser controller on shutdown."""
         ...
 
+    async def arecycle_idle_browser_runtime(self) -> bool:
+        """Close the shared browser process tree if idle, returning True when recycled."""
+        ...
+
     def configure_browser_runtime(self, scraping_config: Mapping[str, object]) -> None:
         """Apply scraping browser/quarantine settings to runtime singletons."""
         ...

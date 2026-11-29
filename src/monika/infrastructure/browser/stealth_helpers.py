@@ -35,6 +35,14 @@ STEALTH_ARGS: tuple[str, ...] = (
     "--disable-extensions",
     "--disable-webrtc",
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--in-process-gpu",
+    "--disable-software-rasterizer",
+    "--disable-site-isolation-trials",
+    "--disable-component-extensions-with-background-pages",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disk-cache-size=1",
+    "--media-cache-size=1",
 )
 
 STEALTH_INIT_SCRIPT = """

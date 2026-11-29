@@ -292,3 +292,36 @@ class TestInvestingCalendarScraper:
         cleaned = InvestingCalendarScraper.cleanup_profile_cache_bloat("test_bloated_profile")
         assert cleaned == expected_bytes
         assert not mock_cache.exists()
+
+    def test_route_handler_blocks_stylesheets_and_telemetry(self):
+        captured_routes: list[Any] = []
+        ctrl, _page, _visited, _acquire_calls = _make_playwright_setup()
+        ctx = asyncio.run(ctrl.acquire_browser().__aenter__()).new_context.return_value
+
+        async def _capture_route(_pat: str, handler: Any) -> None:
+            captured_routes.append(handler)
+
+        ctx.route = AsyncMock(side_effect=_capture_route)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
+            return_value=ctrl,
+        ):
+            scraper = InvestingCalendarScraper(headless=True, lazy_browser=True)
+            scraper.fetch_events(force_refresh=True)
+        assert len(captured_routes) == 1
+        r_css = MagicMock(
+            request=MagicMock(url="https://www.investing.com/style.css", resource_type="stylesheet"),
+            abort=AsyncMock(),
+        )
+        r_tel = MagicMock(
+            request=MagicMock(url="https://www.googletagmanager.com/gtm.js", resource_type="script"),
+            abort=AsyncMock(),
+        )
+        with patch(
+            "monika.infrastructure.browser.playwright_controller.async_validate_request_url",
+            AsyncMock(side_effect=lambda u: u),
+        ):
+            asyncio.run(captured_routes[0](r_css))
+            asyncio.run(captured_routes[0](r_tel))
+        r_css.abort.assert_awaited_once_with("blockedbyclient")
+        r_tel.abort.assert_awaited_once_with("blockedbyclient")

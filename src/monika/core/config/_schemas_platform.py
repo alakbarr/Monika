@@ -246,7 +246,7 @@ class ScrapingConfig(SubscriptableConfig):
     max_retries: int = Field(default=3, ge=0)
     timeout: int = Field(default=30, ge=1)
     consecutive_failure_alert: int = Field(default=3, ge=1)
-    browser_idle_ttl_seconds: int = Field(default=60, ge=5)
+    browser_idle_ttl_seconds: int = Field(default=30, ge=5)
     min_browser_free_ram_mb: int = Field(default=350, ge=64)
     browser_tier_mode: Literal["auto", "chrome", "chromium"] = "auto"
     twitter_quarantine_ttl_hours: int = Field(default=6, ge=1)

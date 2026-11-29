@@ -456,7 +456,7 @@ scraping:
   max_retries: 3
   timeout: 30
   consecutive_failure_alert: 3
-  browser_idle_ttl_seconds: 60
+  browser_idle_ttl_seconds: 30
   min_browser_free_ram_mb: 350
   browser_tier_mode: "auto"
   twitter_quarantine_ttl_hours: 6

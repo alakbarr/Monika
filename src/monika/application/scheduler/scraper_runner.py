@@ -135,6 +135,18 @@ class ScraperRunner:
                 logger.debug(f"Error closing active scraper during cleanup: {e}")
         return cleaned
 
+    async def _arecycle_idle_browser(self) -> bool:
+        try:
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+            return await resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).arecycle_idle_browser_runtime()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug(f"[ScraperRunner] Idle browser recycle skipped: {exc}")
+            return False
+
     async def run_all(self) -> dict:
         """
         Menjalankan seluruh scraper aktif secara bergiliran.
@@ -168,6 +180,8 @@ class ScraperRunner:
                     results[res_key] = {"status": "skipped_market_closed"}
                     continue
                 results[res_key] = await self._run_single(res_key, fetch_coro_fn)
+                if res_key in ("calendar", "fedwatch"):
+                    await self._arecycle_idle_browser()
                 if not self._running:
                     return results
                 await asyncio.sleep(self.scraper_stagger)
@@ -177,6 +191,7 @@ class ScraperRunner:
             return results
         if self.enabled_sources.get("twitter", {}).get("enabled", True):
             results["twitter"] = await self._run_single("twitter", self._fetch_twitter)
+            await self._arecycle_idle_browser()
 
         logger.info(f"ScraperRunner complete: {results}")
         return results

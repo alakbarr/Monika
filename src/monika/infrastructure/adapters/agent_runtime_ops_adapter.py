@@ -280,6 +280,14 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         if ctrl is not None:
             await ctrl.close()
 
+    async def arecycle_idle_browser_runtime(self) -> bool:
+        from monika.infrastructure.browser import playwright_controller as pw_mod
+
+        ctrl = pw_mod.peek_playwright_browser_controller()
+        if ctrl is None:
+            return False
+        return await ctrl.prune_idle(idle_ttl_seconds=0.0)
+
     def configure_browser_runtime(self, scraping_config: Mapping[str, object]) -> None:
         from monika.infrastructure.browser import playwright_controller as pw_mod
         from monika.infrastructure.data_ingestion.scrapers.social import twitter_watch as tw_mod

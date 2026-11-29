@@ -38,11 +38,49 @@ logger = logging.getLogger("TradingAgent.Infrastructure.Browser.Playwright")
 _ALLOWED_BROWSER_SCHEMES = frozenset({"http", "https"})
 _MAX_SESSIONS = 16
 _DOM_OP_TIMEOUT_SECONDS = 10.0
-DEFAULT_BROWSER_IDLE_TTL_SECONDS = 60.0
+DEFAULT_BROWSER_IDLE_TTL_SECONDS = 30.0
 DEFAULT_MIN_BROWSER_FREE_RAM_MB = 350
 DEFAULT_BROWSER_TIER_MODE: Literal["auto", "chrome", "chromium"] = "auto"
 _RAM_CHECK_CACHE_TTL_SECONDS = 5.0
 DEFAULT_BLOCK_TYPES = frozenset({"image", "media", "font"})
+SCRAPER_BLOCK_TYPES = frozenset({"image", "media", "font", "stylesheet"})
+TELEMETRY_HOST_SUFFIXES: frozenset[str] = frozenset(
+    {
+        "googlesyndication.com",
+        "doubleclick.net",
+        "googletagmanager.com",
+        "google-analytics.com",
+        "amazon-adsystem.com",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "pubmatic.com",
+        "adnxs.com",
+        "rubiconproject.com",
+        "openx.net",
+        "casalemedia.com",
+        "quantserve.com",
+        "scorecardresearch.com",
+        "moatads.com",
+        "hotjar.com",
+        "clarity.ms",
+        "facebook.net",
+        "omtrdc.net",
+        "demdex.net",
+        "adobedtm.com",
+        "sentry.io",
+        "newrelic.com",
+        "nr-data.net",
+        "datadoghq.com",
+        "optimizely.com",
+        "chartbeat.com",
+        "teads.tv",
+        "smartadserver.com",
+        "yieldmo.com",
+        "bidswitch.net",
+        "adsrvr.org",
+    }
+)
 
 _ARIA_REF_PATTERN = re.compile(r"^@?(e\d+)$")
 _ARIA_DISCOVERY_JS = """
@@ -147,8 +185,22 @@ async def _ssrf_route_guard(route: Any) -> None:
     await route.continue_()
 
 
-async def _guarded_context_route(route: Any, blocked_types: frozenset[str]) -> None:
-    """Enforce SSRF URL check first, then abort configured heavy resource types."""
+def is_blocked_telemetry_host(url: str) -> bool:
+    """Return True when `url` targets a known third-party ad-tech or telemetry domain."""
+    host = urlparse(url).hostname
+    if not host:
+        return False
+    normalized = host.lower().rstrip(".")
+    return any(normalized == suffix or normalized.endswith(f".{suffix}") for suffix in TELEMETRY_HOST_SUFFIXES)
+
+
+async def _guarded_context_route(
+    route: Any,
+    blocked_types: frozenset[str],
+    *,
+    block_telemetry: bool = False,
+) -> None:
+    """Enforce SSRF URL check first, then optional telemetry host and heavy resource blocking."""
     req = getattr(route, "request", None)
     req_url = str(getattr(req, "url", "") or "")
     parsed = urlparse(req_url)
@@ -158,6 +210,9 @@ async def _guarded_context_route(route: Any, blocked_types: frozenset[str]) -> N
     try:
         await async_validate_request_url(req_url)
     except SSRFViolationError:
+        await route.abort("blockedbyclient")
+        return
+    if block_telemetry and is_blocked_telemetry_host(req_url):
         await route.abort("blockedbyclient")
         return
     res_type = str(getattr(req, "resource_type", "") or "")
@@ -290,15 +345,29 @@ class PlaywrightBrowserController:
         except asyncio.CancelledError:
             raise
 
-    async def prune_idle(self, *, idle_ttl_seconds: Optional[float] = None) -> bool:
-        """Close idle browser + SSRF proxy when no interactive page or active operation is held."""
-        if self._browser is None or self._pages or self._browser_busy or self._active_browser_ops > 0:
+    def _can_prune_idle(self, ttl: float) -> bool:
+        if (
+            self._browser is None
+            or self._pages
+            or self._browser_busy
+            or self._active_browser_ops > 0
+            or self._browser_waiters
+        ):
             return False
-        ttl = self._idle_ttl_seconds if idle_ttl_seconds is None else float(idle_ttl_seconds)
-        if (time.monotonic() - self._last_activity_at) < ttl:
+        if ttl > 0.0 and (time.monotonic() - self._last_activity_at) < ttl:
             return False
-        await self.close()
         return True
+
+    async def prune_idle(self, *, idle_ttl_seconds: Optional[float] = None) -> bool:
+        """Close idle browser + SSRF proxy atomically when no page, active op, or waiter is held."""
+        ttl = self._idle_ttl_seconds if idle_ttl_seconds is None else float(idle_ttl_seconds)
+        if not self._can_prune_idle(ttl):
+            return False
+        async with self._get_lock():
+            if not self._can_prune_idle(ttl):
+                return False
+            await self._close_unlocked()
+            return True
 
     def apply_scraping_config(self, scraping_cfg: Mapping[str, Any]) -> None:
         """Apply validated scraping config limits (idle TTL, free RAM guard, browser tier mode)."""
@@ -593,8 +662,7 @@ class PlaywrightBrowserController:
             logger.debug(f"[Playwright] Failed to close page context for '{session_id}': {exc}")
         return True
 
-    async def close(self) -> None:
-        """Close all pages, stealth Chromium browser, Playwright driver, confined Job/PIDs, and SSRF proxy."""
+    async def _close_unlocked(self) -> None:
         current = asyncio.current_task()
         reaper = self._reaper_task
         self._reaper_task = None
@@ -607,11 +675,15 @@ class PlaywrightBrowserController:
 
         for sid in list(self._pages.keys()):
             await self.close_session(sid)
+        await self._reset_browser_unlocked()
+        if self._proxy is not None:
+            await self._proxy.stop()
+            self._proxy = None
+
+    async def close(self) -> None:
+        """Close all pages, stealth Chromium browser, Playwright driver, confined Job/PIDs, and SSRF proxy."""
         async with self._get_lock():
-            await self._reset_browser_unlocked()
-            if self._proxy is not None:
-                await self._proxy.stop()
-                self._proxy = None
+            await self._close_unlocked()
 
     @staticmethod
     def build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

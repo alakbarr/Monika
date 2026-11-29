@@ -1041,7 +1041,7 @@ def test_scraping_config_wave3_fields() -> None:
     from monika.core.config._schemas_platform import ScrapingConfig
 
     cfg = ScrapingConfig()
-    assert cfg.browser_idle_ttl_seconds == 60
+    assert cfg.browser_idle_ttl_seconds == 30
     assert cfg.min_browser_free_ram_mb == 350
     assert cfg.browser_tier_mode == "auto"
     assert cfg.twitter_quarantine_ttl_hours == 6

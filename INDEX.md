@@ -3903,6 +3903,7 @@
     - `create_broker_client(settings: Mapping[str, object]) -> object` - *Instantiate a broker client for startup connectivity probing.*
     - `prune_browser_profile_caches() -> None` - *Prune stale browser scraper profile caches.*
     - `async aclose_browser_runtime() -> None` - *Gracefully close any active Playwright browser controller on shutdown.*
+    - `async arecycle_idle_browser_runtime() -> bool` - *Close the shared browser process tree if idle, returning True when recycled.*
     - `configure_browser_runtime(scraping_config: Mapping[str, object]) -> None` - *Apply scraping browser/quarantine settings to runtime singletons.*
     - `create_notifier() -> NotifierPort` - *Construct a fresh concrete outbound notifier instance.*
     - `get_spill_store_symbol(name: str) -> object` - *Resolve a canonical spill-store class or helper (`SpillRef`, `SpillStore`, etc.).*
@@ -13629,6 +13630,7 @@
     - `create_broker_client(settings: Mapping[str, object]) -> object`
     - `prune_browser_profile_caches() -> None`
     - `async aclose_browser_runtime() -> None`
+    - `async arecycle_idle_browser_runtime() -> bool`
     - `configure_browser_runtime(scraping_config: Mapping[str, object]) -> None`
     - `create_notifier() -> NotifierPort`
     - `get_spill_store_symbol(name: str) -> object`
@@ -14456,7 +14458,7 @@
   - `class PlaywrightBrowserController`: Consolidated single-profile stealth Playwright controller with SSRF proxy, priority lock & idle reaper.
     - `__init__(idle_ttl_seconds: float, min_browser_free_ram_mb: int, browser_tier_mode: Literal['auto', 'chrome', 'chromium']) -> None`
     - `async acquire_browser(priority: Literal['release_critical', 'normal']) -> AsyncIterator[Any]` - *Serialize access through the single Chromium tree with `release_critical` priority preemption.*
-    - `async prune_idle() -> bool` - *Close idle browser + SSRF proxy when no interactive page or active operation is held.*
+    - `async prune_idle() -> bool` - *Close idle browser + SSRF proxy atomically when no page, active op, or waiter is held.*
     - `apply_scraping_config(scraping_cfg: Mapping[str, Any]) -> None` - *Apply validated scraping config limits (idle TTL, free RAM guard, browser tier mode).*
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
     - `async fetch_page(url: str) -> str` - *Fetch SSRF-validated HTML via an isolated ephemeral Playwright context under Semaphore(1).*
@@ -14471,6 +14473,7 @@
     - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Validate `url`, navigate session page to it, and return a semantic snapshot.*
     - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Return semantic snapshot of an active browser session page, or None.*
 - **Top-Level Functions**:
+  - `is_blocked_telemetry_host(url: str) -> bool`: Return True when `url` targets a known third-party ad-tech or telemetry domain.
   - `peek_playwright_browser_controller() -> Optional[PlaywrightBrowserController]`: Return active PlaywrightBrowserController instance if already created, without initializing.
   - `get_playwright_browser_controller() -> PlaywrightBrowserController`: Return shared PlaywrightBrowserController instance.
 
