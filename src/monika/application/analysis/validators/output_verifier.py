@@ -227,13 +227,20 @@ class OutputVerifier:
                     sl_dist = abs(entry - sl)
                     snaps.append(f"Deterministic snap: widened SELL SL from {old_sl} to 1.0x ATR ({sl})")
 
-        min_rr = (settings or {}).get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
+        from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
+        from monika.core.risk.quant_scorecard import is_macro_council_source, resolve_effective_strategy_slot
+
+        out_strat = output.get("source_strategy_id")
+        out_dec_src = output.get("decision_source")
+        is_council_out = is_macro_council_source(out_strat, out_dec_src)
+        eff_slot = resolve_effective_strategy_slot(out_strat, out_dec_src) or out_strat
+        min_rr = resolve_effective_min_rr_float(settings or {}, source_strategy_id=eff_slot)
         sl_dist = abs(entry - sl)
         tp_dist = abs(entry - tp)
 
-        # Fix R:R ratio deterministically
+        # Fix R:R ratio deterministically (never distort frozen Macro-Regime Council brackets)
         has_rr_issue = any("R:R" in f and "minimum" in f for f in failures)
-        if has_rr_issue or (tp_dist / sl_dist < min_rr):
+        if not is_council_out and (has_rr_issue or (tp_dist / sl_dist < min_rr)):
             target_tp_dist = round(sl_dist * min_rr, digits)
             if decision == "buy" and sl < entry:
                 tp = round(entry + target_tp_dist, digits)
@@ -404,11 +411,16 @@ class OutputVerifier:
                 failures.append(f"SELL direction error: TP({tp}) must be < Entry({entry}) < SL({sl})")
 
             # Check 3: R:R minimum
+            from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
+            from monika.core.risk.quant_scorecard import is_macro_council_source, resolve_effective_strategy_slot
+
+            out_strat = output.get("source_strategy_id")
+            out_dec_src = output.get("decision_source")
+            is_council_out = is_macro_council_source(out_strat, out_dec_src)
+            eff_slot = resolve_effective_strategy_slot(out_strat, out_dec_src) or out_strat
             sl_dist = abs(entry - sl)
             tp_dist = abs(entry - tp)
-            min_rr = float(
-                (settings or {}).get("trading", {}).get("risk", {}).get("min_rr_ratio") or DEFAULT_MIN_RR_RATIO
-            )
+            min_rr = resolve_effective_min_rr_float(settings or {}, source_strategy_id=eff_slot)
             if sl_dist > 0:
                 rr = tp_dist / sl_dist
                 if round(rr, 6) < min_rr:
@@ -416,8 +428,8 @@ class OutputVerifier:
             else:
                 failures.append("SL distance cannot be 0.")
 
-            # Check 4: ADR band compliance
-            if session:
+            # Check 4: ADR band compliance (exempt frozen Macro-Regime Council fixed-horizon brackets)
+            if session and not is_council_out:
                 try:
                     try:
                         adr = await compute_daily_range_context(session, symbol, settings, atr_h4=atr_val)

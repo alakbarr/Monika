@@ -136,7 +136,14 @@ async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> 
         deterministic_flags = []
 
         # Existing checks
-        min_rr = float(settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
+        from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
+        from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
+
+        eff_slot = resolve_effective_strategy_slot(
+            getattr(analysis, "source_strategy_id", None),
+            getattr(analysis, "decision_source", None),
+        ) or getattr(analysis, "source_strategy_id", None)
+        min_rr = resolve_effective_min_rr_float(settings, source_strategy_id=eff_slot)
         effective_entry = getattr(analysis, "entry_price", None)
         if effective_entry is None and getattr(analysis, "entry_zone", None):
             try:

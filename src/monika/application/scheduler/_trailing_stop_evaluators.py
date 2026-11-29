@@ -92,10 +92,41 @@ async def check_position(
         except Exception:
             override_cfg = {}
 
-    if override_cfg.get("disabled", False) or override_cfg.get("enabled") is False:
-        return {}
+    from monika.core.risk.trailing_math import FIXED_HORIZON_MODE
 
     custom_mode = override_cfg.get("mode") if isinstance(override_cfg, dict) else None
+    if custom_mode == FIXED_HORIZON_MODE:
+        max_hold_h = float(override_cfg.get("max_hold_hours", 120.0))
+        now_utc = _tsm.clock.now()
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        opened_at = getattr(pos, "opened_at", None)
+        if opened_at is not None:
+            opened_utc = opened_at.replace(tzinfo=timezone.utc) if opened_at.tzinfo is None else opened_at
+            age_h = max(0.0, (now_utc - opened_utc).total_seconds() / 3600.0)
+            if age_h >= max_hold_h:
+                close_px = (
+                    current_price if current_price is not None else float(getattr(pos, "entry_price", 0.0) or 0.0)
+                )
+                reason_fh = f"macro_council_fixed_horizon_max_hold ({age_h:.1f}h >= {max_hold_h:.1f}h)"
+                ok = await manager._close_position_with_paper_sync(
+                    session,
+                    pos,
+                    requested_by="trailing_stop_manager_fixed_horizon",
+                    reason=reason_fh,
+                    exit_price=float(close_px),
+                )
+                return {
+                    "symbol": pos.symbol,
+                    "ticket": pos.mt5_ticket,
+                    "action": "closed",
+                    "reason": reason_fh,
+                    "success": ok,
+                }
+        return {}
+
+    if override_cfg.get("disabled", False) or override_cfg.get("enabled") is False:
+        return {}
     sym_aliases = symbol_query_aliases(pos.symbol)
 
     if current_price is None:

@@ -230,9 +230,38 @@ async def evaluate_gate_and_submit_preplanned(
                 elapsed_ms=elapsed,
             )
 
+        from monika.domain.risk.evaluators._council_risk_helpers import check_per_leg_position_cap
+
         open_exposures = (
             await fetch_open_exposure_positions(session, is_paper=eff_is_paper) if re_check_open_count > 0 else []
         )
+        leg_ok, leg_reason = check_per_leg_position_cap(
+            open_exposures,
+            symbol=symbol,
+            source_strategy_id=plan_strat,
+            decision_source=plan_dec_src,
+            risk_cfg=executor.settings.get("trading", {}).get("risk", {}),
+        )
+        if not leg_ok:
+            elapsed = (_pe.clock.now() - start).total_seconds() * 1000
+            return ExecutionResult(
+                symbol=symbol,
+                analysis_id=eff_analysis_id,
+                decision=decision,
+                sizing=sizing,
+                risk_approved=False,
+                risk_checks_passed=verdict.checks_passed,
+                risk_checks_failed=verdict.checks_failed + ["per_leg_position_cap"],
+                risk_rejection_reasons=[f"Per-leg position cap reached: {leg_reason}"],
+                executed=False,
+                mt5_ticket=None,
+                executed_price=None,
+                executed_lots=None,
+                mt5_error=None,
+                position_id=None,
+                timestamp=start,
+                elapsed_ms=elapsed,
+            )
         corr_lim = int(executor.settings.get("trading", {}).get("risk", {}).get("correlation_limit", 3) or 3)
         conc_ok, conc_reason = check_single_proposal_concentration(
             symbol=symbol,
@@ -240,6 +269,8 @@ async def evaluate_gate_and_submit_preplanned(
             open_positions=open_exposures,
             max_usd_exposure=corr_lim,
             settings=executor.settings,
+            source_strategy_id=plan_strat,
+            decision_source=plan_dec_src,
         )
         if not conc_ok:
             elapsed = (_pe.clock.now() - start).total_seconds() * 1000

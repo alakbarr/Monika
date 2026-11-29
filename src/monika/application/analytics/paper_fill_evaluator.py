@@ -15,7 +15,8 @@ from typing import Any, Optional, Protocol
 from monika.application.analytics.paper_position_book import PaperPositionBook, get_paper_initial_balance
 from monika.core.config.settings import get_paper_trading_config
 from monika.core.container import get_container
-from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop
+from monika.core.risk.trailing_math import FIXED_HORIZON_MODE, R_TRAILING_MODES, compute_r_ratchet_stop
+from monika.domain.execution.market_friction import default_friction_for_symbol
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 from monika.domain.ports.analytics_store_port import (
@@ -191,8 +192,15 @@ class PaperFillEvaluator:
         }
         if is_equity_cfd_symbol(symbol):
             spread = 0.02
+        elif symbol in base_spreads:
+            spread = base_spreads[symbol]
         else:
-            spread = base_spreads.get(symbol, 0.0003)
+            spec = get_instrument_spec(symbol)
+            if spec is not None and spec.pip_size > 0:
+                fric = default_friction_for_symbol(symbol)
+                spread = float(fric.get("spread_pips", 1.5)) * float(spec.pip_size)
+            else:
+                spread = 0.0003
 
         pt_cfg = get_paper_trading_config(self._settings())
         multipliers = pt_cfg.get("spread_multipliers") or {}
@@ -583,6 +591,35 @@ class PaperFillEvaluator:
                         (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
                     )
                     return await _finalize_bar_close(bt, exit_px, exit_reason), False
+            return None, False
+
+        if mode == FIXED_HORIZON_MODE:
+            max_hold_hours = float(override_cfg.get("max_hold_hours", 120.0))
+            open_utc = (
+                trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+            )
+            fh_bars: list[BarSnapshot] = []
+            for tf in ("H1", "H4"):
+                fh_bars = await self._bars_since_open(session, trade, tf)
+                if fh_bars:
+                    break
+            for bar in fh_bars:
+                bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
+                if trade.direction == "buy":
+                    sl_hit = trade.stop_loss is not None and bar.low <= trade.stop_loss
+                    tp_hit = trade.take_profit is not None and bar.high >= trade.take_profit
+                else:
+                    sl_hit = trade.stop_loss is not None and (bar.high + spread) >= trade.stop_loss
+                    tp_hit = trade.take_profit is not None and (bar.low + spread) <= trade.take_profit
+                if sl_hit:
+                    return await _finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), False
+                if tp_hit:
+                    return await _finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), False
+                if (bt - open_utc).total_seconds() / 3600.0 >= max_hold_hours:
+                    exit_px = (
+                        (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
+                    )
+                    return await _finalize_bar_close(bt, exit_px, "fixed_horizon_time_exit"), False
             return None, False
 
         return None, False

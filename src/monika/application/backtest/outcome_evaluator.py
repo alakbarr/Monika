@@ -9,8 +9,19 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
-from monika.core.risk.quant_scorecard import is_ai_discretionary_source
-from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, R_TRAILING_MODES, compute_r_ratchet_stop
+from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
+from monika.core.risk.quant_scorecard import (
+    is_ai_discretionary_source,
+    is_macro_council_source,
+    resolve_effective_strategy_slot,
+)
+from monika.core.risk.trailing_math import (
+    AI_R_RATCHET_MODE,
+    FIXED_HORIZON_MODE,
+    R_TRAILING_MODES,
+    build_macro_council_exit_override,
+    compute_r_ratchet_stop,
+)
 from monika.domain.execution.market_friction import (
     ASSET_FRICTION_PROFILE,
     MarketFrictionModel,
@@ -180,7 +191,14 @@ class OutcomeEvaluator:
 
         r_dist = abs(trade.entry_price - trade.stop_loss)
         reward_dist = abs(trade.take_profit - trade.entry_price)
-        min_rr = getattr(risk_gate, "min_rr_ratio", 1.5) if risk_gate else 1.5
+        trade_slot = resolve_effective_strategy_slot(
+            getattr(trade, "source_strategy_id", None),
+            getattr(trade, "decision_source", None),
+        ) or getattr(trade, "source_strategy_id", None)
+        if is_macro_council_source(trade_slot, getattr(trade, "decision_source", None)):
+            min_rr = resolve_effective_min_rr_float(self.settings, source_strategy_id=trade_slot)
+        else:
+            min_rr = getattr(risk_gate, "min_rr_ratio", 1.5) if risk_gate else 1.5
         if r_dist <= 0:
             return False, "Invalid trade setup: entry and stop loss coordinates are identical (zero risk distance)"
         if (reward_dist / r_dist) < (min_rr - 1e-4):
@@ -247,6 +265,8 @@ class OutcomeEvaluator:
                 eff_exit_mode = "metals_m15_be65"
             elif strat_id in ("metals_donchian_trend", "cta_d1_trend"):
                 eff_exit_mode = "metals_h4_ema20_trail"
+            elif is_macro_council_source(strat_id, dec_src):
+                eff_exit_mode = FIXED_HORIZON_MODE
             elif (strat_id or dec_src) and decision_mode == "hybrid" and is_ai_discretionary_source(strat_id, dec_src):
                 eff_exit_mode = AI_R_RATCHET_MODE
 
@@ -271,6 +291,11 @@ class OutcomeEvaluator:
             eff_hold_hours = 12
         elif eff_exit_mode == "equity_sma5_d1":
             eff_hold_hours = 24 * 14
+        elif eff_exit_mode == FIXED_HORIZON_MODE:
+            from monika.application.analysis.calculators.macro_regime_grounding import classify_council_asset_class
+
+            ac_cls = classify_council_asset_class(trade.symbol)
+            eff_hold_hours = int(build_macro_council_exit_override(ac_cls)["max_hold_hours"])
         else:
             eff_hold_hours = int(self.max_holding_hours)
 

@@ -78,7 +78,11 @@ class TrailingStopManager:
         prefetched_mt5_positions: Optional[List[Dict[str, Any]]] = None,
     ) -> dict:
         """Cek semua posisi terbuka, update stop loss (BE/Trailing) bila memenuhi syarat."""
-        if not self.enabled or not self.execution_service:
+        from monika.core.risk.trailing_math import FIXED_HORIZON_MODE, parse_trailing_override
+
+        ai_engine = str(self.settings.get("trading", {}).get("ai_engine") or "").strip().lower()
+        fixed_horizon_only = (not self.enabled) and ai_engine == "macro_regime_council"
+        if (not self.enabled and not fixed_horizon_only) or not self.execution_service:
             return {"skipped": True, "reason": "disabled_or_no_execution_service"}
 
         now = clock.now()
@@ -155,6 +159,10 @@ class TrailingStopManager:
 
             adjustments = []
             for pos in open_positions:
+                if fixed_horizon_only:
+                    pos_ov = parse_trailing_override(getattr(pos, "trailing_override_json", None))
+                    if pos_ov.get("mode") != FIXED_HORIZON_MODE:
+                        continue
                 if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
                     continue
                 from monika.application.validation.data_validator import is_crypto_symbol

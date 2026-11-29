@@ -107,31 +107,9 @@ async def run_preflight_eligibility_checks(
             min_paper_trades = 0
 
         try:
-            from monika.core.config.strategy_profiles import STRATEGY_PROFILES, StrategyProfileService
+            from monika.core.config.strategy_profiles import get_profile_graduation_strategy_ids
 
-            fallback_strats = (
-                "connors_rsi2_equity",
-                "asia_brk_metals",
-                "metals_donchian_trend",
-                "london_gold_breakout",
-            )
-            raw_prof_name = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
-            prof_spec = None
-            if raw_prof_name:
-                try:
-                    resolved_prof_id = StrategyProfileService.resolve_profile_id(raw_prof_name)
-                    prof_spec = STRATEGY_PROFILES.get(resolved_prof_id)
-                except ValueError:
-                    prof_spec = None
-            if prof_spec and prof_spec.strategies:
-                enabled_strats = tuple(
-                    sid
-                    for sid, cfg in prof_spec.strategies.items()
-                    if isinstance(cfg, dict) and cfg.get("enabled", True)
-                )
-                profile_strat_ids = enabled_strats or fallback_strats
-            else:
-                profile_strat_ids = fallback_strats
+            profile_strat_ids = get_profile_graduation_strategy_ids(self.settings)
             ana_strat_id = getattr(analysis, "source_strategy_id", None)
             active_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").strip().lower()
             scope_to_profile = isinstance(ana_strat_id, str) and (

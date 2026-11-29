@@ -125,8 +125,12 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                     else (item if isinstance(item, dict) else {})
                 )
                 strat_id = str(item_meta.get("source_strategy_id") or "").strip()
+                dec_src = str(item_meta.get("decision_source") or "").strip()
+                from monika.core.risk.quant_scorecard import is_macro_council_source
+
                 if (
                     is_symbol_eligible_outside_active_hours(sym, hour)
+                    or is_macro_council_source(strat_id, dec_src)
                     or (
                         strat_id in _QUANT_PROFILE_STRATS
                         and StrategyRegistry.get_tier(strat_id, symbol=sym) == StrategyTier.VALIDATED

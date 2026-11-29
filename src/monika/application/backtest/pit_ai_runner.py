@@ -57,6 +57,19 @@ async def _pit_ai_runner__run_ai_confluence_step(
     cfg_gate = eff_gate if eff_gate is not None else self.gate
     ai_trading_cfg = cfg_settings.get("trading", {}) if isinstance(cfg_settings, dict) else {}
     ai_risk_cfg = ai_trading_cfg.get("risk", {}) if isinstance(ai_trading_cfg, dict) else {}
+    ai_engine = str(ai_trading_cfg.get("ai_engine") or "").strip().lower()
+    if ai_engine == "macro_regime_council":
+        await _run_macro_council_pit_step(
+            self,
+            session=session,
+            symbols=symbols,
+            current_time=current_time,
+            active_positions=active_positions,
+            cfg_settings=cfg_settings,
+            cfg_sizer=cfg_sizer,
+            cfg_gate=cfg_gate,
+        )
+        return
     allow_hedging = bool(ai_trading_cfg.get("allow_hedging", DEFAULT_ALLOW_HEDGING))
     metals_cap = int(ai_risk_cfg.get("metals_max_concurrent", 3) or 3)
 
@@ -329,3 +342,169 @@ async def _pit_ai_runner_get_point_in_time_data(
     if bt_port is None:
         return []
     return await bt_port.query_point_in_time_records(model_cls, start_win, effective_cutoff, symbol=symbol)
+
+
+async def _run_macro_council_pit_step(
+    self: "PointInTimeBacktestEngine",
+    *,
+    session: Any,
+    symbols: List[str],
+    current_time: datetime,
+    active_positions: Dict[str, Dict[str, Any]],
+    cfg_settings: Dict[str, Any],
+    cfg_sizer: PositionSizer,
+    cfg_gate: Optional[Any],
+) -> None:
+    """Deterministic zero-lookahead Macro-Regime Council PIT step with CAP8 + quant_priority_exclusive."""
+    import json as _json
+
+    from monika.application.analysis.calculators.macro_regime_grounding import build_grounding_packet
+    from monika.core.risk.quant_scorecard import (
+        MACRO_COUNCIL_SCORECARD_KEY,
+        MACRO_COUNCIL_SLOT,
+        build_macro_council_scorecard,
+        is_macro_council_source,
+    )
+    from monika.domain.ports.analysis_repository import get_analysis_data_port
+    from monika.domain.ports.macro_data_port import get_macro_data_port
+    from monika.domain.risk.evaluators._council_risk_helpers import check_index_overlap_policy
+
+    analysis_port = get_analysis_data_port(session)
+    macro_port = get_macro_data_port(session)
+    if analysis_port is None or macro_port is None:
+        return
+
+    risk_cfg = cfg_settings.get("trading", {}).get("risk", {})
+    cap8 = int(risk_cfg.get("ai_council_max_concurrent", 8))
+    base_risk = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+    open_snap = self._active_positions_snapshot(active_positions, current_time)
+    open_council = sum(
+        1 for p in open_snap if is_macro_council_source(p.get("source_strategy_id"), p.get("decision_source"))
+    )
+    avail = max(0, cap8 - open_council)
+    if avail <= 0:
+        return
+
+    candidates: list[dict[str, Any]] = []
+    for sym in symbols:
+        if f"{sym}:{MACRO_COUNCIL_SLOT}" in active_positions:
+            continue
+        ov_ok, _ = check_index_overlap_policy(
+            open_snap,
+            symbol=sym,
+            source_strategy_id=MACRO_COUNCIL_SLOT,
+            decision_source=MACRO_COUNCIL_SLOT,
+            risk_cfg=risk_cfg,
+        )
+        if not ov_ok:
+            continue
+        pkt = await build_grounding_packet(
+            symbol=sym,
+            decision_time_utc=current_time,
+            analysis_data=analysis_port,
+            macro_data=macro_port,
+            settings=cfg_settings,
+        )
+        if pkt is not None and not pkt.get("hard_veto"):
+            candidates.append(pkt)
+
+    candidates.sort(
+        key=lambda g: (int(g["macro_tailwind_score"]) - int(g["macro_risk_score"]), float(g["p_cal"])),
+        reverse=True,
+    )
+    for pkt in candidates[: min(4, avail)]:
+        sym = str(pkt["symbol"])
+        direction = str(pkt["direction"]).lower()
+        net_score = int(pkt["macro_tailwind_score"]) - int(pkt["macro_risk_score"])
+        tier, tier_mult = (
+            ("HIGH", 1.0) if net_score >= 2 else (("STANDARD", 0.85) if net_score >= 0 else ("CAUTIOUS", 0.65))
+        )
+        sizing = cfg_sizer.calculate(
+            symbol=sym,
+            direction=direction,
+            entry_price=float(pkt["entry_price"]),
+            stop_loss=float(pkt["stop_loss"]),
+            take_profit=float(pkt["take_profit"]),
+            account_equity=self.equity,
+            risk_percent_override=base_risk,
+            signal_risk_multiplier=tier_mult,
+            source_strategy_id=MACRO_COUNCIL_SLOT,
+            decision_source=MACRO_COUNCIL_SLOT,
+            is_backtest=True,
+        )
+        if not sizing.is_valid or sizing.recommended_lots <= 0:
+            continue
+        scorecard = build_macro_council_scorecard(
+            asset_class=str(pkt["asset_class"]),
+            archetype_id=str(pkt["archetype_id"]),
+            direction=str(pkt["direction"]),
+            judge_decision="APPROVE",
+            judge_tier=tier,
+            judge_tier_mult=tier_mult,
+            entry_price=float(pkt["entry_price"]),
+            stop_loss=float(pkt["stop_loss"]),
+            take_profit=float(pkt["take_profit"]),
+            hard_veto=False,
+            hallucination_count=0,
+            score_drift=0,
+            ev_positive=True,
+            trailing_override=dict(pkt["trailing_override"]),
+        )
+        if cfg_gate is not None and cfg_settings.get("backtest", {}).get("enforce_risk_gate", True):
+            sim_analysis = SimpleNamespace(
+                symbol=sym,
+                decision=direction,
+                confidence=float(pkt["p_cal"]),
+                decision_source=MACRO_COUNCIL_SLOT,
+                source_strategy_id=MACRO_COUNCIL_SLOT,
+                entry_price=float(pkt["entry_price"]),
+                stop_loss=float(pkt["stop_loss"]),
+                take_profit=float(pkt["take_profit"]),
+                confluence_factors_json=_json.dumps({MACRO_COUNCIL_SCORECARD_KEY: scorecard}),
+            )
+            verdict = await cfg_gate.check(
+                session=session,
+                symbol=sym,
+                direction=direction,
+                sizing=sizing,
+                account_equity=self.equity,
+                analysis=sim_analysis,
+                as_of=current_time,
+                simulated_positions=self._active_positions_snapshot(active_positions, current_time),
+                simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
+                simulated_equity=self.equity,
+                is_backtest=True,
+            )
+            if not verdict.approved:
+                continue
+        trade = BacktestTrade(
+            symbol=sym,
+            direction=direction,
+            entry_time=current_time,
+            entry_price=float(pkt["entry_price"]),
+            stop_loss=float(pkt["stop_loss"]),
+            take_profit=float(pkt["take_profit"]),
+            confidence=round(float(pkt["p_cal"]) * 100.0, 2),
+            confluence_score=max(1, int(pkt["macro_tailwind_score"])),
+            rationale=f"MacroCouncil PIT {pkt['archetype_id']} ({tier})",
+            model_used=MACRO_COUNCIL_SLOT,
+            source_strategy_id=MACRO_COUNCIL_SLOT,
+            decision_source=MACRO_COUNCIL_SLOT,
+        )
+        trade.executed_lots = sizing.recommended_lots
+        expiry_dt = current_time + timedelta(hours=int(pkt["max_hold_hours"]))
+        if self._evaluator is not None:
+            outcome = await self._record_and_evaluate_trade(trade)
+            expiry_dt = outcome["exit_time"] or expiry_dt
+        else:
+            self.trades.append(trade)
+        active_positions[f"{sym}:{MACRO_COUNCIL_SLOT}"] = {
+            "symbol": sym,
+            "source_strategy_id": MACRO_COUNCIL_SLOT,
+            "decision_source": MACRO_COUNCIL_SLOT,
+            "direction": direction,
+            "volume": float(sizing.recommended_lots or 0.1),
+            "entry_price": float(pkt["entry_price"]),
+            "sl": float(pkt["stop_loss"]),
+            "expiry": expiry_dt,
+        }

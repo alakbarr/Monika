@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
-from monika.core.risk.quant_scorecard import is_ai_discretionary_source
+from monika.core.risk.quant_scorecard import is_quant_brier_exempt_source
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
 
@@ -123,7 +123,7 @@ async def compute_empirical_arbitrator_weights(
             # Quant Brier extraction: only evaluate when explicit quant source is available
             rec_src = getattr(rec, "decision_source", "") or ""
             ana_strat = getattr(ana, "source_strategy_id", None) if ana else None
-            has_quant_src = not is_ai_discretionary_source(ana_strat, rec_src) and (
+            has_quant_src = not is_quant_brier_exempt_source(ana_strat, rec_src) and (
                 rec_src in ("quant", "strategy_runner", "concordant") or ana_strat is not None
             )
             if has_quant_src:

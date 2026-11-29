@@ -30,11 +30,13 @@ from monika.domain.risk.position_sizing import PositionSizer
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 from monika.application.analytics.paper_tracker import PaperTracker
 from monika.core.risk.quant_scorecard import (
+    extract_macro_council_scorecard,
     extract_quant_scorecard,
     is_ai_discretionary_source,
+    is_macro_council_source,
     resolve_effective_strategy_slot,
 )
-from monika.core.risk.trailing_math import AI_R_RATCHET_OVERRIDE
+from monika.core.risk.trailing_math import AI_R_RATCHET_OVERRIDE, build_macro_council_exit_override
 
 if TYPE_CHECKING:
     from monika.application.execution.service.executors.analysis_preflight import PreflightContext
@@ -63,8 +65,11 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         decision: str,
         is_paper_mode: bool,
         exclude_order_id: Optional[int] = None,
+        source_strategy_id: Optional[str] = None,
+        decision_source: Optional[str] = None,
     ) -> Optional[str]:
-        """Re-check symbol/group concentration against active DB exposure; return rejection reason or None."""
+        """Re-check symbol/group concentration and per-leg cap against active DB exposure."""
+        from monika.domain.risk.evaluators._council_risk_helpers import check_per_leg_position_cap
         from monika.domain.risk.portfolio_correlation_gate import (
             check_single_proposal_concentration,
             fetch_open_exposure_positions,
@@ -75,6 +80,15 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
             is_paper=is_paper_mode,
             exclude_order_id=exclude_order_id,
         )
+        leg_ok, leg_reason = check_per_leg_position_cap(
+            open_exposures,
+            symbol=symbol,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
+            risk_cfg=self.settings.get("trading", {}).get("risk", {}),
+        )
+        if not leg_ok:
+            return leg_reason
         corr_lim = int(self.settings.get("trading", {}).get("risk", {}).get("correlation_limit", 3) or 3)
         conc_ok, conc_reason = check_single_proposal_concentration(
             symbol=symbol,
@@ -82,6 +96,8 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
             open_positions=open_exposures,
             max_usd_exposure=corr_lim,
             settings=self.settings,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
         )
         return None if conc_ok else conc_reason
 
@@ -146,7 +162,13 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
             .strip()
             .lower()
         )
-        if (
+        is_council_order = is_macro_council_source(ana_strat_id, ana_decision_src)
+        if not t_override_json and is_council_order and decision in ("buy", "sell"):
+            sc_mc = extract_macro_council_scorecard(analysis)
+            ac_mc = str(sc_mc.get("asset_class") or "") if isinstance(sc_mc, dict) else ""
+            t_override_json = json.dumps(build_macro_council_exit_override(ac_mc))
+            setattr(analysis, "_trailing_override_json", t_override_json)
+        elif (
             not t_override_json
             and decision_mode == "hybrid"
             and decision in ("buy", "sell")
@@ -154,7 +176,7 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         ):
             t_override_json = json.dumps(AI_R_RATCHET_OVERRIDE)
             setattr(analysis, "_trailing_override_json", t_override_json)
-        skip_trade_plan = str(ana_strat_id or "") in (
+        skip_trade_plan = is_council_order or str(ana_strat_id or "") in (
             "connors_rsi2_equity",
             "asia_brk_metals",
             "metals_donchian_trend",
@@ -272,7 +294,14 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                     )
 
                 if total_recheck_count > 0 and (
-                    conc_reason := await self._check_concentration_recheck(session, symbol, decision, is_paper_mode)
+                    conc_reason := await self._check_concentration_recheck(
+                        session,
+                        symbol,
+                        decision,
+                        is_paper_mode,
+                        source_strategy_id=ana_strat_id,
+                        decision_source=ana_decision_src,
+                    )
                 ):
                     elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
                     logger.warning(f"[Pre-MT5 Re-check] BLOCKED {symbol} by concentration guard: {conc_reason}")

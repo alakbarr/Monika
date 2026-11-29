@@ -160,6 +160,7 @@ class MacroDataScheduler:
                     "central_bank_watch",
                     "systemic_liquidity_and_stress",
                     "macro_docs_and_decomposition",
+                    "cross_asset_macro",
                 ):
                     results[tradfi_key] = {"status": "skipped_market_closed"}
                 logger.info(
@@ -199,7 +200,7 @@ class MacroDataScheduler:
                     async with asyncio.timeout(self.fetch_timeout_secs):
                         async with get_session() as session:
                             fetcher = ingestion.create_macro_fetcher("vix", session, settings=self.settings)
-                            n = await fetcher.fetch(period="5d")
+                            n = await fetcher.fetch(period="1mo")
                             results["vix"] = {"saved": n}
                             logger.info(f"MacroDataScheduler: VIX refreshed ({n} records)")
                 except Exception as e:
@@ -240,7 +241,7 @@ class MacroDataScheduler:
                     async with asyncio.timeout(self.fetch_timeout_secs):
                         async with get_session() as session:
                             fetcher = ingestion.create_macro_fetcher("dxy", session, settings=self.settings)
-                            n = await fetcher.fetch(period="15d")
+                            n = await fetcher.fetch(period="3mo")
                             results["dxy"] = {"saved": n}
                             logger.info(f"MacroDataScheduler: DXY refreshed ({n} records)")
                 except Exception as e:
@@ -350,6 +351,21 @@ class MacroDataScheduler:
                     err_msg = self._fmt_err(e)
                     logger.warning(f"MacroDataScheduler: Central bank docs warm failed: {err_msg}")
                     results["macro_docs_and_decomposition"] = {"error": err_msg}
+
+                # 15. Cross-Asset Daily Macro Proxies (VIX3M, VVIX, TLT, SPY, HYG, SMH)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            ca_fetcher: Any = ingestion.create_macro_fetcher(
+                                "cross_asset_macro", session, settings=self.settings
+                            )
+                            ca_res = await ca_fetcher.fetch_all(range_param="4mo")
+                            results["cross_asset_macro"] = ca_res
+                            logger.info(f"MacroDataScheduler: Cross-asset macro refreshed: {ca_res}")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Cross-asset macro fetch failed: {err_msg}")
+                    results["cross_asset_macro"] = {"error": err_msg}
 
             self._last_refresh_time = datetime.now(timezone.utc)
             self._last_results = results

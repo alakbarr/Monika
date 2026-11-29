@@ -14997,6 +14997,13 @@
     - `async fetch_open_interest_btc() -> dict` - *Fetch BTC Open Interest data directly (coins always accurate; USD requires mark price).*
     - `async fetch() -> dict` - *Mengambil data funding rate & open interest BTC saat ini secara resilient dari bursa-bursa utama.*
 
+#### `cross_asset_macro_fetcher.py` - *Cross-asset daily macro fetcher via Yahoo Finance Chart v8 into MacroLiquidityCreditMetric.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/sources/cross_asset_macro_fetcher.py`](src/monika/infrastructure/data_ingestion/sources/cross_asset_macro_fetcher.py)
+- **Classes**:
+  - `class CrossAssetMacroFetcher`: Async fetcher persisting 6 cross-asset Yahoo macro proxies into MacroLiquidityCreditMetric.
+    - `__init__(session: AsyncSession) -> None`
+    - `async fetch_all() -> dict[str, int]` - *Fetch all configured cross-asset series and idempotently persist daily closes.*
+
 #### `crypto_orderbook_depth.py` - *Level-2 Orderbook Depth & Microstructure Liquidity Ladder for Crypto Assets.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/crypto_orderbook_depth.py`](src/monika/infrastructure/data_ingestion/sources/crypto_orderbook_depth.py)
 - **Classes**:

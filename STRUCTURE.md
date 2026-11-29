@@ -1731,6 +1731,7 @@ Monika/
 │       │   │   │   ├── cftc_cot.py
 │       │   │   │   ├── circuit_breaker.py
 │       │   │   │   ├── coinglass_funding.py
+│       │   │   │   ├── cross_asset_macro_fetcher.py
 │       │   │   │   ├── crypto_orderbook_depth.py
 │       │   │   │   ├── dxy_yfinance.py
 │       │   │   │   ├── eia_oil_inventory.py
@@ -3603,6 +3604,7 @@ Monika/
 │   │   │   │   ├── test_dxy_yfinance.py
 │   │   │   │   ├── test_funding_rate_and_fedwatch_fixes.py
 │   │   │   │   ├── test_kitco_news.py
+│   │   │   │   ├── test_macro_council_infra.py
 │   │   │   │   ├── test_macro_fail_closed.py
 │   │   │   │   ├── test_prediction_market.py
 │   │   │   │   ├── test_rss_base.py
@@ -4137,4 +4139,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3664
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3666

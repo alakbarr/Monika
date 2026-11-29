@@ -299,14 +299,26 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
         sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
         today_sl_hits = await sync_store.count_today_sl_hits(today_start=today_start, tx=session)
 
-        # Pause global jika ada 3+ SL hits dalam sehari
+        # Pause global jika ada 3+ SL hits dalam sehari (isolate Council SL hits from Quant in hybrid mode)
+        from monika.core.risk.quant_scorecard import is_macro_council_source
+
         max_daily_sl = self.settings.get("trading", {}).get("risk", {}).get("max_daily_sl_hits", 3)
         paper_cfg = self.settings.get("trading", {}).get("paper_trading", {})
         pause_on_limit = paper_cfg.get("pause_system_on_daily_sl_limit", False)
         is_auto_execute = self.settings.get("trading", {}).get("auto_execute", False)
+        decision_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").strip().lower()
+        is_council_pos = is_macro_council_source(
+            getattr(position, "source_strategy_id", None),
+            getattr(position, "decision_source", None),
+        )
 
         if today_sl_hits >= max_daily_sl:
-            if is_auto_execute or pause_on_limit:
+            if decision_mode == "hybrid" and is_council_pos:
+                logger.warning(
+                    f"[MacroCouncil] Daily SL hit count {today_sl_hits}/{max_daily_sl} isolated from global hybrid pause "
+                    f"(Quant CORE-2 unaffected; RiskGate per-symbol cooldown & DD caps govern)."
+                )
+            elif is_auto_execute or pause_on_limit:
                 await self.gate.pause_trading(
                     session=session, reason=f"Auto-paused: {today_sl_hits} SL hits today (limit: {max_daily_sl})"
                 )

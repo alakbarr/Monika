@@ -30,7 +30,6 @@ SYMBOL_CURRENCIES: dict[str, Tuple[str, ...]] = {
     "US30": ("USD",),
     "USTEC": ("USD",),
     "US500": ("USD",),
-    **GLOBAL_SYMBOL_CURRENCIES,
 }
 
 
@@ -66,6 +65,9 @@ def get_symbol_currencies(symbol: str) -> Tuple[str, ...]:
     canonical = ALIAS_MAP.get(clean, clean)
     if canonical in SYMBOL_CURRENCIES:
         return SYMBOL_CURRENCIES[canonical]
+
+    if canonical in GLOBAL_SYMBOL_CURRENCIES:
+        return GLOBAL_SYMBOL_CURRENCIES[canonical]
 
     if canonical in KNOWN_INSTRUMENTS:
         ident = KNOWN_INSTRUMENTS[canonical]

@@ -22,11 +22,15 @@ from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MIN_RR_RATIO,
 )
+from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
 from monika.core.risk.quant_scorecard import (
     evaluate_analysis_scorecard,
+    extract_macro_council_scorecard,
     extract_quant_scorecard,
     is_concordant_source,
+    is_macro_council_source,
     is_quantitative_source,
+    resolve_effective_strategy_slot,
 )
 from monika.domain.execution.sizing_calculator import SizingCalculator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
@@ -336,6 +340,8 @@ async def run_preflight_entry_and_sizing(
     risk_cfg = self.settings.get("trading", {}).get("risk", {})
     base_risk_pct = float(risk_cfg.get("risk_percent_per_trade", 1.5))
     ana_strat_id = getattr(analysis, "source_strategy_id", None)
+    ana_dec_src = getattr(analysis, "decision_source", None)
+    is_council_signal = is_macro_council_source(ana_strat_id, ana_dec_src)
     _raw_meta = getattr(analysis, "_trade_meta", None)
     t_meta: dict[str, Any] = _raw_meta if isinstance(_raw_meta, dict) else {}
     is_profile_quant = isinstance(ana_strat_id, str) and ana_strat_id in (
@@ -351,7 +357,9 @@ async def run_preflight_entry_and_sizing(
     )
     is_slot_decay_eligible = bool(t_meta.get("slot_decay_eligible")) or ana_strat_id == "connors_rsi2_equity"
 
-    if is_profile_quant:
+    if is_council_signal:
+        risk_percent_override = float(risk_cfg.get("ai_council_risk_percent_per_trade", 0.40))
+    elif is_profile_quant:
         risk_percent_override = base_risk_pct
     else:
         risk_percent_override = await self._get_dynamic_risk_percent(session, symbol, base_risk_pct)
@@ -507,7 +515,8 @@ async def run_preflight_entry_and_sizing(
     trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
     risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
     min_confidence = float(trading_cfg.get("auto_execute_min_confidence", DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE))
-    min_rr_ratio = float(risk_cfg.get("min_rr_ratio", DEFAULT_MIN_RR_RATIO))
+    eff_slot = resolve_effective_strategy_slot(ana_strat_id, decision_source) or ana_strat_id
+    min_rr_ratio = resolve_effective_min_rr_float(self.settings, source_strategy_id=eff_slot)
 
     if verdict.approved and analysis.decision in ("buy", "sell") and is_edge_signal:
         confidence = analysis.confidence or 0.0
@@ -535,7 +544,7 @@ async def run_preflight_entry_and_sizing(
     if (
         verdict.approved
         and analysis.decision in ("buy", "sell")
-        and (is_edge_signal or is_concordant_source(decision_source))
+        and (is_edge_signal or is_concordant_source(decision_source) or is_council_signal)
     ):
         eff_min_conf = int(trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE))
         if is_concordant_source(decision_source):
@@ -555,15 +564,18 @@ async def run_preflight_entry_and_sizing(
                 logging.getLogger("monika.suppressed").debug("suppressed")
         from monika.application.execution.service.executors import analysis_preflight as _ap_mod
 
-        scorecard_ok, scorecard_reason = _ap_mod.evaluate_analysis_scorecard(
-            decision_source=decision_source,
-            quant_scorecard=_ap_mod.extract_quant_scorecard(analysis),
-            confluence_score=getattr(analysis, "confluence_score", None),
-            priced_in_score=getattr(analysis, "priced_in_score", None),
-            min_confidence=min_confidence,
-            min_rr_ratio=min_rr_ratio,
-            min_confluence=eff_min_conf,
-        )
+        sc_kwargs: dict[str, Any] = {
+            "decision_source": decision_source,
+            "quant_scorecard": _ap_mod.extract_quant_scorecard(analysis),
+            "confluence_score": getattr(analysis, "confluence_score", None),
+            "priced_in_score": getattr(analysis, "priced_in_score", None),
+            "min_confidence": min_confidence,
+            "min_rr_ratio": min_rr_ratio,
+            "min_confluence": eff_min_conf,
+        }
+        if is_council_signal:
+            sc_kwargs["macro_council_scorecard"] = extract_macro_council_scorecard(analysis)
+        scorecard_ok, scorecard_reason = _ap_mod.evaluate_analysis_scorecard(**sc_kwargs)
         if not scorecard_ok:
             elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
             return ExecutionResult(

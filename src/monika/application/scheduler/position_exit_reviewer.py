@@ -106,7 +106,14 @@ class PositionExitReviewer:
             try:
                 ov = _json.loads(raw_ov)
                 if isinstance(ov, dict) and (
-                    ov.get("mode") in ("equity_sma5_d1", "metals_m15_be65", "metals_h4_ema20_trail", "ai_r_ratchet")
+                    ov.get("mode")
+                    in (
+                        "equity_sma5_d1",
+                        "metals_m15_be65",
+                        "metals_h4_ema20_trail",
+                        "ai_r_ratchet",
+                        "macro_council_fixed_horizon",
+                    )
                     or ov.get("exempt_llm_exit_review")
                 ):
                     return {
@@ -123,6 +130,7 @@ class PositionExitReviewer:
             "asia_brk_metals",
             "metals_donchian_trend",
             "london_gold_breakout",
+            "macro_regime_council",
         ):
             return {
                 "position_id": position.id,

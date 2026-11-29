@@ -105,11 +105,14 @@ class TradePreCommitGate:
                 if entry > 0.0 and tp >= entry:
                     failures.append(f"GEOMETRY: Sell TP ({tp}) must be strictly below entry ({entry}).")
             if entry > 0.0:
-                from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
+                from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
+                from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 
-                min_rr = float(
-                    self.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio") or DEFAULT_MIN_RR_RATIO
-                )
+                eff_slot = resolve_effective_strategy_slot(
+                    decision_data.get("source_strategy_id"),
+                    decision_data.get("decision_source"),
+                ) or decision_data.get("source_strategy_id")
+                min_rr = resolve_effective_min_rr_float(self.settings, source_strategy_id=eff_slot)
                 sl_dist = abs(entry - sl)
                 tp_dist = abs(entry - tp)
                 if sl_dist > 0.0 and (tp_dist / sl_dist) < min_rr:

@@ -1,0 +1,434 @@
+"""Strictly causal Macro-Regime & Archetype Grounding Calculator for Macro-Regime Council.
+
+Computes 5 deterministic macro pillars, detects the 6 frozen archetypes on closed bars only,
+attaches exact frozen ATR brackets (H4_W85 / H4_W82 / H1_W85), derives server calibrated
+win probability ``p_cal``, and validates EV-positive R:R and spread-to-TP fail-closed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from decimal import Decimal
+import math
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from monika.core.risk.ev_rr_policy import (
+    DEFAULT_MAX_SPREAD_TO_TP_RATIO,
+    MACRO_COUNCIL_STRATEGY_ID,
+    lookup_server_win_prob,
+    validate_ev_positive_rr,
+    validate_spread_to_tp_ratio,
+)
+from monika.core.risk.trailing_math import build_macro_council_exit_override
+from monika.domain.execution.market_friction import default_friction_for_symbol
+from monika.domain.indicators.classic import compute_adx, compute_atr, compute_moving_averages, compute_rsi
+from monika.domain.market._global_council_specs import GLOBAL_SUB_CLUSTER_MAP
+from monika.domain.market.currency_utils import get_symbol_currencies
+from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.ports.analysis_repository import AnalysisDataPort
+from monika.domain.ports.macro_data_port import MacroDataPort
+from monika.domain.ports.memory_store_port import MemoryStorePort
+from monika.domain.risk.position_sizing import get_instrument_spec
+
+_NY_TZ = ZoneInfo("America/New_York")
+US3_INDEX_SYMBOLS: frozenset[str] = frozenset({"US100", "US500", "US30", "USTEC"})
+
+# Canonical frozen bracket geometry by asset class: (atr_tf, sl_mult, tp_mult, max_hold_hours)
+COUNCIL_BRACKET_SPECS: dict[str, tuple[str, float, float, int]] = {
+    "Indices": ("H4", 3.20, 0.70, 120),
+    "Metals": ("H4", 2.90, 0.75, 120),
+    "Energy": ("H4", 2.90, 0.75, 120),
+    "Crypto": ("H1", 3.20, 0.70, 72),
+    "FX_Crosses": ("H4", 3.20, 0.70, 120),
+}
+
+# Frozen archetypes permitted per asset class (Indices/Metals/Energy/Crypto strictly LONG-only)
+ASSET_CLASS_ARCHETYPES: dict[str, tuple[str, ...]] = {
+    "Indices": ("A1_TREND_PB_BUY", "A3_ASIA_SWEEP_BUY", "A5_SESS_DRIFT_BUY", "A6_MOM_CONT_BUY"),
+    "Metals": ("A1_TREND_PB_BUY", "A4_24H_SWEEP_BUY", "A6_MOM_CONT_BUY"),
+    "Energy": ("A1_TREND_PB_BUY", "A4_24H_SWEEP_BUY", "A5_SESS_DRIFT_BUY"),
+    "Crypto": ("A2_RSI2_EXT_BUY", "A4_24H_SWEEP_BUY", "A6_MOM_CONT_BUY"),
+    "FX_Crosses": ("A4_24H_SWEEP_BUY", "A4_24H_SWEEP_SELL"),
+}
+
+_SUBCLUSTER_TO_ASSET_CLASS: dict[str, str] = {
+    "US_EQ": "Indices",
+    "EU_EQ": "Indices",
+    "APAC_EQ": "Indices",
+    "METALS": "Metals",
+    "ENERGY": "Energy",
+    "CRYPTO": "Crypto",
+    "JPY_X": "FX_Crosses",
+    "EUR_X": "FX_Crosses",
+    "GBP_X": "FX_Crosses",
+    "COMM_X": "FX_Crosses",
+}
+
+_COT_CODES_BY_ASSET_CLASS: dict[str, str] = {
+    "Indices": "13874A",
+    "Metals": "088691",
+    "Energy": "067651",
+}
+
+
+def classify_council_asset_class(symbol: str) -> Optional[str]:
+    """Map canonical symbol to one of the 5 Macro-Regime Council asset classes, or None."""
+    norm = canonical_symbol(symbol)
+    if norm == "USTEC":
+        norm = "US100"
+    cluster = GLOBAL_SUB_CLUSTER_MAP.get(norm)
+    return _SUBCLUSTER_TO_ASSET_CLASS.get(cluster) if cluster else None
+
+
+def is_us3_quiet_window_et(ts_utc: datetime) -> bool:
+    """Return True during the [08:55, 09:45] ET US cash open quiet window for US100/US500/US30."""
+    aware = ts_utc if ts_utc.tzinfo is not None else ts_utc.replace(tzinfo=UTC)
+    et = aware.astimezone(_NY_TZ)
+    mins = et.hour * 60 + et.minute
+    return (8 * 60 + 55) <= mins <= (9 * 60 + 45)
+
+
+def _bars_to_df(bars: list[dict[str, Any]]) -> Optional[pd.DataFrame]:
+    if not bars:
+        return None
+    df = pd.DataFrame(bars)
+    for col in ("open", "high", "low", "close"):
+        if col not in df.columns:
+            return None
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    if df.empty or (df["close"] <= 0.0).any():
+        return None
+    return df
+
+
+def _last_finite(series: pd.Series) -> Optional[float]:
+    if series.empty:
+        return None
+    val = float(series.iloc[-1])
+    return val if math.isfinite(val) else None
+
+
+def _series_delta(rows: list[dict[str, Any]], key: str = "value", lookback: int = 1) -> Optional[float]:
+    if len(rows) <= lookback:
+        return None
+    v0, v1 = rows[0].get(key), rows[lookback].get(key)
+    if v0 is None or v1 is None:
+        return None
+    f0, f1 = float(v0), float(v1)
+    if not (math.isfinite(f0) and math.isfinite(f1)):
+        return None
+    return f0 - f1
+
+
+def compute_macro_regime_pillars(
+    macro_snapshot: Mapping[str, Any],
+    *,
+    asset_class: str,
+) -> dict[str, Any]:
+    """Compute 5 deterministic macro pillars + exact TW/RK grounding tags from causal data."""
+    metrics = macro_snapshot.get("metrics") or {}
+    vix_rows = macro_snapshot.get("vix") or []
+    dxy_rows = macro_snapshot.get("dxy") or []
+    fg_rows = macro_snapshot.get("fear_greed") or []
+    cot_rows = macro_snapshot.get("cot") or []
+
+    tw_tags: list[str] = []
+    rk_tags: list[str] = []
+
+    # 1. Liquidity pillar
+    liq_delta = _series_delta(metrics.get("FED_NET_LIQUIDITY") or [], lookback=1)
+    if liq_delta is not None and liq_delta > 0.0:
+        tw_tags.append("TW_LIQUIDITY_EXPANDING")
+    elif liq_delta is not None and liq_delta < -25.0:
+        rk_tags.append("RK_LIQUIDITY_CONTRACTING")
+
+    # 2. Credit pillar (HY_OAS or HYG/SPY proxy)
+    hy_delta = _series_delta(metrics.get("HY_OAS") or [], lookback=min(5, max(1, len(metrics.get("HY_OAS") or []) - 1)))
+    if hy_delta is not None and hy_delta <= 0.0:
+        tw_tags.append("TW_CREDIT_STABLE")
+    elif hy_delta is not None and hy_delta >= 0.35:
+        rk_tags.append("RK_CREDIT_STRESS")
+
+    # 3. Volatility term-structure pillar (VIX / VIX3M + VVIX)
+    vix_spot = float(vix_rows[0]["close"]) if vix_rows and vix_rows[0].get("close") else None
+    vix3m_rows = metrics.get("YAHOO_VIX3M") or []
+    vix3m = float(vix3m_rows[0]["value"]) if vix3m_rows and vix3m_rows[0].get("value") else None
+    if vix_spot is not None and vix3m is not None and vix3m > 0.0:
+        if vix_spot < vix3m and vix_spot < 22.0:
+            tw_tags.append("TW_VOL_CONTANGO")
+        elif vix_spot >= vix3m or vix_spot >= 28.0:
+            rk_tags.append("RK_VOL_BACKWARDATION")
+
+    # 4. Cross-asset / DXY / SPY trend pillar
+    dxy_delta = _series_delta(dxy_rows, key="close", lookback=min(10, max(1, len(dxy_rows) - 1)))
+    if dxy_delta is not None and dxy_delta < 0.0:
+        tw_tags.append("TW_USD_SOFTENING")
+    elif dxy_delta is not None and dxy_delta > 1.2:
+        rk_tags.append("RK_USD_SURGE")
+
+    spy_rows = metrics.get("YAHOO_SPY") or []
+    spy_delta = _series_delta(spy_rows, lookback=min(10, max(1, len(spy_rows) - 1)))
+    if spy_delta is not None and spy_delta > 0.0:
+        tw_tags.append("TW_EQUITY_RISK_ON")
+    elif spy_delta is not None and spy_delta < -5.0:
+        rk_tags.append("RK_EQUITY_DRAWDOWN")
+
+    # 5. Asset-specific sentiment / COT pillar
+    if asset_class == "Crypto" and fg_rows:
+        fg_val = float(fg_rows[0]["value"])
+        if fg_val <= 35.0:
+            tw_tags.append("TW_CRYPTO_FEAR_EXTREME")
+        elif fg_val >= 80.0:
+            rk_tags.append("RK_CRYPTO_EUPHORIA")
+    elif cot_rows:
+        am_l = float(cot_rows[0].get("asset_mgr_long") or 0.0)
+        am_s = float(cot_rows[0].get("asset_mgr_short") or 0.0)
+        if am_l > am_s:
+            tw_tags.append("TW_COT_NET_LONG")
+        elif am_s > am_l * 1.5 and am_s > 0.0:
+            rk_tags.append("RK_COT_CROWDED_SHORT")
+
+    tw_score = len(tw_tags)
+    rk_score = len(rk_tags)
+    net = tw_score - rk_score
+    regime = "RISK_ON" if net >= 2 else ("RISK_OFF" if net <= -2 else "NEUTRAL")
+    return {
+        "macro_regime": regime,
+        "macro_tailwind_score": tw_score,
+        "macro_risk_score": rk_score,
+        "allowed_tw_tags": tw_tags,
+        "allowed_rk_tags": rk_tags,
+        "vix_spot": vix_spot,
+    }
+
+
+def detect_council_archetype(
+    symbol: str,
+    asset_class: str,
+    *,
+    h1_bars: list[dict[str, Any]],
+    h4_bars: list[dict[str, Any]],
+    d1_bars: list[dict[str, Any]],
+    decision_time_utc: datetime,
+) -> Optional[dict[str, Any]]:
+    """Detect the highest-priority frozen archetype on strictly closed H1/H4/D1 bars."""
+    allowed = ASSET_CLASS_ARCHETYPES.get(asset_class)
+    if not allowed:
+        return None
+    df_h1, df_h4, df_d1 = _bars_to_df(h1_bars), _bars_to_df(h4_bars), _bars_to_df(d1_bars)
+    if df_h1 is None or df_h4 is None or df_d1 is None:
+        return None
+    if len(df_h1) < 30 or len(df_h4) < 30 or len(df_d1) < 25:
+        return None
+
+    atr_tf, sl_mult, tp_mult, max_hold_hours = COUNCIL_BRACKET_SPECS[asset_class]
+    atr_df = df_h1 if atr_tf == "H1" else df_h4
+    atr_val = _last_finite(compute_atr(atr_df["high"], atr_df["low"], atr_df["close"], period=14))
+    if atr_val is None or atr_val <= 0.0:
+        return None
+
+    entry_price = float(df_h1["close"].iloc[-1])
+    h4_rsi14 = _last_finite(compute_rsi(df_h4["close"], period=14))
+    h4_rsi2 = _last_finite(compute_rsi(df_h4["close"], period=2))
+    h4_adx_s, _, _ = compute_adx(df_h4["high"], df_h4["low"], df_h4["close"], period=14)
+    h4_adx = _last_finite(h4_adx_s)
+    h4_mas = compute_moving_averages(df_h4["close"], sma_periods=(20,), ema_periods=(21, 50))
+    d1_mas = compute_moving_averages(df_d1["close"], sma_periods=(20,), ema_periods=(21,))
+    h4_ema21 = _last_finite(h4_mas["EMA_21"])
+    h4_ema50 = _last_finite(h4_mas["EMA_50"])
+    d1_sma20 = _last_finite(d1_mas["SMA_20"])
+    if None in (h4_rsi14, h4_rsi2, h4_adx, h4_ema21, h4_ema50, d1_sma20):
+        return None
+
+    d1_uptrend = float(df_d1["close"].iloc[-1]) > float(d1_sma20)
+    prev_6h_low = float(df_h1["low"].iloc[-7:-1].min())
+    prev_24h_low = float(df_h1["low"].iloc[-25:-1].min())
+    prev_24h_high = float(df_h1["high"].iloc[-25:-1].max())
+    last_h1_low = float(df_h1["low"].iloc[-1])
+    last_h1_high = float(df_h1["high"].iloc[-1])
+    ret_6h = entry_price - float(df_h1["close"].iloc[-7])
+
+    matched: Optional[tuple[str, str]] = None
+    for arch in allowed:
+        if arch == "A1_TREND_PB_BUY" and d1_uptrend and float(h4_rsi14) <= 48.0 and float(h4_adx) >= 16.0:
+            matched = (arch, "BUY")
+            break
+        if arch == "A2_RSI2_EXT_BUY" and float(h4_rsi2) <= 15.0 and entry_price >= float(h4_ema50) * 0.92:
+            matched = (arch, "BUY")
+            break
+        if arch == "A3_ASIA_SWEEP_BUY" and last_h1_low < prev_6h_low and entry_price > prev_6h_low:
+            matched = (arch, "BUY")
+            break
+        if arch == "A4_24H_SWEEP_BUY" and last_h1_low < prev_24h_low and entry_price > prev_24h_low:
+            matched = (arch, "BUY")
+            break
+        if (
+            arch == "A4_24H_SWEEP_SELL"
+            and asset_class == "FX_Crosses"
+            and last_h1_high > prev_24h_high
+            and entry_price < prev_24h_high
+        ):
+            matched = (arch, "SELL")
+            break
+        if (
+            arch == "A5_SESS_DRIFT_BUY"
+            and 7 <= decision_time_utc.hour <= 20
+            and entry_price > float(h4_ema21)
+            and ret_6h > 0.0
+        ):
+            matched = (arch, "BUY")
+            break
+        if (
+            arch == "A6_MOM_CONT_BUY"
+            and entry_price > float(h4_ema21) > float(h4_ema50)
+            and float(h4_adx) >= 22.0
+            and 52.0 <= float(h4_rsi14) <= 74.0
+        ):
+            matched = (arch, "BUY")
+            break
+
+    if matched is None:
+        return None
+    archetype_id, direction = matched
+    sl_dist = atr_val * sl_mult
+    tp_dist = atr_val * tp_mult
+    stop_loss = entry_price - sl_dist if direction == "BUY" else entry_price + sl_dist
+    take_profit = entry_price + tp_dist if direction == "BUY" else entry_price - tp_dist
+    if stop_loss <= 0.0 or take_profit <= 0.0:
+        return None
+    return {
+        "symbol": canonical_symbol(symbol),
+        "asset_class": asset_class,
+        "archetype_id": archetype_id,
+        "direction": direction,
+        "entry_price": round(entry_price, 6),
+        "stop_loss": round(stop_loss, 6),
+        "take_profit": round(take_profit, 6),
+        "atr": round(atr_val, 6),
+        "atr_tf": atr_tf,
+        "max_hold_hours": max_hold_hours,
+        "rsi14_h4": round(float(h4_rsi14), 2),
+        "rsi2_h4": round(float(h4_rsi2), 2),
+        "adx14_h4": round(float(h4_adx), 2),
+    }
+
+
+async def build_grounding_packet(
+    *,
+    symbol: str,
+    decision_time_utc: datetime,
+    analysis_data: AnalysisDataPort,
+    macro_data: MacroDataPort,
+    settings: Mapping[str, Any],
+    spread_cost: Optional[float] = None,
+    memory_store: Optional[MemoryStorePort] = None,
+) -> Optional[dict[str, Any]]:
+    """Assemble a strictly causal, fail-closed Macro-Regime Council grounding packet."""
+    norm_sym = canonical_symbol(symbol)
+    asset_class = classify_council_asset_class(norm_sym)
+    if asset_class is None:
+        return None
+    if norm_sym in US3_INDEX_SYMBOLS and is_us3_quiet_window_et(decision_time_utc):
+        return None
+
+    h1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "H1", limit=60, closed_before=decision_time_utc)
+    h4_bars = await analysis_data.get_ohlcv_bars(norm_sym, "H4", limit=80, closed_before=decision_time_utc)
+    d1_bars = await analysis_data.get_ohlcv_bars(norm_sym, "D1", limit=40, closed_before=decision_time_utc)
+    setup = detect_council_archetype(
+        norm_sym,
+        asset_class,
+        h1_bars=h1_bars,
+        h4_bars=h4_bars,
+        d1_bars=d1_bars,
+        decision_time_utc=decision_time_utc,
+    )
+    if setup is None:
+        return None
+
+    p_cal = lookup_server_win_prob(asset_class, setup["archetype_id"])
+    if p_cal is None:
+        return None
+
+    if spread_cost is not None:
+        eff_spread = float(spread_cost)
+    else:
+        fric = default_friction_for_symbol(norm_sym)
+        spec = get_instrument_spec(norm_sym)
+        pip_sz = float(spec.pip_size) if spec is not None and spec.pip_size > 0 else 0.0001
+        eff_spread = float(fric.get("spread_pips", 1.5)) * pip_sz
+    tp_dist = abs(setup["take_profit"] - setup["entry_price"])
+    max_ratio_raw = (
+        settings.get("trading", {}).get("risk", {}).get("max_spread_to_tp_ratio", DEFAULT_MAX_SPREAD_TO_TP_RATIO)
+    )
+    spread_ok, _ = validate_spread_to_tp_ratio(
+        spread_cost=eff_spread,
+        tp_distance=tp_dist,
+        max_ratio=Decimal(str(max_ratio_raw)),
+    )
+    ev_ok, _ = validate_ev_positive_rr(
+        entry_price=setup["entry_price"],
+        stop_loss=setup["stop_loss"],
+        take_profit=setup["take_profit"],
+        direction=setup["direction"],
+        spread_cost=eff_spread,
+        asset_class=asset_class,
+        archetype_id=setup["archetype_id"],
+        settings=settings,
+        source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+    )
+    if not spread_ok or not ev_ok:
+        return None
+
+    metrics = await macro_data.get_macro_metrics_by_type(
+        ["FED_NET_LIQUIDITY", "HY_OAS", "YAHOO_VIX3M", "YAHOO_VVIX", "YAHOO_SPY", "YAHOO_TLT", "YAHOO_SMH"],
+        per_type_limit=25,
+        as_of=decision_time_utc,
+    )
+    vix_rows = await macro_data.get_vix_series(limit=20, as_of=decision_time_utc)
+    dxy_rows = await macro_data.get_latest_dxy(limit=20, as_of=decision_time_utc)
+    fg_rows = (
+        await macro_data.get_fear_greed_series(limit=10, as_of=decision_time_utc) if asset_class == "Crypto" else []
+    )
+    cot_code = _COT_CODES_BY_ASSET_CLASS.get(asset_class)
+    cot_rows = (
+        await macro_data.get_cot_reports(cot_code, limit=4, as_of=decision_time_utc, publication_lag_days=3)
+        if cot_code
+        else []
+    )
+    pillars = compute_macro_regime_pillars(
+        {"metrics": metrics, "vix": vix_rows, "dxy": dxy_rows, "fear_greed": fg_rows, "cot": cot_rows},
+        asset_class=asset_class,
+    )
+    news_4h = await macro_data.has_upcoming_high_impact_event(
+        get_symbol_currencies(norm_sym),
+        decision_time_utc,
+        horizon_hours=4.0,
+    )
+    precedents: list[dict[str, Any]] = []
+    if memory_store is not None:
+        precedents = await memory_store.list_settled_council_precedents(
+            asset_class=asset_class,
+            archetype=setup["archetype_id"],
+            closed_before_utc=decision_time_utc,
+            limit=20,
+        )
+    prec_wins = sum(1 for p in precedents if p.get("was_profitable"))
+    hard_veto = bool(news_4h and pillars["macro_regime"] == "RISK_OFF")
+    return {
+        **setup,
+        **pillars,
+        "p_cal": float(p_cal),
+        "spread_cost": round(eff_spread, 6),
+        "ev_positive": True,
+        "news_blackout_4h": news_4h,
+        "hard_veto": hard_veto,
+        "precedents_count": len(precedents),
+        "precedents_win_rate": round(prec_wins / len(precedents), 4) if precedents else None,
+        "trailing_override": build_macro_council_exit_override(asset_class),
+        "decision_time_utc": decision_time_utc.isoformat(),
+    }

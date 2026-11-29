@@ -218,6 +218,7 @@ class PositionGuardian:
                             "metals_m15_be65",
                             "metals_h4_ema20_trail",
                             "ai_r_ratchet",
+                            "macro_council_fixed_horizon",
                         ):
                             continue
                     except Exception:
@@ -300,6 +301,9 @@ class PositionGuardian:
                                 ov_cfg = parsed_ov
                         except Exception:
                             ov_cfg = {}
+
+                    if ov_cfg.get("exempt_news_close"):
+                        continue
 
                     pos_currencies = get_symbol_currencies(pos.symbol)
                     for event in upcoming_events:

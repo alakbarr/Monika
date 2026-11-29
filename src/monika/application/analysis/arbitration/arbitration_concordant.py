@@ -143,10 +143,19 @@ async def _arbitration_concordant__resolve_concordant_signal(
 
     if entry_p and sl_p and tp_p:
         try:
+            from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
+            from monika.core.risk.quant_scorecard import is_macro_council_source
             from monika.domain.execution.bracket_optimizer import BracketOptimizer
 
+            llm_src_slot = str((llm_decision or {}).get("source_strategy_id") or "")
+            llm_dec_src = str((llm_decision or {}).get("decision_source") or "")
+            is_council_llm = level_source == "llm" and is_macro_council_source(llm_src_slot, llm_dec_src)
+            eff_min_rr = resolve_effective_min_rr_float(
+                getattr(self, "settings", {}) or {},
+                source_strategy_id=llm_src_slot if is_council_llm else None,
+            )
             enforce_buf = bool(self.arbitration_cfg.get("enforce_structural_buffer", False))
-            b_opt = BracketOptimizer()
+            b_opt = BracketOptimizer(default_min_rr=eff_min_rr)
             opt_b = b_opt.optimize(
                 symbol=symbol,
                 direction=q_dir,
@@ -154,7 +163,9 @@ async def _arbitration_concordant__resolve_concordant_signal(
                 stop_loss=float(sl_p),
                 take_profit=float(tp_p),
                 atr=atr_val if atr_val > 0 else None,
+                min_rr=eff_min_rr,
                 enforce_structural_buffer=enforce_buf,
+                preserve_exact_bracket=is_council_llm,
             )
             if not opt_b.valid:
                 return ArbitrationResult(

@@ -398,8 +398,15 @@ def is_spread_acceptable(symbol: str, bid: float, ask: float) -> bool:
             # Equity CFD spreads are bounded at max(0.05, bid * 0.0025), i.e. 5x typical
             typical = max(0.01, b * 0.0005)
         else:
+            from monika.domain.execution.market_friction import ASSET_FRICTION_PROFILE
+
             ident = resolve_instrument_identity(sym)
-            typical = (ident.pip_size * 2.0) if ident and ident.pip_size else 0.0005
+            pip_sz = float(ident.pip_size) if ident and ident.pip_size else 0.0
+            fric_row = ASSET_FRICTION_PROFILE.get(sym)
+            if fric_row is not None and pip_sz > 0:
+                typical = float(fric_row.get("spread_pips", 2.0)) * pip_sz
+            else:
+                typical = (pip_sz * 2.0) if pip_sz > 0 else 0.0005
 
     if spread > (typical * 5):
         logger.warning(

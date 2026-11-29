@@ -152,19 +152,24 @@ class MarketDataScheduler:
                 if not self._mt5:
                     return
                 if target_symbols:
-                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe
-                    try:
-                        async with asyncio.timeout(30.0):
-                            price_results = await self._mt5.fetch_and_save_all(
-                                sess,
-                                symbols=target_symbols,
-                                timeframes=self.timeframes,
-                                count=300,
-                            )
-                    except Exception as mt5_to_err:
-                        logger.warning(f"[MarketDataSync] OHLCV fetch timed out / failed: {mt5_to_err}")
-                        price_results = {}
-                    summary["price_fetch"].update(price_results or {})
+                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe (chunked <=10 for 35-sym stability)
+                    price_results: dict[str, Any] = {}
+                    chunk_size = 10
+                    for idx in range(0, len(target_symbols), chunk_size):
+                        sym_chunk = target_symbols[idx : idx + chunk_size]
+                        try:
+                            async with asyncio.timeout(30.0):
+                                chunk_res = await self._mt5.fetch_and_save_all(
+                                    sess,
+                                    symbols=sym_chunk,
+                                    timeframes=self.timeframes,
+                                    count=300,
+                                )
+                            if isinstance(chunk_res, dict):
+                                price_results.update(chunk_res)
+                        except Exception as mt5_to_err:
+                            logger.warning(f"[MarketDataSync] OHLCV fetch timed out / failed: {mt5_to_err}")
+                    summary["price_fetch"].update(price_results)
 
                     # Publish live TickPriceEvent for each synced symbol to EventBus
                     bus = self.event_bus

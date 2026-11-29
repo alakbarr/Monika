@@ -260,7 +260,10 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
     all_symbols = self._resolve_quant_universe(eff_settings)
     eq_symbols = [s for s in all_symbols if is_equity_cfd_symbol(s)]
     non_eq_symbols = [s for s in all_symbols if not is_equity_cfd_symbol(s)]
-    ai_symbols = [s for s in non_eq_symbols if s != "US500"]
+    ai_engine = str(eff_trading.get("ai_engine") or "").strip().lower()
+    ai_symbols = (
+        list(non_eq_symbols) if ai_engine == "macro_regime_council" else [s for s in non_eq_symbols if s != "US500"]
+    )
 
     enabled_ids: set[str] = {
         sid

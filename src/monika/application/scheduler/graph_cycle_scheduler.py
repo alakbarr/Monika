@@ -337,6 +337,18 @@ class GraphCycleScheduler(CycleScheduler):
                     )
                     return {"status": "skipped", "reason": "all_symbols_leased"}
 
+                ai_engine = str((self.settings or {}).get("trading", {}).get("ai_engine") or "").strip().lower()
+                if ai_engine == "macro_regime_council":
+                    from monika.application.analysis.council.macro_council_dispatch import dispatch_macro_council_cycle
+
+                    return await dispatch_macro_council_cycle(
+                        self,
+                        active_symbols=active_symbols,
+                        start=start,
+                        summary=summary,
+                        cycle_id=cycle_id,
+                    )
+
                 state = {
                     "symbols": active_symbols,
                     "market_regime": "unknown",

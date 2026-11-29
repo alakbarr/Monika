@@ -40,8 +40,10 @@ class SubmissionBracketValidator:
         sl_dist = abs(entry_price - sl_price) if sl_price else 0.0
         tp_dist = abs((tp_price or 0.0) - entry_price) if tp_price else 0.0
         try:
+            from monika.core.risk.quant_scorecard import is_macro_council_source
             from monika.domain.execution.bracket_optimizer import BracketOptimizer
 
+            preserve_exact = is_macro_council_source(inp.get("source_strategy_id"), inp.get("decision_source"))
             bracket_opt = BracketOptimizer(default_min_rr=min_rr)
             opt_res = bracket_opt.optimize(
                 symbol=symbol,
@@ -53,6 +55,7 @@ class SubmissionBracketValidator:
                 adr_ctx=adr_ctx,
                 min_rr=min_rr,
                 min_sl_atr_multiplier=min_sl_multiplier,
+                preserve_exact_bracket=preserve_exact,
             )
             if not opt_res.valid:
                 errors.append(opt_res.rejection_reason or "BracketOptimizer rejected invalid SL/TP geometry.")
