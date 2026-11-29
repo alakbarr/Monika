@@ -111,6 +111,21 @@ set_env_var() {
     chmod 600 "$ENV_FILE" 2>/dev/null || true
 }
 
+# Helper function to remove an active env var key from .env
+unset_env_var() {
+    local key="$1"
+    [[ -f "$ENV_FILE" ]] || return 0
+    local tmp_file
+    tmp_file=$(mktemp)
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" != "${key}="* ]]; then
+            printf '%s\n' "$line" >> "$tmp_file"
+        fi
+    done < "$ENV_FILE"
+    mv "$tmp_file" "$ENV_FILE"
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
+}
+
 # Prompt: Trading Mode
 echo ""
 echo -e "${BOLD}Select Trading Mode:${NC}"
@@ -120,7 +135,7 @@ read -rp "Enter choice [1 or 2, default: 1]: " TRADING_MODE_CHOICE
 TRADING_MODE_CHOICE=${TRADING_MODE_CHOICE:-1}
 
 if [[ "$TRADING_MODE_CHOICE" == "2" ]]; then
-    echo -e "${YELLOW}[!] Live mode selected. Risk limits will be enforced strictly.${NC}"
+    echo -e "${YELLOW}[!] Live mode selected. Ensure config/settings.yaml sets paper_trading.enabled: false and pass --mode live --confirm-live.${NC}"
     set_env_var "PAPER_TRADING_MODE" "false"
 else
     echo -e "${GREEN}[i] Paper trading selected.${NC}"
@@ -131,16 +146,17 @@ fi
 echo ""
 echo -e "${BOLD}AI Brain Configuration (Google Gemini API):${NC}"
 EXISTING_GEMINI=$(grep "^GEMINI_API_KEY=" "$ENV_FILE" | cut -d'=' -f2- || true)
-if [[ -n "$EXISTING_GEMINI" && "$EXISTING_GEMINI" != "your_gemini_api_key_here" ]]; then
+if [[ -n "$EXISTING_GEMINI" && "$EXISTING_GEMINI" != your_* ]]; then
     echo -e "${GREEN}[OK] GEMINI_API_KEY already configured in .env.${NC}"
 else
     echo "Enter your Google Gemini API Key (Get a free key at https://aistudio.google.com/):"
     read -rp "GEMINI_API_KEY: " INPUT_GEMINI_KEY
     if [[ -n "$INPUT_GEMINI_KEY" ]]; then
         set_env_var "GEMINI_API_KEY" "$INPUT_GEMINI_KEY"
+        set_env_var "GEMINI_API_KEYS" "$INPUT_GEMINI_KEY"
         echo -e "${GREEN}[OK] GEMINI_API_KEY saved.${NC}"
     else
-        echo -e "${YELLOW}[WARN] GEMINI_API_KEY skipped. Monika will operate in local fallback mode until set.${NC}"
+        echo -e "${YELLOW}[WARN] GEMINI_API_KEY skipped. Configure at least one LLM provider in .env before running.${NC}"
     fi
 fi
 
@@ -161,6 +177,7 @@ if [[ "$USE_EXT_DB" =~ ^[Yy]$ ]]; then
     fi
 else
     echo -e "${CYAN}[*] Configuring auto-provisioned local PostgreSQL container...${NC}"
+    unset_env_var "DATABASE_URL"
     EXISTING_PG_PASS=$(grep "^POSTGRES_PASSWORD=" "$ENV_FILE" | cut -d'=' -f2- || true)
     if [[ -z "$EXISTING_PG_PASS" || "$EXISTING_PG_PASS" == "change_me_to_a_secure_password" ]]; then
         NEW_PG_PASS=$(openssl rand -hex 16 2>/dev/null || tr -dc A-Za-z0-9 </dev/urandom | head -c 24)
@@ -207,7 +224,7 @@ fi
 echo ""
 echo -e "${BOLD}Dashboard Web Security:${NC}"
 EXISTING_DASH_KEY=$(grep "^DASHBOARD_API_KEY=" "$ENV_FILE" | cut -d'=' -f2- || true)
-if [[ -z "$EXISTING_DASH_KEY" || "$EXISTING_DASH_KEY" == "change_me_to_a_random_token" ]]; then
+if [[ -z "$EXISTING_DASH_KEY" || "$EXISTING_DASH_KEY" == "change_me_to_a_random_token" || "$EXISTING_DASH_KEY" == "your_dashboard_admin_secret_token" || "$EXISTING_DASH_KEY" == your_* ]]; then
     NEW_DASH_KEY=$(openssl rand -hex 16 2>/dev/null || tr -dc A-Za-z0-9 </dev/urandom | head -c 24)
     set_env_var "DASHBOARD_API_KEY" "$NEW_DASH_KEY"
     EXISTING_DASH_KEY="$NEW_DASH_KEY"

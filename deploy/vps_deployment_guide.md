@@ -151,13 +151,13 @@ When running on Linux, choose from three versatile execution patterns:
 
 ### Mode 2: Headless MT5 in Wine (Automated Installation)
 - Monika includes a specialized Wine execution container (`deploy/Dockerfile.mt5-wine`).
-- The startup script `deploy/entrypoint_mt5.sh` automatically downloads and installs the official `mt5setup.exe` in Wine without manual intervention.
+- To auto-download and verify `mt5setup.exe`, set `AUTO_INSTALL_MT5=true`, `MT5SETUP_SHA256=<sha256>`, and `MT5_RPC_SECRET=<min_16_char_secret>` (or mTLS certs) in `.env`.
 - Alternatively, copy an existing MetaTrader 5 installation directory from Windows into `/opt/mt5` on the VPS.
 
 ### Mode 3: Remote Windows Gateway
 - Run MetaTrader 5 on a local Windows machine or low-cost Windows VPS.
 - Run Monika's AI orchestration engine on your Linux VPS.
-- Bridge them over encrypted HTTP by setting `EXECUTION_ADAPTER=remote_gateway` in `.env`.
+- Bridge them over encrypted HTTP by setting `EXECUTION_ADAPTER=remote_gateway`, `EXECUTION_SERVICE_URL`, and `EXECUTION_SERVICE_AUTH_TOKEN` in `.env` (for live execution, also set `MONIKA_ORDER_SIGNING_SECRET`, `paper_trading.enabled: false` in `config/settings.yaml`, and launch with `--mode live --confirm-live`).
 
 ---
 

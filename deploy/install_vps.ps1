@@ -164,7 +164,7 @@ Write-Host "  2) Live MT5 Broker Execution (Connects directly to live/demo MT5 t
 $modeChoice = Read-Host "Enter choice [1 or 2, default: 1]"
 if ($modeChoice -eq "2") {
     Set-EnvVar "PAPER_TRADING_MODE" "false"
-    Write-Host "[!] Live broker execution selected." -ForegroundColor Yellow
+    Write-Host "[!] Live mode selected. Ensure config/settings.yaml sets paper_trading.enabled: false and pass --mode live --confirm-live." -ForegroundColor Yellow
 } else {
     Set-EnvVar "PAPER_TRADING_MODE" "true"
     Write-Host "[i] Paper trading simulation selected." -ForegroundColor Green
@@ -174,7 +174,7 @@ if ($modeChoice -eq "2") {
 Write-Host ""
 Write-Host "AI Brain Configuration (Google Gemini API):" -ForegroundColor White
 $existingGemini = Get-EnvVar "GEMINI_API_KEY"
-if ($existingGemini -and $existingGemini -ne "your_gemini_api_key_here") {
+if ($existingGemini -and -not ($existingGemini -like "your_*")) {
     Write-Host "[OK] GEMINI_API_KEY already configured in .env." -ForegroundColor Green
 } else {
     Write-Host "Enter your Google Gemini API Key (Get a free key at https://aistudio.google.com/):"
@@ -189,15 +189,15 @@ if ($existingGemini -and $existingGemini -ne "your_gemini_api_key_here") {
 # Prompt: MetaTrader 5 Terminal Credentials
 Write-Host ""
 Write-Host "MetaTrader 5 Account Configuration:" -ForegroundColor White
-$existingMT5Login = Get-EnvVar "MT5_LOGIN"
-if ($existingMT5Login -and $existingMT5Login -ne "12345678") {
+$existingMT5Account = Get-EnvVar "MT5_ACCOUNT"
+if (-not $existingMT5Account) { $existingMT5Account = Get-EnvVar "MT5_LOGIN" }
+if ($existingMT5Account -and $existingMT5Account -ne "12345678") {
     Write-Host "[OK] MT5 account credentials already present in .env." -ForegroundColor Green
 } else {
     $mt5Login = Read-Host "MT5 Account Login (e.g. 12345678, press Enter to skip for paper trading)"
     if ($mt5Login) {
         $mt5Pass = Read-Host "MT5 Password"
         $mt5Server = Read-Host "MT5 Server Name (e.g. MetaQuotes-Demo)"
-        Set-EnvVar "MT5_LOGIN" $mt5Login.Trim()
         Set-EnvVar "MT5_ACCOUNT" $mt5Login.Trim()
         Set-EnvVar "MT5_PASSWORD" $mt5Pass.Trim()
         Set-EnvVar "MT5_SERVER" $mt5Server.Trim()
@@ -253,7 +253,7 @@ if ($enableTg -match "^[Yy]") {
 Write-Host ""
 Write-Host "Dashboard Remote Access Security:" -ForegroundColor White
 $existingDashKey = Get-EnvVar "DASHBOARD_API_KEY"
-if (-not $existingDashKey -or $existingDashKey -eq "change_me_to_a_random_token") {
+if (-not $existingDashKey -or $existingDashKey -eq "change_me_to_a_random_token" -or $existingDashKey -eq "your_dashboard_admin_secret_token" -or $existingDashKey -like "your_*") {
     $rngBytes = New-Object byte[] 16
     (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($rngBytes)
     $newDashKey = [BitConverter]::ToString($rngBytes).Replace("-", "").ToLower()

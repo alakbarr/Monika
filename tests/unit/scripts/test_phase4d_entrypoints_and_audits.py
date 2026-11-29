@@ -146,9 +146,11 @@ def test_check_env_keys_modes_and_missing_env(monkeypatch, tmp_path: Path, capsy
     tier.write_text("live\n", encoding="utf-8")
     assert mod._detect_default_mode() == "full"
 
-    # .env exists with trial keys (no LLM key)
+    # .env exists with trial keys (no LLM key, and placeholder ignored)
     env_file = tmp_path / ".env"
-    env_file.write_text("DATABASE_URL=sqlite:///test.db\nEMPTY_KEY=\n", encoding="utf-8")
+    env_file.write_text(
+        "DATABASE_URL=sqlite:///test.db\nEMPTY_KEY=\nGEMINI_API_KEY=your_gemini_api_key_here\n", encoding="utf-8"
+    )
     mod.check_keys("trial")
     out = capsys.readouterr().out
     assert "[X] DATABASE_URL" in out

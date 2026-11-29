@@ -114,6 +114,8 @@ def test_vps_installer_script_exists_and_valid(repo_root):
     assert "TELEGRAM_CHAT_ID" not in content
     assert "get.docker.com" not in content
     assert 'set_env_var "DASHBOARD_BIND_IP" "127.0.0.1"' in content
+    assert "your_dashboard_admin_secret_token" in content
+    assert 'unset_env_var "DATABASE_URL"' in content
 
 
 def test_vps_windows_installer_scripts_exist_and_valid(repo_root):
@@ -129,6 +131,8 @@ def test_vps_windows_installer_scripts_exist_and_valid(repo_root):
     assert 'Set-EnvVar "DASHBOARD_BIND_IP" "127.0.0.1"' in ps1_content
     assert "api.ipify.org" in ps1_content
     assert "GEMINI_API_KEY" in ps1_content
+    assert "your_dashboard_admin_secret_token" in ps1_content
+    assert "MT5_ACCOUNT" in ps1_content
     assert ".monika_tier" in ps1_content
     assert '-Argument "--non-interactive"' in ps1_content
 
