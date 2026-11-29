@@ -117,9 +117,11 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         r_list = client.get("/api/v1/config/strategy-profiles", headers={"X-API-Key": "view_k"})
         assert r_list.status_code == 200
         body = r_list.json()
-        assert len(body["profiles"]) == 5
+        assert len(body["profiles"]) == 6
         profile_map = {p["profile_id"]: p for p in body["profiles"]}
         assert "hybrid_optimal" in profile_map
+        assert "hybrid_macro_council" in profile_map
+        assert profile_map["hybrid_macro_council"]["ai_engine"] == "macro_regime_council"
         assert profile_map["hybrid_optimal"]["decision_mode"] == "hybrid"
         assert profile_map["hybrid_optimal"]["auto_execute_min_confluence"] == 12
         assert body["paper_trading_enabled"] is True
