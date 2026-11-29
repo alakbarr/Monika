@@ -58,6 +58,8 @@ def test_theme_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     assert theme_mod.get_theme("daylight", color_system="256").name == "daylight"
     assert theme_mod.get_theme("high_contrast", color_system="16").name == "high_contrast"
     assert theme_mod.get_theme("obsidian", color_system="256").name == "obsidian"
+    assert theme_mod.get_theme("obsidian", color_system="standard").name == "obsidian"
+    assert theme_mod.get_theme("obsidian", color_system="none").name == "no_color"
 
     theme_mod.reset_console()
     c1 = theme_mod.get_console()

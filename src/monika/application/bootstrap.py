@@ -89,13 +89,13 @@ def _sync_broker_registry(
 ) -> Any:
     """Connect BrokerAdapterRegistry to application container settings and active adapter."""
     from monika.application.execution.broker_registry import BrokerAdapterRegistry, _register_builtins
+    from monika.core.config.settings import resolve_execution_adapter_type
     from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
 
     if not BrokerAdapterRegistry.list_registered():
         _register_builtins()
 
-    exec_cfg = cfg.get("execution", {}) if isinstance(cfg, dict) else {}
-    raw_type = str(exec_cfg.get("adapter_type", "") or "").strip().lower()
+    raw_type = resolve_execution_adapter_type(cfg if isinstance(cfg, dict) else {}, default="")
     resolved = adapter if adapter is not None else create_broker_adapter_from_settings(cfg)
     if resolved is None and raw_type and raw_type not in ("live", "mt5", "mt5_live"):
         resolved = BrokerAdapterRegistry.get(raw_type)

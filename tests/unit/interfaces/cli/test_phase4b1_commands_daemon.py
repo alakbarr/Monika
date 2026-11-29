@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -368,6 +369,7 @@ async def test_daemon_positions_and_runner_all_branches(monkeypatch: pytest.Monk
     with pytest.raises(SystemExit) as e_chk:
         await daemon_run_mod._acli_run(SimpleNamespace(mode="live", confirm_live=False, auto_execute=True))
     assert e_chk.value.code == 1
+    assert os.environ.get("PAPER_TRADING_MODE") == "false"
 
     # trial paper run through agent.start()
     monkeypatch.chdir(tmp_path)
@@ -385,3 +387,4 @@ async def test_daemon_positions_and_runner_all_branches(monkeypatch: pytest.Monk
     monkeypatch.setattr(cli_main, "TradingAgent", FakeAgent, raising=False)
     await daemon_run_mod._acli_run(SimpleNamespace(mode="paper"))
     assert started == ["started"]
+    assert os.environ.get("PAPER_TRADING_MODE") == "true"

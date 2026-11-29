@@ -372,11 +372,13 @@ def get_sessionmaker():
     return _async_session_factory
 
 
+def _is_verbose_logs_enabled() -> bool:
+    return os.environ.get("MONIKA_VERBOSE_LOGS", "").strip().lower() in ("1", "true", "yes")
+
+
 async def init_db() -> None:
     """Initialize database schema via Alembic migrations, falling back to create_all if offline/testing."""
-    if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not os.environ.get(
-        "MONIKA_VERBOSE_LOGS"
-    ):
+    if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not _is_verbose_logs_enabled():
         logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
         logging.getLogger("alembic").setLevel(logging.WARNING)
         logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
@@ -697,9 +699,7 @@ async def close_db() -> None:
         _engine_loop = None
         _async_session_factory = None
     if eng is not None:
-        if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not os.environ.get(
-            "MONIKA_VERBOSE_LOGS"
-        ):
+        if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not _is_verbose_logs_enabled():
             logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
         logger.info("Disposing database engine...")
         try:

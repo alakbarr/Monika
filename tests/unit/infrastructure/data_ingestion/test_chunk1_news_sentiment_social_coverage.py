@@ -497,7 +497,6 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     monkeypatch.setattr(tradingview_news, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     monkeypatch.setenv("TRADINGVIEW_WATCHLIST_ID", "")
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
     monkeypatch.setattr(
         "monika.core.security.ssrf_guard.socket.getaddrinfo",
         lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443))],
@@ -778,7 +777,6 @@ def test_stealth_helpers_profile_reaper_full_coverage(monkeypatch: pytest.Monkey
 async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
     db_session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
     try:
         # 1. BinanceSentimentFetcher simulated clock (empty then populated DB)
         sim_now = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)

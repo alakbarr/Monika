@@ -407,27 +407,6 @@ async def test_doctor_db_probes_and_run_diagnostics_full_coverage(
     )
     doc_no.check_database_url_and_offline_integrity({})
 
-    # 5. check_redis (ok + error)
-    class _FakeRedisClient:
-        async def ping(self):
-            return True
-
-        async def aclose(self):
-            return None
-
-    import redis.asyncio as aioredis
-
-    monkeypatch.setattr(aioredis, "from_url", lambda *a, **k: _FakeRedisClient())
-    await doc_no.check_redis({})
-    monkeypatch.setattr(
-        aioredis,
-        "from_url",
-        lambda *a, **k: SimpleNamespace(
-            ping=lambda: (_ for _ in ()).throw(ConnectionError("refused")), aclose=lambda: None
-        ),
-    )
-    await doc_no.check_redis({})
-
     # 6. check_price_data_integrity (all 6 paths)
     for p_res in (
         PriceIntegrityDiagnosticsResult(False, False, error="err"),

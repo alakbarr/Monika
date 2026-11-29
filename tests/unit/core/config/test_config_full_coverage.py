@@ -1057,3 +1057,28 @@ def test_scraping_config_wave3_fields() -> None:
         ScrapingConfig(min_browser_free_ram_mb=32)
     with pytest.raises(ValidationError):
         ScrapingConfig.model_validate({"browser_tier_mode": "opera"})
+
+
+def test_is_placeholder_secret_and_resolve_execution_adapter_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    from monika.core.config.settings import is_placeholder_secret, resolve_execution_adapter_type
+
+    assert is_placeholder_secret(None) is True
+    assert is_placeholder_secret("") is True
+    assert is_placeholder_secret("dummy") is True
+    assert is_placeholder_secret("your_gemini_api_key_here") is True
+    assert is_placeholder_secret("change_me_to_a_secure_password") is True
+    assert is_placeholder_secret("1234567890:ABCdefGHIjklMNOpqrsTUVwxyz") is True
+    assert is_placeholder_secret("sk-real-prod-token-999") is False
+
+    monkeypatch.delenv("EXECUTION_ADAPTER", raising=False)
+    assert resolve_execution_adapter_type(None) == "live"
+    assert resolve_execution_adapter_type(None, default="") == ""
+    assert resolve_execution_adapter_type({"execution": "not-a-dict"}) == "live"
+    assert resolve_execution_adapter_type({"execution": {"adapter_type": "remote_gateway"}}) == "remote_gateway"
+
+    monkeypatch.setenv("EXECUTION_ADAPTER", "ibkr")
+    assert resolve_execution_adapter_type({"execution": {"adapter_type": "live"}}) == "ibkr"
+
+    monkeypatch.setenv("EXECUTION_ADAPTER", "invalid_broker")
+    with pytest.raises(ValueError, match="Invalid EXECUTION_ADAPTER"):
+        resolve_execution_adapter_type({})

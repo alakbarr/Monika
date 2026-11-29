@@ -230,30 +230,6 @@ def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dic
         doctor._record("DatabaseConfig", "Alembic-Head", "WARN", f"Unable to read Alembic head: {exc}")
 
 
-async def check_redis(doctor: Any, settings: dict) -> None:
-    """Verify Redis cache connectivity if configured or using localhost."""
-    from urllib.parse import urlparse
-
-    redis_cfg = settings.get("redis", {}) if isinstance(settings, dict) else {}
-    redis_url = os.getenv("REDIS_URL") or redis_cfg.get("url") or "redis://localhost:6379/0"
-    parsed_r = urlparse(redis_url)
-    safe_redis = f"{parsed_r.scheme}://{parsed_r.hostname or 'localhost'}:{parsed_r.port or 6379}{parsed_r.path or ''}"
-    try:
-        import redis.asyncio as aioredis
-
-        client = aioredis.from_url(redis_url, socket_connect_timeout=1.0)
-        await client.ping()
-        await client.aclose()
-        doctor._record("Cache", "Redis", "OK", f"Redis connection verified ({safe_redis}).")
-    except Exception as e:
-        doctor._record(
-            "Cache",
-            "Redis",
-            "WARN",
-            f"Redis offline or unreachable ({str(e)[:70]}). Local in-memory cache active.",
-        )
-
-
 async def check_price_data_integrity(doctor: Any) -> None:
     """Verify that price_ohlcv has 0 duplicate bars and canonical timestamps."""
     try:

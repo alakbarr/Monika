@@ -595,6 +595,8 @@
   - `load_settings_with_lkg(path: Union[str, dict[str, Any], None], validate: bool, return_model: bool) -> Union[dict[str, Any], TradingAgentConfig]`: Resilient settings loader: attempts normal load_settings, but falls back to
   - `load_all_config(settings_path: str | None, validate: bool) -> dict[str, Any]`: Memuat pengaturan utama dari file YAML (settings.yaml).
   - `get_installation_tier(settings_or_path: Union[dict[str, Any], str, None]) -> str`: Return the configured installation tier ('trial', 'full', or 'unconfigured').
+  - `is_placeholder_secret(value: str | None) -> bool`: Return True when a credential value is empty or an unedited template placeholder.
+  - `resolve_execution_adapter_type(settings: Mapping[str, Any] | None) -> str`: Resolve broker execution adapter type with fail-closed env allowlist validation.
 
 #### `strategy_profiles.py` - *Single Source of Truth (SSOT) for Monika Multi-Asset Quantitative Strategy Profiles.*
 - **Path**: [`src/monika/core/config/strategy_profiles.py`](src/monika/core/config/strategy_profiles.py)
@@ -11235,7 +11237,6 @@
   - `async check_startup_checker_suite(doctor: Any, settings: dict) -> None`: Execute unified 11-step StartupChecker from agent/startup_checks.py.
   - `check_wal_integrity_and_repair(doctor: Any) -> None`: Verify SQLite WAL database files integrity and clear stale locks.
   - `check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dict]) -> None`: Validate DATABASE_URL formatting and perform offline file/integrity checks.
-  - `async check_redis(doctor: Any, settings: dict) -> None`: Verify Redis cache connectivity if configured or using localhost.
   - `async check_price_data_integrity(doctor: Any) -> None`: Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.
   - `async check_delivery_dead_letters(doctor: Any) -> None`: Non-blocking diagnostic check for notification delivery dead-letter queue.
 
@@ -11256,7 +11257,6 @@
     - `async check_startup_checker_suite(settings: dict) -> None`
     - `check_wal_integrity_and_repair() -> None`
     - `check_database_url_and_offline_integrity(settings: Optional[dict]) -> None`
-    - `async check_redis(settings: dict) -> None`
     - `async check_price_data_integrity() -> None`
     - `async check_delivery_dead_letters() -> None`
     - `async run_diagnostics() -> List[DiagnosticItem]` - *Runs the entire unified battery of doctor checks.*

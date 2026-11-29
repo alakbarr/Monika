@@ -31,6 +31,7 @@ from monika.application.execution.service.order_executor import (
 )
 from monika.application.execution.service.position_synchronizer import PositionSynchronizerComponent
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorComponent
+from monika.core.config.settings import resolve_execution_adapter_type
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort, OrderRateThrottlerPort
 from monika.domain.ports.execution import BrokerPort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
@@ -104,8 +105,9 @@ class ExecutionService(
         if broker_adapter is not None:
             self.broker_adapter = broker_adapter
         else:
-            exec_cfg = self.settings.get("execution", {}) if isinstance(self.settings, dict) else {}
-            adapter_key = str(exec_cfg.get("adapter_type", "") or "").strip().lower()
+            adapter_key = resolve_execution_adapter_type(
+                self.settings if isinstance(self.settings, dict) else {}, default=""
+            )
             registered_adapter = (
                 BrokerAdapterRegistry.get(adapter_key)
                 if adapter_key and adapter_key not in ("live", "mt5", "mt5_live")

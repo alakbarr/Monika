@@ -261,13 +261,25 @@ class StartupChecker:
         ok = True
         warnings = []
         is_dry_run = "--dry-run" in sys.argv
+        pt_node = self.settings.get("paper_trading")
+        explicit_live_settings = isinstance(pt_node, dict) and pt_node.get("enabled") is False
+        env_paper = str(os.getenv("PAPER_TRADING_MODE", "")).strip().lower() in ("true", "1", "yes")
+        mode_paper_arg = "--mode paper" in " ".join(sys.argv)
+        is_trial_tier = os.getenv("MONIKA_TIER", "").strip().lower() == "trial"
         is_paper_trading = (
             self.settings.get("paper_trading", {}).get("enabled", False)
-            or str(os.getenv("PAPER_TRADING_MODE", "")).lower() in ("true", "1", "yes")
-            or "--mode paper" in " ".join(sys.argv)
-            or os.getenv("MONIKA_TIER", "").lower() == "trial"
+            or mode_paper_arg
+            or is_trial_tier
             or is_dry_run
+            or (env_paper and not explicit_live_settings)
         )
+        if explicit_live_settings and env_paper and not (is_dry_run or mode_paper_arg or is_trial_tier):
+            logger.error(
+                "[FAIL] Conflicting trading mode: paper_trading.enabled=False in settings, "
+                "but PAPER_TRADING_MODE=true in environment. Refusing silent bypass of live checks."
+            )
+            ok = False
+            warnings.append("Conflicting PAPER_TRADING_MODE=true with live settings")
 
         if not self.settings.get("paper_trading", {}).get("enabled", False) and not is_paper_trading:
             logger.error("[FAIL] paper_trading.enabled must be True. Cannot monitor edge without paper trades.")

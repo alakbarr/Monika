@@ -28,7 +28,7 @@ def login_claude_agent() -> int:
     c = _ctrl()
     console = c.console
     console.print(f"\n[bold {BRASS}]=== CLAUDE AGENT CLI (PRO/MAX/ULTRA) VERIFICATION ===[/]\n")
-    cli_bin = os.getenv("OPENCODE_CLAUDE_PATH") or os.getenv("CLAUDE_CLI_PATH") or shutil.which("claude")
+    cli_bin = os.getenv("CLAUDE_CLI_PATH") or os.getenv("OPENCODE_CLAUDE_PATH") or shutil.which("claude")
     if not cli_bin:
         console.print(f"{stamp_err('MISSING')} 'claude' CLI binary not found on PATH or CLAUDE_CLI_PATH.")
         console.print(f"  [{MUTED}]Install Claude Code CLI (>=2.1.248) and run 'claude auth login'.[/]")

@@ -276,6 +276,7 @@ class ClaudeAgentProvider(BaseLLMClient):
         self.cli_path = (
             cli_path
             or os.getenv("CLAUDE_CLI_PATH")
+            or os.getenv("OPENCODE_CLAUDE_PATH")
             or (provider_cfg.get("cli_path") if isinstance(provider_cfg, dict) else None)
         )
         self.timeout_seconds = float(

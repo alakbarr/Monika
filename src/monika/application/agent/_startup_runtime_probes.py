@@ -192,9 +192,11 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
 
 
 def check_external_services(checker: Any) -> List[str]:
+    from monika.core.config.settings import is_placeholder_secret
+
     warnings: List[str] = []
     token = _env("TELEGRAM_BOT_TOKEN", "")
-    if token and not str(token).startswith("your_"):
+    if not is_placeholder_secret(str(token) if token is not None else ""):
         logger.info("  [OK] Telegram bot token")
     else:
         logger.warning("  [WARN] TELEGRAM_BOT_TOKEN not set — Telegram disabled")

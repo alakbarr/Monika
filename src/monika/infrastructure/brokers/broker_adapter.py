@@ -19,6 +19,7 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
+from monika.core.config.settings import resolve_execution_adapter_type
 from monika.domain.execution.broker_plugin import OrderRequest, normalize_order_request
 from monika.domain.ports import BrokerPort, MarketDataPort
 from monika.infrastructure.database.models import Order, OrderStatus
@@ -209,7 +210,7 @@ def create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> O
     if not isinstance(settings, dict):
         return None
     exec_cfg = settings.get("execution", {}) if isinstance(settings, dict) else {}
-    adapter_type = str(exec_cfg.get("adapter_type", "live") or "live").strip().lower()
+    adapter_type = resolve_execution_adapter_type(settings, default="live")
     if adapter_type == "remote_gateway":
         gateway_url = (
             exec_cfg.get("remote_gateway_url")

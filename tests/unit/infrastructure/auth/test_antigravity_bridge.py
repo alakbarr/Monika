@@ -250,6 +250,8 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         {
             "ANTIGRAVITY_ACP_CLIENT_NAME": "custom-acp",
             "ANTIGRAVITY_MAX_REQUESTS_PER_HOUR": "25",
+            "ANTIGRAVITY_TIMEOUT": "600",
+            "ANTIGRAVITY_MAX_WORKER_REQUESTS": "250",
             "MT5_PASSWORD": "must-not-leak",
         },
         clear=True,
@@ -257,6 +259,8 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         forwarded_env = ag_auth._build_bridge_process_env(8877, fake_agy)
         assert forwarded_env["ANTIGRAVITY_ACP_CLIENT_NAME"] == "custom-acp"
         assert forwarded_env["ANTIGRAVITY_MAX_REQUESTS_PER_HOUR"] == "25"
+        assert forwarded_env["ANTIGRAVITY_TIMEOUT"] == "600"
+        assert forwarded_env["ANTIGRAVITY_MAX_WORKER_REQUESTS"] == "250"
         assert "MT5_PASSWORD" not in forwarded_env
 
 

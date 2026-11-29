@@ -54,6 +54,8 @@ class MT5ConnectionComponent(MT5ClientBase):
             return os.getenv(env_var, default)
 
         raw_acc = _resolve_cred(["execution", "mt5_account"], "MT5_ACCOUNT", 0)
+        if not raw_acc:
+            raw_acc = _resolve_cred(["execution", "mt5_login"], "MT5_LOGIN", 0)
         try:
             self.account = int(raw_acc)
         except ValueError, TypeError:

@@ -247,16 +247,17 @@ def get_theme(name: Optional[str] = None, *, color_system: Optional[str] = None)
         normalized = theme_key.strip().lower().replace("-", "_")
         base_pack = THEMES.get(normalized, THEMES["swiss_precision"])
 
-    active_system = color_system or os.environ.get("MONIKA_COLOR_SYSTEM", "").strip().lower()
-    if active_system in ("256", "256color", "16", "16color", "ansi"):
+    raw_system = color_system if color_system is not None else os.environ.get("MONIKA_COLOR_SYSTEM", "")
+    active_system = resolve_terminal_color_system(raw_system) if str(raw_system).strip() else ""
+    if active_system == "no_color":
+        return THEMES["no_color"]
+    if active_system in ("256", "16"):
         palette_key = (
             "alabaster"
             if base_pack.name in ("daylight", "alabaster", "light")
             else ("high_contrast" if base_pack.name == "high_contrast" else "obsidian")
         )
-        fallback_table = (
-            XTERM256_FALLBACKS[palette_key] if active_system in ("256", "256color") else ANSI16_FALLBACKS[palette_key]
-        )
+        fallback_table = XTERM256_FALLBACKS[palette_key] if active_system == "256" else ANSI16_FALLBACKS[palette_key]
         return _pack_from_mapping(base_pack.name, fallback_table)
 
     return base_pack

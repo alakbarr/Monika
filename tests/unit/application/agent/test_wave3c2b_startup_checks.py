@@ -613,6 +613,18 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
     )
     await startup_checks.StartupChecker(pt_settings)._check_paper_trading_gate()
 
+    # Conflicting live settings + PAPER_TRADING_MODE=true must fail closed
+    monkeypatch.setenv("PAPER_TRADING_MODE", "true")
+    conflict_ok, conflict_warns = await startup_checks.StartupChecker(
+        {
+            "paper_trading": {"enabled": False, "tp_detection_method": "close_price"},
+            "trading": {"risk": {"max_score_discrepancy_allowed": 3}},
+        }
+    )._check_paper_trading_gate()
+    assert conflict_ok is False
+    assert "Conflicting PAPER_TRADING_MODE=true with live settings" in conflict_warns
+    monkeypatch.delenv("PAPER_TRADING_MODE", raising=False)
+
     # 4. _check_db_schema remaining branches (outer exc + SQLite paper + pgvector=False + verified_table_count=0 + strategy files)
     assert (await c_roles._check_db_schema())[0] is False
     rt_s = tmp_path / "rt_s2"

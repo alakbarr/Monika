@@ -15,6 +15,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.bootstrap import resolve_port
+from monika.core.config.settings import is_placeholder_secret
 from monika.core.serialization import fast_json
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardQueryStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
@@ -129,7 +130,11 @@ class DashboardQueryService:
             "heartbeat_age_seconds": heartbeat_age,
             "last_scraper_run": diag.get("last_scraper"),
             "last_analysis_cycle": diag.get("last_cycle"),
-            "gemini_api_available": bool(os.getenv("GEMINI_API_KEY")),
+            "gemini_api_available": any(
+                not is_placeholder_secret(part)
+                for var in ("GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY")
+                for part in os.getenv(var, "").split(",")
+            ),
             "gemini_quota": diag.get("gemini_quota") or {},
             "data_freshness": diag.get("data_freshness") or {},
             "api_cost_ytd_usd": round(api_cost, 4),

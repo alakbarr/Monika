@@ -600,11 +600,12 @@ async def test_db_wal_telemetry_env_final_gaps(
     ta_logger = logging.getLogger("TradingAgent")
     saved_lvl = ta_logger.level
     ta_logger.setLevel(logging.WARNING)
-    monkeypatch.delenv("MONIKA_VERBOSE_LOGS", raising=False)
+    monkeypatch.setenv("MONIKA_VERBOSE_LOGS", "0")
     prev_db_sink = get_telemetry_sink()
     set_telemetry_sink(telemetry_sinks.DbTelemetrySink())  # non-None before init_db -> 408->exit
     try:
         await db_mod.init_db()
+        assert logging.getLogger("monika.infrastructure.database.db").level == logging.WARNING
         eng_hook = db_mod.get_engine()
         eng_hook.sync_engine.pool.dispatch.connect(_ImmutableConn(), object())
         eng_hook.sync_engine.pool.dispatch.connect(_ImmutableWalConn(), object())

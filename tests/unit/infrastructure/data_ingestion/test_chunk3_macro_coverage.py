@@ -872,7 +872,6 @@ async def test_central_bank_doc_scraper_full_coverage(db_session, monkeypatch: p
 async def test_cme_fedwatch_full_coverage(db_session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
 
     assert cme_fedwatch._normalize_rate_pct(0.05) == pytest.approx(5.0)
     assert cme_fedwatch._normalize_rate_pct(525.0) == pytest.approx(5.25)

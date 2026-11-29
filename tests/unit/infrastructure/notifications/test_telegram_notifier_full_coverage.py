@@ -133,6 +133,8 @@ async def test_notifier_flush_lock_bot_cache_and_loop(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_discord_and_slack_forwarding_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz")
+    assert AgentNotifier().bot is None
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_ADMIN_CHAT_ID", raising=False)
     notifier = AgentNotifier()

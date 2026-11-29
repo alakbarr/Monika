@@ -69,12 +69,14 @@ async def _acli_run(args: Any) -> None:
                 sys.exit(1)
         settings.setdefault("paper_trading", {})["enabled"] = False
         settings.setdefault("trading", {}).setdefault("paper_trading", {})["enabled"] = False
+        os.environ["PAPER_TRADING_MODE"] = "false"
         if getattr(args, "auto_execute", False):
             settings.setdefault("trading", {})["auto_execute"] = True
         logger.warning("[WARNING] Starting in LIVE execution mode. Real capital will be traded via MT5.")
     else:
         settings.setdefault("paper_trading", {})["enabled"] = True
         settings.setdefault("trading", {}).setdefault("paper_trading", {})["enabled"] = True
+        os.environ["PAPER_TRADING_MODE"] = "true"
         logger.info(f"Starting in PAPER trading mode (simulation) [Tier: {active_tier.upper()}].")
 
     OnboardingService.configure_daemon_rate_limiters(settings)

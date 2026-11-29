@@ -320,6 +320,22 @@ async def test_broker_adapter_helpers_base_methods_and_factory(monkeypatch: pyte
         {"execution": {"adapter_type": "ibkr", "ibkr": {"host": "127.0.0.1"}}}
     )
     assert isinstance(ibkr_dict, IBKRBrokerAdapter)
+
+    monkeypatch.setenv("EXECUTION_ADAPTER", "remote_gateway")
+    gw_env = create_broker_adapter_from_settings({"execution": {"adapter_type": "live"}})
+    assert isinstance(gw_env, MT5RemoteGatewayAdapter)
+    monkeypatch.setenv("EXECUTION_ADAPTER", "invalid_adapter")
+    with pytest.raises(ValueError, match="Invalid EXECUTION_ADAPTER"):
+        create_broker_adapter_from_settings({})
+    monkeypatch.delenv("EXECUTION_ADAPTER", raising=False)
+
+    from monika.infrastructure.brokers.mt5.connection import MT5ConnectionComponent
+
+    monkeypatch.delenv("MT5_ACCOUNT", raising=False)
+    monkeypatch.setenv("MT5_LOGIN", "998877")
+    mt5_conn = MT5ConnectionComponent(settings={})
+    assert mt5_conn.account == 998877
+
     assert isinstance(ba_mod.logger.name, str)
 
 

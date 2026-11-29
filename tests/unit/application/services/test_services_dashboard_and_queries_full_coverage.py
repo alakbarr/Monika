@@ -1340,8 +1340,16 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
         (diag_common / "ea_heartbeat.txt").write_text(f"{int(now.timestamp())}|diag", encoding="utf-8")
         monkeypatch.setenv("APPDATA", str(diag_appdata))
         await DashboardQueryService.get_health(start_time=now.timestamp() - 5)
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.delenv("GEMINI_PAID_API_KEY", raising=False)
+        monkeypatch.setenv("GEMINI_API_KEYS", "your_gemini_api_key_here")
+        assert (await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5))[
+            "gemini_api_available"
+        ] is False
+        monkeypatch.setenv("GEMINI_API_KEYS", "your_gemini_api_key_here,real-gem-key")
         diag = await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5)
         assert diag["mt5_connected"] is True and diag["api_cost_ytd_usd"] == 1.2346
+        assert diag["gemini_api_available"] is True
         (diag_common / "ea_heartbeat.txt").write_text("corrupt", encoding="utf-8")
         await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5)
         (diag_common / "ea_heartbeat.txt").unlink()

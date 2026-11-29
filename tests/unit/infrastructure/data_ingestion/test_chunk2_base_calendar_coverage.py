@@ -266,7 +266,6 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
 def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(calendar_forexfactory, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
 
     # _clean_val & _write_cache_atomic edge cases
     assert calendar_forexfactory._clean_val(None) is None
@@ -607,7 +606,6 @@ def test_calendar_investing_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setattr(calendar_investing, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     monkeypatch.setattr(calendar_investing.InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache" / "inv_cal.json")
-    monkeypatch.setenv("SCRAPER_ALLOW_GUI_FALLBACK", "false")
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     calendar_investing.InvestingCalendarScraper.clear_cache()
 

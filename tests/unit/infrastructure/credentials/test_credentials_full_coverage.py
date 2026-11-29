@@ -214,7 +214,7 @@ async def test_credential_pool_full_branches(monkeypatch: pytest.MonkeyPatch) ->
 
 @pytest.mark.asyncio
 async def test_llm_credential_pool_and_taxonomy_reexports(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TEST_KEYS_A", "ka, kb, ka")
+    monkeypatch.setenv("TEST_KEYS_A", "ka, kb, ka, your_gemini_api_key_here")
     monkeypatch.setenv("TEST_KEYS_B", "")
     pool = LLMCredentialPool.from_env("openai", ["TEST_KEYS_A", "TEST_KEYS_B"])
     assert pool.total_keys() == 2

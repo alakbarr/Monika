@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 
+from monika.core.config.settings import is_placeholder_secret
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
@@ -335,7 +336,7 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
     def add_key(self, provider: str, key: str, tier: str = "default") -> None:
         """Add a key to the provider's pool if not already present."""
         clean_key = (key or "").strip()
-        if not clean_key:
+        if is_placeholder_secret(clean_key):
             return
         prov = provider.lower()
         with self._sync_lock:
@@ -710,7 +711,7 @@ class LLMCredentialPool:
             if val:
                 for k in val.split(","):
                     k = k.strip()
-                    if k and k not in collected:
+                    if not is_placeholder_secret(k) and k not in collected:
                         collected.append(k)
         return cls(provider=provider, keys=collected)
 

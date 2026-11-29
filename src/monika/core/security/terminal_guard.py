@@ -325,8 +325,9 @@ def assert_safe_write_path(target_path: str, safe_root: str | None = None) -> st
     if any(seg in target_posix for seg in ("/domain/risk/", "/application/execution/")):
         maintenance_ok = os.getenv("MONIKA_MAINTENANCE_MODE", "") == "1"
         is_paper = (
-            os.getenv("MONIKA_PAPER_TRADING", "true").lower() != "false"
-            and os.getenv("TRADING_MODE", "paper").lower() != "live"
+            os.getenv("MONIKA_PAPER_TRADING", "true").strip().lower() != "false"
+            and os.getenv("TRADING_MODE", "paper").strip().lower() != "live"
+            and os.getenv("PAPER_TRADING_MODE", "true").strip().lower() not in ("false", "0", "no")
         )
         if not (maintenance_ok and is_paper):
             raise SecurityViolationError(

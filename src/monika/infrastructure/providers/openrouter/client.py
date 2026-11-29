@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -128,7 +129,10 @@ class OpenRouterProvider(OpenAIProvider):
                 explicit_retries = self.kwargs.get("max_retries")
                 max_retries = int(explicit_retries if explicit_retries is not None else or_cfg.get("max_retries", 0))
                 base_url = validate_provider_base_url(
-                    self.kwargs.get("base_url") or or_cfg.get("base_url") or "https://openrouter.ai/api/v1"
+                    self.kwargs.get("base_url")
+                    or os.getenv("OPENROUTER_BASE_URL")
+                    or or_cfg.get("base_url")
+                    or "https://openrouter.ai/api/v1"
                 )
                 client = AsyncOpenAI(
                     api_key=api_key,

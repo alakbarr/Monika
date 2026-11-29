@@ -26,6 +26,7 @@ import aiohttp
 from telegram import Bot
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 
+from monika.core.config.settings import is_placeholder_secret
 from monika.core.paths import atomic_write_text, get_data_dir
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import sanitize_telegram_html
@@ -78,7 +79,8 @@ class AgentNotifier(NotifierPort):
     def __init__(self):
         from monika.core.container import get_container
 
-        self.token = os.getenv("TELEGRAM_BOT_TOKEN") or None
+        raw_token = os.getenv("TELEGRAM_BOT_TOKEN")
+        self.token = None if is_placeholder_secret(raw_token) else (raw_token or "").strip()
         self.admin_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID") or None
         if self.token:
             container = get_container()

@@ -377,3 +377,8 @@ for line in sys.stdin:
         with pytest.raises(TimeoutError):
             await slow_provider.generate("hang test")
         assert (time.monotonic() - t0) < 8.0
+
+    with patch.dict("os.environ", {"OPENCODE_CLAUDE_PATH": "/custom/opencode-claude"}, clear=False):
+        os.environ.pop("CLAUDE_CLI_PATH", None)
+        p_oc = ClaudeAgentProvider(model="claude_agent/claude-sonnet-4-6")
+        assert p_oc.cli_path == "/custom/opencode-claude"

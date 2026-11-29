@@ -613,6 +613,10 @@ def test_terminal_guard_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setenv("MONIKA_MAINTENANCE_MODE", "1")
     monkeypatch.setenv("MONIKA_PAPER_TRADING", "true")
     monkeypatch.setenv("TRADING_MODE", "paper")
+    monkeypatch.setenv("PAPER_TRADING_MODE", "false")
+    with pytest.raises(tg.SecurityViolationError):
+        tg.assert_safe_write_path(str(safe_root / "domain" / "risk" / "x.py"), safe_root=str(safe_root))
+    monkeypatch.setenv("PAPER_TRADING_MODE", "true")
     assert tg.assert_safe_write_path(str(safe_root / "domain" / "risk" / "x.py"), safe_root=str(safe_root))
 
     with pytest.raises(tg.SecurityViolationError):

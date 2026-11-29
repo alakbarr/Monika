@@ -20,6 +20,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ApplicationBuilder, ContextTypes
 
+from monika.core.config.settings import is_placeholder_secret
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.message_debouncer import MessageDebouncer
 from monika.core.streaming.streaming_lease import StreamWriterLeaseCoordinator
@@ -108,7 +109,7 @@ class TelegramBot:
         self._message_debouncer: MessageDebouncer[Any] = MessageDebouncer(window_s=debounce_win)
         self._stream_leases: StreamWriterLeaseCoordinator = StreamWriterLeaseCoordinator()
 
-        if not self.token or self.token.startswith("your_"):
+        if is_placeholder_secret(self.token):
             logger.warning("TELEGRAM_BOT_TOKEN not set — bot will not connect")
             self._app = None
         else:

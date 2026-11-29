@@ -12,7 +12,7 @@ import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional, Union, overload
+from typing import Any, Dict, Literal, Mapping, Optional, Union, overload
 
 import yaml
 
@@ -728,3 +728,38 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
         logging.getLogger("monika.suppressed").debug("suppressed")
 
     return "trial"
+
+
+VALID_EXECUTION_ADAPTERS: frozenset[str] = frozenset(
+    {"live", "mt5", "mt5_live", "remote_gateway", "ibkr", "interactive_brokers", "mock", "simulated", "paper"}
+)
+
+
+def is_placeholder_secret(value: str | None) -> bool:
+    """Return True when a credential value is empty or an unedited template placeholder."""
+    clean = (value or "").strip()
+    if not clean:
+        return True
+    low = clean.lower()
+    if low in {"dummy", "dummy_key", "placeholder", "none", "null"}:
+        return True
+    if low.startswith(
+        ("your_", "change_me", "replace_me", "sk-admin-change-me", "sk-ops-change-me", "sk-view-change-me")
+    ):
+        return True
+    return clean == "1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
+
+
+def resolve_execution_adapter_type(settings: Mapping[str, Any] | None, *, default: str = "live") -> str:
+    """Resolve broker execution adapter type with fail-closed env allowlist validation."""
+    env_adapter = os.getenv("EXECUTION_ADAPTER", "").strip().lower()
+    if env_adapter:
+        if env_adapter not in VALID_EXECUTION_ADAPTERS:
+            raise ValueError(
+                f"Invalid EXECUTION_ADAPTER={env_adapter!r}. Allowed values: {sorted(VALID_EXECUTION_ADAPTERS)}."
+            )
+        return env_adapter
+    exec_cfg = settings.get("execution", {}) if isinstance(settings, Mapping) else {}
+    if not isinstance(exec_cfg, Mapping):
+        return default
+    return str(exec_cfg.get("adapter_type", default) or default).strip().lower()

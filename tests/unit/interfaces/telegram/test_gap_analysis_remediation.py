@@ -122,19 +122,6 @@ async def test_paper_tracker_suspension():
     assert un_res is True
 
 
-@pytest.mark.asyncio
-async def test_doctor_redis_check():
-    """Verify P6.1: Doctor includes Redis connectivity check."""
-    from monika.interfaces.cli.doctor import SystemDoctor
-
-    doc = SystemDoctor()
-    await doc.check_redis({})
-    redis_diag = [d for d in doc.diagnostics if d.name == "Redis"]
-    assert len(redis_diag) == 1
-    assert redis_diag[0].category == "Cache"
-    assert redis_diag[0].status in ("OK", "WARN", "FAIL")
-
-
 def test_indonesian_intent_routing_patterns():
     """Verify P5: Indonesian NLP routing for debate, memory, and skill creation."""
     from monika.application.agent.chat_tool_router import ChatToolRouter

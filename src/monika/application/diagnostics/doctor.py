@@ -406,7 +406,7 @@ class SystemDoctor:
                 self._record("Credentials", "CODEX_OAUTH", "OK", "ChatGPT Codex subscription credentials available.")
                 active_count += 1
 
-            claude_bin = os.getenv("OPENCODE_CLAUDE_PATH") or os.getenv("CLAUDE_CLI_PATH") or shutil.which("claude")
+            claude_bin = os.getenv("CLAUDE_CLI_PATH") or os.getenv("OPENCODE_CLAUDE_PATH") or shutil.which("claude")
             if claude_bin:
                 try:
                     ver = subprocess.run(
@@ -525,11 +525,6 @@ class SystemDoctor:
 
         check_database_url_and_offline_integrity(self, settings)
 
-    async def check_redis(self, settings: dict) -> None:
-        from monika.application.diagnostics._doctor_db_probes import check_redis
-
-        await check_redis(self, settings)
-
     async def check_price_data_integrity(self) -> None:
         from monika.application.diagnostics._doctor_db_probes import check_price_data_integrity
 
@@ -564,7 +559,6 @@ class SystemDoctor:
                 self.check_database_migrations(),
                 self.check_delivery_dead_letters(),
                 self.check_price_data_integrity(),
-                self.check_redis(settings),
                 self.check_startup_checker_suite(settings),
                 return_exceptions=True,
             )

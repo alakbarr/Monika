@@ -29,6 +29,16 @@ def test_openrouter_provider_init():
         assert provider.client.default_headers.get("HTTP-Referer") == "https://monika.local"
         assert provider.client.default_headers.get("X-Title") == "Monika MT5 Trading Agent"
 
+    with patch.dict(
+        "os.environ",
+        {"OPENROUTER_API_KEY": "sk-or-test-key-456", "OPENROUTER_BASE_URL": "https://custom-or.example/api/v1"},
+        clear=True,
+    ):
+        with patch("openai.AsyncOpenAI") as mock_oai:
+            p_custom = OpenRouterProvider(model="claude-sonnet-5")
+            _ = p_custom.client
+            assert mock_oai.call_args.kwargs["base_url"] == "https://custom-or.example/api/v1"
+
 
 def test_openrouter_reasoning_params():
     """Format reasoning effort OpenRouter harus masuk ke extra_body['reasoning']['effort'] secara aman beserta token floor."""
