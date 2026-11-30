@@ -161,6 +161,7 @@ class MacroDataScheduler:
                     "systemic_liquidity_and_stress",
                     "macro_docs_and_decomposition",
                     "cross_asset_macro",
+                    "prediction_market",
                 ):
                     results[tradfi_key] = {"status": "skipped_market_closed"}
                 logger.info(
@@ -262,18 +263,21 @@ class MacroDataScheduler:
                     logger.warning(f"MacroDataScheduler: Bond yields refresh failed: {err_msg}")
                     results["bond_yields"] = {"error": err_msg}
 
-                # 11. EIA Oil Inventory (Wednesday regular release; Thursday holiday catch-up)
+                # 11. EIA Oil Inventory (Wed/Thu release window OR >7d post-downtime catch-up)
                 try:
                     utc_weekday = datetime.now(timezone.utc).weekday()
-                    if utc_weekday in (2, 3):
-                        async with asyncio.timeout(self.fetch_timeout_secs):
-                            async with get_session() as session:
-                                fetcher = ingestion.create_macro_fetcher("eia_oil", session, settings=self.settings)
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            fetcher = ingestion.create_macro_fetcher("eia_oil", session, settings=self.settings)
+                            should_fetch_eia = utc_weekday in (2, 3)
+                            if not should_fetch_eia and hasattr(fetcher, "is_stale"):
+                                should_fetch_eia = bool(await fetcher.is_stale(max_age_days=7.0))
+                            if should_fetch_eia:
                                 eia = await fetcher.fetch()
                                 results["eia_oil"] = eia
                                 logger.info("MacroDataScheduler: EIA Oil inventory refreshed")
-                    else:
-                        results["eia_oil"] = {"status": "skipped_outside_eia_window"}
+                            else:
+                                results["eia_oil"] = {"status": "skipped_outside_eia_window"}
                 except Exception as e:
                     err_msg = self._fmt_err(e)
                     logger.warning(f"MacroDataScheduler: EIA fetch failed: {err_msg}")
@@ -366,6 +370,26 @@ class MacroDataScheduler:
                     err_msg = self._fmt_err(e)
                     logger.warning(f"MacroDataScheduler: Cross-asset macro fetch failed: {err_msg}")
                     results["cross_asset_macro"] = {"error": err_msg}
+
+                # 16. Polymarket Decentralized Macro Prediction Odds
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            pm_fetcher: Any = ingestion.create_macro_fetcher(
+                                "prediction_market", session, settings=self.settings
+                            )
+                            pm_res = await pm_fetcher.ingest_and_persist()
+                            results["prediction_market"] = {
+                                "events_count": pm_res.get("events_count", 0),
+                                "sentiment_bias": pm_res.get("sentiment_bias"),
+                            }
+                            logger.info(
+                                f"MacroDataScheduler: Prediction market refreshed ({pm_res.get('events_count', 0)} events)"
+                            )
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Prediction market fetch failed: {err_msg}")
+                    results["prediction_market"] = {"error": err_msg}
 
             self._last_refresh_time = datetime.now(timezone.utc)
             self._last_results = results

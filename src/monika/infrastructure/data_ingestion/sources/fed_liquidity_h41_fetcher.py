@@ -31,6 +31,23 @@ FRED_SERIES_TGA = "WTREGEN"  # Treasury General Account at the Fed (in Millions)
 FRED_SERIES_RRP = "RRPONTSYD"  # Overnight Reverse Repurchase Agreements (in Billions)
 
 
+def _normalize_utc_day(dt: datetime) -> datetime:
+    """Normalize datetime to midnight UTC so weekly/daily metrics upsert idempotently per release date."""
+    aware = dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    return aware.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _parse_fred_date_utc(raw_date: Any) -> Optional[datetime]:
+    """Parse FRED YYYY-MM-DD observation date string into midnight UTC datetime."""
+    text_val = str(raw_date or "").strip()
+    if not text_val:
+        return None
+    try:
+        return datetime.strptime(text_val, "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
 class FedLiquidityH41Fetcher:
     """Fetcher for Federal Reserve balance sheet metrics and Net Systemic Liquidity."""
 
@@ -50,7 +67,6 @@ class FedLiquidityH41Fetcher:
         Values are stored in USD Billions.
         Fetches live from official FRED API when overrides are not specified.
         """
-        dt_record = record_date or clock.now()
         api_key = self.api_key or os.getenv("FRED_API_KEY", "")
 
         walcl = walcl_override_b
@@ -114,12 +130,65 @@ class FedLiquidityH41Fetcher:
 
         net_liquidity = round(walcl - tga - rrp, 2)
 
-        # Query prior record for FED_NET_LIQUIDITY to compute empirical delta
+        # Resolve canonical UTC-midnight observation date (FRED release date when live, else normalized caller/now date)
+        obs_dates = [
+            parsed
+            for pts in fetched_series.values()
+            if pts
+            for parsed in (_parse_fred_date_utc(pts[0][0]),)
+            if parsed is not None
+        ]
+        dt_record = (
+            _normalize_utc_day(record_date)
+            if record_date is not None
+            else (max(obs_dates) if obs_dates else _normalize_utc_day(clock.now()))
+        )
+
+        # Backfill up to 12 weekly historical FED_NET_LIQUIDITY points FIRST so prior-week deltas are grounded
+        walcl_pts = fetched_series.get("WALCL", [])
+        tga_pts = fetched_series.get("TGA", [])
+        rrp_pts = fetched_series.get("RRP", [])
+        if len(walcl_pts) > 1 and tga_pts and rrp_pts:
+            hist_entries: list[tuple[datetime, float]] = []
+            for d_str, w_val in walcl_pts[1:]:
+                hist_dt = _parse_fred_date_utc(d_str)
+                if hist_dt is None or hist_dt >= dt_record:
+                    continue
+                tga_match = next((v for td, v in tga_pts if td <= d_str), tga_pts[-1][1])
+                rrp_match = next((v for rd, v in rrp_pts if rd <= d_str), rrp_pts[-1][1])
+                hist_entries.append((hist_dt, round((w_val / 1000.0) - (tga_match / 1000.0) - rrp_match, 2)))
+            hist_entries.sort(key=lambda item: item[0])
+            prev_hist: Optional[float] = None
+            for hist_dt, hist_net in hist_entries:
+                h_diff = round(hist_net - prev_hist, 2) if prev_hist is not None else None
+                h_reg = "BACKFILL" if h_diff is None else ("EXPANSIONARY" if h_diff >= 0 else "CONTRACTIONARY")
+                await safe_upsert(
+                    session=self.session,
+                    model=MacroLiquidityCreditMetric,
+                    values={
+                        "metric_type": "FED_NET_LIQUIDITY",
+                        "country": "US",
+                        "record_date": hist_dt,
+                        "value": hist_net,
+                        "previous_value": prev_hist,
+                        "change_value": h_diff,
+                        "unit": "USD_BILLIONS",
+                        "regime": h_reg,
+                        "metadata_json": json.dumps({"formula": "WALCL - TGA - RRP", "source": "FRED_H41_Backfill"}),
+                        "fetched_at": clock.now(),
+                    },
+                    index_elements=["metric_type", "country", "record_date"],
+                    update_cols=["value", "previous_value", "change_value", "regime", "fetched_at"],
+                )
+                prev_hist = hist_net
+
+        # Query strictly earlier prior record for FED_NET_LIQUIDITY so same-day re-runs never zero out delta
         stmt_prev_net = (
             select(MacroLiquidityCreditMetric)
             .where(
                 MacroLiquidityCreditMetric.metric_type == "FED_NET_LIQUIDITY",
                 MacroLiquidityCreditMetric.country == "US",
+                MacroLiquidityCreditMetric.record_date < dt_record,
             )
             .order_by(MacroLiquidityCreditMetric.record_date.desc())
             .limit(1)
@@ -165,6 +234,7 @@ class FedLiquidityH41Fetcher:
                 .where(
                     MacroLiquidityCreditMetric.metric_type == comp_key,
                     MacroLiquidityCreditMetric.country == "US",
+                    MacroLiquidityCreditMetric.record_date < dt_record,
                 )
                 .order_by(MacroLiquidityCreditMetric.record_date.desc())
                 .limit(1)
@@ -205,40 +275,6 @@ class FedLiquidityH41Fetcher:
                 update_cols=["value", "previous_value", "change_value", "regime", "metadata_json", "fetched_at"],
             )
             inserted_records.append(rec)
-
-        # Backfill up to 12 weekly historical FED_NET_LIQUIDITY points on cold-start
-        walcl_pts = fetched_series.get("WALCL", [])
-        tga_pts = fetched_series.get("TGA", [])
-        rrp_pts = fetched_series.get("RRP", [])
-        if len(walcl_pts) > 1 and tga_pts and rrp_pts:
-            for d_str, w_val in walcl_pts[1:]:
-                if not d_str:
-                    continue
-                try:
-                    hist_dt = datetime.strptime(d_str, "%Y-%m-%d").replace(tzinfo=UTC)
-                except ValueError:
-                    continue
-                tga_match = next((v for td, v in tga_pts if td <= d_str), tga_pts[-1][1])
-                rrp_match = next((v for rd, v in rrp_pts if rd <= d_str), rrp_pts[-1][1])
-                hist_net = round((w_val / 1000.0) - (tga_match / 1000.0) - rrp_match, 2)
-                await safe_upsert(
-                    session=self.session,
-                    model=MacroLiquidityCreditMetric,
-                    values={
-                        "metric_type": "FED_NET_LIQUIDITY",
-                        "country": "US",
-                        "record_date": hist_dt,
-                        "value": hist_net,
-                        "previous_value": None,
-                        "change_value": None,
-                        "unit": "USD_BILLIONS",
-                        "regime": "BACKFILL",
-                        "metadata_json": json.dumps({"formula": "WALCL - TGA - RRP", "source": "FRED_H41_Backfill"}),
-                        "fetched_at": clock.now(),
-                    },
-                    index_elements=["metric_type", "country", "record_date"],
-                    update_cols=["value", "fetched_at"],
-                )
 
         await safe_commit(self.session)
         delta_str = f"{diff_net:+.1f}B" if diff_net is not None else "N/A"

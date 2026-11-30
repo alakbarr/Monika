@@ -129,6 +129,21 @@ def _series_delta(rows: list[dict[str, Any]], key: str = "value", lookback: int 
     return f0 - f1
 
 
+def _dedupe_rows_by_day(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep newest observation per UTC calendar day so intra-day scrapes never distort lookback deltas."""
+    out: list[dict[str, Any]] = []
+    seen_days: set[object] = set()
+    for row in rows:
+        raw_dt = row.get("record_date")
+        if isinstance(raw_dt, datetime):
+            day_key = raw_dt.astimezone(UTC).date() if raw_dt.tzinfo is not None else raw_dt.date()
+            if day_key in seen_days:
+                continue
+            seen_days.add(day_key)
+        out.append(row)
+    return out
+
+
 def compute_macro_regime_pillars(
     macro_snapshot: Mapping[str, Any],
     *,
@@ -144,18 +159,24 @@ def compute_macro_regime_pillars(
     tw_tags: list[str] = []
     rk_tags: list[str] = []
 
-    # 1. Liquidity pillar
-    liq_delta = _series_delta(metrics.get("FED_NET_LIQUIDITY") or [], lookback=1)
+    # 1. Liquidity pillar (deduplicated per release day)
+    liq_rows = _dedupe_rows_by_day(metrics.get("FED_NET_LIQUIDITY") or [])
+    liq_delta = _series_delta(liq_rows, lookback=1)
     if liq_delta is not None and liq_delta > 0.0:
         tw_tags.append("TW_LIQUIDITY_EXPANDING")
     elif liq_delta is not None and liq_delta < -25.0:
         rk_tags.append("RK_LIQUIDITY_CONTRACTING")
 
-    # 2. Credit pillar (HY_OAS or HYG/SPY proxy)
-    hy_delta = _series_delta(metrics.get("HY_OAS") or [], lookback=min(5, max(1, len(metrics.get("HY_OAS") or []) - 1)))
+    # 2. Credit pillar (canonical ICE_BOFA_HY_OAS in BPS or legacy HY_OAS in pct points)
+    hy_rows = _dedupe_rows_by_day(metrics.get("ICE_BOFA_HY_OAS") or metrics.get("HY_OAS") or [])
+    hy_delta = _series_delta(hy_rows, lookback=min(5, max(1, len(hy_rows) - 1)))
+    hy_is_bps = bool(
+        hy_rows and (str(hy_rows[0].get("unit") or "").upper() == "BPS" or float(hy_rows[0].get("value") or 0.0) > 50.0)
+    )
+    credit_stress_threshold = 35.0 if hy_is_bps else 0.35
     if hy_delta is not None and hy_delta <= 0.0:
         tw_tags.append("TW_CREDIT_STABLE")
-    elif hy_delta is not None and hy_delta >= 0.35:
+    elif hy_delta is not None and hy_delta >= credit_stress_threshold:
         rk_tags.append("RK_CREDIT_STRESS")
 
     # 3. Volatility term-structure pillar (VIX / VIX3M + VVIX)
@@ -399,7 +420,16 @@ async def build_grounding_packet(
         return None
 
     metrics = await macro_data.get_macro_metrics_by_type(
-        ["FED_NET_LIQUIDITY", "HY_OAS", "YAHOO_VIX3M", "YAHOO_VVIX", "YAHOO_SPY", "YAHOO_TLT", "YAHOO_SMH"],
+        [
+            "FED_NET_LIQUIDITY",
+            "ICE_BOFA_HY_OAS",
+            "HY_OAS",
+            "YAHOO_VIX3M",
+            "YAHOO_VVIX",
+            "YAHOO_SPY",
+            "YAHOO_TLT",
+            "YAHOO_SMH",
+        ],
         per_type_limit=25,
         as_of=decision_time_utc,
     )

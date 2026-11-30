@@ -98,6 +98,26 @@ class CFTCCOTFetcher:
         finally:
             await rollback_if_unowned_tx(self.session, was_in_tx=was_in_tx)
 
+        # Use compact 8-week refresh when market already has >=12 historical weeks; full 52w on cold-start
+        existing_counts: dict[str, int] = {}
+        was_in_tx_cnt = session_in_sync_transaction(self.session)
+        try:
+            cnt_res = await self.session.execute(
+                select(COTReport.market_code, func.count(COTReport.id))
+                .where(COTReport.market_code.in_(market_codes))
+                .group_by(COTReport.market_code)
+            )
+            all_fn = getattr(cnt_res, "all", None)
+            rows_cnt = all_fn() if callable(all_fn) and not inspect.iscoroutinefunction(all_fn) else []
+            if isinstance(rows_cnt, list):
+                for row_item in rows_cnt:
+                    if isinstance(row_item, (tuple, list)) and len(row_item) == 2 and isinstance(row_item[1], int):
+                        existing_counts[str(row_item[0])] = row_item[1]
+        except Exception as exc:
+            logger.debug(f"[CFTC] Existing row count check skipped: {exc}")
+        finally:
+            await rollback_if_unowned_tx(self.session, was_in_tx=was_in_tx_cnt)
+
         total_saved = 0
         from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
@@ -108,10 +128,11 @@ class CFTCCOTFetcher:
 
             async def _preload_cot(m_name: str, m_code: str) -> tuple[str, Any]:
                 url = DISAGGREGATED_URL if m_code in COMMODITY_CODES else FINANCIAL_URL
+                row_limit = "8" if existing_counts.get(m_code, 0) >= 12 else "52"
                 params = {
                     "$where": f"cftc_contract_market_code='{m_code}'",
                     "$order": "report_date_as_yyyy_mm_dd DESC",
-                    "$limit": "52",
+                    "$limit": row_limit,
                 }
                 async with sem:
                     data = await fetch_with_retry(
@@ -125,7 +146,7 @@ class CFTCCOTFetcher:
                     return m_code, data
 
             try:
-                async with asyncio.timeout(20.0):
+                async with asyncio.timeout(35.0):
                     tasks = [_preload_cot(name, code) for name, code in self.markets.items()]
                     results = await asyncio.gather(*tasks, return_exceptions=True)
                     for res in results:
@@ -134,7 +155,7 @@ class CFTCCOTFetcher:
                         else:
                             logger.warning(f"COT prefetch note: {res}")
             except TimeoutError, asyncio.TimeoutError:
-                logger.warning("COT prefetch timed out (20s budget); proceeding with available data.")
+                logger.warning("COT prefetch timed out (35s budget); proceeding with available data.")
 
             for market_name, market_code in self.markets.items():
                 try:
@@ -145,10 +166,11 @@ class CFTCCOTFetcher:
                         url = FINANCIAL_URL
 
                     # Query kanonikal CFTC API menggunakan cftc_contract_market_code
+                    row_limit = "8" if existing_counts.get(market_code, 0) >= 12 else "52"
                     params = {
                         "$where": f"cftc_contract_market_code='{market_code}'",
                         "$order": "report_date_as_yyyy_mm_dd DESC",
-                        "$limit": "52",
+                        "$limit": row_limit,
                     }
 
                     saved = await self._fetch_and_save(url, params, market_name, market_code)

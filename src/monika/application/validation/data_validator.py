@@ -18,6 +18,7 @@ from monika.core.validation.market_calendar import (
     is_equity_market_closed,
     is_forex_market_closed,
     is_market_reopen_window,
+    is_regional_index_market_closed,
 )
 from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
@@ -143,6 +144,12 @@ async def validate_data_freshness(
                     continue
                 if is_eq and equity_closed and tf == "D1" and age_hours <= 120.0:
                     continue
+                if is_regional_index_market_closed(symbol, now):
+                    regional_cap = 64.0 if (is_monday or reopen_window) else 16.0
+                    if tf in ("D1", "W1"):
+                        regional_cap = max(regional_cap, float(tf_max_age))
+                    if age_hours <= regional_cap:
+                        continue
 
                 # Toleransi saat pembukaan pasar Senin / jeda akhir pekan
                 is_friday_close = (
@@ -183,6 +190,12 @@ async def validate_data_freshness(
                     continue
                 if is_eq and equity_closed and tf == "D1" and ind_age_hours <= 120.0:
                     continue
+                if is_regional_index_market_closed(symbol, now):
+                    regional_ind_cap = 64.0 if (is_monday or reopen_window) else 16.0
+                    if tf in ("D1", "W1"):
+                        regional_ind_cap = max(regional_ind_cap, float(tf_ind_max_age))
+                    if ind_age_hours <= regional_ind_cap:
+                        continue
 
                 is_friday_close_ind = (
                     latest_ind.weekday() in (4, 5) and (tf == "D1" or latest_ind.hour >= 16)
@@ -492,14 +505,20 @@ async def check_data_coherence(
                     f"— indicators may not reflect latest prices"
                 )
 
-            skip_closed_age = (not is_crypto and forex_closed) or (
-                is_eq and equity_closed and tf == "D1" and price_age <= 120.0
+            regional_closed = is_regional_index_market_closed(symbol, now)
+            regional_coh_cap = 64.0 if (is_monday or reopen_window) else 16.0
+            skip_closed_age = (
+                (not is_crypto and forex_closed)
+                or (is_eq and equity_closed and tf == "D1" and price_age <= 120.0)
+                or (regional_closed and price_age <= max(regional_coh_cap, float(tf_ohlcv_max)))
             )
             if not skip_closed_age and price_age > effective_ohlcv_max:
                 issues.append(f"{symbol}/{tf}: OHLCV is {price_age:.1f}h old")
 
-            skip_closed_ind = (not is_crypto and forex_closed) or (
-                is_eq and equity_closed and tf == "D1" and ind_age <= 120.0
+            skip_closed_ind = (
+                (not is_crypto and forex_closed)
+                or (is_eq and equity_closed and tf == "D1" and ind_age <= 120.0)
+                or (regional_closed and ind_age <= max(regional_coh_cap, float(tf_ind_max)))
             )
             if not skip_closed_ind and ind_age > effective_ind_max:
                 issues.append(f"{symbol}/{tf}: Indicator is {ind_age:.1f}h old")

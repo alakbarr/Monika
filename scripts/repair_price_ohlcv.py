@@ -342,12 +342,56 @@ async def fetch_clean_from_mt5(symbols: List[str]) -> None:
                     logger.warning(f"No bars returned for {sym}/{tf}")
 
 
+async def quarantine_null_canonical_rows(dry_run: bool = True) -> int:
+    """Archive and remove offset-shifted legacy price_ohlcv rows with NULL canonical_timestamp."""
+    async with get_session() as session:
+        await ensure_schema_ready(session)
+        null_count = int(
+            (await session.execute(text("SELECT COUNT(*) FROM price_ohlcv WHERE canonical_timestamp IS NULL"))).scalar()
+            or 0
+        )
+        if null_count == 0:
+            logger.info("No NULL canonical_timestamp rows found in price_ohlcv.")
+            return 0
+
+        logger.info(f"Found {null_count} legacy NULL canonical_timestamp rows to quarantine.")
+        if dry_run:
+            logger.info("[DRY-RUN] Aborting before quarantine. Run with --execute --quarantine-shifted-nulls to apply.")
+            return null_count
+
+        await session.execute(
+            text(
+                """
+                INSERT INTO price_ohlcv_rejected (
+                    original_id, symbol, timeframe, timestamp, canonical_timestamp,
+                    open, high, low, close, volume, reason
+                )
+                SELECT id, symbol, timeframe, timestamp, canonical_timestamp,
+                       open, high, low, close, volume, 'LEGACY_WIB_OFFSET_NULL_CANONICAL'
+                FROM price_ohlcv
+                WHERE canonical_timestamp IS NULL
+                """
+            )
+        )
+        res_del = await session.execute(text("DELETE FROM price_ohlcv WHERE canonical_timestamp IS NULL"))
+        deleted_count = int(res_del.rowcount or 0)
+        await session.commit()
+        logger.info(f"Quarantined and deleted {deleted_count} NULL canonical_timestamp rows.")
+        return deleted_count
+
+
 async def main() -> None:
     ensure_utf8_streams()
     parser = argparse.ArgumentParser(description="Repair and deduplicate price_ohlcv table.")
     parser.add_argument("--dry-run", action="store_true", default=False, help="Dry run without modifying database.")
     parser.add_argument("--execute", action="store_true", default=False, help="Execute repairs and deletions.")
     parser.add_argument("--fetch-mt5", action="store_true", default=False, help="Fetch fresh bars from MT5.")
+    parser.add_argument(
+        "--quarantine-shifted-nulls",
+        action="store_true",
+        default=False,
+        help="Archive and delete legacy NULL canonical_timestamp rows instead of backfilling them.",
+    )
     parser.add_argument(
         "--repair-w1-canonical",
         action="store_true",
@@ -366,9 +410,13 @@ async def main() -> None:
         logger.info("No action specified. Running dry run by default...")
         args.dry_run = True
 
-    watched_symbols = ["XAUUSD", "EURUSD", "USDJPY", "GBPUSD", "AUDUSD", "BTCUSD", "XTIUSD", "XBRUSD"]
+    settings = load_settings()
+    cfg_universe = list((settings.get("trading") or {}).get("asset_universe") or [])
+    watched_symbols = cfg_universe or ["XAUUSD", "EURUSD", "USDJPY", "GBPUSD", "AUDUSD", "BTCUSD", "XTIUSD", "XBRUSD"]
 
     try:
+        if args.quarantine_shifted_nulls:
+            await quarantine_null_canonical_rows(dry_run=args.dry_run)
         if args.repair_w1_canonical:
             await repair_w1_canonical_timestamps(dry_run=args.dry_run)
             if args.execute and args.recompute_w1_indicators:

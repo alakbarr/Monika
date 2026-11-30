@@ -31,6 +31,19 @@ class EIAInventoryFetcher:
         self.session = session
         self.api_key = os.getenv("EIA_API_KEY", "")
 
+    async def is_stale(self, *, max_age_days: float = 7.0) -> bool:
+        """Return True when cached EIA inventory snapshot is missing or older than max_age_days."""
+        existing = (
+            await self.session.execute(
+                select(SystemConfig.updated_at).where(SystemConfig.key == "eia_oil_inventory_latest").limit(1)
+            )
+        ).scalar_one_or_none()
+        if not isinstance(existing, datetime):
+            return True
+        upd_utc = existing if existing.tzinfo is not None else existing.replace(tzinfo=timezone.utc)
+        age_days = (datetime.now(timezone.utc) - upd_utc).total_seconds() / 86400.0
+        return age_days > max_age_days
+
     async def fetch(self) -> dict:
         if not self.api_key:
             logger.warning("EIA_API_KEY not set — skipping oil inventory fetch")

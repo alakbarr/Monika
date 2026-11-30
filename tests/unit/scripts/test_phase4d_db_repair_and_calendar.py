@@ -355,6 +355,47 @@ async def test_repair_price_ohlcv_core_functions(monkeypatch, capsys) -> None:
     await mod.fetch_clean_from_mt5(["EURUSD"])
     assert saved_calls == [("EURUSD", "H1", 1)]
 
+    # quarantine_null_canonical_rows: 0 rows, >0 dry_run, >0 execute
+    s_q0 = _Sess(
+        [_Result(scalar_val="canonical_timestamp"), _Result(scalar_val="price_ohlcv_rejected"), _Result(scalar_val=0)]
+    )
+
+    @asynccontextmanager
+    async def _gs_q0():
+        yield s_q0
+
+    monkeypatch.setattr(mod, "get_session", _gs_q0)
+    assert await mod.quarantine_null_canonical_rows(dry_run=True) == 0
+
+    s_qdry = _Sess(
+        [_Result(scalar_val="canonical_timestamp"), _Result(scalar_val="price_ohlcv_rejected"), _Result(scalar_val=5)]
+    )
+
+    @asynccontextmanager
+    async def _gs_qdry():
+        yield s_qdry
+
+    monkeypatch.setattr(mod, "get_session", _gs_qdry)
+    assert await mod.quarantine_null_canonical_rows(dry_run=True) == 5
+
+    s_qexec = _Sess(
+        [
+            _Result(scalar_val="canonical_timestamp"),
+            _Result(scalar_val="price_ohlcv_rejected"),
+            _Result(scalar_val=5),
+            _Result(),
+            _Result(rowcount=5),
+        ]
+    )
+
+    @asynccontextmanager
+    async def _gs_qexec():
+        yield s_qexec
+
+    monkeypatch.setattr(mod, "get_session", _gs_qexec)
+    assert await mod.quarantine_null_canonical_rows(dry_run=False) == 5
+    assert s_qexec.committed == 1
+
 
 @pytest.mark.asyncio
 async def test_repair_price_ohlcv_main_and_guard(monkeypatch) -> None:
@@ -398,6 +439,18 @@ async def test_repair_price_ohlcv_main_and_guard(monkeypatch) -> None:
     # --dry-run --repair-w1-canonical (skips recompute)
     monkeypatch.setattr(sys, "argv", ["repair_price_ohlcv.py", "--dry-run", "--repair-w1-canonical"])
     await mod.main()
+
+    # --execute --quarantine-shifted-nulls
+    quarantined = []
+
+    async def _quarantine(dry_run=True):
+        quarantined.append(dry_run)
+        return 3
+
+    monkeypatch.setattr(mod, "quarantine_null_canonical_rows", _quarantine)
+    monkeypatch.setattr(sys, "argv", ["repair_price_ohlcv.py", "--execute", "--quarantine-shifted-nulls"])
+    await mod.main()
+    assert quarantined == [False]
 
     # Exception -> SystemExit(1)
     async def _boom(*a, **kw):

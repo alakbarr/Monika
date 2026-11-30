@@ -114,3 +114,67 @@ async def test_ingest_and_persist_classification(mock_gamma_events):
             assert len(result["geopolitics_odds"]) == 1
             # Geopolitics odds > 0.50 triggers RISK_OFF
             assert result["sentiment_bias"] == "RISK_OFF"
+
+
+@pytest.mark.asyncio
+async def test_fetch_macro_events_bounded_dedupe_and_empty_id():
+    client = PredictionMarketClient()
+    called_urls: list[str] = []
+
+    async def _fake_fetch(url: str, timeout: int = 10):
+        called_urls.append(url)
+        if "tag_slug=economy" in url:
+            return [
+                "not-a-dict",
+                {
+                    "id": "",
+                    "title": "Fed inflation outlook",
+                    "description": "CPI expectations",
+                    "markets": [{"question": "CPI > 3%?", "lastTradePrice": 0.4}],
+                },
+                {
+                    "id": "dup_1",
+                    "title": "Iran ceasefire negotiation",
+                    "description": "Geopolitics",
+                    "markets": [{"question": "Ceasefire?", "lastTradePrice": 0.6}],
+                },
+            ]
+        if "tag_slug=geopolitics" in url:
+            return [
+                {
+                    "id": "dup_1",
+                    "title": "Iran ceasefire negotiation",
+                    "description": "Duplicate from second tag",
+                    "markets": [{"question": "Ceasefire?", "lastTradePrice": 0.6}],
+                },
+            ]
+        return None
+
+    with patch(
+        "monika.infrastructure.data_ingestion.sources.prediction_market.fetch_with_retry",
+        side_effect=_fake_fetch,
+    ):
+        events = await client.fetch_macro_events(limit=60)
+
+    assert len(called_urls) == 4
+    assert "limit=4&" in called_urls[0]
+    assert len(events) == 2
+    assert {e["title"] for e in events} == {"Fed inflation outlook", "Iran ceasefire negotiation"}
+
+
+@pytest.mark.asyncio
+async def test_ingest_and_persist_preserves_existing_snapshot_on_zero_events():
+    from types import SimpleNamespace
+
+    existing_cfg = SimpleNamespace(key="prediction_market_latest", value='{"events_count": 12}')
+    session = create_mock_async_session()
+    session.execute.return_value.scalar_one_or_none.return_value = existing_cfg
+
+    client = PredictionMarketClient(session=session)
+    with patch.object(client, "fetch_macro_events", new_callable=AsyncMock, return_value=[]):
+        with patch("monika.infrastructure.database.safe_ops.safe_commit", new_callable=AsyncMock) as mock_commit:
+            result = await client.ingest_and_persist()
+
+    assert result["events_count"] == 0
+    assert existing_cfg.value == '{"events_count": 12}'
+    mock_commit.assert_not_called()

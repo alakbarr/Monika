@@ -154,12 +154,52 @@ def _get_symbol_info(symbol: str) -> Any:
     return mt5.symbol_info(resolved)
 
 
+def _tf_period_seconds(mt5: Any, tf: int) -> int:
+    """Return timeframe duration in seconds for staleness comparison against live tick."""
+    period_map = {
+        getattr(mt5, "TIMEFRAME_M1", 1): 60,
+        getattr(mt5, "TIMEFRAME_M5", 5): 300,
+        getattr(mt5, "TIMEFRAME_M15", 15): 900,
+        getattr(mt5, "TIMEFRAME_H1", 16385): 3600,
+        getattr(mt5, "TIMEFRAME_H4", 16388): 14400,
+        getattr(mt5, "TIMEFRAME_D1", 16408): 86400,
+        getattr(mt5, "TIMEFRAME_W1", 32769): 604800,
+    }
+    return period_map.get(tf, 0)
+
+
+def _rates_lag_behind_tick(rates: Any, tick: Any, period_sec: int) -> bool:
+    """Detect stale local MT5 .hcc disk cache when latest bar lags tick.time by > 2 bar periods."""
+    if period_sec <= 0 or tick is None:
+        return False
+    tick_time = getattr(tick, "time", None)
+    if not isinstance(tick_time, (int, float)) or tick_time <= 0:
+        return False
+    try:
+        last_bar_time = int(rates[-1]["time"])
+    except IndexError, KeyError, TypeError, ValueError:
+        return False
+    return (int(tick_time) - last_bar_time) > (period_sec * 2)
+
+
 def _copy_rates_from_pos(symbol: str, tf: int, start: int, count: int) -> Any:
+    import time as _time
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
     resolved = _resolve_and_select(mt5, symbol)
-    return mt5.copy_rates_from_pos(resolved, tf, start, count)
+    rates = mt5.copy_rates_from_pos(resolved, tf, start, count)
+    if start == 0:
+        tick = mt5.symbol_info_tick(resolved) if hasattr(mt5, "symbol_info_tick") else None
+        needs_retry = (rates is None or len(rates) == 0) or _rates_lag_behind_tick(
+            rates, tick, _tf_period_seconds(mt5, tf)
+        )
+        if needs_retry:
+            _time.sleep(0.5)
+            refreshed = mt5.copy_rates_from_pos(resolved, tf, start, count)
+            if refreshed is not None and len(refreshed) > 0:
+                return refreshed
+    return rates
 
 
 def _copy_rates_range(symbol: str, tf: int, date_from: Any, date_to: Any) -> Any:

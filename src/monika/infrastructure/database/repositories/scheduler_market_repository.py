@@ -317,10 +317,11 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
         tx: object,
     ) -> list[tuple[str, datetime, float]]:
         session: Any = tx
+        ts_expr = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
         stmt = (
-            select(PriceOHLCV.symbol, PriceOHLCV.timestamp, PriceOHLCV.close)
+            select(PriceOHLCV.symbol, ts_expr, PriceOHLCV.close)
             .where(PriceOHLCV.symbol.in_(list(symbols)), PriceOHLCV.timeframe == timeframe)
-            .order_by(PriceOHLCV.timestamp.desc())
+            .order_by(ts_expr.desc())
             .limit(limit)
         )
         rows = (await session.execute(stmt)).all()

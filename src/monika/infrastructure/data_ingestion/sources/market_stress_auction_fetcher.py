@@ -40,6 +40,43 @@ TENOR_TERM_MAP = {
 }
 
 
+def _normalize_utc_day(dt: datetime) -> datetime:
+    """Normalize datetime to midnight UTC so daily credit/funding series upsert idempotently."""
+    aware = dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return aware.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _parse_fred_obs_date(raw_date: Any) -> Optional[datetime]:
+    """Parse FRED YYYY-MM-DD observation date string into midnight UTC datetime."""
+    text_val = str(raw_date or "").strip()
+    if not text_val:
+        return None
+    try:
+        return datetime.strptime(text_val, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _parse_fred_series(obs: Any, *, scale: float, digits: int) -> list[tuple[Optional[datetime], float]]:
+    """Parse FRED observations list into (obs_date_utc_or_None, scaled_float) newest-first."""
+    parsed: list[tuple[Optional[datetime], float]] = []
+    if not isinstance(obs, list):
+        return parsed
+    for row in obs:
+        if not isinstance(row, dict):
+            continue
+        raw_v = row.get("value")
+        if not raw_v:
+            continue
+        try:
+            val = round(float(raw_v) * scale, digits)
+        except ValueError, TypeError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+            continue
+        parsed.append((_parse_fred_obs_date(row.get("date")), val))
+    return parsed
+
+
 class MarketStressAuctionFetcher:
     """Fetcher for debt auctions, credit risk spreads, and money market funding stress."""
 
@@ -201,59 +238,97 @@ class MarketStressAuctionFetcher:
     ) -> List[Dict[str, Any]]:
         """
         Stores ICE BofA High Yield OAS credit spreads and SOFR overnight rate.
-        Fetches live from FRED API if available. Fails closed if data is unavailable.
+        Fetches live daily history from FRED API if available. Fails closed if data is unavailable.
         """
-        dt_record = record_date or clock.now()
+        fallback_day = _normalize_utc_day(record_date or clock.now())
         api_key = self.api_key or os.getenv("FRED_API_KEY", "")
 
         hy_oas = hy_oas_override
         sofr = sofr_override
+        hy_series: list[tuple[Optional[datetime], float]] = []
+        sofr_series: list[tuple[Optional[datetime], float]] = []
 
-        # Live FRED Ingestion for Credit Risk & Overnight Funding
+        # Live FRED Ingestion for Credit Risk & Overnight Funding (30d daily history)
         if (hy_oas is None or sofr is None) and api_key:
             try:
                 headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
                 http_client = await HttpClientFactory.get_instance().get_public_session()
                 if hy_oas is None:
-                    url_hy = f"https://api.stlouisfed.org/fred/series/observations?series_id=BAMLH0A0HYM2&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                    url_hy = f"https://api.stlouisfed.org/fred/series/observations?series_id=BAMLH0A0HYM2&api_key={api_key}&file_type=json&sort_order=desc&limit=30"
                     async with http_client.get(
                         url_hy, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
                     ) as resp:
                         if resp.status == 200:
                             data = await resp.json()
-                            obs = data.get("observations", [])
-                            if obs and obs[0].get("value"):
-                                try:
-                                    hy_oas = round(float(obs[0]["value"]) * 100.0, 1)  # percent to bps
-                                    logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps")
-                                except ValueError, TypeError:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                            hy_series = _parse_fred_series(data.get("observations", []), scale=100.0, digits=1)
+                            if hy_series:
+                                hy_oas = hy_series[0][1]
+                                logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps ({len(hy_series)} obs)")
 
                 if sofr is None:
-                    url_sofr = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                    url_sofr = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={api_key}&file_type=json&sort_order=desc&limit=30"
                     async with http_client.get(
                         url_sofr, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
                     ) as resp:
                         if resp.status == 200:
                             data = await resp.json()
-                            obs = data.get("observations", [])
-                            if obs and obs[0].get("value"):
-                                try:
-                                    sofr = round(float(obs[0]["value"]), 2)
-                                    logger.info(f"Live FRED SOFR fetched: {sofr}%")
-                                except ValueError, TypeError:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                            sofr_series = _parse_fred_series(data.get("observations", []), scale=1.0, digits=2)
+                            if sofr_series:
+                                sofr = sofr_series[0][1]
+                                logger.info(f"Live FRED SOFR fetched: {sofr}% ({len(sofr_series)} obs)")
             except Exception as e:
                 logger.warning(f"FRED live credit fetch failed: {e}")
 
-        items = []
+        # Backfill older dated daily observations (oldest -> newest) before persisting latest point
+        for m_type, series_pts, unit, digits, is_hy in (
+            ("ICE_BOFA_HY_OAS", hy_series[1:], "BPS", 1, True),
+            ("SOFR_RATE", sofr_series[1:], "PERCENT", 2, False),
+        ):
+            dated_pts = sorted(((d, v) for d, v in series_pts if d is not None), key=lambda p: p[0])
+            prev_v: Optional[float] = None
+            for obs_dt, obs_val in dated_pts:
+                chg_v = round(obs_val - prev_v, digits) if prev_v is not None else None
+                reg = (
+                    ("STRESS" if obs_val > 450.0 else ("ELEVATED" if obs_val > 380.0 else "BENIGN"))
+                    if is_hy
+                    else "BENIGN"
+                )
+                meta = (
+                    {"threshold_stress": 450.0, "source": "FRED_Backfill"}
+                    if is_hy
+                    else {"desc": "Secured Overnight Financing Rate", "source": "FRED_Backfill"}
+                )
+                await safe_upsert(
+                    session=self.session,
+                    model=MacroLiquidityCreditMetric,
+                    values={
+                        "metric_type": m_type,
+                        "country": "US",
+                        "record_date": obs_dt,
+                        "value": obs_val,
+                        "previous_value": prev_v,
+                        "change_value": chg_v,
+                        "unit": unit,
+                        "regime": reg,
+                        "metadata_json": json.dumps(meta),
+                        "fetched_at": clock.now(),
+                    },
+                    index_elements=["metric_type", "country", "record_date"],
+                    update_cols=["value", "previous_value", "change_value", "regime", "metadata_json", "fetched_at"],
+                )
+                prev_v = obs_val
+
+        items: list[tuple[str, datetime, float, Optional[float], Optional[float], str, str, dict[str, Any]]] = []
         if hy_oas is not None:
-            # Query prior DB record
+            hy_dt = (
+                hy_series[0][0] if (record_date is None and hy_series and hy_series[0][0] is not None) else fallback_day
+            )
             stmt_prev_hy = (
                 select(MacroLiquidityCreditMetric)
                 .where(
                     MacroLiquidityCreditMetric.metric_type == "ICE_BOFA_HY_OAS",
                     MacroLiquidityCreditMetric.country == "US",
+                    MacroLiquidityCreditMetric.record_date < hy_dt,
                 )
                 .order_by(MacroLiquidityCreditMetric.record_date.desc())
                 .limit(1)
@@ -265,6 +340,7 @@ class MarketStressAuctionFetcher:
             items.append(
                 (
                     "ICE_BOFA_HY_OAS",
+                    hy_dt,
                     hy_oas,
                     prev_hy_val,
                     chg_hy,
@@ -275,11 +351,17 @@ class MarketStressAuctionFetcher:
             )
 
         if sofr is not None:
+            sofr_dt = (
+                sofr_series[0][0]
+                if (record_date is None and sofr_series and sofr_series[0][0] is not None)
+                else fallback_day
+            )
             stmt_prev_sofr = (
                 select(MacroLiquidityCreditMetric)
                 .where(
                     MacroLiquidityCreditMetric.metric_type == "SOFR_RATE",
                     MacroLiquidityCreditMetric.country == "US",
+                    MacroLiquidityCreditMetric.record_date < sofr_dt,
                 )
                 .order_by(MacroLiquidityCreditMetric.record_date.desc())
                 .limit(1)
@@ -290,6 +372,7 @@ class MarketStressAuctionFetcher:
             items.append(
                 (
                     "SOFR_RATE",
+                    sofr_dt,
                     sofr,
                     prev_sofr_val,
                     chg_sofr,
@@ -304,11 +387,11 @@ class MarketStressAuctionFetcher:
             return []
 
         inserted = []
-        for m_type, val, prev, chg, unit, reg, meta in items:
+        for m_type, dt_obs, val, prev, chg, unit, reg, meta in items:
             rec = {
                 "metric_type": m_type,
                 "country": "US",
-                "record_date": dt_record,
+                "record_date": dt_obs,
                 "value": val,
                 "previous_value": prev,
                 "change_value": chg,

@@ -113,6 +113,26 @@ def is_market_reopen_window(dt: datetime) -> bool:
     return (weekday == 6 and hour >= 22) or (weekday == 0 and hour < 4)
 
 
+# Cash-hours regional index schedules in UTC: symbol -> tuple of (open_hour_inclusive, close_hour_exclusive)
+_REGIONAL_INDEX_OPEN_WINDOWS_UTC: dict[str, tuple[tuple[int, int], ...]] = {
+    "EU50": ((7, 21),),
+    "FR40": ((7, 21),),
+    "HK50": ((1, 4), (5, 17)),
+}
+
+
+def is_regional_index_market_closed(symbol: str, dt: datetime) -> bool:
+    """Return True when a cash-hours regional index CFD (EU50, FR40, HK50) is outside its active session."""
+    windows = _REGIONAL_INDEX_OPEN_WINDOWS_UTC.get(symbol.strip().upper())
+    if windows is None:
+        return False
+    utc_dt = _to_utc(dt)
+    if utc_dt.weekday() >= 5:
+        return True
+    hour = utc_dt.hour
+    return not any(start <= hour < end for start, end in windows)
+
+
 __all__ = [
     "_easter_sunday",
     "_is_nyse_holiday",
@@ -122,4 +142,5 @@ __all__ = [
     "is_equity_market_closed",
     "is_forex_market_closed",
     "is_market_reopen_window",
+    "is_regional_index_market_closed",
 ]

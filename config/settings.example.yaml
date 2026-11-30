@@ -543,6 +543,7 @@ data_sources:
       swiss_franc: '092741'
       new_zealand_dollar: '112741'
       bitcoin: '133741'
+      sp500_emini: '13874A'
     update_frequency: weekly
   vix:
     ticker: ^VIX

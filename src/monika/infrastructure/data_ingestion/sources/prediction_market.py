@@ -39,6 +39,10 @@ DEFAULT_MACRO_QUERIES = [
     "CPI",
     "tariff",
     "crude oil",
+    "oil",
+    "war",
+    "iran",
+    "ceasefire",
 ]
 
 
@@ -114,19 +118,38 @@ class PredictionMarketClient:
             async with get_session() as s:
                 return await _load_sim(s)
 
-        params = f"?limit={limit}&active=true&closed=false&order=volume24hr&ascending=false"
-        url = f"{GAMMA_API_URL}{params}"
-        data = await fetch_with_retry(url, timeout=self.timeout)
-        if not data or not isinstance(data, list):
+        per_tag_limit = min(max(1, int(limit)), 10)
+        top_limit = min(per_tag_limit, 4)
+        query_urls = [
+            f"{GAMMA_API_URL}?limit={top_limit}&active=true&closed=false&order=volume24hr&ascending=false",
+            f"{GAMMA_API_URL}?limit={per_tag_limit}&active=true&closed=false&tag_slug=economy&order=volume24hr&ascending=false",
+            f"{GAMMA_API_URL}?limit={per_tag_limit}&active=true&closed=false&tag_slug=finance&order=volume24hr&ascending=false",
+            f"{GAMMA_API_URL}?limit={per_tag_limit}&active=true&closed=false&tag_slug=geopolitics&order=volume24hr&ascending=false",
+        ]
+        raw_events: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for url in query_urls:
+            batch = await fetch_with_retry(url, timeout=self.timeout)
+            if not batch or not isinstance(batch, list):
+                continue
+            for event in batch:
+                if not isinstance(event, dict):
+                    continue
+                ev_id = str(event.get("id") or "")
+                if ev_id and ev_id in seen_ids:
+                    continue
+                if ev_id:
+                    seen_ids.add(ev_id)
+                raw_events.append(event)
+
+        if not raw_events:
             logger.info("Gamma API returned no event data or unexpected format")
             return []
 
         macro_events = []
         queries = [q.lower() for q in (tags or DEFAULT_MACRO_QUERIES)]
 
-        for event in data:
-            if not isinstance(event, dict):
-                continue
+        for event in raw_events:
             title = str(event.get("title", "")).lower()
             description = str(event.get("description", "")).lower()
 
@@ -258,7 +281,7 @@ class PredictionMarketClient:
                     fed_rates.append(item)
                 elif "cpi" in title_lower or "inflation" in title_lower:
                     inflation_data.append(item)
-                elif "tariff" in title_lower or "war" in title_lower or "oil" in title_lower:
+                elif any(k in title_lower for k in ("tariff", "war", "oil", "iran", "ceasefire")):
                     geopolitics.append(item)
 
         # Macro risk sentiment heuristic
@@ -284,6 +307,10 @@ class PredictionMarketClient:
             existing = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key).limit(1))
             ).scalar_one_or_none()
+
+            if not events and existing is not None:
+                logger.info("Polymarket returned 0 events; preserving existing cached snapshot (fail-closed).")
+                return result
 
             payload = json.dumps(result)
             if existing:

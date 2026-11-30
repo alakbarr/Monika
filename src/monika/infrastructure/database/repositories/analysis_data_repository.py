@@ -49,6 +49,17 @@ class SqlAlchemyAnalysisDataRepository:
             stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
         stmt = stmt.order_by(desc(PriceOHLCV.timestamp)).limit(limit)
         rows = (await self._session.execute(stmt)).scalars().all()
+        has_canonical = any(getattr(r, "canonical_timestamp", None) is not None for r in rows)
+        if has_canonical:
+            seen_canonical: set[Any] = set()
+            clean_rows: list[Any] = []
+            for r in rows:
+                canon_ts = getattr(r, "canonical_timestamp", None)
+                if canon_ts is None or canon_ts in seen_canonical:
+                    continue
+                seen_canonical.add(canon_ts)
+                clean_rows.append(r)
+            rows = clean_rows
         return [
             {
                 "timestamp": getattr(r, "timestamp", None),

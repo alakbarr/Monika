@@ -97,6 +97,10 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             from monika.infrastructure.data_ingestion.sources import cross_asset_macro_fetcher as mod
 
             return mod.CrossAssetMacroFetcher(session)
+        if source_name == "prediction_market":
+            from monika.infrastructure.data_ingestion.sources import prediction_market as mod
+
+            return mod.PredictionMarketClient(session=session)
         raise ValueError(f"Unsupported macro fetcher source: {source_name}")
 
     def create_calendar_scraper(

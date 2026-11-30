@@ -236,8 +236,35 @@ class MarketDataScheduler:
                     if regime_info is not None:
                         summary["schmitt_regime"] = regime_info
 
-                # 4. Tier-2 Quant Universe (D1-only batched ingestion post NYSE open/close; skip M15 & structure)
-                if should_sync_tier2:
+                # 4. Tier-2 Quant Universe (D1-only batched ingestion post NYSE open/close OR cold-start catch-up)
+                effective_tier2_sync = should_sync_tier2
+                effective_tier2_slot = tier2_slot
+                if not effective_tier2_sync and tier2_symbols and self._last_quant_d1_sync_slot is None:
+                    try:
+                        from datetime import datetime as _real_datetime
+
+                        probe_store = _market_store()
+                        sample_rows = await probe_store.fetch_recent_closes_for_regime(
+                            symbols=tier2_symbols[:5],
+                            timeframe="D1",
+                            limit=5,
+                            tx=sess,
+                        )
+                        newest_t2 = max((r[1] for r in sample_rows if isinstance(r[1], _real_datetime)), default=None)
+                        if newest_t2 is None:
+                            effective_tier2_sync = True
+                            effective_tier2_slot = (now_utc.date().isoformat(), "cold_start_catchup")
+                        else:
+                            t2_utc = (
+                                newest_t2 if newest_t2.tzinfo is not None else newest_t2.replace(tzinfo=timezone.utc)
+                            )
+                            if (now_utc - t2_utc).total_seconds() > (96.0 * 3600.0):
+                                effective_tier2_sync = True
+                                effective_tier2_slot = (now_utc.date().isoformat(), "cold_start_catchup")
+                    except Exception as t2_probe_err:
+                        logger.debug(f"[MarketDataSync] Tier-2 cold-start probe skipped: {t2_probe_err}")
+
+                if effective_tier2_sync:
                     store = _market_store()
                     tier2_batch = list(tier2_symbols)
                     target_upper = {s.upper() for s in target_symbols}
@@ -265,9 +292,9 @@ class MarketDataScheduler:
                             await store.commit_tx(sess, label=f"tier2_d1_ind_{idx}")
                         await store.safe_expunge_tx(sess)
 
-                    self._last_quant_d1_sync_slot = tier2_slot
+                    self._last_quant_d1_sync_slot = effective_tier2_slot
                     summary["tier2_quant"] = {
-                        "slot": list(tier2_slot) if tier2_slot else None,
+                        "slot": list(effective_tier2_slot) if effective_tier2_slot else None,
                         "symbols": len(tier2_batch),
                         "price_bars": tier2_prices_total,
                         "indicators": tier2_inds_total,
@@ -308,40 +335,67 @@ class MarketDataScheduler:
             return None
 
         try:
+            import math
             import pandas as pd
 
             from monika.domain.indicators.regime_detector import get_schmitt_regime_detector
 
             store = _market_store()
+            detector = get_schmitt_regime_detector()
+            fallback_candidate: Optional[tuple[str, pd.DataFrame, int]] = None
+
             for tf in ("H1", "D1"):
                 rows = await store.fetch_recent_closes_for_regime(
                     symbols=clean_symbols,
                     timeframe=tf,
-                    limit=len(clean_symbols) * 80,
+                    limit=len(clean_symbols) * 90,
                     tx=sess,
                 )
                 if not rows or len(rows) < 20:
                     continue
 
                 records = [(r[1], r[0], float(r[2])) for r in rows]
-
                 df_raw = pd.DataFrame(records, columns=["timestamp", "symbol", "close"])
-                close_df = (
-                    df_raw.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
-                    .sort_index()
-                    .tail(80)
-                )
+                if tf == "D1":
+                    df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], utc=True).dt.normalize()
+                close_df = df_raw.pivot_table(
+                    index="timestamp", columns="symbol", values="close", aggfunc="last"
+                ).sort_index()
+                # Exclude weekend/off-session crypto-only rows before windowing so TradFi returns stay contiguous
+                min_row_syms = max(2, int(close_df.shape[1] * 0.5))
+                close_df = close_df.loc[close_df.notna().sum(axis=1) >= min_row_syms].tail(90)
+                if tf != "D1" and len(close_df) >= 12:
+                    # Drop closed regional-session indices with sparse overlap in the aligned H1 window
+                    min_col_obs = max(12, int(len(close_df) * 0.5))
+                    filtered_df = close_df.dropna(axis=1, thresh=min_col_obs)
+                    if filtered_df.shape[1] >= 2:
+                        close_df = filtered_df
+
+                close_df = close_df.tail(80)
                 if close_df.shape[1] < 2 or len(close_df) < 12:
                     continue
 
                 returns_df = close_df.pct_change(fill_method=None).iloc[1:]
-                detector = get_schmitt_regime_detector()
+                density_probe = detector.compute_edge_density(returns_df)
+                if math.isfinite(density_probe):
+                    new_state = detector.update(returns_df, as_of=now_utc)
+                    return {
+                        "timeframe": tf,
+                        "state": new_state.value,
+                        "density": detector.last_density,
+                        "assets": int(close_df.shape[1]),
+                        "bars": int(len(returns_df)),
+                    }
+                fallback_candidate = (tf, returns_df, int(close_df.shape[1]))
+
+            if fallback_candidate is not None:
+                tf, returns_df, n_assets = fallback_candidate
                 new_state = detector.update(returns_df, as_of=now_utc)
                 return {
                     "timeframe": tf,
                     "state": new_state.value,
                     "density": detector.last_density,
-                    "assets": int(close_df.shape[1]),
+                    "assets": n_assets,
                     "bars": int(len(returns_df)),
                 }
         except (ValueError, TypeError, AttributeError, RuntimeError) as exc:
