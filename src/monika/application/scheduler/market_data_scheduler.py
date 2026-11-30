@@ -158,7 +158,7 @@ class MarketDataScheduler:
                     for idx in range(0, len(target_symbols), chunk_size):
                         sym_chunk = target_symbols[idx : idx + chunk_size]
                         try:
-                            async with asyncio.timeout(30.0):
+                            async with asyncio.timeout(60.0):
                                 chunk_res = await self._mt5.fetch_and_save_all(
                                     sess,
                                     symbols=sym_chunk,

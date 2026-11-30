@@ -81,7 +81,7 @@ def silence_cli_console_logs() -> None:
     """Silence console stream handlers attached by monika.application.main or root loggers.
 
     Non-daemon CLI commands must display Rich terminal formatting without raw Python INFO/DEBUG
-    logging lines polluting stdout.
+    logging lines polluting stdout, while FileHandlers (agent.log) preserve full INFO telemetry.
     """
     for logger_name in (
         None,
@@ -91,15 +91,14 @@ def silence_cli_console_logs() -> None:
         "TradingAgent.CLI",
         "TradingAgent.CLI.Context",
         "monika",
-        "monika.infrastructure.database.db",
-        "alembic",
-        "sqlalchemy.engine",
     ):
         log = logging.getLogger(logger_name)
-        log.setLevel(logging.WARNING)
         for h in list(log.handlers):
             if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
                 h.setLevel(logging.WARNING)
+
+    for noisy_db_logger in ("monika.infrastructure.database.db", "alembic", "sqlalchemy.engine"):
+        logging.getLogger(noisy_db_logger).setLevel(logging.WARNING)
 
     try:
         from monika.core.telemetry.activity_logger import LoggingRuntime
@@ -110,8 +109,6 @@ def silence_cli_console_logs() -> None:
                     h.setLevel(logging.WARNING)
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
-
-    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 
 
 def _get_root_main() -> Any:

@@ -3333,3 +3333,75 @@ async def test_legacy_duck_typed_repo_fallbacks() -> None:
         ),
     )
     assert cal_stub["blacklist_events"] == [] and cal_stub["upcoming_high_impact"] is None
+
+
+@pytest.mark.asyncio
+async def test_scheduler_market_repo_calendar_freshness_branches(db_session):
+    """Cover all update_calendar_actuals & get_latest_calendar_fetched_at branches (empty, naive, invalid ISO, max)."""
+    from datetime import datetime, timezone
+    from sqlalchemy import delete, select
+    from monika.infrastructure.database.models import EconomicCalendar, SystemConfig
+    from monika.infrastructure.database.repositories.scheduler_market_repository import (
+        SqlAlchemySchedulerMarketRepository,
+    )
+
+    repo = SqlAlchemySchedulerMarketRepository()
+    await db_session.execute(delete(EconomicCalendar))
+    await db_session.execute(delete(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    await db_session.commit()
+
+    # 1) Empty DB -> None
+    assert await repo.get_latest_calendar_fetched_at(tx=db_session) is None
+
+    # 2) update_calendar_actuals with no matching event_id -> captured=[] skips SystemConfig
+    assert await repo.update_calendar_actuals(updates=[(999999, "1%", None, None)], tx=db_session) == []
+    assert (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one_or_none() is None
+
+    # 3) Only SystemConfig (naive ISO) -> returned as UTC aware
+    db_session.add(SystemConfig(key="last_calendar_fetch_at", value="2026-11-30T10:00:00"))
+    await db_session.commit()
+    only_cfg = await repo.get_latest_calendar_fetched_at(tx=db_session)
+    assert only_cfg == datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
+
+    # 4) Seed EconomicCalendar row + invalid ISO in SystemConfig -> falls back to max(fetched_at)
+    ev = EconomicCalendar(
+        event_name="Chicago PMI",
+        currency="USD",
+        impact="HIGH",
+        event_time=datetime(2026, 11, 30, 14, 45, tzinfo=timezone.utc),
+        fetched_at=datetime(2026, 11, 30, 3, 25, tzinfo=timezone.utc),
+    )
+    db_session.add(ev)
+    cfg_row = (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one()
+    cfg_row.value = "invalid-iso"
+    await db_session.commit()
+
+    from_row = await repo.get_latest_calendar_fetched_at(tx=db_session)
+    assert from_row == datetime(2026, 11, 30, 3, 25, tzinfo=timezone.utc)
+
+    # 5) update_calendar_actuals updates existing SystemConfig + ev.fetched_at
+    captured = await repo.update_calendar_actuals(updates=[(ev.id, "52.1", "50.0", "49.5")], tx=db_session)
+    assert len(captured) == 1
+    assert ev.fetched_at is not None and ev.fetched_at > datetime(2026, 11, 30, 3, 25, tzinfo=timezone.utc)
+
+    # 6) Newer SystemConfig heartbeat wins over older MAX(fetched_at)
+    newer = datetime(2030, 1, 1, 0, 0, tzinfo=timezone.utc)
+    cfg_row = (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one()
+    cfg_row.value = newer.isoformat()
+    await db_session.commit()
+    assert await repo.get_latest_calendar_fetched_at(tx=db_session) == newer
+
+    # 7) Delete SystemConfig then update_calendar_actuals inserts a brand-new SystemConfig row
+    await db_session.execute(delete(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    await db_session.commit()
+    captured2 = await repo.update_calendar_actuals(updates=[(ev.id, "52.2", "50.0", "49.5")], tx=db_session)
+    assert len(captured2) == 1
+    assert (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one_or_none() is not None

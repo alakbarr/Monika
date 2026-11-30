@@ -177,6 +177,10 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     if _COMPLETION_CEILING_PATTERNS.search(msg):
         return FailoverReason.COMPLETION_CEILING_EXCEEDED, "Completion token limit exceeded model maximum"
 
+    # 0b. OpenCode v2 entitlement / free-tier gate / ZDR blocks (must precede delay-hint & generic 429)
+    if _OPENCODE_ENTITLEMENT_PATTERNS.search(full_text):
+        return FailoverReason.MODEL_ENTITLEMENT, "OpenCode model entitlement, free-tier, or ZDR policy restriction"
+
     # 1. Explicit TPM/RPM or 429 rate-limit signals checked BEFORE token_limit overflow regex
     has_delay_hint = bool(
         re.search(r'"retrydelay":\s*"[\d\.]+s"', full_text, re.IGNORECASE)
@@ -229,10 +233,6 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
         return FailoverReason.HARD_QUOTA_EXHAUSTED, "Hard quota / credits depleted for provider"
     if status_code == 402 or (not is_gemini_rate_limit and _BILLING_PATTERNS.search(msg)):
         return FailoverReason.BILLING_EXHAUSTED, "Credits/quota depleted"
-
-    # 5b. OpenCode v2 entitlement / free-tier gate / ZDR blocks (must precede generic 429 & 403 WAF)
-    if _OPENCODE_ENTITLEMENT_PATTERNS.search(full_text):
-        return FailoverReason.MODEL_ENTITLEMENT, "OpenCode model entitlement, free-tier, or ZDR policy restriction"
 
     # 6. Rate limits (status 429 or pattern)
     if _UPSTREAM_RATE_PATTERNS.search(msg):

@@ -1183,3 +1183,154 @@ async def test_macro_council_runner_role_aware_timeout_and_timeout_logging(caplo
         res = await runner._invoke_role_json("debate_judge", "sys", "usr", {"type": "object"})
     assert res is None
     assert any("TimeoutError (exceeded 180s)" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_macro_council_execution_preflight_allows_verified_scorecard_and_blocks_legacy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verified macro_regime_council (confluence_score=None) passes analysis_preflight; legacy LLM without score still fails closed."""
+    from monika.application.execution.service.executors import (
+        _analysis_preflight_sizing as sizing_mod,
+        analysis_preflight as preflight_mod,
+    )
+    from monika.domain.risk.position_sizing import SizingResult
+
+    now = datetime(2026, 11, 30, 12, 14, tzinfo=UTC)
+    scorecard = build_macro_council_scorecard(
+        asset_class="Indices",
+        archetype_id="A1_TREND_PB_BUY",
+        direction="BUY",
+        judge_decision="EXECUTE",
+        judge_tier="HIGH",
+        judge_tier_mult=1.0,
+        entry_price=38500.0,
+        stop_loss=38100.0,
+        take_profit=39400.0,
+        hard_veto=False,
+        hallucination_count=0,
+        score_drift=0,
+        ev_positive=True,
+    )
+    council_ana = SimpleNamespace(
+        id=2813,
+        symbol="JP225",
+        decision="buy",
+        confidence=0.817,
+        confluence_score=None,
+        priced_in_score=None,
+        decision_source=MACRO_COUNCIL_SLOT,
+        source_strategy_id=MACRO_COUNCIL_SLOT,
+        entry_zone=json.dumps({"type": "market", "price": 38500.0}),
+        price_at_analysis=38500.0,
+        stop_loss=38100.0,
+        take_profit=39400.0,
+        generated_at=now,
+        confluence_factors_json=json.dumps({"macro_council_scorecard": scorecard}),
+    )
+    fake_sizing = SizingResult(
+        symbol="JP225",
+        direction="buy",
+        entry_price=38500.0,
+        stop_loss=38100.0,
+        take_profit=39400.0,
+        account_equity=10000.0,
+        risk_percent=0.4,
+        risk_amount_usd=40.0,
+        sl_distance_price=400.0,
+        sl_distance_pips=40.0,
+        pip_value_per_lot=10.0,
+        raw_lots=0.1,
+        recommended_lots=0.1,
+        rr_ratio=2.25,
+        is_valid=True,
+    )
+    fake_verdict = SimpleNamespace(approved=True, checks_passed=["ok"], checks_failed=[], rejection_reasons=[])
+
+    class _Host(preflight_mod.AnalysisPreflightComponent):
+        def __init__(self) -> None:
+            self.settings = {
+                "trading": {"risk": {"min_verifiable_confluence": 4, "confluence_verifier_enabled": True}},
+                "adversarial_check": {"enabled": True},
+            }
+            self.risk_gate = SimpleNamespace(evaluate=AsyncMock(return_value=fake_verdict))
+            self.sizer = SimpleNamespace(calculate_with_session=AsyncMock(return_value=fake_sizing))
+            self.mt5 = SimpleNamespace(get_current_price=AsyncMock(return_value={"ask": 38500.0, "bid": 38495.0}))
+            self.paper_trading = True
+
+    host = _Host()
+    monkeypatch.setattr(preflight_mod, "run_preflight_eligibility_checks", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        preflight_mod,
+        "run_preflight_entry_and_sizing",
+        AsyncMock(
+            return_value=(
+                None,
+                sizing_mod.PreflightSizingOutcome(
+                    sizing=fake_sizing,
+                    verdict=fake_verdict,
+                    is_edge_signal=False,
+                    current_price=38500.0,
+                    order_type="MARKET",
+                    entry_price=38500.0,
+                    sl_price=38100.0,
+                    tp_price=39100.0,
+                    account_equity=10000.0,
+                    is_council_signal=True,
+                ),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        preflight_mod,
+        "resolve_port",
+        lambda *_a, **_kw: MagicMock(get_config_value=AsyncMock(return_value=None)),
+    )
+
+    # 1) Verified macro_regime_council MUST pass preflight without hitting min_verifiable_confluence or legacy adversarial check
+    fail_res, ctx = await host._validate_analysis_preflight(
+        session=MagicMock(),
+        analysis=council_ana,
+        account_equity=10000.0,
+        is_post_release=False,
+    )
+    assert fail_res is None and ctx is not None
+
+    # 2) Unverified macro_regime_council (missing macro_council_scorecard) MUST still fail closed
+    unverified_ana = SimpleNamespace(**{**council_ana.__dict__, "confluence_factors_json": "{}"})
+    fail_unver, ctx_unver = await host._validate_analysis_preflight(
+        session=MagicMock(),
+        analysis=unverified_ana,
+        account_equity=10000.0,
+        is_post_release=False,
+    )
+    assert fail_unver is not None and ctx_unver is None
+    assert "insufficient_confluence" in fail_unver.risk_checks_failed
+
+    # 3) Direct run_preflight_entry_and_sizing sets is_council_signal=True and passes scorecard validation
+    from contextlib import asynccontextmanager
+    from monika.application.execution.service import order_executor as oe_mod
+
+    @asynccontextmanager
+    async def _fake_lock(_session: Any, **_kw: Any):
+        yield True
+
+    monkeypatch.setattr(oe_mod, "transactional_advisory_lock", _fake_lock)
+    order_store = SimpleNamespace(
+        get_config_value=AsyncMock(return_value=None),
+        get_latest_vix_close=AsyncMock(return_value=15.0),
+    )
+    host.dry_run = True
+    host._get_current_price = AsyncMock(return_value=(38500.0, False, 1.0))
+    host.gate = SimpleNamespace(check=AsyncMock(return_value=fake_verdict))
+    s_fail, s_out = await sizing_mod.run_preflight_entry_and_sizing(
+        host,
+        session=MagicMock(),
+        analysis=council_ana,
+        start=now,
+        symbol="JP225",
+        decision="buy",
+        account_equity=10000.0,
+        order_store=order_store,
+    )
+    assert s_fail is None and s_out is not None and s_out.is_council_signal is True

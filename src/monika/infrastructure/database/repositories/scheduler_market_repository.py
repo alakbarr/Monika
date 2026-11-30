@@ -37,6 +37,7 @@ from monika.infrastructure.database.models import (
     NewsItem,
     Position,
     PriceOHLCV,
+    SystemConfig,
     TradeOutcome,
     VIXData,
 )
@@ -99,7 +100,7 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
     async def batch_save_calendar(self, tx: object, events: Sequence[object]) -> int:
         session: Any = tx
         typed_events = [item for item in events if isinstance(item, CalendarEvent)]
-        return int(await db_adapters.batch_save_calendar(session, typed_events))
+        return int(await db_adapters.batch_save_calendar(session, typed_events, record_fetch_heartbeat=True))
 
     async def batch_save_news(self, tx: object, items: Sequence[object]) -> int:
         session: Any = tx
@@ -190,6 +191,7 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
     ) -> list[dict[str, object]]:
         session: Any = tx
         captured: list[dict[str, object]] = []
+        now_utc = datetime.now(timezone.utc)
         for event_id, act, fc, prev in updates:
             ev = (
                 await session.execute(select(EconomicCalendar).where(EconomicCalendar.id == event_id))
@@ -198,6 +200,7 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
                 ev.actual = act
                 ev.forecast = fc
                 ev.previous = prev
+                ev.fetched_at = now_utc
                 captured.append(
                     {
                         "event_name": ev.event_name,
@@ -208,13 +211,39 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
                         "impact": ev.impact,
                     }
                 )
+        if captured:
+            cfg = (
+                await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+            ).scalar_one_or_none()
+            if cfg is not None:
+                cfg.value = now_utc.isoformat()
+            else:
+                session.add(SystemConfig(key="last_calendar_fetch_at", value=now_utc.isoformat()))
         await session.commit()
         return captured
 
     async def get_latest_calendar_fetched_at(self, *, tx: object) -> Optional[datetime]:
         session: Any = tx
-        res = await session.execute(select(func.max(EconomicCalendar.fetched_at)))
-        return res.scalar()
+        max_fetched: Optional[datetime] = (
+            await session.execute(select(func.max(EconomicCalendar.fetched_at)))
+        ).scalar()
+        cfg_row = (
+            await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+        ).scalar_one_or_none()
+        cfg_dt: Optional[datetime] = None
+        if cfg_row is not None and cfg_row.value:
+            try:
+                parsed = datetime.fromisoformat(cfg_row.value)
+                cfg_dt = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+            except ValueError:
+                cfg_dt = None
+        if max_fetched is not None and max_fetched.tzinfo is None:
+            max_fetched = max_fetched.replace(tzinfo=timezone.utc)
+        if max_fetched is None:
+            return cfg_dt
+        if cfg_dt is None:
+            return max_fetched
+        return max(max_fetched, cfg_dt)
 
     async def get_latest_fedwatch_fetched_at(self, *, tx: object) -> Optional[datetime]:
         session: Any = tx

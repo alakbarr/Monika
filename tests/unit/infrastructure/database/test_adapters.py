@@ -457,3 +457,41 @@ async def test_batch_save_fedwatch_empty_date_and_non_list_rows_plus_safe_ops_br
     sq_sess.bind = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
     sq_sess.execute = AsyncMock()
     await safe_upsert(sq_sess, SystemConfig, {"key": "k3", "value": "v3"}, ["key"], extra_update_values=None)
+
+
+@pytest.mark.asyncio
+async def test_batch_save_calendar_heartbeat_updates_on_unchanged_nonempty_and_skips_empty(db_session):
+    """record_fetch_heartbeat=True refreshes last_calendar_fetch_at on non-empty unchanged feeds, never on empty feeds."""
+    from sqlalchemy import select
+    from monika.infrastructure.database.models import SystemConfig
+
+    ev = CalendarEvent(
+        event_name="US CPI",
+        time="2026-11-30T13:30:00Z",
+        currency="USD",
+        impact="High",
+        actual=None,
+        forecast="2.7%",
+        previous="2.6%",
+    )
+    assert await batch_save_calendar(db_session, [ev], record_fetch_heartbeat=True) == 1
+    cfg = (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one()
+    old_ts = "2020-01-01T00:00:00+00:00"
+    cfg.value = old_ts
+    await db_session.commit()
+
+    # Empty feed MUST NOT update timestamp (fail-closed)
+    assert await batch_save_calendar(db_session, [], record_fetch_heartbeat=True) == 0
+    cfg_after_empty = (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one()
+    assert cfg_after_empty.value == old_ts
+
+    # Non-empty unchanged feed MUST refresh last_calendar_fetch_at when record_fetch_heartbeat=True
+    assert await batch_save_calendar(db_session, [ev], record_fetch_heartbeat=True) == 0
+    cfg_after_noop = (
+        await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+    ).scalar_one()
+    assert cfg_after_noop.value != old_ts

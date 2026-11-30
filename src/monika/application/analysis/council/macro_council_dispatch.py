@@ -14,6 +14,7 @@ from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+from monika.domain.ports.scheduler_cycle_store_port import SchedulerCycleStorePort
 from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 from monika.domain.risk.portfolio_correlation_gate import fetch_open_exposure_positions
 
@@ -87,7 +88,33 @@ async def dispatch_macro_council_cycle(
                     }
                 )
 
-    elapsed = (datetime.now(timezone.utc) - start).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - start).total_seconds()
+        approved_list = cycle_res.get("approved", [])
+        decisions_buy = sum(1 for it in approved_list if str(it.get("direction", "")).lower() == "buy")
+        decisions_sell = sum(1 for it in approved_list if str(it.get("direction", "")).lower() == "sell")
+        cycle_store = resolve_port("scheduler_cycle_store", SchedulerCycleStorePort)
+        cycle_store.add_cycle_performance(
+            record={
+                "cycle_at": start,
+                "elapsed_seconds": elapsed,
+                "stage1_success": cycle_res.get("status") == "completed",
+                "stage1_tokens_in": 0,
+                "stage1_tokens_out": 0,
+                "assets_analyzed": int(cycle_res.get("candidates_scanned", 0)),
+                "assets_skipped": 0,
+                "decisions_buy": decisions_buy,
+                "decisions_sell": decisions_sell,
+                "decisions_wait": len(cycle_res.get("rejected", [])),
+                "decisions_avoid": 0,
+                "stage2_tokens_in": 0,
+                "stage2_tokens_out": 0,
+                "trades_proposed": len(approved_list),
+                "trades_executed": sum(1 for ex in executed_items if ex.get("executed")),
+                "api_cost_usd": 0.0,
+            },
+            tx=session,
+        )
+
     summary["elapsed_total_s"] = elapsed
     summary["macro_council"] = {
         "cycle_id": cycle_id,

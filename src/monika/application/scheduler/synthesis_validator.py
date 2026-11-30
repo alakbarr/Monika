@@ -238,6 +238,16 @@ def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
                 msg = f"Security check failed: disallowed call '{func_name}'"
                 logger.warning(f"[StrategySynthesis] {msg}")
                 return False, msg
+            elif func_name == "EdgeSignal":
+                from dataclasses import fields as _dc_fields
+                from monika.application.analysis.strategies.base_strategy import EdgeSignal as _EdgeSignal
+
+                valid_kw = {f.name for f in _dc_fields(_EdgeSignal)}
+                for kw in node.keywords:
+                    if kw.arg is not None and kw.arg not in valid_kw:
+                        msg = f"Invalid EdgeSignal keyword argument '{kw.arg}'"
+                        logger.warning(f"[StrategySynthesis] {msg}")
+                        return False, msg
 
         # Enforce strict module import allowlist (no wildcard monika/analysis/sqlalchemy roots)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):

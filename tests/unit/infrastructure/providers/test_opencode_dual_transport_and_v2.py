@@ -697,6 +697,14 @@ def test_pricing_resolver_factory_registry_and_failover_v2(monkeypatch: pytest.M
             FailoverReason.MODEL_ENTITLEMENT,
         ),
         (
+            APIStatusError(
+                status=429,
+                message="provider.free-limit: Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go.",
+                body='{"errorName":"provider.free-limit","retryAfterMs":60000}',
+            ),
+            FailoverReason.MODEL_ENTITLEMENT,
+        ),
+        (
             APIStatusError(status=403, message="EntitlementError: OpenCode Go subscription required"),
             FailoverReason.MODEL_ENTITLEMENT,
         ),

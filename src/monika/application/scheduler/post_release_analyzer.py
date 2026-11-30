@@ -254,7 +254,7 @@ class PostReleaseAnalyzer:
             return
 
         event_names = ", ".join(str(e.event_name)[:40] for e in new_events[:3])
-        logger.warning(
+        logger.info(
             f"[PostReleaseAnalyzer] {len(new_events)} high-impact release(s): "
             f"{event_names} | Currencies: {affected_currencies} | "
             f"Symbols: {affected_symbols}"

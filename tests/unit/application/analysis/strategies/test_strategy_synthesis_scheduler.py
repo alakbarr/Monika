@@ -609,3 +609,28 @@ class CanaryErrorStrategy(EdgeStrategy):
     )
     assert candidate is None
     assert StrategyRegistry.get_strategy("canary_err_strat") is None
+
+
+def test_synthesis_validator_rejects_invalid_edge_signal_kwargs():
+    """AST validator rejects hallucinated EdgeSignal kwargs such as action= before runtime evaluation."""
+    from monika.application.scheduler.synthesis_validator import validate_code_safety_detailed
+
+    bad_code = (
+        "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
+        "class BadSig(EdgeStrategy):\n"
+        "    async def evaluate(self, session, symbol, settings):\n"
+        "        return EdgeSignal(strategy_id='s', symbol=symbol, action='buy', valid=True, confidence=0.8)\n"
+    )
+    ok_bad, reason_bad = validate_code_safety_detailed(bad_code)
+    assert ok_bad is False
+    assert "Invalid EdgeSignal keyword argument 'action'" in reason_bad
+
+    good_code = (
+        "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
+        "class GoodSig(EdgeStrategy):\n"
+        "    async def evaluate(self, session, symbol, settings):\n"
+        "        extra = {'rationale': 'ok'}\n"
+        "        return EdgeSignal(strategy_id='s', symbol=symbol, direction='buy', valid=True, confidence=0.8, **extra)\n"
+    )
+    ok_good, reason_good = validate_code_safety_detailed(good_code)
+    assert ok_good is True, reason_good

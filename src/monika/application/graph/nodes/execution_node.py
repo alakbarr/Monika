@@ -12,8 +12,10 @@ from monika.application.graph.state import TradingState
 from monika.application.validation.data_validator import is_equity_market_closed
 from monika.core.risk.quant_scorecard import (
     AI_DISCRETIONARY_SLOT,
+    extract_macro_council_scorecard,
     extract_quant_scorecard,
     is_concordant_source,
+    is_macro_council_source,
     is_quantitative_source,
 )
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
@@ -126,7 +128,6 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                 )
                 strat_id = str(item_meta.get("source_strategy_id") or "").strip()
                 dec_src = str(item_meta.get("decision_source") or "").strip()
-                from monika.core.risk.quant_scorecard import is_macro_council_source
 
                 if (
                     is_symbol_eligible_outside_active_hours(sym, hour)
@@ -351,8 +352,17 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
                         cs = ana.confluence_score
                         dec_source = getattr(ana, "decision_source", None)
-                        is_edge_signal = is_quantitative_source(dec_source) or (
-                            is_concordant_source(dec_source) and cs is None and extract_quant_scorecard(ana) is not None
+                        is_edge_signal = (
+                            is_quantitative_source(dec_source)
+                            or (
+                                is_concordant_source(dec_source)
+                                and cs is None
+                                and extract_quant_scorecard(ana) is not None
+                            )
+                            or (
+                                is_macro_council_source(getattr(ana, "source_strategy_id", None), dec_source)
+                                and extract_macro_council_scorecard(ana) is not None
+                            )
                         )
                         if not is_edge_signal:
                             eff_min_confluence = min_confluence

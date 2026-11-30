@@ -269,3 +269,33 @@ async def test_mt5_worker_recovers_immediately_while_old_thread_still_hung():
     finally:
         release_stuck.set()
         await client.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_mt5_ensure_connected_ttl_caches_and_invalidates_fail_closed():
+    """ensure_connected() reuses a 2s TTL after a live is_connected() probe and immediately invalidates on timeout/reset."""
+    client = MT5Client()
+    client._connected = True
+    calls = {"n": 0}
+    orig_run = client._run
+
+    async def _counting_run(fn, *args, **kwargs):
+        calls["n"] += 1
+        return True
+
+    client._run = _counting_run
+    try:
+        # 1st ensure_connected performs live is_connected probe -> caches TTL
+        assert await client.ensure_connected() is True
+        assert calls["n"] == 1
+
+        # 2nd ensure_connected within 2s hits TTL fast-path without enqueuing another IPC call
+        assert await client.ensure_connected() is True
+        assert calls["n"] == 1
+
+        # Resetting worker invalidates TTL immediately (fail-closed)
+        assert client._reset_worker_pipeline(expected_generation=client._worker_generation) is True
+        assert client._last_connected_ok_mono == 0.0
+    finally:
+        client._run = orig_run
+        await client.disconnect()

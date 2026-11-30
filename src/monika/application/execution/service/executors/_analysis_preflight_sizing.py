@@ -55,6 +55,7 @@ class PreflightSizingOutcome:
     sl_price: float
     tp_price: Optional[float]
     account_equity: Optional[float]
+    is_council_signal: bool = False
 
 
 async def run_preflight_entry_and_sizing(
@@ -608,4 +609,5 @@ async def run_preflight_entry_and_sizing(
         sl_price=sl_price,
         tp_price=tp_price,
         account_equity=account_equity,
+        is_council_signal=is_council_signal,
     )

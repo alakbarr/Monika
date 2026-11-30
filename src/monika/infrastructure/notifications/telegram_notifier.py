@@ -383,12 +383,13 @@ class AgentNotifier(NotifierPort):
                     logging.getLogger("monika.suppressed").debug("suppressed")
             logger.error(f"Dropping rejected Telegram notification (non-retryable {client_err})")
         except Exception as e:
+            err_desc = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             if ledger_registered and ledger is not None:
                 try:
-                    await ledger.mark_failed(idem_key, str(e))
+                    await ledger.mark_failed(idem_key, err_desc)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
-            logger.error(f"Failed to send Telegram notification: {e}. Enqueuing to outbox.")
+            logger.error(f"Failed to send Telegram notification: {err_desc}. Enqueuing to outbox.")
             self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
             await asyncio.to_thread(self._save_outbox_to_disk)
 

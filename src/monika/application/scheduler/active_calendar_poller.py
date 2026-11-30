@@ -5,6 +5,7 @@
 import asyncio
 import inspect
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncContextManager, Optional
 
@@ -53,6 +54,7 @@ class ActiveCalendarPoller:
         self._stop_event = asyncio.Event()
         self.poll_interval = 15  # seconds
         self.active_polling_tasks = set()
+        self._completed_poll_times: dict[datetime, float] = {}
         self._background_tasks: set[asyncio.Task] = set()
         self._news_watcher: Optional[Any] = None
         self._post_release_analyzer: Optional[Any] = None
@@ -142,17 +144,23 @@ class ActiveCalendarPoller:
                         continue
                     valid_events.append(e)
 
+                # Prune completed slots older than 15 minutes so each release window is polled at most once
+                now_mono = time.monotonic()
+                self._completed_poll_times = {
+                    ts: done_at for ts, done_at in self._completed_poll_times.items() if (now_mono - done_at) < 900.0
+                }
+
                 # Group by exact time to bundle multiple concurrent releases
                 times = set([e.event_time for e in valid_events if e.event_time])
                 for t in times:
-                    if t not in self.active_polling_tasks:
+                    if t not in self.active_polling_tasks and t not in self._completed_poll_times:
                         self.active_polling_tasks.add(t)
                         task = asyncio.create_task(self._poll_for_events(t))
                         self._background_tasks.add(task)
                         task.add_done_callback(self._background_tasks.discard)
 
     async def _poll_for_events(self, event_time: datetime):
-        logger.warning(f"Starting active polling for high-impact events scheduled at {event_time}")
+        logger.info(f"Starting active polling for high-impact events scheduled at {event_time}")
         try:
             now = datetime.now(timezone.utc)
             # If event is in near future (pre-fetch standby), sleep until event time
@@ -260,6 +268,7 @@ class ActiveCalendarPoller:
             elif target_names:
                 logger.info(f"Active polling timed out. Missing data for: {target_names}")
         finally:
+            self._completed_poll_times[event_time] = time.monotonic()
             self.active_polling_tasks.discard(event_time)
 
     async def _generate_pseudo_news(self, session, events):

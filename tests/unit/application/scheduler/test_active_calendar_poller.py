@@ -100,3 +100,38 @@ class TestActiveCalendarPoller:
         assert news_item.impact == "BREAKING"
         # Wait a tiny moment for background task
         assert len(poller._background_tasks) >= 1 or mock_nw.run_once.called
+
+    @pytest.mark.asyncio
+    async def test_completed_poll_slot_is_not_repolled_within_window(self):
+        """Once a release slot completes polling, _check_schedule must not re-spawn it inside the 10m lookback."""
+        import time as _time
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace
+        from monika.core.container import get_container
+        from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
+
+        poller = ActiveCalendarPoller(settings={})
+        slot_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+        stale_slot = datetime.now(timezone.utc) - timedelta(minutes=30)
+        poller._completed_poll_times[slot_time] = _time.monotonic()
+        poller._completed_poll_times[stale_slot] = _time.monotonic() - 1000.0
+
+        ev_snap = SimpleNamespace(
+            id=1,
+            event_name="US CPI",
+            event_time=slot_time,
+            forecast="2.7%",
+            previous="2.6%",
+        )
+        fake_store = MagicMock(spec=SchedulerMarketStorePort)
+        fake_store.list_pending_high_impact_calendar = AsyncMock(return_value=[ev_snap])
+        get_container().register("scheduler_market_store", fake_store)
+
+        with patch(
+            "monika.application.scheduler.active_calendar_poller.get_session",
+            return_value=create_mock_async_session(),
+        ):
+            await poller._check_schedule()
+        assert slot_time not in poller.active_polling_tasks
+        assert stale_slot not in poller._completed_poll_times
+        assert slot_time in poller._completed_poll_times

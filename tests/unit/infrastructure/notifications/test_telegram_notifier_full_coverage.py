@@ -317,3 +317,29 @@ async def test_send_all_branches_and_cycle_summary(monkeypatch: pytest.MonkeyPat
                 }
             }
         )
+
+
+@pytest.mark.asyncio
+async def test_telegram_notifier_formats_blank_timeout_error(monkeypatch, caplog):
+    """Blank TimeoutError in _send() logs 'TimeoutError' cleanly instead of an empty string."""
+    import logging
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456789:REAL_TEST_TOKEN_ABCDEF")
+    monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "999999")
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
+
+    with patch("monika.infrastructure.notifications.telegram_notifier.Bot"):
+        notifier = AgentNotifier()
+
+    notifier.bot = MagicMock()
+    notifier.bot.send_message = AsyncMock(side_effect=TimeoutError())
+    with (
+        patch(
+            "monika.infrastructure.database.repositories.delivery_ledger_repo.SqlAlchemyDeliveryLedgerRepository",
+            side_effect=RuntimeError("no ledger"),
+        ),
+        caplog.at_level(logging.ERROR, logger="TradingAgent.Notifier"),
+    ):
+        await notifier.send_info("timeout test")
+    assert any("Failed to send Telegram notification: TimeoutError." in r.message for r in caplog.records)

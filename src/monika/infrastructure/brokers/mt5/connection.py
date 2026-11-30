@@ -8,6 +8,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import functools
 import os
+import time
 from typing import Any, Optional
 
 from dotenv import load_dotenv
@@ -111,6 +112,8 @@ class MT5ConnectionComponent(MT5ClientBase):
         self._default_ipc_timeout: float = 30.0
         self._consecutive_timeouts: int = 0
         self._worker_generation: int = 0
+        self._last_connected_ok_mono: float = 0.0
+        self._is_connected_ttl_seconds: float = 2.0
         self._trade_mode: Optional[int] = None
 
     def get_current_gateway_params(self) -> tuple[str, int, str, str]:
@@ -283,6 +286,7 @@ class MT5ConnectionComponent(MT5ClientBase):
             _logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
             self._connected = False
+            self._last_connected_ok_mono = 0.0
             self._trade_mode = None
             self._broker_utc_offset_seconds = None
             queue = self._priority_queue
@@ -322,12 +326,23 @@ class MT5ConnectionComponent(MT5ClientBase):
         if not getattr(self, "_connected", False):
             return False
         connected = await self._run(_is_connected)
-        if not connected:
+        if connected:
+            self._last_connected_ok_mono = time.monotonic()
+        else:
             self._connected = False
+            self._last_connected_ok_mono = 0.0
         return connected
 
     async def ensure_connected(self) -> bool:
         """Cek koneksi dan lakukan reconnect dengan auto-failover ke gateway sekunder jika perlu."""
+        ttl = float(getattr(self, "_is_connected_ttl_seconds", 2.0))
+        if (
+            getattr(self, "_connected", False)
+            and getattr(self, "mt5_fail_count", 0) == 0
+            and ttl > 0.0
+            and (time.monotonic() - getattr(self, "_last_connected_ok_mono", 0.0)) < ttl
+        ):
+            return True
         if await self.is_connected():
             if getattr(self, "mt5_fail_count", 0) > 0:
                 self.mt5_fail_count = 0
@@ -478,6 +493,7 @@ class MT5ConnectionComponent(MT5ClientBase):
             return False
         self._worker_generation = expected_generation + 1
         self._connected = False
+        self._last_connected_ok_mono = 0.0
         self._consecutive_timeouts = 0
         logger.critical(
             "[MT5Client] 3 consecutive timeouts detected on MT5 worker. "
@@ -536,6 +552,7 @@ class MT5ConnectionComponent(MT5ClientBase):
             raise
         except asyncio.TimeoutError:
             future.cancel()
+            self._last_connected_ok_mono = 0.0
             fn_name = getattr(fn, "__name__", str(fn))
             if self._worker_generation == gen:
                 self._consecutive_timeouts += 1

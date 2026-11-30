@@ -64,8 +64,17 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         from monika.core.telemetry.activity_logger import LoggingRuntime
 
         monkeypatch.setattr(LoggingRuntime, "queue_listener", SimpleNamespace(handlers=[sh, fh]))
-        ctx_mod.silence_cli_console_logs()
-        assert sh.level == logging.WARNING
+        ta_log = logging.getLogger("TradingAgent")
+        prev_ta_lvl = ta_log.level
+        ta_log.setLevel(logging.INFO)
+        fh.setLevel(logging.INFO)
+        try:
+            ctx_mod.silence_cli_console_logs()
+            assert sh.level == logging.WARNING
+            assert fh.level == logging.INFO
+            assert ta_log.level == logging.INFO
+        finally:
+            ta_log.setLevel(prev_ta_lvl)
 
         monkeypatch.setattr(LoggingRuntime, "queue_listener", None)
         ctx_mod.silence_cli_console_logs()

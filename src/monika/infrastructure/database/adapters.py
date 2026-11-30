@@ -217,7 +217,12 @@ async def batch_save_news(session, news_list: List[ScrapedNews]) -> int:
     return saved
 
 
-async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
+async def batch_save_calendar(
+    session,
+    events: List[CalendarEvent],
+    *,
+    record_fetch_heartbeat: bool = False,
+) -> int:
     """Konversi dan simpan event kalender secara batch dengan deduplikasi (mata uang, event, waktu)."""
     from contextlib import nullcontext
     from datetime import timedelta
@@ -343,8 +348,9 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
                     existing.fetched_at = now_utc
                     updated += 1
 
-    # Catat metadata timestamp scraping kalender terakhir ke SystemConfig hanya bila ada mutasi
-    if saved > 0 or updated > 0:
+    # Catat metadata timestamp scraping kalender terakhir ke SystemConfig bila ada mutasi
+    # atau bila dipanggil dengan record_fetch_heartbeat=True pada feed valid non-kosong.
+    if saved > 0 or updated > 0 or (record_fetch_heartbeat and len(deduped_items) > 0):
         cfg = (
             await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
         ).scalar_one_or_none()

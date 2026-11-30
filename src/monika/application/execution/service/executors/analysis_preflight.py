@@ -27,6 +27,7 @@ from monika.application.execution.service.executors._analysis_preflight_sizing i
 from monika.core.config.risk_defaults import DEFAULT_MIN_VERIFIABLE_CONFLUENCE
 from monika.core.risk.quant_scorecard import (
     evaluate_analysis_scorecard,
+    extract_macro_council_scorecard,
     extract_quant_scorecard,
     is_concordant_source,
     is_quantitative_source,
@@ -142,6 +143,9 @@ class AnalysisPreflightComponent(_ExecutionServiceBase):
         sizing = sizing_outcome.sizing
         verdict = sizing_outcome.verdict
         is_edge_signal = sizing_outcome.is_edge_signal
+        is_council_verified = bool(getattr(sizing_outcome, "is_council_signal", False)) and (
+            extract_macro_council_scorecard(analysis) is not None
+        )
         current_price = sizing_outcome.current_price
         order_type = sizing_outcome.order_type
         entry_price = sizing_outcome.entry_price
@@ -149,7 +153,7 @@ class AnalysisPreflightComponent(_ExecutionServiceBase):
         tp_price = sizing_outcome.tp_price
         account_equity = sizing_outcome.account_equity
 
-        if verdict.approved and analysis.decision in ("buy", "sell") and not is_edge_signal:
+        if verdict.approved and analysis.decision in ("buy", "sell") and not is_edge_signal and not is_council_verified:
             # --- MINIMUM VERIFIABLE CONFLUENCE GATE ---
             min_verifiable = (
                 self.settings.get("trading", {})
@@ -252,6 +256,7 @@ class AnalysisPreflightComponent(_ExecutionServiceBase):
             verdict.approved
             and analysis.decision in ("buy", "sell")
             and not is_edge_signal
+            and not is_council_verified
             and self.settings.get("adversarial_check", {}).get("enabled", True)
         ):
             cached_adv_val = await order_store.get_config_value(f"adversarial_outcome_{analysis.id}", tx=session)
