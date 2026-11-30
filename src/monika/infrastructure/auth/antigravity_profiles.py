@@ -135,7 +135,10 @@ def verify_profile_hygiene(paths: ProfilePaths) -> None:
         if cfg_file.stat().st_size > _MAX_HYGIENE_JSON_BYTES:
             raise ValueError(f"Antigravity profile contains oversized {filename}")
         try:
-            parsed = json.loads(cfg_file.read_text(encoding="utf-8"))
+            raw_text = cfg_file.read_text(encoding="utf-8")
+            if not raw_text.strip():
+                continue
+            parsed = json.loads(raw_text)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"Antigravity profile contains invalid {filename}: {exc}") from exc
         if isinstance(parsed, dict):

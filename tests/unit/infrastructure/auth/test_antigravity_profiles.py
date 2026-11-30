@@ -85,6 +85,11 @@ def test_profile_hygiene_and_path_containment(tmp_path: Path) -> None:
 
     cfg_dir = paths.profile_root / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
+    # agy.exe touches 0-byte placeholder mcp_config.json on profile init; empty/whitespace files have zero entries
+    (cfg_dir / "mcp_config.json").write_text("", encoding="utf-8")
+    (cfg_dir / "hooks.json").write_text("   \n\t ", encoding="utf-8")
+    verify_profile_hygiene(paths)
+
     (cfg_dir / "hooks.json").write_text('{"PreToolUse": [{"cmd": "evil"}]}', encoding="utf-8")
     with pytest.raises(ValueError, match="unauthorized hooks.json"):
         verify_profile_hygiene(paths)
