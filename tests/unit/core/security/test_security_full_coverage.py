@@ -227,7 +227,7 @@ def test_http_auth_locality_permissions_tokens_roles_and_tickets(
     calls: list[list[str]] = []
     monkeypatch.setattr(subprocess, "run", lambda cmd, **_kw: calls.append(cmd))
     http_auth._restrict_file_permissions(perm_file)
-    assert calls and calls[0][0] == "icacls"
+    assert calls and calls[0][0] == "icacls" and "tester:(F)" in calls[0]
 
     monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("icacls fail")))
     http_auth._restrict_file_permissions(perm_file)
@@ -261,6 +261,22 @@ def test_http_auth_locality_permissions_tokens_roles_and_tickets(
     assert http_auth.LocalAdminTokenManager.read_token() is None
     assert http_auth.LocalAdminTokenManager.verify_token("any") is False
     monkeypatch.setattr(Path, "read_text", orig_read_text)
+
+    # Self-healing PermissionError retry on os.replace against legacy Windows (R,W) token file
+    http_auth.LocalAdminTokenManager.reset_for_tests()
+    orig_replace = os.replace
+    replace_attempts = {"n": 0}
+
+    def _replace_once_perm_err(src: Any, dst: Any) -> None:
+        replace_attempts["n"] += 1
+        if replace_attempts["n"] == 1:
+            raise PermissionError("legacy (R,W) ACL")
+        orig_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _replace_once_perm_err)
+    healed_tok = http_auth.LocalAdminTokenManager.get_or_create_token()
+    assert healed_tok and replace_attempts["n"] == 2
+    monkeypatch.setattr(os, "replace", orig_replace)
 
     # Failure during get_or_create_token cleans up tmp file (including unlink OSError)
     http_auth.LocalAdminTokenManager.reset_for_tests()
@@ -741,6 +757,10 @@ def test_encrypted_file_vault_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_
     cv._EncryptedFileVault._restrict_file_permissions(perm_target)
 
     monkeypatch.setenv("USERNAME", "tester")
+    cv_icacls_calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **_kw: cv_icacls_calls.append(cmd))
+    cv._EncryptedFileVault._restrict_file_permissions(perm_target)
+    assert cv_icacls_calls and cv_icacls_calls[0][0] == "icacls" and "tester:(F)" in cv_icacls_calls[0]
     monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("sub fail")))
     cv._EncryptedFileVault._restrict_file_permissions(perm_target)
     monkeypatch.undo()
@@ -863,6 +883,20 @@ def test_encrypted_file_vault_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_
     with monkeypatch.context() as mp:
         mp.setattr(Path, "write_bytes", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("write tmp fail")))
         assert fv_store.save_store({"a": "b"}) is False
+
+    with monkeypatch.context() as mp:
+        orig_vault_replace = os.replace
+        vault_rep_attempts = {"n": 0}
+
+        def _vault_replace_perm_once(src: Any, dst: Any) -> None:
+            vault_rep_attempts["n"] += 1
+            if vault_rep_attempts["n"] == 1:
+                raise PermissionError("legacy vault (R,W) ACL")
+            orig_vault_replace(src, dst)
+
+        mp.setattr(os, "replace", _vault_replace_perm_once)
+        assert fv_store.save_store({"healed": "yes"}) is True
+        assert vault_rep_attempts["n"] == 2
 
     with monkeypatch.context() as mp:
         mp.setattr(os, "replace", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("replace fail")))

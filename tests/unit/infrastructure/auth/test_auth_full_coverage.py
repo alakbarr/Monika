@@ -846,6 +846,35 @@ def test_antigravity_bridge_paths_env_and_pid_branches(tmp_path: Path, monkeypat
     monkeypatch.setattr(ag_bridge, "_is_antigravity_bridge_pid", lambda _p: False)
     assert ag_bridge._kill_tracked_bridge_pid(sbx2) is False
 
+    # safe_unlink_private_file: PermissionError self-heal ok, retry OSError, and direct OSError
+    import monika.infrastructure.auth.antigravity_profiles as ag_profiles
+
+    heal_file = tmp_path / "heal.pid"
+    heal_file.write_text("1", encoding="utf-8")
+    orig_unlink = Path.unlink
+    unlink_state = {"calls": 0}
+    hardened: list[Path] = []
+    monkeypatch.setattr(ag_profiles, "harden_private_path", lambda p, **_kw: hardened.append(p))
+
+    def _perm_then_ok(self_p: Path, *args: Any, **kwargs: Any) -> None:
+        unlink_state["calls"] += 1
+        if unlink_state["calls"] == 1:
+            raise PermissionError("legacy (R,W) ACL")
+        orig_unlink(self_p, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", _perm_then_ok)
+    ag_bridge.safe_unlink_private_file(heal_file)
+    assert hardened == [heal_file] and not heal_file.exists()
+
+    stuck_file = tmp_path / "stuck.pid"
+    stuck_file.write_text("2", encoding="utf-8")
+    monkeypatch.setattr(Path, "unlink", lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError("locked")))
+    ag_bridge.safe_unlink_private_file(stuck_file)
+
+    monkeypatch.setattr(Path, "unlink", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("io err")))
+    ag_bridge.safe_unlink_private_file(stuck_file)
+    monkeypatch.setattr(Path, "unlink", orig_unlink)
+
     # _build_agy_clean_env & _build_bridge_process_env with empty extra key & agy_path=None
     monkeypatch.setenv("EMPTY_EXTRA", "")
     monkeypatch.setenv("NONEMPTY_EXTRA", "val1")

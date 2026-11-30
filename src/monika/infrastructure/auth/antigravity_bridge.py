@@ -423,6 +423,24 @@ def _wait_pid_exit(pid: int, timeout_sec: float = 3.0) -> None:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
 
+def safe_unlink_private_file(path: Path) -> None:
+    """Remove a private runtime file, self-healing legacy Windows read/write-only ACLs."""
+    try:
+        path.unlink(missing_ok=True)
+        return
+    except PermissionError:
+        from monika.infrastructure.auth.antigravity_profiles import harden_private_path
+
+        harden_private_path(path, is_dir=False)
+    except OSError as exc:
+        logger.debug("[Antigravity] Unable to unlink private file %s: %s", path, exc)
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("[Antigravity] Failed to unlink private file %s after ACL repair: %s", path, exc)
+
+
 def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
     """Terminate only a verified antigravity bridge process tracked in `.bridge.pid`."""
     run_dir = get_antigravity_run_dir()
@@ -438,7 +456,7 @@ def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
     try:
         pid = int(pid_path.read_text(encoding="utf-8").strip())
     except OSError, ValueError:
-        pid_path.unlink(missing_ok=True)
+        safe_unlink_private_file(pid_path)
         return False
 
     try:
@@ -450,7 +468,7 @@ def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
             _wait_pid_exit(pid, timeout_sec=3.0)
         return killed
     finally:
-        pid_path.unlink(missing_ok=True)
+        safe_unlink_private_file(pid_path)
 
 
 def _build_agy_clean_env(extra_keys: Iterable[str] = ()) -> dict[str, str]:

@@ -14062,6 +14062,7 @@
   - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings explicitly enable or actively reference the Antigravity provider.
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
   - `terminate_pid_tree(pid: int | None) -> bool`: Terminate a spawned process tree safely by PID.
+  - `safe_unlink_private_file(path: Path) -> None`: Remove a private runtime file, self-healing legacy Windows read/write-only ACLs.
 
 #### `antigravity_profiles.py` - *Isolated multi-profile storage, environment preparation, hygiene checks, and read-only SQLite outcome inspection.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_profiles.py`](src/monika/infrastructure/auth/antigravity_profiles.py)

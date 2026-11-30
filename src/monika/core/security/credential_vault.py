@@ -241,7 +241,7 @@ class _EncryptedFileVault:
             user = os.environ.get("USERNAME") or getpass.getuser()
             if user:
                 subprocess.run(
-                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(F)"],
                     capture_output=True,
                     check=False,
                     timeout=5,
@@ -430,7 +430,11 @@ class _EncryptedFileVault:
             tmp_path = self.vault_path.with_name(f"{self.vault_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             tmp_path.write_bytes(encrypted)
             self._restrict_file_permissions(tmp_path)
-            os.replace(tmp_path, self.vault_path)
+            try:
+                os.replace(tmp_path, self.vault_path)
+            except PermissionError:
+                self._restrict_file_permissions(self.vault_path)
+                os.replace(tmp_path, self.vault_path)
             return True
         except Exception as e:
             if tmp_path is not None and tmp_path.exists():

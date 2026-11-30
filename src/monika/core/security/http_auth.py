@@ -97,7 +97,7 @@ def _restrict_file_permissions(path: Path) -> None:
                         str(path),
                         "/inheritance:r",
                         "/grant:r",
-                        f"{username}:(R,W)",
+                        f"{username}:(F)",
                     ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
@@ -139,7 +139,11 @@ class LocalAdminTokenManager:
                     fh.write(token)
                     fh.flush()
                     os.fsync(fh.fileno())
-                os.replace(tmp_path, token_path)
+                try:
+                    os.replace(tmp_path, token_path)
+                except PermissionError:
+                    _restrict_file_permissions(token_path)
+                    os.replace(tmp_path, token_path)
                 _restrict_file_permissions(token_path)
             finally:
                 if tmp_path.exists():

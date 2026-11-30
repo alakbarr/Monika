@@ -62,7 +62,10 @@ from monika.infrastructure.auth.acp_protocol import (
     write_bridge_token,
 )
 from monika.infrastructure.auth.acp_worker import AntigravityACPWorker
-from monika.infrastructure.auth.antigravity_bridge import get_antigravity_run_dir
+from monika.infrastructure.auth.antigravity_bridge import (
+    get_antigravity_run_dir,
+    safe_unlink_private_file,
+)
 
 logger = logging.getLogger("monika.antigravity_bridge")
 
@@ -722,8 +725,8 @@ def main() -> int:
             _WORKER.shutdown()
             _POOL.shutdown_all()
         finally:
-            pid_path.unlink(missing_ok=True)
-            (run_dir / ".bridge_token").unlink(missing_ok=True)
+            safe_unlink_private_file(pid_path)
+            safe_unlink_private_file(run_dir / ".bridge_token")
 
     atexit.register(_cleanup)
     logger.info(
