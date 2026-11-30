@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, AsyncGenerator, Iterator, Optional, Union
 
 from dotenv import load_dotenv
 from sqlalchemy import text
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 _FAST_BUSY_TIMEOUT_MS: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
@@ -397,8 +398,9 @@ async def init_db() -> None:
                 alembic_cfg = Config(str(alembic_ini))
                 alembic_cfg.attributes["configure_logger"] = False
                 eng = engine if engine is not None else get_engine()
-                db_url = str(eng.url)
-                alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+                db_url = eng.url.render_as_string(hide_password=False) if isinstance(eng.url, URL) else str(eng.url)
+                alembic_cfg.attributes["sqlalchemy_url"] = db_url
+                alembic_cfg.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
                 await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
                 logger.info("Database schema synchronized to Alembic head successfully.")
             else:

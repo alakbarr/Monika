@@ -54,7 +54,7 @@ if url.startswith("postgresql://") and "+asyncpg" not in url:
 elif url.startswith("sqlite://") and "+aiosqlite" not in url:
     url = url.replace("sqlite://", "sqlite+aiosqlite://")
 
-config.set_main_option("sqlalchemy.url", url)
+config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
 
 def include_object(object, name, type_, reflected, compare_to):

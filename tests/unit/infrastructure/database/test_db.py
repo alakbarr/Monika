@@ -222,3 +222,113 @@ class TestDB:
         stub_engine = _PostgresStubEngine()
         await shrink_sqlite_memory(target_engine=stub_engine)
         assert stub_engine.connect_calls == 0
+
+    @pytest.mark.asyncio
+    async def test_init_db_operational_alembic_preserves_postgres_password(self):
+        from sqlalchemy.engine import make_url
+
+        pg_url = "postgresql+asyncpg://postgres:s3cr3t%40p%25ss@localhost:5432/market_intelligence"
+        pg_engine = create_async_engine(pg_url)
+        captured_cfg = {}
+
+        def _capture_upgrade(alembic_cfg, revision: str) -> None:
+            captured_cfg["revision"] = revision
+            captured_cfg["attr_url"] = alembic_cfg.attributes.get("sqlalchemy_url")
+            captured_cfg["option_url"] = alembic_cfg.get_main_option("sqlalchemy.url")
+
+        try:
+            with (
+                patch.object(db_mod, "is_running_under_test_suite", return_value=False),
+                patch.object(db_mod, "engine", pg_engine),
+                patch("alembic.command.upgrade", side_effect=_capture_upgrade),
+            ):
+                await init_db()
+
+            assert captured_cfg["revision"] == "head"
+            assert captured_cfg["attr_url"] == pg_url
+            assert captured_cfg["option_url"] == pg_url
+            assert "***" not in captured_cfg["option_url"]
+            assert make_url(captured_cfg["option_url"]).password == "s3cr3t@p%ss"
+        finally:
+            await pg_engine.dispose()
+
+    def test_migrations_env_preserves_percent_encoded_postgres_password(self, monkeypatch):
+        from alembic.config import Config
+        from sqlalchemy.engine import make_url
+
+        repo = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
+        env_py = repo / "src" / "monika" / "infrastructure" / "database" / "migrations" / "env.py"
+        raw_pg_url = "postgresql://postgres:s3cr3t%40p%25ss@localhost:5432/market_intelligence"
+        expected_async_url = "postgresql+asyncpg://postgres:s3cr3t%40p%25ss@localhost:5432/market_intelligence"
+
+        cfg = Config(str(repo / "alembic.ini"))
+        cfg.attributes["configure_logger"] = False
+        monkeypatch.setenv("TEST_DATABASE_URL", raw_pg_url)
+
+        captured_offline: dict[str, object] = {}
+
+        def _capture_configure(**kwargs) -> None:
+            captured_offline.update(kwargs)
+
+        with (
+            patch("alembic.context.config", cfg, create=True),
+            patch("alembic.context.is_offline_mode", return_value=True, create=True),
+            patch("alembic.context.configure", side_effect=_capture_configure, create=True),
+            patch("alembic.context.begin_transaction", create=True),
+            patch("alembic.context.run_migrations", create=True),
+        ):
+            ns: dict[str, object] = {"__file__": str(env_py), "__name__": "alembic_env_pg_password_test"}
+            exec(compile(env_py.read_text(encoding="utf-8"), str(env_py), "exec"), ns)
+
+        assert captured_offline["url"] == expected_async_url
+        assert cfg.get_section(cfg.config_ini_section, {})["sqlalchemy.url"] == expected_async_url
+        assert make_url(str(captured_offline["url"])).password == "s3cr3t@p%ss"
+
+    @pytest.mark.asyncio
+    async def test_init_db_operational_alembic_runs_env_with_unmasked_postgres_url(self, monkeypatch):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+
+        from sqlalchemy.engine import make_url
+
+        pg_url = "postgresql+asyncpg://postgres:s3cr3t%40p%25ss@localhost:5432/market_intelligence"
+        pg_engine = create_async_engine(pg_url)
+        captured_engine_cfg: dict[str, object] = {}
+
+        class _FakePgConn:
+            def in_transaction(self) -> bool:
+                return False
+
+            async def run_sync(self, _fn) -> None:
+                return None
+
+        class _FakePgConnectable:
+            dialect = SimpleNamespace(name="postgresql")
+            sync_engine = object()
+
+            @asynccontextmanager
+            async def connect(self):
+                yield _FakePgConn()
+
+            async def dispose(self) -> None:
+                return None
+
+        def _fake_async_engine_from_config(configuration, **_kwargs):
+            captured_engine_cfg.update(configuration)
+            return _FakePgConnectable()
+
+        monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+        try:
+            with (
+                patch.object(db_mod, "is_running_under_test_suite", return_value=False),
+                patch.object(db_mod, "engine", pg_engine),
+                patch("sqlalchemy.ext.asyncio.async_engine_from_config", side_effect=_fake_async_engine_from_config),
+            ):
+                await init_db()
+
+            passed_url = str(captured_engine_cfg["sqlalchemy.url"])
+            assert passed_url == pg_url
+            assert "***" not in passed_url
+            assert make_url(passed_url).password == "s3cr3t@p%ss"
+        finally:
+            await pg_engine.dispose()
