@@ -1689,6 +1689,7 @@
   - `is_equity_market_closed(dt: datetime) -> bool`: Cek apakah sesi reguler saham AS (NYSE/NASDAQ: 09:30 - 16:00 America/New_York) sedang tutup,
   - `is_forex_market_closed(dt: datetime) -> bool`: Cek apakah pasar Forex/Komoditas sedang tutup (Weekend).
   - `is_market_reopen_window(dt: datetime) -> bool`: Jendela pembukaan kembali pasar Forex (Minggu 22:00 UTC - Senin 04:00 UTC).
+  - `is_regional_index_market_closed(symbol: str, dt: datetime) -> bool`: Return True when a cash-hours regional index CFD (EU50, FR40, HK50) is outside its active session.
 
 #### `tool_response_validator.py`
 - **Path**: [`src/monika/core/validation/tool_response_validator.py`](src/monika/core/validation/tool_response_validator.py)
@@ -15073,6 +15074,7 @@
 - **Classes**:
   - `class EIAInventoryFetcher`: Mengambil data inventaris minyak mentah komersial AS (series WCESTUS1).
     - `__init__(session: AsyncSession)`
+    - `async is_stale() -> bool` - *Return True when cached EIA inventory snapshot is missing or older than max_age_days.*
     - `async fetch() -> dict`
 
 #### `fear_greed.py` - *Fetcher Fear & Greed Index dari API alternative.me.*
