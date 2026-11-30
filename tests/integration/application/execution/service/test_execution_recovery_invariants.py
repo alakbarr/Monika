@@ -483,6 +483,29 @@ async def test_flash_crash_cycle_scheduler_state_cache_cron_and_alpha_gates(
     )
     assert cls_res is None
     assert "timed out" in err_msg.lower()
+
+    # Strategy synthesis must compile real Unicode strategy files (e.g. '±' U+00B1 in alpha_xauusd_78210e.py)
+    # through the isolated UTF-8 subprocess sandbox without Windows cp1252 UnicodeDecodeError.
+    from monika.core.paths import get_repo_root
+
+    alpha_path = (
+        get_repo_root()
+        / "src"
+        / "monika"
+        / "application"
+        / "analysis"
+        / "strategies"
+        / "synthesized"
+        / "alpha_xauusd_78210e.py"
+    )
+    alpha_src = alpha_path.read_text(encoding="utf-8")
+    assert "±" in alpha_src
+    compiled_cls, compile_err = synth.compile_strategy_class_detailed(
+        alpha_src,
+        "SynthesizedStrategy_alpha_xauusd_78210e",
+    )
+    assert compiled_cls is not None, f"Expected Unicode strategy to compile cleanly, got: {compile_err}"
+    assert compiled_cls.strategy_id == "alpha_xauusd_78210e"
     await engine.dispose()
 
 

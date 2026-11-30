@@ -790,12 +790,9 @@ Monika/
 │       │   │   │       ├── plugin.yaml
 │       │   │   │       └── scalping_pipeline.py
 │       │   │   ├── brokers/
-│       │   │   │   ├── mt5_local/
-│       │   │   │   │   ├── __init__.py
-│       │   │   │   │   ├── mt5_plugin.py
-│       │   │   │   │   └── plugin.yaml
-│       │   │   │   └── paper_trading/
+│       │   │   │   └── mt5_local/
 │       │   │   │       ├── __init__.py
+│       │   │   │       ├── mt5_plugin.py
 │       │   │   │       └── plugin.yaml
 │       │   │   ├── engine/
 │       │   │   │   ├── __init__.py
@@ -3346,6 +3343,7 @@ Monika/
 │   │   │   │   ├── test_data_validator.py
 │   │   │   │   └── test_validation_full_coverage.py
 │   │   │   ├── test_bulkhead_isolation.py
+│   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_root_wiring_full_coverage.py
 │   │   │   ├── test_wave0_cold_start_and_caching.py
 │   │   │   ├── test_wave1_optimizations.py
@@ -3823,11 +3821,12 @@ Monika/
 │   │   │   │   └── test_zai_provider.py
 │   │   │   ├── sandboxes/
 │   │   │   │   └── test_sandboxes_full_coverage.py
-│   │   │   └── storage/
-│   │   │       ├── test_ledger_concurrency.py
-│   │   │       ├── test_pending_action.py
-│   │   │       ├── test_spill_store.py
-│   │   │       └── test_storage_full_coverage.py
+│   │   │   ├── storage/
+│   │   │   │   ├── test_ledger_concurrency.py
+│   │   │   │   ├── test_pending_action.py
+│   │   │   │   ├── test_spill_store.py
+│   │   │   │   └── test_storage_full_coverage.py
+│   │   │   └── test_data_integrity_infra_remediation.py
 │   │   ├── interfaces/
 │   │   │   ├── cli/
 │   │   │   │   ├── test_analysis_tree.py
@@ -4148,4 +4147,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 443 | **Total Tracked Files**: 3674
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3674

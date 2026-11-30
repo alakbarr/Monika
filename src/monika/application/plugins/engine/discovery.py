@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+from pathlib import Path
 import sys
 from typing import Any, List
 
@@ -152,6 +153,46 @@ def discover_entrypoints(self) -> List[TradingPlugin]:
     return discovered
 
 
+def _resolve_runtime_settings(engine: Any) -> dict[str, Any] | None:
+    """Return runtime settings dict from the engine container if registered."""
+    container = getattr(engine, "container", None)
+    cfg = container.get("settings") if container is not None and hasattr(container, "get") else None
+    return cfg if isinstance(cfg, dict) else None
+
+
+def _verify_directory_plugin_module(
+    engine: Any,
+    *,
+    pid: str,
+    version: str,
+    raw: dict[str, Any],
+    root: str,
+    root_resolved: Path,
+    mod_file: str,
+    is_trusted_builtin: bool,
+) -> Path:
+    """Verify path containment and supply-chain quarantine policy before importing a plugin module."""
+    mod_resolved = Path(mod_file).resolve()
+    if not mod_resolved.is_relative_to(root_resolved):
+        raise ValueError(f"Plugin '{pid}' entrypoint '{mod_file}' escapes plugin directory '{root}'")
+
+    has_explicit_pin = bool(raw.get("sha256") or raw.get("release_date"))
+    if not is_trusted_builtin or has_explicit_pin:
+        from monika.application.plugins.engine.installer import SupplyChainQuarantine
+
+        q_verdict = SupplyChainQuarantine(settings=_resolve_runtime_settings(engine)).evaluate_package(
+            pid,
+            version,
+            release_date=raw.get("release_date"),
+            package_bytes=mod_resolved.read_bytes(),
+            expected_sha256=raw.get("sha256"),
+            require_integrity=not is_trusted_builtin,
+        )
+        if not q_verdict.allowed:
+            raise ValueError(f"Plugin '{pid}' quarantine blocked: {q_verdict.reason}")
+    return mod_resolved
+
+
 def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
     """
     Scan a local directory for `plugin.yaml` manifests and instantiate plugins.
@@ -166,7 +207,12 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
         if "plugin.yaml" in files:
             manifest_path = os.path.join(root, "plugin.yaml")
             try:
-                with open(manifest_path, "r", encoding="utf-8") as f:
+                root_resolved = Path(root).resolve()
+                manifest_resolved = Path(manifest_path).resolve()
+                if not manifest_resolved.is_relative_to(root_resolved):
+                    raise ValueError(f"Plugin manifest '{manifest_path}' escapes plugin directory '{root}'")
+
+                with open(manifest_resolved, "r", encoding="utf-8") as f:
                     raw = yaml.safe_load(f) or {}
 
                 pid = raw.get("id") or raw.get("name") or os.path.basename(root)
@@ -192,12 +238,10 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
 
                 desc = raw.get("description", "")
                 author = raw.get("author")
-                from pathlib import Path
-
-                root_resolved = Path(root).resolve()
                 builtin_plugins_root = Path(__file__).resolve().parents[1]
                 is_trusted_builtin = root_resolved.is_relative_to(builtin_plugins_root)
                 is_core = bool(raw.get("is_core", False)) if is_trusted_builtin else False
+                origin = PluginOrigin.BUILTIN if is_trusted_builtin else PluginOrigin.LOCAL_DIRECTORY
                 deps = raw.get("dependencies", [])
                 conflicts = raw.get("conflicts", [])
                 req_pkgs = raw.get("required_packages", [])
@@ -209,14 +253,13 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                     category=category,
                     description=desc,
                     author=author,
-                    origin=PluginOrigin.LOCAL_DIRECTORY,
+                    origin=origin,
                     is_core=is_core,
                     dependencies=deps,
                     conflicts=conflicts,
                     required_packages=req_pkgs,
                 )
 
-                from monika.application.plugins.engine.installer import SupplyChainQuarantine
                 from monika.application.plugins.manifest import PluginManifest
 
                 manifest_payload = dict(raw)
@@ -244,27 +287,28 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                         mod_file = os.path.join(root, f"{mod_part}.py")
 
                     if os.path.isfile(mod_file):
-                        mod_resolved = Path(mod_file).resolve()
-                        if not mod_resolved.is_relative_to(root_resolved):
-                            raise ValueError(
-                                f"Plugin '{pid}' entrypoint '{mod_file}' escapes plugin directory '{root}'"
-                            )
-                        if not is_core:
-                            q_verdict = SupplyChainQuarantine().evaluate_package(
-                                pid,
-                                version,
-                                release_date=raw.get("release_date"),
-                                package_bytes=mod_resolved.read_bytes(),
-                                expected_sha256=raw.get("sha256"),
-                            )
-                            if not q_verdict.allowed:
-                                raise ValueError(f"Plugin '{pid}' quarantine blocked: {q_verdict.reason}")
+                        mod_resolved = _verify_directory_plugin_module(
+                            self,
+                            pid=str(pid),
+                            version=version,
+                            raw=raw,
+                            root=root,
+                            root_resolved=root_resolved,
+                            mod_file=mod_file,
+                            is_trusted_builtin=is_trusted_builtin,
+                        )
                         spec = importlib.util.spec_from_file_location(f"plugin_{pid}", str(mod_resolved))
                         if spec and spec.loader:
                             mod = importlib.util.module_from_spec(spec)
                             sys.modules[f"plugin_{pid}"] = mod
                             spec.loader.exec_module(mod)
                             target = getattr(mod, cls_part, None)
+                            if target is None:
+                                logger.warning(
+                                    f"[PluginEngine] Plugin '{pid}' entrypoint symbol '{cls_part}' not found in '{mod_file}'"
+                                )
+                    else:
+                        logger.warning(f"[PluginEngine] Plugin '{pid}' entrypoint file not found: '{mod_file}'")
                 else:
                     init_file = os.path.join(root, "__init__.py")
                     named_file = os.path.join(root, f"{pid}.py")
@@ -272,19 +316,16 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                         init_file if os.path.isfile(init_file) else (named_file if os.path.isfile(named_file) else None)
                     )
                     if mod_file:
-                        mod_resolved = Path(mod_file).resolve()
-                        if not mod_resolved.is_relative_to(root_resolved):
-                            raise ValueError(f"Plugin '{pid}' path '{mod_file}' escapes plugin directory")
-                        if not is_core:
-                            q_verdict = SupplyChainQuarantine().evaluate_package(
-                                pid,
-                                version,
-                                release_date=raw.get("release_date"),
-                                package_bytes=mod_resolved.read_bytes(),
-                                expected_sha256=raw.get("sha256"),
-                            )
-                            if not q_verdict.allowed:
-                                raise ValueError(f"Plugin '{pid}' quarantine blocked: {q_verdict.reason}")
+                        mod_resolved = _verify_directory_plugin_module(
+                            self,
+                            pid=str(pid),
+                            version=version,
+                            raw=raw,
+                            root=root,
+                            root_resolved=root_resolved,
+                            mod_file=mod_file,
+                            is_trusted_builtin=is_trusted_builtin,
+                        )
                         spec = importlib.util.spec_from_file_location(f"plugin_{pid}", str(mod_resolved))
                         if spec and spec.loader:
                             mod = importlib.util.module_from_spec(spec)

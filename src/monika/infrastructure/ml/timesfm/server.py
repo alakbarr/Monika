@@ -31,6 +31,7 @@ class _StoppableServer(Protocol):
     should_exit: bool
 
 
+from monika.infrastructure.ml.timesfm.quantiles import build_past_only_covariates_matrix
 from monika.infrastructure.ml.timesfm.sidecar import get_timesfm_run_dir
 
 logger = logging.getLogger("TimesFMSidecar")
@@ -204,9 +205,9 @@ def predict(req: PredictRequest) -> PredictResponse:
                     "horizon": req.horizon,
                     "return_quantiles": req.return_quantiles,
                 }
-                if req.past_only_covariates:
-                    cov_dict = {k: np.asarray(v, dtype=np.float64) for k, v in req.past_only_covariates.items()}
-                    kwargs["past_only_covariates"] = cov_dict
+                cov_matrix = build_past_only_covariates_matrix(req.past_only_covariates, len(ctx_arr))
+                if cov_matrix is not None:
+                    kwargs["past_only_covariates"] = cov_matrix
 
                 try:
                     out = _model.predict(**kwargs)

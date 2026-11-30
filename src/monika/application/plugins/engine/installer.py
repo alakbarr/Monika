@@ -162,6 +162,7 @@ def validate_package_spec(
     package_bytes: Optional[bytes] = None,
     require_catalog: bool = True,
     require_integrity: bool = True,
+    settings: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, str]:
     """
     Validate that a package specification string is safe for execution via pip.
@@ -200,7 +201,7 @@ def validate_package_spec(
         )
 
     pkg_name, pkg_ver = _extract_pkg_name_and_version(spec_clean)
-    quarantine = SupplyChainQuarantine()
+    quarantine = SupplyChainQuarantine(settings=settings)
     typo_match = quarantine.check_typosquatting(pkg_name)
     if typo_match is not None:
         target_lib, score = typo_match

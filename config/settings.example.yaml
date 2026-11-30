@@ -270,7 +270,7 @@ trading:
     mode: sidecar
     autospawn: true
     sidecar_url: "http://127.0.0.1:8002"
-    sidecar_timeout: 3.0
+    sidecar_timeout: 15.0
     device: cpu
     model_id: google/timesfm-3.0-pytorch
     context_length: 512

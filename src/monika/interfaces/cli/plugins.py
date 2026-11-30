@@ -83,10 +83,16 @@ def _create_engine(settings: Optional[dict] = None) -> PluginEngine:
     plugins_cfg = cfg.get("plugins", {})
     auto_dirs = plugins_cfg.get("directories", ["plugins", "custom_plugins"])
     repo_root = str(get_repo_root())
-    for d in auto_dirs:
-        import os
+    import os
 
-        abs_d = d if os.path.isabs(d) else os.path.join(repo_root, d)
+    builtin_dir = os.path.join(repo_root, "src", "monika", "application", "plugins")
+    candidate_dirs = [builtin_dir, *[d if os.path.isabs(d) else os.path.join(repo_root, d) for d in auto_dirs]]
+    seen_dirs: set[str] = set()
+    for abs_d in candidate_dirs:
+        norm_d = os.path.normcase(os.path.abspath(abs_d))
+        if norm_d in seen_dirs:
+            continue
+        seen_dirs.add(norm_d)
         for dir_plugin in engine.discover_directory_plugins(abs_d):
             engine.register_plugin_instance(dir_plugin)
 

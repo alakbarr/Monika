@@ -68,7 +68,7 @@ def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8002", tim
 
 def ensure_timesfm_sidecar_running(
     sidecar_url: str = "http://127.0.0.1:8002",
-    wait_seconds: float = 5.0,
+    wait_seconds: float = 15.0,
     device: str = "cpu",
     model_id: str = "google/timesfm-3.0-pytorch",
     force_in_test: bool = False,
@@ -143,6 +143,11 @@ def ensure_timesfm_sidecar_running(
         logger.info(f"[TimesFMEngine] Auto-spawning TimesFM 3.0 Sidecar in background (parent_pid={current_pid})...")
 
         try:
+            spawn_env = dict(os.environ)
+            src_root = str(repo_root / "src")
+            existing_pp = spawn_env.get("PYTHONPATH", "")
+            spawn_env["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
+            spawn_env["PYTHONUTF8"] = "1"
             if os.name == "nt":
                 create_new_process_group = 0x00000200
                 detached_process = 0x00000008
@@ -153,6 +158,7 @@ def ensure_timesfm_sidecar_running(
                     stderr=subprocess.DEVNULL,
                     stdin=subprocess.DEVNULL,
                     cwd=str(repo_root),
+                    env=spawn_env,
                 )
             else:
                 subprocess.Popen(
@@ -162,6 +168,7 @@ def ensure_timesfm_sidecar_running(
                     stdin=subprocess.DEVNULL,
                     start_new_session=True,
                     cwd=str(repo_root),
+                    env=spawn_env,
                 )
 
             start_wait = time.perf_counter()
@@ -200,8 +207,11 @@ async def predict_via_sidecar_http(
     }
     if covariates:
         covar_dict = {
-            col: [float(v) for v in s.dropna().astype(float)] for col, s in covariates.items() if col != "timestamp"
+            col: [float(v) for v in s.astype(float).ffill().bfill().dropna()]
+            for col, s in covariates.items()
+            if col != "timestamp"
         }
+        covar_dict = {col: vals for col, vals in covar_dict.items() if vals}
         if covar_dict:
             payload["past_only_covariates"] = covar_dict
 
@@ -228,8 +238,10 @@ async def predict_via_sidecar_http(
             else:
                 text_err = await resp.text()
                 logger.warning(f"[TimesFMEngine] Sidecar returned status {resp.status}: {text_err}")
+    except TimeoutError:
+        logger.warning(f"[TimesFMEngine] Sidecar request timed out after {sidecar_timeout:.1f}s ({url}).")
     except Exception as e:
-        logger.debug(f"[TimesFMEngine] Sidecar request failed: {e}.")
+        logger.warning(f"[TimesFMEngine] Sidecar request failed ({type(e).__name__}: {e}) [{url}].")
     return None
 
 

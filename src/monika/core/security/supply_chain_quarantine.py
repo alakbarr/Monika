@@ -18,7 +18,7 @@ import difflib
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,7 @@ class SupplyChainQuarantine:
         self,
         package_name: str,
         version: str,
-        release_date: datetime | str | None = None,
+        release_date: datetime | date | str | None = None,
         package_bytes: bytes | None = None,
         expected_sha256: str | None = None,
         *,
@@ -160,6 +160,8 @@ class SupplyChainQuarantine:
                     )
             elif isinstance(release_date, datetime):
                 rel_dt = release_date
+            elif isinstance(release_date, date):
+                rel_dt = datetime(release_date.year, release_date.month, release_date.day, tzinfo=UTC)
             else:
                 return QuarantineVerdict(
                     package_name=package_name,

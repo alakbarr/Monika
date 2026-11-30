@@ -543,7 +543,7 @@ class TimesFMConfig(SubscriptableConfig):
     mode: str = "sidecar"
     autospawn: bool = True
     sidecar_url: str = "http://127.0.0.1:8002"
-    sidecar_timeout: float = Field(default=3.0, gt=0.0)
+    sidecar_timeout: float = Field(default=15.0, gt=0.0)
     device: str = "cpu"
     model_id: str = "google/timesfm-3.0-pytorch"
     context_length: int = Field(default=512, ge=16)

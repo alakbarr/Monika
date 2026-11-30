@@ -5,7 +5,7 @@
 """TimesFM quantile analytics and explicit opt-in statistical GARCH synthesis."""
 
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import numpy as np
 import pandas as pd
@@ -133,4 +133,33 @@ def generate_statistical_quantiles(
     return quantiles
 
 
-__all__ = ["compute_metrics_from_quantiles", "generate_statistical_quantiles"]
+def build_past_only_covariates_matrix(
+    covariates: Optional[Mapping[str, Any]],
+    context_len: int,
+) -> Optional[np.ndarray]:
+    """Convert named covariate series into a 2D (num_covariates, context_len) float64 array for TimesFM 3.0."""
+    if not covariates or context_len <= 0:
+        return None
+    rows: List[np.ndarray] = []
+    for col, raw in covariates.items():
+        if col == "timestamp":
+            continue
+        arr = np.asarray(raw, dtype=np.float64).ravel()
+        arr = arr[np.isfinite(arr)]
+        if arr.size == 0:
+            continue
+        if arr.size > context_len:
+            arr = arr[-context_len:]
+        elif arr.size < context_len:
+            arr = np.pad(arr, (context_len - arr.size, 0), mode="edge")
+        rows.append(arr)
+    if not rows:
+        return None
+    return np.stack(rows, axis=0)
+
+
+__all__ = [
+    "build_past_only_covariates_matrix",
+    "compute_metrics_from_quantiles",
+    "generate_statistical_quantiles",
+]

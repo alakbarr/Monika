@@ -7,6 +7,7 @@ Plugin Manifest Definition & Schema Validation.
 Defines metadata, dependencies, custom tools, and 12 lifecycle hook endpoints.
 """
 
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
@@ -49,10 +50,15 @@ class PluginManifest(BaseModel):
     description: str = ""
     author: Optional[str] = None
     enabled: bool = True
+    is_core: bool = False
+    package: Optional[str] = None
     entrypoint: Optional[str] = None
     dependencies: List[str] = Field(default_factory=list)
     conflicts: List[str] = Field(default_factory=list)
+    required_packages: List[str] = Field(default_factory=list)
     capabilities: List[str] = Field(default_factory=list)
+    sha256: Optional[str] = None
+    release_date: Optional[Union[str, date, datetime]] = None
     hooks: Union[Dict[str, str], List[str]] = Field(default_factory=dict)
     tools: List[Dict[str, Any]] = Field(default_factory=list)
     config: Dict[str, Any] = Field(default_factory=dict)

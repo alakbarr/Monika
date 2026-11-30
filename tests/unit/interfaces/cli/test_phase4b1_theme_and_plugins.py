@@ -186,7 +186,16 @@ def test_plugins_cli_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     monkeypatch.setattr(
         plugins_mod,
         "load_all_config",
-        lambda: {"plugins": {"directories": [str(tmp_path / "abs_p"), "rel_p"]}},
+        lambda: {
+            "plugins": {
+                "directories": [
+                    str(tmp_path / "abs_p"),
+                    "rel_p",
+                    "rel_p",
+                    str(tmp_path / "src" / "monika" / "application" / "plugins"),
+                ]
+            }
+        },
     )
 
     assert plugins_mod.handle_plugin_command(SimpleNamespace(plugin_action="list")) == 0

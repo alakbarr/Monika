@@ -99,11 +99,13 @@ def compile_strategy_class_detailed(
         sandbox_harness = (
             "import sys\n"
             "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
-            "code_src = sys.stdin.read()\n"
+            "code_src = sys.stdin.buffer.read().decode('utf-8')\n"
             "ns = {'EdgeStrategy': EdgeStrategy, 'EdgeSignal': EdgeSignal}\n"
             "exec(compile(code_src, '<synthesized_sandbox>', 'exec'), ns)\n"
         )
         env_sub = dict(os.environ)
+        env_sub["PYTHONUTF8"] = "1"
+        env_sub["PYTHONIOENCODING"] = "utf-8"
         src_root = str(get_repo_root() / "src")
         existing_pp = env_sub.get("PYTHONPATH", "")
         env_sub["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
@@ -112,6 +114,8 @@ def compile_strategy_class_detailed(
                 [sys.executable, "-c", sandbox_harness],
                 input=code_str,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 capture_output=True,
                 timeout=12.0,
                 env=env_sub,

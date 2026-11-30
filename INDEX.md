@@ -104,7 +104,6 @@
 - [`src/monika/application/plugins/analysis_pipelines/macro_to_asset`](#folder-srcmonikaapplicationpluginsanalysispipelinesmacrotoasset)
 - [`src/monika/application/plugins/analysis_pipelines/technical_scalping`](#folder-srcmonikaapplicationpluginsanalysispipelinestechnicalscalping)
 - [`src/monika/application/plugins/brokers/mt5_local`](#folder-srcmonikaapplicationpluginsbrokersmt5local)
-- [`src/monika/application/plugins/brokers/paper_trading`](#folder-srcmonikaapplicationpluginsbrokerspapertrading)
 - [`src/monika/application/plugins/engine`](#folder-srcmonikaapplicationpluginsengine)
 - [`src/monika/application/protocol`](#folder-srcmonikaapplicationprotocol)
 - [`src/monika/application/scheduler`](#folder-srcmonikaapplicationscheduler)
@@ -1284,7 +1283,7 @@
   - `class SupplyChainQuarantine`: Enforces supply chain security and quarantine rules for plugins and dynamically loaded modules.
     - `__init__(quarantine_days: int | None, allowlist: set[str] | None, critical_libraries: set[str] | None, ...)`
     - `check_typosquatting(package_name: str) -> tuple[str, float] | None` - *Calculates string similarity against core libraries.*
-    - `evaluate_package(package_name: str, version: str, release_date: datetime | str | None, ...) -> QuarantineVerdict` - *Evaluates a package against quarantine rules, hash integrity, and typosquatting.*
+    - `evaluate_package(package_name: str, version: str, release_date: datetime | date | str | None, ...) -> QuarantineVerdict` - *Evaluates a package against quarantine rules, hash integrity, and typosquatting.*
 
 #### `terminal_guard.py` - *Production Terminal & Host Execution Safety Guard.*
 - **Path**: [`src/monika/core/security/terminal_guard.py`](src/monika/core/security/terminal_guard.py)
@@ -12160,11 +12159,6 @@
     - `async close_position(ticket: int, lots: Optional[float]) -> Dict[str, Any]`
     - `async close_all_positions(comment: str) -> Dict[str, Any]`
 
-### Folder: `src/monika/application/plugins/brokers/paper_trading` <a id="folder-srcmonikaapplicationpluginsbrokerspapertrading"></a>
-
-#### `__init__.py` - *Paper Trading Broker Plugin package.*
-- **Path**: [`src/monika/application/plugins/brokers/paper_trading/__init__.py`](src/monika/application/plugins/brokers/paper_trading/__init__.py)
-
 ### Folder: `src/monika/application/plugins/engine` <a id="folder-srcmonikaapplicationpluginsengine"></a>
 
 #### `__init__.py` - *Monika Plugin Microkernel Engine.*
@@ -17307,6 +17301,7 @@
 - **Top-Level Functions**:
   - `compute_metrics_from_quantiles(quantiles: Dict[str, List[float]], baseline_atr: float, current_price: float) -> Dict[str, Any]`: Compute expected range, quantile skew, volatility expansion ratio, and reachability envelope.
   - `generate_statistical_quantiles(target_df: pd.DataFrame, covariates: Optional[Dict[str, pd.Series]], horizon_steps: int, ...) -> Dict[str, List[float]]`: Multivariate statistical quantile generator (Empirical GARCH/Jump-Diffusion).
+  - `build_past_only_covariates_matrix(covariates: Optional[Mapping[str, Any]], context_len: int) -> Optional[np.ndarray]`: Convert named covariate series into a 2D (num_covariates, context_len) float64 array for TimesFM 3.0.
 
 #### `repository.py` - *Database persistence and historical series queries for TimesFM 3.0 forecasts.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/repository.py`](src/monika/infrastructure/ml/timesfm/repository.py)

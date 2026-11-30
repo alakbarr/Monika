@@ -11,6 +11,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from monika.infrastructure.ml.timesfm.quantiles import build_past_only_covariates_matrix
+
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
 
@@ -51,12 +53,9 @@ async def run_in_process_inference(
                 "horizon": horizon_steps,
                 "return_quantiles": True,
             }
-            if isinstance(covariates, dict) and covariates:
-                covar_dict = {
-                    col: s.astype(float).to_numpy(dtype=float) for col, s in covariates.items() if col != "timestamp"
-                }
-                if covar_dict:
-                    predict_kwargs["past_only_covariates"] = covar_dict
+            cov_matrix = build_past_only_covariates_matrix(covariates, len(input_ts))
+            if cov_matrix is not None:
+                predict_kwargs["past_only_covariates"] = cov_matrix
 
             try:
                 output = await asyncio.to_thread(predict_fn, **predict_kwargs)

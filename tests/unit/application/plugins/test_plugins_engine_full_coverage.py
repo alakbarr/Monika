@@ -1534,3 +1534,140 @@ async def test_engine_discovery_and_wiring_edge_branches_full_coverage(
     assert await eng2.initialize({"plugins": {"auto_discovery": {"enabled": False}}}) is False
     monkeypatch.undo()
     PluginEngine.reset()
+
+
+def test_discovery_builtin_trust_boundary_quarantine_days_and_missing_symbol(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    import hashlib
+    from monika.application.plugins.engine import discovery, installer
+    from monika.application.plugins.engine.contract import PluginOrigin
+
+    # 1. Built-in non-core plugin (technical_scalping) loads with origin=BUILTIN, is_core=False, zero warnings
+    PluginEngine.reset()
+    c_builtin = ServiceContainer()
+    c_builtin.register("settings", {"security": {"quarantine_days": 30}})
+    eng = PluginEngine(container=c_builtin, event_bus=EventBus())
+    builtin_dir = Path(discovery.__file__).resolve().parents[1]
+    with caplog.at_level("WARNING", logger="TradingAgent.Harness.Engine"):
+        discovered = eng.discover_directory_plugins(str(builtin_dir))
+    ids = {p.metadata.id for p in discovered}
+    assert {"macro_to_asset", "technical_scalping", "mt5_local"}.issubset(ids)
+    assert eng.plugins["technical_scalping"].metadata.origin == PluginOrigin.BUILTIN
+    assert eng.plugins["technical_scalping"].metadata.is_core is False
+    assert not any("quarantine blocked" in r.message for r in caplog.records)
+
+    # 2. Built-in plugin with explicit tampered sha256 pin is still blocked fail-closed
+    orig_is_rel = Path.is_relative_to
+    fake_builtin_root = tmp_path / "fake_builtin"
+    d_tampered = fake_builtin_root / "tampered_builtin"
+    d_tampered.mkdir(parents=True)
+    (d_tampered / "mod.py").write_bytes(b"def register(ctx): return None\n")
+    (d_tampered / "plugin.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": "tampered_builtin",
+                "name": "Tampered Builtin",
+                "version": "1.0.0",
+                "is_core": False,
+                "entrypoint": "mod:register",
+                "sha256": "0" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Also test missing entrypoint symbol warning on trusted builtin
+    d_miss_sym = fake_builtin_root / "miss_sym_builtin"
+    d_miss_sym.mkdir(parents=True)
+    (d_miss_sym / "mod.py").write_bytes(b"VALUE = 1\n")
+    (d_miss_sym / "plugin.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": "miss_sym_builtin",
+                "name": "Missing Symbol",
+                "version": "1.0.0",
+                "is_core": False,
+                "entrypoint": "mod:MissingClass",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        Path,
+        "is_relative_to",
+        lambda self, other: (
+            True
+            if (
+                str(self).startswith(str(fake_builtin_root.resolve()))
+                and other == Path(discovery.__file__).resolve().parents[1]
+            )
+            else orig_is_rel(self, other)
+        ),
+    )
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="TradingAgent.Harness.Engine"):
+        res_fake_bi = eng.discover_directory_plugins(str(fake_builtin_root))
+    assert res_fake_bi == []
+    assert any("tampered_builtin" in r.message and "quarantine blocked" in r.message for r in caplog.records)
+    assert any("entrypoint symbol 'MissingClass' not found" in r.message for r in caplog.records)
+    monkeypatch.setattr(Path, "is_relative_to", orig_is_rel)
+
+    # 3. External directory plugin spoofing is_core=True still fails closed and honors settings security.quarantine_days=30
+    ext_root = tmp_path / "external_plugins"
+    d_spoof = ext_root / "spoof_core"
+    d_spoof.mkdir(parents=True)
+    spoof_code = b"def register(ctx): return None\n"
+    (d_spoof / "mod.py").write_bytes(spoof_code)
+    twenty_days_ago = (datetime.now(UTC) - timedelta(days=20)).date()
+    (d_spoof / "plugin.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": "spoof_core",
+                "name": "Spoof Core",
+                "version": "1.0.0",
+                "is_core": True,
+                "entrypoint": "mod:register",
+                "sha256": hashlib.sha256(spoof_code).hexdigest(),
+                "release_date": twenty_days_ago,
+            }
+        ),
+        encoding="utf-8",
+    )
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="TradingAgent.Harness.Engine"):
+        assert eng.discover_directory_plugins(str(ext_root)) == []
+    assert any("30-day quarantine" in r.message for r in caplog.records)
+
+    # Mature external plugin (>30 days) with YAML date passes and gets origin=LOCAL_DIRECTORY, is_core=False
+    forty_days_ago = (datetime.now(UTC) - timedelta(days=40)).date()
+    (d_spoof / "plugin.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": "spoof_core",
+                "name": "Spoof Core",
+                "version": "1.0.0",
+                "is_core": True,
+                "entrypoint": "mod:register",
+                "sha256": hashlib.sha256(spoof_code).hexdigest(),
+                "release_date": forty_days_ago,
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_ext_ok = eng.discover_directory_plugins(str(ext_root))
+    assert len(res_ext_ok) == 1
+    assert res_ext_ok[0].metadata.origin == PluginOrigin.LOCAL_DIRECTORY
+    assert res_ext_ok[0].metadata.is_core is False
+
+    # 4. installer.validate_package_spec honors settings.security.quarantine_days
+    ok_q30, err_q30 = installer.validate_package_spec(
+        "monika-plugin-custom==1.0.0",
+        release_date=twenty_days_ago,
+        expected_sha256=hashlib.sha256(spoof_code).hexdigest(),
+        package_bytes=spoof_code,
+        require_catalog=False,
+        settings={"security": {"quarantine_days": 30}},
+    )
+    assert ok_q30 is False and "30-day quarantine" in err_q30
+    PluginEngine.reset()

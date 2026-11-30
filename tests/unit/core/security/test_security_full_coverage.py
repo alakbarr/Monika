@@ -110,6 +110,13 @@ def test_supply_chain_quarantine_all_branches() -> None:
     v_bad_type = q.evaluate_package("safe_lib", "1.0.0", release_date=cast(Any, 12345))
     assert not v_bad_type.allowed and v_bad_type.status == "QUARANTINED"
 
+    v_bool_type = q.evaluate_package("safe_lib", "1.0.0", release_date=cast(Any, True))
+    assert not v_bool_type.allowed and v_bool_type.status == "QUARANTINED"
+
+    recent_date = (datetime.now(UTC) - timedelta(days=2)).date()
+    v_recent_date = q.evaluate_package("safe_lib", "1.0.0", release_date=recent_date)
+    assert not v_recent_date.allowed and v_recent_date.status == "QUARANTINED"
+
     recent_naive = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=2)
     v_recent = q.evaluate_package("safe_lib", "1.0.0", release_date=recent_naive)
     assert not v_recent.allowed and v_recent.status == "QUARANTINED"
@@ -136,6 +143,12 @@ def test_supply_chain_quarantine_all_branches() -> None:
         "safe_lib", "1.0.0", release_date=old_iso, package_bytes=payload, expected_sha256=digest
     )
     assert v_match.allowed and v_match.status == "CLEAN"
+
+    mature_date = (datetime.now(UTC) - timedelta(days=30)).date()
+    v_date_match = q.evaluate_package(
+        "safe_lib", "1.0.0", release_date=mature_date, package_bytes=payload, expected_sha256=digest
+    )
+    assert v_date_match.allowed and v_date_match.status == "CLEAN"
 
     v_no_date_req = q.evaluate_package("safe_lib", "1.0.0", expected_sha256=digest, require_integrity=True)
     assert not v_no_date_req.allowed and v_no_date_req.status == "QUARANTINED"

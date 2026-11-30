@@ -18,6 +18,7 @@ async def test_timesfm_engine_initialization():
     }
     engine = TimesFMEngine(settings)
     assert engine.enabled is True
+    assert engine.sidecar_timeout == 15.0
     assert engine.horizon_hours == 24
     assert engine.cache_ttl_hours == 8.0
 

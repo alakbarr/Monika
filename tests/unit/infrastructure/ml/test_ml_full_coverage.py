@@ -194,15 +194,27 @@ async def test_sidecar_and_in_process_all_branches(tmp_path: Path, monkeypatch: 
     with patch("monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", side_effect=_health_side_effect):
         assert sidecar_mod.ensure_timesfm_sidecar_running(force_in_test=True) is True
 
-    # Non-nt Popen & wait timeout returning False, plus Popen exception
+    # Non-nt Popen & wait timeout returning False (both PYTHONPATH unset and set), plus Popen exception
     sidecar_mod._LAST_SIDECAR_SPAWN_TS = 0.0
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     with (
         patch("monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", return_value=False),
         patch.object(sidecar_mod.os, "name", "posix"),
-        patch("subprocess.Popen"),
+        patch("subprocess.Popen") as mock_popen_no_pp,
         patch("time.sleep"),
     ):
         assert sidecar_mod.ensure_timesfm_sidecar_running(wait_seconds=0.01, force_in_test=True) is False
+        assert mock_popen_no_pp.call_args.kwargs["env"]["PYTHONUTF8"] == "1"
+
+    monkeypatch.setenv("PYTHONPATH", "existing_pp_dir")
+    with (
+        patch("monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", return_value=False),
+        patch.object(sidecar_mod.os, "name", "posix"),
+        patch("subprocess.Popen") as mock_popen_with_pp,
+        patch("time.sleep"),
+    ):
+        assert sidecar_mod.ensure_timesfm_sidecar_running(wait_seconds=0.01, force_in_test=True) is False
+        assert "existing_pp_dir" in mock_popen_with_pp.call_args.kwargs["env"]["PYTHONPATH"]
 
     with (
         patch("monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", return_value=False),
@@ -264,10 +276,34 @@ async def test_sidecar_and_in_process_all_branches(tmp_path: Path, monkeypatch: 
         assert await sidecar_mod.predict_via_sidecar_http("http://127.0.0.1:8002", 1.0, ctx, 4) is None
     fake_client.post.side_effect = None
 
-    # Request raises -> returns None
+    # Request raises TimeoutError and generic RuntimeError -> returns None with explicit warnings
+    fake_client.post.side_effect = TimeoutError()
+    with patch("monika.infrastructure.ml.timesfm.sidecar.HttpClientFactory.get_instance", return_value=fake_factory):
+        assert await sidecar_mod.predict_via_sidecar_http("http://127.0.0.1:8002", 1.0, ctx, 4) is None
+
     fake_client.post.side_effect = RuntimeError("http boom")
     with patch("monika.infrastructure.ml.timesfm.sidecar.HttpClientFactory.get_instance", return_value=fake_factory):
         assert await sidecar_mod.predict_via_sidecar_http("http://127.0.0.1:8002", 1.0, ctx, 4) is None
+
+    # build_past_only_covariates_matrix all branches (empty, zero len, timestamp/non-finite, longer, shorter, exact)
+    assert quant_mod.build_past_only_covariates_matrix(None, 10) is None
+    assert quant_mod.build_past_only_covariates_matrix({"DXY": [1.0]}, 0) is None
+    assert quant_mod.build_past_only_covariates_matrix({"timestamp": [1.0, 2.0]}, 2) is None
+    assert quant_mod.build_past_only_covariates_matrix({"DXY": [float("nan")]}, 2) is None
+    mat = quant_mod.build_past_only_covariates_matrix(
+        {
+            "timestamp": [1.0, 2.0, 3.0, 4.0],
+            "EMPTY": [float("nan"), float("inf")],
+            "EXACT": [10.0, 11.0, 12.0, 13.0],
+            "LONGER": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            "SHORTER": [99.0, 100.0],
+        },
+        4,
+    )
+    assert mat is not None and mat.shape == (3, 4)
+    assert list(mat[0]) == [10.0, 11.0, 12.0, 13.0]
+    assert list(mat[1]) == [3.0, 4.0, 5.0, 6.0]
+    assert list(mat[2]) == [99.0, 99.0, 99.0, 100.0]
 
     # in_process.py edge branches: sidecar mode uninitialized, get_model_attr=None, timestamp-only covar, None output, short forecast tuple
     assert (
@@ -683,6 +719,23 @@ def test_timesfm_server_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyP
         headers=headers,
     )
     assert r_ok.status_code == 200
+
+    # Valid predict receiving 2D np.ndarray past_only_covariates matching TimesFM 3.0 contract
+    seen_cov: list[object] = []
+
+    class _PredictWithCovariates:
+        def predict(self, context, horizon, return_quantiles, past_only_covariates=None):
+            seen_cov.append(past_only_covariates)
+            return MagicMock(quantiles=np.ones((horizon, 9)))
+
+    srv_mod._model = _PredictWithCovariates()
+    r_cov = client.post(
+        "/predict",
+        json={"context": [float(i) for i in range(10)], "horizon": 2, "past_only_covariates": {"DXY": [1.0, 2.0]}},
+        headers=headers,
+    )
+    assert r_cov.status_code == 200
+    assert len(seen_cov) == 1 and isinstance(seen_cov[0], np.ndarray) and seen_cov[0].shape == (1, 10)
 
     # Bad quantiles shape / missing quantiles / legacy forecast / unsupported model -> 500 or 200
     srv_mod._model = MagicMock(predict=MagicMock(return_value=MagicMock(quantiles=np.ones((2, 2)))))

@@ -34,8 +34,20 @@ from monika.domain.risk.trade_proposal import TradeProposal
 
 
 def test_manifest_full_coverage(tmp_path: Path) -> None:
-    m_list = PluginManifest(name="demo", hooks=["pre_order", "post_order"])
+    m_list = PluginManifest(
+        name="demo",
+        is_core=False,
+        package="demo-pkg",
+        required_packages=["pydantic"],
+        sha256="a" * 64,
+        release_date=datetime(2025, 1, 1, tzinfo=timezone.utc).date(),
+        hooks=["pre_order", "post_order"],
+    )
     assert m_list.hooks == ["pre_order", "post_order"]
+    assert m_list.is_core is False
+    assert m_list.package == "demo-pkg"
+    assert m_list.required_packages == ["pydantic"]
+    assert m_list.sha256 == "a" * 64
 
     with pytest.raises(ValueError):
         PluginManifest(name="demo", hooks=["nonexistent_hook"])

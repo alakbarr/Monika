@@ -61,7 +61,7 @@ class TimesFMEngine:
         self.enabled = tfm_cfg.get("enabled", True)
         self.mode = str(tfm_cfg.get("mode", "sidecar")).lower()
         self.sidecar_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002"))
-        self.sidecar_timeout = float(tfm_cfg.get("sidecar_timeout", 3.0))
+        self.sidecar_timeout = float(tfm_cfg.get("sidecar_timeout", 15.0))
         self.autospawn = bool(tfm_cfg.get("autospawn", True))
         self.context_length = int(tfm_cfg.get("context_length", 512))
         self.horizon_hours = int(tfm_cfg.get("horizon_hours", 24))
