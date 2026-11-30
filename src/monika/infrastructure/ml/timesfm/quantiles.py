@@ -29,10 +29,11 @@ def compute_metrics_from_quantiles(
     downside_diff = q50_last - q10_last
     quantile_skew = round((upside_diff - downside_diff) / max(1e-6, expected_range), 4)
 
-    expected_24h_atr = baseline_atr * 2.8 if baseline_atr > 0 else (current_price * 0.01)
-    vol_expansion = round(expected_range / max(1e-6, expected_24h_atr), 3)
-
     horizon_len = len(quantiles["q50"])
+    expected_horizon_range = (
+        baseline_atr * math.sqrt(max(1, horizon_len)) * 2.05 if baseline_atr > 0 else (current_price * 0.01)
+    )
+    vol_expansion = round(expected_range / max(1e-6, expected_horizon_range), 3)
     envelope = []
     for i in range(horizon_len):
         envelope.append(

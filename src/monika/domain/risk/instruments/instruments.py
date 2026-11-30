@@ -355,21 +355,36 @@ def get_asset_group(symbol: str) -> str:
     return DEFAULT_GROUP_MAP.get(canon, DEFAULT_GROUP_MAP.get(sym_u, "OTHER"))
 
 
+def _resolve_broker_pip_size(symbol: str, digits: int, point: float) -> float:
+    """Resolve canonical pip size for broker specs (index points for INDEX, 10x point for 3/5-digit FX)."""
+    from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+    ident = resolve_instrument_identity(symbol)
+    if ident.asset_class == "INDEX":
+        return max(float(ident.pip_size), point)
+    return point * (10 if digits in (5, 3) else 1)
+
+
 def parse_broker_symbol_info(symbol: str, info: Any) -> InstrumentSpec | None:
     """Safely convert broker symbol info dict/object into InstrumentSpec, returning None if malformed."""
     if info is None:
         return None
     if isinstance(info, InstrumentSpec):
         return info
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+    is_eq = is_equity_cfd_symbol(symbol)
     try:
         if isinstance(info, dict):
             digits = int(info.get("digits", 5))
             point = float(info.get("point", 0.00001))
             stops_pts = float(info.get("stops_level", 0) or info.get("trade_stops_level", 0) or 0)
             tick_size = float(info.get("tick_size", 0.00001) or info.get("trade_tick_size", 0.00001) or 0.00001)
-            tick_value = float(info.get("tick_value", 1.0) or info.get("trade_tick_value", 1.0) or 1.0)
+            raw_tv = info.get("tick_value") if info.get("tick_value") is not None else info.get("trade_tick_value")
             contract_size = float(
-                info.get("contract_size", 100_000) or info.get("trade_contract_size", 100_000) or 100_000
+                info.get("contract_size", 100.0 if is_eq else 100_000)
+                or info.get("trade_contract_size", 100.0 if is_eq else 100_000)
+                or (100.0 if is_eq else 100_000)
             )
             min_lot = float(info.get("volume_min", 0.01) or 0.01)
             max_lot = float(info.get("volume_max", 100.0) or 100.0)
@@ -381,13 +396,22 @@ def parse_broker_symbol_info(symbol: str, info: Any) -> InstrumentSpec | None:
             tick_size = float(
                 getattr(info, "trade_tick_size", 0.00001) or getattr(info, "tick_size", 0.00001) or 0.00001
             )
-            tick_value = float(getattr(info, "trade_tick_value", 1.0) or getattr(info, "tick_value", 1.0) or 1.0)
+            raw_tv_attr = getattr(info, "trade_tick_value", None)
+            raw_tv = raw_tv_attr if raw_tv_attr is not None else getattr(info, "tick_value", None)
             contract_size = float(
-                getattr(info, "trade_contract_size", 100_000) or getattr(info, "contract_size", 100_000) or 100_000
+                getattr(info, "trade_contract_size", 100.0 if is_eq else 100_000)
+                or getattr(info, "contract_size", 100.0 if is_eq else 100_000)
+                or (100.0 if is_eq else 100_000)
             )
             min_lot = float(getattr(info, "volume_min", 0.01) or 0.01)
             max_lot = float(getattr(info, "volume_max", 100.0) or 100.0)
             lot_step = float(getattr(info, "volume_step", 0.01) or 0.01)
+        if raw_tv is None:
+            tick_value = (contract_size * tick_size) if is_eq else 1.0
+        else:
+            tick_value = float(raw_tv)
+            if tick_value <= 0.0 and is_eq:
+                tick_value = contract_size * tick_size
     except TypeError, ValueError:
         return None
 
@@ -396,8 +420,7 @@ def parse_broker_symbol_info(symbol: str, info: Any) -> InstrumentSpec | None:
     ):
         return None
 
-    point_multiplier = 10 if digits in (5, 3) else 1
-    pip_size = point * point_multiplier
+    pip_size = _resolve_broker_pip_size(symbol, digits, point)
     stops_pips = (stops_pts * point) / pip_size if stops_pts > 0 and pip_size > 0 else 0.0
     return InstrumentSpec(
         symbol=symbol,

@@ -236,19 +236,21 @@ class CycleScheduler:
                 from monika.application.analytics.paper_tracker import PaperTracker
 
                 async with get_session() as perf_session:
-                    from monika.core.config.strategy_profiles import STRATEGY_PROFILES
+                    from monika.core.config.strategy_profiles import (
+                        DETERMINISTIC_QUANT_PROFILE_STRATEGIES,
+                        STRATEGY_PROFILES,
+                        get_profile_graduation_strategy_ids,
+                    )
 
                     tracker = PaperTracker(self.settings)
                     active_prof = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
-                    if active_prof in STRATEGY_PROFILES and active_prof != "ai_only":
+                    grad_ids = get_profile_graduation_strategy_ids(self.settings)
+                    if grad_ids:
+                        stats = await tracker.get_statistics(perf_session, strategy_ids=grad_ids)
+                    elif active_prof in STRATEGY_PROFILES and active_prof != "ai_only":
                         stats = await tracker.get_statistics(
                             perf_session,
-                            strategy_ids=(
-                                "connors_rsi2_equity",
-                                "asia_brk_metals",
-                                "metals_donchian_trend",
-                                "london_gold_breakout",
-                            ),
+                            strategy_ids=tuple(sorted(DETERMINISTIC_QUANT_PROFILE_STRATEGIES)),
                         )
                     else:
                         stats = await tracker.get_statistics(perf_session)
@@ -353,6 +355,7 @@ class CycleScheduler:
                     timeframe="H1",
                     horizon_steps=24,
                 )
+                await _cycle_store().commit_tx(tx=tfm_sess)
         except Exception as tfm_setup_err:
             logger.warning(f"[PreCycleSetup] TimesFM universe forecast batch error (non-fatal): {tfm_setup_err}")
 

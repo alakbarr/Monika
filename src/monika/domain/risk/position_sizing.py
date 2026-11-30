@@ -411,7 +411,12 @@ class PositionSizer:
                 source_strategy_id=kwargs.get("source_strategy_id"),
             )
 
-        spec = await self._get_instrument_spec_dynamic(session, symbol, as_of=as_of)
+        spec = await self._get_instrument_spec_dynamic(
+            session,
+            symbol,
+            as_of=as_of,
+            require_live_spec=(self._mt5 is not None and not is_paper and not is_backtest_run),
+        )
         if spec is None:
             return self._invalid(
                 symbol,
@@ -578,10 +583,21 @@ class PositionSizer:
         )
 
     async def _get_instrument_spec_dynamic(
-        self, session, symbol: str, as_of: datetime | None = None
+        self,
+        session,
+        symbol: str,
+        as_of: datetime | None = None,
+        *,
+        require_live_spec: bool = False,
     ) -> InstrumentSpec | None:
         """Dapatkan spec dengan pip value USDJPY dihitung dari harga terkini."""
-        return await resolve_instrument_spec_dynamic(self._mt5, session, symbol, as_of=as_of)
+        return await resolve_instrument_spec_dynamic(
+            self._mt5,
+            session,
+            symbol,
+            as_of=as_of,
+            require_live_spec=require_live_spec,
+        )
 
     def _get_instrument_spec(self, symbol: str) -> InstrumentSpec | None:
         """Dapatkan spesifikasi instrumen dari broker client (live) atau gunakan default fallback SSOT."""

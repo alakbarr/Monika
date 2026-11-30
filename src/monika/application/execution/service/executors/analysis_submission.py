@@ -29,6 +29,7 @@ from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 from monika.application.analytics.paper_tracker import PaperTracker
+from monika.core.config.strategy_profiles import DETERMINISTIC_QUANT_PROFILE_STRATEGIES
 from monika.core.risk.quant_scorecard import (
     extract_macro_council_scorecard,
     extract_quant_scorecard,
@@ -176,12 +177,7 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         ):
             t_override_json = json.dumps(AI_R_RATCHET_OVERRIDE)
             setattr(analysis, "_trailing_override_json", t_override_json)
-        skip_trade_plan = is_council_order or str(ana_strat_id or "") in (
-            "connors_rsi2_equity",
-            "asia_brk_metals",
-            "metals_donchian_trend",
-            "london_gold_breakout",
-        )
+        skip_trade_plan = is_council_order or str(ana_strat_id or "") in DETERMINISTIC_QUANT_PROFILE_STRATEGIES
         if t_override_json and not skip_trade_plan:
             try:
                 parsed_to = json.loads(str(t_override_json))

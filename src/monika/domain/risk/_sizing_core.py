@@ -59,6 +59,7 @@ from monika.domain.risk.instruments.instruments import (
 )
 
 logger = logging.getLogger("monika.domain.risk.position_sizing")
+_EVT_H1_LOOKBACK_BARS = 1000
 
 
 def sizing_result_to_dict(res: Any) -> dict[str, Any]:
@@ -299,7 +300,7 @@ async def apply_dynamic_session_risk_multipliers(
         risk_provider = get_default_risk_data_provider(session=session)
         if evt_calc_fn is not None and risk_provider is not None:
             bars = await risk_provider.get_recent_price_bars(
-                symbol=symbol, timeframe="H1", limit=100, as_of=as_of, session=session
+                symbol=symbol, timeframe="H1", limit=_EVT_H1_LOOKBACK_BARS, as_of=as_of, session=session
             )
             if bars and len(bars) >= 30:
                 import numpy as np
@@ -311,7 +312,8 @@ async def apply_dynamic_session_risk_multipliers(
                     risk_pct *= evt_mult
                     logger.info(
                         f"[{symbol}] EVT fat-tail risk reduction applied: {evt_mult:.2f}x "
-                        f"(regime={evt_res.get('tail_risk_regime')}, xi={evt_res.get('shape_xi')})"
+                        f"(regime={evt_res.get('tail_risk_regime')}, xi={evt_res.get('shape_xi')}, "
+                        f"bars={len(bars)}, exceedances={evt_res.get('exceedance_count')})"
                     )
     except Exception as evt_err:
         logger.debug(f"[{symbol}] EVT tail risk adjustment non-fatal: {evt_err}")

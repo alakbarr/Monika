@@ -47,22 +47,22 @@ def get_session() -> AsyncContextManager[Any]:
 
 def _calculate_pip_factor(sym: str) -> float:
     """
-    Returns the appropriate pip scale factor for distance calculations.
+    Returns the appropriate pip scale factor for distance calculations across all asset classes:
     - Standard Forex (e.g. EURUSD, GBPUSD): 1 pip = 0.0001 -> factor 10,000.0
     - JPY Forex pairs (e.g. USDJPY, EURJPY): 1 pip = 0.01 -> factor 100.0
-    - Gold (XAUUSD): 1 pip = 0.10 -> factor 10.0 (e.g. 31.38 distance = 313.8 pips)
-    - Silver (XAGUSD): 1 pip = 0.01 -> factor 100.0
-    - Crypto (BTCUSD, ETHUSD): 1 pip = 1.0 point -> factor 1.0
-    - Indices (US30, NAS100, SPX500, GER40): 1 pip = 1.0 point -> factor 1.0
+    - Gold (XAUUSD, XAUEUR, XAUGBP): 1 pip = 0.10 -> factor 10.0
+    - Silver & Energy (XAGUSD, XAGEUR, XTIUSD, XBRUSD): 1 pip = 0.01 -> factor 100.0
+    - Crypto & Indices (BTCUSD, ETHUSD, US30, US500, US100, DE30, EU50, FR40, UK100, JP225, AU200, HK50): factor 1.0
     """
-    s = sym.upper()
+    from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+    s = (sym or "").upper()
     if "XAU" in s or "GOLD" in s:
         return 10.0
-    if "XAG" in s or "SILVER" in s:
+    if "XAG" in s or "SILVER" in s or any(oil in s for oil in ("XTI", "XBR", "OIL", "WTI", "BRENT")):
         return 100.0
-    if any(crypto in s for crypto in ("BTC", "ETH", "SOL", "BNB")):
-        return 1.0
-    if any(idx in s for idx in ("US30", "NAS100", "SPX500", "GER40", "UK100", "JP225")):
+    ident = resolve_instrument_identity(s)
+    if ident.asset_class in ("INDEX", "CRYPTO") or "BNB" in s:
         return 1.0
     if "JPY" in s:
         return 100.0
@@ -290,6 +290,8 @@ def _format_execution_card(
     ana: Any,
     brief: Optional[Any],
     execution_result: Any,
+    *,
+    is_paper: bool = False,
 ) -> str:
     """
     Constructs an institutional-grade, zero-slop execution card for Telegram operators
@@ -302,8 +304,15 @@ def _format_execution_card(
     executed_lots = getattr(execution_result, "executed_lots", None)
     executed_price = getattr(execution_result, "executed_price", None)
     sizing = getattr(execution_result, "sizing", None)
-    risk_pct = getattr(sizing, "risk_pct", None)
-    risk_str = f" (Risk: {float(risk_pct):.1f}% equity)" if risk_pct is not None else ""
+    raw_rp = getattr(sizing, "risk_percent", None)
+    if not isinstance(raw_rp, (int, float)) or isinstance(raw_rp, bool):
+        raw_rp = getattr(sizing, "risk_pct", None)
+    risk_pct = float(raw_rp) if isinstance(raw_rp, (int, float)) and not isinstance(raw_rp, bool) else None
+    if risk_pct is not None:
+        rp_fmt = f"{risk_pct:.2f}" if risk_pct < 0.5 else f"{risk_pct:.1f}"
+        risk_str = f" (Risk: {rp_fmt}% equity)"
+    else:
+        risk_str = ""
     lots_str = f"{float(executed_lots):.2f} lots{risk_str}" if executed_lots is not None else "Standard Sizing"
 
     entry_val: Optional[float] = float(executed_price) if executed_price is not None else None
@@ -350,11 +359,17 @@ def _format_execution_card(
         f"• <b>Spread Budget:</b> Spread verified within liquidity threshold"
     )
 
+    broker_status = (
+        f"Simulated Paper Fill (Mock Ticket: <code>{ticket}</code>)"
+        if is_paper
+        else f"Filled on MT5 (Ticket: <code>{ticket}</code>)"
+    )
+
     return (
         f"<b>[AUTO-EXECUTION] {sym} — {direction}</b>\n\n"
         f"<b>Execution & Parameters:</b>\n"
         f"• <b>Action:</b> {direction} (Confidence: {confidence:.0%})\n"
-        f"• <b>Broker Status:</b> Filled on MT5 (Ticket: <code>{ticket}</code>)\n"
+        f"• <b>Broker Status:</b> {broker_status}\n"
         f"• <b>Volume:</b> {lots_str}\n"
         f"• <b>Entry:</b> <code>{entry_display}</code>\n"
         f"• <b>Stop Loss:</b> <code>{sl_display}</code>\n"
@@ -405,7 +420,7 @@ async def send_proposal_notifications(
         logger.error(f"[ProposalNotifier] Failed to send trade proposal notification: {e}", exc_info=True)
 
 
-async def send_execution_notification(ana: Any, execution_result: Any) -> None:
+async def send_execution_notification(ana: Any, execution_result: Any, *, is_paper: bool = False) -> None:
     """
     Constructs and dispatches an institutional execution card to Telegram operators
     after an automated trade is successfully confirmed and filled by the broker.
@@ -422,7 +437,7 @@ async def send_execution_notification(ana: Any, execution_result: Any) -> None:
             if not brief:
                 brief = await store.get_latest_fundamental_brief(tx=session)
 
-        msg = _format_execution_card(sym, ana, brief, execution_result)
+        msg = _format_execution_card(sym, ana, brief, execution_result, is_paper=is_paper)
         await runtime.send_info(msg)
     except Exception as e:
         logger.error(f"[ProposalNotifier] Failed to send execution notification: {e}", exc_info=True)

@@ -41,8 +41,8 @@ def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
 
-_QUANT_PROFILE_STRATS = frozenset(
-    {"connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend", "london_gold_breakout"}
+from monika.core.config.strategy_profiles import (
+    DETERMINISTIC_QUANT_PROFILE_STRATEGIES as _QUANT_PROFILE_STRATS,
 )
 
 

@@ -7508,7 +7508,7 @@
   - `class MacroCouncilRunner`: Orchestrates deterministic grounding + 8-agent Council deliberation + fail-closed execution.
     - `__init__() -> None`
     - `async evaluate_candidate(grounding: Mapping[str, Any]) -> dict[str, Any]` - *Run the full 8-agent council for one grounded candidate; fail closed on any anomaly.*
-    - `async run_cycle() -> dict[str, Any]` - *Scan symbols causally, rank Top-K within CAP8 budget, and run Council deliberation.*
+    - `async run_cycle() -> dict[str, Any]` - *Scan symbols causally, rank Top-K within CAP8 budget, and run sub-cluster-aware Council deliberation.*
     - `build_analysis_payload(approved_item: Mapping[str, Any]) -> dict[str, Any]` - *Build canonical AssetAnalysis kwargs & trailing override for ExecutionService dispatch.*
 
 ### Folder: `src/monika/application/analysis/debate` <a id="folder-srcmonikaapplicationanalysisdebate"></a>

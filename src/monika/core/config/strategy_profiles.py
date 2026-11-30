@@ -182,6 +182,17 @@ KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
     "xtiusd_atr_exhaustion",
 )
 
+DETERMINISTIC_QUANT_PROFILE_STRATEGIES: frozenset[str] = frozenset(
+    {
+        "connors_rsi2_equity",
+        "index_ibs_pullback",
+        "asia_brk_metals",
+        "metals_donchian_trend",
+        "cta_d1_trend",
+        "london_gold_breakout",
+    }
+)
+
 
 def _quant_strategies_config(rsi_entry_max: float) -> dict[str, dict[str, Any]]:
     return {
@@ -688,6 +699,7 @@ __all__ = [
     "AIEngineMode",
     "DecisionMode",
     "StrategyProfileSpec",
+    "DETERMINISTIC_QUANT_PROFILE_STRATEGIES",
     "KNOWN_BUILTIN_STRATEGY_IDS",
     "MACRO_COUNCIL_35_UNIVERSE",
     "STRATEGY_PROFILES",

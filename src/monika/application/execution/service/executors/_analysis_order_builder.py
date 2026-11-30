@@ -522,7 +522,8 @@ async def record_post_execution_plan_and_trajectory(
 
         # Zero-Trust Verification & Trajectory Logging (Pilar 4 & Pilar 5)
         try:
-            if broker_gateway.is_live_terminal_broker(self.broker_adapter):
+            is_dry_exec = bool(getattr(self, "dry_run", False) or mt5_result.get("dry_run"))
+            if not is_dry_exec and broker_gateway.is_live_terminal_broker(self.broker_adapter):
                 verif_res = await self.evidence_verifier.post_execution_reconciliation(
                     mt5_result, mt5_client=self.mt5, session=session
                 )
@@ -639,19 +640,25 @@ async def build_final_execution_result_and_notify(
 
     if result.executed:
         logger.info(f"TRADE PLACED: {result.summary()}")
+        is_paper_exec = bool(getattr(self, "dry_run", False) or mt5_result.get("dry_run"))
         try:
             from monika.application.graph.nodes.risk.proposal_notifier import send_execution_notification
 
-            await send_execution_notification(analysis, result)
+            await send_execution_notification(analysis, result, is_paper=is_paper_exec)
         except Exception as e:
             logger.error(f"Failed to dispatch institutional execution card: {e}", exc_info=True)
             try:
                 notifier = AgentNotifier()
+                broker_status = (
+                    f"Simulated Paper Fill (Mock Ticket: <code>{result.mt5_ticket}</code>)"
+                    if is_paper_exec
+                    else f"Filled on MT5 (Ticket: <code>{result.mt5_ticket}</code>)"
+                )
                 msg = (
                     f"<b>[AUTO-EXECUTION] {result.symbol} — {result.decision.upper()}</b>\n\n"
                     f"<b>Execution & Parameters:</b>\n"
                     f"• <b>Action:</b> {result.decision.upper()}\n"
-                    f"• <b>Broker Status:</b> Filled on MT5 (Ticket: <code>{result.mt5_ticket}</code>)\n"
+                    f"• <b>Broker Status:</b> {broker_status}\n"
                     f"• <b>Volume:</b> {result.executed_lots} lots\n"
                     f"• <b>Entry:</b> <code>{result.executed_price}</code>\n\n"
                     f"<i>Use <code>/close {result.mt5_ticket}</code> to terminate this position early.</i>"

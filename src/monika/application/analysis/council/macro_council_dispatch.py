@@ -55,6 +55,7 @@ async def dispatch_macro_council_cycle(
         open_council = sum(
             1 for r in open_rows if is_macro_council_source(r.get("source_strategy_id"), r.get("decision_source"))
         )
+        open_active_symbols = [str(r.get("symbol") or "").strip() for r in open_rows if r.get("symbol")]
 
         runner = MacroCouncilRunner(
             settings=settings,
@@ -67,6 +68,7 @@ async def dispatch_macro_council_cycle(
             symbols=active_symbols,
             decision_time_utc=start,
             open_council_positions=open_council,
+            open_symbols=open_active_symbols,
         )
 
         executed_items: list[dict[str, Any]] = []

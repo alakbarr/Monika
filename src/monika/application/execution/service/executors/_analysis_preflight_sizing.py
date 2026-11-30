@@ -22,6 +22,7 @@ from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MIN_RR_RATIO,
 )
+from monika.core.config.strategy_profiles import DETERMINISTIC_QUANT_PROFILE_STRATEGIES
 from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
 from monika.core.risk.quant_scorecard import (
     evaluate_analysis_scorecard,
@@ -345,12 +346,7 @@ async def run_preflight_entry_and_sizing(
     is_council_signal = is_macro_council_source(ana_strat_id, ana_dec_src)
     _raw_meta = getattr(analysis, "_trade_meta", None)
     t_meta: dict[str, Any] = _raw_meta if isinstance(_raw_meta, dict) else {}
-    is_profile_quant = isinstance(ana_strat_id, str) and ana_strat_id in (
-        "connors_rsi2_equity",
-        "asia_brk_metals",
-        "metals_donchian_trend",
-        "london_gold_breakout",
-    )
+    is_profile_quant = isinstance(ana_strat_id, str) and ana_strat_id in DETERMINISTIC_QUANT_PROFILE_STRATEGIES
     is_metals_quant = isinstance(ana_strat_id, str) and ana_strat_id in (
         "asia_brk_metals",
         "metals_donchian_trend",
@@ -457,7 +453,7 @@ async def run_preflight_entry_and_sizing(
                             elapsed_ms=(clock.now() - start).total_seconds() * 1000,
                         ), None
                     slot_decay_mult = weights[min(open_eq_count, len(weights) - 1)]
-            else:
+            elif is_metals_quant:
                 slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))
             sizing_kwargs["deterministic_quant"] = True
             sizing_kwargs["is_paper"] = eff_is_paper

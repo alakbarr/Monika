@@ -34,6 +34,8 @@ from monika.core.risk.quant_scorecard import (
     MACRO_COUNCIL_SLOT,
     build_macro_council_scorecard,
 )
+from monika.domain.market._global_council_specs import GLOBAL_SUB_CLUSTER_MAP
+from monika.domain.market.instrument_identity import canonical_symbol
 from monika.domain.ports.analysis_repository import AnalysisDataPort
 from monika.domain.ports.macro_data_port import MacroDataPort
 from monika.domain.ports.memory_store_port import MemoryStorePort
@@ -251,8 +253,10 @@ class MacroCouncilRunner:
         decision_time_utc: datetime,
         open_council_positions: int = 0,
         spreads_by_symbol: Optional[Mapping[str, float]] = None,
+        open_symbols: Optional[Sequence[str]] = None,
+        max_per_sub_cluster: int = 1,
     ) -> dict[str, Any]:
-        """Scan symbols causally, rank Top-K within CAP8 budget, and run Council deliberation."""
+        """Scan symbols causally, rank Top-K within CAP8 budget, and run sub-cluster-aware Council deliberation."""
         risk_cfg = self.settings.get("trading", {}).get("risk", {})
         raw_cap8 = risk_cfg.get("ai_council_max_concurrent")
         cap8 = int(8 if raw_cap8 is None else raw_cap8)
@@ -260,6 +264,13 @@ class MacroCouncilRunner:
         top_k = min(_MAX_TOP_K_PER_CYCLE, available_slots)
         if top_k <= 0:
             return {"status": "cap_reached", "candidates_scanned": 0, "approved": [], "rejected": []}
+
+        cluster_cap = max(1, int(max_per_sub_cluster))
+        occupied_clusters: dict[str, int] = {}
+        for osym in open_symbols or ():
+            cl = GLOBAL_SUB_CLUSTER_MAP.get(canonical_symbol(str(osym)))
+            if cl:
+                occupied_clusters[cl] = occupied_clusters.get(cl, 0) + 1
 
         grounded: list[dict[str, Any]] = []
         spread_map = spreads_by_symbol or {}
@@ -284,20 +295,32 @@ class MacroCouncilRunner:
             ),
             reverse=True,
         )
-        selected = grounded[:top_k]
         approved: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
-        for pkt in selected:
+        deliberated = 0
+        for pkt in grounded:
+            if deliberated >= top_k:
+                break
+            sym_cluster = GLOBAL_SUB_CLUSTER_MAP.get(canonical_symbol(str(pkt["symbol"])))
+            if sym_cluster and occupied_clusters.get(sym_cluster, 0) >= cluster_cap:
+                logger.info(
+                    f"[MacroCouncil] Skipping {pkt['symbol']} before LLM deliberation: "
+                    f"sub-cluster '{sym_cluster}' already occupied ({occupied_clusters[sym_cluster]}/{cluster_cap})."
+                )
+                continue
+            deliberated += 1
             outcome = await self.evaluate_candidate(pkt, decision_time_utc=decision_time_utc)
             if outcome["approved"]:
                 approved.append(outcome)
+                if sym_cluster:
+                    occupied_clusters[sym_cluster] = occupied_clusters.get(sym_cluster, 0) + 1
             else:
                 rejected.append(outcome)
 
         return {
             "status": "completed",
             "candidates_scanned": len(grounded),
-            "candidates_deliberated": len(selected),
+            "candidates_deliberated": deliberated,
             "approved": approved,
             "rejected": rejected,
             "source_strategy_id": MACRO_COUNCIL_SLOT,

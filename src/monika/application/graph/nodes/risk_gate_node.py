@@ -37,7 +37,8 @@ from monika.application.graph.nodes.risk.proposal_notifier import send_proposal_
 from monika.application.graph.nodes.risk.quant_arbitration import run_quant_arbitration
 from monika.application.graph.nodes.risk.rejection_auditor import audit_trade_rejection
 from monika.application.graph.state import TradingState
-from monika.core.risk.quant_scorecard import is_ai_discretionary_source
+from monika.core.config.strategy_profiles import DETERMINISTIC_QUANT_PROFILE_STRATEGIES
+from monika.core.risk.quant_scorecard import is_ai_discretionary_source, is_macro_council_source
 from monika.domain.ports.graph_store_port import GraphStorePort
 from monika.domain.risk.invariants.state_immutability_invariant import StateFreezeGuard
 
@@ -269,9 +270,6 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
 
                                 s_cfg = scheduler.settings if scheduler else {}
                                 r_cfg = s_cfg.get("trading", {}).get("risk", {}) if isinstance(s_cfg, dict) else {}
-                                pre_base_pct = (
-                                    float(r_cfg.get("risk_percent_per_trade", 1.0)) if isinstance(r_cfg, dict) else 1.0
-                                )
                                 pre_sig_mult = r.get("risk_multiplier") or (
                                     getattr(ana, "risk_multiplier", None) if ana is not None else None
                                 )
@@ -284,6 +282,19 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                                 pre_dec_src = r.get("decision_source") or (
                                     getattr(ana, "decision_source", None) if ana is not None else None
                                 )
+                                if is_macro_council_source(pre_strat_id or None, pre_dec_src):
+                                    raw_mc_risk = (
+                                        r_cfg.get("ai_council_risk_percent_per_trade")
+                                        if isinstance(r_cfg, dict)
+                                        else None
+                                    )
+                                    pre_base_pct = float(0.40 if raw_mc_risk is None else raw_mc_risk)
+                                else:
+                                    pre_base_pct = (
+                                        float(r_cfg.get("risk_percent_per_trade", 1.0))
+                                        if isinstance(r_cfg, dict)
+                                        else 1.0
+                                    )
                                 pre_slot_mult = None
                                 if pre_strat_id in (
                                     "asia_brk_metals",
@@ -309,6 +320,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                                     signal_risk_multiplier=pre_sig_mult,
                                     slot_decay_multiplier=pre_slot_mult,
                                     enforce_risk_ceiling=True,
+                                    deterministic_quant=(pre_strat_id in DETERMINISTIC_QUANT_PROFILE_STRATEGIES),
                                     source_strategy_id=pre_strat_id or None,
                                     decision_source=pre_dec_src,
                                     is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),

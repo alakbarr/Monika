@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from datetime import datetime
+import inspect
 import logging
+import math
 from typing import Any
 
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 from monika.domain.risk.instruments.instruments import (
     DEFAULT_INSTRUMENTS,
     InstrumentSpec,
+    _resolve_broker_pip_size,
     get_instrument_spec,
     make_equity_cfd_spec,
     parse_broker_symbol_info,
@@ -25,17 +28,24 @@ async def resolve_instrument_spec_dynamic(
     session: Any,
     symbol: str,
     as_of: datetime | None = None,
+    *,
+    require_live_spec: bool = False,
 ) -> InstrumentSpec | None:
     """Resolve instrument spec dynamically from live MT5 or DB-adjusted defaults."""
-    if mt5_client is not None:
+    get_sym_info_fn = getattr(mt5_client, "get_symbol_info", None) if mt5_client is not None else None
+    if callable(get_sym_info_fn):
         try:
-            async with asyncio.timeout(5.0):
-                info = await mt5_client.get_symbol_info(symbol)
+            raw_res = get_sym_info_fn(symbol)
+            if inspect.isawaitable(raw_res):
+                async with asyncio.timeout(5.0):
+                    info = await raw_res
+            else:
+                info = None
             if info is not None:
-                digits = info.get("digits", 5)
-                point = info.get("point", 0.00001)
-                pip_size = point * (10 if digits in (5, 3) else 1)
-                stops_pts = info.get("stops_level", 0)
+                digits = int(info.get("digits", 5))
+                point = float(info.get("point", 0.00001))
+                pip_size = _resolve_broker_pip_size(symbol, digits, point)
+                stops_pts = float(info.get("stops_level", 0) or 0)
                 stops_pips = (stops_pts * point) / pip_size if stops_pts > 0 and pip_size > 0 else 0.0
                 is_eq = is_equity_cfd_symbol(symbol)
                 tick_size = float(info.get("tick_size") or info.get("trade_tick_size") or 0.00001) or 0.00001
@@ -43,9 +53,26 @@ async def resolve_instrument_spec_dynamic(
                     info.get("contract_size") or info.get("trade_contract_size") or (100.0 if is_eq else 100000.0)
                 )
                 raw_tv = info.get("tick_value") if info.get("tick_value") is not None else info.get("trade_tick_value")
-                tick_value = float(raw_tv) if raw_tv is not None else 0.0
-                if tick_value <= 0.0:
+                if raw_tv is None:
+                    if require_live_spec and not is_eq:
+                        logger.warning(f"Live broker omitted tick_value for {symbol} (fail-closed)")
+                        return None
                     tick_value = contract_size * tick_size if is_eq else 1.0
+                else:
+                    tick_value = float(raw_tv)
+                    if not math.isfinite(tick_value) or tick_value <= 0.0:
+                        if is_eq:
+                            tick_value = contract_size * tick_size
+                        else:
+                            logger.warning(
+                                f"Invalid broker tick_value={raw_tv!r} for {symbol}; rejecting spec (fail-closed)"
+                            )
+                            return None
+                if not all(
+                    math.isfinite(v) and v > 0.0 for v in (point, pip_size, tick_size, tick_value, contract_size)
+                ):
+                    logger.warning(f"Non-finite or non-positive broker spec fields for {symbol} (fail-closed)")
+                    return None
                 pip_val = tick_value * (1.0 / tick_size) * pip_size
                 vmin = float(info.get("volume_min", 0.01) or 0.01)
                 vmax = float(info.get("volume_max", 500.0 if is_eq else 100.0) or 100.0)
@@ -53,8 +80,12 @@ async def resolve_instrument_spec_dynamic(
                 spec = InstrumentSpec(symbol, pip_size, pip_val, contract_size, vmin, vmax, vstep, digits, stops_pips)
                 spec._source = "mt5_live"
                 return spec
+            if require_live_spec:
+                logger.warning(f"Live broker returned no symbol info for {symbol} (fail-closed)")
+                return None
         except Exception as e:
-            logger.debug(f"MT5 symbol info unavailable for {symbol}: {e}")
+            logger.warning(f"MT5 symbol info fetch failed for {symbol} (fail-closed): {e}")
+            return None
 
     if is_equity_cfd_symbol(symbol):
         return make_equity_cfd_spec(symbol)
