@@ -469,7 +469,7 @@ def _register_builtins():
         temperature = float(role_config.get("temperature", 0.0))
         thinking_level = kwargs.get("thinking_level", "none")
         provider_config = kwargs.get("provider_config", {})
-        base_url = provider_config.get("base_url") or kwargs.get("base_url")
+        base_url = kwargs.get("base_url") or provider_config.get("base_url")
         plan = kwargs.get("plan") or provider_config.get("plan")
         transport = kwargs.get("transport") or provider_config.get("transport")
         cli_path = kwargs.get("cli_path") or provider_config.get("cli_path")

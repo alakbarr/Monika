@@ -1529,7 +1529,7 @@ llm:
     opencode/hy4-flash-free:
       provider: opencode
       context_window: 1048576
-      supports_tool_calling: true
+      supports_tool_calling: false
       cost_tier: free
     opencode/beam-free:
       provider: opencode
@@ -1541,7 +1541,37 @@ llm:
       context_window: 1048576
       supports_tool_calling: true
       cost_tier: free
+    opencode/nemotron-3.5-lightning-free:
+      provider: opencode
+      context_window: 262144
+      supports_tool_calling: true
+      cost_tier: free
     opencode/big-pickle:
+      provider: opencode
+      context_window: 200000
+      supports_tool_calling: true
+      cost_tier: free
+    opencode/flint-40b-free:
+      provider: opencode
+      context_window: 262144
+      supports_tool_calling: true
+      cost_tier: free
+    opencode/iceman-free:
+      provider: opencode
+      context_window: 262144
+      supports_tool_calling: false
+      cost_tier: free
+    opencode/mimo-v2.6-flash-free:
+      provider: opencode
+      context_window: 200000
+      supports_tool_calling: true
+      cost_tier: free
+    opencode/seaglass-alpha-free:
+      provider: opencode
+      context_window: 1048576
+      supports_tool_calling: true
+      cost_tier: free
+    opencode/tidepool-alpha-free:
       provider: opencode
       context_window: 200000
       supports_tool_calling: true
@@ -1551,12 +1581,12 @@ llm:
       context_window: 64000
       supports_tool_calling: false
       cost_tier: free
-    muse-spark-1.3-contributor:
+    muse-spark-1.3-contributor:  # Requires OPENCODE_API_KEY (OpenCode Go/Console HTTP; not keyless ACP)
       provider: opencode
       context_window: 1048576
       supports_tool_calling: true
       cost_tier: low
-    muse-spark-1.3-opencode:
+    muse-spark-1.3-opencode:  # Requires OPENCODE_API_KEY (OpenCode Go/Console HTTP; not keyless ACP)
       provider: opencode
       model_name: muse-spark-1.3-contributor
       context_window: 1048576
@@ -1629,12 +1659,12 @@ llm:
       context_window: 128000
       supports_tool_calling: true
       cost_tier: low
-    muse-spark-1.2-contributor:
+    muse-spark-1.2-contributor:  # Requires OPENCODE_API_KEY (OpenCode Go/Console HTTP; not keyless ACP)
       provider: opencode
       context_window: 1048576
       supports_tool_calling: true
       cost_tier: low
-    muse-spark-1.2-opencode:
+    muse-spark-1.2-opencode:  # Requires OPENCODE_API_KEY (OpenCode Go/Console HTTP; not keyless ACP)
       provider: opencode
       model_name: muse-spark-1.2-contributor
       context_window: 1048576
@@ -1989,19 +2019,19 @@ llm:
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
-    gemini-4-argon-contributor:
+    gemini-4-argon-contributor:  # Requires OPENCODE_API_KEY (OpenCode Go/Console HTTP; not keyless ACP)
       provider: opencode
       context_window: 1000000
       supports_tool_calling: true
       supports_caching: true
-      cost_tier: free
-    gemini-4-argon-opencode:
+      cost_tier: low
+    gemini-4-argon-opencode:  # Requires OPENCODE_API_KEY (OpenCode Go/Console HTTP; not keyless ACP)
       provider: opencode
       model_name: gemini-4-argon-contributor
       context_window: 1000000
       supports_tool_calling: true
       supports_caching: true
-      cost_tier: free
+      cost_tier: low
     gemini-4-argon-openrouter:
       provider: openrouter
       model_name: google/gemini-4-argon

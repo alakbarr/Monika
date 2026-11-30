@@ -102,30 +102,29 @@ class OpenCodeProvider(BaseLLMClient):
         model_low = str(model or "").strip().lower()
         is_go_prefixed = model_low.startswith(("opencode_go:", "opencode_go/", "opencode-go:", "opencode-go/"))
 
-        raw_plan = (
-            str(
-                plan
-                or kwargs.get("opencode_plan")
-                or os.getenv("OPENCODE_PLAN")
-                or provider_cfg.get("plan")
-                or ("go" if is_go_prefixed else "")
-            )
-            .strip()
-            .lower()
-        )
+        cfg_plan = str(provider_cfg.get("plan") or "").strip().lower()
+        raw_explicit_plan = str(plan or kwargs.get("opencode_plan") or os.getenv("OPENCODE_PLAN") or "").strip().lower()
+        is_override_plan = bool(raw_explicit_plan and raw_explicit_plan != cfg_plan)
+        raw_plan = raw_explicit_plan or cfg_plan or ("go" if is_go_prefixed else "")
         if raw_plan == "console":
             raw_plan = "zen"
 
-        explicit_base = (base_url or os.getenv("OPENCODE_BASE_URL") or "").strip()
+        raw_explicit_base = (base_url or os.getenv("OPENCODE_BASE_URL") or "").strip()
         cfg_base = str(provider_cfg.get("base_url") or "").strip()
+        is_override_base = bool(raw_explicit_base and raw_explicit_base != cfg_base)
 
         pre_wire, pre_spec = resolve_opencode_model(model, plan=raw_plan or "go")
-        if raw_plan:
-            resolved_plan = raw_plan
-        elif pre_spec.is_free and not clean_key and not is_go_prefixed:
+        if (
+            pre_spec.is_free
+            and not is_go_prefixed
+            and not is_override_base
+            and (not is_override_plan or (not clean_key and raw_plan == "go"))
+        ):
             resolved_plan = "free"
-        elif explicit_base:
-            resolved_plan = "go" if "/go" in explicit_base.lower() else "zen"
+        elif raw_plan:
+            resolved_plan = raw_plan
+        elif raw_explicit_base:
+            resolved_plan = "go" if "/go" in raw_explicit_base.lower() else "zen"
         elif cfg_base:
             resolved_plan = "go" if "/go" in cfg_base.lower() else "zen"
         else:
@@ -137,12 +136,12 @@ class OpenCodeProvider(BaseLLMClient):
             else resolve_opencode_model(model, plan=resolved_plan)
         )
 
-        if explicit_base:
-            effective_raw_base = explicit_base
+        if is_override_base:
+            effective_raw_base = raw_explicit_base
         elif resolved_plan in ("zen", "free") and (not cfg_base or "/go" in cfg_base.lower()):
             effective_raw_base = ""
         else:
-            effective_raw_base = cfg_base
+            effective_raw_base = raw_explicit_base or cfg_base
 
         super().__init__(
             wire_model,
@@ -196,13 +195,17 @@ class OpenCodeProvider(BaseLLMClient):
             if self.model_spec.dialect == "systemone" and self.model_spec.is_free:
                 logger.info("OpenCode System One free model '%s' ready in keyless HTTP mode.", self.model)
             elif (
-                self.transport_mode != "http"
+                (self.model_spec.is_free or self.transport_mode == "acp")
+                and self.transport_mode != "http"
                 and self._is_official_opencode_host()
                 and (self._acp_worker is not None or find_opencode_binary(self.cli_path) is not None)
             ):
                 logger.info("OpenCode '%s' ready in keyless local ACP Free Tier mode.", self.model)
             else:
-                logger.warning("No OPENCODE_API_KEY set. OpenCode models will fail closed.")
+                logger.warning(
+                    "No OPENCODE_API_KEY set. Non-free OpenCode model '%s' will fail closed (401).",
+                    self.model,
+                )
 
     @property
     def provider(self) -> str:
@@ -225,9 +228,8 @@ class OpenCodeProvider(BaseLLMClient):
             return "acp"
         if self.transport_mode == "http":
             return "http"
-        if self._is_official_opencode_host():
-            if self.model_spec.is_free or self.api_key is None:
-                return "acp"
+        if self._is_official_opencode_host() and self.model_spec.is_free:
+            return "acp"
         return "http"
 
     def _get_acp_worker(self) -> Any:

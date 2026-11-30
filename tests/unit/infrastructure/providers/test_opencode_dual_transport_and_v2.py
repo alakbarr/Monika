@@ -167,11 +167,65 @@ def test_client_plan_precedence_zdr_and_transport_routing(monkeypatch: pytest.Mo
     assert p_zen.model == "muse-spark-1.3"
     assert p_zen._resolve_effective_transport() == "http"
 
-    # 2. Free model without API key routes to ACP & plan="free"
-    p_free = OpenCodeProvider(model="opencode/deepseek-v4.1-flash-free", settings=settings_go_default)
+    # 2. Free model without API key routes to ACP & plan="free" (even when settings.yaml sets plan="go")
+    settings_yaml_go = {
+        "llm": {
+            "providers": {
+                "opencode": {
+                    "plan": "go",
+                    "transport": "auto",
+                    "base_url": "https://opencode.ai/inference/go/openai/v1",
+                }
+            }
+        }
+    }
+    p_free = OpenCodeProvider(model="opencode/deepseek-v4.1-flash-free", settings=settings_yaml_go)
     assert p_free.plan == "free"
     assert p_free.base_root == "https://opencode.ai/inference"
     assert p_free._resolve_effective_transport() == "acp"
+
+    # 2b. Free System One (jev-1.13-free) strips /go under config plan="go" (both direct & via LLMFactory/ProviderRegistry)
+    p_jev_go_cfg = OpenCodeProvider(model="opencode/jev-1.13-free", settings=settings_yaml_go)
+    assert p_jev_go_cfg.plan == "free"
+    assert p_jev_go_cfg.base_root == "https://opencode.ai/inference"
+    assert p_jev_go_cfg._resolve_effective_transport() == "systemone"
+
+    factory_go_cfg = LLMFactory(
+        {
+            "llm": {
+                "providers": settings_yaml_go["llm"]["providers"],
+                "model_catalog": {
+                    "opencode/jev-1.13-free": {"provider": "opencode"},
+                    "opencode/deepseek-v4.1-flash-free": {"provider": "opencode"},
+                },
+                "task_roles": {},
+            }
+        }
+    )
+    c_jev_factory = factory_go_cfg._create_client_instance("opencode/jev-1.13-free", {"max_tokens": 512})
+    assert isinstance(c_jev_factory, OpenCodeProvider)
+    assert c_jev_factory.plan == "free"
+    assert c_jev_factory.base_root == "https://opencode.ai/inference"
+    assert c_jev_factory._resolve_effective_transport() == "systemone"
+
+    c_ds_factory = factory_go_cfg._create_client_instance("opencode/deepseek-v4.1-flash-free", {"max_tokens": 512})
+    assert isinstance(c_ds_factory, OpenCodeProvider)
+    assert c_ds_factory.plan == "free"
+    assert c_ds_factory.base_root == "https://opencode.ai/inference"
+    assert c_ds_factory._resolve_effective_transport() == "acp"
+
+    p_jev_explicit_go_nokey = OpenCodeProvider(model="opencode/jev-1.13-free", plan="go", settings=settings_yaml_go)
+    assert p_jev_explicit_go_nokey.plan == "free"
+    assert p_jev_explicit_go_nokey.base_root == "https://opencode.ai/inference"
+
+    # 2c. Non-free models without API key MUST NOT route to ACP in auto mode (fail closed 401 via HTTP)
+    for paid_oc_model in ("gemini-4-argon-contributor", "muse-spark-1.3-contributor", "opencode/glm-5.3"):
+        p_paid_nokey = OpenCodeProvider(model=paid_oc_model, settings=settings_yaml_go)
+        assert p_paid_nokey._resolve_effective_transport() == "http"
+
+    # Non-free model without plan/base_url/key still defaults plan="free" but routes HTTP (fails closed 401)
+    p_nonfree_bare = OpenCodeProvider(model="opencode/glm-5.3", settings={})
+    assert p_nonfree_bare.plan == "free" and p_nonfree_bare._resolve_effective_transport() == "http"
 
     # 3. Free model WITH API key on official opencode.ai STILL routes to ACP in auto mode!
     p_free_with_key = OpenCodeProvider(model="opencode/deepseek-v4.1-flash-free", api_key="oc_sk_1", settings={})
@@ -317,6 +371,18 @@ async def test_acp_transport_and_systemone_and_gemini_thinking(monkeypatch: pyte
     # End-turn plain ACP classify_json
     parsed_acp = await p_acp.classify_json("return json")
     assert parsed_acp == {"ok": True}
+
+    # Non-free OpenCode model in auto mode without API key fails closed with 401 (never spawns ACP)
+    acp_sentinel = SimpleNamespace(execute_turn=AsyncMock(side_effect=AssertionError("ACP must not be called")))
+    p_argon_nokey = OpenCodeProvider(
+        model="gemini-4-argon-contributor",
+        acp_worker=acp_sentinel,
+        settings={"llm": {"providers": {"opencode": {"plan": "go", "transport": "auto"}}}},
+    )
+    with pytest.raises(APIStatusError) as ei_argon_401:
+        await p_argon_nokey.generate("ping")
+    assert ei_argon_401.value.status == 401
+    assert acp_sentinel.execute_turn.await_count == 0
 
     # 2. System One (jev-1.13-free keyless + paid fail-closed + error + _generate_raw rejection)
     p_jev = OpenCodeProvider(model="opencode/jev-1.13-free")
@@ -585,6 +651,10 @@ def test_pricing_resolver_factory_registry_and_failover_v2(monkeypatch: pytest.M
     assert is_model_paid("opencode/deepseek-v4.1-flash", {}, {"opencode": {"plan": "zen"}}) is True
     assert is_model_paid("opencode/deepseek-v4.1-flash", {}, {}) is True
     assert is_model_paid("opencode/deepseek-v4.1-flash-free", {}, {"opencode": {"plan": "zen"}}) is False
+    assert is_paid_model("muse-spark-1.3-opencode", provider="opencode", plan="zen") is True
+    assert is_paid_model("muse-spark-1.3-opencode", provider="opencode", plan="go") is False
+    assert is_paid_model("muse-spark-1.2-opencode", provider="opencode", plan="zen") is True
+    assert is_paid_model("muse-spark-1.2-opencode", provider="opencode", plan="go") is False
 
     # 3. factory.py & provider_registry.py: opencode_go inherits opencode config & forwards transport/zdr_only
     settings = {

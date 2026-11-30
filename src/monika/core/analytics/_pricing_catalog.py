@@ -374,8 +374,6 @@ FREE_TIER_MODELS = {
     "kr/gpt-5.6-luna",
     "oc/muse-spark-1.2-contributor-free",
     "oc/muse-spark-1.3-contributor-free",
-    "muse-spark-1.2-opencode",
-    "muse-spark-1.3-opencode",
     "oc/union-alpha",
     "oc/jev-1.13-free",
     "ocz/deepseek-v4-flash-free",
