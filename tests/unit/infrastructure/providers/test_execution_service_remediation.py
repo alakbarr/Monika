@@ -23,7 +23,7 @@ def test_settings_yaml_single_execution_block():
     assert "execution" in data
     exec_cfg = data["execution"]
     assert exec_cfg.get("max_price_staleness_seconds") == 120
-    assert exec_cfg.get("max_analysis_age_hours") == 0.5
+    assert exec_cfg.get("max_analysis_age_for_execute_minutes") == 30
     assert "max_spread_multiplier" in exec_cfg
     assert exec_cfg["max_spread_multiplier"]["XAUUSD"] == 5
     assert exec_cfg.get("adapter_type") == "live"
