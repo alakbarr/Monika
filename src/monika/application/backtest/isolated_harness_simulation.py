@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Sequence
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Type, Union
@@ -250,12 +251,14 @@ async def _isolated_harness_simulation_run_simulation(
         for key, c_list, tf_sec in mtf_specs
     }
 
+    slice_start = time.monotonic()
     ny_tz = ZoneInfo("America/New_York")
     i = burn_in_bars
 
     while i < len(primary_candles) - 5:
-        if i % 25 == 0:
-            await asyncio.sleep(0)
+        if (time.monotonic() - slice_start) >= 0.015:
+            await asyncio.sleep(0.005)
+            slice_start = time.monotonic()
         current_bar = primary_candles[i]
         cur_time = _coerce_candle_dt(current_bar) or datetime.now(timezone.utc)
         next_bar = primary_candles[i + 1]

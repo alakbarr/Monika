@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
+import inspect
 import logging
 from typing import Any
 
@@ -114,6 +115,9 @@ async def dispatch_macro_council_cycle(
             },
             tx=session,
         )
+        commit_res = cycle_store.commit_tx(tx=session)
+        if inspect.isawaitable(commit_res):
+            await commit_res
 
     summary["elapsed_total_s"] = elapsed
     summary["macro_council"] = {

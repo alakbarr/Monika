@@ -182,3 +182,39 @@ class TestPostReleaseAnalyzer:
 
         with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("store err")):
             assert await self.analyzer._compute_next_sleep_seconds() == 120.0
+
+    @pytest.mark.asyncio
+    async def test_reactive_graph_blank_timeout_error_formatted(self, caplog):
+        """Blank TimeoutError from reactive_graph.ainvoke logs 'TimeoutError' instead of an empty string."""
+        import logging
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        settings = {
+            "trading": {
+                "asset_universe": ["EURUSD"],
+                "auto_execute": True,
+            }
+        }
+        fake_pa = SimpleNamespace(
+            run_all=AsyncMock(return_value={"EURUSD": {"decision": "buy", "analysis_id": 101}}),
+        )
+        analyzer = PostReleaseAnalyzer(settings, per_asset_stage=fake_pa)
+        ev = SimpleNamespace(event_name="Chicago PMI", currency="USD", actual="52.0", forecast="50.0", previous="49.5")
+        fake_graph = SimpleNamespace(ainvoke=AsyncMock(side_effect=TimeoutError()))
+        fake_ports = {
+            "scheduler_market_store": SimpleNamespace(open_tx=lambda **_kw: None),
+            "notification_port": SimpleNamespace(notifier=SimpleNamespace(send_info=AsyncMock())),
+        }
+
+        with (
+            patch("monika.application.graph.reactive_graph.get_reactive_graph", return_value=fake_graph),
+            patch("monika.application.bootstrap.resolve_port", side_effect=lambda name, _cls: fake_ports[name]),
+            caplog.at_level(logging.ERROR, logger="TradingAgent.PostReleaseAnalyzer"),
+        ):
+            await analyzer._do_targeted_reanalysis(["EURUSD"], "release context", [ev])
+
+        assert any(
+            "LangGraph reactive execution failed (fail-closed, no bypass): TimeoutError" in r.message
+            for r in caplog.records
+        )

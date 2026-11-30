@@ -131,3 +131,27 @@ def test_evidence_store_decay_and_gate(ev_store):
     ok_stale, reason = ev_store.is_strategy_eligible_to_trade("strat_stale")
     assert ok_stale is False
     assert "STALE" in reason
+
+
+def test_hypothesis_deduplication_short_4_token_thesis_with_noisy_signal_def(hyp_registry):
+    """4-token rejected thesis ('Mean reversion on ATR exhaustion') is deduplicated despite long signal_definition."""
+    hyp = hyp_registry.register(
+        thesis="Mean reversion on ATR exhaustion",
+        signal_definition="SynthesizedStrategy_alpha_us500_9aeeb3 generated for US500",
+        target_universe=["US500"],
+    )
+    hyp_registry.update_status(
+        hyp.hypothesis_id,
+        HypothesisStatus.REJECTED,
+        invalidation_notes="Threshold failure: Trades=0 (min 5)",
+    )
+
+    is_dup, reason = hyp_registry.is_duplicate_or_rejected("Mean reversion on ATR exhaustion")
+    assert is_dup is True
+    assert "Matches rejected hypothesis" in reason
+
+    is_dup_ext, _ = hyp_registry.is_duplicate_or_rejected("Mean reversion on ATR exhaustion with volume filter")
+    assert is_dup_ext is True
+
+    is_dup_other, _ = hyp_registry.is_duplicate_or_rejected("Session breakout momentum with spread filter")
+    assert is_dup_other is False

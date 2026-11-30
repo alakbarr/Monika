@@ -412,3 +412,59 @@ async def test_evaluate_hypothesis_plateau_failure_preserves_parameters(mock_set
         assert hypothesis.parameters["donchian_period"] == 20
         assert hypothesis.parameters["volume_zscore_min"] == 1.5
         assert hypothesis.parameters["size_multiplier"] == 0.8
+
+
+@pytest.mark.asyncio
+async def test_alpha_discovery_skips_redundant_fold_plateau_opt_and_research_lock_reused(mock_settings, db_session):
+    """When plateau pre-optimization ran, run_walk_forward receives param_specs=None; research lock is reused per loop."""
+    _ = db_session
+    from monika.application.analysis.calculators.quant_plateau_optimizer import PlateauOptimizationResult
+    from monika.application.scheduler.alpha_discovery_scheduler import get_research_compute_lock
+
+    lock1 = get_research_compute_lock()
+    lock2 = get_research_compute_lock()
+    assert lock1 is lock2
+
+    scheduler = AlphaDiscoveryScheduler(settings=mock_settings, min_wfe=0.60, min_oos_sharpe=0.50)
+    hypothesis = AlphaHypothesis(
+        hypothesis_id="hyp_no_double_opt",
+        name="Test No Double Plateau",
+        strategy_type="donchian_breakout",
+        symbol="BTCUSD",
+        parameters={"donchian_period": 20},
+        description="Avoid double plateau opt",
+    )
+    opt_result = PlateauOptimizationResult(
+        best_params={"donchian_period": 24},
+        best_plateau_score=0.9,
+        center_sharpe=1.2,
+        neighbor_mean_sharpe=1.1,
+        neighbor_std_sharpe=0.1,
+        total_evaluations=12,
+        dsr_score=0.8,
+        is_plateau_stable=True,
+    )
+    wf_kwargs_captured: list[dict] = []
+
+    async def _capture_wf(**kwargs):
+        wf_kwargs_captured.append(dict(kwargs))
+        return {"passed": False, "overall_wfe": 0.1, "aggregate_is_sharpe": 0.0, "aggregate_oos_sharpe": 0.0}
+
+    with (
+        patch("monika.application.scheduler.alpha_discovery_scheduler.IsolatedStrategyBacktestHarness") as mock_h_cls,
+        patch("monika.application.scheduler.alpha_discovery_scheduler.QuantPlateauOptimizer") as mock_opt_cls,
+    ):
+        mock_h = MagicMock()
+        mock_h.fetch_historical_candles = AsyncMock(return_value=[{"time": 1, "close": 100}] * 200)
+        mock_h._run_simulation_on_candles = AsyncMock()
+        mock_h.run_walk_forward = AsyncMock(side_effect=_capture_wf)
+        mock_h_cls.return_value = mock_h
+
+        mock_opt = MagicMock()
+        mock_opt.optimize = AsyncMock(return_value=opt_result)
+        mock_opt_cls.return_value = mock_opt
+
+        await scheduler.evaluate_hypothesis(hypothesis)
+
+    assert len(wf_kwargs_captured) == 1
+    assert wf_kwargs_captured[0]["param_specs"] is None

@@ -82,9 +82,16 @@ class MacroCouncilRunner:
             return self._explicit_timeout_seconds
         llm_cfg = self.settings.get("llm")
         role_cfg = llm_cfg.get("task_roles", {}).get(task_role) if isinstance(llm_cfg, Mapping) else None
-        raw_timeout = role_cfg.get("max_wall_clock_seconds") if isinstance(role_cfg, Mapping) else None
-        if isinstance(raw_timeout, int | float) and not isinstance(raw_timeout, bool) and raw_timeout > 0:
-            return min(180.0, max(30.0, float(raw_timeout)))
+        if isinstance(role_cfg, Mapping):
+            for key in ("max_wall_clock_seconds", "per_model_timeout_seconds"):
+                raw_timeout = role_cfg.get(key)
+                if isinstance(raw_timeout, int | float) and not isinstance(raw_timeout, bool) and raw_timeout > 0:
+                    return min(180.0, max(30.0, float(raw_timeout)))
+            thinking = str(role_cfg.get("thinking") or "").strip().lower()
+            if thinking == "xhigh":
+                return 180.0
+            if thinking == "high":
+                return 120.0
         return self.per_call_timeout_seconds
 
     async def _invoke_role_json(

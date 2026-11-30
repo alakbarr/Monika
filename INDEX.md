@@ -12549,6 +12549,7 @@
     - `async start() -> None` - *Main autonomous scheduler loop.*
     - `stop() -> None`
 - **Top-Level Functions**:
+  - `get_research_compute_lock() -> asyncio.Lock`: Return a per-event-loop lock serializing heavy AlphaDiscovery and StrategySynthesis compute cycles.
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerResearchStorePort.
 
 #### `cron_nlp_parser.py` - *Natural Language Schedule Parser.*

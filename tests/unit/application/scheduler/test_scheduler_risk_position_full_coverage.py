@@ -5117,3 +5117,26 @@ async def test_position_supervisor_timeout_warning_and_blank_exception_format(ca
     with caplog.at_level(logging.ERROR, logger="TradingAgent.Scheduler.PositionSupervisor"):
         await ps_err.poll_once()
     assert any(r.levelno == logging.ERROR and "Poll cycle error: RuntimeError" in r.message for r in caplog.records)
+
+    # Evaluator blank TimeoutError() and non-blank RuntimeError("boom") formatting
+    caplog.clear()
+    ps_eval = PositionSupervisor(
+        mt5_client=SimpleNamespace(
+            is_connected=AsyncMock(return_value=True),
+            get_open_positions=AsyncMock(return_value=[]),
+            get_account_info=AsyncMock(return_value={"equity": 10000.0}),
+        ),
+    )
+
+    async def _timeout_eval(_pos, _acct):
+        raise TimeoutError()
+
+    async def _msg_eval(_pos, _acct):
+        raise RuntimeError("boom")
+
+    ps_eval.register_evaluator("trailing_stop_manager", _timeout_eval)
+    ps_eval.register_evaluator("guardian_boom", _msg_eval)
+    with caplog.at_level(logging.WARNING, logger="TradingAgent.Scheduler.PositionSupervisor"):
+        await ps_eval.poll_once()
+    assert any("Evaluator 'trailing_stop_manager' raised error: TimeoutError" in r.message for r in caplog.records)
+    assert any("Evaluator 'guardian_boom' raised error: RuntimeError: boom" in r.message for r in caplog.records)

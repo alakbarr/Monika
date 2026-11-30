@@ -14,6 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncContextManager, Dict, List, Optional
+from weakref import WeakKeyDictionary
 
 import monika.application.analysis.strategies
 from monika.application.analysis.calculators.quant_plateau_optimizer import (
@@ -27,6 +28,18 @@ from monika.application.backtest.walk_forward_engine import WalkForwardEngine, W
 from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
 logger = logging.getLogger("TradingAgent.AlphaDiscoveryScheduler")
+
+_RESEARCH_COMPUTE_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+
+
+def get_research_compute_lock() -> asyncio.Lock:
+    """Return a per-event-loop lock serializing heavy AlphaDiscovery and StrategySynthesis compute cycles."""
+    loop = asyncio.get_running_loop()
+    lock = _RESEARCH_COMPUTE_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _RESEARCH_COMPUTE_LOCKS[loop] = lock
+    return lock
 
 
 def _research_store() -> SchedulerResearchStorePort:
@@ -284,6 +297,7 @@ class AlphaDiscoveryScheduler:
         )
 
         # Plateau Pre-Optimization: Find parameter flat stability plateau on IS data before WFO
+        plateau_pre_optimized = False
         param_specs = STRATEGY_PARAM_SPACES.get(hypothesis.strategy_type)
         if (
             param_specs
@@ -316,6 +330,7 @@ class AlphaDiscoveryScheduler:
                         min_trade_count=10,
                     )
                     opt_res = await optimizer.optimize(_eval_plateau)
+                    plateau_pre_optimized = True
                     if (
                         opt_res
                         and getattr(opt_res, "found_plateau", getattr(opt_res, "best_plateau_score", 0.0) > 0.0)
@@ -346,7 +361,7 @@ class AlphaDiscoveryScheduler:
                     total_candles=1500,
                     min_candles=60,
                     trial_counter=max(1, len(self._evaluated_hypothesis_ids)),
-                    param_specs=param_specs,
+                    param_specs=None if plateau_pre_optimized else param_specs,
                 )
         except Exception as e:
             logger.warning(
@@ -650,20 +665,21 @@ class AlphaDiscoveryScheduler:
             untried = all_hypotheses
 
         batch = untried[:max_evaluations]
-        logger.debug(f"[AlphaDiscovery] Starting discovery cycle with {len(batch)} hypotheses...")
+        async with get_research_compute_lock():
+            logger.info(f"[AlphaDiscovery] Starting discovery cycle with {len(batch)} hypotheses...")
 
-        found_proposals: List[CandidateAlphaProposal] = []
-        for hyp in batch:
-            self._evaluated_hypothesis_ids.add(hyp.hypothesis_id)
-            proposal = await self.evaluate_hypothesis(hyp)
-            if proposal:
-                found_proposals.append(proposal)
+            found_proposals: List[CandidateAlphaProposal] = []
+            for hyp in batch:
+                self._evaluated_hypothesis_ids.add(hyp.hypothesis_id)
+                proposal = await self.evaluate_hypothesis(hyp)
+                if proposal:
+                    found_proposals.append(proposal)
 
-        logger.debug(
-            f"[AlphaDiscovery] Discovery cycle complete: {len(found_proposals)} "
-            f"new qualified alpha proposals discovered."
-        )
-        return found_proposals
+            logger.info(
+                f"[AlphaDiscovery] Discovery cycle complete: {len(found_proposals)} "
+                f"new qualified alpha proposals discovered."
+            )
+            return found_proposals
 
     async def start(self) -> None:
         """Main autonomous scheduler loop."""
@@ -681,9 +697,9 @@ class AlphaDiscoveryScheduler:
                 logger.debug("AlphaDiscoveryScheduler: Recovery wait timed out (120s), proceeding.")
 
         startup_delay = (
-            float(self.settings.get("alpha_discovery", {}).get("startup_delay_seconds", 60.0))
+            float(self.settings.get("alpha_discovery", {}).get("startup_delay_seconds", 300.0))
             if isinstance(self.settings, dict)
-            else 60.0
+            else 300.0
         )
         if startup_delay > 0:
             logger.info(f"AlphaDiscoveryScheduler: Waiting {startup_delay:.0f}s before first discovery cycle...")

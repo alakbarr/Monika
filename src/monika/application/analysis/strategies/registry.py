@@ -391,7 +391,7 @@ class StrategyRegistry:
                         from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
 
                         synth_sched = StrategySynthesisScheduler({})
-                        loaded_cls = synth_sched.compile_strategy_class(py_code, cls_name)
+                        loaded_cls = await asyncio.to_thread(synth_sched.compile_strategy_class, py_code, cls_name)
                         if loaded_cls:
                             cls.register(loaded_cls, overwrite=True)
                             loaded_synths_count += 1
@@ -408,7 +408,9 @@ class StrategyRegistry:
                             if disk_path.exists():
                                 try:
                                     disk_code = await asyncio.to_thread(disk_path.read_text, encoding="utf-8")
-                                    disk_cls = synth_sched.compile_strategy_class(disk_code, cls_name)
+                                    disk_cls = await asyncio.to_thread(
+                                        synth_sched.compile_strategy_class, disk_code, cls_name
+                                    )
                                     if disk_cls:
                                         cls.register(disk_cls, overwrite=True)
                                         loaded_synths_count += 1

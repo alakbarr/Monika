@@ -525,8 +525,9 @@ class PostReleaseAnalyzer:
                         await asyncio.wait_for(reactive_graph.ainvoke(reactive_state, config=config), timeout=180.0)
                         routed_via_graph = True
                     except Exception as g_err:
+                        g_detail = f"{type(g_err).__name__}: {g_err}" if str(g_err) else type(g_err).__name__
                         logger.error(
-                            f"[PostReleaseAnalyzer] LangGraph reactive execution failed (fail-closed, no bypass): {g_err}",
+                            f"[PostReleaseAnalyzer] LangGraph reactive execution failed (fail-closed, no bypass): {g_detail}",
                             exc_info=True,
                         )
 

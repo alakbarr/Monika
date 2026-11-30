@@ -126,7 +126,7 @@ def _concept_similarity(set_a: Set[str], set_b: Set[str]) -> float:
     union = len(set_a | set_b)
     jaccard = float(inter / union) if union > 0 else 0.0
     min_size = min(len(set_a), len(set_b))
-    containment = float(inter / min_size) if min_size >= 5 else 0.0
+    containment = float(inter / min_size) if min_size >= 4 else 0.0
     return max(jaccard, containment)
 
 
@@ -242,8 +242,12 @@ class HypothesisRegistry:
 
         for hyp in self._hypotheses.values():
             if hyp.status == HypothesisStatus.REJECTED:
-                hyp_tokens = _tokenize_concept(f"{hyp.thesis} {hyp.signal_definition}")
-                sim = _concept_similarity(tokens_query, hyp_tokens)
+                thesis_tokens = _tokenize_concept(hyp.thesis)
+                combined_tokens = _tokenize_concept(f"{hyp.thesis} {hyp.signal_definition}")
+                sim = max(
+                    _concept_similarity(tokens_query, thesis_tokens),
+                    _concept_similarity(tokens_query, combined_tokens),
+                )
                 if sim >= similarity_threshold:
                     reason = (
                         f"Matches rejected hypothesis [{hyp.hypothesis_id}] (similarity={sim:.2f}): "

@@ -97,7 +97,8 @@ class PositionSupervisor:
                             if inspect.isawaitable(res):
                                 await res
                 except Exception as eval_err:
-                    logger.warning(f"[PositionSupervisor] Evaluator '{name}' raised error: {eval_err}")
+                    eval_detail = f"{type(eval_err).__name__}: {eval_err}" if str(eval_err) else type(eval_err).__name__
+                    logger.warning(f"[PositionSupervisor] Evaluator '{name}' raised error: {eval_detail}")
 
             if self._evaluators:
                 await asyncio.gather(*(_run_eval(n, fn) for n, fn in list(self._evaluators.items())))

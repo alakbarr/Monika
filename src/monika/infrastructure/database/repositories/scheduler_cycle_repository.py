@@ -39,9 +39,7 @@ class SqlAlchemySchedulerCycleRepository(SchedulerCycleStorePort):
     """Concrete SQLAlchemy store backing CycleScheduler & GraphCycleScheduler."""
 
     def open_tx(self, *, read_only: bool = False) -> AsyncContextManager[object]:
-        if read_only:
-            return db_mod.get_session(read_only=True)
-        return db_mod.get_session()
+        return db_mod.get_session(read_only=read_only)
 
     async def commit_tx(self, *, tx: object) -> None:
         session: Any = tx

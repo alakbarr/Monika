@@ -1334,3 +1334,88 @@ async def test_macro_council_execution_preflight_allows_verified_scorecard_and_b
         order_store=order_store,
     )
     assert s_fail is None and s_out is not None and s_out.is_council_signal is True
+
+
+@pytest.mark.asyncio
+async def test_macro_council_dispatch_commits_cycle_performance_and_timeout_thinking_tiers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """dispatch_macro_council_cycle awaits commit_tx; _resolve_role_timeout honors per_model_timeout_seconds and thinking tiers."""
+    from monika.application.analysis.council import macro_council_dispatch as disp_mod
+    from monika.application.scheduler import graph_cycle_scheduler as gcs_mod
+
+    # 1) _resolve_role_timeout: per_model_timeout_seconds + thinking xhigh/high fallbacks
+    timeout_settings = {
+        "llm": {
+            "task_roles": {
+                "stage1_fundamental": {"per_model_timeout_seconds": 600.0, "thinking": "xhigh"},
+                "debate_judge": {"thinking": "xhigh"},
+                "debate_bull": {"thinking": "high"},
+                "debate_bear": {"thinking": "medium"},
+            }
+        }
+    }
+    runner = MacroCouncilRunner(
+        settings=timeout_settings,
+        model_gateway=MagicMock(),
+        analysis_data=MagicMock(),
+        macro_data=MagicMock(),
+    )
+    assert runner._resolve_role_timeout("stage1_fundamental") == 180.0
+    assert runner._resolve_role_timeout("debate_judge") == 180.0
+    assert runner._resolve_role_timeout("debate_bull") == 120.0
+    assert runner._resolve_role_timeout("debate_bear") == 90.0
+
+    # 2) dispatch_macro_council_cycle awaits commit_tx on real async cycle_store
+    class _FakeSess:
+        def add(self, _o: Any) -> None:
+            return None
+
+        async def flush(self) -> None:
+            return None
+
+    class _Tx:
+        async def __aenter__(self) -> Any:
+            return _FakeSess()
+
+        async def __aexit__(self, *_a: Any) -> bool:
+            return False
+
+    committed: list[Any] = []
+    recorded: list[dict[str, Any]] = []
+
+    class _AsyncCycleStore:
+        def add_cycle_performance(self, *, record: dict[str, Any], tx: Any) -> None:
+            recorded.append(dict(record))
+
+        async def commit_tx(self, *, tx: Any) -> None:
+            committed.append(tx)
+
+    cycle_store = _AsyncCycleStore()
+    monkeypatch.setattr(gcs_mod, "get_session", lambda: _Tx())
+    monkeypatch.setattr(
+        disp_mod,
+        "resolve_port",
+        lambda name, _cls: cycle_store if name == "scheduler_cycle_store" else MagicMock(),
+    )
+    h1, h4, d1 = _make_uptrend_pullback_bars()
+    monkeypatch.setattr(disp_mod, "get_analysis_data_port", lambda _s: _make_fake_analysis_port(h1, h4, d1))
+    monkeypatch.setattr(disp_mod, "get_macro_data_port", lambda _s: _make_fake_macro_port())
+    monkeypatch.setattr(disp_mod, "get_memory_store_port", lambda _s: None)
+    monkeypatch.setattr(disp_mod, "fetch_open_exposure_positions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        MacroCouncilRunner,
+        "run_cycle",
+        AsyncMock(return_value={"status": "completed", "candidates_scanned": 0, "approved": [], "rejected": []}),
+    )
+
+    sched = SimpleNamespace(settings=_council_settings(), dry_run=True, _execution_service=None)
+    await dispatch_macro_council_cycle(
+        sched,
+        active_symbols=[],
+        start=datetime(2026, 11, 30, 16, 26, tzinfo=UTC),
+        summary={},
+        cycle_id="commit-check-1",
+    )
+    assert len(recorded) == 1
+    assert len(committed) == 1

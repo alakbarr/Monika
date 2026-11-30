@@ -16,6 +16,7 @@ from collections.abc import Iterator, Sequence
 import itertools
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union, overload
@@ -164,10 +165,12 @@ async def _isolated_harness_candle_sim__run_simulation_on_candles(
         dtype=np.int64,
     )
 
+    slice_start = time.monotonic()
     i = 15
     while i < len(candles) - 2:
-        if i % 25 == 0:
-            await asyncio.sleep(0)
+        if (time.monotonic() - slice_start) >= 0.015:
+            await asyncio.sleep(0.005)
+            slice_start = time.monotonic()
         current_bar = candles[i]
         cur_time = current_bar.get("time") or datetime.now(timezone.utc)
 

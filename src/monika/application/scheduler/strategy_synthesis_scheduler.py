@@ -314,7 +314,7 @@ class StrategySynthesisScheduler:
                 raw_extracted = self._extract_code_from_response(content, class_name)
 
                 sanitized = self.sanitize_strategy_code(raw_extracted)
-                is_safe, safety_err = self.validate_code_safety_detailed(sanitized)
+                is_safe, safety_err = await asyncio.to_thread(self.validate_code_safety_detailed, sanitized)
                 if not is_safe:
                     logger.info(
                         f"[StrategySynthesis] Code validation check failed on attempt {attempt + 1} for {symbol}: {safety_err}. Prompting repair."
@@ -329,7 +329,9 @@ class StrategySynthesisScheduler:
                     )
                     continue
 
-                strat_cls, compile_err = self.compile_strategy_class_detailed(sanitized, class_name)
+                strat_cls, compile_err = await asyncio.to_thread(
+                    self.compile_strategy_class_detailed, sanitized, class_name
+                )
                 if strat_cls is None:
                     logger.info(
                         f"[StrategySynthesis] Compilation failed on attempt {attempt + 1} for {symbol}: {compile_err}. Prompting repair."
@@ -409,7 +411,7 @@ class StrategySynthesisScheduler:
         self.hypothesis_registry.update_status(hyp.hypothesis_id, HypothesisStatus.TESTING)
 
         code_str = self.sanitize_strategy_code(code_str)
-        strat_cls = self.compile_strategy_class(code_str, class_name)
+        strat_cls = await asyncio.to_thread(self.compile_strategy_class, code_str, class_name)
         if not strat_cls:
             self.hypothesis_registry.update_status(
                 hyp.hypothesis_id,
@@ -527,42 +529,49 @@ class StrategySynthesisScheduler:
 
     async def run_synthesis_cycle(self) -> List[SynthesizedStrategyCandidate]:
         """Runs one synthesis cycle across target symbols."""
-        logger.info("[StrategySynthesis] Starting autonomous strategy synthesis cycle...")
-        new_promoted = []
+        from monika.application.scheduler.alpha_discovery_scheduler import get_research_compute_lock
 
-        cfg_concepts = self.settings.get("strategy_synthesis", {}).get("concepts")
-        concepts = (
-            cfg_concepts
-            if isinstance(cfg_concepts, list) and cfg_concepts
-            else [
-                "Mean reversion on ATR exhaustion",
-                "Multi-timeframe liquidity sweep displacement",
-                "Volume-weighted dynamic Donchian expansion",
-                "Momentum pullback with volatility band compression",
-                "Order flow imbalance structural break",
-            ]
-        )
+        async with get_research_compute_lock():
+            logger.info("[StrategySynthesis] Starting autonomous strategy synthesis cycle...")
+            new_promoted = []
 
-        for sym in self.target_symbols:
-            for concept in concepts:
-                try:
-                    is_dup, dup_reason = self.hypothesis_registry.is_duplicate_or_rejected(concept)
-                    if is_dup:
-                        logger.info(f"[StrategySynthesis] Concept skipped for {sym} (duplicate/rejected): {dup_reason}")
-                        continue
+            cfg_concepts = self.settings.get("strategy_synthesis", {}).get("concepts")
+            concepts = (
+                cfg_concepts
+                if isinstance(cfg_concepts, list) and cfg_concepts
+                else [
+                    "Mean reversion on ATR exhaustion",
+                    "Multi-timeframe liquidity sweep displacement",
+                    "Volume-weighted dynamic Donchian expansion",
+                    "Momentum pullback with volatility band compression",
+                    "Order flow imbalance structural break",
+                ]
+            )
 
-                    res = await self.synthesize_code(sym, concept)
-                    if not res:
-                        continue
-                    strat_id, class_name, code = res
-                    cand = await self.evaluate_and_register_candidate(strat_id, class_name, code, sym, concept=concept)
-                    if cand:
-                        new_promoted.append(cand)
-                except Exception as e:
-                    logger.warning(f"[StrategySynthesis] Synthesis step failed for {sym}: {e}")
+            for sym in self.target_symbols:
+                for concept in concepts:
+                    try:
+                        is_dup, dup_reason = self.hypothesis_registry.is_duplicate_or_rejected(concept)
+                        if is_dup:
+                            logger.info(
+                                f"[StrategySynthesis] Concept skipped for {sym} (duplicate/rejected): {dup_reason}"
+                            )
+                            continue
 
-        logger.info(f"[StrategySynthesis] Cycle complete. {len(new_promoted)} new strategies registered.")
-        return new_promoted
+                        res = await self.synthesize_code(sym, concept)
+                        if not res:
+                            continue
+                        strat_id, class_name, code = res
+                        cand = await self.evaluate_and_register_candidate(
+                            strat_id, class_name, code, sym, concept=concept
+                        )
+                        if cand:
+                            new_promoted.append(cand)
+                    except Exception as e:
+                        logger.warning(f"[StrategySynthesis] Synthesis step failed for {sym}: {e}")
+
+            logger.info(f"[StrategySynthesis] Cycle complete. {len(new_promoted)} new strategies registered.")
+            return new_promoted
 
     async def start(self) -> None:
         """Main autonomous scheduler loop."""
@@ -580,9 +589,9 @@ class StrategySynthesisScheduler:
                 logger.debug("StrategySynthesisScheduler: Recovery wait timed out (120s), proceeding.")
 
         startup_delay = (
-            float(self.settings.get("strategy_synthesis", {}).get("startup_delay_seconds", 90.0))
+            float(self.settings.get("strategy_synthesis", {}).get("startup_delay_seconds", 600.0))
             if isinstance(self.settings, dict)
-            else 90.0
+            else 600.0
         )
         if startup_delay > 0:
             logger.info(f"StrategySynthesisScheduler: Waiting {startup_delay:.0f}s before first synthesis cycle...")

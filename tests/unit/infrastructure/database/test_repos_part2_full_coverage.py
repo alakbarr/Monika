@@ -3405,3 +3405,23 @@ async def test_scheduler_market_repo_calendar_freshness_branches(db_session):
     assert (
         await db_session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
     ).scalar_one_or_none() is not None
+
+
+def test_scheduler_cycle_repo_open_tx_forwards_read_only_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SqlAlchemySchedulerCycleRepository.open_tx forwards read_only=False explicitly to db_mod.get_session."""
+    from monika.infrastructure.database import db as db_mod
+    from monika.infrastructure.database.repositories.scheduler_cycle_repository import (
+        SqlAlchemySchedulerCycleRepository,
+    )
+
+    calls: list[bool] = []
+
+    def _fake_get_session(*, read_only: bool = True) -> object:
+        calls.append(read_only)
+        return object()
+
+    monkeypatch.setattr(db_mod, "get_session", _fake_get_session)
+    repo = SqlAlchemySchedulerCycleRepository()
+    repo.open_tx(read_only=False)
+    repo.open_tx(read_only=True)
+    assert calls == [False, True]

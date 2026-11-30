@@ -634,3 +634,36 @@ def test_synthesis_validator_rejects_invalid_edge_signal_kwargs():
     )
     ok_good, reason_good = validate_code_safety_detailed(good_code)
     assert ok_good is True, reason_good
+
+
+def test_synthesis_validator_rejects_invalid_build_bracket_kwargs_and_prompt_contract():
+    """AST validator rejects build_bracket(entry=...) and prompt explicitly documents entry_price= tuple unpacking."""
+    from monika.application.scheduler._strategy_code_sanitizer import build_synthesis_prompt
+    from monika.application.scheduler.synthesis_validator import validate_code_safety_detailed
+
+    prompt = build_synthesis_prompt("EURUSD", "SynthesizedStrategy_alpha_test", "alpha_test", "concept", "")
+    assert "entry_price=" in prompt
+    assert "sl, tp = self.build_bracket(" in prompt
+    assert "NEVER tag=" in prompt
+
+    bad_bb_code = (
+        "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
+        "class BadBracket(EdgeStrategy):\n"
+        "    async def evaluate(self, session, symbol, settings):\n"
+        "        sl, tp = self.build_bracket(entry=1.1, direction='buy', atr=0.01, symbol=symbol)\n"
+        "        return EdgeSignal(strategy_id='s', symbol=symbol, direction='buy', valid=True, confidence=0.8, stop_loss=sl, take_profit=tp)\n"
+    )
+    ok_bad, reason_bad = validate_code_safety_detailed(bad_bb_code)
+    assert ok_bad is False
+    assert "Invalid build_bracket keyword argument 'entry'" in reason_bad
+
+    good_bb_code = (
+        "from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
+        "class GoodBracket(EdgeStrategy):\n"
+        "    async def evaluate(self, session, symbol, settings):\n"
+        "        extra = {'symbol': symbol}\n"
+        "        sl, tp = self.build_bracket(entry_price=1.1, direction='buy', atr=0.01, **extra)\n"
+        "        return EdgeSignal(strategy_id='s', symbol=symbol, direction='buy', valid=True, confidence=0.8, stop_loss=sl, take_profit=tp)\n"
+    )
+    ok_good, reason_good = validate_code_safety_detailed(good_bb_code)
+    assert ok_good is True, reason_good

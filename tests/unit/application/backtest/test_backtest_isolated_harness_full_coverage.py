@@ -839,3 +839,54 @@ def test_candle_prefix_view_all_branches() -> None:
         _ = view[3]
     with pytest.raises(IndexError):
         _ = view[-4]
+
+
+@pytest.mark.asyncio
+async def test_isolated_harness_time_budgeted_cooperative_yield(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both candle_sim and run_simulation cooperatively yield via asyncio.sleep(0.005) when a slice exceeds 15ms."""
+    from unittest.mock import AsyncMock
+    import monika.application.backtest.isolated_harness_candle_sim as candle_sim_mod
+    import monika.application.backtest.isolated_harness_simulation as sim_mod
+    from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
+    from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
+
+    class _NoopStrat(EdgeStrategy):
+        strategy_id = "yield_noop"
+
+        async def evaluate(self, session, symbol, settings, as_of=None):
+            return EdgeSignal(
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                direction=None,
+                valid=False,
+                confidence=0.0,
+                rationale="hold",
+            )
+
+    sleeps: list[float] = []
+    real_sleep = __import__("asyncio").sleep
+
+    async def _recording_sleep(delay: float, *a: Any, **kw: Any) -> Any:
+        sleeps.append(delay)
+        return await real_sleep(0, *a, **kw)
+
+    # Advance monotonic clock in 20ms jumps so slice budget >= 0.015s triggers deterministically
+    ticks = iter([float(k) * 0.020 for k in range(200)])
+    monkeypatch.setattr(candle_sim_mod.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(candle_sim_mod.asyncio, "sleep", _recording_sleep)
+
+    candles = _make_candles(30)
+    harness = IsolatedStrategyBacktestHarness(strategy=_NoopStrat, symbol="EURUSD", settings={})
+    m1 = await harness._run_simulation_on_candles(candles)
+    assert m1.total_trades == 0
+    assert any(d == pytest.approx(0.005) for d in sleeps)
+
+    # Same verification for run_simulation()
+    sleeps.clear()
+    ticks2 = iter([float(k) * 0.020 for k in range(200)])
+    monkeypatch.setattr(sim_mod.time, "monotonic", lambda: next(ticks2))
+    monkeypatch.setattr(sim_mod.asyncio, "sleep", _recording_sleep)
+    monkeypatch.setattr(harness, "fetch_historical_candles", AsyncMock(return_value=candles))
+    m2 = await harness.run_simulation(session=None, min_candles=20, burn_in_bars=15)
+    assert m2.total_trades == 0
+    assert any(d == pytest.approx(0.005) for d in sleeps)
