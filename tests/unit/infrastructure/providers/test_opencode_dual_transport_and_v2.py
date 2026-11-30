@@ -887,3 +887,228 @@ def test_discovery_diagnostics_doctor_cli_auth_and_adapter_shutdown(monkeypatch:
     )
     asyncio.run(SqlAlchemyOrchestratorRepository().close_http_client_pools())
     assert called_shutdown["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_opencode_systemone_native_decision_parity_and_failover(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify full native Decision Model parity (decide, supports_native_decisions, generate_content, 429, failover)."""
+    from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
+    from monika.infrastructure.providers.capabilities import get_model_capabilities
+    from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole, ProviderCircuitBreaker
+    from monika.infrastructure.providers.failover.wrapper import FallbackClientWrapper
+
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    monkeypatch.setattr("monika.infrastructure.providers.opencode.client.vault.get_secret", lambda _k: None)
+    monkeypatch.setattr(
+        "monika.infrastructure.providers.failover.slot_runner.try_rotate_api_key", lambda *_a, **_kw: False
+    )
+    monkeypatch.setattr("monika.infrastructure.providers.failover.slot_runner.asyncio.sleep", AsyncMock())
+    EndpointBlackhole.reset()
+    ProviderCircuitBreaker.reset()
+
+    # 1. Explicit capabilities_catalog.json entry for jev-1.13-free
+    jev_caps = get_model_capabilities("opencode/jev-1.13-free")
+    assert jev_caps.supports_native_decisions is True
+    assert jev_caps.supports_tool_choice is False
+    assert jev_caps.max_output_tokens == 4096
+
+    # 2. supports_native_decisions & fail-closed guards on decide() + generate_content()
+    p_jev = OpenCodeProvider(model="opencode/jev-1.13-free", confidence_threshold=0.75)
+    p_chat = OpenCodeProvider(model="opencode/deepseek-v4.1-flash-free", acp_worker=SimpleNamespace())
+    assert p_jev.supports_native_decisions is True
+    assert p_chat.supports_native_decisions is False
+
+    with pytest.raises(NotImplementedError):
+        await p_chat.decide(state="hi", questions={"ok": {"type": "noul", "instructions": "ok?"}})
+
+    with pytest.raises(ValueError, match="non-empty typed questions"):
+        await p_jev.decide(state="hi", questions={})
+
+    with pytest.raises(ValueError, match="non-empty input state"):
+        await p_jev.decide(state="", questions={"ok": {"type": "noul", "instructions": "ok?"}})
+
+    with pytest.raises(NotImplementedError, match="requires decision_questions or response_schema"):
+        await p_jev.generate_content(system_prompt="sys", user_message="plain text")
+
+    # Non-systemone generate_content delegates cleanly to BaseLLMClient.generate_content
+    monkeypatch.setattr(p_chat, "generate", AsyncMock(return_value="chat-text"))
+    assert await p_chat.generate_content(system_prompt="s", user_message="u") == "chat-text"
+
+    # 3. dispatch_systemone HTTP 429 -> RateLimitError (with valid Retry-After, invalid Retry-After, and absent header)
+    class _Sys1Resp:
+        def __init__(self, status: int, payload: Any = None, text: str = "", headers: dict[str, str] | None = None):
+            self.status = status
+            self._payload = payload or {}
+            self._text = text
+            self.headers = headers or {}
+
+        async def __aenter__(self) -> _Sys1Resp:
+            return self
+
+        async def __aexit__(self, *_a: Any) -> None:
+            return None
+
+        async def json(self) -> Any:
+            return self._payload
+
+        async def text(self) -> str:
+            return self._text
+
+    low_conf_payload = {
+        "model": "jev-1.13-free",
+        "answers": {"direction": {"type": "choice", "choice": "BULLISH", "confidence": 0.55}},
+        "usage": {"input_tokens": 10, "output_tokens": 1, "cost": 0},
+    }
+    high_conf_payload = {
+        "model": "jev-1.13-free",
+        "answers": {
+            "direction": {
+                "type": "choice",
+                "choice": "BULLISH",
+                "confidence": 0.94,
+                "probabilities": {"BULLISH": 0.94, "BEARISH": 0.06},
+            }
+        },
+        "usage": {"input_tokens": 12, "output_tokens": 1, "cost": 0},
+    }
+
+    queued_resps = [
+        _Sys1Resp(429, text="rate limited", headers={"Retry-After": "12.5"}),
+        _Sys1Resp(429, text="rate limited bad ra", headers={"Retry-After": "not-a-float"}),
+        _Sys1Resp(200, payload=low_conf_payload),
+        _Sys1Resp(200, payload=high_conf_payload),
+        _Sys1Resp(200, payload=high_conf_payload),
+        _Sys1Resp(200, payload=high_conf_payload),
+        _Sys1Resp(200, payload=high_conf_payload),
+        _Sys1Resp(200, payload=high_conf_payload),
+    ]
+    fake_session = SimpleNamespace(post=lambda *_a, **_kw: queued_resps.pop(0))
+    monkeypatch.setattr(
+        alt_transports.HttpClientFactory,
+        "get_instance",
+        classmethod(lambda cls: SimpleNamespace(get_session=AsyncMock(return_value=fake_session))),
+    )
+    monkeypatch.setattr(p_jev, "_save_token_usage", AsyncMock())
+
+    with pytest.raises(RateLimitError) as ei_rl1:
+        await p_jev.decide(state="gold up", questions=[{"name": "ok", "type": "boolean", "instructions": "up?"}])
+    assert ei_rl1.value.status == 429 and ei_rl1.value.retry_after == 12.5
+
+    with pytest.raises(RateLimitError) as ei_rl2:
+        await p_jev.decide(state="gold up", questions={"ok": {"type": "noul", "instructions": "up?"}})
+    assert ei_rl2.value.status == 429 and ei_rl2.value.retry_after is None
+
+    # 4. reject_low_confidence escalation vs normal return + generate_content JSON + None return
+    dir_schema = {
+        "type": "object",
+        "properties": {"direction": {"type": "string", "enum": ["BULLISH", "BEARISH"]}},
+        "required": ["direction"],
+    }
+    assert await p_jev.classify_json("gold", schema=dir_schema, min_confidence=0.80, reject_low_confidence=True) is None
+    gc_json = await p_jev.generate_content(
+        system_prompt="sys",
+        user_message="gold rallied",
+        decision_questions={
+            "direction": {"type": "choice", "instructions": "dir?", "criteria": {"BULLISH": "up", "BEARISH": "down"}}
+        },
+    )
+    assert gc_json is not None and json.loads(gc_json)["direction"] == "BULLISH"
+    assert (
+        await p_jev.generate_content(system_prompt="sys", user_message="gold", response_schema={"type": "array"})
+        is None
+    )
+
+    # 5. Real FallbackClientWrapper failover: gemini-decision-1 (429) -> opencode/jev-1.13-free -> gemini-3.5-flash-lite
+    failing_gem_decision = SimpleNamespace(
+        provider_name="gemini",
+        model="gemini-decision-1",
+        supports_native_decisions=True,
+        decide=AsyncMock(side_effect=RateLimitError("429 quota exhausted", status=429)),
+        classify_json=AsyncMock(side_effect=RateLimitError("429 quota exhausted", status=429)),
+        generate_content=AsyncMock(side_effect=RateLimitError("429 quota exhausted", status=429)),
+    )
+    gen_fallback_client = SimpleNamespace(
+        provider_name="gemini",
+        model="gemini-3.5-flash-lite",
+        supports_native_decisions=False,
+        classify_json=AsyncMock(return_value={"items": [{"impact": "HIGH"}]}),
+    )
+
+    fb_settings = {
+        "llm": {
+            "providers": {
+                "gemini": {"enabled": True},
+                "opencode": {
+                    "enabled": True,
+                    "plan": "go",
+                    "transport": "auto",
+                    "base_url": "https://opencode.ai/inference/go/openai/v1",
+                },
+            },
+            "model_catalog": {
+                "gemini-decision-1": {"provider": "gemini"},
+                "opencode/jev-1.13-free": {"provider": "opencode"},
+                "gemini-3.5-flash-lite": {"provider": "gemini"},
+            },
+            "task_roles": {},
+        }
+    }
+    factory = LLMFactory(fb_settings)
+    real_jev_client = OpenCodeProvider(model="opencode/jev-1.13-free", settings=fb_settings)
+    monkeypatch.setattr(real_jev_client, "_save_token_usage", AsyncMock())
+    monkeypatch.setattr(
+        factory,
+        "_create_client_instance",
+        lambda m, *_a, **_kw: (
+            failing_gem_decision
+            if m == "gemini-decision-1"
+            else (real_jev_client if m == "opencode/jev-1.13-free" else gen_fallback_client)
+        ),
+    )
+    wrapper = FallbackClientWrapper(
+        factory=factory,
+        primary="gemini-decision-1",
+        fallbacks=["opencode/jev-1.13-free", "gemini-3.5-flash-lite"],
+        role_config={"max_tokens": 2048, "temperature": 0.0, "thinking": "none"},
+        task_role="news_classification",
+    )
+
+    # 5a. decide() failover preserves native DecisionResponse
+    dec_res = await wrapper.decide(
+        state={"title": "Gold surges"},
+        questions={
+            "direction": {"type": "choice", "instructions": "dir?", "criteria": {"BULLISH": "up", "BEARISH": "down"}}
+        },
+    )
+    assert dec_res is not None and dec_res.answers["direction"].choice == "BULLISH"
+
+    # 5b. classify_json(decision_questions=...) failover keeps native probabilities (NOT stripped by payload_adapter!)
+    cls_res = await wrapper.classify_json(
+        "Gold surges",
+        decision_questions={
+            "direction": {"type": "choice", "instructions": "dir?", "criteria": {"BULLISH": "up", "BEARISH": "down"}}
+        },
+    )
+    assert cls_res is not None
+    assert cls_res["direction"] == "BULLISH"
+    assert cls_res["_confidence"] == 0.94
+    assert cls_res["_is_high_confidence"] is True
+    assert cls_res["model_used"] == "opencode/jev-1.13-free"
+
+    # 5c. generate_content(decision_questions=...) failover succeeds via OpenCode System One
+    gc_fb = await wrapper.generate_content(
+        system_prompt="sys",
+        user_message="Gold surges",
+        decision_questions={
+            "direction": {"type": "choice", "instructions": "dir?", "criteria": {"BULLISH": "up", "BEARISH": "down"}}
+        },
+    )
+    assert gc_fb is not None and json.loads(gc_fb)["direction"] == "BULLISH"
+
+    # 5d. Array schema in classify_json skips BOTH decision-only slots and falls directly to gemini-3.5-flash-lite
+    arr_res = await wrapper.classify_json(
+        "Classify batch",
+        schema={"type": "array", "items": {"type": "object"}},
+    )
+    assert arr_res is not None and arr_res["items"] == [{"impact": "HIGH"}]
+    assert arr_res["model_used"] == "gemini-3.5-flash-lite"

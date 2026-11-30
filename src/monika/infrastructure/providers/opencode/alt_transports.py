@@ -12,7 +12,7 @@ from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     parse_decisions_json_response,
 )
-from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
+from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamResult,
     StreamSafetyTimeoutError,
@@ -380,11 +380,27 @@ async def dispatch_systemone(
         async with session.post(url, headers=headers, json=payload) as resp:
             if resp.status != 200:
                 body_text = await resp.text()
+                resp_headers = getattr(resp, "headers", None) or {}
+                raw_ra = resp_headers.get("Retry-After") or resp_headers.get("retry-after")
+                parsed_ra: Optional[float] = None
+                if raw_ra:
+                    try:
+                        parsed_ra = float(raw_ra)
+                    except ValueError, TypeError:
+                        parsed_ra = None
+                if resp.status == 429:
+                    raise RateLimitError(
+                        f"OpenCode System One rate limited (429): {body_text}",
+                        body=body_text,
+                        retry_after=parsed_ra,
+                        status=429,
+                    )
                 raise APIStatusError(
                     status=resp.status,
                     message=f"OpenCode System One failed ({resp.status}): {body_text}",
                     body=body_text,
                     url=url,
+                    retry_after=parsed_ra,
                 )
             data = await resp.json()
 

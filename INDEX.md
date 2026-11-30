@@ -18074,9 +18074,12 @@
   - `class OpenCodeProvider(BaseLLMClient)`: Dual-transport provider for OpenCode v2 Free Tier (ACP), Console/Zen, Go, and System One.
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
     - `provider() -> str`
+    - `supports_native_decisions() -> bool` - *Return True when this OpenCode model uses the native System One decision endpoint.*
     - `async aclose() -> None`
     - `set_api_key(api_key: str) -> None`
     - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
+    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
+    - `async decide(state: Any, questions: dict[str, Any] | list[dict[str, Any]], timeout: float) -> Any` - *Execute a native closed-set Decision Model evaluation via OpenCode System One.*
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
 

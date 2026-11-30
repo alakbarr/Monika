@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from typing import Any, Optional
@@ -156,6 +157,7 @@ class OpenCodeProvider(BaseLLMClient):
         self.raw_model_name = model
         self.provider_name = "opencode"
         self.model_spec = spec
+        self.confidence_threshold: float = float(kwargs.get("confidence_threshold", 0.70))
         self.session_id = str(kwargs.get("session_id") or make_opencode_session_id())
         self.plan = resolved_plan
         self.base_root = validate_provider_base_url(normalize_opencode_root(effective_raw_base, self.plan))
@@ -210,6 +212,11 @@ class OpenCodeProvider(BaseLLMClient):
     @property
     def provider(self) -> str:
         return "opencode"
+
+    @property
+    def supports_native_decisions(self) -> bool:
+        """Return True when this OpenCode model uses the native System One decision endpoint."""
+        return self.model_spec.dialect == "systemone"
 
     def _is_official_opencode_host(self) -> bool:
         host = (urlparse(self.base_root).hostname or "").strip().lower()
@@ -466,6 +473,63 @@ class OpenCodeProvider(BaseLLMClient):
         )
         return self._extract_text_from_response(resp)
 
+    async def generate_content(
+        self,
+        system_prompt: str = "",
+        user_message: str = "",
+        response_schema: Optional[dict] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        **kwargs: Any,
+    ) -> Optional[str]:
+        if self.model_spec.dialect == "systemone":
+            if kwargs.get("decision_questions") is not None or response_schema is not None:
+                res = await self.classify_json(
+                    prompt=user_message,
+                    system_prompt=system_prompt,
+                    schema=response_schema,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    **kwargs,
+                )
+                return json.dumps(res) if res is not None else None
+            raise NotImplementedError(
+                f"OpenCode System One model '{self.model}' requires decision_questions or response_schema."
+            )
+        return await super().generate_content(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            response_schema=response_schema,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **kwargs,
+        )
+
+    async def decide(
+        self,
+        state: Any,
+        questions: dict[str, Any] | list[dict[str, Any]],
+        timeout: float = 15.0,
+        **kwargs: Any,
+    ) -> Any:
+        """Execute a native closed-set Decision Model evaluation via OpenCode System One."""
+        if self.model_spec.dialect != "systemone":
+            raise NotImplementedError(
+                f"OpenCode model '{self.model}' ({self.model_spec.dialect}) does not support native decide()."
+            )
+        self._resolve_effective_transport()
+        q_map = list_to_decision_questions(questions) if isinstance(questions, list) else questions
+        if not isinstance(q_map, dict) or not q_map:
+            raise ValueError("OpenCodeProvider.decide() requires non-empty typed questions; failing closed.")
+        if state is None or (isinstance(state, (str, dict, list)) and not state):
+            raise ValueError("OpenCodeProvider.decide() requires non-empty input state; failing closed.")
+        return await self._dispatch_systemone(
+            state=state,
+            questions=q_map,
+            timeout=max(1.0, float(timeout or 15.0)),
+            task_name=str(kwargs.get("task_name") or getattr(self, "role", None) or "decide"),
+        )
+
     async def _classify_systemone(
         self,
         prompt: str,
@@ -478,7 +542,7 @@ class OpenCodeProvider(BaseLLMClient):
         if isinstance(decision_questions, list):
             decision_questions = list_to_decision_questions(decision_questions)
         elif not decision_questions:
-            if not schema or schema.get("type") == "array":
+            if not schema or str(schema.get("type", "")).lower() == "array":
                 return None
             decision_questions = schema_to_decision_questions(schema, base_prompt=prompt)
 
@@ -490,13 +554,31 @@ class OpenCodeProvider(BaseLLMClient):
             sys_text = self._format_system_prompt_text(system_prompt)
             state = f"System Context:\n{sys_text}\n\nTask:\n{prompt}" if sys_text else prompt
 
-        decision_resp = await self._dispatch_systemone(
+        decision_resp = await self.decide(
             state=state,
             questions=decision_questions,
-            timeout=float(kwargs.get("timeout", 20.0)),
+            timeout=float(kwargs.get("timeout", 20.0) or 20.0),
             task_name=str(kwargs.get("task_name") or "classify_json"),
         )
-        return parse_decision_response_to_dict(decision_resp, schema=schema)
+        result = parse_decision_response_to_dict(
+            decision_resp,
+            schema=schema,
+            default_confidence_threshold=self.confidence_threshold,
+        )
+        min_conf = kwargs.get("min_confidence", self.confidence_threshold)
+        if (
+            kwargs.get("reject_low_confidence", False)
+            and min_conf
+            and float(result.get("_confidence", 1.0)) < float(min_conf)
+        ):
+            logger.info(
+                "[%s] Decision confidence %.2f below required %.2f — escalating to fallback chain",
+                self.model,
+                float(result.get("_confidence", 0.0)),
+                float(min_conf),
+            )
+            return None
+        return result
 
     async def classify_json(
         self,

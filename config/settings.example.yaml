@@ -2106,6 +2106,13 @@ llm:
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
+    gemini-4-hydrogen-gemini:
+      provider: gemini
+      model_name: gemini-4-hydrogen
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: free
     gemini-4-neon-antigravity:
       provider: antigravity
       model_name: gemini-4-neon

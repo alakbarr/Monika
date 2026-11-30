@@ -514,6 +514,13 @@
       "max_output_tokens": 2048,
       "context_window": 64000
     },
+    "jev-1.13-free": {
+      "supports_tool_choice": false,
+      "supports_streaming": false,
+      "supports_native_decisions": true,
+      "max_output_tokens": 4096,
+      "context_window": 64000
+    },
     "kr/claude-sonnet-4.5": {
       "supports_caching": true,
       "supports_native_thinking": true
