@@ -121,7 +121,7 @@ class PredictionMarketClient:
         per_tag_limit = min(max(1, int(limit)), 10)
         top_limit = min(per_tag_limit, 4)
         query_urls = [
-            f"{GAMMA_API_URL}?limit={top_limit}&active=true&closed=false&order=volume24hr&ascending=false",
+            f"{GAMMA_API_URL}?limit={top_limit}&active=true&closed=false&tag_slug=fed-rates&order=volume24hr&ascending=false",
             f"{GAMMA_API_URL}?limit={per_tag_limit}&active=true&closed=false&tag_slug=economy&order=volume24hr&ascending=false",
             f"{GAMMA_API_URL}?limit={per_tag_limit}&active=true&closed=false&tag_slug=finance&order=volume24hr&ascending=false",
             f"{GAMMA_API_URL}?limit={per_tag_limit}&active=true&closed=false&tag_slug=geopolitics&order=volume24hr&ascending=false",

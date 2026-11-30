@@ -1140,3 +1140,46 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
         cfg_sizer=sizer,
         cfg_gate=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_macro_council_runner_role_aware_timeout_and_timeout_logging(caplog: pytest.LogCaptureFixture) -> None:
+    """MacroCouncilRunner respects role max_wall_clock_seconds clamped [30, 180], explicit override, and logs TimeoutError."""
+    import logging
+
+    settings = {
+        "llm": {
+            "task_roles": {
+                "debate_judge": {"max_wall_clock_seconds": 300.0},
+                "debate_bull": {"max_wall_clock_seconds": 15.0},
+                "stage1_fundamental": {"max_wall_clock_seconds": True},
+            }
+        }
+    }
+    timeout_client = SimpleNamespace(generate_json=AsyncMock(side_effect=TimeoutError()))
+    gateway = SimpleNamespace(resolve_client_with_fallback=lambda _role, settings=None: timeout_client)
+    runner = MacroCouncilRunner(
+        settings=settings,
+        model_gateway=gateway,
+        analysis_data=MagicMock(),
+        macro_data=MagicMock(),
+    )
+    assert runner.per_call_timeout_seconds == 90.0
+    assert runner._resolve_role_timeout("debate_judge") == 180.0
+    assert runner._resolve_role_timeout("debate_bull") == 30.0
+    assert runner._resolve_role_timeout("stage1_fundamental") == 90.0
+    assert runner._resolve_role_timeout("unknown_role") == 90.0
+
+    explicit_runner = MacroCouncilRunner(
+        settings=settings,
+        model_gateway=gateway,
+        analysis_data=MagicMock(),
+        macro_data=MagicMock(),
+        per_call_timeout_seconds=12.0,
+    )
+    assert explicit_runner._resolve_role_timeout("debate_judge") == 12.0
+
+    with caplog.at_level(logging.WARNING, logger="TradingAgent.MacroCouncilRunner"):
+        res = await runner._invoke_role_json("debate_judge", "sys", "usr", {"type": "object"})
+    assert res is None
+    assert any("TimeoutError (exceeded 180s)" in r.message for r in caplog.records)

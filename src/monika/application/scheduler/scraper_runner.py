@@ -625,7 +625,12 @@ class ScraperRunner:
 
         tasks = [_run_one_rss(name, cls) for name, cls in rss_factories]
         if tasks and self._running:
-            await asyncio.gather(*tasks)
+            try:
+                await asyncio.wait_for(asyncio.gather(*tasks), timeout=90.0)
+            except TimeoutError:
+                logger.warning(
+                    f"[ScraperRunner] RSS batch exceeded 90s budget; saving {len(collected_news)} partial items."
+                )
 
         total_saved = 0
         if collected_news:

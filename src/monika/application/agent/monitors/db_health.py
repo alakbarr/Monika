@@ -20,12 +20,13 @@ async def run_db_health_check(agent: Any) -> None:
         try:
             await resolve_port("agent_runtime_store", AgentRuntimeStorePort).ping_database()
         except Exception as e:
-            logger.error(f"Database health check failed: {e}")
+            err_desc = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            logger.error(f"Database health check failed: {err_desc}")
             try:
                 await resolve_port("notification_port", NotificationPort).send_critical(
                     f"[DARURAT] <b>CRITICAL: Database Health Check Failed!</b>\n"
                     f"PostgreSQL connection pool query <code>SELECT 1</code> error:\n"
-                    f"<code>{e}</code>\n"
+                    f"<code>{err_desc}</code>\n"
                     f"Trading operations may fail."
                 )
             except Exception as notify_err:

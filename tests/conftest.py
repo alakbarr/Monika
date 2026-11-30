@@ -34,6 +34,7 @@ _configure_suppressed_logger_lightweight()
 
 _worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
 os.environ.setdefault("PTB_TIMEDELTA", "1")
+os.environ.setdefault("MONIKA_ISOLATE_LOGS", "1")
 
 _test_rt_dir = os.path.join(tempfile.gettempdir(), f"monika_test_runtime_data_{_worker_id}")
 os.makedirs(_test_rt_dir, exist_ok=True)

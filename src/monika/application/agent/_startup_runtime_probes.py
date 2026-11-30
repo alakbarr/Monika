@@ -47,6 +47,13 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
     try:
         factory: Any = runtime_ops.create_llm_factory(checker.settings)
 
+        role_refs: set[str] = set()
+        for role_cfg in (checker.settings.get("llm", {}).get("task_roles") or {}).values():
+            if isinstance(role_cfg, dict):
+                for item in (role_cfg.get("primary"), role_cfg.get("fallback"), *(role_cfg.get("fallbacks") or ())):
+                    if isinstance(item, str):
+                        role_refs.add(item.lower())
+
         ping_candidates: List[Tuple[str, str]] = []
         for provider_name, config in providers_cfg.items():
             if not config.get("enabled", False):
@@ -69,6 +76,7 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
                 "groq": "groq-qwen3.8-27b",
                 "typesafe": "jev-latest",
                 "ollama": "llama3.2",
+                "opencode": "opencode/hy4-flash-free",
                 "ninerouter": "kr/claude-sonnet-4.5",
                 "9router": "kr/claude-sonnet-4.5",
                 "nine_router": "kr/claude-sonnet-4.5",
@@ -89,6 +97,22 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
             test_model = None
             if provider_name in ("antigravity", "agy", "antigravity_bridge"):
                 test_model = "antigravity-acp-bridge"
+            elif provider_name == "opencode" and not _env("OPENCODE_API_KEY"):
+                for candidate in (
+                    "opencode/hy4-flash-free",
+                    "opencode/deepseek-v4.1-flash-free",
+                    "opencode/jev-1.13-free",
+                ):
+                    if candidate in model_catalog:
+                        test_model = candidate
+                        break
+                if not test_model:
+                    for m_name, m_info in model_catalog.items():
+                        if _prov_match(m_info.get("provider", ""), "opencode") and (
+                            str(m_info.get("cost_tier", "")).lower() == "free" or m_name.endswith("-free")
+                        ):
+                            test_model = m_name
+                            break
             elif provider_name in preferred_ping_models and preferred_ping_models[provider_name] in model_catalog:
                 test_model = preferred_ping_models[provider_name]
             else:
@@ -98,9 +122,16 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
                         break
 
             if not test_model:
-                logger.warning(
-                    f"  [WARN] No model found in catalog for provider '{provider_name}'. Skipping ping test."
-                )
+                prov_lower = provider_name.lower()
+                is_referenced = any(r.startswith((f"{prov_lower}/", f"{prov_lower}:")) for r in role_refs)
+                if is_referenced:
+                    logger.warning(
+                        f"  [WARN] No model found in catalog for provider '{provider_name}'. Skipping ping test."
+                    )
+                else:
+                    logger.info(
+                        f"  [INFO] Provider '{provider_name}' has no catalog models and is unused by task_roles; skipping ping."
+                    )
                 continue
 
             ping_candidates.append((provider_name, test_model))
@@ -128,16 +159,16 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
                         )
                     return
 
-                client = factory._create_client_instance(model_id, {"max_tokens": 64})
+                client = factory._create_client_instance(model_id, {"max_tokens": 256})
                 if client:
                     logger.info(f"  [TEST] Pinging {prov_name} (model: {model_id})...")
                     async with asyncio.timeout(ping_timeout):
-                        if prov_name == "typesafe":
+                        if prov_name == "typesafe" or "jev" in model_id.lower():
                             res = await client.classify_json(
                                 "ping", schema={"type": "object", "properties": {"ok": {"type": "boolean"}}}
                             )
                         else:
-                            res = await client.generate("ping", temperature=0.0)
+                            res = await client.generate("Reply OK", temperature=0.0)
                     if res is None:
                         raise Exception("API returned None")
                     served_model = getattr(client, "last_served_model", None)

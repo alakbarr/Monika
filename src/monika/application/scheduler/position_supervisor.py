@@ -102,8 +102,11 @@ class PositionSupervisor:
             if self._evaluators:
                 await asyncio.gather(*(_run_eval(n, fn) for n, fn in list(self._evaluators.items())))
 
+        except TimeoutError:
+            logger.warning("[PositionSupervisor] Poll cycle timed out after 10.0s (MT5 IPC busy/stalled).")
         except Exception as e:
-            logger.error(f"[PositionSupervisor] Poll cycle error: {e}", exc_info=True)
+            err_detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            logger.error(f"[PositionSupervisor] Poll cycle error: {err_detail}", exc_info=True)
 
     async def start(self) -> None:
         """Start background polling loop after optional recovery barrier."""

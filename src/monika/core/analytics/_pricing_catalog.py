@@ -226,6 +226,7 @@ OPENROUTER_PRICING_MAP: dict[str, str] = {
     "openai/gpt-5.5": "gpt-5.5",
     "openai/gpt-5.1": "gpt-5.1",
     "openai/gpt-5-mini": "gpt-5.6-luna",
+    "gpt-5-mini": "gpt-5.6-luna",
     "openai/gpt-4o": "gpt-4o",
     "openai/gpt-4o-mini": "gpt-4o-mini",
     "openai/o1": "o1",

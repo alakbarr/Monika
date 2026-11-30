@@ -5094,3 +5094,26 @@ async def test_trailing_stop_sqlalchemy_session_branches_100(
     )
     res_live = await tse_mod.check_position(tsm, db_session, pos_live, current_price_override=1.1300)
     assert res_live.get("symbol") == "EURUSD"
+
+
+@pytest.mark.asyncio
+async def test_position_supervisor_timeout_warning_and_blank_exception_format(caplog: pytest.LogCaptureFixture) -> None:
+    """PositionSupervisor logs concise warning on TimeoutError and non-empty type name on blank Exception."""
+    import logging
+    from unittest.mock import AsyncMock
+    from monika.application.scheduler.position_supervisor import PositionSupervisor
+
+    ps_to = PositionSupervisor(
+        mt5_client=SimpleNamespace(get_open_positions=AsyncMock(side_effect=TimeoutError())),
+    )
+    with caplog.at_level(logging.WARNING, logger="TradingAgent.Scheduler.PositionSupervisor"):
+        await ps_to.poll_once()
+    assert any(r.levelno == logging.WARNING and "Poll cycle timed out after 10.0s" in r.message for r in caplog.records)
+
+    caplog.clear()
+    ps_err = PositionSupervisor(
+        mt5_client=SimpleNamespace(get_open_positions=AsyncMock(side_effect=RuntimeError())),
+    )
+    with caplog.at_level(logging.ERROR, logger="TradingAgent.Scheduler.PositionSupervisor"):
+        await ps_err.poll_once()
+    assert any(r.levelno == logging.ERROR and "Poll cycle error: RuntimeError" in r.message for r in caplog.records)

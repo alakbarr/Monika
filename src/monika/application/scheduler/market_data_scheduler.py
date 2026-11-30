@@ -152,9 +152,9 @@ class MarketDataScheduler:
                 if not self._mt5:
                     return
                 if target_symbols:
-                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe (chunked <=10 for 35-sym stability)
+                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe (chunked <=5 for IPC headroom)
                     price_results: dict[str, Any] = {}
-                    chunk_size = 10
+                    chunk_size = 5
                     for idx in range(0, len(target_symbols), chunk_size):
                         sym_chunk = target_symbols[idx : idx + chunk_size]
                         try:
@@ -168,7 +168,14 @@ class MarketDataScheduler:
                             if isinstance(chunk_res, dict):
                                 price_results.update(chunk_res)
                         except Exception as mt5_to_err:
-                            logger.warning(f"[MarketDataSync] OHLCV fetch timed out / failed: {mt5_to_err}")
+                            err_desc = (
+                                f"{type(mt5_to_err).__name__}: {mt5_to_err}"
+                                if str(mt5_to_err)
+                                else type(mt5_to_err).__name__
+                            )
+                            logger.warning(
+                                f"[MarketDataSync] OHLCV fetch timed out / failed for {sym_chunk}: {err_desc}"
+                            )
                     summary["price_fetch"].update(price_results)
 
                     # Publish live TickPriceEvent for each synced symbol to EventBus

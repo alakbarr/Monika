@@ -50,15 +50,19 @@ async def run_scraper_loop(agent: Any) -> None:
             scrape_results: dict[str, Any] = {}
             if not skip_scrape:
                 scrape_timed_out = False
+                run_all_timeout = max(
+                    60.0,
+                    float(agent.settings.get("scraping", {}).get("run_all_timeout_seconds", 540.0)),
+                )
                 runner = ScraperRunner(agent.settings)
                 agent._active_scraper_runner = runner
                 try:
-                    raw_results = await asyncio.wait_for(runner.run_all(), timeout=360.0)
+                    raw_results = await asyncio.wait_for(runner.run_all(), timeout=run_all_timeout)
                     if isinstance(raw_results, dict):
                         scrape_results = raw_results
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     scrape_timed_out = True
-                    logger.error("[ScraperLoop] ScraperRunner.run_all() timed out after 360s")
+                    logger.error(f"[ScraperLoop] ScraperRunner.run_all() timed out after {run_all_timeout:.0f}s")
                 finally:
                     runner.stop()
                     agent._active_scraper_runner = None

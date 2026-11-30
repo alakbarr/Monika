@@ -115,6 +115,10 @@ def test_l5_pricing_catalog_routing():
     free_cost = calculate_turn_cost_usd("qwen3.6-27b", input_tokens=1000, output_tokens=500)
     assert free_cost == 0.0
 
+    # Bare gpt-5-mini maps cleanly to gpt-5.6-luna (same as openai/gpt-5-mini)
+    assert get_model_pricing("gpt-5-mini") == get_model_pricing("openai/gpt-5-mini")
+    assert get_model_pricing("gpt-5-mini") == get_model_pricing("gpt-5.6-luna")
+
 
 def test_l6_bond_yields_fetcher_canonical_module():
     """L-6: bond_yields_fetcher exports BondYieldFetcher cleanly without legacy yfinance shim."""

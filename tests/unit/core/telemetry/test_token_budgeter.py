@@ -40,3 +40,32 @@ def test_usage_tracking_and_degradation():
     assert summary["subsystems"]["stage1"]["spent"] == 18500
     assert summary["subsystems"]["stage1"]["tier"] == "degraded"
     assert "gemini-flash" in summary["models"]
+
+
+def test_degraded_warning_threshold_deduplication_and_daily_reset(caplog: pytest.LogCaptureFixture):
+    import logging
+    from datetime import timedelta
+
+    tb = TokenBudgetManager({"llm": {"daily_token_budget": 100_000}})
+    # stage1 quota = 20,000
+    with caplog.at_level(logging.WARNING, logger="TradingAgent.TokenBudgeter"):
+        tb.record_usage("stage1", prompt_tokens=17_000, completion_tokens=0, model="m")  # 85% -> 0 warns
+        assert len(caplog.records) == 0
+
+        tb.record_usage("stage1", prompt_tokens=1_200, completion_tokens=0, model="m")  # 91% -> warn #1 (90%)
+        tb.record_usage("stage1", prompt_tokens=600, completion_tokens=0, model="m")  # 94% -> suppressed
+        tb.record_usage("stage1", prompt_tokens=800, completion_tokens=0, model="m")  # 98% -> suppressed
+        assert len(caplog.records) == 1
+
+        tb.record_usage("stage1", prompt_tokens=600, completion_tokens=0, model="m")  # 101% -> warn #2 (100%)
+        tb.record_usage("stage1", prompt_tokens=2_000, completion_tokens=0, model="m")  # 111% -> suppressed
+        tb.record_usage("stage1", prompt_tokens=2_000, completion_tokens=0, model="m")  # 121% -> suppressed
+        assert len(caplog.records) == 2
+
+        tb.record_usage("stage1", prompt_tokens=1_000, completion_tokens=0, model="m")  # 126% -> warn #3 (125%)
+        assert len(caplog.records) == 3
+
+        # Simulate UTC day rollover -> warned buckets reset
+        tb._current_day = tb._current_day - timedelta(days=1)
+        tb.record_usage("stage1", prompt_tokens=18_500, completion_tokens=0, model="m")  # 92.5% -> fresh warn #4
+        assert len(caplog.records) == 4

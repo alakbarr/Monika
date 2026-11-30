@@ -1261,3 +1261,75 @@ async def test_process_guardian_async_paths(tmp_path, monkeypatch: pytest.Monkey
         await s3.start_async_heartbeat(stop_event=None)
     finally:
         process_guardian.asyncio.sleep = real_sleep
+
+
+@pytest.mark.asyncio
+async def test_db_health_blank_timeout_error_and_scraper_loop_configurable_timeout(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """db_health formats blank TimeoutError with class name; scraper_loop honors scraping.run_all_timeout_seconds."""
+    import logging
+    from monika.application.agent.monitors import db_health as dbh_mod
+    from monika.application.agent.monitors import scraper_loop as sl_mod
+
+    ev = asyncio.Event()
+    sent_alerts: list[str] = []
+
+    async def _fail_ping():
+        ev.set()
+        raise TimeoutError()
+
+    async def _send_crit(msg: str):
+        sent_alerts.append(msg)
+
+    fake_store = SimpleNamespace(
+        ping_database=_fail_ping,
+        get_system_config_value=AsyncMock(return_value=None),
+        upsert_system_config=AsyncMock(),
+    )
+    fake_notif = SimpleNamespace(send_critical=_send_crit)
+    monkeypatch.setattr(
+        "monika.application.bootstrap.resolve_port",
+        lambda name, _cls=None: fake_notif if name == "notification_port" else fake_store,
+    )
+    with caplog.at_level(logging.ERROR, logger="TradingAgent.DBHealth"):
+        await dbh_mod.run_db_health_check(SimpleNamespace(shutdown_event=ev))
+    assert any("Database health check failed: TimeoutError" in r.message for r in caplog.records)
+    assert any("<code>TimeoutError</code>" in m for m in sent_alerts)
+
+    # ScraperLoop honors run_all_timeout_seconds and logs configured seconds
+    ev2 = asyncio.Event()
+    seen_timeouts: list[float] = []
+    real_wait_for = asyncio.wait_for
+
+    async def _cap_wait_for(coro, timeout=None):
+        seen_timeouts.append(float(timeout))
+        ev2.set()
+        coro.close()
+        raise TimeoutError()
+
+    class _FakeRunner:
+        def __init__(self, _s):
+            pass
+
+        async def run_all(self):
+            return {}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr("monika.application.scheduler.scraper_runner.ScraperRunner", _FakeRunner)
+    monkeypatch.setattr("monika.application.agent.monitors.scraper_loop.asyncio.wait_for", _cap_wait_for)
+    fake_ops = SimpleNamespace(prune_browser_profile_caches=lambda: None)
+    monkeypatch.setattr(
+        "monika.application.bootstrap.resolve_port",
+        lambda name, _cls=None: fake_ops if name == "agent_runtime_ops_port" else fake_store,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="TradingAgent.ScraperLoop"):
+        await sl_mod.run_scraper_loop(
+            SimpleNamespace(shutdown_event=ev2, settings={"scraping": {"run_all_timeout_seconds": 600}})
+        )
+    assert 600.0 in seen_timeouts
+    assert any("timed out after 600s" in r.message for r in caplog.records)
+    assert real_wait_for is not None

@@ -119,8 +119,13 @@ def setup_logging(
     Dipanggil sekali saat aplikasi startup.
     """
     has_capture_handler = any("LogCaptureHandler" in type(h).__name__ for h in logging.getLogger().handlers)
-    if has_capture_handler and log_dir == "logs":
-        log_dir = os.path.join("logs", "test_runs")
+    isolate_logs = has_capture_handler or os.environ.get("MONIKA_ISOLATE_LOGS") == "1"
+    if isolate_logs:
+        from pathlib import Path
+        from monika.core.paths import get_logs_dir
+
+        if log_dir == "logs" or Path(log_dir).resolve() in {Path("logs").resolve(), get_logs_dir().resolve()}:
+            log_dir = os.path.join(log_dir, "test_runs")
 
     os.makedirs(log_dir, exist_ok=True)
 

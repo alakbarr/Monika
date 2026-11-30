@@ -108,3 +108,37 @@ class TestMarketDataScheduler:
 
         scheduler.stop()
         assert scheduler._running is False
+
+    @pytest.mark.asyncio
+    async def test_sync_now_chunks_by_5_and_formats_blank_timeout_error(self, caplog: pytest.LogCaptureFixture):
+        import logging
+
+        symbols = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD", "ETHUSD"]
+        cfg = {
+            "trading": {"asset_universe": symbols, "tier1_symbols": symbols, "timeframes": ["H1"]},
+            "market_data": {"sync_interval_minutes": 15},
+        }
+        mock_mt5 = AsyncMock()
+        mock_mt5.ensure_connected.return_value = True
+        mock_mt5.fetch_and_save_all.side_effect = [{"EURUSD/H1": 5}, TimeoutError()]
+
+        scheduler = MarketDataScheduler(settings=cfg, mt5_client=mock_mt5)
+        mock_session = create_mock_async_session()
+
+        with (
+            patch("monika.application.scheduler.market_data_scheduler.get_session") as mock_get_session,
+            patch("monika.application.scheduler.market_data_scheduler.is_forex_market_closed", return_value=False),
+            patch("monika.application.scheduler.market_data_scheduler.TechnicalIndicatorCalculator") as mock_calc_cls,
+            patch("monika.application.scheduler.market_data_scheduler.MarketStructureAnalyzer") as mock_analyzer_cls,
+            caplog.at_level(logging.WARNING, logger="TradingAgent.MarketDataScheduler"),
+        ):
+            mock_get_session.return_value.__aenter__.return_value = mock_session
+            mock_calc_cls.return_value = AsyncMock(compute_all_symbols=AsyncMock(return_value={}))
+            mock_analyzer_cls.return_value = AsyncMock(analyze_all=AsyncMock(return_value={}))
+            res = await scheduler.sync_now()
+
+        assert res["status"] == "success"
+        assert mock_mt5.fetch_and_save_all.await_count == 2
+        assert mock_mt5.fetch_and_save_all.await_args_list[0].kwargs["symbols"] == symbols[:5]
+        assert mock_mt5.fetch_and_save_all.await_args_list[1].kwargs["symbols"] == symbols[5:]
+        assert any("TimeoutError" in r.message and "ETHUSD" in r.message for r in caplog.records)

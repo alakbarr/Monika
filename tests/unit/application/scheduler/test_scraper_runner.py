@@ -1158,3 +1158,53 @@ class TestScraperRunner:
             "run:twitter",
             "recycle",
         ]
+
+    @pytest.mark.asyncio
+    async def test_run_rss_scrapers_batch_timeout_saves_partial_items(self, caplog: pytest.LogCaptureFixture):
+        """When RSS batch hits the 90s budget, already collected news items are still persisted."""
+        import logging
+
+        runner = ScraperRunner({"scraping": {"sources": {}}})
+        runner._running = True
+
+        class _FastRSS:
+            async def afetch_news(self, limit: int = 15):
+                return [SimpleNamespace(url="https://example.com/news/1", title="Partial item")]
+
+            def close(self):
+                pass
+
+        class _HungRSS:
+            async def afetch_news(self, limit: int = 15):
+                await asyncio.sleep(5.0)
+                return []
+
+            def close(self):
+                pass
+
+        stub_ingestion = _StubIngestionPort(
+            rss_factories=[("fast", _FastRSS), ("hung", _HungRSS)],
+            news_scrapers={},
+        )
+        get_container().register("scheduler_ingestion_port", stub_ingestion)
+
+        real_wait_for = asyncio.wait_for
+
+        async def _short_batch_wait_for(coro, timeout=None):
+            if timeout == 90.0:
+                return await real_wait_for(coro, timeout=0.05)
+            return await real_wait_for(coro, timeout=timeout)
+
+        save_mock = AsyncMock(return_value=1)
+        with (
+            patch("monika.application.scheduler.scraper_runner.asyncio.wait_for", side_effect=_short_batch_wait_for),
+            patch("monika.application.scheduler.scraper_runner.get_session", return_value=_make_session_ctx()),
+            patch("monika.application.scheduler.scraper_runner.batch_save_news", save_mock),
+            caplog.at_level(logging.WARNING, logger="TradingAgent.ScraperRunner"),
+        ):
+            res = await runner._run_rss_scrapers()
+
+        assert res == {"saved": 1}
+        save_mock.assert_awaited_once()
+        assert len(save_mock.await_args.args[1]) == 1
+        assert any("RSS batch exceeded 90s budget" in r.message for r in caplog.records)

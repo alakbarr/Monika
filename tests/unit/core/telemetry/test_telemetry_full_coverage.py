@@ -1150,3 +1150,47 @@ def test_trading_cycle_event_log_missing_branches(tmp_path: Path) -> None:
         2, "dag", "t", "ts", {}, [], prev_hash="mismatch", chain_hash="x"
     )
     assert trading_cycle_event_log.verify_chain_integrity([valid_first, ev_broken_prev])[0] is False
+
+
+def test_setup_logging_hermetic_pytest_redirect_and_non_test_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """setup_logging redirects absolute repo logs dir under MONIKA_ISOLATE_LOGS=1 and writes direct otherwise."""
+    root = logging.getLogger()
+    ta_logger = logging.getLogger("TradingAgent")
+    saved_root_handlers = list(root.handlers)
+    saved_root_level = root.level
+    saved_ta_handlers = list(ta_logger.handlers)
+    saved_ta_level = ta_logger.level
+    saved_ta_propagate = ta_logger.propagate
+
+    fake_prod_logs = tmp_path / "prod_logs"
+    fake_prod_logs.mkdir()
+    monkeypatch.setattr("monika.core.paths.get_logs_dir", lambda: fake_prod_logs)
+
+    try:
+        # 1) Even without LogCaptureHandler on root, MONIKA_ISOLATE_LOGS=1 redirects absolute get_logs_dir() -> test_runs
+        root.handlers = []
+        ta_logger.handlers = []
+        monkeypatch.setenv("MONIKA_ISOLATE_LOGS", "1")
+        activity_logger_mod.setup_logging(log_dir=str(fake_prod_logs))
+        assert (fake_prod_logs / "test_runs").is_dir()
+        assert not (fake_prod_logs / "agent.log").exists()
+        activity_logger_mod.shutdown_logging()
+
+        # 2) Outside isolated log mode (no LogCaptureHandler, no MONIKA_ISOLATE_LOGS), writes directly to log_dir
+        root.handlers = []
+        ta_logger.handlers = []
+        monkeypatch.delenv("MONIKA_ISOLATE_LOGS", raising=False)
+        direct_logs = tmp_path / "direct_prod"
+        activity_logger_mod.setup_logging(log_dir=str(direct_logs))
+        assert (direct_logs / "agent.log").exists()
+        assert not (direct_logs / "test_runs").exists()
+        activity_logger_mod.shutdown_logging()
+    finally:
+        activity_logger_mod.shutdown_logging()
+        root.handlers = saved_root_handlers
+        root.setLevel(saved_root_level)
+        ta_logger.handlers = saved_ta_handlers
+        ta_logger.setLevel(saved_ta_level)
+        ta_logger.propagate = saved_ta_propagate

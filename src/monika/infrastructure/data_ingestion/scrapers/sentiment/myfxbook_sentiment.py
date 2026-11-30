@@ -249,11 +249,11 @@ class MyFxBookSentimentFetcher:
             result = curl_res
         else:
             try:
-                async with asyncio.timeout(30.0):
+                async with asyncio.timeout(45.0):
                     result = await self._afetch_via_browser()
             except TimeoutError, asyncio.TimeoutError:
-                logger.warning("MyFxBook sentiment scrape timed out (30s budget exceeded)")
-                result = {"error": "Scrape timed out after 30s"}
+                logger.warning("MyFxBook sentiment scrape timed out (45s budget exceeded)")
+                result = {"error": "Scrape timed out after 45s"}
 
         if self.session and "ratios" in result and result["ratios"]:
             existing = (

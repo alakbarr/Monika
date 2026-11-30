@@ -178,3 +178,24 @@ async def test_ingest_and_persist_preserves_existing_snapshot_on_zero_events():
     assert result["events_count"] == 0
     assert existing_cfg.value == '{"events_count": 12}'
     mock_commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_fetch_macro_events_uses_only_macro_tagged_urls():
+    """All Gamma API event queries must carry an explicit macro tag_slug to avoid >2MB unfiltered mega-events."""
+    client = PredictionMarketClient()
+    called_urls: list[str] = []
+
+    async def _capture(url: str, timeout: int = 10):
+        called_urls.append(url)
+        return []
+
+    with patch(
+        "monika.infrastructure.data_ingestion.sources.prediction_market.fetch_with_retry",
+        side_effect=_capture,
+    ):
+        await client.fetch_macro_events(limit=10)
+
+    assert len(called_urls) == 4
+    assert all("tag_slug=" in u for u in called_urls)
+    assert "tag_slug=fed-rates" in called_urls[0]

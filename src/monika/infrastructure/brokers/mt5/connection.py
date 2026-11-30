@@ -110,6 +110,7 @@ class MT5ConnectionComponent(MT5ClientBase):
         self.mt5_fail_count = 0
         self._default_ipc_timeout: float = 30.0
         self._consecutive_timeouts: int = 0
+        self._worker_generation: int = 0
         self._trade_mode: Optional[int] = None
 
     def get_current_gateway_params(self) -> tuple[str, int, str, str]:
@@ -471,6 +472,38 @@ class MT5ConnectionComponent(MT5ClientBase):
             return PRIORITY_BACKGROUND
         return PRIORITY_STANDARD
 
+    def _reset_worker_pipeline(self, expected_generation: int) -> bool:
+        """Atomically detach a stalled worker loop/queue and spin up a fresh executor once per generation."""
+        if self._worker_generation != expected_generation:
+            return False
+        self._worker_generation = expected_generation + 1
+        self._connected = False
+        self._consecutive_timeouts = 0
+        logger.critical(
+            "[MT5Client] 3 consecutive timeouts detected on MT5 worker. "
+            "Resetting worker executor and marking MT5 disconnected."
+        )
+        old_worker = self._worker_task
+        old_queue = self._priority_queue
+        self._worker_task = None
+        self._priority_queue = None
+        if old_worker is not None and not old_worker.done():
+            old_worker.cancel()
+        if old_queue is not None:
+            while not old_queue.empty():
+                item = old_queue.get_nowait()
+                fut = item[-1]
+                if not fut.done():
+                    fut.set_exception(TimeoutError("MT5 worker reset after consecutive timeouts"))
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            import logging as _logging
+
+            _logging.getLogger("monika.suppressed").debug("suppressed")
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker-Healed")
+        return True
+
     async def _run(
         self,
         fn: Any,
@@ -493,32 +526,29 @@ class MT5ConnectionComponent(MT5ClientBase):
             raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled")
 
         effective_timeout = timeout if timeout is not None else getattr(self, "_default_ipc_timeout", 30.0)
+        gen = self._worker_generation
         try:
             result = await asyncio.wait_for(asyncio.shield(future), timeout=effective_timeout)
             self._consecutive_timeouts = 0
             return result
+        except asyncio.CancelledError:
+            future.cancel()
+            raise
         except asyncio.TimeoutError:
             future.cancel()
-            self._consecutive_timeouts += 1
             fn_name = getattr(fn, "__name__", str(fn))
-            logger.warning(
-                f"[MT5Client] Operation {fn_name} exceeded timeout {effective_timeout}s "
-                f"(consecutive timeouts: {self._consecutive_timeouts}); future cancelled."
-            )
-            if self._consecutive_timeouts >= 3:
-                self._connected = False
-                logger.critical(
-                    "[MT5Client] 3 consecutive timeouts detected on MT5 worker. "
-                    "Resetting worker executor and marking MT5 disconnected."
+            if self._worker_generation == gen:
+                self._consecutive_timeouts += 1
+                logger.warning(
+                    f"[MT5Client] Operation {fn_name} exceeded timeout {effective_timeout}s "
+                    f"(consecutive timeouts: {self._consecutive_timeouts}); future cancelled."
                 )
-                try:
-                    self._executor.shutdown(wait=False, cancel_futures=True)
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
-                self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker-Healed")
-                self._consecutive_timeouts = 0
+                if self._consecutive_timeouts >= 3:
+                    self._reset_worker_pipeline(gen)
+            else:
+                logger.warning(
+                    f"[MT5Client] Operation {fn_name} timed out on superseded worker generation {gen}; future cancelled."
+                )
             raise TimeoutError(f"MT5 operation {fn_name} timed out")
 
     async def _run_in_executor(

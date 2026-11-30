@@ -57,6 +57,7 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
         }
         self._usage_by_model: dict[str, int] = {}
         self._total_spent = 0
+        self._warned_buckets: dict[str, int] = {}
 
     @classmethod
     def get_instance(cls, settings: dict | None = None) -> TokenBudgetManager:
@@ -88,6 +89,7 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
             }
             self._usage_by_model.clear()
             self._total_spent = 0
+            self._warned_buckets.clear()
 
     def _normalize_subsystem(self, subsystem: str) -> str:
         s = (subsystem or "").lower().strip()
@@ -150,9 +152,12 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
             quota = self.get_quota(norm)
             pct = (sub_dict["total"] / max(1, quota)) * 100.0
             if pct >= 90.0:
-                logger.warning(
-                    f"[TokenBudgeter] Subsystem '{norm}' consumed {sub_dict['total']}/{quota} tokens ({pct:.1f}% of quota). DEGRADED state."
-                )
+                bucket = 90 if pct < 100.0 else 100 + int((pct - 100.0) // 25.0) * 25
+                if bucket > self._warned_buckets.get(norm, 0):
+                    self._warned_buckets[norm] = bucket
+                    logger.warning(
+                        f"[TokenBudgeter] Subsystem '{norm}' consumed {sub_dict['total']}/{quota} tokens ({pct:.1f}% of quota). DEGRADED state."
+                    )
 
             # When a trading subsystem exceeds its quota, debit only the incremental excess against reserve
             if norm not in ("reserve", "general") and sub_dict["total"] > quota:

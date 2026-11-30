@@ -56,14 +56,19 @@ class MacroCouncilRunner:
         analysis_data: AnalysisDataPort,
         macro_data: MacroDataPort,
         memory_store: Optional[MemoryStorePort] = None,
-        per_call_timeout_seconds: float = 30.0,
+        per_call_timeout_seconds: Optional[float] = None,
     ) -> None:
         self.settings = settings
         self.model_gateway = model_gateway
         self.analysis_data = analysis_data
         self.macro_data = macro_data
         self.memory_store = memory_store
-        self.per_call_timeout_seconds = max(1.0, float(per_call_timeout_seconds))
+        self._explicit_timeout_seconds: Optional[float] = (
+            max(1.0, float(per_call_timeout_seconds)) if per_call_timeout_seconds is not None else None
+        )
+        self.per_call_timeout_seconds = (
+            self._explicit_timeout_seconds if self._explicit_timeout_seconds is not None else 90.0
+        )
         self._stage1_cache: dict[str, dict[str, Any]] = {}
 
     @staticmethod
@@ -71,6 +76,16 @@ class MacroCouncilRunner:
         aware = ts_utc if ts_utc.tzinfo is not None else ts_utc.replace(tzinfo=UTC)
         bucket = aware.hour // _STAGE1_CACHE_HOURS
         return f"{aware.strftime('%Y-%m-%d')}:B{bucket}"
+
+    def _resolve_role_timeout(self, task_role: str) -> float:
+        if self._explicit_timeout_seconds is not None:
+            return self._explicit_timeout_seconds
+        llm_cfg = self.settings.get("llm")
+        role_cfg = llm_cfg.get("task_roles", {}).get(task_role) if isinstance(llm_cfg, Mapping) else None
+        raw_timeout = role_cfg.get("max_wall_clock_seconds") if isinstance(role_cfg, Mapping) else None
+        if isinstance(raw_timeout, int | float) and not isinstance(raw_timeout, bool) and raw_timeout > 0:
+            return min(180.0, max(30.0, float(raw_timeout)))
+        return self.per_call_timeout_seconds
 
     async def _invoke_role_json(
         self,
@@ -80,13 +95,19 @@ class MacroCouncilRunner:
         schema: dict[str, Any],
     ) -> Optional[dict[str, Any]]:
         """Invoke a single canonical LLM role with strict timeout and fail-closed error handling."""
+        eff_timeout = self._resolve_role_timeout(task_role)
         try:
             client = self.model_gateway.resolve_client_with_fallback(task_role, settings=self.settings)
-            async with asyncio.timeout(self.per_call_timeout_seconds):
+            async with asyncio.timeout(eff_timeout):
                 res = await client.generate_json(prompt=user_prompt, system=system_prompt, schema=schema)
             return res if isinstance(res, dict) else None
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            logger.warning(
+                f"[MacroCouncil] Role '{task_role}' failed closed: TimeoutError (exceeded {eff_timeout:.0f}s)"
+            )
+            return None
         except Exception as exc:
             logger.warning(f"[MacroCouncil] Role '{task_role}' failed closed: {type(exc).__name__}: {exc}")
             return None

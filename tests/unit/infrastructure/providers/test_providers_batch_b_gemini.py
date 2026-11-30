@@ -735,3 +735,19 @@ async def test_gemini_client_and_transports_full(monkeypatch: pytest.MonkeyPatch
             await execute_tool_agent_loop(p, {"contents": []}, 4096)
     finally:
         GeminiProvider.clear_cooldowns()
+
+
+@pytest.mark.asyncio
+async def test_gemini_classify_json_accepts_results_and_classifications_array_wrappers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gemini classify_json accepts standard array wrappers ('results', 'data', 'classifications') on attempt 1."""
+    p = GeminiProvider(api_key="test-key", model="gemini-3.5-flash")
+    array_schema = {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}}
+
+    for key in ("results", "data", "classifications"):
+        gen_mock = AsyncMock(return_value=f'{{"{key}": [{{"id": 1}}]}}')
+        monkeypatch.setattr(p, "generate", gen_mock)
+        out = await p.classify_json("classify", schema=array_schema)
+        assert out == {key: [{"id": 1}]}
+        assert gen_mock.await_count == 1

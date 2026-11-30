@@ -769,3 +769,96 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
         }
     }
     assert _startup_runtime_probes.check_model_roles(SimpleNamespace(settings=role_cfg_full))[0] is True
+
+
+@pytest.mark.asyncio
+async def test_startup_api_probes_opencode_keyless_free_and_unused_cli_providers(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    created_calls: list[tuple[str, dict]] = []
+    generate_prompts: list[str] = []
+    classify_models: list[str] = []
+
+    def _make_client(model_id: str, cfg: dict):
+        created_calls.append((model_id, dict(cfg)))
+
+        async def _gen(prompt: str, **_kw):
+            generate_prompts.append(prompt)
+            return "OK"
+
+        async def _cls(_prompt: str, **_kw):
+            classify_models.append(model_id)
+            return {"ok": True}
+
+        return SimpleNamespace(generate=_gen, classify_json=_cls, last_served_model=model_id)
+
+    runtime_ops_mock = SimpleNamespace(
+        create_llm_factory=lambda _s: SimpleNamespace(_create_client_instance=_make_client),
+        get_groq_model_aliases=lambda: {},
+    )
+    monkeypatch.setattr(
+        "monika.application.bootstrap.resolve_port",
+        lambda *_a, **_kw: runtime_ops_mock,
+    )
+
+    # Case 1: keyless opencode prefers free model over paid first entry; unused CLI provider logs INFO, referenced logs WARN
+    settings_1 = {
+        "llm": {
+            "task_roles": {
+                "bad_non_dict": "ignored",
+                "active_role": {"primary": "codex/gpt-5", "fallbacks": ["other/model"]},
+            },
+            "providers": {
+                "opencode": {"enabled": True},
+                "codex": {"enabled": True},
+                "claude_agent": {"enabled": True},
+            },
+            "model_catalog": {
+                "opencode/muse-spark-1.3-contributor": {"provider": "opencode", "cost_tier": "paid"},
+                "opencode/hy4-flash-free": {"provider": "opencode", "cost_tier": "free"},
+            },
+        }
+    }
+    with caplog.at_level(logging.INFO, logger="TradingAgent.StartupChecks"):
+        ok1, _ = await _startup_runtime_probes.check_api_keys(SimpleNamespace(settings=settings_1))
+    assert ok1 is True
+    assert created_calls == [("opencode/hy4-flash-free", {"max_tokens": 256})]
+    assert generate_prompts == ["Reply OK"]
+    assert any(r.levelno == logging.WARNING and "'codex'" in r.message for r in caplog.records)
+    assert any(r.levelno == logging.INFO and "'claude_agent'" in r.message for r in caplog.records)
+    assert not any(r.levelno == logging.WARNING and "'claude_agent'" in r.message for r in caplog.records)
+
+    # Case 2: keyless opencode falls back to non-preferred catalog free model & jev decision model uses classify_json
+    created_calls.clear()
+    settings_2 = {
+        "llm": {
+            "task_roles": {},
+            "providers": {"opencode": {"enabled": True}},
+            "model_catalog": {
+                "opencode/muse-spark-1.3-contributor": {"provider": "opencode", "cost_tier": "paid"},
+                "opencode/custom-jev-free": {"provider": "opencode", "cost_tier": "free"},
+            },
+        }
+    }
+    ok2, _ = await _startup_runtime_probes.check_api_keys(SimpleNamespace(settings=settings_2))
+    assert ok2 is True
+    assert created_calls == [("opencode/custom-jev-free", {"max_tokens": 256})]
+    assert classify_models == ["opencode/custom-jev-free"]
+
+    # Case 3: keyless opencode with ONLY paid models skips ping cleanly (no 401 ping)
+    created_calls.clear()
+    settings_3 = {
+        "llm": {
+            "task_roles": {},
+            "providers": {"opencode": {"enabled": True}},
+            "model_catalog": {
+                "opencode/muse-spark-1.3-contributor": {"provider": "opencode", "cost_tier": "paid"},
+            },
+        }
+    }
+    ok3, _ = await _startup_runtime_probes.check_api_keys(SimpleNamespace(settings=settings_3))
+    assert ok3 is True
+    assert created_calls == []

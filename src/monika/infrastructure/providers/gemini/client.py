@@ -241,7 +241,7 @@ class GeminiProvider(BaseLLMClient):
             err_reason = ""
             if parsed is not None:
                 if is_array_schema and isinstance(parsed, dict):
-                    if isinstance(parsed.get("items"), list):
+                    if any(isinstance(parsed.get(k), list) for k in ("items", "results", "data", "classifications")):
                         return parsed
                     err_reason = "Expected JSON array/items payload."
                 elif req_keys and isinstance(parsed, dict):

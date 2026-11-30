@@ -217,3 +217,55 @@ async def test_mt5_consecutive_timeouts_heals_worker():
     finally:
         release.set()
         await client.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_mt5_worker_recovers_immediately_while_old_thread_still_hung():
+    """After 3 timeouts, new tasks MUST succeed on healed executor even while old thread remains blocked."""
+    client = MT5Client()
+    client._connected = True
+    release_stuck = threading.Event()
+    started = threading.Event()
+
+    def permanently_hung_ipc():
+        started.set()
+        release_stuck.wait(timeout=10.0)
+        return "late"
+
+    try:
+        # Enqueue 1 stuck task + 5 concurrent timeouts in generation 0 -> only 1 reset must happen!
+        t_first = asyncio.create_task(client._run(permanently_hung_ipc, timeout=0.04))
+        await asyncio.to_thread(started.wait, 2.0)
+
+        # Also queue a waiter whose outer task gets cancelled (tests CancelledError -> future.cancel())
+        async def _cancelled_caller():
+            async with asyncio.timeout(0.02):
+                return await client._run(lambda: "never", timeout=5.0)
+
+        with pytest.raises(TimeoutError):
+            await _cancelled_caller()
+
+        # Launch 5 concurrent callers on the same hung generation 0
+        concurrent_tasks = [asyncio.create_task(client._run(lambda: "queued", timeout=0.04)) for _ in range(5)]
+        results = await asyncio.gather(t_first, *concurrent_tasks, return_exceptions=True)
+        assert all(isinstance(r, TimeoutError) for r in results)
+
+        # Generation MUST have incremented exactly once (0 -> 1), preventing a reset storm
+        assert client._worker_generation == 1
+        assert client._connected is False
+        assert client._consecutive_timeouts == 0
+
+        # Stale generation reset call is an idempotent no-op
+        assert client._reset_worker_pipeline(expected_generation=0) is False
+
+        # While the old OS thread is STILL blocked (release_stuck NOT set), new task runs IMMEDIATELY
+        assert not release_stuck.is_set()
+        recovered = await client._run(lambda: "healed_ok", timeout=0.5)
+        assert recovered == "healed_ok"
+
+        # Resetting when worker/queue are already None also works cleanly
+        await client.disconnect()
+        assert client._reset_worker_pipeline(expected_generation=client._worker_generation) is True
+    finally:
+        release_stuck.set()
+        await client.disconnect()
