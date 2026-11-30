@@ -293,3 +293,125 @@ def test_decision_primitives_normalization_parsing_and_criteria_edge_cases():
     assert parsed_json.answers["s_badkeys"].legend == {1: "ok"}
     assert parsed_json.answers["s_badkeys"].probabilities == {1: 0.8}
     assert parsed_json.usage.input_tokens == 0
+
+
+def test_evaluate_impact_confidence_asymmetric_and_fail_closed():
+    """Verify asymmetric tail acceptance for LOW/NONE and strict fail-closed bounds for urgent mass."""
+    from monika.core.primitives._decision_batch import _evaluate_impact_confidence
+
+    # 1. Non-dict & malformed numeric values safely ignored
+    assert _evaluate_impact_confidence("LOW", 0.50, None, 0.60) == (False, 0.50, "LOW@0.50")
+    assert _evaluate_impact_confidence("LOW", 0.50, {"LOW": "bad", "NONE": 0.5}, 0.60) == (
+        False,
+        0.50,
+        "LOW@0.50",
+    )
+
+    # 2. Raw confidence >= min_confidence passes (when urgent tail not triggered)
+    assert _evaluate_impact_confidence("HIGH", 0.65, {"HIGH": 0.65, "MEDIUM": 0.35}, 0.60) == (True, 0.65, "")
+
+    # 3. Non-urgent label with P(HIGH)+P(BREAKING) >= 0.25 fails closed
+    passed, conf, note = _evaluate_impact_confidence(
+        "MEDIUM", 0.62, {"MEDIUM": 0.62, "HIGH": 0.20, "BREAKING": 0.08}, 0.60
+    )
+    assert passed is False
+    assert conf == pytest.approx(0.62)
+    assert "urgent_tail=0.28" in note
+
+    # 4. Split LOW/NONE tail with P(LOW)+P(NONE) >= 0.80 and P(HIGH)+P(BREAKING) < 0.10 passes
+    passed_tail, conf_tail, note_tail = _evaluate_impact_confidence(
+        "LOW", 0.48, {"LOW": 0.48, "NONE": 0.40, "MEDIUM": 0.10, "HIGH": 0.02, "BREAKING": 0.0}, 0.60
+    )
+    assert passed_tail is True
+    assert conf_tail == pytest.approx(0.88)
+    assert "tail_low_none=0.88" in note_tail
+
+    # 5. Split LOW/NONE with >= 0.10 urgent risk still rejected
+    passed_risky, _, _ = _evaluate_impact_confidence("NONE", 0.45, {"NONE": 0.45, "LOW": 0.40, "HIGH": 0.12}, 0.60)
+    assert passed_risky is False
+
+    # 6. BREAKING/HIGH/MEDIUM below min_confidence rejected even with high aggregate probability
+    assert _evaluate_impact_confidence("BREAKING", 0.55, {"BREAKING": 0.55, "HIGH": 0.40}, 0.60)[0] is False
+    assert _evaluate_impact_confidence("MEDIUM", 0.50, {"MEDIUM": 0.50, "LOW": 0.48}, 0.60)[0] is False
+
+
+@pytest.mark.asyncio
+async def test_decision_batch_diagnostics_tail_pass_and_concurrency_clamp(caplog: pytest.LogCaptureFixture):
+    """Verify DecisionNewsBatch separates empty/error/low_conf/tail-passed items and logs error warnings."""
+    import logging
+    from types import SimpleNamespace
+
+    now = datetime.now(timezone.utc)
+    items = [
+        SimpleNamespace(id=1, title="Routine diplomatic greeting", summary="No policy action.", fetched_at=now),
+        SimpleNamespace(id=2, title="Mixed economic forecast", summary="Uncertain outlook.", fetched_at=now),
+        SimpleNamespace(id=3, title="Missing answers item", summary="Partial response.", fetched_at=now),
+        SimpleNamespace(id=4, title="Upstream error item", summary="Raises error.", fetched_at=now),
+    ]
+
+    tail_resp = DecisionResponse(
+        model="gemini-decision-1",
+        usage=Usage(input_tokens=50, output_tokens=0),
+        answers={
+            "impact": ChoiceAnswer(
+                choice="LOW", confidence=0.48, probabilities={"LOW": 0.48, "NONE": 0.40, "MEDIUM": 0.10, "HIGH": 0.02}
+            ),
+            "surprise_magnitude": ChoiceAnswer(choice="none", confidence=0.95, probabilities={"none": 0.95}),
+        },
+    )
+    low_resp = DecisionResponse(
+        model="gemini-decision-1",
+        usage=Usage(input_tokens=50, output_tokens=0),
+        answers={
+            "impact": ChoiceAnswer(
+                choice="MEDIUM", confidence=0.52, probabilities={"MEDIUM": 0.52, "HIGH": 0.25, "LOW": 0.23}
+            ),
+            "surprise_magnitude": ChoiceAnswer(choice="none", confidence=0.90, probabilities={"none": 0.90}),
+        },
+    )
+    empty_resp = DecisionResponse(model="gemini-decision-1", usage=Usage(input_tokens=10, output_tokens=0), answers={})
+
+    async def _decide_side_effect(state, questions, timeout=15.0):
+        title = state["title"]
+        if "Routine" in title:
+            return tail_resp
+        if "Mixed" in title:
+            return low_resp
+        if "Missing" in title:
+            return empty_resp
+        raise RuntimeError("simulated RPC error")
+
+    mock_client = mock.AsyncMock()
+    mock_client.supports_native_decisions = True
+    mock_client.decide = mock.AsyncMock(side_effect=_decide_side_effect)
+
+    with caplog.at_level(logging.INFO, logger="TradingAgent.DecisionPrimitives"):
+        partial = await classify_news_batch_with_decision_model(
+            client=mock_client, batch=items, now_utc=now, min_confidence=0.60, max_concurrency=99
+        )
+
+    assert partial is not None and len(partial) == 1
+    assert partial[0]["impact"] == "LOW"
+    assert partial[0]["confidence"] == pytest.approx(0.88)
+    assert "tail_low_none=0.88" in partial[0]["reasoning"]
+    assert "item decision call(s) failed: RuntimeError: simulated RPC error" in caplog.text
+    assert "low_conf=1, errors=1, empty=1" in caplog.text
+
+    # When 0 items pass (only low_conf/empty/errors), full fallback diagnostic includes low_conf summary
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="TradingAgent.DecisionPrimitives"):
+        full_fb = await classify_news_batch_with_decision_model(
+            client=mock_client, batch=items[1:], now_utc=now, min_confidence=0.60, max_concurrency=0
+        )
+    assert full_fb is None
+    assert "0/3 items passed (low_conf=1" in caplog.text
+    assert "errors=1, empty=1, min_conf=0.60" in caplog.text
+
+    # Without low_conf items (errors/empty only), low_summary bracket is omitted cleanly
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="TradingAgent.DecisionPrimitives"):
+        no_low = await classify_news_batch_with_decision_model(
+            client=mock_client, batch=items[2:], now_utc=now, min_confidence=0.60, max_concurrency=2
+        )
+    assert no_low is None
+    assert "0/2 items passed (low_conf=0, errors=1, empty=1, min_conf=0.60)" in caplog.text

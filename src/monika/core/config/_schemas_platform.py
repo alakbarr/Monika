@@ -426,6 +426,7 @@ class NewsClassificationConfig(SubscriptableConfig):
     max_classify_items: int = Field(default=400, ge=1)
     max_pass_seconds: float = Field(default=75.0, gt=0.0)
     watcher_timeout_seconds: float = Field(default=90.0, gt=0.0)
+    decision_max_concurrency: int = Field(default=4, ge=1, le=10)
 
 
 class CronConfig(SubscriptableConfig):

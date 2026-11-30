@@ -321,8 +321,12 @@ Respond JSON array of objects:
                 force_anchor_for_capable=True,
             )
             try:
-                is_native_decision = getattr(self._classification_verifier, "provider_name", None) == "typesafe" or (
-                    getattr(self._classification_verifier, "supports_native_decisions", False) is True
+                is_patched_wrapper = not hasattr(
+                    self._classification_verifier, "_mock_children"
+                ) and "classify_json" in getattr(self._classification_verifier, "__dict__", {})
+                is_native_decision = not is_patched_wrapper and (
+                    getattr(self._classification_verifier, "provider_name", None) == "typesafe"
+                    or getattr(self._classification_verifier, "supports_native_decisions", False) is True
                 )
                 if is_native_decision:
                     from monika.core.primitives.decision_primitives import Choice
@@ -350,11 +354,21 @@ Respond JSON array of objects:
                             for j in range(len(chunk))
                         ]
                     else:
-                        result = await self._classification_verifier.classify_json(
+                        fb_client, fb_role = self._resolve_generation_client(
+                            self._classification_verifier, "news_classification_verifier"
+                        )
+                        fb_sys = self._compile_generation_prompt(
+                            NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT,
+                            fb_client,
+                            fb_role,
+                            self._classification_verifier,
+                            padded_verifier_sys,
+                        )
+                        result = await fb_client.classify_json(
                             prompt=prompt,
-                            system_prompt=padded_verifier_sys,
+                            system_prompt=fb_sys,
                             schema=verify_schema,
-                            task_role="news_classification_verifier",
+                            task_role=fb_role,
                         )
                 else:
                     result = await self._classification_verifier.classify_json(

@@ -3439,6 +3439,7 @@ strategy_synthesis:
   min_walk_forward_sharpe: 1.0
   min_walk_forward_efficiency: 0.4
 news_classification:
+  decision_max_concurrency: 4
   slice_schedule:
     interval_minutes: 120
 

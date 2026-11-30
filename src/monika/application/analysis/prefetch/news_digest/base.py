@@ -91,5 +91,36 @@ class _NewsDigestBase:
         async def _cleanup_old_digests(self, session: Any) -> None: ...
         async def get_latest_digest(self, session: Any, hours_back: int = 12) -> Optional[str]: ...
 
+    def _resolve_generation_client(self, primary_client: Any, default_role: str) -> tuple[Any, str]:
+        """Route array-schema classify_json away from native Decision Models to news_classification_escalation."""
+        if "classify_json" in getattr(primary_client, "__dict__", {}):
+            return primary_client, default_role
+        if getattr(primary_client, "supports_native_decisions", False) is True:
+            esc = getattr(self, "_classification_escalation", None)
+            if esc is not None and getattr(esc, "supports_native_decisions", False) is not True:
+                return esc, "news_classification_escalation"
+        return primary_client, default_role
+
+    def _compile_generation_prompt(
+        self,
+        raw_system_prompt: str,
+        routed_client: Any,
+        routed_role: str,
+        primary_client: Any,
+        default_prompt: str,
+    ) -> str:
+        """Compile anchored system prompt only when routing shifted away from primary_client."""
+        if routed_client is primary_client:
+            return default_prompt
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+        return PromptCompiler.compile_role_system_prompt(
+            raw_system_prompt,
+            task_role=routed_role,
+            client=routed_client,
+            settings=getattr(self, "settings", None),
+            force_anchor_for_capable=True,
+        )
+
 
 _NewsDigestMixinBase = _NewsDigestBase

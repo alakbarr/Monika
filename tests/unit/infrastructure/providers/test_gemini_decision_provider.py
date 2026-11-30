@@ -577,3 +577,100 @@ async def test_gemini_decision_provider_edge_paths_timeout_and_rejects():
         reject_low_confidence=True,
     )
     assert rejected_low is None
+
+
+@pytest.mark.asyncio
+async def test_execute_with_gemini_lease_aborts_after_3_zero_usage_429s_and_logs_rpc_detail(
+    caplog: pytest.LogCaptureFixture,
+):
+    """Verify 24-key pool stops rotating after 3 consecutive zero-usage 429s, logs RPC details, and keeps 21 keys clean."""
+    import logging
+    from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiQuotaExhaustedError
+    from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
+    from monika.infrastructure.providers.gemini.auth_cooldown import execute_with_gemini_lease
+
+    keys_24 = [f"AIzaTestKey{i:02d}00000000000000" for i in range(24)]
+    body_429 = json.dumps(
+        {
+            "error": {
+                "code": 429,
+                "message": "Resource exhausted",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [
+                            {
+                                "quotaId": "DecisionsPerMinutePerProject",
+                                "quotaMetric": "generativelanguage.googleapis.com/decisions",
+                                "quotaValue": "200",
+                            }
+                        ],
+                    },
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "30s"},
+                ],
+            }
+        }
+    )
+
+    attempted: list[str] = []
+
+    async def _always_429(api_key: str, _lease):
+        attempted.append(api_key)
+        raise RateLimitError("429", body=body_429, retry_after=30.0, status=429)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="TradingAgent.GeminiProvider"),
+        pytest.raises(GeminiQuotaExhaustedError) as exc_info,
+    ):
+        await execute_with_gemini_lease(
+            provider_obj=None,
+            model="gemini-decision-1",
+            candidate_keys=keys_24,
+            tier="free",
+            estimated_tokens=200,
+            task_role="news_classification",
+            method_name="decide",
+            attempt_fn=_always_429,
+            rate_limiter_cls=GeminiRateLimiter,
+        )
+
+    assert len(attempted) == 3
+    assert exc_info.value.exhaustion_reason == "shared_project_or_burst_429"
+    assert exc_info.value.earliest_ready_in is not None and exc_info.value.earliest_ready_in >= 30.0
+    assert "DecisionsPerMinutePerProject" in caplog.text
+    assert "limit=200" in caplog.text
+    assert "retry_delay=30.0s" in caplog.text
+    assert (
+        "Aborting key rotation for 'gemini-decision-1' after 3 consecutive zero-usage rpm_exhausted errors"
+        in caplog.text
+    )
+
+    # Non-zero-usage / non-RPM 429 resets counter and continues rotating to a healthy key
+    GeminiRateLimiter.reset_state()
+    GeminiProvider.clear_cooldowns()
+    keys_5 = [f"AIzaMixedKey{i:02d}0000000000000" for i in range(5)]
+    call_idx = 0
+
+    async def _mixed_attempts(api_key: str, _lease):
+        nonlocal call_idx
+        call_idx += 1
+        if call_idx in (1, 2):
+            raise RateLimitError("429 rpm", body="rpm", status=429)
+        if call_idx == 3:
+            raise APIStatusError(status=503, body="temporary overload")
+        return ("ok", 50, 0, 0, 0)
+
+    res, used = await execute_with_gemini_lease(
+        provider_obj=None,
+        model="gemini-decision-1",
+        candidate_keys=keys_5,
+        tier="free",
+        estimated_tokens=100,
+        task_role="news_classification",
+        method_name="decide",
+        attempt_fn=_mixed_attempts,
+        rate_limiter_cls=GeminiRateLimiter,
+    )
+    assert res == "ok"
+    assert call_idx == 4
+    assert used in keys_5

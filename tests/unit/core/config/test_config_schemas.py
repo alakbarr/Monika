@@ -260,3 +260,20 @@ def test_memory_supervisor_config_schema():
 
     with pytest.raises(ValidationError):
         MemorySupervisorConfig.model_validate({"interval_seconds": 0.5})  # < 1.0
+
+
+def test_news_classification_config_decision_concurrency_bounds():
+    """Verify NewsClassificationConfig validates decision_max_concurrency default and 1..10 bounds."""
+    from monika.core.config._schemas_platform import NewsClassificationConfig
+
+    default_cfg = NewsClassificationConfig.model_validate({})
+    assert default_cfg.decision_max_concurrency == 4
+
+    custom_cfg = NewsClassificationConfig.model_validate({"decision_max_concurrency": 8})
+    assert custom_cfg.decision_max_concurrency == 8
+
+    with pytest.raises(ValidationError):
+        NewsClassificationConfig.model_validate({"decision_max_concurrency": 0})
+
+    with pytest.raises(ValidationError):
+        NewsClassificationConfig.model_validate({"decision_max_concurrency": 11})

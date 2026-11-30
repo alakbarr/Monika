@@ -872,3 +872,76 @@ def test_same_model_cross_provider_fallback_chain():
 
     fac_nondict = LLMFactory({"llm": {"task_roles": "invalid"}})
     assert fac_nondict._task_roles == {}
+
+
+@pytest.mark.asyncio
+async def test_fallback_wrapper_preserves_multi_slot_skip_errors_and_no_none_prior():
+    """Verify primary skip error is preserved alongside fallback_1 skip error in LLMFallbackAudit."""
+    from contextlib import asynccontextmanager
+    from monika.infrastructure.providers.failover.slot_runner import _append_prior_error
+
+    # Exercise _append_prior_error empty and deduplication branches directly
+    errs: list[str] = []
+    _append_prior_error(errs, "")
+    _append_prior_error(errs, "err-a")
+    _append_prior_error(errs, "err-a")
+    assert errs == ["err-a"]
+
+    settings = {
+        "llm": {
+            "providers": {"gemini": {"enabled": True}, "opencode": {"enabled": True}},
+            "model_catalog": {
+                "gemini-decision-1": {"provider": "gemini"},
+                "opencode/jev-1.13-free": {"provider": "opencode"},
+                "gemini-3.5-flash-lite": {"provider": "gemini"},
+            },
+            "task_roles": {
+                "news_classification": {
+                    "primary": "gemini-decision-1",
+                    "fallback_1": "opencode/jev-1.13-free",
+                    "fallback_2": "gemini-3.5-flash-lite",
+                }
+            },
+        }
+    }
+    factory = LLMFactory(settings)
+    mock_fb2 = AsyncMock()
+    mock_fb2.set_thinking_budget = MagicMock()
+    mock_fb2.classify_json.return_value = [{"index": 1, "impact": "LOW"}]
+
+    mock_session = create_mock_async_session()
+    mock_session.add = MagicMock()
+    mock_session.commit = AsyncMock()
+
+    @asynccontextmanager
+    async def mock_get_session():
+        yield mock_session
+
+    with (
+        patch(
+            "monika.infrastructure.providers.provider_registry.ProviderRegistry.create_client",
+            return_value=mock_fb2,
+        ),
+        patch("monika.infrastructure.database.db.get_session", mock_get_session),
+        patch("monika.infrastructure.providers.llm_factory.logger") as mock_logger,
+    ):
+        logged = asyncio.Event()
+        mock_logger.warning.side_effect = lambda *_a, **_kw: logged.set()
+
+        wrapper = FallbackClientWrapper(
+            factory,
+            "gemini-decision-1",
+            ["opencode/jev-1.13-free", "gemini-3.5-flash-lite"],
+            settings["llm"]["task_roles"]["news_classification"],
+            task_role="news_classification",
+        )
+        res = await wrapper.classify_json(prompt="classify", schema={"type": "array", "items": {}})
+        assert res == [{"index": 1, "impact": "LOW"}]
+        await asyncio.wait_for(logged.wait(), timeout=1.0)
+        warn_msgs = [c.args[0] for c in mock_logger.warning.call_args_list if c.args]
+        audit_msgs = [m for m in warn_msgs if "[LLMFallbackAudit]" in m]
+        assert len(audit_msgs) == 1
+        assert "gemini-decision-1" in audit_msgs[0]
+        assert "opencode/jev-1.13-free" in audit_msgs[0]
+        assert "does not support top-level array schema in classify_json" in audit_msgs[0]
+        assert "prior_error=None" not in audit_msgs[0]

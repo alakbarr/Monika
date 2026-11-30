@@ -493,6 +493,9 @@ async def execute_with_gemini_lease(
     max_attempts = min(max(len(candidate_keys), 1) + 2, 32)
     tried_keys: set[str] = set()
     last_err: Optional[Exception] = None
+    consecutive_zero_usage_429 = 0
+    min_zero_usage_cooldown: Optional[float] = None
+    logged_first_err = False
 
     effective_lease_role = task_role or (method_name if method_name == "embedding" else None)
     for _attempt in range(max_attempts):
@@ -530,6 +533,21 @@ async def execute_with_gemini_lease(
             if provider_obj is not None:
                 provider_obj._sticky_session_key = None
 
+            if not logged_first_err and parsed.kind != GeminiErrorKind.CLIENT_ERROR:
+                logged_first_err = True
+                logger.warning(
+                    "[GeminiProvider] '%s' %s error on key %s (kind=%s, quota_id=%s, metric=%s, limit=%s, retry_delay=%s): %s",
+                    model,
+                    method_name,
+                    mask_credential(lease.api_key),
+                    parsed.kind.value,
+                    parsed.quota_id or "-",
+                    parsed.quota_metric or "-",
+                    parsed.quota_value if parsed.quota_value is not None else "-",
+                    f"{parsed.retry_delay_seconds:.1f}s" if parsed.retry_delay_seconds is not None else "-",
+                    (parsed.detail or str(exc))[:200],
+                )
+
             if parsed.kind == GeminiErrorKind.CLIENT_ERROR:
                 if isinstance(exc, APIStatusError):
                     raise
@@ -555,6 +573,34 @@ async def execute_with_gemini_lease(
                     if fb_res is not None:
                         return (fb_res, lease.api_key)
                 raise
+
+            if (
+                parsed.kind in (GeminiErrorKind.RPM_EXHAUSTED, GeminiErrorKind.TPM_EXHAUSTED)
+                and getattr(lease, "prior_rpm_count", 0) == 0
+            ):
+                consecutive_zero_usage_429 += 1
+                cd_val = float(parsed.cooldown_seconds or 30.0)
+                min_zero_usage_cooldown = (
+                    cd_val if min_zero_usage_cooldown is None else min(min_zero_usage_cooldown, cd_val)
+                )
+                if consecutive_zero_usage_429 >= 3 and len(tried_keys) + 1 < len(candidate_keys):
+                    logger.warning(
+                        "[GeminiProvider] Aborting key rotation for '%s' after %d consecutive zero-usage %s errors "
+                        "(upstream burst/capacity or shared-project throttle). Failing over immediately.",
+                        model,
+                        consecutive_zero_usage_429,
+                        parsed.kind.value,
+                    )
+                    raise GeminiQuotaExhaustedError(
+                        f"Gemini {model} hit {consecutive_zero_usage_429} consecutive zero-usage {parsed.kind.value} errors",
+                        model=canonical_gemini_model_name(model),
+                        all_keys_exhausted=True,
+                        earliest_ready_in=min_zero_usage_cooldown,
+                        reason="shared_project_or_burst_429",
+                        body=str(getattr(exc, "body", "") or parsed.detail or exc),
+                    ) from exc
+            else:
+                consecutive_zero_usage_429 = 0
 
             if len(tried_keys) + 1 < len(candidate_keys):
                 tried_keys.add(lease.api_key)

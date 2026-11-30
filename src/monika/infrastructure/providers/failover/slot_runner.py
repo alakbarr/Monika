@@ -300,6 +300,12 @@ def format_terminal_failure(
     raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
 
 
+def _append_prior_error(prior_errors: list[str], entry: str) -> None:
+    """Append a non-empty deduplicated failure reason for fallback audit logging."""
+    if entry and entry not in prior_errors:
+        prior_errors.append(entry)
+
+
 async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kwargs: Any) -> Any:
     sync_runtime_hot_models(wrapper)
     wrapper._maybe_restore_primary()
@@ -312,6 +318,7 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
 
     last_error: Any = None
     last_failed_dict: Optional[dict[str, Any]] = None
+    prior_errors: list[str] = []
 
     for slot_name, model in models_to_try:
         provider, skip_err = resolve_slot_provider_if_usable(
@@ -320,6 +327,9 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
         if provider is None:
             if skip_err is not None:
                 last_error = skip_err
+                _append_prior_error(prior_errors, str(skip_err))
+            else:
+                _append_prior_error(prior_errors, f"{slot_name}/{model}: skipped (cooldown/circuit/unavailable)")
             continue
 
         client, canonical_slot_role, is_none_thinking = await wrapper._create_and_configure_slot_client(
@@ -329,9 +339,9 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
             ProviderCircuitBreaker.record_provider_failure(
                 provider, is_server_or_timeout=False, reason="slot_client_unavailable", model=model
             )
-            last_error = last_error or RuntimeError(
-                f"[{wrapper.task_role}] Slot {slot_name} client unavailable for {provider}/{model}"
-            )
+            slot_err_msg = f"[{wrapper.task_role}] Slot {slot_name} client unavailable for {provider}/{model}"
+            last_error = last_error or RuntimeError(slot_err_msg)
+            _append_prior_error(prior_errors, slot_err_msg)
             continue
 
         slot_retries = 0
@@ -383,6 +393,7 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                     last_failed_dict = result
                     last_error = result.get("error", "Unknown error in agent loop")
                     logger.warning(f"Model {model} ({slot_name}) failed in {method_name}: {last_error}")
+                    _append_prior_error(prior_errors, f"{slot_name}/{model}: {last_error}")
                     apply_slot_cooldown_backoff(wrapper, slot_name)
                     break
 
@@ -392,6 +403,7 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                 if is_empty_res and method_name in ["generate", "classify_json", "generate_content"]:
                     logger.warning(f"Model {model} ({slot_name}) returned empty/None in {method_name}")
                     last_error = f"Model {model} ({slot_name}) returned empty/None response"
+                    _append_prior_error(prior_errors, str(last_error))
                     apply_slot_cooldown_backoff(wrapper, slot_name)
                     break
 
@@ -407,7 +419,9 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                         result.setdefault("_is_fallback", True)
                     result["model_used"] = model
 
-                record_slot_success(wrapper, client, slot_name, model, provider, method_name, last_error)
+                record_slot_success(
+                    wrapper, client, slot_name, model, provider, method_name, last_error, prior_errors=prior_errors
+                )
                 await emit_plugin_hook(
                     "post_llm_call",
                     task_role=wrapper.task_role,
@@ -435,6 +449,7 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                     return ns_res
                 last_error = timeout_last_err
                 last_failed_dict = timeout_failed
+                _append_prior_error(prior_errors, f"{slot_name}/{model}: {timeout_last_err}")
                 break
 
             except Exception as exc:
@@ -445,6 +460,7 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                     continue
                 last_error = exc_last_err
                 last_failed_dict = exc_failed
+                _append_prior_error(prior_errors, f"{slot_name}/{model}: {exc_last_err}")
                 break
 
     return format_terminal_failure(wrapper.task_role, method_name, is_budget_paused, last_error, last_failed_dict)

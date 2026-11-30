@@ -2315,3 +2315,272 @@ def test_batch_jaccard_similarity_matrix_rust_and_fallback(monkeypatch: pytest.M
     for r_row, p_row in zip(rust_matrix, py_matrix, strict=True):
         for rv, pv in zip(r_row, p_row, strict=True):
             assert rv == pytest.approx(pv, abs=1e-12)
+
+
+@pytest.mark.asyncio
+async def test_news_classification_routes_array_schema_away_from_decision_models_cleanly(
+    db_session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify full fallback, micro-retry, and BREAKING/boundary verifiers never send array schema to Decision Models."""
+    import logging
+    from monika.infrastructure.providers.factory.factory import LLMFactory
+    from monika.infrastructure.providers.failover.wrapper import FallbackClientWrapper
+
+    now = datetime(2026, 12, 1, 2, 10, tzinfo=timezone.utc)
+    clock.set_simulated_now(now)
+
+    settings = {
+        "llm": {
+            "providers": {"gemini": {"enabled": True}, "opencode": {"enabled": True}},
+            "model_catalog": {
+                "gemini-decision-1": {"provider": "gemini"},
+                "opencode/jev-1.13-free": {"provider": "opencode"},
+                "gemini-3.5-flash-lite": {"provider": "gemini"},
+            },
+            "task_roles": {
+                "news_classification": {
+                    "primary": "gemini-decision-1",
+                    "fallback_1": "opencode/jev-1.13-free",
+                    "fallback_2": "gemini-3.5-flash-lite",
+                },
+                "news_classification_escalation": {
+                    "primary": "gemini-3.5-flash-lite",
+                },
+                "news_classification_verifier": {
+                    "primary": "gemini-decision-1",
+                    "fallback_1": "opencode/jev-1.13-free",
+                    "fallback_2": "gemini-3.5-flash-lite",
+                },
+            },
+        },
+        "news_classification": {"batch_size": 4, "decision_max_concurrency": 2},
+    }
+
+    factory = LLMFactory(settings)
+    cls_wrapper = factory.get_client_for_task("news_classification")
+    esc_wrapper = factory.get_client_for_task("news_classification_escalation")
+    ver_wrapper = factory.get_client_for_task("news_classification_verifier")
+    assert isinstance(cls_wrapper, FallbackClientWrapper)
+    assert isinstance(esc_wrapper, FallbackClientWrapper)
+    assert isinstance(ver_wrapper, FallbackClientWrapper)
+    assert cls_wrapper.supports_native_decisions is True
+    assert esc_wrapper.supports_native_decisions is False
+    assert ver_wrapper.supports_native_decisions is True
+
+    decision_calls: list[dict] = []
+    esc_calls: list[dict] = []
+
+    class _FakeDecisionClient:
+        provider_name = "gemini"
+        model = "gemini-decision-1"
+        thinking_level = "none"
+        supports_native_decisions = True
+
+        async def decide(self, state, questions, timeout=15.0, **kw):
+            raise RuntimeError("decision unavailable")
+
+        async def classify_json(self, prompt, system_prompt=None, schema=None, **kw):
+            decision_calls.append({"prompt": prompt, "schema": schema, "kw": kw})
+            if kw.get("decision_questions"):
+                return {"item_1_verdict": "CONFIRM", "item_1_impact": "HIGH"}
+            return None
+
+    class _FakeEscClient:
+        provider_name = "gemini"
+        model = "gemini-3.5-flash-lite"
+        thinking_level = "none"
+        supports_native_decisions = False
+
+        async def classify_json(self, prompt, system_prompt=None, schema=None, **kw):
+            esc_calls.append({"task_role": kw.get("task_role"), "schema": schema})
+            if kw.get("decision_questions") is not None:
+                return None
+            if isinstance(schema, dict) and schema.get("type") == "array" and "verdict" in str(schema):
+                return [{"index": 1, "verdict": "DOWNGRADE_TO_HIGH"}]
+            if isinstance(schema, dict) and schema.get("type") == "array" and "target_impact" in str(schema):
+                return [{"index": 1, "target_impact": "MEDIUM", "reason": "Routine"}]
+            return [
+                {
+                    "index": 1,
+                    "news_id": 901,
+                    "reasoning": "Shock CPI",
+                    "impact": "BREAKING",
+                    "confidence": 0.92,
+                    "surprise_magnitude": "large",
+                    "currencies": ["USD"],
+                    "sentiments": ["BULLISH_USD"],
+                    "key_data_point": "4.0% vs 3.1%",
+                }
+            ]
+
+    fake_dec = _FakeDecisionClient()
+    fake_esc = _FakeEscClient()
+
+    def _create_mock_slot(model_name, role_config=None, slot_name=None, task_role=None):
+        if model_name == "gemini-3.5-flash-lite":
+            return fake_esc
+        return fake_dec
+
+    factory._create_client_instance = _create_mock_slot
+
+    items = [
+        SimpleNamespace(
+            id=901,
+            title="US CPI YoY Actual 4.0% vs 3.1% Forecast",
+            summary="Hotter inflation data shocks Fed rate path.",
+            published_at=now - timedelta(minutes=5),
+            fetched_at=now - timedelta(minutes=5),
+            impact=None,
+            sentiment=None,
+            currency_tags="USD",
+            key_data_point=None,
+            prefilter_flags=None,
+        ),
+        SimpleNamespace(
+            id=902,
+            title="EUR GDP grows 0.2% vs 0.2% forecast",
+            summary="Eurozone growth matches expectations.",
+            published_at=now - timedelta(minutes=5),
+            fetched_at=now - timedelta(minutes=5),
+            impact=None,
+            sentiment=None,
+            currency_tags="EUR",
+            key_data_point=None,
+            prefilter_flags=None,
+        ),
+    ]
+
+    class _LocalMacroPort:
+        async def get_unclassified_news_items(self, **_kw):
+            return items
+
+        async def get_recent_classified_news_titles(self, **_kw):
+            return []
+
+        async def count_news_items_by_impact(self, **_kw):
+            return 0
+
+        async def get_latest_fundamental_brief(self, **_kw):
+            return None
+
+        async def get_latest_breaking_news_item(self):
+            return None
+
+        async def get_economic_calendar(self, **_kw):
+            return [
+                {
+                    "id": 77,
+                    "currency": "USD",
+                    "impact": "HIGH",
+                    "event_name": "US CPI YoY",
+                    "event_time": now - timedelta(minutes=10),
+                    "actual": "4.0%",
+                    "forecast": "3.1%",
+                    "surprise_score": 25.0,
+                }
+            ]
+
+        async def get_news_items_window(self, **_kw):
+            return []
+
+        async def get_recent_breaking_news_items(self, **_kw):
+            return []
+
+    class _LocalAnalysisPort:
+        async def get_system_config(self, _k):
+            return None
+
+        async def set_system_config(self, _k, _v):
+            return None
+
+    try:
+        register_macro_data_port_factory(lambda _s: _LocalMacroPort())
+        register_analysis_data_port_factory(lambda _s: _LocalAnalysisPort())
+        register_safe_commit_fn(AsyncMock())
+        register_llm_client_factory(
+            lambda role, _s=None: {
+                "news_classification": cls_wrapper,
+                "news_classification_escalation": esc_wrapper,
+                "news_classification_verifier": ver_wrapper,
+            }.get(role, esc_wrapper)
+        )
+
+        proc = NewsDigestProcessor(settings)
+        # Cover _resolve_generation_client fallback when _classification_escalation is absent or primary is non-decision
+        assert proc._resolve_generation_client(esc_wrapper, "news_classification") == (
+            esc_wrapper,
+            "news_classification",
+        )
+        proc_no_esc = NewsDigestProcessor(settings)
+        proc_no_esc._classification_escalation = None
+        assert proc_no_esc._resolve_generation_client(cls_wrapper, "news_classification") == (
+            cls_wrapper,
+            "news_classification",
+        )
+
+        with (
+            caplog.at_level(logging.WARNING, logger="TradingAgent.LLMFactory"),
+            patch(
+                "monika.core.primitives.decision_primitives.classify_news_batch_with_decision_model",
+                new_callable=AsyncMock,
+                side_effect=[
+                    # Pass 1: full fallback to escalation
+                    None,
+                    # Pass 2: partial decision classification triggering micro-retry
+                    [
+                        {
+                            "index": 1,
+                            "news_id": 901,
+                            "reasoning": "Shock CPI",
+                            "impact": "BREAKING",
+                            "confidence": 0.92,
+                            "surprise_magnitude": "large",
+                            "currencies": ["USD"],
+                            "sentiments": ["BULLISH_USD"],
+                            "key_data_point": "4.0% vs 3.1%",
+                        }
+                    ],
+                ],
+            ),
+            patch(
+                "monika.application.analytics.news_classification_tracker.snapshot_classification_for_tracking",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "monika.application.analytics.news_classification_tracker.compute_news_classification_calibration",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+        ):
+            # Pass 1: full fallback + BREAKING native decision verify
+            await proc.classify_unscored_news(db_session, hours_back=2)
+            assert any(c["task_role"] == "news_classification_escalation" for c in esc_calls)
+            assert any("item_1_verdict" in str(c["kw"].get("decision_questions")) for c in decision_calls)
+            assert "[LLMFallbackAudit]" not in caplog.text
+
+            # Pass 2: partial decision batch -> micro-retry goes to escalation; also test BREAKING & boundary fallback when native decision returns None
+            items[0].impact = None
+            items[1].impact = None
+            fake_dec.classify_json = AsyncMock(return_value=None)
+            esc_calls.clear()
+            caplog.clear()
+            await proc.classify_unscored_news(db_session, hours_back=2)
+            assert len(esc_calls) >= 2
+            assert "does not support top-level array schema" not in caplog.text
+            assert "Task role 'news_classification' downgraded" not in caplog.text
+
+            # Boundary verification fallback when native decision returns None
+            bnd_items = [
+                SimpleNamespace(id=1, title="Item 1", summary="S1", impact="HIGH"),
+                SimpleNamespace(id=2, title="Item 2", summary="S2", impact="MEDIUM"),
+                SimpleNamespace(id=3, title="Item 3", summary="S3", impact="MEDIUM"),
+            ]
+            caplog.clear()
+            await proc._verify_high_medium_boundary(db_session, bnd_items)
+            assert "does not support top-level array schema" not in caplog.text
+    finally:
+        for role_k in ("news_classification", "news_classification_escalation", "news_classification_verifier"):
+            FallbackClientWrapper._shared_role_slot_cooldowns.pop(role_k, None)
+            FallbackClientWrapper._shared_role_backoff.pop(role_k, None)
+        clock.reset_to_system_time()
+        _restore_ports()

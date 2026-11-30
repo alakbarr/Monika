@@ -30,6 +30,46 @@ _DATA_POINT_REGEX = re.compile(
 _MONIKA_ASSETS = ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC"]
 
 
+def _evaluate_impact_confidence(
+    impact_val: str,
+    impact_conf: float,
+    probabilities: Any,
+    min_confidence: float,
+    *,
+    allow_urgent_tail_veto: bool = True,
+) -> tuple[bool, float, str]:
+    """Evaluate Decision Model impact confidence with asymmetric fail-closed safety.
+
+    BREAKING/HIGH always require raw confidence >= min_confidence, and any
+    non-urgent prediction carrying >=0.25 combined HIGH+BREAKING probability mass
+    fails closed for Generation Model escalation (unless explicitly capped by a
+    LOW calendar prior). Clear LOW/NONE tails with P(LOW)+P(NONE) >= 0.80 and
+    P(HIGH)+P(BREAKING) < 0.10 are accepted directly.
+    """
+    probs_upper: dict[str, float] = {}
+    if isinstance(probabilities, dict):
+        for k, v in probabilities.items():
+            try:
+                probs_upper[str(k).upper()] = float(v)
+            except TypeError, ValueError:
+                continue
+
+    p_urgent = probs_upper.get("HIGH", 0.0) + probs_upper.get("BREAKING", 0.0)
+    if allow_urgent_tail_veto and impact_val not in ("BREAKING", "HIGH") and p_urgent >= 0.25:
+        return (False, impact_conf, f"{impact_val}@{impact_conf:.2f}(urgent_tail={p_urgent:.2f})")
+
+    if impact_conf >= min_confidence:
+        return (True, impact_conf, "")
+
+    if impact_val in ("LOW", "NONE") and probs_upper:
+        p_low_none = probs_upper.get("LOW", 0.0) + probs_upper.get("NONE", 0.0)
+        if p_low_none >= 0.80 and p_urgent < 0.10:
+            effective_conf = max(impact_conf, min(1.0, p_low_none))
+            return (True, effective_conf, f"tail_low_none={p_low_none:.2f}, raw_conf={impact_conf:.2f}")
+
+    return (False, impact_conf, f"{impact_val}@{impact_conf:.2f}")
+
+
 async def classify_news_batch_with_decision_model(
     client: Any,
     batch: list,
@@ -37,6 +77,7 @@ async def classify_news_batch_with_decision_model(
     calendar_priors: dict | None = None,
     macro_context: str = "",
     min_confidence: float = 0.60,
+    max_concurrency: int = 4,
 ) -> list[dict[str, Any]] | None:
     """
     Classifies a batch of NewsItem instances using a Decision Model in parallel.
@@ -90,103 +131,105 @@ async def classify_news_batch_with_decision_model(
     ):
         return None
 
-    async def _classify_item(idx: int, item: Any) -> dict[str, Any] | None:
-        t_sys = round((now_utc - item.fetched_at).total_seconds() / 60) if getattr(item, "fetched_at", None) else None
-        prior = calendar_priors.get(idx)
-
-        full_text = f"{item.title or ''} {item.summary or ''}"
-        tags_str = extract_currency_tags(full_text)
-        detected_assets = []
-        if tags_str:
-            for t in tags_str.split(","):
-                c_clean = t.strip().upper()
-                if c_clean in _MONIKA_ASSETS and c_clean not in detected_assets:
-                    detected_assets.append(c_clean)
-
-        currencies = detected_assets if detected_assets else ["NON"]
-
-        state = {
-            "title": str(item.title or "")[:300],
-            "summary": str(item.summary or "")[:1000],
-            "time_in_system_minutes": t_sys,
-            "calendar_prior_impact": str(prior) if prior else None,
-            "macro_context": macro_context[:500] if macro_context else None,
-        }
-
-        questions: dict[str, Union[Choice, Score, Noul]] = {
-            "impact": Choice(
-                instructions="Classify the market impact level for financial trading (FX, Gold, Oil, Crypto, Equities):",
-                criteria={
-                    "BREAKING": "Immediate market-moving shock: war ultimatums/threats, unexpected rate decision, major geopolitical escalation, flash crash, emergency policy announcement",
-                    "HIGH": "Important scheduled data release (CPI, NFP, GDP), major policy speech with new guidance, significant multi-asset market catalyst",
-                    "MEDIUM": "Notable development within expected range: routine economic statistics, corporate earnings, single-sector/stock updates (e.g. Boeing glitch, BofA sentiment)",
-                    "LOW": "Minor updates with limited market impact: minor administrative meetings, diplomatic talk without binding policy, secondary statistics",
-                    "NONE": "Noise, commentary without data, procedural scheduling (e.g. remarks ended), social media banter, clickbait",
-                },
-            ),
-            "surprise_magnitude": Choice(
-                instructions="For economic data releases only, estimate actual vs forecast surprise. For non-data news, choose none:",
-                criteria={
-                    "none": "Non-data news (speeches, geopolitical, opinions) OR release matching expectations",
-                    "small": "Minor deviation from consensus",
-                    "moderate": "Notable deviation from consensus",
-                    "large": "Major surprise deviation from consensus (>2 sigma)",
-                },
-            ),
-            "cb_stance": Choice(
-                instructions="What central bank monetary policy stance is conveyed by this item?",
-                criteria={
-                    "hawkish": "Hawkish bias: tighter policy, interest rate hike, delayed rate cuts, fighting inflation, QT",
-                    "dovish": "Dovish bias: looser policy, interest rate cut, economic stimulus, easing, QE",
-                    "none": "Neutral, mixed, or not related to central bank policy decisions",
-                },
-            ),
-            "inflation_impact": Choice(
-                instructions="What is the direct impact on inflation expectations?",
-                criteria={
-                    "inflationary": "Increases inflation pressure: CPI/PPI beat, rising wage growth, energy shock",
-                    "disinflationary": "Decreases inflation pressure: CPI/PPI miss, cooling wages, falling commodities",
-                    "none": "Neutral, mixed, or not related to inflation data",
-                },
-            ),
-            "is_fresh_catalyst": Noul(
-                instructions="Does this news introduce a genuinely new market catalyst not already priced in?"
-            ),
-            "is_deescalation": Noul(
-                instructions="Does this news represent de-escalation of active market/geopolitical tension?"
-            ),
-            "is_risk_off": Noul(instructions="Does this news trigger risk-off flight to safety sentiment?"),
-            "is_risk_on": Noul(instructions="Does this news trigger risk-on optimism in financial markets?"),
-            "is_geopolitical_risk": Noul(
-                instructions="Does this news indicate active geopolitical conflict, war, sanctions, or heightened geopolitical risk?"
-            ),
-            "key_asset_classes": Choice(
-                instructions="Which asset class is MOST directly impacted by this news?",
-                criteria={
-                    "forex": "Major/minor currency pair directly affected — central bank, employment, inflation data",
-                    "commodity": "Oil, gold, or other commodity directly mentioned or impacted",
-                    "index": "Equity index directly affected — tech earnings, sector rotation, risk appetite shift",
-                    "crypto": "Bitcoin or cryptocurrency markets directly affected",
-                    "cross_asset": "Multiple asset classes equally impacted — e.g. broad risk-off event",
-                    "none": "No clear asset class directly impacted",
-                },
-            ),
-        }
-
-        for asset in detected_assets[:5]:
-            questions[f"bias_{asset}"] = Choice(
-                instructions=f"What is the directional price/strength impact on {asset} from this news?",
-                criteria={
-                    "bullish": f"Bullish / Strengthening {asset}",
-                    "bearish": f"Bearish / Weakening {asset}",
-                    "neutral": f"Neutral, mixed, or negligible directional bias on {asset}",
-                },
-            )
-
+    async def _classify_item(idx: int, item: Any) -> tuple[str, dict[str, Any] | None, str]:
         try:
+            t_sys = (
+                round((now_utc - item.fetched_at).total_seconds() / 60) if getattr(item, "fetched_at", None) else None
+            )
+            prior = calendar_priors.get(idx)
+
+            full_text = f"{item.title or ''} {item.summary or ''}"
+            tags_str = extract_currency_tags(full_text)
+            detected_assets = []
+            if tags_str:
+                for t in tags_str.split(","):
+                    c_clean = t.strip().upper()
+                    if c_clean in _MONIKA_ASSETS and c_clean not in detected_assets:
+                        detected_assets.append(c_clean)
+
+            currencies = detected_assets if detected_assets else ["NON"]
+
+            state = {
+                "title": str(item.title or "")[:300],
+                "summary": str(item.summary or "")[:1000],
+                "time_in_system_minutes": t_sys,
+                "calendar_prior_impact": str(prior) if prior else None,
+                "macro_context": macro_context[:500] if macro_context else None,
+            }
+
+            questions: dict[str, Union[Choice, Score, Noul]] = {
+                "impact": Choice(
+                    instructions="Classify the market impact level for financial trading (FX, Gold, Oil, Crypto, Equities):",
+                    criteria={
+                        "BREAKING": "Immediate market-moving shock: war ultimatums/threats, unexpected rate decision, major geopolitical escalation, flash crash, emergency policy announcement",
+                        "HIGH": "Important scheduled data release (CPI, NFP, GDP), major policy speech with new guidance, significant multi-asset market catalyst",
+                        "MEDIUM": "Notable development within expected range: routine economic statistics, corporate earnings, single-sector/stock updates (e.g. Boeing glitch, BofA sentiment)",
+                        "LOW": "Minor updates with limited market impact: minor administrative meetings, diplomatic talk without binding policy, secondary statistics",
+                        "NONE": "Noise, commentary without data, procedural scheduling (e.g. remarks ended), social media banter, clickbait",
+                    },
+                ),
+                "surprise_magnitude": Choice(
+                    instructions="For economic data releases only, estimate actual vs forecast surprise. For non-data news, choose none:",
+                    criteria={
+                        "none": "Non-data news (speeches, geopolitical, opinions) OR release matching expectations",
+                        "small": "Minor deviation from consensus",
+                        "moderate": "Notable deviation from consensus",
+                        "large": "Major surprise deviation from consensus (>2 sigma)",
+                    },
+                ),
+                "cb_stance": Choice(
+                    instructions="What central bank monetary policy stance is conveyed by this item?",
+                    criteria={
+                        "hawkish": "Hawkish bias: tighter policy, interest rate hike, delayed rate cuts, fighting inflation, QT",
+                        "dovish": "Dovish bias: looser policy, interest rate cut, economic stimulus, easing, QE",
+                        "none": "Neutral, mixed, or not related to central bank policy decisions",
+                    },
+                ),
+                "inflation_impact": Choice(
+                    instructions="What is the direct impact on inflation expectations?",
+                    criteria={
+                        "inflationary": "Increases inflation pressure: CPI/PPI beat, rising wage growth, energy shock",
+                        "disinflationary": "Decreases inflation pressure: CPI/PPI miss, cooling wages, falling commodities",
+                        "none": "Neutral, mixed, or not related to inflation data",
+                    },
+                ),
+                "is_fresh_catalyst": Noul(
+                    instructions="Does this news introduce a genuinely new market catalyst not already priced in?"
+                ),
+                "is_deescalation": Noul(
+                    instructions="Does this news represent de-escalation of active market/geopolitical tension?"
+                ),
+                "is_risk_off": Noul(instructions="Does this news trigger risk-off flight to safety sentiment?"),
+                "is_risk_on": Noul(instructions="Does this news trigger risk-on optimism in financial markets?"),
+                "is_geopolitical_risk": Noul(
+                    instructions="Does this news indicate active geopolitical conflict, war, sanctions, or heightened geopolitical risk?"
+                ),
+                "key_asset_classes": Choice(
+                    instructions="Which asset class is MOST directly impacted by this news?",
+                    criteria={
+                        "forex": "Major/minor currency pair directly affected — central bank, employment, inflation data",
+                        "commodity": "Oil, gold, or other commodity directly mentioned or impacted",
+                        "index": "Equity index directly affected — tech earnings, sector rotation, risk appetite shift",
+                        "crypto": "Bitcoin or cryptocurrency markets directly affected",
+                        "cross_asset": "Multiple asset classes equally impacted — e.g. broad risk-off event",
+                        "none": "No clear asset class directly impacted",
+                    },
+                ),
+            }
+
+            for asset in detected_assets[:5]:
+                questions[f"bias_{asset}"] = Choice(
+                    instructions=f"What is the directional price/strength impact on {asset} from this news?",
+                    criteria={
+                        "bullish": f"Bullish / Strengthening {asset}",
+                        "bearish": f"Bearish / Weakening {asset}",
+                        "neutral": f"Neutral, mixed, or negligible directional bias on {asset}",
+                    },
+                )
+
             resp = await raw_decision_client.decide(state=state, questions=questions, timeout=15.0)
             if resp is None or not getattr(resp, "answers", None):
-                return None
+                return ("empty", None, f"item_{idx}_empty_response")
 
             impact_ans = resp.answers.get("impact")
             surprise_ans = resp.answers.get("surprise_magnitude")
@@ -200,10 +243,12 @@ async def classify_news_batch_with_decision_model(
             asset_class_ans = resp.answers.get("key_asset_classes")
 
             if not (impact_ans and surprise_ans):
-                return None
+                return ("empty", None, f"item_{idx}_missing_required_answers")
 
-            impact_val = getattr(impact_ans, "choice", "LOW")
+            raw_impact_val = getattr(impact_ans, "choice", "LOW")
+            impact_val = raw_impact_val
             impact_conf = float(getattr(impact_ans, "confidence", 1.0))
+            impact_probs = getattr(impact_ans, "probabilities", None)
             surprise_val = getattr(surprise_ans, "choice", "none")
             asset_class_val = getattr(asset_class_ans, "choice", "none") if asset_class_ans else "none"
 
@@ -214,6 +259,17 @@ async def classify_news_batch_with_decision_model(
                 impact_val = "HIGH"
             elif prior and prior.upper() == "LOW" and impact_val in ("BREAKING", "HIGH"):
                 impact_val = "MEDIUM"
+
+            prior_low_capped = bool(prior and prior.upper() == "LOW" and raw_impact_val in ("BREAKING", "HIGH"))
+            passed_conf, effective_conf, conf_note = _evaluate_impact_confidence(
+                impact_val,
+                impact_conf,
+                impact_probs,
+                min_confidence,
+                allow_urgent_tail_veto=not prior_low_capped,
+            )
+            if not passed_conf:
+                return ("low_conf", None, conf_note)
 
             sentiments: list[str] = []
 
@@ -266,56 +322,79 @@ async def classify_news_batch_with_decision_model(
                 if match:
                     key_data = match.group(0).strip()[:200]
 
+            conf_detail = f"conf={effective_conf:.2f}, {conf_note}" if conf_note else f"conf={effective_conf:.2f}"
             reasoning = (
-                f"Decision Model: impact={impact_val} (conf={impact_conf:.2f}), "
+                f"Decision Model: impact={impact_val} ({conf_detail}), "
                 f"surprise={surprise_val}, sentiments=[{', '.join(sentiments)}]"
             )
             if key_data:
                 reasoning += f", data_point='{key_data}'"
 
-            return {
-                "index": idx,
-                "news_id": getattr(item, "id", idx),
-                "reasoning": reasoning,
-                "impact": impact_val,
-                "confidence": round(impact_conf, 2),
-                "surprise_magnitude": surprise_val,
-                "key_asset_class": asset_class_val,
-                "currencies": currencies,
-                "sentiments": sentiments,
-                "key_data_point": key_data,
-                "_is_decision_model": True,
-            }
+            return (
+                "passed",
+                {
+                    "index": idx,
+                    "news_id": getattr(item, "id", idx),
+                    "reasoning": reasoning,
+                    "impact": impact_val,
+                    "confidence": round(effective_conf, 2),
+                    "surprise_magnitude": surprise_val,
+                    "key_asset_class": asset_class_val,
+                    "currencies": currencies,
+                    "sentiments": sentiments,
+                    "key_data_point": key_data,
+                    "_is_decision_model": True,
+                },
+                "",
+            )
         except Exception as e:
-            logger.debug(f"[DecisionNewsBatch] Item {idx} classification error: {e}")
-            return None
+            err_msg = f"{type(e).__name__}: {str(e)[:120]}"
+            logger.debug(f"[DecisionNewsBatch] Item {idx} classification error: {err_msg}")
+            return ("error", None, err_msg)
 
-    sem = asyncio.Semaphore(10)
+    eff_concurrency = max(1, min(int(max_concurrency or 4), 10))
+    sem = asyncio.Semaphore(eff_concurrency)
 
-    async def _guarded_classify(j: int, itm: Any):
+    async def _guarded_classify(j: int, itm: Any) -> tuple[str, dict[str, Any] | None, str]:
         async with sem:
             return await _classify_item(j, itm)
 
     tasks = [_guarded_classify(j + 1, item) for j, item in enumerate(batch)]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+    results = await asyncio.gather(*tasks)
 
-    classified_items = []
-    for r in results:
-        if isinstance(r, dict) and r.get("confidence", 0) >= min_confidence:
-            classified_items.append(r)
-        elif isinstance(r, Exception):
-            logger.debug(f"[DecisionNewsBatch] Item task exception: {r}")
+    classified_items: list[dict[str, Any]] = []
+    low_conf_reasons: list[str] = []
+    error_reasons: list[str] = []
+    empty_count = 0
+    for status, payload, detail in results:
+        if status == "passed" and payload is not None:
+            classified_items.append(payload)
+        elif status == "low_conf":
+            low_conf_reasons.append(detail)
+        elif status == "error":
+            error_reasons.append(detail)
+        else:
+            empty_count += 1
+
+    if error_reasons:
+        logger.warning(
+            f"[DecisionNewsBatch] {len(error_reasons)}/{len(batch)} item decision call(s) failed: {error_reasons[0]}"
+        )
 
     if not classified_items:
+        low_summary = f" [{', '.join(low_conf_reasons[:3])}]" if low_conf_reasons else ""
         logger.info(
-            f"[DecisionNewsBatch] All items in batch failed or below min_confidence ({min_confidence}) — falling back to Generation Model chain"
+            f"[DecisionNewsBatch] 0/{len(batch)} items passed "
+            f"(low_conf={len(low_conf_reasons)}{low_summary}, errors={len(error_reasons)}, "
+            f"empty={empty_count}, min_conf={min_confidence:.2f}) — falling back to Generation Model chain"
         )
         return None
 
     if len(classified_items) < len(batch):
         logger.info(
             f"[DecisionNewsBatch] Partial Decision Model classification: {len(classified_items)}/{len(batch)} items passed "
-            f"(remaining {len(batch) - len(classified_items)} will escalate to fast Generation Model micro-retry)"
+            f"(low_conf={len(low_conf_reasons)}, errors={len(error_reasons)}, empty={empty_count}; "
+            f"remaining {len(batch) - len(classified_items)} will escalate to fast Generation Model micro-retry)"
         )
 
     return classified_items

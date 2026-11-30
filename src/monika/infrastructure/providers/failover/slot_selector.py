@@ -323,6 +323,7 @@ def record_slot_success(
     provider: str,
     method_name: str,
     last_error: Any,
+    prior_errors: Optional[list[str]] = None,
 ) -> None:
     wrapper.model = model
     wrapper._active_slot = slot_name
@@ -335,9 +336,11 @@ def record_slot_success(
         wrapper._primary_cooldown_until = None
         return
 
+    unique_errs = list(dict.fromkeys(str(e).strip()[:160] for e in (prior_errors or ()) if str(e).strip()))
+    prior_error_summary: Any = " | ".join(unique_errs[:3]) if unique_errs else last_error
     msg = (
         f"[LLMFallbackAudit] Task role '{wrapper.task_role}' downgraded from primary '{wrapper.primary}' "
-        f"to {slot_name} '{model}' (method={method_name}, prior_error={last_error})"
+        f"to {slot_name} '{model}' (method={method_name}, prior_error={prior_error_summary})"
     )
     logger.warning(msg)
     try:
