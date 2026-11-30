@@ -459,6 +459,13 @@
   - `class TradingConfig(SubscriptableConfig)`
   - `class UIConfig(SubscriptableConfig)`
 
+#### `_section_resolvers.py` - *Normalized config section resolution helpers re-exported by `monika.core.config.settings`.*
+- **Path**: [`src/monika/core/config/_section_resolvers.py`](src/monika/core/config/_section_resolvers.py)
+- **Top-Level Functions**:
+  - `get_analysis_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Merge legacy `claude` section (base) with canonical `analysis` section (override).
+  - `get_edge_strategy_config(settings: Mapping[str, Any] | None, strategy_id: str) -> dict[str, Any]`: Resolve per-strategy config merging legacy `edge_strategy.<id>` under canonical `edge_strategy.strategies.<id>`.
+  - `get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized `security` config with fail-closed defaults.
+
 #### `antigravity_spec.py` - *Canonical Antigravity multi-profile configuration specs, parsers, and ToS policy validators.*
 - **Path**: [`src/monika/core/config/antigravity_spec.py`](src/monika/core/config/antigravity_spec.py)
 - **Classes**:

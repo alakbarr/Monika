@@ -944,6 +944,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_trading.py
+│       │   │   ├── _section_resolvers.py
 │       │   │   ├── antigravity_spec.py
 │       │   │   ├── atomic_writer.py
 │       │   │   ├── config_manager.py
@@ -4147,4 +4148,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 443 | **Total Tracked Files**: 3673
+**Total Tracked Directories**: 443 | **Total Tracked Files**: 3674
