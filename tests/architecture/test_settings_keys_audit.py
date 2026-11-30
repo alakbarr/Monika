@@ -55,3 +55,12 @@ def test_audit_settings_keys_against_settings_example(capsys):
     assert {"trading", "analysis", "execution", "paper_trading"}.issubset(result["code_keys"])
     assert "trading" not in result["missing_root"]
     assert "paper_trading" not in result["missing_root"]
+
+
+def test_settings_example_passes_full_v4_integrity_gate():
+    """Permanent anti-regression gate for config/settings.example.yaml."""
+    mod = _load_audit_script()
+    repo_root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
+    example_yaml = repo_root / "config" / "settings.example.yaml"
+    violations = mod.audit_settings_integrity(example_yaml, require_paper_enabled=True)
+    assert violations == [], "settings.example.yaml integrity violations:\n" + "\n".join(violations)

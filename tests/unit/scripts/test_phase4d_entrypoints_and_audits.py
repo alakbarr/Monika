@@ -240,6 +240,119 @@ def test_audit_settings_keys_main(monkeypatch, tmp_path: Path, capsys) -> None:
     assert "settings.yaml not found" in capsys.readouterr().out
 
 
+def test_audit_settings_integrity_all_branches(monkeypatch, tmp_path: Path) -> None:
+    mod = _load_script(monkeypatch, "audit_settings_keys", include_src=True)
+
+    # 1. Duplicate YAML key rejected
+    dup_yaml = tmp_path / "dup.yaml"
+    dup_yaml.write_text("trading:\n  dry_run: false\ntrading:\n  dry_run: true\n", encoding="utf-8")
+    v_dup = mod.audit_settings_integrity(dup_yaml)
+    assert any("Duplicate YAML key" in msg for msg in v_dup)
+
+    # 2. Non-dict YAML root rejected
+    list_yaml = tmp_path / "list.yaml"
+    list_yaml.write_text("- item1\n- item2\n", encoding="utf-8")
+    v_list = mod.audit_settings_integrity(list_yaml)
+    assert any("Root YAML document" in msg for msg in v_list)
+
+    # 3. Real settings.example.yaml passes cleanly (0 violations)
+    v_real = mod.audit_settings_integrity(REPO_ROOT / "config" / "settings.example.yaml")
+    assert v_real == []
+
+    # 4. Trigger every violation branch on synthetic broken v3 YAML
+    broken_yaml = tmp_path / "broken.yaml"
+    broken_yaml.write_text(
+        "_config_version: 3\n"
+        "unknown_extra_root: 123\n"
+        "paper_trading:\n"
+        "  enabled: false\n"
+        "trading:\n"
+        "  paper_trading:\n"
+        "    enabled: true\n"
+        "cost_tracking:\n"
+        "  unknown_cost_key: 1\n"
+        "data_retention_days:\n"
+        "  unknown_ret_key: 1\n"
+        "data_quality:\n"
+        "  key_data_tolerance:\n"
+        "    cot_leveraged_pct: null\n"
+        "search:\n"
+        "  tavily_api_key: tvly-1234567890abcdefghij123456\n"
+        "  brave_api_key: ${BRAVE_API_KEY:}\n"
+        "llm:\n"
+        "  providers:\n"
+        "    openai_compatible:\n"
+        "      base_url: http://localhost:8000/v1\n"
+        "    openrouter:\n"
+        "      enabled: true\n"
+        "  model_catalog:\n"
+        "    ok-model:\n"
+        "      provider: openrouter\n"
+        "    bad-prov-model:\n"
+        "      provider: ghost_provider\n"
+        "    non-dict-model: bad\n"
+        "  task_roles:\n"
+        "    non_dict_role: bad\n"
+        "    stage1_fundamental:\n"
+        "      primary: ok-model\n"
+        "      fallback_1: ghost-model\n"
+        "      provider:\n"
+        "        primary: gemini\n"
+        "    extra_fake_role:\n"
+        "      primary: ok-model\n"
+        "      provider:\n"
+        "        primary: openrouter\n"
+        "benchmark:\n"
+        "  tiers:\n"
+        "    bad_tier:\n"
+        "      name: Bad\n"
+        "      target_tasks:\n"
+        "        - nonexistent_task_id\n"
+        "    non_dict_tier: bad\n",
+        encoding="utf-8",
+    )
+    v_broken = mod.audit_settings_integrity(broken_yaml, require_paper_enabled=True)
+    joined = "\n".join(v_broken)
+    assert "TradingAgentConfig" in joined or "model_extra" in joined
+    assert "CostTrackingConfig" in joined
+    assert "DataRetentionDaysConfig" in joined
+    assert "_config_version" in joined
+    assert "was_migrated=True" in joined
+    assert "trading.paper_trading" in joined
+    assert "paper_trading.enabled" in joined
+    assert "cot_leveraged_pct" in joined
+    assert "localhost:8000" in joined
+    assert "ghost_provider" in joined
+    assert "missing canonical roles" in joined
+    assert "non-canonical roles" in joined
+    assert "ghost-model" in joined
+    assert "contradicts model_catalog provider" in joined
+    assert "nonexistent_task_id" in joined
+    assert "Hardcoded secret-like value" in joined
+
+    # 5. Direct model_extra branch (valid TradingAgentConfig with extra root, no llm/benchmark/dq/cost/ret)
+    extra_only = tmp_path / "extra_only.yaml"
+    extra_only.write_text(
+        "_config_version: 4\npaper_trading:\n  enabled: true\ncustom_unmanaged_ns:\n  foo: bar\n",
+        encoding="utf-8",
+    )
+    v_extra = mod.audit_settings_integrity(extra_only, require_paper_enabled=False)
+    assert any("model_extra" in msg for msg in v_extra)
+
+    # 6. Branch where task_roles has exact 61 canonical roles with matching provider dict (no missing/extra roles)
+    import yaml as pyyaml
+
+    ex_data = pyyaml.safe_load((REPO_ROOT / "config" / "settings.example.yaml").read_text(encoding="utf-8"))
+    ex_data["llm"]["task_roles"]["stage1_fundamental"]["provider"] = {
+        "primary": ex_data["llm"]["model_catalog"][ex_data["llm"]["task_roles"]["stage1_fundamental"]["primary"]][
+            "provider"
+        ]
+    }
+    ok_prov = tmp_path / "ok_prov.yaml"
+    ok_prov.write_text(pyyaml.safe_dump(ex_data, sort_keys=False), encoding="utf-8")
+    assert mod.audit_settings_integrity(ok_prov) == []
+
+
 # ---------------------------------------------------------------------------
 # 6. scripts/audit_token_usage.py
 # ---------------------------------------------------------------------------
