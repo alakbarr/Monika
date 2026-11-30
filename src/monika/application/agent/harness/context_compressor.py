@@ -129,7 +129,8 @@ class ContextCompressor:
         self.domain_profile = domain_profile if domain_profile is not None else self.settings.get("domain_profile")
         self._ineffective_compression_count: int = 0
         self._locked_until: float = 0.0
-        harness_cfg = self.settings.get("harness") if isinstance(self.settings.get("harness"), dict) else {}
+        raw_harness = self.settings.get("harness")
+        harness_cfg: Dict[str, Any] = raw_harness if isinstance(raw_harness, dict) else {}
         self.cooldown_seconds: float = float(
             harness_cfg.get(
                 "compaction_cooldown_seconds",

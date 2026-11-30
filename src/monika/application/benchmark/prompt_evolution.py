@@ -265,7 +265,8 @@ class GEPAFullEvolver:
         self.settings = settings or {}
         self.lite_evolver = GEPALiteEvolver(settings)
         self.ssot_params = resolve_prompt_ssot_params(self.settings)
-        gepa_cfg = self.settings.get("gepa_evolution") if isinstance(self.settings.get("gepa_evolution"), dict) else {}
+        raw_gepa = self.settings.get("gepa_evolution")
+        gepa_cfg: Dict[str, Any] = raw_gepa if isinstance(raw_gepa, dict) else {}
         self.enabled: bool = bool(gepa_cfg.get("enabled", True))
         self.scheduled_interval_days: int = int(gepa_cfg.get("schedule_interval_days", self.SCHEDULED_INTERVAL_DAYS))
         self.trade_count_threshold: int = int(gepa_cfg.get("trade_count_threshold", self.TRADE_COUNT_THRESHOLD))
