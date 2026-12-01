@@ -444,3 +444,63 @@ def test_grounding_provenance_edge_branches_for_full_coverage() -> None:
     gc.reset_interactive_turn()
     assert gc.validate_tool_call("get_market_quote", {"symbol": "XAUUSD"}).allowed is True
     assert gc.plan_mode.is_plan_mode is True
+
+    # Markdown-bold indicators, ratios, macro expectations, and scale-coherence on high-priced assets
+    assert (
+        extract_claimed_prices(
+            "**RSI 14**: **58.40**, **ATR 14**: **$24.60**, **Ekspektasi**: **49.20**, R:R >= **1.50** (1.5:1)"
+        )
+        == []
+    )
+    assert (
+        audit_grounding_and_coverage(
+            user_query="maksudku prediksi untuk xauusd !",
+            reply_text="XAUUSD live **$3,639.93** (RSI **58.40**, ATR **$24.60**, R:R **1.67**, risk $32.39, TP **$3,690.00**).",
+            tool_calls_made=2,
+            tool_evidence=[{"tool": "get_market_quote", "symbols": ["XAUUSD"], "prices": [3639.84, 3639.93, 3640.02]}],
+        ).passed
+        is True
+    )
+    # Hallucinated XAUUSD 2645.00 AND hallucinated EURUSD 1.1500 must BOTH still be caught
+    assert (
+        audit_grounding_and_coverage(
+            user_query="cek EURUSD",
+            reply_text="EURUSD saat ini diperdagangkan di 1.1500.",
+            tool_calls_made=1,
+            tool_evidence=[{"tool": "get_market_quote", "symbols": ["EURUSD"], "prices": [1.0842]}],
+        ).passed
+        is False
+    )
+    # Compound-interest personal-finance math with "saldo akhirnya" must NOT trigger live-price rejection
+    assert (
+        audit_grounding_and_coverage(
+            user_query="Hitung bunga majemuk Rp 15.000.000 selama 12 tahun, berapa saldo akhirnya?",
+            reply_text="Saldo akhirnya adalah Rp 41,452,076.62 setelah 12 tahun dengan bunga 8.50% per tahun.",
+            tool_calls_made=0,
+            tool_evidence=[],
+        ).passed
+        is True
+    )
+    # Hybrid coding+trading routes to interactive chat role & retains both read_file and get_market_quote
+    from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
+    from monika.application.agent.chat_tool_router import ChatToolRouter
+    from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
+
+    pb = PromptBuilderMixin()
+    assert pb._resolve_domain_intent("Cek src/monika/domain/risk/risk_gate.py dan harga XAUUSD") == (
+        "coding",
+        "chat_telegram",
+    )
+    assert pb._resolve_domain_intent(
+        "Hitung bunga majemuk Rp 15.000.000, berapa saldo akhirnya? Tanpa istilah trading forex."
+    ) == ("general", "chat_telegram")
+    router = ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
+    hybrid_names = {
+        t["name"] for t in router.route_tools_for_query("Cek risk_gate.py dan harga XAUUSD", domain="coding")
+    }
+    assert {"read_file", "get_market_quote"}.issubset(hybrid_names)
+    math_names = {
+        t["name"]
+        for t in router.route_tools_for_query("Hitung bunga majemuk Rp 15.000.000 selama 12 tahun", domain="general")
+    }
+    assert "execute_code" in math_names

@@ -115,9 +115,13 @@ class PromptBuilderComponent(_ChatAgentBase):
                 )
                 return ("trading" if is_market else "research", "deep_research")
 
+        default_role = "chat_interactive_balanced" if is_cli else "chat_telegram"
+
         if ChatToolRouter.CODING_PATTERNS.search(text):
             if effective_plan:
                 return ("coding", "plan_architect")
+            if ChatToolRouter.SYMBOL_PATTERNS.search(text) or ChatToolRouter.TRADE_KEYWORDS.search(text):
+                return ("coding", default_role)
             if re.search(r"\b(code\s*review|review\s+(?:diff|pr|code|kode)|audit\s+(?:diff|code))\b", text_lower):
                 return ("coding", "code_reviewer")
             if re.search(r"\b(cari\s+di\s+codebase|search\s+codebase|trace\s+codebase)\b", text_lower):
@@ -146,9 +150,15 @@ class PromptBuilderComponent(_ChatAgentBase):
         ):
             return ("research", "deep_research")
 
-        default_role = "chat_interactive_balanced" if is_cli else "chat_telegram"
+        # Strip negated trading clauses (e.g. "tanpa istilah trading forex") before domain detection
+        routing_text = re.sub(
+            r"\b(?:tanpa|without|bukan)\s+(?:istilah\s+|bahasa\s+|pakai\s+)?(?:trading|forex|saham|kripto)[^.!?\n]*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
         has_trading_signal = any(
-            pat.search(text)
+            pat.search(routing_text)
             for pat in (
                 ChatToolRouter.MACRO_PATTERNS,
                 ChatToolRouter.SYMBOL_PATTERNS,
@@ -159,9 +169,13 @@ class PromptBuilderComponent(_ChatAgentBase):
                 ChatToolRouter.REPORT_PATTERNS,
                 ChatToolRouter.INTEL_PATTERNS,
                 ChatToolRouter.TIMESFM_PATTERNS,
+                ChatToolRouter.DAILY_PLAYBOOK_PATTERNS,
             )
         ) or bool(
-            re.search(r"\b(?:pause|jeda|hentikan|stop|resume|lanjutkan|start)\s+(?:aktivitas\s+)?trading\b", text_lower)
+            re.search(
+                r"\b(?:pause|jeda|hentikan|stop|resume|lanjutkan|start)\s+(?:aktivitas\s+)?trading\b",
+                routing_text.lower(),
+            )
         )
         if has_trading_signal:
             return ("trading", default_role)

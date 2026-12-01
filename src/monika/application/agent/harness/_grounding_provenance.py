@@ -84,10 +84,12 @@ _INDICATOR_CONTEXT_RE = re.compile(
     r"\b(?:rsi|atr|ema|sma|macd|stoch(?:astic)?|adx|cci|bbands?|bollinger|period|bar|candle|pip|pips|"
     r"spread|slippage|commission|swap|fee|balance|saldo|equity|ekuitas|margin(?:\s*free)?|profit|loss|pnl|floating|"
     r"lot|lots|volume|size|leverage|margin\s*level|win\s*rate|sharpe|sortino|calmar|kelly|hurst|drawdown|"
-    r"risk|risiko|reward|ratio|rr|score|confidence|prob(?:ability)?|yields?|cpi|pmi|gdp|dxy|vix|funding|"
-    r"z-?score|beta|alpha|distance|jarak|selisih|change|perubahan|delta|line|baris|port|tahun|year|tok(?:en)?s?)"
-    r"(?:[\s_\-]*\(?\d{1,3}\)?)?(?:\s*(?:k/d|h4|h1|d1|m15|m5))?"
-    r"\s*(?:di|at|is|sebesar|level|sekitar|[:=\-(/])?\s*[+\-\$€£]*\s*$",
+    r"risk|risiko|reward|ratio|rasio|r:r|rr|score|confidence|prob(?:ability)?|yields?|cpi|pmi|gdp|nfp|dxy|vix|funding|"
+    r"ekspektasi|expectation|forecast|konsensus|consensus|previous|sebelumnya|actual|aktual|buffer|minimal|min|max|maksimal|maks|"
+    r"rp|idr|bunga|interest|tahun|bulan|rate|"
+    r"z-?score|beta|alpha|distance|jarak|selisih|change|perubahan|delta|line|baris|port|year|tok(?:en)?s?)"
+    r"(?:[\s_\-]*\(?\d{1,3}\)?)?(?:\s*(?:k/d|h4|h1|d1|m15|m5|y/y|m/m))?"
+    r"\s*(?:di|at|is|sebesar|level|sekitar|>=|<=|>|<|±|~|[:=\-(/])?\s*[+\-\$€£]*\s*$",
     re.IGNORECASE,
 )
 
@@ -99,12 +101,13 @@ _TARGET_LEVEL_CONTEXT_RE = re.compile(
 _LIVE_PRICE_CLAIM_RE = re.compile(
     r"\b(?:harga\s*(?:terkini|saat\s*ini|sekarang|live|spot)|kutipan\s*(?:harga|saat\s*ini|terkini)|"
     r"current\s*price|live\s*price|spot\s*price|diperdagangkan\s*di|bergerak\s*di\s*kisaran|"
-    r"posisi\s*(?:aktif|berjalan|terbuka)|open\s*position|running\s*pnl|floating|equity|saldo|balance)\b",
+    r"posisi\s*(?:aktif|berjalan|terbuka)|open\s*position|running\s*pnl|floating|equity|saldo(?!\s+akhir)|balance)\b",
     re.IGNORECASE,
 )
 
 _PURE_EDU_QUERY_RE = re.compile(
     r"\b(?:jelaskan\s+perbedaan|apa\s+itu|apa\s+pengertian|definisi|cara\s+hitung|rumus|"
+    r"bunga\s+majemuk|compound\s+interest|hitung\s+(?:dengan\s+presisi|matematika|bunga|cicilan|investasi)|"
     r"what\s+is\s+the\s+difference|explain\s+what|how\s+to\s+calculate)\b",
     re.IGNORECASE,
 )
@@ -320,15 +323,17 @@ def extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]:
     """Extract candidate price claims `(value, is_target_level)` while filtering non-price metrics."""
     if not reply_text:
         return []
+    # Strip markdown emphasis so labels like `**RSI 14**: **58.40**` remain adjacent to their values
+    clean_text = re.sub(r"[*_`]+", "", reply_text)
     claimed: List[Tuple[float, bool]] = []
-    for match in _PRICE_TOKEN_RE.finditer(reply_text):
+    for match in _PRICE_TOKEN_RE.finditer(clean_text):
         raw_token = match.group(1)
         start, end = match.span()
-        prefix = reply_text[max(0, start - 32) : start]
-        suffix = reply_text[end : min(len(reply_text), end + 16)]
+        prefix = clean_text[max(0, start - 36) : start]
+        suffix = clean_text[end : min(len(clean_text), end + 16)]
 
-        # Exclude ratios (1:2.5), percentages, lot counts, dates, years, ports, and labeled indicators
-        if re.search(r"\b\d+\s*:$", prefix.rstrip()):
+        # Exclude ratios (1:2.5, 1.5:1), percentages, lot counts, dates, years, ports, and labeled indicators
+        if re.search(r"\b\d+\s*:$", prefix.rstrip()) or re.match(r"^\s*:\s*\d", suffix):
             continue
         if re.match(r"^\s*(?:%|persen|percent|lots?|pips?|points?|bars?|candles?|ms|s|x\b)", suffix, re.IGNORECASE):
             continue
@@ -343,7 +348,7 @@ def extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]:
             if 1900 <= int_val <= 2099 or int_val in _IGNORED_PORTS:
                 continue
 
-        window = reply_text[max(0, start - 48) : min(len(reply_text), end + 32)]
+        window = clean_text[max(0, start - 48) : min(len(clean_text), end + 32)]
         is_target = bool(_TARGET_LEVEL_CONTEXT_RE.search(window))
         claimed.append((val, is_target))
     return claimed
@@ -429,8 +434,12 @@ def audit_grounding_and_coverage(
         ]
 
         if verified_prices:
-            spot_claims = [val for val, is_target in claimed_prices if not is_target]
-            target_claims = [val for val, is_target in claimed_prices if is_target]
+            min_ref = min(verified_prices)
+            # For high-priced instruments (>=100 like Gold/Indices/BTC), ignore small-magnitude non-price metrics
+            # (<10% of min quote, e.g., ATR 24.60, RSI 58.40, PMI 49.20, R:R 1.67, risk USD 32.39)
+            scale_floor = (min_ref * 0.1) if min_ref >= 100.0 else 0.0
+            spot_claims = [val for val, is_target in claimed_prices if not is_target and val >= scale_floor]
+            target_claims = [val for val, is_target in claimed_prices if is_target and val >= scale_floor]
 
             for claimed_val in spot_claims:
                 if not any(abs(claimed_val - ref) / max(abs(ref), 1e-9) <= _SPOT_TOLERANCE for ref in verified_prices):

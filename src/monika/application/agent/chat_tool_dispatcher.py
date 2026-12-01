@@ -224,7 +224,18 @@ class ChatToolDispatcher:
         r = self._router
         dom = domain.strip().lower()
         if dom == "coding":
-            selected = r._get_tools_by_names(list(r.CODING_TOOL_NAMES))
+            coding_names: List[str] = list(r.CODING_TOOL_NAMES)
+            if (
+                query
+                and isinstance(query, str)
+                and (
+                    r.SYMBOL_PATTERNS.search(query)
+                    or r.PORTFOLIO_PATTERNS.search(query)
+                    or r.TRADE_KEYWORDS.search(query)
+                )
+            ):
+                coding_names = ["get_market_quote", "get_portfolio_state", *coding_names]
+            selected = r._get_tools_by_names(coding_names)
             if selected:
                 return r._finalize_selected(selected, intent_domain="coding")
         elif dom == "devops":
@@ -232,7 +243,19 @@ class ChatToolDispatcher:
             if selected:
                 return r._finalize_selected(selected, intent_domain="devops")
         elif dom == "general":
-            selected = r._get_tools_by_names(list(r.GENERAL_TOOL_NAMES))
+            general_names: List[str] = list(r.GENERAL_TOOL_NAMES)
+            if query and isinstance(query, str):
+                if re.search(
+                    r"\b(hitung|kalkulasi|calculate|compute|bunga\s+majemuk|compound\s+interest|persentase|rumus|matematika)\b",
+                    query,
+                    re.IGNORECASE,
+                ):
+                    general_names = ["execute_code", *general_names]
+                if r.POWER_TOOL_PATTERNS.search(query):
+                    general_names = [*r.PACK_POWER_TOOLS, *general_names]
+                if re.search(r"\b(ingat|memory|memori|preferensi|favorit)\b", query, re.IGNORECASE):
+                    general_names = ["memory", *general_names]
+            selected = r._get_tools_by_names(general_names)
             if selected:
                 return r._finalize_selected(selected, intent_domain="general")
         elif dom == "cua":
