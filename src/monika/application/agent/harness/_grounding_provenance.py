@@ -70,7 +70,9 @@ _SYMBOL_REVERSE_TERMS: Dict[str, Tuple[str, ...]] = {
 }
 
 _FOLLOWUP_PRONOUN_RE = re.compile(
-    r"\b(?:yang\s+tadi|lanjutannya|gimana\s+tadi|bagaimana\s+tadi|untuk\s+itu|that\s+one|same\s+pair)\b",
+    r"\b(?:yang\s+tadi|lanjutannya|gimana\s+tadi|bagaimana\s+tadi|untuk\s+itu|that\s+one|same\s+pair|"
+    r"harga\s*(?:terkini|saat\s*ini|live|sekarang)|analisis(?:mu|nya)|prediksi(?:mu|nya)|"
+    r"current\s*price|live\s*price|your\s*analysis)\b",
     re.IGNORECASE,
 )
 
@@ -80,8 +82,12 @@ _PRICE_TOKEN_RE = re.compile(
 
 _INDICATOR_CONTEXT_RE = re.compile(
     r"\b(?:rsi|atr|ema|sma|macd|stoch(?:astic)?|adx|cci|bbands?|bollinger|period|bar|candle|pip|pips|"
-    r"lot|lots|leverage|margin\s*level|win\s*rate|sharpe|drawdown|line|baris|port|tahun|year|tok(?:en)?s?)"
-    r"(?:[\s_\-]*\(?\d{1,3}\)?)?(?:\s*(?:k/d|h4|h1|d1|m15|m5))?\s*(?:di|at|is|sebesar|level|[:=\-(/])?\s*$",
+    r"spread|slippage|commission|swap|fee|balance|saldo|equity|ekuitas|margin(?:\s*free)?|profit|loss|pnl|floating|"
+    r"lot|lots|volume|size|leverage|margin\s*level|win\s*rate|sharpe|sortino|calmar|kelly|hurst|drawdown|"
+    r"risk|risiko|reward|ratio|rr|score|confidence|prob(?:ability)?|yields?|cpi|pmi|gdp|dxy|vix|funding|"
+    r"z-?score|beta|alpha|distance|jarak|selisih|change|perubahan|delta|line|baris|port|tahun|year|tok(?:en)?s?)"
+    r"(?:[\s_\-]*\(?\d{1,3}\)?)?(?:\s*(?:k/d|h4|h1|d1|m15|m5))?"
+    r"\s*(?:di|at|is|sebesar|level|sekitar|[:=\-(/])?\s*[+\-\$€£]*\s*$",
     re.IGNORECASE,
 )
 
@@ -112,7 +118,41 @@ _FAIL_CLOSED_UNAVAIL_RE = re.compile(
 )
 
 _IGNORED_PORTS: frozenset[int] = frozenset({3000, 5432, 6379, 8000, 8080, 8443})
-_PRICE_DICT_KEYS: Tuple[str, ...] = ("bid", "ask", "mid", "price", "last", "close", "open", "entry", "entry_price")
+_PRICE_DICT_KEYS: Tuple[str, ...] = (
+    "bid",
+    "ask",
+    "mid",
+    "price",
+    "last",
+    "last_price",
+    "current_price",
+    "close",
+    "open",
+    "high",
+    "low",
+    "entry",
+    "entry_price",
+    "sl",
+    "tp",
+    "stop_loss",
+    "take_profit",
+    "zone_low",
+    "zone_high",
+    "low_price",
+    "high_price",
+    "ema_20",
+    "ema_50",
+    "ema_200",
+    "sma_20",
+    "sma_50",
+    "sma_200",
+    "vwap",
+    "support",
+    "resistance",
+    "bb_upper",
+    "bb_middle",
+    "bb_lower",
+)
 _SPOT_TOLERANCE: float = 0.02
 _TARGET_TOLERANCE: float = 0.10
 
@@ -364,8 +404,13 @@ def audit_grounding_and_coverage(
     has_live_claim = bool(_LIVE_PRICE_CLAIM_RE.search(reply_text))
     is_pure_edu = bool(_PURE_EDU_QUERY_RE.search(user_query or "")) and not requested_symbols and not has_live_claim
 
-    # 2. Zero-tool live price fabrication check
-    if tool_calls_made == 0 and not is_pure_edu and claimed_prices and (requested_symbols or has_live_claim):
+    # 2. Zero-tool / zero-verified-evidence live price fabrication check
+    if (
+        (tool_calls_made == 0 or not tool_evidence)
+        and not is_pure_edu
+        and claimed_prices
+        and (requested_symbols or has_live_claim)
+    ):
         return GroundingVerdict(
             passed=False,
             reason="ungrounded_price_claim_without_tools",
@@ -379,16 +424,9 @@ def audit_grounding_and_coverage(
 
     # 3. Numeric provenance verification against fetched tool prices
     if tool_calls_made > 0 and claimed_prices and tool_evidence:
-        verified_prices: List[float] = []
-        if requested_symbols:
-            req_set = set(requested_symbols)
-            for item in tool_evidence:
-                item_syms = set(item.get("symbols") or ())
-                if not item_syms or (item_syms & req_set):
-                    verified_prices.extend(float(p) for p in (item.get("prices") or ()) if _is_valid_price(p))
-        if not verified_prices:
-            for item in tool_evidence:
-                verified_prices.extend(float(p) for p in (item.get("prices") or ()) if _is_valid_price(p))
+        verified_prices: List[float] = [
+            float(p) for item in tool_evidence for p in (item.get("prices") or ()) if _is_valid_price(p)
+        ]
 
         if verified_prices:
             spot_claims = [val for val, is_target in claimed_prices if not is_target]

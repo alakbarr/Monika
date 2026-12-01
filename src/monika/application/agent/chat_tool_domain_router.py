@@ -26,7 +26,7 @@ class ChatToolDomainRouter:
     def route_domain_verticals(self, q_clean: str) -> Optional[List[Dict[str, Any]]]:
         r = self._router
         q_lower = q_clean.lower()
-        if r.RESEARCH_PATTERNS.search(q_clean):
+        if r.RESEARCH_PATTERNS.search(q_clean) and not r.POWER_TOOL_PATTERNS.search(q_clean):
             is_market_research = bool(
                 r.MACRO_PATTERNS.search(q_clean)
                 or r.SYMBOL_PATTERNS.search(q_clean)

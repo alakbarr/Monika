@@ -2861,6 +2861,7 @@ Monika/
 │   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
 │   │   │   │   ├── test_phase3_safety_and_routing.py
 │   │   │   │   ├── test_phase4_memory_session_and_media.py
+│   │   │   │   ├── test_phase5_tier_promotion.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
@@ -4158,4 +4159,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3685
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3686

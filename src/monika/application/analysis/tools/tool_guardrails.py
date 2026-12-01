@@ -294,6 +294,7 @@ class AntiOscillationGuard:
         self._last_sig = None
         self._consecutive_count = 0
         self._batch_cycle_guard.reset()
+        self._batch_cycle_guard.reset()
 
 
 class MonotonicRiskGuard:
@@ -507,6 +508,12 @@ class ToolGuardrailController:
     def reset_turn(self) -> None:
         """Reset per-turn counters."""
         self.category_turn_cap.reset()
+
+    def reset_interactive_turn(self) -> None:
+        """Reset per-message loop guards while preserving cross-turn session state (e.g. plan_mode)."""
+        self.anti_oscillation.reset()
+        self.category_turn_cap.reset()
+        self.denial_breaker.reset()
 
     def reset_all(self) -> None:
         """Reset seluruh guard (misal: siklus baru dimulai)."""

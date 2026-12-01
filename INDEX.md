@@ -9267,6 +9267,7 @@
     - `validate_tool_call(tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]]) -> GuardrailVerdict` - *Validasi menyeluruh panggilan tool sebelum dieksekusi.*
     - `record_tool_call(tool_name: str, args: Dict[str, Any], result: Any) -> None` - *Catat eksekusi tool untuk memperbarui state pembacaan dan penghitungan kuota.*
     - `reset_turn() -> None` - *Reset per-turn counters.*
+    - `reset_interactive_turn() -> None` - *Reset per-message loop guards while preserving cross-turn session state (e.g. plan_mode).*
     - `reset_all() -> None` - *Reset seluruh guard (misal: siklus baru dimulai).*
 
 #### `tool_presentation.py` - *Canonical Tool Output Schemas & Multi-Surface Presentation Cards.*

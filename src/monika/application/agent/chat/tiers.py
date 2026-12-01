@@ -220,6 +220,10 @@ class ExecutionTiersComponent(_ChatAgentBase):
             "is_admin": bool(getattr(self, "is_admin", False)),
         }
 
+        gc = getattr(self, "guardrail_controller", None)
+        if gc is not None and hasattr(gc, "reset_interactive_turn"):
+            gc.reset_interactive_turn()
+
         loop = UnifiedAgentLoop(
             llm_client=client,
             tool_executor=tool_executor,
@@ -496,6 +500,9 @@ class ExecutionTiersComponent(_ChatAgentBase):
                     else:
                         prepared_sys, prepared_user = system_prompt, str(message)
                     cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
+                    gc = getattr(self, "guardrail_controller", None)
+                    if gc is not None and hasattr(gc, "reset_interactive_turn"):
+                        gc.reset_interactive_turn()
                     loop = UnifiedAgentLoop(
                         llm_client=client,
                         tool_executor=tool_executor,

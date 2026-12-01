@@ -35,7 +35,9 @@ class ChatToolPolicy:
     )
 
     DAILY_PLAYBOOK_PATTERNS = re.compile(
-        r"\b(hari ini ada berita apa|penggerak pasar|peluang.*(?:bagus|jelas|hari ini)|pair.*peluang|fokus trading hari ini|playbook.*hari ini|katalis.*hari ini)\b",
+        r"\b(hari ini ada berita apa|penggerak pasar|peluang.*(?:bagus|jelas|hari ini)|pair.*peluang|"
+        r"fokus trading hari ini|playbook.*hari ini|katalis.*hari ini|"
+        r"prediksi.*(?:terbaik|hari ini)|prospek.*hari ini|setup\s+terbaik)\b",
         re.IGNORECASE,
     )
 

@@ -407,3 +407,40 @@ def test_grounding_provenance_edge_branches_for_full_coverage() -> None:
         ).passed
         is True
     )
+    # Non-price financial metrics (spread, balance, equity, PnL) must NOT trigger spot-price false positives
+    assert extract_claimed_prices("XAUUSD spread 0.18, balance: $10,000.00, equity $9,967.50, PnL: -$31.55") == []
+    assert (
+        audit_grounding_and_coverage(
+            user_query="bagaimana dengan xauusd ?",
+            reply_text="XAUUSD live bid 3639.84 / ask 3640.02 (spread 0.18), equity $9,967.50.",
+            tool_calls_made=1,
+            tool_evidence=[{"tool": "get_market_quote", "symbols": ["XAUUSD"], "prices": [3639.84, 3639.93, 3640.02]}],
+        ).passed
+        is True
+    )
+    assert extract_requested_symbols(
+        "kenapa ga ambil harga terkini ?",
+        prior_messages=[{"role": "user", "content": "bagaimana dengan xauusd ?"}],
+    ) == ["XAUUSD"]
+    # Suppressed/failed tool calls (tool_calls_made > 0 but tool_evidence == []) must still fail grounding
+    assert (
+        audit_grounding_and_coverage(
+            user_query="bagaimana dengan xauusd ?",
+            reply_text="XAUUSD saat ini di kisaran 2645.00 - 2650.00.",
+            tool_calls_made=2,
+            tool_evidence=[],
+        ).passed
+        is False
+    )
+    # Multi-turn ToolGuardrailController.reset_interactive_turn clears anti_oscillation while keeping plan_mode
+    from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
+
+    gc = ToolGuardrailController({})
+    gc.plan_mode.is_plan_mode = True
+    gc.record_tool_call("get_market_quote", {"symbol": "XAUUSD"})
+    assert gc.validate_tool_call("get_market_quote", {"symbol": "XAUUSD"}).allowed is True
+    gc.record_tool_call("get_market_quote", {"symbol": "XAUUSD"})
+    assert gc.validate_tool_call("get_market_quote", {"symbol": "XAUUSD"}).allowed is False
+    gc.reset_interactive_turn()
+    assert gc.validate_tool_call("get_market_quote", {"symbol": "XAUUSD"}).allowed is True
+    assert gc.plan_mode.is_plan_mode is True
