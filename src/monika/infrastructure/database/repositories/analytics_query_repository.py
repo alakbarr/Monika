@@ -452,6 +452,11 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
         return float(bar.close) if bar is not None and bar.close is not None else None
 
     async def get_latest_h4_atr_json(self, symbol: str, *, tx: Optional[object] = None) -> Optional[str]:
+        return await self.get_latest_atr_json(symbol, timeframe="H4", tx=tx)
+
+    async def get_latest_atr_json(
+        self, symbol: str, *, timeframe: str = "H1", tx: Optional[object] = None
+    ) -> Optional[str]:
         session: Any = tx
         if session is None:
             return None
@@ -460,7 +465,7 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
                 select(TechnicalIndicator.value_json)
                 .where(
                     TechnicalIndicator.symbol == symbol,
-                    TechnicalIndicator.timeframe == "H4",
+                    TechnicalIndicator.timeframe == timeframe,
                     TechnicalIndicator.indicator_name == "ATR_14",
                 )
                 .order_by(TechnicalIndicator.timestamp.desc())
@@ -504,7 +509,9 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
                 await session.execute(
                     select(NewsClassificationOutcome)
                     .where(NewsClassificationOutcome.price_2h_after.is_(None))
+                    .where(NewsClassificationOutcome.checked_at.is_(None))
                     .where(NewsClassificationOutcome.classified_at <= classified_before)
+                    .order_by(NewsClassificationOutcome.classified_at.desc())
                     .limit(limit)
                 )
             )
@@ -552,6 +559,55 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
         ).scalar_one_or_none()
         return float(bar.close) if bar is not None and bar.close is not None else None
 
+    async def get_news_window_price_extrema(
+        self,
+        symbol: str,
+        *,
+        start_time: datetime,
+        end_time: datetime,
+        tx: Optional[object] = None,
+    ) -> Optional[tuple[float, float, float]]:
+        session: Any = tx
+        if session is None:
+            return None
+        for tf in ("M15", "H1"):
+            bars = (
+                (
+                    await session.execute(
+                        select(PriceOHLCV)
+                        .where(PriceOHLCV.symbol == symbol)
+                        .where(PriceOHLCV.timeframe == tf)
+                        .where(PriceOHLCV.timestamp >= start_time)
+                        .where(PriceOHLCV.timestamp <= end_time)
+                        .order_by(PriceOHLCV.timestamp.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            valid = [b for b in bars if b.high is not None and b.low is not None and b.close is not None]
+            if valid:
+                max_high = max(float(b.high) for b in valid)
+                min_low = min(float(b.low) for b in valid)
+                last_close = float(valid[-1].close)
+                return (max_high, min_low, last_close)
+        return None
+
+    async def mark_news_outcome_unresolvable(
+        self,
+        outcome_id: int,
+        *,
+        checked_at: datetime,
+        tx: Optional[object] = None,
+    ) -> None:
+        session: Any = tx
+        if session is None:
+            return
+        rec = await session.get(NewsClassificationOutcome, outcome_id)
+        if rec is None:
+            return
+        rec.checked_at = checked_at
+
     async def resolve_news_outcome(
         self,
         outcome_id: int,
@@ -584,6 +640,7 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
                 await session.execute(
                     select(NewsClassificationOutcome)
                     .where(NewsClassificationOutcome.checked_at.is_not(None))
+                    .where(NewsClassificationOutcome.outcome_matched_classification.is_not(None))
                     .where(NewsClassificationOutcome.classified_at >= classified_since)
                 )
             )

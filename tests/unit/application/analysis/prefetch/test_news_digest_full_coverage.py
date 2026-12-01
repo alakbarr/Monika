@@ -1436,7 +1436,7 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
             {"count": 0, "max": 5},
             {},
         )
-        assert res_dup[0]["impact"] == "HIGH"
+        assert res_dup[0]["impact"] == "MEDIUM"
 
         register_macro_data_port_factory(lambda _s: _VerMacroPort("small_surp"))
         register_analysis_data_port_factory(lambda _s: _VerDataPort("ok"))
@@ -1458,7 +1458,51 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
             {"count": 0, "max": 2},
             {},
         )
-        assert all(r["impact"] == "HIGH" for r in res_v2)
+        assert res_v2[0]["impact"] == "MEDIUM"
+        assert res_v2[1]["impact"] == "MEDIUM"
+        assert all(r["impact"] == "HIGH" for r in res_v2[2:])
+
+        # HIGH deterministic guards: news wrap/preview & cross-batch duplicate HIGH demoted to MEDIUM
+        it_high_wrap = SimpleNamespace(
+            id=91,
+            title="Forex Today: Dollar trims losses ahead of US PMI",
+            summary="",
+            currency_tags="USD",
+            fetched_at=now,
+            impact="HIGH",
+        )
+        it_high_a = SimpleNamespace(
+            id=92,
+            title="ECB President Signals Surprise Rate Cut Next Meeting",
+            summary="",
+            currency_tags="EUR",
+            fetched_at=now,
+            impact="HIGH",
+        )
+        it_high_b = SimpleNamespace(
+            id=93,
+            title="ECB President Signals Surprise Rate Cut Next Meeting Report",
+            summary="",
+            currency_tags="EUR",
+            fetched_at=now,
+            impact="HIGH",
+        )
+        res_high_guards = await proc._validate_classification_batch(
+            db_session,
+            [
+                {"index": 1, "impact": "HIGH", "surprise_magnitude": "none"},
+                {"index": 2, "impact": "HIGH", "surprise_magnitude": "none"},
+                {"index": 3, "impact": "HIGH", "surprise_magnitude": "none"},
+            ],
+            [it_high_wrap, it_high_a, it_high_b],
+            now,
+            [],
+            {"count": 0, "max": 5},
+            {},
+        )
+        assert res_high_guards[0]["impact"] == "MEDIUM"
+        assert res_high_guards[1]["impact"] == "HIGH"
+        assert res_high_guards[2]["impact"] == "MEDIUM"
 
         # Global breaking budget exceeded & no_calendar_event_low_conf & calendar error & unemp_big surprise
         register_macro_data_port_factory(lambda _s: _VerMacroPort("no_cal"))

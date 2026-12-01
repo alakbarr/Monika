@@ -17,8 +17,8 @@ def build_news_classification_questions() -> dict[str, Union[Choice, Score, Noul
             instructions="What is the market impact level of this financial news item for forex and commodities trading?",
             criteria={
                 "BREAKING": "Immediate market-moving shock: unexpected rate hike/cut, surprise emergency central bank statement, severe geopolitical escalation, flash crash, war/sanction announcement",
-                "HIGH": "Scheduled top-tier data deviating significantly from consensus (CPI, NFP, GDP), major central bank policy speech with new policy shift",
-                "MEDIUM": "Moderate economic release within consensus range, secondary macroeconomic data, standard corporate or commodity news",
+                "HIGH": "Fresh top-tier data release deviating meaningfully from consensus (CPI, NFP, GDP), major central bank speech introducing a genuine policy shift, or direct material catalyst (NOT in-line releases, post-event price recaps, wraps, previews, or duplicate outlet coverage)",
+                "MEDIUM": "Scheduled data releases in-line with consensus, post-event price-reaction recaps, secondary macroeconomic data, follow-up/duplicate coverage of an already-reported release, or standard commodity/corporate news",
                 "LOW": "Routine market commentary, minor statistics, expected speeches with no new policy signaling",
                 "NOISE": "Opinion pieces, previews, general recaps, unrelated political commentary, or stale rehashed news",
             },

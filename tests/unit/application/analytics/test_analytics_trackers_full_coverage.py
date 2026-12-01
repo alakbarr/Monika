@@ -144,10 +144,13 @@ class _FakeAnalyticsStore:
         self.autopsy_ctx: Optional[AutopsyContext] = None
         self.symbol_closes: dict[tuple[str, Optional[str]], Optional[float]] = {}
         self.h4_atr_jsons: dict[str, Optional[str]] = {}
+        self.atr_jsons: dict[tuple[str, str], Optional[str]] = {}
         self.recorded_news: list[dict[str, Any]] = []
         self.raise_record_news: bool = False
         self.pending_news: list[NewsOutcomeRecord] = []
         self.news_window_closes: dict[str, Optional[float]] = {}
+        self.news_window_extrema: dict[str, Optional[tuple[float, float, float]]] = {}
+        self.unresolvable_ids: list[int] = []
         self.resolved_news_updates: list[dict[str, Any]] = []
         self.resolved_news_rows: list[NewsOutcomeRecord] = []
         self.pruned_calls: int = 0
@@ -270,6 +273,11 @@ class _FakeAnalyticsStore:
     async def get_latest_h4_atr_json(self, symbol: str, *, tx: Optional[object] = None) -> Optional[str]:
         return self.h4_atr_jsons.get(symbol)
 
+    async def get_latest_atr_json(
+        self, symbol: str, *, timeframe: str = "H1", tx: Optional[object] = None
+    ) -> Optional[str]:
+        return self.atr_jsons.get((symbol, timeframe))
+
     async def record_news_classification_outcome(
         self,
         *,
@@ -300,6 +308,16 @@ class _FakeAnalyticsStore:
         self, symbol: str, *, start_time: datetime, end_time: datetime, tx: Optional[object] = None
     ) -> Optional[float]:
         return self.news_window_closes.get(symbol)
+
+    async def get_news_window_price_extrema(
+        self, symbol: str, *, start_time: datetime, end_time: datetime, tx: Optional[object] = None
+    ) -> Optional[tuple[float, float, float]]:
+        return self.news_window_extrema.get(symbol)
+
+    async def mark_news_outcome_unresolvable(
+        self, outcome_id: int, *, checked_at: datetime, tx: Optional[object] = None
+    ) -> None:
+        self.unresolvable_ids.append(outcome_id)
 
     async def resolve_news_outcome(
         self,
@@ -468,6 +486,7 @@ class _NewsItem:
     id: int
     impact: Optional[str]
     currency_tags: Optional[str]
+    published_at: Optional[datetime] = None
 
 
 @dataclass
@@ -739,58 +758,133 @@ async def test_edge_tracker_all_branches() -> None:
 
 
 @pytest.mark.asyncio
-async def test_news_classification_tracker_all_branches() -> None:
+async def test_news_classification_tracker_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    import monika.application.analytics.news_classification_tracker as nct_mod
+
+    weekday_now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)  # Tuesday
+    assert nct_mod._utc_now().tzinfo is not None
+    clock_state = {"now": weekday_now}
+    monkeypatch.setattr(nct_mod, "_utc_now", lambda: clock_state["now"])
+
     store = _FakeAnalyticsStore()
     container = get_container()
     container.register_instance("analytics_query_store", store)
     try:
-        # snapshot guards
+        # snapshot guards (low impact, unknown tag, no close price, stale >60m published_at)
         await snapshot_classification_for_tracking(object(), _NewsItem(1, "LOW", "USD"), store=store)
         await snapshot_classification_for_tracking(object(), _NewsItem(2, "HIGH", "ZZZ"), store=store)
-        await snapshot_classification_for_tracking(object(), _NewsItem(3, "HIGH", "EUR"), store=store)  # close None
+        await snapshot_classification_for_tracking(object(), _NewsItem(3, "HIGH", "EUR"), store=store)
+        await snapshot_classification_for_tracking(
+            object(),
+            _NewsItem(31, "HIGH", "USD", published_at=weekday_now - timedelta(minutes=90)),
+            store=store,
+        )
         assert store.recorded_news == []
 
+        # Fresh published_at anchoring + universe-aware proxy selection (picks US500 from active universe)
+        container.register_instance("settings", {"trading": {"asset_universe": ["US500", "EU50", "BTCUSD"]}})
+        store.symbol_closes[("US500", None)] = 7350.0
         store.symbol_closes[("EURUSD", None)] = 1.1000
-        await snapshot_classification_for_tracking(object(), _NewsItem(4, "BREAKING", "INVALID, EUR"))
+        await snapshot_classification_for_tracking(
+            object(),
+            _NewsItem(4, "BREAKING", "INVALID, USD", published_at=weekday_now - timedelta(minutes=10)),
+        )
         assert len(store.recorded_news) == 1
+        assert store.recorded_news[0]["symbol_checked"] == "US500"
 
+        # Explicit asset_universe override + future published_at clamped to now + duplicate tag dedup
+        store.symbol_closes[("EU50", None)] = 5100.0
+        await snapshot_classification_for_tracking(
+            object(),
+            _NewsItem(41, "HIGH", "EUR, EUR", published_at=weekday_now + timedelta(minutes=5)),
+            store=store,
+            asset_universe=["EU50"],
+        )
+        assert store.recorded_news[-1]["symbol_checked"] == "EU50"
+
+        # Non-dict / non-list settings branch covered cleanly
+        container.register_instance("settings", {"trading": {"asset_universe": "not-a-list"}})
+        await snapshot_classification_for_tracking(object(), _NewsItem(42, "MEDIUM", "EUR"), store=store)
+        assert store.recorded_news[-1]["symbol_checked"] == "EURUSD"
+        container.register_instance("settings", {"trading": "bad"})
+        await snapshot_classification_for_tracking(object(), _NewsItem(43, "MEDIUM", "EUR"), store=store)
+
+        # Weekend TradFi skip vs 24/7 BTC allowed on Saturday
+        clock_state["now"] = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)  # Saturday
+        store.symbol_closes[("BTCUSD", None)] = 95000.0
+        pre_weekend_cnt = len(store.recorded_news)
+        await snapshot_classification_for_tracking(object(), _NewsItem(44, "HIGH", "EUR"), store=store)
+        assert len(store.recorded_news) == pre_weekend_cnt
+        await snapshot_classification_for_tracking(object(), _NewsItem(45, "HIGH", "BTC"), store=store)
+        assert len(store.recorded_news) == pre_weekend_cnt + 1
+        clock_state["now"] = weekday_now
+
+        # Error during record_news_classification_outcome caught cleanly
         store.raise_record_news = True
         await snapshot_classification_for_tracking(object(), _NewsItem(5, "MEDIUM", "USD"), store=store)
         store.raise_record_news = False
 
-        # resolve_pending_news_outcomes: zero resolved (missing bar / price=0)
-        now = datetime.now(UTC)
+        # resolve_pending_news_outcomes: zero resolved (missing fresh bar -> kept pending; invalid p0=0 -> retired; >48h missing bar -> expired)
+        now = weekday_now
         store.pending_news = [
             NewsOutcomeRecord(1, "GBPUSD", "HIGH", now - timedelta(hours=3), 1.25, None, None, None, None),
             NewsOutcomeRecord(2, "EURUSD", "HIGH", now - timedelta(hours=3), 0.0, None, None, None, None),
+            NewsOutcomeRecord(3, "GBPUSD", "HIGH", now - timedelta(hours=50), 1.25, None, None, None, None),
         ]
         assert await resolve_pending_news_outcomes(object(), store=store) == 0
+        assert set(store.unresolvable_ids) == {2, 3}
+        assert store.commits == 1
 
-        # resolve_pending_news_outcomes: dict atr, scalar atr, bad json atr, None atr
+        # Zero resolved and zero expired -> no commit
         store.pending_news = [
-            NewsOutcomeRecord(10, "EURUSD", "BREAKING", now - timedelta(hours=3), 1.0, None, None, None, None),
+            NewsOutcomeRecord(4, "GBPUSD", "HIGH", now - timedelta(hours=3), 1.25, None, None, None, None),
+        ]
+        assert await resolve_pending_news_outcomes(object(), store=store) == 0
+        assert store.commits == 1
+
+        # resolve_pending_news_outcomes: extrema whipsaw + H1 ATR primary + H4 dict/scalar/bad/None fallback + naive timestamp
+        store.pending_news = [
+            NewsOutcomeRecord(
+                10, "EURUSD", "BREAKING", (now - timedelta(hours=3)).replace(tzinfo=None), 1.0, None, None, None, None
+            ),
             NewsOutcomeRecord(11, "GBPUSD", "HIGH", now - timedelta(hours=3), 1.0, None, None, None, None),
             NewsOutcomeRecord(12, "USDJPY", "MEDIUM", now - timedelta(hours=3), 100.0, None, None, None, None),
             NewsOutcomeRecord(13, "AUDUSD", "HIGH", now - timedelta(hours=3), 0.65, None, None, None, None),
+            NewsOutcomeRecord(14, "US500", "HIGH", now - timedelta(hours=3), 5000.0, None, None, None, None),
         ]
+        store.atr_jsons[("US500", "H1")] = json.dumps({"atr": 15.0})
+        store.symbol_closes[("US500", "H1")] = 5000.0
+        store.atr_jsons[("EURUSD", "H1")] = json.dumps({"atr": 0.001})
+        store.symbol_closes[("EURUSD", "H1")] = None  # forces H4 fallback
         store.symbol_closes[("EURUSD", "H4")] = 1.0
         store.symbol_closes[("GBPUSD", "H4")] = 1.0
         store.symbol_closes[("USDJPY", "H4")] = 100.0
+        store.symbol_closes[("AUDUSD", "H4")] = 0.0  # forces static fallback even if atr exists
         store.h4_atr_jsons["EURUSD"] = json.dumps({"atr": 0.002})
         store.h4_atr_jsons["GBPUSD"] = json.dumps(0.001)
         store.h4_atr_jsons["USDJPY"] = "{broken"
+        store.atr_jsons[("GBPUSD", "H1")] = json.dumps({"atr": 0.0})  # non-positive ATR ignored
+        store.h4_atr_jsons["AUDUSD"] = json.dumps({"atr": 0.01})
+        # Intrabar whipsaw on US500: returns to 5000 close, but spiked to 5025 (0.50% excursion >= H1 2h ATR * 0.75)
+        store.news_window_extrema["US500"] = (5025.0, 4995.0, 5000.0)
         store.news_window_closes = {"EURUSD": 1.005, "GBPUSD": 1.002, "USDJPY": 100.5, "AUDUSD": 0.655}
-        assert await resolve_pending_news_outcomes(object(), store=store) == 4
-        assert store.commits == 1
+        assert await resolve_pending_news_outcomes(object(), store=store) == 5
+        assert store.commits == 2
+        us500_update = next(u for u in store.resolved_news_updates if u["outcome_id"] == 14)
+        assert us500_update["move_pct_2h"] == 0.5
+        assert us500_update["outcome_matched"] is True
 
-        # Calibration < 15
+        # Calibration < 15 still refreshes computed_at and clears stale directives
         store.resolved_news_rows = [
             NewsOutcomeRecord(i, "EURUSD", "HIGH", now, 1.0, 1.01, 1.0, True, now) for i in range(5)
         ]
         insuf = await compute_news_classification_calibration(object(), store=store)
         assert insuf["status"] == "insufficient_data"
+        insuf_cfg = json.loads(store.configs["news_tier_calibration_directives"])
+        assert insuf_cfg["directives"] == []
+        assert insuf_cfg["computed_at"] == weekday_now.isoformat()
 
-        # Calibration over-classified BREAKING (<40%, >=8), HIGH (<35%, >=12), MEDIUM (<30%, >=15)
+        # Calibration over-classified BREAKING (<40%, >=8), HIGH (<35%, >=12), MEDIUM (<30%, >=15) -> English directives
         rows_over: list[NewsOutcomeRecord] = []
         for i in range(8):
             rows_over.append(NewsOutcomeRecord(i, "EURUSD", "BREAKING", now, 1.0, 1.0, 0.01, i == 0, now))
@@ -802,6 +896,8 @@ async def test_news_classification_tracker_all_branches() -> None:
         cal_over = await compute_and_apply_tier_calibration(object(), store=store)
         assert cal_over["over_classification_suspected"] is True
         assert len(cal_over["directives"]) == 2
+        assert all("hanya" not in d.lower() for d in cal_over["directives"])
+        assert "Review BREAKING" in cal_over["recommendation"]
 
         # Healthy cohort -> OK & no directives (with <min_samples branch too)
         store.resolved_news_rows = [

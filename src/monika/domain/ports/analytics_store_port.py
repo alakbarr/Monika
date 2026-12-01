@@ -313,6 +313,10 @@ class AnalyticsQueryStorePort(Protocol):
 
     async def get_latest_h4_atr_json(self, symbol: str, *, tx: Optional[object] = None) -> Optional[str]: ...
 
+    async def get_latest_atr_json(
+        self, symbol: str, *, timeframe: str = "H1", tx: Optional[object] = None
+    ) -> Optional[str]: ...
+
     async def record_news_classification_outcome(
         self,
         *,
@@ -336,6 +340,23 @@ class AnalyticsQueryStorePort(Protocol):
         end_time: datetime,
         tx: Optional[object] = None,
     ) -> Optional[float]: ...
+
+    async def get_news_window_price_extrema(
+        self,
+        symbol: str,
+        *,
+        start_time: datetime,
+        end_time: datetime,
+        tx: Optional[object] = None,
+    ) -> Optional[tuple[float, float, float]]: ...
+
+    async def mark_news_outcome_unresolvable(
+        self,
+        outcome_id: int,
+        *,
+        checked_at: datetime,
+        tx: Optional[object] = None,
+    ) -> None: ...
 
     async def resolve_news_outcome(
         self,

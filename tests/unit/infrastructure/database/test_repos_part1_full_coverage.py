@@ -2427,6 +2427,7 @@ async def test_analytics_query_repository(db_session: AsyncSession) -> None:
     assert await repo.get_autopsy_context(1, opened_at=now, tx=None) is None
     assert await repo.get_latest_symbol_close("EURUSD", tx=None) is None
     assert await repo.get_latest_h4_atr_json("EURUSD", tx=None) is None
+    assert await repo.get_latest_atr_json("EURUSD", timeframe="H1", tx=None) is None
     await repo.record_news_classification_outcome(
         news_item_id=1,
         symbol_checked="EURUSD",
@@ -2437,6 +2438,8 @@ async def test_analytics_query_repository(db_session: AsyncSession) -> None:
     )
     assert await repo.list_pending_news_outcomes(classified_before=now, tx=None) == []
     assert await repo.get_news_window_bar_close("EURUSD", start_time=now, end_time=now, tx=None) is None
+    assert await repo.get_news_window_price_extrema("EURUSD", start_time=now, end_time=now, tx=None) is None
+    await repo.mark_news_outcome_unresolvable(1, checked_at=now, tx=None)
     await repo.resolve_news_outcome(
         1, price_2h_after=1.1, move_pct_2h=0.1, outcome_matched=True, checked_at=now, tx=None
     )
@@ -2584,12 +2587,35 @@ async def test_analytics_query_repository(db_session: AsyncSession) -> None:
     assert await repo.get_latest_symbol_close("EURUSD", timeframe="H4", tx=db_session) == 1.11
     assert await repo.get_latest_symbol_close("EURUSD", timeframe=None, tx=db_session) == 1.11
     assert await repo.get_latest_h4_atr_json("EURUSD", tx=db_session) == "0.01"
+    assert await repo.get_latest_atr_json("EURUSD", timeframe="H4", tx=db_session) == "0.01"
     assert (
         await repo.get_news_window_bar_close(
             "EURUSD", start_time=now - timedelta(hours=1), end_time=now + timedelta(hours=1), tx=db_session
         )
         == 1.11
     )
+    assert (
+        await repo.get_news_window_price_extrema(
+            "EURUSD", start_time=now - timedelta(hours=1), end_time=now + timedelta(hours=1), tx=db_session
+        )
+        is None
+    )
+    db_session.add(
+        PriceOHLCV(
+            symbol="EURUSD",
+            timeframe="M15",
+            timestamp=now,
+            open=1.10,
+            high=1.14,
+            low=1.09,
+            close=1.12,
+            volume=100,
+        )
+    )
+    await db_session.commit()
+    assert await repo.get_news_window_price_extrema(
+        "EURUSD", start_time=now - timedelta(hours=1), end_time=now + timedelta(hours=1), tx=db_session
+    ) == (1.14, 1.09, 1.12)
 
     await repo.record_news_classification_outcome(
         news_item_id=1,
@@ -2599,8 +2625,19 @@ async def test_analytics_query_repository(db_session: AsyncSession) -> None:
         price_at_classification=1.1,
         tx=db_session,
     )
+    await repo.record_news_classification_outcome(
+        news_item_id=2,
+        symbol_checked="EURUSD",
+        classified_impact="HIGH",
+        classified_at=now - timedelta(minutes=5),
+        price_at_classification=1.1,
+        tx=db_session,
+    )
     pending_news = await repo.list_pending_news_outcomes(classified_before=now + timedelta(hours=1), tx=db_session)
-    assert len(pending_news) == 1
+    assert len(pending_news) == 2
+    assert pending_news[0].classified_at >= pending_news[1].classified_at
+    await repo.mark_news_outcome_unresolvable(999999, checked_at=now, tx=db_session)
+    await repo.mark_news_outcome_unresolvable(pending_news[1].outcome_id, checked_at=now, tx=db_session)
     await repo.resolve_news_outcome(
         999999, price_2h_after=1.12, move_pct_2h=1.8, outcome_matched=True, checked_at=now, tx=db_session
     )
@@ -2612,6 +2649,8 @@ async def test_analytics_query_repository(db_session: AsyncSession) -> None:
         checked_at=now,
         tx=db_session,
     )
+    await repo.commit_tx(tx=db_session)
+    assert len(await repo.list_pending_news_outcomes(classified_before=now + timedelta(hours=1), tx=db_session)) == 0
     assert len(await repo.list_resolved_news_outcomes(classified_since=now - timedelta(hours=1), tx=db_session)) == 1
 
     shadows = await repo.list_shadow_candidate_lessons(tx=db_session)

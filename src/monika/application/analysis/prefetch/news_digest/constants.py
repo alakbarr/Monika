@@ -11,7 +11,9 @@ import re as _re
 
 NON_BREAKING_TITLE_PATTERN = _re.compile(
     r"\b(opinion|analysis|analyst view|outlook|preview|recap|explainer|explained|"
-    r"here'?s why|what to (watch|expect)|\d+ things|top \d+|op-ed|commentary)\b",
+    r"here'?s why|what to (watch|expect)|\d+ things|top \d+|op-ed|commentary|"
+    r"news wrap|it'?s a wrap|market wrap|forex today|ahead of|"
+    r"trims losses|holds loss|extends (rally|gains|losses)|weekly (outlook|wrap|forecast))\b",
     _re.IGNORECASE,
 )
 

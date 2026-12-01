@@ -4061,9 +4061,12 @@
     - `async get_autopsy_context(analysis_id: int) -> Optional[AutopsyContext]`
     - `async get_latest_symbol_close(symbol: str) -> Optional[float]`
     - `async get_latest_h4_atr_json(symbol: str) -> Optional[str]`
+    - `async get_latest_atr_json(symbol: str) -> Optional[str]`
     - `async record_news_classification_outcome() -> None`
     - `async list_pending_news_outcomes() -> list[NewsOutcomeRecord]`
     - `async get_news_window_bar_close(symbol: str) -> Optional[float]`
+    - `async get_news_window_price_extrema(symbol: str) -> Optional[tuple[float, float, float]]`
+    - `async mark_news_outcome_unresolvable(outcome_id: int) -> None`
     - `async resolve_news_outcome(outcome_id: int) -> None`
     - `async list_resolved_news_outcomes() -> list[NewsOutcomeRecord]`
     - `async list_shadow_candidate_lessons() -> list[CandidateLessonRecord]`
@@ -15801,9 +15804,12 @@
     - `async get_autopsy_context(analysis_id: int) -> Optional[AutopsyContext]`
     - `async get_latest_symbol_close(symbol: str) -> Optional[float]`
     - `async get_latest_h4_atr_json(symbol: str) -> Optional[str]`
+    - `async get_latest_atr_json(symbol: str) -> Optional[str]`
     - `async record_news_classification_outcome() -> None`
     - `async list_pending_news_outcomes() -> list[NewsOutcomeRecord]`
     - `async get_news_window_bar_close(symbol: str) -> Optional[float]`
+    - `async get_news_window_price_extrema(symbol: str) -> Optional[tuple[float, float, float]]`
+    - `async mark_news_outcome_unresolvable(outcome_id: int) -> None`
     - `async resolve_news_outcome(outcome_id: int) -> None`
     - `async list_resolved_news_outcomes() -> list[NewsOutcomeRecord]`
     - `async list_shadow_candidate_lessons() -> list[CandidateLessonRecord]`

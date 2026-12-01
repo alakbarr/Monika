@@ -470,6 +470,11 @@ class _FakeAnalyticsStore:
     async def get_latest_h4_atr_json(self, symbol: str, *, tx: Optional[object] = None) -> Optional[str]:
         return None
 
+    async def get_latest_atr_json(
+        self, symbol: str, *, timeframe: str = "H1", tx: Optional[object] = None
+    ) -> Optional[str]:
+        return None
+
     async def record_news_classification_outcome(
         self,
         *,
@@ -490,6 +495,16 @@ class _FakeAnalyticsStore:
     async def get_news_window_bar_close(
         self, symbol: str, *, start_time: datetime, end_time: datetime, tx: Optional[object] = None
     ) -> Optional[float]:
+        return None
+
+    async def get_news_window_price_extrema(
+        self, symbol: str, *, start_time: datetime, end_time: datetime, tx: Optional[object] = None
+    ) -> Optional[tuple[float, float, float]]:
+        return None
+
+    async def mark_news_outcome_unresolvable(
+        self, outcome_id: int, *, checked_at: datetime, tx: Optional[object] = None
+    ) -> None:
         return None
 
     async def resolve_news_outcome(

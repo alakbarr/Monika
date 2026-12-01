@@ -74,6 +74,7 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
         validated = []
         breaking_indices = set()
         resolved_batch_indices = set()
+        seen_high_titles: list[str] = []
         is_zero_based = _is_zero_based_series(result, len(batch))
 
         for item_result in result:
@@ -148,8 +149,8 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                 f_at = ensure_utc(news_item.fetched_at)
                 time_in_system = (now_utc - f_at).total_seconds() / 60 if f_at else 0
                 if time_in_system > 120:
-                    impact = "HIGH"
-                    item_result["impact"] = "HIGH"
+                    impact = "MEDIUM"
+                    item_result["impact"] = "MEDIUM"
                     item_result["_downgraded_reason"] = f"time_in_system={time_in_system:.0f}min > 120"
 
             # Auto-tightening validation
@@ -163,12 +164,12 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                         item_result["impact"] = "HIGH"
                         item_result["_downgraded_reason"] = "auto_tightening_active"
 
-            # Cross-batch deduplication for BREAKING themes
+            # Cross-batch deduplication for BREAKING themes (duplicates -> MEDIUM, not HIGH)
             if impact == "BREAKING":
                 is_duplicate = await self._is_duplicate_breaking_event(session, news_item, now_utc)
                 if is_duplicate:
-                    impact = "HIGH"
-                    item_result["impact"] = "HIGH"
+                    impact = "MEDIUM"
+                    item_result["impact"] = "MEDIUM"
                     item_result["_downgraded_reason"] = "duplicate_breaking_in_db"
                 else:
                     news_tok = _tokenize_title_for_jaccard(news_item.title or "")
@@ -177,18 +178,17 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                         for seen_title in seen_breaking_titles
                     )
                     if is_similar_to_seen:
-                        impact = "HIGH"
-                        item_result["impact"] = "HIGH"
+                        impact = "MEDIUM"
+                        item_result["impact"] = "MEDIUM"
                         item_result["_downgraded_reason"] = "cross_batch_dedup_jaccard"
                     else:
                         seen_breaking_titles.append(news_item.title or "")
 
             if impact == "BREAKING" and NON_BREAKING_TITLE_PATTERN.search(news_item.title or ""):
-                # FIX: Demote to HIGH (not MEDIUM) so it still triggers re-analysis if actionable
-                impact = "HIGH"
-                item_result["impact"] = "HIGH"
+                impact = "MEDIUM"
+                item_result["impact"] = "MEDIUM"
                 item_result["_downgraded_reason"] = (
-                    "non_breaking_title_pattern (bahasa opini/analisis/preview terdeteksi di judul)"
+                    "non_breaking_title_pattern (opinion/analysis/preview/wrap detected in headline)"
                 )
 
             # Hard validation: BREAKING max 2 per batch
@@ -218,7 +218,7 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                         item_result["impact"] = "HIGH"
                         item_result["_downgraded_reason"] = "no_calendar_event_low_conf"
 
-            # NEW: cross-check magnitude untuk data release (non-data shocks exempt)
+            # Cross-check surprise magnitude for data releases (non-data shocks exempt)
             if impact == "BREAKING" and not is_non_data_shock and mag in ("large", "moderate"):
                 kdp = item_result.get("key_data_point", "").strip()
                 if not kdp:
@@ -233,6 +233,25 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                         impact = "HIGH"
                         item_result["impact"] = "HIGH"
                         item_result["_downgraded_reason"] = f"surprise_magnitude_check: {mag_reason}"
+
+            # Deterministic HIGH quality guards (prevent commentary/wraps/duplicates polluting HIGH)
+            if impact == "HIGH":
+                if NON_BREAKING_TITLE_PATTERN.search(news_item.title or ""):
+                    impact = "MEDIUM"
+                    item_result["impact"] = "MEDIUM"
+                    item_result["_downgraded_reason"] = "high_non_catalyst_title_pattern"
+                else:
+                    high_tok = _tokenize_title_for_jaccard(news_item.title or "")
+                    is_dup_high = any(
+                        _jaccard_similarity_from_tokens(high_tok, _tokenize_title_for_jaccard(seen_h)) >= 0.55
+                        for seen_h in seen_high_titles
+                    )
+                    if is_dup_high:
+                        impact = "MEDIUM"
+                        item_result["impact"] = "MEDIUM"
+                        item_result["_downgraded_reason"] = "high_cross_batch_dedup_jaccard"
+                    else:
+                        seen_high_titles.append(news_item.title or "")
 
             item_result["impact"] = impact
 
