@@ -77,7 +77,7 @@ class TestStreamingMessageEdit:
         result = await agent._stream_response(mock_update, None, mock_generator())
 
         assert "Halo! Ini adalah hasil analisis pasar terkini." in result
-        mock_update.message.reply_text.assert_called_once_with("[PROSES] Thinking...")
+        mock_update.message.reply_text.assert_called_once_with("Thinking...")
 
         # Intermediate edits should display cursor ▌
         calls = mock_sent_msg.edit_text.call_args_list
@@ -432,7 +432,7 @@ class TestVoiceMemoTranscription:
         vh._transcribe.assert_called_once_with(b"fake_audio_bytes", mime_type="audio/ogg")
 
         # 3. Displayed acknowledgment
-        mock_status_msg.edit_text.assert_called_with('[SUARA] "tolong jelaskan kondisi pasar hari ini"')
+        mock_status_msg.edit_text.assert_called_with('Voice: "tolong jelaskan kondisi pasar hari ini"')
 
         # 4. Routed to ChatAgent with override_text
         mock_agent.handle.assert_called_once()
@@ -490,7 +490,7 @@ class TestVoiceMemoTranscription:
         assert result == ""
         # Final edit should be fallback text, not empty string
         final_text = mock_sent_msg.edit_text.call_args[0][0]
-        assert "Tidak ada respons" in final_text
+        assert "No response" in final_text
 
     @pytest.mark.asyncio
     async def test_stream_response_long_message_chunking(self):
@@ -590,4 +590,4 @@ class TestVoiceMemoTranscription:
         # Reply text and pending keyboard must be delivered!
         reply_calls = [c[0][0] for c in update.message.reply_text.call_args_list]
         assert any("Analisis selesai" in c for c in reply_calls)
-        assert any("AI Mengusulkan Tindakan" in c for c in reply_calls)
+        assert any("AI ACTION PROPOSAL" in c for c in reply_calls)

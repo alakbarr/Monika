@@ -55,12 +55,12 @@ async def test_cmd_backtest_validates_days_and_schedules_task():
         upd_def = _make_update()
         await cmd_backtest(bot, upd_def, SimpleNamespace(args=[]))
         assert len(upd_def._replies) >= 1
-        assert "Memulai Point-in-Time Backtest (30 hari)" in upd_def._replies[0][0]
+        assert "POINT-IN-TIME BACKTEST STARTED (30D)" in upd_def._replies[0][0]
 
         upd_45 = _make_update()
         await cmd_backtest(bot, upd_45, SimpleNamespace(args=["45"]))
         assert len(upd_45._replies) >= 1
-        assert "Memulai Point-in-Time Backtest (45 hari)" in upd_45._replies[0][0]
+        assert "POINT-IN-TIME BACKTEST STARTED (45D)" in upd_45._replies[0][0]
 
         for t in list(getattr(bot, "_background_tasks", [])):
             await t
@@ -75,12 +75,12 @@ async def test_cmd_backtest_rejects_invalid_or_out_of_bounds_args():
     upd_bad = _make_update()
     await cmd_backtest(bot, upd_bad, SimpleNamespace(args=["invalid"]))
     assert len(upd_bad._replies) == 1
-    assert "Format salah" in upd_bad._replies[0][0]
+    assert "Invalid format" in upd_bad._replies[0][0]
 
     upd_oob = _make_update()
     await cmd_backtest(bot, upd_oob, SimpleNamespace(args=["999"]))
     assert len(upd_oob._replies) == 1
-    assert "harus antara 1 dan 365" in upd_oob._replies[0][0]
+    assert "between 1 and 365" in upd_oob._replies[0][0]
 
 
 @pytest.mark.asyncio

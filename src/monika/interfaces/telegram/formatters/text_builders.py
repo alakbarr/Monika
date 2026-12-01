@@ -40,11 +40,11 @@ class TelegramFormatter(_TelegramBotBase):
     def _build_plugins_text(self, plugins: list[dict]) -> str:
         active_count = sum(1 for p in plugins if p.get("enabled", False))
         lines = [
-            f"[PLUGIN] <b>MONIKA PLUG-IN HARNESS ({active_count}/{len(plugins)} AKTIF)</b>",
-            "<i>Ketuk tombol di bawah untuk toggle ON/OFF secara instan:</i>\n",
+            f"<b>● MONIKA PLUG-IN HARNESS ({active_count}/{len(plugins)} ACTIVE)</b>",
+            "<i>Tap any button below to toggle ON/OFF immediately:</i>\n",
         ]
         for p in plugins:
-            icon = "[AKTIF]" if p.get("enabled") else "[NONAKTIF]"
+            icon = "●" if p.get("enabled") else "○"
             status = (
                 "ACTIVE"
                 if p.get("enabled")
@@ -52,14 +52,14 @@ class TelegramFormatter(_TelegramBotBase):
             )
             cat = p.get("category", "custom")
             lines.append(f"{icon} <b>{p.get('name', p['id'])}</b> <code>v{p.get('version', '1.0')}</code> [{cat}]")
-            lines.append(f"   <i>Status: {status}</i> • <code>{p['id']}</code>")
+            lines.append(f"   <i>Status: {status}</i> · <code>{p['id']}</code>")
         return "\n".join(lines)
 
     def _build_plugins_keyboard(self, plugins: list[dict]) -> InlineKeyboardMarkup:
         keyboard = []
         row = []
         for p in plugins:
-            btn_icon = "[AKTIF]" if p.get("enabled") else "[NONAKTIF]"
+            btn_icon = "●" if p.get("enabled") else "○"
             btn_label = f"{btn_icon} {p.get('name', p['id'])[:15]}"
             row.append(InlineKeyboardButton(btn_label, callback_data=f"plg:t:{p['id'][:32]}"))
             if len(row) == 2:
@@ -69,8 +69,8 @@ class TelegramFormatter(_TelegramBotBase):
             keyboard.append(row)
         keyboard.append(
             [
-                InlineKeyboardButton("[MODUL] Marketplace Catalog", callback_data="plg:cat"),
-                InlineKeyboardButton("[SINKRONISASI] Refresh", callback_data="plg:ref"),
+                InlineKeyboardButton("Marketplace Catalog", callback_data="plg:cat"),
+                InlineKeyboardButton("Refresh", callback_data="plg:ref"),
             ]
         )
         return InlineKeyboardMarkup(keyboard)
@@ -84,7 +84,7 @@ class TelegramFormatter(_TelegramBotBase):
             data = await TelegramQueryService.get_status_data(getattr(target, "execution_service", None))
             return format_status_slip(**data)
         except Exception as e:
-            return f"[ GAGAL ] Error mengambil status: {e}"
+            return f"Error loading status: {e}"
 
     async def _build_positions_text(self) -> str:
         from monika.application.services.telegram_query_service import TelegramQueryService
@@ -258,20 +258,16 @@ class TelegramFormatter(_TelegramBotBase):
         try:
             vix_rows = await TelegramQueryService.get_vix_recent(limit=5)
             if not vix_rows:
-                return "[GRAFIK] *Data VIX belum tersedia.*"
-            lines = ["*[GRAFIK] VIX (5 Data Terakhir)*\n"]
+                return "<b>VIX data is not yet available.</b>"
+            lines = ["<b>● VIX INDEX (LAST 5 READINGS)</b>\n"]
             for v in vix_rows:
                 date_str = v.date.strftime("%d %b") if v.date else "?"
                 close = f"{v.close:.2f}" if v.close is not None else "?"
-                icon = (
-                    "[KRITIS]"
-                    if (v.close and v.close > 30)
-                    else ("[WASPADA]" if (v.close and v.close > 20) else "[AKTIF]")
-                )
-                lines.append(f"{icon} `{date_str}`: VIX = *{close}*")
+                marker = "▼" if (v.close and v.close > 30) else ("▲" if (v.close and v.close > 20) else "●")
+                lines.append(f"{marker} <code>{date_str}</code>: VIX = <b>{close}</b>")
             return "\n".join(lines)
         except Exception as e:
-            return f"[GAGAL] Error: {e}"
+            return f"Error loading VIX readings: {e}"
 
     async def _build_tokens_text(self) -> str:
         return await report_builders.build_tokens_text()
@@ -302,23 +298,10 @@ class TelegramFormatter(_TelegramBotBase):
 
     @staticmethod
     def _balance_html_chunk(chunk: str) -> tuple[str, str]:
-        """Balances unclosed HTML tags for a split chunk, returning (balanced_chunk, resume_prefix)."""
-        tag_pattern = re.compile(r"<\s*(/?)\s*([a-zA-Z0-9]+)(?:\s+[^>]*)?>")
-        stack: list[str] = []
-        void_tags = {"br", "hr", "img"}
-        for m in tag_pattern.finditer(chunk):
-            is_close = bool(m.group(1))
-            tag_name = m.group(2).lower()
-            if tag_name in void_tags:
-                continue
-            if not is_close:
-                stack.append(tag_name)
-            elif tag_name in stack:
-                idx = len(stack) - 1 - stack[::-1].index(tag_name)
-                stack.pop(idx)
-        if not stack:
-            return chunk, ""
-        return chunk + "".join(f"</{t}>" for t in reversed(stack)), "".join(f"<{t}>" for t in stack)
+        """Balances unclosed HTML tags for a split chunk, preserving opening tag attributes."""
+        from monika.core.streaming.sanitizer import balance_telegram_html_chunk
+
+        return balance_telegram_html_chunk(chunk)
 
     @staticmethod
     def _chunk_text(text: str, max_len: int = 4000, sanitize_format: bool = False, is_html: bool = False) -> list[str]:

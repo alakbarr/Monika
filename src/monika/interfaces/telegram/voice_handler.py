@@ -20,7 +20,7 @@ from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 from monika.interfaces.telegram.command_router import CommandRouter
-from monika.interfaces.telegram.controllers.common import track_task
+from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, track_task
 from monika.interfaces.telegram.voice_transcribe import transcribe_audio_bytes
 
 logger = logging.getLogger("TradingAgent.VoiceHandler")
@@ -56,7 +56,7 @@ class VoiceHandler:
 
         status_msg = None
         try:
-            status_msg = await update.message.reply_text("[PROSES] Mentranskripsikan rekaman suara...")
+            status_msg = await update.message.reply_text("Transcribing voice message...")
         except Exception as e:
             logger.debug(f"[VoiceHandler] Failed to send initial transcribing message: {e}")
 
@@ -69,7 +69,7 @@ class VoiceHandler:
             transcript = await self._transcribe(bytes(audio_bytes), mime_type=mime_type)
             if not transcript or not transcript.strip():
                 if status_msg:
-                    await status_msg.edit_text("[GAGAL] Tidak dapat mengenali suara dalam pesan audio.")
+                    await status_msg.edit_text("Unable to recognize speech in the voice message.")
                 return
 
             transcript = transcript.strip()
@@ -79,7 +79,7 @@ class VoiceHandler:
             if proposal.is_trade_command:
                 if proposal.error:
                     if status_msg:
-                        await status_msg.edit_text(f'[SUARA] "{transcript}"\n\n[PERINGATAN] {proposal.error}')
+                        await status_msg.edit_text(f'Voice transcript: "{transcript}"\n\nWarning: {proposal.error}')
                     return
 
                 from monika.domain.risk.approval_hub import ApprovalHub
@@ -101,25 +101,25 @@ class VoiceHandler:
                 )
 
                 escaped_transcript = html.escape(transcript)
-                sl_str = f" | SL: <code>{proposal.stop_loss}</code>" if proposal.stop_loss else ""
-                tp_str = f" | TP: <code>{proposal.take_profit}</code>" if proposal.take_profit else ""
+                sl_str = f" · SL: <code>{proposal.stop_loss}</code>" if proposal.stop_loss else ""
+                tp_str = f" · TP: <code>{proposal.take_profit}</code>" if proposal.take_profit else ""
                 kb = InlineKeyboardMarkup(
                     [
                         [
                             InlineKeyboardButton(
-                                f"[EKSEKUSI] {proposal.action} {proposal.lots} {proposal.symbol}",
+                                f"Execute {proposal.action} {proposal.lots} {proposal.symbol}",
                                 callback_data=f"confirm:{req_id}",
                             ),
-                            InlineKeyboardButton("[BATALKAN]", callback_data=f"reject:{req_id}"),
+                            InlineKeyboardButton("Cancel", callback_data=f"reject:{req_id}"),
                         ]
                     ]
                 )
                 card_text = (
-                    f"<b>Perintah Suara Terdeteksi</b>\n"
-                    f'• <b>Transkrip</b>: <i>"{escaped_transcript}"</i>\n'
-                    f"• <b>Tindakan</b>: <code>{html.escape(str(proposal.action))}</code> <b>{html.escape(str(proposal.symbol))}</b>\n"
-                    f"• <b>Volume</b>: <code>{proposal.lots} Lot</code>{sl_str}{tp_str}\n\n"
-                    f"<b>Konfirmasi</b>: Tekan tombol di bawah untuk menyetujui atau membatalkan eksekusi order."
+                    f"<b>● VOICE ORDER DETECTED</b>\n"
+                    f'• <b>Transcript:</b> <i>"{escaped_transcript}"</i>\n'
+                    f"• <b>Action:</b> <code>{html.escape(str(proposal.action))}</code> <b>{html.escape(str(proposal.symbol))}</b>\n"
+                    f"• <b>Volume:</b> <code>{proposal.lots} L</code>{sl_str}{tp_str}\n\n"
+                    f"<i>Select an option below to approve or cancel order execution.</i>"
                 )
                 sent_card = (
                     await status_msg.edit_text(card_text, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -131,7 +131,7 @@ class VoiceHandler:
                     track_task(self.bot, task)
                 return
 
-            ack_text = f'[SUARA] "{transcript}"'
+            ack_text = f'Voice: "{transcript}"'
             if status_msg:
                 try:
                     await status_msg.edit_text(ack_text)
@@ -182,13 +182,17 @@ class VoiceHandler:
                 )
 
                 if not is_streaming and reply:
-                    chunks = self.bot._chunk_text(reply) if (self.bot and hasattr(self.bot, "_chunk_text")) else [reply]
-                    for chunk in chunks:
+                    formatted_reply = sanitize_telegram_html(reply)
+                    chunks = (
+                        chunk_html_for_bot(self.bot, formatted_reply)
+                        if (self.bot and hasattr(self.bot, "_chunk_text"))
+                        else [formatted_reply]
+                    )
+                    for formatted in chunks:
                         try:
-                            formatted = sanitize_telegram_html(chunk)
                             await update.message.reply_text(formatted, parse_mode=ParseMode.HTML)
                         except Exception:
-                            await update.message.reply_text(chunk)
+                            await update.message.reply_text(reply)
 
                 if hasattr(agent, "pop_pending_charts"):
                     for chart_buf in agent.pop_pending_charts():
@@ -200,8 +204,10 @@ class VoiceHandler:
                 if pending:
                     keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
                     sent_msg = await update.message.reply_text(
-                        f"*AI Mengusulkan Tindakan:*\n\n{pending.description}\n\n_Berlaku selama 90 detik._",
-                        parse_mode=ParseMode.MARKDOWN,
+                        sanitize_telegram_html(
+                            f"<b>● AI ACTION PROPOSAL</b>\n\n{pending.description}\n\n<i>Expires in 90 seconds.</i>"
+                        ),
+                        parse_mode=ParseMode.HTML,
                         reply_markup=keyboard,
                     )
                     if self.bot and hasattr(self.bot, "_monitor_pending_expiry") and sent_msg:
@@ -219,7 +225,7 @@ class VoiceHandler:
             logger.error(f"[VoiceHandler] Error handling voice memo: {e}", exc_info=True)
             if status_msg:
                 try:
-                    await status_msg.edit_text(f"[GAGAL] Transkripsi gagal: {e}")
+                    await status_msg.edit_text(f"Transcription failed: {e}")
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
 

@@ -32,14 +32,14 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
     await query.answer()
 
     if not bot._is_authorized(update):
-        await query.edit_message_text("[AKSES DITOLAK] Unauthorized.")
+        await query.edit_message_text("Access denied: Unauthorized.")
         return
 
     user_id = update.effective_user.id if update.effective_user else 0
     data = query.data or ""
 
     if data == "cancel":
-        await query.edit_message_text("[GAGAL] Dibatalkan.")
+        await query.edit_message_text("Action cancelled.")
         return
 
     if data.startswith("cmd:"):
@@ -50,18 +50,18 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
                 update.message = query.message
             await handler_method(update, ctx)
         else:
-            await query.edit_message_text(f"Command `/{cmd_target}` is not available via shortcut.")
+            await query.edit_message_text(f"Command /{cmd_target} is not available via shortcut.")
         return
 
     if data.startswith("closeall:confirm:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Likuidasi portofolio hanya diizinkan untuk Admin.", show_alert=True)
+            await query.answer("Access denied: Portfolio liquidation is restricted to Admins.", show_alert=True)
             return
         ok, _stored, err = consume_nonce(bot, data.split(":", 2)[2], user_id)
         if not ok:
             await query.edit_message_text(err)
             return
-        await query.edit_message_text("[DARURAT] Memproses likuidasi seluruh posisi terbuka...")
+        await query.edit_message_text("Closing all open positions...")
         if bot.execution_service:
             if hasattr(bot.execution_service, "close_all_positions"):
                 result = await bot.execution_service.close_all_positions(comment="TG:CloseAll")
@@ -70,15 +70,15 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
             else:
                 result = {"status": "error", "message": "Method close_all_positions not available"}
             await query.edit_message_text(
-                f"[BERHASIL] Close All Selesai: {result.get('closed', 0)}/{result.get('total', 0)} posisi ditutup."
+                f"Close All complete: {result.get('closed', 0)}/{result.get('total', 0)} position(s) closed."
             )
         else:
-            await query.edit_message_text("[PERINGATAN] ExecutionService tidak terhubung.")
+            await query.edit_message_text("ExecutionService is not connected.")
         return
 
     if data.startswith("unsuspend_all:confirm:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Unsuspend hanya diizinkan untuk Admin.", show_alert=True)
+            await query.answer("Access denied: Unsuspend is restricted to Admins.", show_alert=True)
             return
         ok, _stored, err = consume_nonce(bot, data.split(":", 2)[2], user_id)
         if not ok:
@@ -88,14 +88,14 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
 
         cleared = await TelegramCommandService.unsuspend_all(settings=bot.settings)
         if cleared:
-            await query.edit_message_text(f"[ OK ] Berhasil membuka blokir semua simbol: {', '.join(cleared)}")
+            await query.edit_message_text(f"Lifted trading suspensions for all symbols: {', '.join(cleared)}")
         else:
-            await query.edit_message_text("[ INFO ] Tidak ada simbol yang sedang tersuspensi.")
+            await query.edit_message_text("No symbols are currently suspended.")
         return
 
     if data.startswith("profile:confirm:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Profil strategi hanya diizinkan untuk Admin.", show_alert=True)
+            await query.answer("Access denied: Strategy profile changes are restricted to Admins.", show_alert=True)
             return
         ok, stored, err = consume_nonce(bot, data.split(":", 2)[2], user_id)
         if not ok or stored is None:
@@ -135,13 +135,13 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
         )
         eff_dm = dm_override or updated_settings.get("trading", {}).get("decision_mode", "quant_profile")
         await query.edit_message_text(
-            f"[BERHASIL] Profil strategi `{profile_id}` diterapkan (mode=`{eff_dm}`, paper/live preserved, reloaded={reloaded})."
+            f"Strategy profile '{profile_id}' applied (mode={eff_dm}, paper/live preserved, reloaded={reloaded})."
         )
         return
 
     if data.startswith("override:confirm:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Override risiko hanya diizinkan untuk Admin.", show_alert=True)
+            await query.answer("Access denied: Risk overrides are restricted to Admins.", show_alert=True)
             return
         ok, stored, err = consume_nonce(bot, data.split(":", 2)[2], user_id)
         if not ok or stored is None:
@@ -159,10 +159,10 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
                 reset=(param == "reset"),
             )
         except Exception as val_err:
-            await query.edit_message_text(f"[GAGAL] Override ditolak: {val_err}")
+            await query.edit_message_text(f"Override rejected: {val_err}")
             return
         await query.edit_message_text(
-            f"[BERHASIL] Risk parameter override applied & hot-reloaded: {updated_fields if param != 'reset' else 'RESET ALL'}"
+            f"Risk parameter override applied and hot-reloaded: {updated_fields if param != 'reset' else 'RESET ALL'}"
         )
         return
 
@@ -172,33 +172,31 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
 
     if data.startswith("fallback:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Fallback approval only permitted for Admin.", show_alert=True)
+            await query.answer("Access denied: Fallback approval is restricted to Admins.", show_alert=True)
             return
         parts = data.split(":")
         action = parts[1]
         fallback_id = parts[2] if len(parts) >= 3 else None
         if not hasattr(bot, "_fallback_events") or fallback_id not in bot._fallback_events:
-            await query.edit_message_text("[PERINGATAN] Request fallback ini sudah kedaluwarsa atau dijawab.")
+            await query.edit_message_text("This fallback request has expired or was already answered.")
             return
         tg_event = bot._fallback_events[fallback_id]
         tg_result = bot._fallback_results[fallback_id]
         if tg_event.is_set():
-            await query.edit_message_text(
-                "[PERINGATAN] Request fallback ini sudah kedaluwarsa atau dijawab dari terminal."
-            )
+            await query.edit_message_text("This fallback request has expired or was answered from the terminal.")
             return
         if action == "once":
             tg_result["approved"] = True
             tg_result["always"] = False
-            await query.edit_message_text("[BERHASIL] Fallback disetujui (1 Siklus).")
+            await query.edit_message_text("Fallback approved (this cycle only).")
         elif action == "always":
             tg_result["approved"] = True
             tg_result["always"] = True
-            await query.edit_message_text("[BERHASIL] Fallback disetujui (Seterusnya).")
+            await query.edit_message_text("Fallback approved permanently.")
         elif action == "reject":
             tg_result["approved"] = False
             tg_result["always"] = False
-            await query.edit_message_text("[GAGAL] Fallback ditolak.")
+            await query.edit_message_text("Fallback declined.")
         tg_event.set()
         bot._fallback_events.pop(fallback_id, None)
         bot._fallback_results.pop(fallback_id, None)
@@ -206,7 +204,7 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
 
     if data.startswith("pause:confirm"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Pause command only permitted for Admin.", show_alert=True)
+            await query.answer("Access denied: Pause command is restricted to Admins.", show_alert=True)
             return
         parts = data.split(":")
         nonce = parts[2] if len(parts) >= 3 else ""
@@ -225,15 +223,13 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
             reason=reason,
             duration_hours=duration_hours,
         )
-        dur_msg = f"\nDurasi: {duration_desc} (auto-unpause aktif)" if duration_desc else ""
-        await query.edit_message_text(
-            f"[DIJEDA] *Trading berhasil dijeda.*\nAlasan: {html.escape(str(reason))}{dur_msg}"
-        )
+        dur_msg = f"\nDuration: {duration_desc} (auto-resume active)" if duration_desc else ""
+        await query.edit_message_text(f"Trading paused.\nReason: {html.escape(str(reason))}{dur_msg}")
         return
 
     if data.startswith("killswitch:confirm"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Kill Switch only permitted for Admin.", show_alert=True)
+            await query.answer("Access denied: Kill Switch is restricted to Admins.", show_alert=True)
             return
         parts = data.split(":")
         nonce = parts[2] if len(parts) >= 3 else ""
@@ -241,18 +237,16 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
         if not ok:
             await query.edit_message_text(err)
             return
-        await query.edit_message_text("[MEMPROSES] Menjalankan kill switch...")
+        await query.edit_message_text("Executing emergency kill switch...")
         from monika.application.services.telegram_command_service import TelegramCommandService
 
         result = await TelegramCommandService.trigger_emergency_kill_callback(bot.execution_service)
         if result is not None:
             await query.edit_message_text(
-                f"[BERHENTI] *Kill switch selesai.*\nDitutup: {result['closed']}/{result['total']} posisi"
+                f"Kill switch complete.\nClosed: {result['closed']}/{result['total']} position(s)."
             )
         else:
-            await query.edit_message_text(
-                "[BERHENTI] Kill switch diaktifkan di database. ExecutionService tidak terhubung."
-            )
+            await query.edit_message_text("Kill switch latched in database. ExecutionService is not connected.")
         return
 
     if await handle_position_callback(bot, update, query, data):
@@ -265,4 +259,4 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
     if await handle_trade_action_callback(bot, update, query, user_id, data):
         return
 
-    await query.edit_message_text("[?] Callback tidak dikenali.")
+    await query.edit_message_text("Unrecognized callback action.")

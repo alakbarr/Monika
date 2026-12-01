@@ -5,6 +5,7 @@ Account Inspection, Background Tasks, Audit Trail, Tearsheet, and Weekly Report 
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 from typing import Any
 
@@ -12,11 +13,14 @@ from telegram import Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
+from monika.core.streaming.markup_sanitizer import render_unicode_table, sanitize_telegram_html
+from monika.interfaces.telegram.controllers.common import chunk_html_for_bot
+
 logger = logging.getLogger(__name__)
 
 
 async def cmd_account(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Menampilkan detail balance, equity, margin, free margin, margin level (/account)."""
+    """Display MT5 balance, equity, margin, free margin, and margin level (/account)."""
     if not update.message:
         return
     if not bot._is_authorized(update):
@@ -24,13 +28,13 @@ async def cmd_account(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
     await update.message.chat.send_action(ChatAction.TYPING)
 
     if not bot.execution_service or not hasattr(bot.execution_service, "mt5"):
-        await update.message.reply_text("[PERINGATAN] MT5 Client tidak terhubung.")
+        await update.message.reply_text("MT5 client is not connected.")
         return
 
     try:
         acc = await bot.execution_service.mt5.get_account_info()
         if not acc:
-            await update.message.reply_text("[PERINGATAN] Gagal mengambil informasi akun MT5.")
+            await update.message.reply_text("Failed to fetch MT5 account information.")
             return
 
         login = acc.get("login", "-")
@@ -44,31 +48,33 @@ async def cmd_account(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         leverage = acc.get("leverage", 1)
 
         health = (
-            "[AKTIF] SEHAT"
+            "● HEALTHY"
             if margin_level == 0 or margin_level >= 300
-            else ("[WASPADA] PERHATIAN" if margin_level >= 200 else "[KRITIS] KRITIS")
+            else ("▲ CAUTION" if margin_level >= 200 else "▼ CRITICAL")
         )
 
-        text = (
-            f"[BANK] *DETAIL AKUN MT5*\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"• *Login:* `{login}` ({server})\n"
-            f"• *Currency:* `{currency}` | *Leverage:* `1:{leverage}`\n\n"
-            f"• *Balance:* `${balance:,.2f}`\n"
-            f"• *Equity:* `${equity:,.2f}`\n"
-            f"• *Margin Terpakai:* `${margin:,.2f}`\n"
-            f"• *Free Margin:* `${free_margin:,.2f}`\n"
-            f"• *Margin Level:* `{margin_level:.1f}%` [{health}]\n"
-            f"━━━━━━━━━━━━━━━━━━━━"
+        table = render_unicode_table(
+            ["Account Metric", "Value"],
+            [
+                ["Login", f"{login} ({server})"],
+                ["Currency / Lev", f"{currency} · 1:{leverage}"],
+                ["Balance", f"${balance:,.2f}"],
+                ["Equity", f"${equity:,.2f}"],
+                ["Used Margin", f"${margin:,.2f}"],
+                ["Free Margin", f"${free_margin:,.2f}"],
+                ["Margin Level", f"{margin_level:.1f}% ({health})"],
+            ],
+            align=["l", "r"],
         )
-        await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+        text = f"<b>● MT5 ACCOUNT OVERVIEW</b>\n<pre>{html.escape(table)}</pre>"
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML)
     except Exception as e:
         logger.error(f"Error handling /account: {e}", exc_info=True)
-        await update.message.reply_text(f"[GAGAL] Error: {e}")
+        await update.message.reply_text(f"Error retrieving account details: {e}")
 
 
 async def cmd_tasks(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Menampilkan tabel status background worker / monitors (/tasks)."""
+    """Display status table of background workers and monitors (/tasks)."""
     if not update.message:
         return
     if not bot._is_authorized(update):
@@ -79,14 +85,14 @@ async def cmd_tasks(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         from monika.application.agent.task_registry import TaskRegistry
 
         table_md = TaskRegistry.get_formatted_status_table(getattr(bot, "task_registry", None))
-        await update.message.reply_text(table_md, parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text(sanitize_telegram_html(table_md), parse_mode=ParseMode.HTML)
     except Exception as e:
         logger.error(f"Error handling /tasks: {e}", exc_info=True)
-        await update.message.reply_text(f"[GAGAL] Error mengambil status background tasks: {e}")
+        await update.message.reply_text(f"Error retrieving background task status: {e}")
 
 
 async def cmd_audit(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Jejak audit penalaran trade dan event lifecycle."""
+    """Inspect trade reasoning audit trail and lifecycle events (/audit)."""
     if not update.message:
         return
     if not bot._is_authorized(update):
@@ -99,41 +105,48 @@ async def cmd_audit(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
 
     if ticket_arg:
         if not audit_data["found"]:
-            await update.message.reply_text(f"[GAGAL] Posisi dengan ticket *#{ticket_arg}* tidak ditemukan.")
+            await update.message.reply_text(
+                f"Position with ticket <b>#{ticket_arg}</b> was not found.", parse_mode=ParseMode.HTML
+            )
             return
         pos = audit_data["pos"]
         analysis = audit_data["analysis"]
-        lines = [
-            f"[LOG] *Audit Trail — Ticket #{ticket_arg}*",
-            f"• Simbol: `{pos.symbol}` | Side: `{pos.direction}` | Lot: `{pos.volume}`",
-            f"• Entry: `{pos.entry_price}` | SL: `{pos.sl}` | TP: `{pos.tp}`",
-            f"• Status: `{pos.status}` | PnL: `${pos.pnl:,.2f}`"
-            if pos.pnl is not None
-            else f"• Status: `{pos.status}`",
-            f"• Waktu Buka: `{pos.opened_at.strftime('%Y-%m-%d %H:%M:%S UTC')}`" if pos.opened_at else "",
+        pnl_fmt = f"+${pos.pnl:,.2f}" if (pos.pnl is not None and pos.pnl >= 0) else f"-${abs(pos.pnl or 0):,.2f}"
+        rows = [
+            ["Symbol / Side", f"{pos.symbol} {pos.direction} ({pos.volume}L)"],
+            ["Entry / SL / TP", f"{pos.entry_price} / {pos.sl} / {pos.tp}"],
+            ["Status", f"{pos.status} ({pnl_fmt})" if pos.pnl is not None else str(pos.status)],
+            ["Opened UTC", pos.opened_at.strftime("%Y-%m-%d %H:%M:%S UTC") if pos.opened_at else "N/A"],
         ]
+        table = render_unicode_table(["Field", "Detail"], rows, align=["l", "r"])
+        lines = [f"<b>● AUDIT TRAIL · TICKET #{ticket_arg}</b>", f"<pre>{html.escape(table)}</pre>"]
         if analysis:
-            lines.extend(
-                [
-                    "\n[KEYAKINAN] *AI Reasoning:*",
-                    f"• Confluence Score: `{analysis.confluence_score}`",
-                    f"• Confidence: `{analysis.confidence:.0%}`",
-                    f"• Regime: `{analysis.market_regime_at_analysis or 'N/A'}`",
-                    f"• Rasional: _{analysis.rationale[:250]}..._" if analysis.rationale else "",
-                ]
+            lines.append("\n<b>AI Reasoning</b>")
+            lines.append(
+                f"• Confluence: <code>{analysis.confluence_score}</code> · Confidence: <code>{analysis.confidence:.0%}</code> · "
+                f"Regime: <code>{html.escape(str(analysis.market_regime_at_analysis or 'N/A'))}</code>"
             )
-        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+            rationale_txt = f"{analysis.rationale[:250]}..." if analysis.rationale else "N/A"
+            lines.append(f"<blockquote>{html.escape(rationale_txt)}</blockquote>")
+        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
     else:
         positions = audit_data.get("positions", [])
         if not positions:
-            await update.message.reply_text("[INFORMASI] Belum ada riwayat posisi untuk diaudit.")
+            await update.message.reply_text("No position history is available for audit yet.")
             return
-        lines = ["[LOG] *Audit 5 Posisi Terakhir:*"]
+        rows = []
         for p in positions:
             pnl_str = f"+${p.pnl:,.2f}" if p.pnl and p.pnl >= 0 else f"-${abs(p.pnl or 0):,.2f}"
-            lines.append(f"• `#{p.mt5_ticket or p.id}` {p.symbol} {p.direction} {p.volume}L — {p.status} ({pnl_str})")
-        lines.append("\nKetik `/audit <ticket>` untuk detail lengkap satu posisi.")
-        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+            rows.append(
+                [f"#{p.mt5_ticket or p.id}", f"{p.symbol} {p.direction}", f"{p.volume}L", str(p.status), pnl_str]
+            )
+        table = render_unicode_table(["Ticket", "Asset", "Vol", "Status", "PnL"], rows, align=["l", "l", "r", "l", "r"])
+        text = (
+            f"<b>● RECENT POSITION AUDIT (LAST 5)</b>\n"
+            f"<pre>{html.escape(table)}</pre>\n"
+            "<i>Use <code>/audit &lt;ticket&gt;</code> for full trade reasoning.</i>"
+        )
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML)
 
 
 async def cmd_tearsheet(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -156,11 +169,11 @@ async def cmd_tearsheet(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
     try:
         trades = await TelegramCommandService.get_tearsheet_trades(days=days)
         if not trades:
-            await update.message.reply_text(f"[INFORMASI] Belum ada trade closed dalam {days} hari terakhir.")
+            await update.message.reply_text(f"No closed trades recorded in the last {days} days.")
             return
 
         tearsheet = QuantTearsheetGenerator.generate_from_trades(trades)
-        html_text = tearsheet.to_telegram_html()
+        html_text = sanitize_telegram_html(tearsheet.to_telegram_html())
         for chunk in bot._chunk_text(html_text, is_html=True):
             await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)
 
@@ -179,12 +192,12 @@ async def cmd_tearsheet(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
                 save_to_disk=False,
             )
             chart_buf.seek(0)
-            await update.message.reply_photo(photo=chart_buf, caption=f"📈 Equity Curve & Drawdown Profile ({days}D)")
+            await update.message.reply_photo(photo=chart_buf, caption=f"Equity Curve & Drawdown Profile ({days}D)")
         except Exception as chart_err:
             logger.debug(f"Equity chart generation omitted: {chart_err}")
     except Exception as e:
         logger.error(f"Error executing /tearsheet: {e}")
-        await update.message.reply_text(f"[GAGAL] Error generating tearsheet: {e}")
+        await update.message.reply_text(f"Error generating tearsheet: {e}")
 
 
 async def cmd_report(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -193,6 +206,6 @@ async def cmd_report(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
-    text = await bot._build_weekly_report()
-    for chunk in bot._chunk_text(text):
-        await update.message.reply_text(chunk, parse_mode=ParseMode.MARKDOWN)
+    text = sanitize_telegram_html(await bot._build_weekly_report())
+    for chunk in chunk_html_for_bot(bot, text):
+        await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)

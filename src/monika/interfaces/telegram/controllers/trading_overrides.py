@@ -32,14 +32,14 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         return
     if not ctx.args or len(ctx.args) < 2:
         help_text = (
-            "[KONFIGURASI] *Penggunaan /override:*\n"
-            "• `/override max_risk <0.1-5.0>` — Risk per trade (%)\n"
-            "• `/override max_daily_dd <0.5-20.0>` — Max daily drawdown (%)\n"
-            "• `/override max_positions <1-20>` — Max concurrent positions\n"
-            "• `/override auto_execute <true|false>` — Auto execution mode\n"
-            "• `/override reset` — Reset semua override"
+            "<b>● /override USAGE</b>\n"
+            "• <code>/override max_risk &lt;0.1-5.0&gt;</code> — Risk per trade (%)\n"
+            "• <code>/override max_daily_dd &lt;0.5-20.0&gt;</code> — Max daily drawdown (%)\n"
+            "• <code>/override max_positions &lt;1-20&gt;</code> — Max concurrent positions\n"
+            "• <code>/override auto_execute &lt;true|false&gt;</code> — Auto execution mode\n"
+            "• <code>/override reset</code> — Reset all overrides"
         )
-        await update.message.reply_text(help_text, parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text(help_text, parse_mode=ParseMode.HTML)
         return
 
     param = ctx.args[0].lower().strip()
@@ -76,11 +76,15 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             )
         except Exception as val_err:
             await update.message.reply_text(
-                f"[GAGAL] Nilai tidak valid atau di luar batas aman untuk `{param}`: {val_err}"
+                f"Invalid or unsafe value for <code>{html.escape(param)}</code>: {html.escape(str(val_err))}",
+                parse_mode=ParseMode.HTML,
             )
             return
     else:
-        await update.message.reply_text(f"[GAGAL] Parameter `{param}` tidak dikenali. Ketik `/override` untuk opsi.")
+        await update.message.reply_text(
+            f"Unknown parameter <code>{html.escape(param)}</code>. Type <code>/override</code> for options.",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     uid = update.effective_user.id if update.effective_user else 0
@@ -93,17 +97,19 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         keyboard = InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("[ CONFIRM OVERRIDE ]", callback_data=f"override:confirm:{nonce}"),
-                    InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
+                    InlineKeyboardButton("Confirm Override", callback_data=f"override:confirm:{nonce}"),
+                    InlineKeyboardButton("Cancel", callback_data="cancel"),
                 ]
             ]
         )
+        fields_repr = html.escape(str(updated_fields if param != "reset" else "RESET ALL"))
         await update.message.reply_text(
-            f"[KONFIGURASI] *CONFIRMATION REQUIRED: RISK OVERRIDE*\n\n"
-            f"Parameter: `{param}`\nNew Value: `{val_str}`\n"
-            f"Fields: `{updated_fields if param != 'reset' else 'RESET ALL'}`\n\n"
+            f"<b>▲ CONFIRMATION REQUIRED · RISK OVERRIDE</b>\n\n"
+            f"• Parameter: <code>{html.escape(param)}</code>\n"
+            f"• New Value: <code>{html.escape(val_str)}</code>\n"
+            f"• Fields: <code>{fields_repr}</code>\n\n"
             "Apply this dynamic risk parameter change?",
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
         return
@@ -127,8 +133,8 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
     await update.message.reply_text(
-        f"[BERHASIL] *Risk Override Diterapkan:*\n`{json.dumps(current_cfg, indent=2)}`",
-        parse_mode=ParseMode.MARKDOWN,
+        f"<b>● RISK OVERRIDE APPLIED</b>\n<pre>{html.escape(json.dumps(current_cfg, indent=2))}</pre>",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -136,7 +142,7 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
 async def cmd_run(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
-    await update.message.reply_text("[SINKRONISASI] Menjalankan siklus analisis manual...")
+    await update.message.reply_text("Running manual analysis cycle...")
     if bot.cycle_scheduler:
         coro = (
             bot._run_cycle_and_notify(update)
@@ -145,7 +151,7 @@ async def cmd_run(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         )
         track_task(bot, asyncio.create_task(coro))
     else:
-        await update.message.reply_text("[PERINGATAN] Scheduler tidak terhubung.")
+        await update.message.reply_text("Scheduler is not connected.")
 
 
 async def run_cycle_and_notify(bot: Any, update: Update) -> None:
@@ -154,16 +160,16 @@ async def run_cycle_and_notify(bot: Any, update: Update) -> None:
     try:
         summary = await bot.cycle_scheduler.run_once(forced=True)
         pa = summary.get("per_asset", {})
-        lines = ["[BERHASIL] *Siklus analisis selesai*"]
+        lines = ["<b>● ANALYSIS CYCLE COMPLETE</b>"]
         for sym, r in pa.items():
             decision = (r.get("decision") or "N/A").upper()
             conf = r.get("confidence") or 0
-            lines.append(f"  {sym}: `{decision}` ({conf:.0%})")
-        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+            lines.append(f"• {html.escape(str(sym))}: <code>{html.escape(decision)}</code> ({conf:.0%})")
+        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        await update.message.reply_text(f"[GAGAL] Siklus gagal: {e}")
+        await update.message.reply_text(f"Cycle execution failed: {e}")
 
 
 @authorized_admin_only
@@ -173,8 +179,8 @@ async def cmd_steer(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         return
     if not ctx.args or len(ctx.args) < 2:
         await update.message.reply_text(
-            "Usage: `/steer <symbol> <instruction>`\nContoh: `/steer EURUSD prioritize bearish sweep reclaim`",
-            parse_mode=ParseMode.MARKDOWN,
+            "Usage: <code>/steer &lt;symbol&gt; &lt;instruction&gt;</code>\nExample: <code>/steer EURUSD prioritize bearish sweep reclaim</code>",
+            parse_mode=ParseMode.HTML,
         )
         return
 
@@ -189,15 +195,15 @@ async def cmd_steer(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         directive_id = f"{directive.get('symbol', symbol)}@{int(float(directive.get('timestamp', 0)))}"
         await update.message.reply_text(
             sanitize_telegram_html(
-                f"🧭 <b>Steer Directive Dispatched</b>\n"
-                f"• Symbol: <code>{symbol}</code>\n"
-                f"• ID: <code>{directive_id}</code>\n"
-                f"• Instruction: <i>{instruction}</i>"
+                f"<b>● STEER DIRECTIVE DISPATCHED</b>\n"
+                f"• Symbol: <code>{html.escape(symbol)}</code>\n"
+                f"• ID: <code>{html.escape(directive_id)}</code>\n"
+                f"• Instruction: <i>{html.escape(instruction)}</i>"
             ),
             parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
-        await update.message.reply_text(f"[GAGAL] Steer dispatch error: {exc}")
+        await update.message.reply_text(f"Steer dispatch error: {exc}")
 
 
 async def cmd_trailing(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -220,11 +226,11 @@ async def cmd_trailing(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     ticket_str = ctx.args[0].strip().replace("#", "")
     if not ticket_str.isdigit():
         await update.message.reply_text(
-            "Penggunaan:\n"
-            "- <code>/trailing</code> : Lihat status trailing semua posisi\n"
-            "- <code>/trailing &lt;ticket&gt; &lt;trail_mult&gt; [be_mult]</code> : Atur trailing kustom\n"
-            "- <code>/trailing &lt;ticket&gt; disable</code> : Matikan trailing tiket ini\n"
-            "- <code>/trailing &lt;ticket&gt; reset</code> : Kembalikan ke default global",
+            "<b>Usage:</b>\n"
+            "• <code>/trailing</code> — View trailing status for all open positions\n"
+            "• <code>/trailing &lt;ticket&gt; &lt;trail_mult&gt; [be_mult]</code> — Set custom trailing multiples\n"
+            "• <code>/trailing &lt;ticket&gt; disable</code> — Disable trailing for this ticket\n"
+            "• <code>/trailing &lt;ticket&gt; reset</code> — Restore global default",
             parse_mode=ParseMode.HTML,
         )
         return
@@ -236,9 +242,9 @@ async def cmd_trailing(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             ticket_num=ticket_num, reset_to_default=True, actor="telegram_admin"
         )
         msg = (
-            f"[BERHASIL] Trailing override untuk tiket #{ticket_num} ({res.get('symbol', '')}) di-reset ke default global."
+            f"Trailing override for ticket #{ticket_num} ({res.get('symbol', '')}) has been reset to global defaults."
             if res.get("success")
-            else f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
+            else f"Active position with ticket #{ticket_num} was not found."
         )
         await update.message.reply_text(msg)
         return
@@ -248,9 +254,9 @@ async def cmd_trailing(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             ticket_num=ticket_num, params={"disabled": True, "enabled": False}, actor="telegram_admin"
         )
         msg = (
-            f"[BERHENTI] Trailing stop untuk tiket #{ticket_num} ({res.get('symbol', '')}) dinonaktifkan."
+            f"Trailing stop for ticket #{ticket_num} ({res.get('symbol', '')}) has been disabled."
             if res.get("success")
-            else f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan."
+            else f"Active position with ticket #{ticket_num} was not found."
         )
         await update.message.reply_text(msg)
         return
@@ -264,15 +270,16 @@ async def cmd_trailing(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             actor="telegram_admin",
         )
         if not res.get("success"):
-            await update.message.reply_text(f"[PERINGATAN] Posisi aktif dengan ticket #{ticket_num} tidak ditemukan.")
+            await update.message.reply_text(f"Active position with ticket #{ticket_num} was not found.")
             return
         await update.message.reply_text(
-            f"[BERHASIL] Trailing stop override tiket #{ticket_num} ({res.get('symbol', '')}) aktif:\n"
-            f"- Trail ATR Multiple: `{trail_val}x`\n- Breakeven ATR Multiple: `{be_val}x`",
-            parse_mode=ParseMode.MARKDOWN,
+            f"<b>● TRAILING OVERRIDE ACTIVE · #{ticket_num} ({html.escape(str(res.get('symbol', '')))})</b>\n"
+            f"• Trail ATR Multiple: <code>{trail_val}x</code>\n"
+            f"• Breakeven ATR Multiple: <code>{be_val}x</code>",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as err:
         await update.message.reply_text(
-            f"[PERINGATAN] Nilai trailing '{html.escape(arg_action)}' tidak valid atau di luar batas aman: {html.escape(str(err))}",
+            f"Invalid or unsafe trailing value '{html.escape(arg_action)}': {html.escape(str(err))}",
             parse_mode=ParseMode.HTML,
         )

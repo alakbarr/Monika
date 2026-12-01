@@ -4,6 +4,7 @@ Operator Administration, Counterfactual, Chat Export, Backup, Playbooks, and Cro
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import logging
@@ -13,6 +14,7 @@ from telegram import Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
+from monika.core.streaming.markup_sanitizer import render_unicode_table, sanitize_telegram_html
 from monika.interfaces.telegram.controllers.common import authorized_admin_only
 
 logger = logging.getLogger(__name__)
@@ -39,8 +41,9 @@ async def cmd_counterfactual(bot: Any, update: Update, ctx: ContextTypes.DEFAULT
     args = ctx.args or []
     if not args or not args[0].isdigit():
         await update.message.reply_text(
-            "Usage: `/counterfactual <trade_id> [sl_pips_delta] [tp_pips_delta]`\nContoh: `/counterfactual 123 10.0` (simulasi jika SL 10 pips lebih lebar)",
-            parse_mode=ParseMode.MARKDOWN,
+            "Usage: <code>/counterfactual &lt;trade_id&gt; [sl_pips_delta] [tp_pips_delta]</code>\n"
+            "Example: <code>/counterfactual 123 10.0</code> (simulate widening SL by 10 pips)",
+            parse_mode=ParseMode.HTML,
         )
         return
     try:
@@ -51,34 +54,39 @@ async def cmd_counterfactual(bot: Any, update: Update, ctx: ContextTypes.DEFAULT
 
         res = await TelegramCommandService.simulate_counterfactual(trade_id, sl_delta, tp_delta)
         if res.get("status") == "error":
-            await update.message.reply_text(f"[GAGAL] {res.get('message')}")
+            await update.message.reply_text(f"Counterfactual error: {res.get('message')}")
             return
         orig = res.get("original", {})
         cf = res.get("counterfactual", {})
         cf_pnl_diff = cf.get("pnl_diff")
-        pnl_icon = "[AKTIF]" if (cf_pnl_diff is not None and cf_pnl_diff >= 0) else "[KRITIS]"
         orig_pnl = f"${orig['pnl']:.2f}" if orig.get("pnl") is not None else "N/A"
         est_pnl = f"${cf['estimated_pnl']:.2f}" if cf.get("estimated_pnl") is not None else "N/A"
-        pnl_diff = f"{pnl_icon} `${cf_pnl_diff:+.2f}`" if cf_pnl_diff is not None else "N/A"
-        msg = (
-            f"[RISET] *Counterfactual Replay: Trade #{trade_id} ({res.get('symbol')} {res.get('direction')})*\n"
-            f"Entry: `{res.get('entry_price')}`\n\n"
-            f"[LAPORAN] *Hasil Asli:*\n"
-            f"• SL: `{orig.get('stop_loss')}` | TP: `{orig.get('take_profit')}`\n"
-            f"• Exit Reason: `{orig.get('exit_reason')}`\n"
-            f"• Realized PnL: `{orig_pnl}`\n\n"
-            f"[UJI COBA] *Skenario Counterfactual (SL +{sl_delta} pips):*\n"
-            f"• New SL: `{cf.get('new_stop_loss')}`\n"
-            f"• Survived SL: `{'YA' if cf.get('survived_sl') else 'TIDAK'}`\n"
-            f"• Outcome: `{cf.get('outcome')}`\n"
-            f"• Est. PnL: `{est_pnl}`\n"
-            f"• PnL Delta: {pnl_diff}\n\n"
-            f"[CATATAN] *Catatan:* {res.get('notes')}"
+        pnl_diff = (
+            (f"+${cf_pnl_diff:.2f}" if cf_pnl_diff >= 0 else f"-${abs(cf_pnl_diff):.2f}")
+            if cf_pnl_diff is not None
+            else "N/A"
         )
-        await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+        table = render_unicode_table(
+            ["Metric", "Original", f"SL +{sl_delta:g}p"],
+            [
+                ["Stop Loss", str(orig.get("stop_loss")), str(cf.get("new_stop_loss"))],
+                ["Outcome", str(orig.get("exit_reason")), str(cf.get("outcome"))],
+                ["PnL", orig_pnl, est_pnl],
+                ["Delta / Survived", "-", f"{pnl_diff} ({'YES' if cf.get('survived_sl') else 'NO'})"],
+            ],
+            align=["l", "r", "r"],
+        )
+        msg = (
+            f"<b>● COUNTERFACTUAL REPLAY · TRADE #{trade_id} "
+            f"({html.escape(str(res.get('symbol')))} {html.escape(str(res.get('direction')))})</b>\n"
+            f"Entry: <code>{res.get('entry_price')}</code>\n"
+            f"<pre>{html.escape(table)}</pre>\n"
+            f"<i>Notes: {html.escape(str(res.get('notes') or ''))}</i>"
+        )
+        await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
     except Exception as e:
         logger.error(f"Counterfactual command error: {e}", exc_info=True)
-        await update.message.reply_text(f"[ERROR] Gagal menjalankan counterfactual: {e}")
+        await update.message.reply_text(f"Failed to run counterfactual simulation: {e}")
 
 
 async def cmd_chronicle(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -95,8 +103,8 @@ async def cmd_chronicle(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
             year = int(args[1])
         except ValueError:
             await update.message.reply_text(
-                f"[ERROR] Format tahun '{args[1]}' tidak valid. Gunakan angka tahun, contoh: `/chronicle Jan 2026`",
-                parse_mode=ParseMode.MARKDOWN,
+                f"Invalid year format '{html.escape(args[1])}'. Example: <code>/chronicle Jan 2026</code>",
+                parse_mode=ParseMode.HTML,
             )
             return
     from monika.application.analysis.tools.handlers.trade_intel import handle_get_market_chronicle
@@ -104,19 +112,17 @@ async def cmd_chronicle(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
     res = await handle_get_market_chronicle({"month": month, "year": year or 2026, "limit": 10})
     chronicles = res.get("chronicles", [])
     if not chronicles:
-        await update.message.reply_text(
-            f"[LOG] Tidak ada catatan chronicle untuk periode {month or 'terkini'} {year or ''}."
-        )
+        await update.message.reply_text(f"No chronicle entries found for {month or 'recent'} {year or ''}.")
         return
-    lines = [f"[LOG] *Market Chronicle ({month or 'Terkini'} {year or res.get('year')}):*\n"]
+    lines = [f"<b>● MARKET CHRONICLE ({html.escape(str(month or 'Recent'))} {year or res.get('year')})</b>\n"]
     for c in chronicles[:8]:
-        dt = str(c.get("event_date", ""))[:10]
-        cat = str(c.get("category", "")).upper()
-        hl = c.get("headline", "")
-        lines.append(f"• `[{dt}]` *[{cat}]* {hl}")
+        dt = html.escape(str(c.get("event_date", ""))[:10])
+        cat = html.escape(str(c.get("category", "")).upper())
+        hl = html.escape(str(c.get("headline", "")))
+        lines.append(f"• <code>[{dt}]</code> <b>[{cat}]</b> {hl}")
         if c.get("narrative"):
-            lines.append(f"  _{c.get('narrative')[:120]}..._\n")
-    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+            lines.append(f"  <i>{html.escape(str(c.get('narrative'))[:120])}...</i>\n")
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
 async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -139,7 +145,7 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
 
     msgs = await TelegramCommandService.export_user_chat(user_id, limit)
     if not msgs:
-        await update.message.reply_text("Tidak ada riwayat percakapan untuk diekspor.")
+        await update.message.reply_text("No conversation history available to export.")
         return
 
     sharegpt_data = ShareGptExporter.to_sharegpt_format(msgs)
@@ -148,8 +154,8 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
     doc.name = f"chat_export_{user_id}.json"
     await update.message.reply_document(
         document=doc,
-        caption=f"[KIRIM] *ShareGPT Trajectory Export* ({len(sharegpt_data)} turns)",
-        parse_mode=ParseMode.MARKDOWN,
+        caption=f"<b>ShareGPT Trajectory Export</b> ({len(sharegpt_data)} turns)",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -165,14 +171,14 @@ async def cmd_undo(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
     user_id = str(update.effective_user.id)
     deleted_turns = await TelegramCommandService.undo_user_chat(user_id)
     if deleted_turns <= 0:
-        await update.message.reply_text("Tidak ada pesan sebelumnya yang dapat di-undo.")
+        await update.message.reply_text("No previous messages available to undo.")
         return
 
     await update.message.reply_text(
-        "↩ *Percakapan Berhasil Di-Undo*\n"
-        f"• Pesan terakhir ({deleted_turns} giliran) dihapus dari memori konteks.\n"
-        "• _Catatan: Transaksi broker MT5 tetap permanen di ledger._",
-        parse_mode=ParseMode.MARKDOWN,
+        "<b>● CONVERSATION TURN UNDONE</b>\n"
+        f"• Removed the last {deleted_turns} turn(s) from conversation context.\n"
+        "• <i>Note: Executed MT5 broker transactions remain permanently recorded in the ledger.</i>",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -205,10 +211,10 @@ async def cmd_reset(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         deleted_count = await temp_agent.reset(agent_key)
 
     await update.message.reply_text(
-        "♻️ <b>Sesi Percakapan Berhasil Direset</b>\n"
-        f"• Sebanyak <b>{deleted_count}</b> pesan obrolan telah dibersihkan dari memori konteks.\n"
-        "• Seluruh pending proposal dan model state telah dikembalikan ke awal.\n"
-        "• Anda dapat memulai diskusi atau analisis baru.",
+        "<b>● CONVERSATION SESSION RESET</b>\n"
+        f"• Cleared <b>{deleted_count}</b> chat message(s) from session memory.\n"
+        "• All pending proposals and session state have been restored to defaults.\n"
+        "• You may begin a new conversation or analysis.",
         parse_mode=ParseMode.HTML,
     )
 
@@ -223,14 +229,16 @@ async def cmd_backup(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
     res = await TelegramCommandService.create_db_backup(bot.settings)
     if res.get("success"):
         text = (
-            f"[SIMPAN] *Database Backup Sukses!*\n"
-            f"• File: `{res.get('backup_file')}`\n"
-            f"• Ukuran: `{res.get('size_mb')} MB`\n"
-            f"• Waktu: `{res.get('timestamp')}`"
+            "<b>● DATABASE BACKUP COMPLETE</b>\n"
+            f"• File: <code>{html.escape(str(res.get('backup_file')))}</code>\n"
+            f"• Size: <code>{res.get('size_mb')} MB</code>\n"
+            f"• Timestamp: <code>{html.escape(str(res.get('timestamp')))}</code>"
         )
     else:
-        text = f"[GAGAL] *Database Backup Gagal:*\n`{res.get('error') or res.get('reason')}`"
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+        text = (
+            f"<b>● DATABASE BACKUP FAILED</b>\n<code>{html.escape(str(res.get('error') or res.get('reason')))}</code>"
+        )
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML)
 
 
 async def cmd_playbooks(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -240,7 +248,7 @@ async def cmd_playbooks(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
     text = await bot._build_playbooks_text()
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
 
 
 @authorized_admin_only
@@ -250,12 +258,13 @@ async def cmd_rollback(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     await update.message.chat.send_action(ChatAction.TYPING)
     if not ctx.args:
         await update.message.reply_text(
-            "Format: `/rollback <playbook_name>`\nContoh: `/rollback eurusd_trend`", parse_mode=ParseMode.MARKDOWN
+            "Usage: <code>/rollback &lt;playbook_name&gt;</code>\nExample: <code>/rollback eurusd_trend</code>",
+            parse_mode=ParseMode.HTML,
         )
         return
     name = ctx.args[0].strip()
     text = await bot._build_rollback_text(name)
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
 
 
 async def cmd_crystallized(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -265,7 +274,7 @@ async def cmd_crystallized(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_T
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
     text = await bot._build_crystallized_text()
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
 
 
 @authorized_admin_only
@@ -304,21 +313,24 @@ async def cmd_cron(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
                 logging.getLogger("monika.suppressed").debug("suppressed")
             if not jobs_data:
                 await update.message.reply_text(
-                    "[WAKTU] *Universal Cron Schedules*\n\nTidak ada jadwal cron aktif.",
-                    parse_mode=ParseMode.MARKDOWN,
+                    "<b>● UNIVERSAL CRON SCHEDULES</b>\n\nNo active cron schedules.",
+                    parse_mode=ParseMode.HTML,
                 )
                 return
-            lines = [f"[WAKTU] *Universal Cron Schedules ({len(jobs_data)} Active)*\n"]
+            lines = [f"<b>● UNIVERSAL CRON SCHEDULES ({len(jobs_data)} Active)</b>\n"]
             for j in jobs_data:
-                status = "[BERHASIL]" if j.get("enabled", True) else "[DIJEDA]"
-                desc = j.get("description") or "Cron schedule"
-                instr = str(j.get("instruction") or "")
+                status = "●" if j.get("enabled", True) else "○"
+                desc = html.escape(str(j.get("description") or "Cron schedule"))
+                instr = html.escape(str(j.get("instruction") or ""))
                 lines.append(
-                    f"{status} *{j.get('name', '')}* (`{j.get('cron_expression', '')}`)\n"
-                    f"  _{desc}_\n  Prompt: `{instr[:60]}...`\n"
+                    f"{status} <b>{html.escape(str(j.get('name', '')))}</b> "
+                    f"(<code>{html.escape(str(j.get('cron_expression', '')))}</code>)\n"
+                    f"  <i>{desc}</i>\n  Prompt: <code>{instr[:60]}...</code>\n"
                 )
-            lines.append("Gunakan `/cron add <name> <expr> <prompt>` atau `/cron remove <name>`.")
-            await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+            lines.append(
+                "Use <code>/cron add &lt;name&gt; &lt;expr&gt; &lt;prompt&gt;</code> or <code>/cron remove &lt;name&gt;</code>."
+            )
+            await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
         elif subcmd == "remove" and len(args) > 1:
             name = args[1].strip()
             res = await handle_manage_cron(
@@ -326,18 +338,16 @@ async def cmd_cron(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
             )
             if res.get("success"):
                 await update.message.reply_text(
-                    f"[BERHASIL] Jadwal cron `{name}` berhasil dihapus.", parse_mode=ParseMode.MARKDOWN
+                    f"Cron schedule <code>{html.escape(name)}</code> has been removed.", parse_mode=ParseMode.HTML
                 )
             else:
                 await update.message.reply_text(
-                    f"[GAGAL] Jadwal cron `{name}` tidak ditemukan.", parse_mode=ParseMode.MARKDOWN
+                    f"Cron schedule <code>{html.escape(name)}</code> was not found.", parse_mode=ParseMode.HTML
                 )
         elif subcmd == "add" and len(args) >= 4:
             name, expr, prompt = parse_cron_add_args(args)
             if not prompt:
-                await update.message.reply_text(
-                    "[GAGAL] Prompt instruksi cron tidak boleh kosong.", parse_mode=ParseMode.MARKDOWN
-                )
+                await update.message.reply_text("Cron instruction prompt cannot be empty.", parse_mode=ParseMode.HTML)
                 return
             res = await handle_manage_cron(
                 CronActionInput(
@@ -350,19 +360,21 @@ async def cmd_cron(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
             )
             if res.get("success"):
                 await update.message.reply_text(
-                    f"[BERHASIL] Jadwal cron `{name}` (`{expr}`) berhasil didaftarkan.",
-                    parse_mode=ParseMode.MARKDOWN,
+                    f"Cron schedule <code>{html.escape(name)}</code> (<code>{html.escape(expr)}</code>) registered.",
+                    parse_mode=ParseMode.HTML,
                 )
             else:
-                await update.message.reply_text(f"[GAGAL] {res.get('error') or 'Gagal mendaftarkan jadwal cron.'}")
+                await update.message.reply_text(
+                    f"Failed to register cron schedule: {res.get('error') or 'Unknown error'}"
+                )
         else:
             await update.message.reply_text(
-                "[WAKTU] *Penggunaan Perintah Cron*\n\n"
-                "• `/cron` atau `/cron list` : Tampilkan seluruh jadwal\n"
-                "• `/cron add <nama> <cron_expr> <prompt>` : Tambah jadwal baru\n"
-                "  _Contoh:_ `/cron add cot_scan */30 * * * * Jalankan audit COT`\n"
-                "• `/cron remove <nama>` : Hapus jadwal yang ada",
-                parse_mode=ParseMode.MARKDOWN,
+                "<b>● CRON COMMAND USAGE</b>\n\n"
+                "• <code>/cron</code> or <code>/cron list</code> — List all schedules\n"
+                "• <code>/cron add &lt;name&gt; &lt;cron_expr&gt; &lt;prompt&gt;</code> — Add a new schedule\n"
+                "  <i>Example:</i> <code>/cron add cot_scan */30 * * * * Run COT audit</code>\n"
+                "• <code>/cron remove &lt;name&gt;</code> — Remove an existing schedule",
+                parse_mode=ParseMode.HTML,
             )
     except Exception as exc:
-        await update.message.reply_text(f"[GAGAL] Error mengevaluasi perintah cron: {exc}")
+        await update.message.reply_text(f"Error evaluating cron command: {exc}")

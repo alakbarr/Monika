@@ -205,7 +205,7 @@ class OmnichannelStreamer:
 
             final_text = balance_code_fences(final_text)
             if not final_text.strip():
-                final_text = "[PERINGATAN] Tidak ada respons yang dihasilkan."
+                final_text = "No response was generated."
 
             if self._active_message is None:
                 self._active_message = await self.send_message_fn(final_text)

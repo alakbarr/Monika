@@ -35,8 +35,8 @@ async def cmd_approvals(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
             short_id = token[:6]
             kb.append(
                 [
-                    InlineKeyboardButton(f"✅ Setujui #{short_id}", callback_data=f"appr_yes:{token}"),
-                    InlineKeyboardButton(f"❌ Tolak #{short_id}", callback_data=f"appr_no:{token}"),
+                    InlineKeyboardButton(f"Approve #{short_id}", callback_data=f"appr_yes:{token}"),
+                    InlineKeyboardButton(f"Reject #{short_id}", callback_data=f"appr_no:{token}"),
                 ]
             )
         await update.message.reply_text(
@@ -46,7 +46,7 @@ async def cmd_approvals(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         )
     except Exception as e:
         await update.message.reply_text(
-            f"[GAGAL] Error memuat approvals: {html.escape(str(e))}", parse_mode=ParseMode.HTML
+            f"Error loading pending approvals: {html.escape(str(e))}", parse_mode=ParseMode.HTML
         )
 
 
@@ -56,7 +56,7 @@ async def cmd_reconcile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         return
     await update.message.chat.send_action(ChatAction.TYPING)
     text = await bot._build_reconcile_text()
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
 
 
 async def cmd_orders(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -75,12 +75,10 @@ async def cmd_orders(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         orders = []
 
     if not orders:
-        await update.message.reply_text(
-            "[ INFO ] Tidak ada pending order yang aktif di broker MT5.", parse_mode=ParseMode.HTML
-        )
+        await update.message.reply_text("No active pending orders on MT5 broker.", parse_mode=ParseMode.HTML)
         return
 
-    lines = ["📋 <b>DAFTAR PENDING ORDERS MT5</b>\n"]
+    lines = ["<b>● ACTIVE MT5 PENDING ORDERS</b>\n"]
     kb = []
     for o in orders:
         ticket = o.get("ticket")
@@ -91,16 +89,12 @@ async def cmd_orders(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         sl = o.get("sl") or "-"
         tp = o.get("tp") or "-"
         lines.append(
-            f"• <b>#{ticket}</b> | <code>{sym}</code> {direction} {vol} lot\n"
-            f"  Open: <code>{price_open}</code> | SL: <code>{sl}</code> | TP: <code>{tp}</code>"
+            f"• <b>#{ticket}</b> · <code>{sym}</code> {direction} {vol} L\n"
+            f"  Open: <code>{price_open}</code> · SL: <code>{sl}</code> · TP: <code>{tp}</code>"
         )
         if ticket:
             kb.append(
-                [
-                    InlineKeyboardButton(
-                        f"❌ Batalkan #{ticket} ({o.get('symbol', '')})", callback_data=f"cancel:{ticket}"
-                    )
-                ]
+                [InlineKeyboardButton(f"Cancel #{ticket} ({o.get('symbol', '')})", callback_data=f"cancel:{ticket}")]
             )
 
     await update.message.reply_text(
@@ -116,16 +110,16 @@ async def cmd_close(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         return
     if not ctx.args:
         await update.message.reply_text(
-            "Usage: /close <ticket> [volume|percentage%]\n"
-            "Contoh: `/close 12345` atau `/close 12345 50%` atau `/close 12345 0.05`",
-            parse_mode=ParseMode.MARKDOWN,
+            "Usage: <code>/close &lt;ticket&gt; [volume|percentage%]</code>\n"
+            "Examples: <code>/close 12345</code>, <code>/close 12345 50%</code>, or <code>/close 12345 0.05</code>",
+            parse_mode=ParseMode.HTML,
         )
         return
 
     try:
         ticket = int(ctx.args[0].replace("#", ""))
     except ValueError:
-        await update.message.reply_text("[GAGAL] Ticket harus berupa angka.")
+        await update.message.reply_text("Ticket must be a valid integer.")
         return
 
     volume: Optional[float] = None
@@ -135,10 +129,10 @@ async def cmd_close(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
             try:
                 pct_val = float(vol_arg.rstrip("%"))
             except ValueError:
-                await update.message.reply_text("[GAGAL] Format persentase partial close tidak valid (Fail-Closed).")
+                await update.message.reply_text("Invalid partial-close percentage format (fail-closed).")
                 return
             if not math.isfinite(pct_val) or pct_val <= 0.0 or pct_val > 100.0:
-                await update.message.reply_text("[GAGAL] Persentase partial close harus antara 1% dan 100%.")
+                await update.message.reply_text("Partial-close percentage must be between 1% and 100%.")
                 return
             from monika.application.services.telegram_command_service import TelegramCommandService
 
@@ -151,26 +145,24 @@ async def cmd_close(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
                     return
                 volume = float(val_or_err)
             except Exception as db_err:
-                await update.message.reply_text(
-                    f"[GAGAL] Gagal memverifikasi volume partial close (Fail-Closed): {db_err}"
-                )
+                await update.message.reply_text(f"Failed to verify partial-close volume (fail-closed): {db_err}")
                 return
         else:
             try:
                 parsed_vol = float(vol_arg)
             except ValueError:
-                await update.message.reply_text("[GAGAL] Volume harus berupa angka positif yang valid (Fail-Closed).")
+                await update.message.reply_text("Volume must be a valid positive number (fail-closed).")
                 return
             if not math.isfinite(parsed_vol) or parsed_vol <= 0.0:
-                await update.message.reply_text("[GAGAL] Volume harus bernilai finite > 0 (Fail-Closed).")
+                await update.message.reply_text("Volume must be a finite number > 0 (fail-closed).")
                 return
             volume = parsed_vol
 
     keyboard = CommandRouter.build_close_keyboard(ticket, volume=volume)
-    vol_desc = f" ({volume} lot)" if volume is not None else ""
+    vol_desc = f" ({volume} L)" if volume is not None else ""
     await update.message.reply_text(
-        f"[PERINGATAN] Konfirmasi tutup posisi *#{ticket}*{vol_desc}?",
-        parse_mode=ParseMode.MARKDOWN,
+        f"<b>▲ CONFIRM POSITION CLOSE</b>\nClose position <b>#{ticket}</b>{html.escape(vol_desc)}?",
+        parse_mode=ParseMode.HTML,
         reply_markup=keyboard,
     )
 
@@ -184,43 +176,44 @@ async def cmd_cancel(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
             try:
                 orders = await bot.execution_service.mt5.get_pending_orders()
                 if orders:
-                    lines = ["[DATA] *Daftar Pending Order:*"]
+                    lines = ["<b>● PENDING ORDERS</b>"]
                     for o in orders:
                         lines.append(
-                            f"• Ticket `#{o.get('ticket')}`: *{o.get('symbol')}* {o.get('type_str', '').upper()} "
-                            f"{o.get('volume_initial', o.get('volume'))} lot @ `{o.get('price_open')}`"
+                            f"• Ticket <code>#{o.get('ticket')}</code>: <b>{html.escape(str(o.get('symbol', '')))}</b> "
+                            f"{html.escape(str(o.get('type_str', '')).upper())} "
+                            f"{o.get('volume_initial', o.get('volume'))} L @ <code>{o.get('price_open')}</code>"
                         )
-                    lines.append("\nKetik `/cancel <ticket>` untuk membatalkan.")
-                    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
+                    lines.append("\nType <code>/cancel &lt;ticket&gt;</code> to cancel an order.")
+                    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
                     return
-                await update.message.reply_text("[INFORMASI] Tidak ada pending order yang aktif saat ini.")
+                await update.message.reply_text("No active pending orders at this time.")
                 return
             except Exception:
                 import logging as _logging
 
                 _logging.getLogger("monika.suppressed").debug("suppressed")
-        await update.message.reply_text("Penggunaan: `/cancel <ticket>`", parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text("Usage: <code>/cancel &lt;ticket&gt;</code>", parse_mode=ParseMode.HTML)
         return
 
     ticket_str = ctx.args[0].strip().replace("#", "")
     if not ticket_str.isdigit():
-        await update.message.reply_text("[GAGAL] Ticket harus berupa angka.")
+        await update.message.reply_text("Ticket must be a valid integer.")
         return
 
     ticket = int(ticket_str)
     if not bot.execution_service or not hasattr(bot.execution_service, "mt5"):
-        await update.message.reply_text("[PERINGATAN] ExecutionService MT5 tidak terhubung.")
+        await update.message.reply_text("MT5 ExecutionService is not connected.")
         return
 
     res = await bot.execution_service.mt5.cancel_order(ticket)
     if res.get("success"):
         await update.message.reply_text(
-            f"[BERHASIL] Pending order `#{ticket}` berhasil dibatalkan.", parse_mode=ParseMode.MARKDOWN
+            f"Pending order <code>#{ticket}</code> has been cancelled.", parse_mode=ParseMode.HTML
         )
     else:
         await update.message.reply_text(
-            f"[GAGAL] Gagal membatalkan order `#{ticket}`: {res.get('error', 'Unknown error')}",
-            parse_mode=ParseMode.MARKDOWN,
+            f"Failed to cancel order <code>#{ticket}</code>: {html.escape(str(res.get('error', 'Unknown error')))}",
+            parse_mode=ParseMode.HTML,
         )
 
 
@@ -229,7 +222,7 @@ async def cmd_closeall(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     if not update.message:
         return
     if not bot.execution_service:
-        await update.message.reply_text("[PERINGATAN] ExecutionService tidak terhubung.")
+        await update.message.reply_text("ExecutionService is not connected.")
         return
 
     if not ctx.args or ("-y" not in ctx.args and "--force" not in ctx.args):
@@ -238,20 +231,20 @@ async def cmd_closeall(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         keyboard = InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("[ [DARURAT] CONFIRM CLOSE ALL ]", callback_data=f"closeall:confirm:{nonce}"),
-                    InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
+                    InlineKeyboardButton("Confirm Close All", callback_data=f"closeall:confirm:{nonce}"),
+                    InlineKeyboardButton("Cancel", callback_data="cancel"),
                 ]
             ]
         )
         await update.message.reply_text(
-            "[DARURAT] *CONFIRMATION REQUIRED: CLOSE ALL POSITIONS*\n\n"
+            "<b>▲ CONFIRMATION REQUIRED · CLOSE ALL POSITIONS</b>\n\n"
             "Are you sure you want to close ALL active open positions immediately?",
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
         return
 
-    await update.message.reply_text("[DARURAT] Memproses penutupan seluruh posisi terbuka...")
+    await update.message.reply_text("Closing all open positions...")
     try:
         if hasattr(bot.execution_service, "close_all_positions"):
             result = await bot.execution_service.close_all_positions(comment="TG:CloseAll")
@@ -262,11 +255,11 @@ async def cmd_closeall(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         closed = result.get("closed", 0)
         total = result.get("total", 0)
         await update.message.reply_text(
-            f"[BERHASIL] *Close All Selesai*: {closed}/{total} posisi berhasil ditutup.",
-            parse_mode=ParseMode.MARKDOWN,
+            f"<b>● CLOSE ALL COMPLETE</b>: {closed}/{total} positions closed.",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as e:
-        await update.message.reply_text(f"[GAGAL] Gagal menutup semua posisi: {e}")
+        await update.message.reply_text(f"Failed to close all positions: {e}")
 
 
 @authorized_admin_only
@@ -279,13 +272,13 @@ async def cmd_approve(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
     try:
         analysis_id = int(ctx.args[0])
     except ValueError:
-        await update.message.reply_text("[GAGAL] analysis_id harus berupa angka.")
+        await update.message.reply_text("analysis_id must be a valid integer.")
         return
     if not bot.execution_service:
-        await update.message.reply_text("[PERINGATAN] ExecutionService tidak terhubung.")
+        await update.message.reply_text("ExecutionService is not connected.")
         return
 
-    await update.message.reply_text(f"[MEMPROSES] Mengeksekusi analisis #{analysis_id}...")
+    await update.message.reply_text(f"Executing analysis #{analysis_id}...")
     try:
         result = await bot.execution_service.execute_by_analysis_id(analysis_id)
         try:
@@ -297,9 +290,9 @@ async def cmd_approve(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             import logging as _logging
 
             _logging.getLogger("monika.suppressed").debug("suppressed")
-        await update.message.reply_text(f"[BERHASIL] {result.summary()}" if hasattr(result, "summary") else str(result))
+        await update.message.reply_text(result.summary() if hasattr(result, "summary") else str(result))
     except Exception as e:
-        await update.message.reply_text(f"[GAGAL] Gagal: {e}")
+        await update.message.reply_text(f"Execution failed: {e}")
 
 
 @authorized_admin_only
@@ -328,4 +321,4 @@ async def cmd_reject(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         str(analysis_id_str),
         description=f"Trade proposal #{analysis_id_str} REJECTED by admin via Telegram",
     )
-    await update.message.reply_text(f"[GAGAL] Analisis #{analysis_id_str} ditolak dan tidak akan dieksekusi.")
+    await update.message.reply_text(f"Analysis #{analysis_id_str} has been rejected and will not be executed.")

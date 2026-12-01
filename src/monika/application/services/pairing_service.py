@@ -155,7 +155,7 @@ class PairingManager(metaclass=ContainerSingletonMeta):
                 if now < locked_until:
                     wait_sec = max(1, int(locked_until - now))
                     return (
-                        f"[TERKUNCI] Terlalu banyak percobaan pairing gagal. Coba lagi dalam {wait_sec} detik.",
+                        f"Account temporarily locked after repeated failed pairing attempts. Try again in {wait_sec}s.",
                         "",
                     )
 
@@ -163,7 +163,7 @@ class PairingManager(metaclass=ContainerSingletonMeta):
             if existing is not None and now < existing.expires_at:
                 if existing.attempts > 0 or (now - existing.created_at) < 30.0:
                     return (
-                        "[COOLDOWN] Permintaan pairing aktif masih berlaku. Gunakan kode sebelumnya atau tunggu sebelum meminta ulang.",
+                        "An active pairing request is already pending. Use the previous code or wait before requesting a new one.",
                         "",
                     )
 
@@ -206,11 +206,11 @@ class PairingManager(metaclass=ContainerSingletonMeta):
         )
 
         user_message = (
-            "**[OTORISASI DIPERLUKAN] Pairing Authorization Required (Pemasangan Akun)**\n\n"
-            "Sistem Monika memerlukan otorisasi sebelum memproses instruksi pada channel ini.\n"
-            "Kode otorisasi (8 karakter) telah disimpan pada file out-of-band lokal server Monika.\n\n"
-            "Silakan periksa konsol/file challenge server Anda dan balas dengan format:\n"
-            "`/pair <KODE>`"
+            "<b>● PAIRING AUTHORIZATION REQUIRED</b>\n\n"
+            "Monika requires operator authorization before processing commands on this channel.\n"
+            "An 8-character one-time code has been written to the local server out-of-band challenge file.\n\n"
+            "Check the server console or challenge file and reply with:\n"
+            "<code>/pair &lt;CODE&gt;</code>"
         )
         return user_message, raw_otp
 
@@ -222,15 +222,15 @@ class PairingManager(metaclass=ContainerSingletonMeta):
             lock_entry = self._lockouts.get(key)
             if lock_entry is not None and now < lock_entry[1]:
                 wait_sec = max(1, int(lock_entry[1] - now))
-                return False, f"[TERKUNCI] Akun terkunci sementara karena percobaan gagal berulang ({wait_sec}s)."
+                return False, f"Account temporarily locked after repeated failed attempts ({wait_sec}s remaining)."
 
             req = self._pending_requests.get(key)
             if not req:
-                return False, "[GAGAL] Tidak ditemukan permintaan pairing aktif. Silakan minta kode baru."
+                return False, "No active pairing request found. Please request a new code with /pair."
 
             if now > req.expires_at:
                 self._pending_requests.pop(key, None)
-                return False, "[KEDALUWARSA] Kode pairing telah kedaluwarsa. Silakan lakukan pairing ulang."
+                return False, "Pairing code has expired. Please request a new code with /pair."
 
             req.attempts += 1
             calculated_hash = self._hash_otp(input_code, req.salt)
@@ -248,7 +248,7 @@ class PairingManager(metaclass=ContainerSingletonMeta):
                 self._lockouts.pop(key, None)
                 self._save_store()
                 logger.info("[PairingManager] Successfully authorized user %s (User: @%s)", key, req.username)
-                return True, "[BERHASIL] Pairing berhasil! Akun Anda kini telah terotorisasi sebagai operator Monika."
+                return True, "Pairing successful. Your account is now authorized as a Monika operator."
 
             remaining = req.max_attempts - req.attempts
             if remaining <= 0:
@@ -261,9 +261,9 @@ class PairingManager(metaclass=ContainerSingletonMeta):
                     key,
                     int(backoff_sec),
                 )
-                return False, "[GAGAL] Kode tidak valid. Batas percobaan habis. Permintaan dibatalkan."
+                return False, "Invalid pairing code. Maximum attempts exceeded; request cancelled."
 
-            return False, f"[GAGAL] Kode pairing tidak valid. Tersisa {remaining} kesempatan lagi."
+            return False, f"Invalid pairing code. {remaining} attempt(s) remaining."
 
     def unpair_user(self, platform: str, user_id: str) -> bool:
         key = self._make_key(platform, user_id)

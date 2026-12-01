@@ -81,4 +81,4 @@ async def test_telegram_bot_cmd_orders():
         await bot._cmd_orders(update, ctx)
         update.message.reply_text.assert_called_once()
         call_arg = update.message.reply_text.call_args[0][0]
-        assert "Tidak ada pending order" in call_arg
+        assert "No active pending orders" in call_arg

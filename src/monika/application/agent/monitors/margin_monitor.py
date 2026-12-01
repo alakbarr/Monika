@@ -77,11 +77,12 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
                         if now_ts - last_alert_time >= ALERT_COOLDOWN_SECONDS:
                             last_alert_time = now_ts
                             msg = (
-                                f"[DARURAT] **MARGIN LEVEL ALERT (MarginGuardian)**\n\n"
-                                f"[PERINGATAN] Tingkat margin akun Anda kritis: `{ml_val:.1f}%` (di bawah batas `{alert_threshold_pct:.0f}%`)!\n"
-                                f"- **Equity**: `${float(equity):,.2f}`\n"
-                                f"- **Margin Terpakai**: `${float(margin):,.2f}`\n\n"
-                                f"[CATATAN] *Saran*: Kurangi posisi terbuka atau tambahkan margin untuk menghindari Stop-Out."
+                                "<b>● CRITICAL · MARGIN LEVEL ALERT (MarginGuardian)</b>\n\n"
+                                f"Account margin level is critical: <code>{ml_val:.1f}%</code> "
+                                f"(below <code>{alert_threshold_pct:.0f}%</code> threshold).\n"
+                                f"• <b>Equity:</b> <code>${float(equity):,.2f}</code>\n"
+                                f"• <b>Used Margin:</b> <code>${float(margin):,.2f}</code>\n\n"
+                                "<i>Action: Reduce open exposure or deposit margin immediately to prevent stop-out.</i>"
                             )
                             logger.warning(
                                 f"[MarginGuardian] Critical margin level: {ml_val:.1f}% (< {alert_threshold_pct}%)"

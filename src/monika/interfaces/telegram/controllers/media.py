@@ -18,7 +18,7 @@ from telegram.ext import ContextTypes
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.interfaces.telegram.command_router import CommandRouter
-from monika.interfaces.telegram.controllers.common import track_task
+from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, track_task
 from monika.interfaces.telegram.controllers.media_vision import (
     _extract_pdf_pages_sync,
     handle_document_message,
@@ -73,23 +73,35 @@ class MediaController:
 
     @staticmethod
     async def send_chunks(bot: Any, message: Any, reply: str, user_id: int) -> None:
-        for chunk in bot._chunk_text(reply):
+        formatted_reply = sanitize_telegram_html(reply)
+        chunks = chunk_html_for_bot(bot, formatted_reply)
+        for formatted_chunk in chunks:
             try:
-                formatted_chunk = sanitize_telegram_html(chunk)
                 await message.reply_text(formatted_chunk, parse_mode=ParseMode.HTML)
             except Exception as e:
                 err_msg = str(e).lower()
-                if "timed out" in err_msg or "timeout" in err_msg:
-                    logger.warning(f"Telegram chunk send timed out ({e}). Retrying plain text with extended timeout...")
+                is_transient = any(
+                    tok in err_msg for tok in ("timed out", "timeout", "readerror", "connecterror", "network")
+                )
+                if is_transient:
+                    logger.warning(
+                        f"Telegram chunk send timed out/network error ({e}). Retrying HTML with extended timeout..."
+                    )
                     try:
-                        await message.reply_text(chunk, read_timeout=35.0, write_timeout=35.0)
+                        await message.reply_text(
+                            formatted_chunk,
+                            parse_mode=ParseMode.HTML,
+                            read_timeout=35.0,
+                            write_timeout=35.0,
+                        )
                     except Exception as retry_err:
-                        logger.error(f"Failed sending chunk after timeout retry: {retry_err}")
+                        logger.error(f"Failed sending chunk after network retry: {retry_err}")
                 else:
                     logger.warning(
                         f"Failed to send HTML reply chunk for user {user_id}, falling back to plain text: {e}"
                     )
-                    await message.reply_text(chunk)
+                    plain_chunk = html.unescape(re.sub(r"<[^>]+>", "", formatted_chunk))
+                    await message.reply_text(plain_chunk)
 
     @staticmethod
     async def send_agent_outputs(bot: Any, update: Any, agent: Any, reply: str, pending: Any, user_id: int) -> None:
@@ -188,10 +200,11 @@ class MediaController:
             nonlocal status_msg
             if update.message:
                 try:
+                    safe_status = f"<i>{html.escape(msg_text)}</i>"
                     if status_msg is None:
-                        status_msg = await update.message.reply_text(f"_{msg_text}_", parse_mode=ParseMode.MARKDOWN)
+                        status_msg = await update.message.reply_text(safe_status, parse_mode=ParseMode.HTML)
                     else:
-                        await status_msg.edit_text(f"_{msg_text}_", parse_mode=ParseMode.MARKDOWN)
+                        await status_msg.edit_text(safe_status, parse_mode=ParseMode.HTML)
                 except Exception as st_err:
                     logger.debug(f"Failed to update status message: {st_err}")
 

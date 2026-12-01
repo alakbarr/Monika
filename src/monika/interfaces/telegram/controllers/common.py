@@ -135,16 +135,16 @@ def store_nonce(
 def consume_nonce(bot: Any, nonce: str, user_id: int) -> tuple[bool, Optional[dict[str, Any]], str]:
     """Consume single-use nonce only if unexpired and bound to the initiating user_id."""
     if not nonce or not hasattr(bot, "_active_nonces"):
-        return False, None, "[PERINGATAN] Confirmation expired or invalid."
+        return False, None, "Confirmation expired or invalid."
     stored = bot._active_nonces.get(nonce)
     if not stored:
-        return False, None, "[PERINGATAN] Confirmation expired or invalid."
+        return False, None, "Confirmation expired or invalid."
     exp = float(stored.get("expires", 0)) if isinstance(stored, dict) else float(stored)
     if exp < time.time():
         bot._active_nonces.pop(nonce, None)
-        return False, None, "[PERINGATAN] Confirmation expired or invalid."
+        return False, None, "Confirmation expired or invalid."
     if isinstance(stored, dict) and stored.get("user_id") is not None and int(stored["user_id"]) != int(user_id):
-        return False, None, "[AKSES DITOLAK] Confirmation token belongs to a different operator."
+        return False, None, "Access denied: Confirmation token belongs to a different operator."
     bot._active_nonces.pop(nonce, None)
     return True, stored if isinstance(stored, dict) else {"expires": exp}, ""
 
@@ -158,6 +158,14 @@ async def check_authorized_and_admin(bot: Any, update: Any) -> bool:
         await bot._reject_non_admin(update)
         return False
     return True
+
+
+def chunk_html_for_bot(bot: Any, html_text: str, max_len: int = 4000) -> list[str]:
+    """Split Telegram HTML via bot._chunk_text while tolerating legacy 1-arg test doubles."""
+    try:
+        return bot._chunk_text(html_text, max_len=max_len, is_html=True)
+    except TypeError:
+        return bot._chunk_text(html_text)
 
 
 def authorized_admin_only(fn: Callable[..., Any]) -> Callable[..., Any]:

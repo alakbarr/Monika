@@ -119,26 +119,29 @@ class TearsheetResult:
 
     def to_telegram_html(self) -> str:
         """Generates compact, high-impact Telegram HTML brief."""
-        badge = "[AKTIF] PROFITABLE" if self.total_net_pnl >= 0 else "[KRITIS] DRAWDOWN"
+        badge = "● PROFITABLE" if self.total_net_pnl >= 0 else "▼ DRAWDOWN"
+        net_pnl_str = f"+${self.total_net_pnl:,.2f}" if self.total_net_pnl >= 0 else f"-${abs(self.total_net_pnl):,.2f}"
         lines = [
-            f"[LAPORAN] <b>Executive Quant Tearsheet ({badge})</b>\n",
-            f"<b>Equity:</b> <code>${self.final_equity:,.2f}</code> ({self.total_return_pct:+.2f}% | CAGR: <code>{self.cagr_pct:+.2f}%</code>)",
-            f"<b>Net PnL:</b> <code>${self.total_net_pnl:+,.2f}</code>",
-            f"<b>Sharpe:</b> <code>{self.annualized_sharpe:.2f}</code> | <b>Sortino:</b> <code>{self.annualized_sortino:.2f}</code>",
+            f"<b>EXECUTIVE QUANT TEARSHEET · {badge}</b>\n",
+            f"<b>Equity:</b> <code>${self.final_equity:,.2f}</code> ({self.total_return_pct:+.2f}% · CAGR: <code>{self.cagr_pct:+.2f}%</code>)",
+            f"<b>Net PnL:</b> <code>{net_pnl_str}</code>",
+            f"<b>Sharpe:</b> <code>{self.annualized_sharpe:.2f}</code> · <b>Sortino:</b> <code>{self.annualized_sortino:.2f}</code>",
             f"<b>Max Drawdown:</b> <code>{self.max_drawdown_pct:.2f}%</code> (Current: {self.current_drawdown_pct:.2f}%)",
-            f"<b>VaR (95%):</b> <code>{self.var_95_pct:.2f}%</code> | <b>CVaR (95%):</b> <code>{self.cvar_95_pct:.2f}%</code>",
-            f"<b>Trades:</b> {self.total_trades} | <b>Win Rate:</b> <code>{self.win_rate_pct:.1f}%</code>",
-            f"<b>Profit Factor:</b> <code>{self.profit_factor:.2f}</code> | <b>Expectancy:</b> <code>{self.expectancy_r:+.2f}R</code>",
-            f"<b>Payoff Ratio:</b> <code>{self.payoff_ratio:.2f}</code> | <b>Calmar:</b> <code>{self.calmar_ratio:.2f}</code>",
+            f"<b>VaR (95%):</b> <code>{self.var_95_pct:.2f}%</code> · <b>CVaR (95%):</b> <code>{self.cvar_95_pct:.2f}%</code>",
+            f"<b>Trades:</b> {self.total_trades} · <b>Win Rate:</b> <code>{self.win_rate_pct:.1f}%</code>",
+            f"<b>Profit Factor:</b> <code>{self.profit_factor:.2f}</code> · <b>Expectancy:</b> <code>{self.expectancy_r:+.2f}R</code>",
+            f"<b>Payoff Ratio:</b> <code>{self.payoff_ratio:.2f}</code> · <b>Calmar:</b> <code>{self.calmar_ratio:.2f}</code>",
         ]
         if self.by_symbol:
-            lines.append("\n<b>Asset Summary:</b>")
+            lines.append("\n<b>Asset Summary</b>")
             for sym, data in list(sorted(self.by_symbol.items(), key=lambda x: x[1].get("net_pnl", 0), reverse=True))[
                 :4
             ]:
                 safe_sym = html.escape(str(sym), quote=True)
+                sym_pnl = float(data.get("net_pnl", 0) or 0)
+                sym_pnl_str = f"+${sym_pnl:,.2f}" if sym_pnl >= 0 else f"-${abs(sym_pnl):,.2f}"
                 lines.append(
-                    f"• <b>{safe_sym}</b>: {data.get('trades')} trades, WR: {data.get('win_rate_pct', 0):.0f}%, PnL: <code>${data.get('net_pnl', 0):+,.2f}</code>"
+                    f"• <b>{safe_sym}</b>: {data.get('trades')} trades, WR: {data.get('win_rate_pct', 0):.0f}%, PnL: <code>{sym_pnl_str}</code>"
                 )
         return "\n".join(lines)
 

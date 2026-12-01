@@ -187,7 +187,7 @@ class TelegramBot:
     async def _reject_non_admin(self, update: Update) -> None:
         msg = update.message or update.effective_message
         if msg:
-            await msg.reply_text("[AKSES DITOLAK] Perintah ini hanya untuk admin.")
+            await msg.reply_text("Access denied: This command is restricted to administrators.")
 
     def _get_isolated_chat_agent(self, *, user_id: int, session_scope: Optional[str], is_admin_user: bool) -> Any:
         return MediaController.get_isolated_chat_agent(
@@ -228,24 +228,28 @@ class TelegramBot:
 
         matched_def, suggestions = FuzzyCommandRouter().resolve(raw_cmd)
         if matched_def:
-            kb = [[InlineKeyboardButton(f"▶ Run /{matched_def.command}", callback_data=f"cmd:{matched_def.command}")]]
+            kb = [[InlineKeyboardButton(f"▸ Run /{matched_def.command}", callback_data=f"cmd:{matched_def.command}")]]
             await update.message.reply_text(
-                f"[?] Unknown command `/{raw_cmd}`.\n\nDid you mean: *{matched_def.usage}*?\n_{matched_def.description}_",
-                parse_mode=ParseMode.MARKDOWN,
+                f"<b>Unknown command</b> <code>/{html.escape(raw_cmd)}</code>.\n\n"
+                f"Did you mean <b>{html.escape(matched_def.usage)}</b>?\n"
+                f"<i>{html.escape(matched_def.description)}</i>",
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(kb),
             )
         elif suggestions:
-            suggest_str = ", ".join(f"`{s}`" for s in suggestions)
+            suggest_str = ", ".join(f"<code>{html.escape(s)}</code>" for s in suggestions)
             kb = [[InlineKeyboardButton(s, callback_data=f"cmd:{s.lstrip('/')}") for s in suggestions[:3]]]
             await update.message.reply_text(
-                f"[?] Unknown command `/{raw_cmd}`.\n\nDid you mean: {suggest_str}?\nType `/help` to see all available commands.",
-                parse_mode=ParseMode.MARKDOWN,
+                f"<b>Unknown command</b> <code>/{html.escape(raw_cmd)}</code>.\n\n"
+                f"Did you mean: {suggest_str}?\nType <code>/help</code> to see all available commands.",
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(kb),
             )
         else:
             await update.message.reply_text(
-                f"[?] Unknown command `/{raw_cmd}`. Type `/help` to see all available commands.",
-                parse_mode=ParseMode.MARKDOWN,
+                f"<b>Unknown command</b> <code>/{html.escape(raw_cmd)}</code>. "
+                "Type <code>/help</code> to see all available commands.",
+                parse_mode=ParseMode.HTML,
             )
 
     async def _monitor_pending_expiry(self, msg: Any, action_id: str, agent: Any, timeout: float = 90.0) -> None:
@@ -254,8 +258,8 @@ class TelegramBot:
             if agent is None:
                 try:
                     await msg.edit_text(
-                        f"⏱️ <b>[EXPIRED] Usulan Tindakan #{html.escape(str(action_id))}</b>\n\n"
-                        "<i>Batas waktu konfirmasi telah berakhir. Keyboard dicabut demi keselamatan finansial.</i>",
+                        f"<b>● EXPIRED · Action Proposal #{html.escape(str(action_id))}</b>\n\n"
+                        "<i>Confirmation window elapsed. Action buttons revoked for financial safety.</i>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=None,
                     )
@@ -282,9 +286,9 @@ class TelegramBot:
             if action:
                 try:
                     await msg.edit_text(
-                        f"⏱️ <b>[EXPIRED] Usulan Tindakan #{html.escape(str(action_id))}</b>\n\n"
+                        f"<b>● EXPIRED · Action Proposal #{html.escape(str(action_id))}</b>\n\n"
                         f"<s>{html.escape(action.description)}</s>\n\n"
-                        "<i>Batas waktu konfirmasi 90 detik telah berakhir. Keyboard dicabut demi keselamatan finansial.</i>",
+                        "<i>90-second confirmation window elapsed. Action buttons revoked for financial safety.</i>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=None,
                     )

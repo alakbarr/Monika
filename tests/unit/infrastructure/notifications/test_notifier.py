@@ -29,14 +29,14 @@ class TestNotifier:
 
         await notifier.send_critical("Crit")
         notifier.bot.send_message.assert_called_with(
-            chat_id="123", text="<b>[KRITIS] KESALAHAN SISTEM</b>\nCrit", parse_mode="HTML"
+            chat_id="123", text="<b>● CRITICAL · SYSTEM ALERT</b>\nCrit", parse_mode="HTML"
         )
 
         await notifier.send_warning("Warn")
-        notifier.bot.send_message.assert_called_with(chat_id="123", text="<b>[PERINGATAN]</b>\nWarn", parse_mode="HTML")
+        notifier.bot.send_message.assert_called_with(chat_id="123", text="<b>▲ WARNING</b>\nWarn", parse_mode="HTML")
 
         await notifier.send_info("Info")
-        notifier.bot.send_message.assert_called_with(chat_id="123", text="<b>[INFORMASI]</b>\nInfo", parse_mode="HTML")
+        notifier.bot.send_message.assert_called_with(chat_id="123", text="<b>● INFO</b>\nInfo", parse_mode="HTML")
 
         await notifier.send("Custom HTML Direct Message")
         notifier.bot.send_message.assert_called_with(
@@ -45,7 +45,7 @@ class TestNotifier:
 
         await notifier.send_alert("System degraded")
         notifier.bot.send_message.assert_called_with(
-            chat_id="123", text="<b>[PERINGATAN]</b>\nSystem degraded", parse_mode="HTML"
+            chat_id="123", text="<b>▲ WARNING</b>\nSystem degraded", parse_mode="HTML"
         )
 
         summary = {
@@ -58,10 +58,49 @@ class TestNotifier:
         }
         await notifier.send_cycle_summary(summary)
         call_args = notifier.bot.send_message.call_args[1]
-        assert "SIKLUS SELESAI" in call_args["text"]
-        assert "10.5 detik" in call_args["text"]
-        assert "BTCUSD: BUY" in call_args["text"]
-        assert "USDJPY: DILEWATI (cooldown)" in call_args["text"]
+        assert "CYCLE COMPLETE" in call_args["text"]
+        assert "10.5s" in call_args["text"]
+        assert "BTCUSD" in call_args["text"] and "BUY" in call_args["text"]
+        assert "USDJPY" in call_args["text"] and "cooldown" in call_args["text"]
+        assert "<pre>┌" in call_args["text"]
+
+    @pytest.mark.asyncio
+    @patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test_token", "TELEGRAM_ADMIN_CHAT_ID": "123"})
+    @patch("monika.infrastructure.notifications.telegram_notifier.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.infrastructure.notifications.telegram_notifier.Bot")
+    async def test_transient_network_error_preserves_html_on_retry(self, _mock_bot, _mock_sleep):
+        from telegram.error import BadRequest, Forbidden, NetworkError
+
+        notifier = AgentNotifier()
+        notifier._get_delivery_ledger = lambda: None
+        notifier._outbox.clear()
+
+        # Transient NetworkError (e.g., httpx.ReadError) retries WITH parse_mode="HTML"
+        notifier.bot.send_message = AsyncMock(side_effect=[NetworkError("httpx.ReadError: "), None])
+        await notifier.send("<b>Daily Report</b>\n* **P&L:** +$10.00")
+        assert notifier.bot.send_message.await_count == 2
+        for call in notifier.bot.send_message.await_args_list:
+            assert call.kwargs.get("parse_mode") == "HTML"
+            assert "• <b>P&amp;L:</b>" in call.kwargs["text"]
+
+        # BadRequest falls back to clean plain text (no raw markdown bullets)
+        notifier.bot.send_message = AsyncMock(side_effect=[BadRequest("can't parse entities"), None])
+        await notifier.send("<b>Report</b>\n* **Risk:** High")
+        assert notifier.bot.send_message.await_count == 2
+        fallback_kwargs = notifier.bot.send_message.await_args_list[1].kwargs
+        assert "parse_mode" not in fallback_kwargs
+        assert "• Risk: High" in fallback_kwargs["text"]
+        assert "**" not in fallback_kwargs["text"]
+
+        # Forbidden is not retried
+        notifier.bot.send_message = AsyncMock(side_effect=Forbidden("blocked"))
+        await notifier.send("Blocked msg")
+        assert notifier.bot.send_message.await_count == 1
+
+        # Cycle summary with non-dict per_asset entries omits Asset Decisions table cleanly
+        notifier.bot.send_message = AsyncMock()
+        await notifier.send_cycle_summary({"per_asset": {"IGNORED": "not-a-dict"}})
+        assert "Asset Decisions" not in notifier.bot.send_message.call_args.kwargs["text"]
 
     @patch.dict(
         os.environ,

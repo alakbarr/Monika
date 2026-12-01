@@ -419,10 +419,10 @@ class PositionGuardian:
                             from monika.application.bootstrap import resolve_port
 
                             await resolve_port("notification_port", NotificationPort).send_info(
-                                f"[TARGET] <b>Tranche Scale-Out: Leg 1 Closed</b>\n"
-                                f"Symbol: <b>{runner_leg.symbol}</b> | Ticket: <code>{runner_leg.mt5_ticket}</code>\n"
+                                "<b>● TRANCHE SCALE-OUT · LEG 1 CLOSED</b>\n"
+                                f"Symbol: <b>{runner_leg.symbol}</b> · Ticket: <code>{runner_leg.mt5_ticket}</code>\n"
                                 f"SL moved to Breakeven: <code>{be_price}</code>\n"
-                                f"Leg 2 runner running risk-free with Trailing ATR active."
+                                "Leg 2 runner active risk-free with ATR trailing enabled."
                             )
                         except Exception as notif_err:
                             logger.debug(f"Scale-out notification error: {notif_err}")
@@ -438,10 +438,10 @@ class PositionGuardian:
     ) -> dict:
         """Mengeksekusi tindakan proteksi pada posisi terkait."""
         msg = (
-            f"[PERINGATAN] <b>News Alert — Open Position</b>\n\n"
+            "<b>▲ NEWS ALERT · OPEN POSITION</b>\n\n"
             f"Position: {position.symbol} {position.direction.upper()} "
             f"{position.volume}L @ {position.entry_price}\n"
-            f"SL: {position.sl} | TP: {position.tp}\n\n"
+            f"SL: {position.sl} · TP: {position.tp}\n\n"
             f"Upcoming: <b>{event.event_name}</b> ({event.currency})\n"
             f"Time: {event.event_time.strftime('%H:%M UTC') if event.event_time else '?'} "
             f"(~{minutes_to_event:.0f} min)\n"

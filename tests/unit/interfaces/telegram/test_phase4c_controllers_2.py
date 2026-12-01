@@ -920,7 +920,13 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
             settings={
                 "llm": {
                     "task_roles": {
-                        "chat_telegram": {"primary": "", "fallback_1": "x" * 70, "fallback_2": "m1", "fallback_3": "m1"}
+                        "chat_telegram": {
+                            "primary": "",
+                            "fallback_1": "x" * 70,
+                            "fallback_2": "m1",
+                            "fallback_3": "m1",
+                        },
+                        "legacy_str_role": "plain_str",
                     }
                 },
                 "model_catalog": {f"cat_m_{i}": {} for i in range(15)},

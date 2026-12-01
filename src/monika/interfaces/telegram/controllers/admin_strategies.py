@@ -48,13 +48,13 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
         strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
 
         lines = [
-            "[STRATEGI] <b>Konfigurasi &amp; Registry Strategi Aktif</b>\n"
-            f"• Profil Aktif: <code>{active_profile}</code> | Mode: <code>{decision_mode}</code> | Engine: <code>{ai_engine}</code>\n"
-            f"• Eksekusi: <b>{'PAPER' if is_paper else 'LIVE'}</b> | Risk/Trade: <b>{risk_cfg.get('risk_percent_per_trade', 1.25)}%</b>\n"
+            "<b>● ACTIVE STRATEGY CONFIGURATION &amp; REGISTRY</b>\n"
+            f"• Active Profile: <code>{active_profile}</code> · Mode: <code>{decision_mode}</code> · Engine: <code>{ai_engine}</code>\n"
+            f"• Execution: <b>{'PAPER' if is_paper else 'LIVE'}</b> · Risk/Trade: <b>{risk_cfg.get('risk_percent_per_trade', 1.25)}%</b>\n"
         ]
         core_ids = ("connors_rsi2_equity", "index_ibs_pullback", "asia_brk_metals", "metals_donchian_trend")
         all_ids = list(core_ids) + [s for s in StrategyRegistry.list_strategies() if s not in core_ids]
-        lines.append("<b>Core &amp; Registered Edge Strategies:</b>")
+        lines.append("<b>Core &amp; Registered Edge Strategies</b>")
         for sid in all_ids[:12]:
             scfg = strats_cfg.get(sid, {}) if isinstance(strats_cfg, dict) else {}
             enabled = bool(scfg.get("enabled", decision_mode != "ai_only")) if isinstance(scfg, dict) else False
@@ -65,30 +65,29 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
 
         rules = await TelegramCommandService.get_playbook_attributions(limit=10)
         if rules:
-            lines.append("<b>Empirical Playbook Rules:</b>")
+            lines.append("<b>Empirical Playbook Rules</b>")
             for rule in rules:
                 wr = (rule.win_rate or 0.0) * 100
                 pnl = rule.total_pnl or 0.0
+                pnl_fmt = f"+${pnl:,.2f}" if pnl >= 0 else f"-${abs(pnl):,.2f}"
                 rule_snippet = (rule.rule_text[:90] + "...") if len(rule.rule_text) > 90 else rule.rule_text
                 safe_sym = html.escape(str(rule.symbol or ""))
                 safe_status = html.escape(str(rule.status or "").upper())
                 safe_rule = html.escape(rule_snippet or "")
                 lines.append(
                     f"• <b>[{safe_sym}]</b> <code>{safe_status}</code>: <i>{safe_rule}</i> "
-                    f"(WR: <b>{wr:.1f}%</b> | PnL: <code>${pnl:+,.2f}</code>)"
+                    f"(WR: <b>{wr:.1f}%</b> · PnL: <code>{pnl_fmt}</code>)"
                 )
         else:
-            lines.append(
-                "<i>Belum ada empirical playbook rules tambahan di DB. Gunakan /profile untuk pilih profil.</i>"
-            )
+            lines.append("<i>No additional empirical playbook rules stored yet. Use /profile to select a profile.</i>")
         await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
     except Exception as e:
         logger.error(f"Error retrieving strategies: {e}", exc_info=True)
-        await update.message.reply_text(f"[GAGAL] Gagal memuat daftar strategi: {e}")
+        await update.message.reply_text(f"Failed to load strategy list: {e}")
 
 
 async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Lihat atau ubah profil strategi quant (/profile [a|b|c|ai_only] [hybrid|quant_profile|ai_only] [-y])."""
+    """Inspect or switch quant strategy profile (/profile [a|b|c|ai_only] [hybrid|quant_profile|ai_only] [-y])."""
     if not update.message:
         return
     if not bot._is_authorized(update):
@@ -113,19 +112,19 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         active_dm = str(trading_cfg.get("decision_mode") or "ai_only")
 
         lines = [
-            "[PROFIL] <b>Selectable Strategy Profiles</b>\n"
-            f"Aktif: <code>{html.escape(active_p)}</code> | Mode: <code>{html.escape(active_dm)}</code> | "
+            "<b>● SELECTABLE STRATEGY PROFILES</b>\n"
+            f"Active: <code>{html.escape(active_p)}</code> · Mode: <code>{html.escape(active_dm)}</code> · "
             f"Trading: <b>{'PAPER' if is_paper else 'LIVE'}</b>\n"
         ]
         for prof in StrategyProfileService.list_profiles():
-            mark = "[AKTIF] " if prof.profile_id == active_p else ""
+            mark = "● " if prof.profile_id == active_p else "○ "
             lines.append(
-                f"• {mark}<code>{html.escape(prof.profile_id)}</code> — {html.escape(prof.short_name)}\n"
-                f"  Trades/yr: {html.escape(prof.expected_trades_per_year)} | WR: {html.escape(prof.expected_win_rate_pct)} | "
-                f"CAGR: {html.escape(prof.expected_cagr_pct)} | MaxDD: {html.escape(prof.expected_max_dd_pct)}"
+                f"{mark}<code>{html.escape(prof.profile_id)}</code> — {html.escape(prof.short_name)}\n"
+                f"  Trades/yr: {html.escape(prof.expected_trades_per_year)} · WR: {html.escape(prof.expected_win_rate_pct)} · "
+                f"CAGR: {html.escape(prof.expected_cagr_pct)} · MaxDD: {html.escape(prof.expected_max_dd_pct)}"
             )
         lines.append(
-            "\nContoh switch (Admin): <code>/profile council</code>, <code>/profile b hybrid</code>, atau <code>/profile c -y</code>"
+            "\nSwitch examples (Admin): <code>/profile council</code>, <code>/profile b hybrid</code>, or <code>/profile c -y</code>"
         )
         await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
         return
@@ -141,7 +140,7 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
     try:
         spec = StrategyProfileService.get_profile(target_name)
     except ValueError as err:
-        await update.message.reply_text(f"[GAGAL] {err}")
+        await update.message.reply_text(f"Invalid profile: {err}")
         return
 
     dm_override: DecisionMode | None = None
@@ -154,7 +153,8 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             dm_override = "ai_only"
         else:
             await update.message.reply_text(
-                f"[GAGAL] decision_mode tidak valid: `{dm_arg}`. Pilih `quant_profile`, `hybrid`, atau `ai_only`."
+                f"Invalid decision_mode: <code>{html.escape(dm_arg)}</code>. Choose <code>quant_profile</code>, <code>hybrid</code>, or <code>ai_only</code>.",
+                parse_mode=ParseMode.HTML,
             )
             return
 
@@ -173,18 +173,18 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         keyboard = InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("[ CONFIRM PROFILE ]", callback_data=f"profile:confirm:{nonce}"),
-                    InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
+                    InlineKeyboardButton("Confirm Profile", callback_data=f"profile:confirm:{nonce}"),
+                    InlineKeyboardButton("Cancel", callback_data="cancel"),
                 ]
             ]
         )
         await update.message.reply_text(
-            f"[KONFIGURASI] *CONFIRMATION REQUIRED: STRATEGY PROFILE*\n\n"
-            f"Profile: `{spec.profile_id}` ({spec.short_name})\n"
-            f"Decision Mode: `{eff_dm}`\n"
-            f"Safety: `paper_trading.enabled` akan tetap dipertahankan.\n\n"
-            f"Terapkan konfigurasi profil strategi ini?",
-            parse_mode=ParseMode.MARKDOWN,
+            f"<b>▲ CONFIRMATION REQUIRED · STRATEGY PROFILE</b>\n\n"
+            f"• Profile: <code>{html.escape(spec.profile_id)}</code> ({html.escape(spec.short_name)})\n"
+            f"• Decision Mode: <code>{html.escape(eff_dm)}</code>\n"
+            f"• Safety: <code>paper_trading.enabled</code> will remain preserved.\n\n"
+            "Apply this strategy profile configuration?",
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
         return
@@ -204,9 +204,10 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             bot.settings.update(updated)
         ConfigManagementService.reload_runtime_components(updated)
         await update.message.reply_text(
-            f"[BERHASIL] Profil aktif diubah ke `{spec.profile_id}` (decision_mode=`{eff_dm}`, paper/live preserved).",
-            parse_mode=ParseMode.MARKDOWN,
+            f"Active profile updated to <code>{html.escape(spec.profile_id)}</code> "
+            f"(decision_mode=<code>{html.escape(eff_dm)}</code>, paper/live preserved).",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
         logger.error(f"Profile switch error: {exc}", exc_info=True)
-        await update.message.reply_text(f"[GAGAL] Gagal menerapkan profil: {exc}")
+        await update.message.reply_text(f"Failed to apply strategy profile: {exc}")

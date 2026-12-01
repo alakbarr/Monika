@@ -157,7 +157,7 @@ async def test_cmd_chronicle_invalid_year_resilience():
     await bot._cmd_chronicle(update, ctx)
 
     message.reply_text.assert_called_once()
-    assert "tidak valid" in message.reply_text.call_args[0][0]
+    assert "Invalid year" in message.reply_text.call_args[0][0]
 
 
 @pytest.mark.asyncio
@@ -173,7 +173,7 @@ async def test_cmd_counterfactual_invalid_trade_id_resilience():
     await bot._cmd_counterfactual(update, ctx)
 
     message.reply_text.assert_called_once()
-    assert "Usage: `/counterfactual" in message.reply_text.call_args[0][0]
+    assert "Usage: <code>/counterfactual" in message.reply_text.call_args[0][0]
 
 
 @pytest.mark.asyncio
@@ -204,7 +204,7 @@ async def test_cmd_alpha_unknown_factor_resilience():
         await bot._cmd_alpha(update, ctx)
 
         message.reply_text.assert_called_once()
-        assert "tidak ditemukan" in message.reply_text.call_args[0][0]
+        assert "not found" in message.reply_text.call_args[0][0]
 
 
 # ==============================================================================

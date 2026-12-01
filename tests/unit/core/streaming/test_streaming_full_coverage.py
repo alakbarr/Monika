@@ -269,7 +269,7 @@ async def test_omnichannel_streamer_helpers_and_edge_branches() -> None:
 
     s_empty = omnichannel_streamer.OmnichannelStreamer(send_message_fn=send_record, scrub_thinking=False)
     assert await s_empty.finish() == ""
-    assert "Tidak ada respons" in sent_empty[0]
+    assert "No response" in sent_empty[0]
 
     # Object without edit_text + scrub_thinking=True empty display_text + scrub_thinking=False edits
     class MsgWithoutEdit:
@@ -387,6 +387,73 @@ def test_sanitizer_full_branches() -> None:
     assert "<code>a &lt; b &amp; c</code>" in out
     assert "<pre>x &lt; y &amp; z</pre>" in out
     assert "🚀" not in out
+
+    # Bullet list + bold + HTML entities (exact production regression: * **P&L & System Health:**)
+    bullet_md = (
+        "* **P&L & System Health:** System optimal with **defensive-neutral posture**.\n"
+        "- **Key Risks:** Heavy calendar ~~removed~~ [docs](https://example.com)\n"
+        "> Quoted executive brief line 1\n"
+        "> Quoted executive brief line 2\n"
+    )
+    bullet_out = sanitizer.sanitize_telegram_html(bullet_md)
+    assert "• <b>P&amp;L &amp; System Health:</b>" in bullet_out
+    assert "<b>defensive-neutral posture</b>" in bullet_out
+    assert "<s>removed</s>" in bullet_out
+    assert '<a href="https://example.com">docs</a>' in bullet_out
+    assert "<blockquote>Quoted executive brief line 1\nQuoted executive brief line 2</blockquote>" in bullet_out
+    assert "* *" not in bullet_out
+
+    # Markdown table -> Unicode box-drawing <pre> table with preserved alignment
+    md_table = (
+        "| Asset | Side | Price |\n| :--- | :---: | ---: |\n| US500 | BUY | 7367.31 |\n| XTIUSD | BUY | 81.95 |\n"
+    )
+    table_out = sanitizer.sanitize_telegram_html(md_table)
+    assert "<pre>┌" in table_out
+    assert "│ US500  │ BUY  │ 7367.31 │" in table_out
+    assert "└" in table_out
+
+    # Existing <pre> block preserves exact internal spacing while stripping emojis
+    raw_pre = "<pre>A    B 🚀\n1    2</pre>"
+    assert sanitizer.sanitize_telegram_html(raw_pre) == "<pre>A    B \n1    2</pre>"
+
+    # Existing HTML entities are NOT double-escaped
+    assert sanitizer.sanitize_telegram_html("<code>/pair &lt;CODE&gt;</code>") == "<code>/pair &lt;CODE&gt;</code>"
+
+    # render_unicode_table edge cases (empty headers, ragged row padding, invalid align fallback)
+    assert sanitizer.render_unicode_table([], []) == ""
+    t_ragged = sanitizer.render_unicode_table(["A", "B", "C"], [["1"]], align=["l", "c", "x"])
+    assert "┌" in t_ragged and "└" in t_ragged
+
+    # Non-table pipe lines stay untouched & borderless markdown table also converts
+    assert "| not | a | table |" in sanitizer.sanitize_telegram_html("| not | a | table |\n| bad | sep | line |")
+    assert "<pre>┌" in sanitizer.sanitize_telegram_html("Col1 | Col2\n--- | ---\nV1 | V2")
+    assert sanitizer._parse_md_alignment([]) is None
+    assert sanitizer._strip_emojis_preserving_whitespace("") == ""
+
+    # balance_telegram_html & split_telegram_html preserve tag attributes and never cut mid-tag
+    assert sanitizer.balance_telegram_html("") == ""
+    assert sanitizer.split_telegram_html("") == []
+    assert sanitizer.split_telegram_html("<b>short</b>", max_len=100) == ["<b>short</b>"]
+    assert sanitizer.balance_telegram_html_chunk("<br><b>hi</i>")[0] == "<br><b>hi</i></b>"
+    bal, reopen = sanitizer.balance_telegram_html_chunk("<blockquote expandable><b>Line 1")
+    assert bal == "<blockquote expandable><b>Line 1</b></blockquote>"
+    assert reopen == "<blockquote expandable><b>"
+    long_html = "<blockquote expandable>" + ("Word " * 40 + "\n\n") * 5 + "</blockquote>"
+    split_chunks = sanitizer.split_telegram_html(long_html, max_len=200)
+    assert len(split_chunks) >= 2
+    assert all(c.endswith("</blockquote>") for c in split_chunks)
+    assert split_chunks[1].startswith("<blockquote expandable>")
+    # Test single-line, tag-boundary, and trailing-whitespace split paths
+    no_newline = "<b>" + ("x" * 100) + "</b>" + ("y" * 100)
+    assert len(sanitizer.split_telegram_html(no_newline, max_len=140)) >= 2
+    mid_tag = ("a" * 62) + "<b>bold</b>" + ("b" * 90)
+    chunks_mid = sanitizer.split_telegram_html(mid_tag, max_len=160)
+    assert len(chunks_mid) >= 2
+    assert sanitizer.split_telegram_html(("a" * 60) + (" " * 110), max_len=160) == ["a" * 60]
+    nl_only = ("a" * 50 + "\n") * 5
+    assert len(sanitizer.split_telegram_html(nl_only, max_len=160)) >= 2
+    sp_only = " ".join(["token"] * 40)
+    assert len(sanitizer.split_telegram_html(sp_only, max_len=160)) >= 2
 
 
 # ---------------------------------------------------------------------------

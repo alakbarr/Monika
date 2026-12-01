@@ -142,13 +142,12 @@ async def compute_edge_status(
 
                     notif = resolve_port("notification_port", NotificationPort, notification_port)
                     await notif.send_critical(
-                        f"[DARURAT] <b>EDGE TRACKER — AUTO PAUSE AKTIF</b>\n\n"
-                        f"Win Rate: <b>{win_rate * 100:.1f}%</b> "
+                        "<b>● EDGE TRACKER — AUTO-PAUSE ACTIVATED</b>\n\n"
+                        f"• Win Rate: <b>{win_rate * 100:.1f}%</b> "
                         f"(breakeven: {breakeven_wr * 100:.1f}%)\n"
-                        f"Z-Score: <b>{z_score:.2f}</b> (threshold: {auto_pause_z_threshold})\n"
-                        f"Jumlah Trade: {total}\n\n"
-                        f"[PERINGATAN] Trading dihentikan otomatis. "
-                        f"Review strategi lalu gunakan /resume untuk melanjutkan."
+                        f"• Z-Score: <b>{z_score:.2f}</b> (threshold: {auto_pause_z_threshold})\n"
+                        f"• Total Trades: {total}\n\n"
+                        "Trading has been automatically paused. Review strategy performance and run /resume when ready."
                     )
                 except Exception as notify_err:
                     logger.error(f"EdgeTracker: Failed to send Telegram alert: {notify_err}")

@@ -567,16 +567,17 @@ class TaskRegistry(metaclass=ContainerSingletonMeta):
 
     @classmethod
     def get_formatted_status_table(cls, registry: Optional["TaskRegistry"] = None) -> str:
+        from monika.core.streaming.sanitizer import render_unicode_table
+
         inst = registry or cls._instance
         if not inst or not inst._tasks:
-            return "[INFO] *Background Tasks:* Belum ada worker aktif yang terdaftar di TaskRegistry."
+            return "<b>● BACKGROUND TASKS</b>\nNo active workers currently registered in TaskRegistry."
 
         rows = inst.get_task_status_table()
-        lines = [f" *STATUS BACKGROUND TASKS ({len(rows)} Registered)*\n"]
+        table_rows = []
         for r in rows:
-            st_icon = "[AKTIF]" if r["is_alive"] else ("[NONAKTIF]" if r["status"] == "REGISTERED" else "[KRITIS]")
-            core_badge = " `[CORE]`" if r["is_core"] else ""
-            lines.append(
-                f"{st_icon} *{r['name']}*{core_badge}\n  Status: `{r['status']}` | Max Restarts: `{r['max_restarts']}`"
-            )
-        return "\n".join(lines)
+            st_icon = "●" if r["is_alive"] else ("○" if r["status"] == "REGISTERED" else "▼")
+            tier = "CORE" if r["is_core"] else "AUX"
+            table_rows.append([f"{st_icon} {r['name']}", tier, str(r["status"]), str(r["max_restarts"])])
+        table = render_unicode_table(["Worker", "Tier", "Status", "Max"], table_rows, align=["l", "l", "l", "r"])
+        return f"<b>● BACKGROUND TASKS ({len(rows)} Registered)</b>\n<pre>{table}</pre>"

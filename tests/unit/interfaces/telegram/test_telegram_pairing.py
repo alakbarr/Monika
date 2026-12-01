@@ -114,7 +114,7 @@ async def test_cmd_pair_lifecycle(temp_pairing_mgr):
 
     update1.message.reply_text.assert_called_once()
     reply_text1 = update1.message.reply_text.call_args[0][0]
-    assert "Pairing Authorization Required" in reply_text1
+    assert "PAIRING AUTHORIZATION REQUIRED" in reply_text1
 
     # Check pending request in manager
     key = f"telegram:{stranger_id}"
@@ -128,14 +128,14 @@ async def test_cmd_pair_lifecycle(temp_pairing_mgr):
 
     await bot._cmd_pair(update2, ctx2)
     reply_text2 = update2.message.reply_text.call_args[0][0]
-    assert "Kode pairing tidak valid" in reply_text2
+    assert "Invalid pairing code" in reply_text2
     assert not temp_pairing_mgr.is_user_paired("telegram", str(stranger_id))
 
     # Step 3: Cooldown blocks resetting an active challenge for the same user,
     # while a fresh user pairing challenge succeeds when given the valid OTP
     msg_cd, raw_cd = temp_pairing_mgr.create_pairing_request("telegram", str(stranger_id), username=username)
     assert raw_cd == ""
-    assert "COOLDOWN" in msg_cd
+    assert "already pending" in msg_cd
 
     fresh_id = 88889
     fresh_user = "stranger_jane"
@@ -148,7 +148,7 @@ async def test_cmd_pair_lifecycle(temp_pairing_mgr):
 
     await bot._cmd_pair(update3, ctx3)
     reply_text3 = update3.message.reply_text.call_args[0][0]
-    assert "Pairing Berhasil" in reply_text3
+    assert "PAIRING COMPLETE" in reply_text3
     assert temp_pairing_mgr.is_user_paired("telegram", str(fresh_id))
     assert bot._router.is_authorized(fresh_id)
 
@@ -159,4 +159,4 @@ async def test_cmd_pair_lifecycle(temp_pairing_mgr):
 
     await bot._cmd_pair(update4, ctx4)
     reply_text4 = update4.message.reply_text.call_args[0][0]
-    assert "sudah terhubung" in reply_text4
+    assert "already paired" in reply_text4

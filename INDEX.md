@@ -1385,11 +1385,15 @@
   - `scrub_thinking_tokens(text: str) -> Tuple[str, str]`: Separates internal thinking tokens (<think>...</think> or <thought>...</thought>)
   - `balance_code_fences(text: str) -> str`: Balances unclosed markdown code blocks for partial streaming message previews.
 
-#### `sanitizer.py` - *Text Sanitizer and Unicode/Emoji Stripper.*
+#### `sanitizer.py` - *Text Sanitizer, Unicode Box-Drawing Table Renderer, and Telegram HTML Converter.*
 - **Path**: [`src/monika/core/streaming/sanitizer.py`](src/monika/core/streaming/sanitizer.py)
 - **Top-Level Functions**:
   - `strip_emojis_and_emoticons(text: str) -> str`: Remove all Unicode emojis and text-based ASCII emoticons from text.
-  - `sanitize_telegram_html(text: str) -> str`: Safely converts Markdown/plain-text into Telegram ParseMode.HTML compliant markup,
+  - `render_unicode_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str`: Render a crisp, fixed-width Unicode box-drawing table suitable for Telegram <pre> blocks.
+  - `balance_telegram_html_chunk(chunk: str) -> tuple[str, str]`: Balance unclosed HTML tags in a split chunk, preserving opening tag attributes
+  - `balance_telegram_html(html_text: str) -> str`: Close any unclosed Telegram HTML tags cleanly.
+  - `split_telegram_html(html_text: str, max_len: int) -> list[str]`: Split Telegram HTML text into balanced chunks strictly respecting max_len.
+  - `sanitize_telegram_html(text: str) -> str`: Safely converts Markdown/plain-text/HTML into Telegram ParseMode.HTML compliant markup,
 
 #### `session_keys.py`
 - **Path**: [`src/monika/core/streaming/session_keys.py`](src/monika/core/streaming/session_keys.py)
@@ -17412,9 +17416,9 @@
     - `async send_info(message, reply_markup)`
     - `async send_proposal(message: str, reply_markup)` - *Send actionable trade proposal with interactive inline keyboard confirmation buttons.*
     - `async send_markdown(message)`
-    - `async send(message: str)` - *Mengirim pesan format kustom secara langsung tanpa prefix ganda.*
-    - `async send_message(message: str)` - *Alias method untuk send().*
-    - `async send_alert(message: str)` - *Mengirim alert peringatan / degradasi sistem.*
+    - `async send(message: str)` - *Send a custom-formatted message directly without adding a redundant prefix.*
+    - `async send_message(message: str)` - *Alias for send().*
+    - `async send_alert(message: str)` - *Send a system warning or degradation alert.*
     - `async send_cycle_summary(summary: dict)`
     - `build_confirm_keyboard(action_id: str)` - *Create inline keyboard for AI action proposal confirmation (3-Tier Session Gate).*
     - `build_trade_proposal_keyboard(analysis_id: Any)` - *Create clean inline keyboard with Approve and Reject buttons for trade proposals.*
@@ -19856,7 +19860,7 @@
 - **Path**: [`src/monika/interfaces/telegram/controllers/admin_strategies.py`](src/monika/interfaces/telegram/controllers/admin_strategies.py)
 - **Top-Level Functions**:
   - `async cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
-  - `async cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Lihat atau ubah profil strategi quant (/profile [a|b|c|ai_only] [hybrid|quant_profile|ai_only] [-y]).
+  - `async cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Inspect or switch quant strategy profile (/profile [a|b|c|ai_only] [hybrid|quant_profile|ai_only] [-y]).
 
 #### `callback_dispatch.py` - *Callback Query Dispatcher for Telegram Inline Keyboards.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/callback_dispatch.py`](src/monika/interfaces/telegram/controllers/callback_dispatch.py)
@@ -19883,6 +19887,7 @@
   - `store_nonce(bot: Any) -> str`: Issue a single-use confirmation nonce strictly bound to (user_id, nonce).
   - `consume_nonce(bot: Any, nonce: str, user_id: int) -> tuple[bool, Optional[dict[str, Any]], str]`: Consume single-use nonce only if unexpired and bound to the initiating user_id.
   - `async check_authorized_and_admin(bot: Any, update: Any) -> bool`: Enforce whitelist check (silent drop) BEFORE admin check (explicit deny).
+  - `chunk_html_for_bot(bot: Any, html_text: str, max_len: int) -> list[str]`: Split Telegram HTML via bot._chunk_text while tolerating legacy 1-arg test doubles.
   - `authorized_admin_only(fn: Callable[..., Any]) -> Callable[..., Any]`: Decorator enforcing _is_authorized (silent drop) before _is_admin on Telegram handlers.
 
 #### `lifecycle.py` - *Telegram Bot Application Builder, Polling Loop, and Network Recovery Lifecycle Controller.*
@@ -19960,9 +19965,9 @@
 #### `system_analytics.py` - *Account Inspection, Background Tasks, Audit Trail, Tearsheet, and Weekly Report Handlers.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/system_analytics.py`](src/monika/interfaces/telegram/controllers/system_analytics.py)
 - **Top-Level Functions**:
-  - `async cmd_account(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Menampilkan detail balance, equity, margin, free margin, margin level (/account).
-  - `async cmd_tasks(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Menampilkan tabel status background worker / monitors (/tasks).
-  - `async cmd_audit(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Jejak audit penalaran trade dan event lifecycle.
+  - `async cmd_account(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Display MT5 balance, equity, margin, free margin, and margin level (/account).
+  - `async cmd_tasks(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Display status table of background workers and monitors (/tasks).
+  - `async cmd_audit(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Inspect trade reasoning audit trail and lifecycle events (/audit).
   - `async cmd_tearsheet(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
   - `async cmd_report(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
 
@@ -19983,7 +19988,7 @@
   - `async cmd_risk(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
   - `async cmd_risk_deep(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
   - `async cmd_tokens(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
-  - `async cmd_debate(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Memicu sesi ad-hoc Multi-Agent Debate Bull vs Bear (/debate <symbol>).
+  - `async cmd_debate(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Trigger an ad-hoc Multi-Agent Bull vs Bear debate (/debate <symbol>).
 
 #### `trading_control.py` - *Trading Risk Control Commands: Interrupt, Resume Proposals, Pause/Resume, Suspend, and Kill/Emergency.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/trading_control.py`](src/monika/interfaces/telegram/controllers/trading_control.py)

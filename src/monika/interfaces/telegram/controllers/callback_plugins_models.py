@@ -35,15 +35,15 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
 
     if data == "plg:cat":
         catalog = get_community_catalog()
-        lines = ["[MODUL] <b>KATALOG MARKETPLACE PLUG-IN MONIKA</b>\n"]
+        lines = ["<b>● MONIKA PLUGIN MARKETPLACE CATALOG</b>\n"]
         kb = []
         for idx, item in enumerate(catalog):
             lines.append(
                 f"• <b>{html.escape(str(item['name']))}</b> (<code>{html.escape(str(item['package']))}</code>)\n"
                 f"  <i>{html.escape(str(item['description']))}</i>\n"
             )
-            kb.append([InlineKeyboardButton(f"[TERIMA] Install {item['name'][:20]}", callback_data=f"plg:inst:{idx}")])
-        kb.append([InlineKeyboardButton("[PLUGIN] Plugins Terpasang", callback_data="plg:ref")])
+            kb.append([InlineKeyboardButton(f"Install {item['name'][:20]}", callback_data=f"plg:inst:{idx}")])
+        kb.append([InlineKeyboardButton("Installed Plugins", callback_data="plg:ref")])
         try:
             await query.edit_message_text(
                 "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(kb)
@@ -56,18 +56,18 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
 
     if data.startswith("plg:t:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Hanya Admin yang berhak mengubah status plugin.", show_alert=True)
+            await query.answer("Access denied: Only Admins can toggle plugins.", show_alert=True)
             return
         plugin_id = data.split(":", 2)[2]
         plugins = {p["id"]: p for p in list_all_plugins_status()}
         if plugin_id in plugins:
             p = plugins[plugin_id]
             if not p.get("can_toggle", True):
-                await query.answer("[PERINGATAN] Komponen inti (core) tidak dapat dinonaktifkan.", show_alert=True)
+                await query.answer("Core components cannot be disabled.", show_alert=True)
                 return
             new_state = not p["enabled"]
             toggle_plugin_state(plugin_id, p["category"], new_state)
-            await query.answer(f"{'[AKTIF] Diaktifkan' if new_state else '[NONAKTIF] Dinonaktifkan'}: {plugin_id}")
+            await query.answer(f"{'Enabled' if new_state else 'Disabled'}: {plugin_id}")
             new_plugins = list_all_plugins_status()
             try:
                 await query.edit_message_text(
@@ -80,12 +80,12 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
 
                 _logging.getLogger("monika.suppressed").debug("suppressed")
         else:
-            await query.answer(f"Plugin {plugin_id} tidak ditemukan.")
+            await query.answer(f"Plugin {plugin_id} not found.")
         return
 
     if data.startswith("plg:inst:"):
         if not bot._is_admin(update):
-            await query.answer("[AKSES DITOLAK] Hanya Admin yang berhak menginstall plugin.", show_alert=True)
+            await query.answer("Access denied: Only Admins can install plugins.", show_alert=True)
             return
         pkg_arg = data.split(":", 2)[2]
         catalog = get_community_catalog()
@@ -97,31 +97,31 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
         valid, err = validate_package_spec(pkg)
         if not valid:
             await query.edit_message_text(
-                f"[GAGAL] <b>Validasi Paket Ditolak:</b>\n{html.escape(str(err))}", parse_mode=ParseMode.HTML
+                f"<b>Package Validation Rejected:</b>\n{html.escape(str(err))}", parse_mode=ParseMode.HTML
             )
             return
 
         safe_pkg = html.escape(str(pkg))
-        await query.answer(f"Memulai instalasi {pkg}...", show_alert=False)
+        await query.answer(f"Starting installation of {pkg}...", show_alert=False)
         await query.edit_message_text(
-            f"[MEMPROSES] <b>Sedang menginstall via pip:</b> <code>{safe_pkg}</code>...\n<i>Mohon tunggu sebentar...</i>",
+            f"<b>Installing via pip:</b> <code>{safe_pkg}</code>...\n<i>Please wait...</i>",
             parse_mode=ParseMode.HTML,
         )
 
         success, out = await asyncio.to_thread(run_pip_install, pkg)
         safe_out = html.escape(str(out)[-300:])
         res_text = (
-            f"[BERHASIL] <b>Instalasi Berhasil:</b> <code>{safe_pkg}</code>\n\n<pre>{safe_out}</pre>"
+            f"<b>● Installation Complete:</b> <code>{safe_pkg}</code>\n\n<pre>{safe_out}</pre>"
             if success
-            else f"[GAGAL] <b>Instalasi Gagal:</b> <code>{safe_pkg}</code>\n\n<pre>{safe_out}</pre>"
+            else f"<b>● Installation Failed:</b> <code>{safe_pkg}</code>\n\n<pre>{safe_out}</pre>"
         )
-        kb = [[InlineKeyboardButton("[PLUGIN] Kembali ke Plugins", callback_data="plg:ref")]]
+        kb = [[InlineKeyboardButton("Back to Plugins", callback_data="plg:ref")]]
         await query.edit_message_text(res_text, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(kb))
 
 
 async def handle_model_callback(bot: Any, update: Update, query: Any, data: str) -> None:
     if not bot._is_admin(update):
-        await query.answer("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.", show_alert=True)
+        await query.answer("Access denied: Model switching is restricted to Admins.", show_alert=True)
         return
     from monika.application.services.telegram_command_service import TelegramCommandService
 
@@ -152,9 +152,9 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
                 roles.append((extra_r, extra_r.replace("_", " ").title()))
                 seen_roles.add(extra_r)
         kb = [[InlineKeyboardButton(label, callback_data=f"mdl:r:{r}")] for r, label in roles]
-        kb.append([InlineKeyboardButton("« Kembali", callback_data="cmd:model")])
+        kb.append([InlineKeyboardButton("« Back", callback_data="cmd:model")])
         await query.edit_message_text(
-            "Pilih <b>Role</b> yang ingin diubah modelnya:",
+            "Select a <b>Role</b> to switch its model:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(kb),
         )
@@ -177,9 +177,11 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
                 raw_candidates.append(slot_val)
         if isinstance(catalog_cfg, dict):
             raw_candidates.extend(str(m) for m in catalog_cfg.keys() if m)
-        raw_candidates.extend(
-            ["gemini-3.8-flash", "gemini-4-argon", "gemini-2.5-pro", "kev-4b", "liquid-d1", "mercury-decide"]
-        )
+        for other_cfg in task_roles_cfg.values() if isinstance(task_roles_cfg, dict) else ():
+            if isinstance(other_cfg, dict):
+                raw_candidates.extend(
+                    v for slot in ("primary", "fallback_1") if isinstance((v := other_cfg.get(slot)), str) and v
+                )
 
         models: list[str] = []
         seen_models: set[str] = set()
@@ -192,9 +194,9 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
                 break
 
         kb = [[InlineKeyboardButton(m, callback_data=f"mdl:s:{role}:{m}")] for m in models]
-        kb.append([InlineKeyboardButton("« Batal", callback_data="mdl:menu")])
+        kb.append([InlineKeyboardButton("« Cancel", callback_data="mdl:menu")])
         await query.edit_message_text(
-            f"Pilih <b>Model</b> untuk role <code>{html.escape(role)}</code>:",
+            f"Select a <b>Model</b> for role <code>{html.escape(role)}</code>:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(kb),
         )
@@ -206,7 +208,7 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
         model_name = parts[3]
         TelegramCommandService.get_runtime_model_registry().set_role_model(role, model_name, slot="primary")
         await query.edit_message_text(
-            f"✅ <b>Model Berhasil Diganti</b>\nRole: <code>{html.escape(role)}</code>\n"
+            f"<b>● MODEL UPDATED</b>\nRole: <code>{html.escape(role)}</code>\n"
             f"Primary Model: <code>{html.escape(model_name)}</code>",
             parse_mode=ParseMode.HTML,
         )
@@ -215,5 +217,6 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
     if data == "mdl:reset_all":
         TelegramCommandService.get_runtime_model_registry().clear_overrides()
         await query.edit_message_text(
-            "♻️ Seluruh model override telah direset ke default settings.yaml.", parse_mode=ParseMode.HTML
+            "<b>● MODEL OVERRIDES RESET</b>\nAll model overrides restored to default settings.yaml.",
+            parse_mode=ParseMode.HTML,
         )

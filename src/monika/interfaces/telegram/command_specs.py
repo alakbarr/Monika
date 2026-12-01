@@ -102,7 +102,7 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "kill",
         "_cmd_kill",
-        "[EMERGENCY] Kill switch - tutup semua posisi (dengan konfirmasi)",
+        "[Admin] Emergency kill switch — close all positions (with confirmation)",
         admin_only=True,
         command_type=CommandType.ADMIN,
         bypass_guards=True,
@@ -110,7 +110,7 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "emergency",
         "_cmd_emergency",
-        "[DARURAT] Immediate kill switch - tutup paksa semua posisi TANPA konfirmasi",
+        "[Admin] Immediate kill switch — force-close all positions WITHOUT confirmation",
         admin_only=True,
         command_type=CommandType.ADMIN,
         bypass_guards=True,
@@ -118,14 +118,14 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "close",
         "_cmd_close",
-        "[Admin] Tutup posisi spesifik: /close <ticket> [volume]",
+        "[Admin] Close specific position: /close <ticket> [volume]",
         admin_only=True,
         command_type=CommandType.ADMIN,
     ),
     CommandSpec(
         "closeall",
         "_cmd_closeall",
-        "[DARURAT] Tutup semua posisi terbuka (butuh konfirmasi)",
+        "[Admin] Close all open positions (with confirmation)",
         admin_only=True,
         command_type=CommandType.ADMIN,
         bypass_guards=True,
@@ -133,7 +133,7 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "override",
         "_cmd_override",
-        "[Admin] Override parameter risiko dinamis: /override <param> <val>",
+        "[Admin] Override dynamic risk parameters: /override <param> <val>",
         admin_only=True,
         command_type=CommandType.ADMIN,
     ),

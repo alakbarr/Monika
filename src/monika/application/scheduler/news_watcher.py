@@ -317,8 +317,8 @@ class NewsWatcher:
                 notif = resolve_port("notification_port", NotificationPort)
                 self._track_task(
                     notif.send_warning(
-                        f"[PERINGATAN] News classification pipeline error. Menggunakan fallback shock-keyword konservatif "
-                        f"(tanpa validasi berlapis normal) sampai pipeline pulih.\n{str(e)[:150]}"
+                        "News classification pipeline error. Applying conservative shock-keyword fallback "
+                        f"(without standard multi-layer validation) until pipeline recovers.\n{str(e)[:150]}"
                     )
                 )
             except Exception:
@@ -388,8 +388,13 @@ class NewsWatcher:
                 top_items_text = "\n".join(
                     [f"• [{n.impact}] {n.title} ({n.source or 'News'})" for n in actionable_breaking_items[:3]]
                 )
-                symbols_text = f"Simbol terdampak: {', '.join(affected)}" if affected else "Simbol: Multi-aset/Makro"
-                notif_msg = f"[BREAKING NEWS] Terdeteksi berita berdampak tinggi:\n{top_items_text}\n{symbols_text}\nEvaluasi risiko dan re-analisis otomatis dipicu."
+                symbols_text = f"Affected symbols: {', '.join(affected)}" if affected else "Scope: Multi-asset / Macro"
+                notif_msg = (
+                    "<b>▲ BREAKING NEWS DETECTED</b>\n"
+                    f"{top_items_text}\n"
+                    f"{symbols_text}\n"
+                    "Automatic risk evaluation and re-analysis triggered."
+                )
                 self._track_task(resolve_port("notification_port", NotificationPort).send_warning(notif_msg))
             except Exception as notif_err:
                 logger.debug(f"Failed to send breaking news notification: {notif_err}")

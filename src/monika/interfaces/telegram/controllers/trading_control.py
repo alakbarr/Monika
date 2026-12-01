@@ -4,6 +4,7 @@ Trading Risk Control Commands: Interrupt, Resume Proposals, Pause/Resume, Suspen
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 from typing import Any
@@ -40,11 +41,11 @@ async def cmd_interrupt(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         redirect_msg = " ".join(ctx.args) if ctx.args else "Turn interrupted by user"
         success = agent.interrupt(redirect_msg)
         if success:
-            await update.message.reply_text(f"[BERHENTI] Analysis interrupted. Note: {redirect_msg}")
+            await update.message.reply_text(f"Analysis interrupted. Note: {redirect_msg}")
         else:
-            await update.message.reply_text("[INFORMASI] No active task currently executing for your session.")
+            await update.message.reply_text("No active task is currently executing for your session.")
     else:
-        await update.message.reply_text("[INFORMASI] No active chat session found.")
+        await update.message.reply_text("No active chat session found.")
 
 
 async def cmd_resume_proposals(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -65,9 +66,9 @@ async def cmd_resume_proposals(bot: Any, update: Update, ctx: ContextTypes.DEFAU
 
     if agent:
         res = agent.resume_proposals()
-        await update.message.reply_text(f"[BERHASIL] {res}")
+        await update.message.reply_text(str(res))
     else:
-        await update.message.reply_text("[INFORMASI] No active chat session found.")
+        await update.message.reply_text("No active chat session found.")
 
 
 @authorized_admin_only
@@ -91,14 +92,14 @@ async def cmd_pause(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
             rem_reason = (m.group(3) or "").strip()
             if unit.startswith("m"):
                 duration_hours = val / 60.0
-                duration_desc = f"{val:.0f} menit"
+                duration_desc = f"{val:.0f} min"
             elif unit.startswith("d") or unit == "hari":
                 duration_hours = val * 24.0
-                duration_desc = f"{val:.0f} hari"
+                duration_desc = f"{val:.0f} days"
             else:
                 duration_hours = val
-                duration_desc = f"{val:g} jam"
-            reason = rem_reason if rem_reason else f"Jeda otomatis {duration_desc}"
+                duration_desc = f"{val:g} hours"
+            reason = rem_reason if rem_reason else f"Timed pause ({duration_desc})"
         else:
             reason = " ".join(clean_args)
 
@@ -117,16 +118,17 @@ async def cmd_pause(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         keyboard = InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("[ KONFIRMASI JEDA ]", callback_data=f"pause:confirm:{nonce}"),
-                    InlineKeyboardButton("[ BATAL ]", callback_data="cancel"),
+                    InlineKeyboardButton("Confirm Pause", callback_data=f"pause:confirm:{nonce}"),
+                    InlineKeyboardButton("Cancel", callback_data="cancel"),
                 ]
             ]
         )
-        dur_line = f"Durasi: {duration_desc} (auto-unpause)\n" if duration_desc else ""
+        dur_line = f"• Duration: <code>{html.escape(duration_desc)}</code> (auto-resume)\n" if duration_desc else ""
         await update.message.reply_text(
-            f"[ PERINGATAN: KONFIRMASI JEDA TRADING ]\n\nAlasan: {reason}\n{dur_line}"
-            "Apakah Anda yakin ingin menjeda seluruh eksekusi trading?",
-            parse_mode=ParseMode.MARKDOWN,
+            f"<b>▲ CONFIRMATION REQUIRED · PAUSE TRADING</b>\n\n"
+            f"• Reason: {html.escape(reason)}\n{dur_line}"
+            "Pause all new trade executions?",
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
         return
@@ -139,9 +141,10 @@ async def cmd_pause(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         reason=reason,
         duration_hours=duration_hours,
     )
-    dur_msg = f"\nDurasi: {duration_desc} (auto-unpause aktif)" if duration_desc else ""
+    dur_msg = f"\n• Duration: <code>{html.escape(duration_desc)}</code> (auto-resume active)" if duration_desc else ""
     await update.message.reply_text(
-        f"[ PAUSED ] Trading dijeda.\nAlasan: {reason}{dur_msg}", parse_mode=ParseMode.MARKDOWN
+        f"<b>● TRADING PAUSED</b>\n• Reason: {html.escape(reason)}{dur_msg}",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -156,8 +159,8 @@ async def cmd_resume(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         execution_service=getattr(bot, "execution_service", None),
     )
     await update.message.reply_text(
-        "[ RESUMED ] Trading & AI Budget dilanjutkan (All pause & kill flags cleared).",
-        parse_mode=ParseMode.MARKDOWN,
+        "<b>● TRADING RESUMED</b>\nTrading and AI budget resumed (all pause and kill flags cleared).",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -170,18 +173,18 @@ async def cmd_suspend(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
     if not ctx.args:
         suspended = await TelegramCommandService.get_suspended_symbols(bot.settings)
         if suspended:
-            items_str = ", ".join(f"`{s}`" for s in suspended)
-            msg = f"[TERKUNCI] *Simbol tersuspensi saat ini ({len(suspended)}):*\n{items_str}\n\n"
+            items_str = ", ".join(f"<code>{html.escape(s)}</code>" for s in suspended)
+            msg = f"<b>● SUSPENDED SYMBOLS ({len(suspended)})</b>\n{items_str}\n\n"
         else:
-            msg = "[INFORMASI] Tidak ada simbol yang tersuspensi saat ini.\n\n"
+            msg = "No symbols are currently suspended.\n\n"
         msg += (
-            "Penggunaan:\n"
-            "- `/suspend <symbol> <durasi> [alasan]`\n"
-            "Contoh: `/suspend EURUSD 24h market spike`\n"
-            "Contoh: `/suspend XAUUSD 3d NFP week`\n"
-            "- `/unsuspend <symbol>` untuk membuka suspensi."
+            "<b>Usage:</b>\n"
+            "• <code>/suspend &lt;symbol&gt; &lt;duration&gt; [reason]</code>\n"
+            "  Example: <code>/suspend EURUSD 24h market spike</code>\n"
+            "  Example: <code>/suspend XAUUSD 3d NFP week</code>\n"
+            "• <code>/unsuspend &lt;symbol&gt;</code> to lift suspension."
         )
-        await update.message.reply_text(msg, parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
         return
 
     target_sym = ctx.args[0].strip().upper().replace("/", "")
@@ -204,11 +207,11 @@ async def cmd_suspend(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         reason=reason,
     )
     await update.message.reply_text(
-        f"[TERKUNCI] *Simbol {target_sym} berhasil disuspend!*\n"
-        f"- Durasi: `{dur_hours:g} jam`\n"
-        f"- Berakhir pada: `{res.get('until', '-')}`\n"
-        f"- Alasan: {reason}",
-        parse_mode=ParseMode.MARKDOWN,
+        f"<b>● SYMBOL SUSPENDED · {html.escape(target_sym)}</b>\n"
+        f"• Duration: <code>{dur_hours:g}h</code>\n"
+        f"• Expires: <code>{html.escape(str(res.get('until', '-')))}</code>\n"
+        f"• Reason: {html.escape(reason)}",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -218,7 +221,8 @@ async def cmd_unsuspend(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         return
     if not ctx.args:
         await update.message.reply_text(
-            "Penggunaan: `/unsuspend <symbol>` atau `/unsuspend all`", parse_mode=ParseMode.MARKDOWN
+            "Usage: <code>/unsuspend &lt;symbol&gt;</code> or <code>/unsuspend all</code>",
+            parse_mode=ParseMode.HTML,
         )
         return
 
@@ -232,17 +236,14 @@ async def cmd_unsuspend(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
             keyboard = InlineKeyboardMarkup(
                 [
                     [
-                        InlineKeyboardButton(
-                            "[ CONFIRM UNSUSPEND ALL ]", callback_data=f"unsuspend_all:confirm:{nonce}"
-                        ),
-                        InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
+                        InlineKeyboardButton("Confirm Unsuspend All", callback_data=f"unsuspend_all:confirm:{nonce}"),
+                        InlineKeyboardButton("Cancel", callback_data="cancel"),
                     ]
                 ]
             )
             await update.message.reply_text(
-                "[PERINGATAN] *CONFIRMATION REQUIRED: UNSUSPEND ALL*\n\n"
-                "Are you sure you want to lift trading suspension on all instruments?",
-                parse_mode=ParseMode.MARKDOWN,
+                "<b>▲ CONFIRMATION REQUIRED · UNSUSPEND ALL</b>\n\nLift trading suspension on all instruments?",
+                parse_mode=ParseMode.HTML,
                 reply_markup=keyboard,
             )
             return
@@ -250,23 +251,21 @@ async def cmd_unsuspend(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         cleared = await TelegramCommandService.unsuspend_all(settings=bot.settings)
         if cleared:
             await update.message.reply_text(
-                f"[ OK ] Berhasil membuka blokir semua simbol: `{', '.join(cleared)}`",
-                parse_mode=ParseMode.MARKDOWN,
+                f"Cleared trading suspensions for: <code>{html.escape(', '.join(cleared))}</code>",
+                parse_mode=ParseMode.HTML,
             )
         else:
-            await update.message.reply_text(
-                "[ INFO ] Tidak ada simbol yang sedang tersuspensi.", parse_mode=ParseMode.MARKDOWN
-            )
+            await update.message.reply_text("No symbols are currently suspended.", parse_mode=ParseMode.HTML)
     else:
         ok = await TelegramCommandService.unsuspend_symbol(settings=bot.settings, symbol=target)
         if ok:
             await update.message.reply_text(
-                f"[ OK ] Berhasil membuka blokir simbol *{target}*.", parse_mode=ParseMode.MARKDOWN
+                f"Trading suspension lifted for <b>{html.escape(target)}</b>.", parse_mode=ParseMode.HTML
             )
         else:
             await update.message.reply_text(
-                f"[ INFO ] Simbol *{target}* tidak ditemukan dalam daftar suspensi.",
-                parse_mode=ParseMode.MARKDOWN,
+                f"Symbol <b>{html.escape(target)}</b> was not found in the suspension list.",
+                parse_mode=ParseMode.HTML,
             )
 
 
@@ -279,16 +278,16 @@ async def cmd_kill(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
     keyboard = InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("[ KONFIRMASI TUTUP SEMUA ]", callback_data=f"killswitch:confirm:{nonce}"),
-                InlineKeyboardButton("[ BATAL ]", callback_data="cancel"),
+                InlineKeyboardButton("Confirm Close All & Kill", callback_data=f"killswitch:confirm:{nonce}"),
+                InlineKeyboardButton("Cancel", callback_data="cancel"),
             ]
         ]
     )
     await update.message.reply_text(
-        "[ PERINGATAN: EMERGENCY KILL SWITCH ]\n\n"
-        "Tindakan ini akan menutup SEMUA posisi terbuka dan menghentikan trading baru.\n\n"
-        "Konfirmasi eksekusi?",
-        parse_mode=ParseMode.MARKDOWN,
+        "<b>● CRITICAL · EMERGENCY KILL SWITCH</b>\n\n"
+        "This action will immediately close ALL open positions and halt new trading.\n\n"
+        "Confirm execution?",
+        parse_mode=ParseMode.HTML,
         reply_markup=keyboard,
     )
 
@@ -297,7 +296,7 @@ async def cmd_kill(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
 async def cmd_emergency(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
-    await update.message.reply_text("[DARURAT] EMERGENCY CLOSE INITIATED - NO CONFIRMATION NEEDED")
+    await update.message.reply_text("EMERGENCY CLOSE INITIATED — NO CONFIRMATION REQUIRED")
     from monika.application.services.onboarding_service import OnboardingService
     from monika.application.services.risk_control_service import RiskControlService
 
@@ -310,13 +309,11 @@ async def cmd_emergency(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
     if outcome.executed:
         liq = outcome.liquidation_result
         await update.message.reply_text(
-            f"[VOLATILITAS] Emergency close done: {liq.get('closed', 0)}/{liq.get('total', 0)} positions closed"
+            f"Emergency close complete: {liq.get('closed', 0)}/{liq.get('total', 0)} positions closed."
         )
     elif outcome.timed_out:
         await update.message.reply_text(
-            "[PERINGATAN] ESTOP + kill_switch.flag aktif, namun likuidasi broker timeout (15s). Periksa MT5 segera!"
+            "ESTOP + kill_switch.flag activated, but broker liquidation timed out (15s). Check MT5 immediately!"
         )
     else:
-        await update.message.reply_text(
-            "[PERINGATAN] ESTOP + kill_switch.flag aktif, namun ExecutionService tidak terhubung."
-        )
+        await update.message.reply_text("ESTOP + kill_switch.flag activated, but ExecutionService is not connected.")

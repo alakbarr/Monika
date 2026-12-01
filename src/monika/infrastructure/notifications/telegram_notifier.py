@@ -12,6 +12,7 @@ via Telegram Bot API with persistent file-backed retry outbox.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -24,12 +25,12 @@ from urllib.parse import urlparse
 
 import aiohttp
 from telegram import Bot
-from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TelegramError, TimedOut
 
 from monika.core.config.settings import is_placeholder_secret
 from monika.core.paths import atomic_write_text, get_data_dir
 from monika.core.security.log_redactor import redact_sensitive_text
-from monika.core.streaming.sanitizer import sanitize_telegram_html
+from monika.core.streaming.sanitizer import render_unicode_table, sanitize_telegram_html, split_telegram_html
 from monika.core.telemetry.activity_logger import get_activity_logger
 from monika.domain.ports import NotifierPort
 from monika.domain.ports.delivery_ledger_port import compute_idempotency_key
@@ -66,6 +67,11 @@ def _clamp_telegram_message(text: str, max_len: int = _TELEGRAM_MAX_LEN) -> str:
         return text
     suffix = "\n...[truncated]"
     return text[: max_len - len(suffix)] + suffix
+
+
+def _html_to_clean_plain(clean_html: str) -> str:
+    """Strip HTML tags and decode entities from already-sanitized Telegram HTML for BadRequest fallback."""
+    return html.unescape(re.sub(r"<[^>]+>", "", clean_html))
 
 
 class AgentNotifier(NotifierPort):
@@ -165,16 +171,20 @@ class AgentNotifier(NotifierPort):
 
             while self._outbox:
                 item = self._outbox[0]
-                msg_text = _clamp_telegram_message(redact_sensitive_text(str(item.get("text", ""))))
+                msg_text = redact_sensitive_text(str(item.get("text", "")))
                 try:
-                    try:
-                        clean_html = _clamp_telegram_message(sanitize_telegram_html(msg_text))
-                        async with asyncio.timeout(10.0):
-                            await self.bot.send_message(chat_id=self.admin_id, text=clean_html, parse_mode="HTML")
-                    except TelegramError:
-                        plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", msg_text))
-                        async with asyncio.timeout(10.0):
-                            await self.bot.send_message(chat_id=self.admin_id, text=plain_text)
+                    clean_html = sanitize_telegram_html(msg_text)
+                    chunks = split_telegram_html(clean_html, max_len=_TELEGRAM_MAX_LEN) or [
+                        _clamp_telegram_message(msg_text)
+                    ]
+                    for chunk in chunks:
+                        try:
+                            async with asyncio.timeout(10.0):
+                                await self.bot.send_message(chat_id=self.admin_id, text=chunk, parse_mode="HTML")
+                        except BadRequest:
+                            plain_text = _clamp_telegram_message(_html_to_clean_plain(chunk))
+                            async with asyncio.timeout(10.0):
+                                await self.bot.send_message(chat_id=self.admin_id, text=plain_text)
                     self._outbox.popleft()
                     sent_count += 1
                     await asyncio.to_thread(self._save_outbox_to_disk)
@@ -267,6 +277,62 @@ class AgentNotifier(NotifierPort):
         except Exception:
             return None
 
+    async def _dispatch_html_chunk(self, html_chunk: str, *, reply_markup: Any = None) -> None:
+        """
+        Send a single sanitized HTML chunk preserving HTML formatting across transient
+        network/timeout retries. Only falls back to clean plain text on BadRequest entity errors.
+        """
+        assert self.bot is not None and self.admin_id is not None
+        max_network_attempts = 3
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                async with asyncio.timeout(10.0):
+                    if reply_markup is not None:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=html_chunk,
+                            parse_mode="HTML",
+                            reply_markup=reply_markup,
+                        )
+                    else:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=html_chunk,
+                            parse_mode="HTML",
+                        )
+                return
+            except RetryAfter:
+                raise
+            except Forbidden:
+                raise
+            except BadRequest as parse_err:
+                logger.warning(f"HTML parse/bad-request on Telegram notification ({parse_err}), retrying plain text...")
+                plain_text = _clamp_telegram_message(_html_to_clean_plain(html_chunk))
+                async with asyncio.timeout(10.0):
+                    if reply_markup is not None:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=plain_text,
+                            reply_markup=reply_markup,
+                        )
+                    else:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=plain_text,
+                        )
+                return
+            except (NetworkError, TimedOut, TelegramError) as net_err:
+                if attempt >= max_network_attempts:
+                    raise
+                backoff_s = 0.5 * attempt
+                logger.warning(
+                    f"Transient Telegram network error ({net_err}); retrying HTML send "
+                    f"(attempt {attempt + 1}/{max_network_attempts}) in {backoff_s:.1f}s..."
+                )
+                await asyncio.sleep(backoff_s)
+
     async def _send(self, message: str, prefix: str = "", reply_markup=None, *, critical: bool = False):
         redacted_msg = redact_sensitive_text(message)
         full_msg = f"{prefix}\n{redacted_msg}" if prefix else redacted_msg
@@ -301,54 +367,11 @@ class AgentNotifier(NotifierPort):
         clamped_raw = _clamp_telegram_message(full_msg)
 
         try:
-            try:
-                clean_html = _clamp_telegram_message(sanitize_telegram_html(clamped_raw))
-                async with asyncio.timeout(10.0):
-                    if reply_markup is not None:
-                        await self.bot.send_message(
-                            chat_id=self.admin_id,
-                            text=clean_html,
-                            parse_mode="HTML",
-                            reply_markup=reply_markup,
-                        )
-                    else:
-                        await self.bot.send_message(
-                            chat_id=self.admin_id,
-                            text=clean_html,
-                            parse_mode="HTML",
-                        )
-            except BadRequest as parse_err:
-                logger.warning(f"HTML parse/bad-request on Telegram notification ({parse_err}), retrying plain text...")
-                plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", clamped_raw))
-                async with asyncio.timeout(10.0):
-                    if reply_markup is not None:
-                        await self.bot.send_message(
-                            chat_id=self.admin_id,
-                            text=plain_text,
-                            reply_markup=reply_markup,
-                        )
-                    else:
-                        await self.bot.send_message(
-                            chat_id=self.admin_id,
-                            text=plain_text,
-                        )
-            except TelegramError as e:
-                if isinstance(e, RetryAfter):
-                    raise
-                logger.warning(f"Telegram send error ({e}), retrying plain text...")
-                plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", clamped_raw))
-                async with asyncio.timeout(10.0):
-                    if reply_markup is not None:
-                        await self.bot.send_message(
-                            chat_id=self.admin_id,
-                            text=plain_text,
-                            reply_markup=reply_markup,
-                        )
-                    else:
-                        await self.bot.send_message(
-                            chat_id=self.admin_id,
-                            text=plain_text,
-                        )
+            clean_html = sanitize_telegram_html(full_msg)
+            chunks = split_telegram_html(clean_html, max_len=_TELEGRAM_MAX_LEN) or [_clamp_telegram_message(full_msg)]
+            for idx, chunk in enumerate(chunks):
+                chunk_markup = reply_markup if idx == len(chunks) - 1 else None
+                await self._dispatch_html_chunk(chunk, reply_markup=chunk_markup)
 
             if ledger_registered and ledger is not None:
                 try:
@@ -395,15 +418,15 @@ class AgentNotifier(NotifierPort):
 
     async def send_critical(self, message):
         msg_str = str(message) if not isinstance(message, str) else message
-        await self._send(msg_str, prefix="<b>[KRITIS] KESALAHAN SISTEM</b>", critical=True)
+        await self._send(msg_str, prefix="<b>● CRITICAL · SYSTEM ALERT</b>", critical=True)
 
     async def send_warning(self, message):
         msg_str = str(message) if not isinstance(message, str) else message
-        await self._send(msg_str, prefix="<b>[PERINGATAN]</b>")
+        await self._send(msg_str, prefix="<b>▲ WARNING</b>")
 
     async def send_info(self, message, reply_markup=None):
         msg_str = str(message) if not isinstance(message, str) else message
-        await self._send(msg_str, prefix="<b>[INFORMASI]</b>", reply_markup=reply_markup)
+        await self._send(msg_str, prefix="<b>● INFO</b>", reply_markup=reply_markup)
 
     async def send_proposal(self, message: str, reply_markup=None):
         """Send actionable trade proposal with interactive inline keyboard confirmation buttons."""
@@ -415,32 +438,35 @@ class AgentNotifier(NotifierPort):
         await self._send(msg_str, prefix="")
 
     async def send(self, message: str):
-        """Mengirim pesan format kustom secara langsung tanpa prefix ganda."""
+        """Send a custom-formatted message directly without adding a redundant prefix."""
         msg_str = str(message) if not isinstance(message, str) else message
         await self._send(msg_str, prefix="")
 
     async def send_message(self, message: str):
-        """Alias method untuk send()."""
+        """Alias for send()."""
         await self.send(message)
 
     async def send_alert(self, message: str):
-        """Mengirim alert peringatan / degradasi sistem."""
+        """Send a system warning or degradation alert."""
         await self.send_warning(message)
 
     async def send_cycle_summary(self, summary: dict):
-        lines = ["<b>[SIKLUS SELESAI] Ringkasan Eksekusi Siklus</b>"]
+        lines = ["<b>● CYCLE COMPLETE · EXECUTION SUMMARY</b>"]
+        meta_parts: list[str] = []
         if "elapsed_total_s" in summary:
-            lines.append(f"• Durasi: {summary['elapsed_total_s']:.1f} detik")
+            meta_parts.append(f"Duration: <code>{summary['elapsed_total_s']:.1f}s</code>")
         if "api_cost_usd" in summary:
-            lines.append(f"• Biaya API: ${summary['api_cost_usd']:.4f}")
+            meta_parts.append(f"API Cost: <code>${summary['api_cost_usd']:.4f}</code>")
+        if meta_parts:
+            lines.append(" · ".join(meta_parts))
 
         assets = summary.get("per_asset", {})
         if assets:
-            lines.append("\n<b>Keputusan Analisis Aset:</b>")
+            rows: list[list[str]] = []
             for sym, r in assets.items():
                 if isinstance(r, dict):
-                    decision = r.get("decision", "unknown").upper()
-                    conf = r.get("confidence", 0)
+                    decision = str(r.get("decision", "unknown")).upper()
+                    conf = float(r.get("confidence", 0) or 0)
                     if decision == "SKIP":
                         reason = (
                             "cooldown"
@@ -457,9 +483,12 @@ class AgentNotifier(NotifierPort):
                             if r.get("skipped_no_brief")
                             else "bypassed"
                         )
-                        lines.append(f"• {sym}: DILEWATI ({reason})")
+                        rows.append([str(sym), "SKIP", reason])
                     else:
-                        lines.append(f"• {sym}: {decision} (keyakinan: {conf:.2f})")
+                        rows.append([str(sym), decision, f"{conf:.2f}"])
+            if rows:
+                table = render_unicode_table(["Asset", "Action", "Conf / Reason"], rows, align=["l", "l", "r"])
+                lines.append(f"\n<b>Asset Decisions</b>\n<pre>{table}</pre>")
 
         await self._send("\n".join(lines))
 
@@ -471,11 +500,11 @@ class AgentNotifier(NotifierPort):
         return InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("[OK] Allow Once", callback_data=f"confirm:{action_id}"),
-                    InlineKeyboardButton("[PROSES] Allow for Session (4h)", callback_data=f"allow_session:{action_id}"),
+                    InlineKeyboardButton("Allow Once", callback_data=f"confirm:{action_id}"),
+                    InlineKeyboardButton("Allow for Session (4h)", callback_data=f"allow_session:{action_id}"),
                 ],
                 [
-                    InlineKeyboardButton("[GAGAL] Deny", callback_data=f"reject:{action_id}"),
+                    InlineKeyboardButton("Deny", callback_data=f"reject:{action_id}"),
                 ],
             ]
         )

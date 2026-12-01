@@ -196,12 +196,12 @@ class TelegramChatAgent(CoreChatAgent):
         initial_msg: Optional[Any] = None
         if hasattr(update, "message") and update.message:
             try:
-                initial_msg = await update.message.reply_text("[PROSES] Thinking...")
+                initial_msg = await update.message.reply_text("Thinking...")
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
         elif hasattr(update, "reply_text"):
             try:
-                initial_msg = await update.reply_text("[PROSES] Thinking...")
+                initial_msg = await update.reply_text("Thinking...")
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 

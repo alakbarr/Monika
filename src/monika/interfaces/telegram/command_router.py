@@ -174,11 +174,11 @@ class CommandRouter:
         return InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("[OK] Allow Once", callback_data=f"confirm:{action_id}"),
-                    InlineKeyboardButton("[PROSES] Allow for Session (4h)", callback_data=f"allow_session:{action_id}"),
+                    InlineKeyboardButton("Allow Once", callback_data=f"confirm:{action_id}"),
+                    InlineKeyboardButton("Allow for Session (4h)", callback_data=f"allow_session:{action_id}"),
                 ],
                 [
-                    InlineKeyboardButton("[GAGAL] Deny", callback_data=f"reject:{action_id}"),
+                    InlineKeyboardButton("Deny", callback_data=f"reject:{action_id}"),
                 ],
             ]
         )
@@ -199,12 +199,12 @@ class CommandRouter:
     def build_close_keyboard(ticket: int, volume: Optional[float] = None) -> InlineKeyboardMarkup:
         """Create inline keyboard for position closure confirmation."""
         cb_data = f"close:{ticket}:{volume}" if volume is not None else f"close:{ticket}"
-        btn_text = f"[ CLOSE #{ticket} ({volume} lot) ]" if volume is not None else f"[ CLOSE #{ticket} ]"
+        btn_text = f"Close #{ticket} ({volume} L)" if volume is not None else f"Close #{ticket}"
         return InlineKeyboardMarkup(
             [
                 [
                     InlineKeyboardButton(btn_text, callback_data=cb_data),
-                    InlineKeyboardButton("[ CANCEL ]", callback_data="cancel"),
+                    InlineKeyboardButton("Cancel", callback_data="cancel"),
                 ]
             ]
         )

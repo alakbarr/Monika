@@ -268,7 +268,8 @@ class OutboundDeliveryController:
             return
 
         is_html = parse_mode == ParseMode.HTML
-        chunks = bot._chunk_text(text, max_len=4000, sanitize_format=False, is_html=is_html)
+        prepared_text = sanitize_telegram_html(text) if is_html else text
+        chunks = bot._chunk_text(prepared_text, max_len=4000, sanitize_format=False, is_html=is_html)
 
         for chunk in chunks:
             if not bot._is_running:
@@ -276,7 +277,7 @@ class OutboundDeliveryController:
             extra_kwargs: dict[str, Any] = {}
             if message_thread_id is not None:
                 extra_kwargs["message_thread_id"] = message_thread_id
-            formatted_chunk = sanitize_telegram_html(chunk) if parse_mode == ParseMode.HTML else chunk
+            formatted_chunk = chunk
 
             if (
                 hasattr(bot, "_outbound_queue")
@@ -337,18 +338,18 @@ class OutboundDeliveryController:
         bot._fallback_results[fallback_id] = tg_result
 
         keyboard = [
-            [InlineKeyboardButton("[ SATU SIKLUS ]", callback_data=f"fallback:once:{fallback_id}")],
-            [InlineKeyboardButton("[ SETERUSNYA ]", callback_data=f"fallback:always:{fallback_id}")],
-            [InlineKeyboardButton("[ TOLAK ]", callback_data=f"fallback:reject:{fallback_id}")],
+            [InlineKeyboardButton("Allow Once (This Cycle)", callback_data=f"fallback:once:{fallback_id}")],
+            [InlineKeyboardButton("Allow Permanently", callback_data=f"fallback:always:{fallback_id}")],
+            [InlineKeyboardButton("Decline", callback_data=f"fallback:reject:{fallback_id}")],
         ]
 
         try:
             async with asyncio.timeout(15.0):
                 await bot._app.bot.send_message(
                     chat_id=bot.admin_chat_id,
-                    text=f"[ PERINGATAN: FALLBACK DIPERLUKAN ]\n\n{prompt_text}",
+                    text=sanitize_telegram_html(f"<b>▲ FALLBACK CONSENT REQUIRED</b>\n\n{prompt_text}"),
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.MARKDOWN,
+                    parse_mode=ParseMode.HTML,
                 )
         except Exception as e:
             logger.error(f"Fallback consent prompt failed: {e}")

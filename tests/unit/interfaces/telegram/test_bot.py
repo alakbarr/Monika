@@ -261,7 +261,7 @@ class TestTelegramBot:
         update.callback_query.data = "cancel"
         await bot._handle_callback(update, MagicMock())
         assert update.callback_query.edit_message_text.await_args is not None
-        assert update.callback_query.edit_message_text.await_args.args[0] == "[GAGAL] Dibatalkan."
+        assert update.callback_query.edit_message_text.await_args.args[0] == "Action cancelled."
 
         # Test confirm
         update.callback_query.data = "confirm:1"
@@ -352,7 +352,7 @@ class TestTelegramBot:
         await bot._cmd_tearsheet(update, ctx)
         assert update.message.reply_text.call_count >= 1
         call_args = update.message.reply_text.call_args[0][0]
-        assert "Executive Quant Tearsheet" in call_args
+        assert "EXECUTIVE QUANT TEARSHEET" in call_args
 
     @pytest.mark.asyncio
     @patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:test", "TELEGRAM_ADMIN_CHAT_ID": "123"})
