@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from urllib.parse import urlparse
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
-from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
+from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url, quiet_dns_warnings
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 from monika.infrastructure.browser.stealth_helpers import (
     STEALTH_INIT_SCRIPT,
@@ -178,7 +178,8 @@ async def _ssrf_route_guard(route: Any) -> None:
         await route.abort("blockedbyclient")
         return
     try:
-        await async_validate_request_url(req_url)
+        with quiet_dns_warnings():
+            await async_validate_request_url(req_url)
     except SSRFViolationError:
         await route.abort("blockedbyclient")
         return
@@ -208,7 +209,8 @@ async def _guarded_context_route(
         await route.abort("blockedbyclient")
         return
     try:
-        await async_validate_request_url(req_url)
+        with quiet_dns_warnings():
+            await async_validate_request_url(req_url)
     except SSRFViolationError:
         await route.abort("blockedbyclient")
         return

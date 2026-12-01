@@ -1266,6 +1266,7 @@
     - `async resolve(host: str, port: int, family: socket.AddressFamily) -> list[ResolveResult]`
     - `async close() -> None`
 - **Top-Level Functions**:
+  - `quiet_dns_warnings() -> Iterator[None]`: Downgrade fail-closed DNS resolution failures to DEBUG for browser subresources.
   - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
   - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges.
   - `resolve_allowed_ports(settings: dict[str, Any] | None) -> set[int]`: Resolve SSRF allowed ports from `security.ssrf_allowed_ports` or fail-closed defaults.
@@ -14929,11 +14930,12 @@
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 
-#### `myfxbook_sentiment.py` - *MyFxBook Community Outlook — Data posisi trader ritel untuk Forex & Metals.*
+#### `myfxbook_sentiment.py` - *MyFxBook Community Outlook — Retail trader positioning for Forex & Metals.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/myfxbook_sentiment.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/myfxbook_sentiment.py)
 - **Classes**:
   - `class MyFxBookSentimentFetcher`
     - `__init__(session: Optional[AsyncSession], headless, lazy: bool)`
+    - `reset_api_session() -> None` - *Clear cached official MyFxBook API session token (test isolation / expiry recovery).*
     - `fetch_sync() -> dict`
     - `async fetch() -> dict`
 
@@ -16977,6 +16979,17 @@
     - `async get_daily_quota_summary(session) -> Dict[str, Any]` - *Menghitung konsumsi kuota harian Free Tier (RPD/TPD) untuk Gemini & Groq*
     - `async get_monthly_expense_summary(session) -> Dict[str, Any]` - *Menghitung akumulasi estimasi pengeluaran per provider sejak awal bulan berjalan.*
     - `async get_full_credit_report() -> Dict[str, Any]` - *Mengumpulkan seluruh metrik saldo live, sisa kuota, dan pengeluaran bulan berjalan.*
+
+#### `gemini_quota_alerts.py` - *Deduplicated PT-day Gemini quota & key-health alerting helpers.*
+- **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_quota_alerts.py`](src/monika/infrastructure/llm/rate_limiting/gemini_quota_alerts.py)
+- **Top-Level Functions**:
+  - `async dispatch_quota_warning_task(limiter_cls: Any, alert_key: tuple[str, str, str], message: str) -> None`: Dispatch a single non-blocking Gemini quota warning via the domain notifier port.
+  - `schedule_quota_warning(limiter_cls: Any, alert_key: tuple[str, str, str], message: str) -> None`: Schedule a deduplicated once-per-PT-day warning task when an event loop is running.
+  - `notify_rpd_threshold_if_needed(limiter_cls: Any) -> None`: Emit a once-per-PT-day warning when healthy-pool free-tier RPD crosses threshold.
+  - `notify_rpd_exhausted(limiter_cls: Any) -> None`: Emit a once-per-PT-day warning when all healthy keys exhaust daily RPD for a model.
+  - `notify_key_forbidden(limiter_cls: Any) -> None`: Emit a once-per-PT-day warning when a Gemini API key is marked FORBIDDEN or INVALID.
+  - `check_shared_project_collision_locked(limiter_cls: Any, lease: Any, kind: str, ...) -> None`: Detect and log rapid zero-usage 429 collisions across distinct Gemini keys.
+  - `async persist_daily_count_async(limiter_obj: Any, canon_model: str, today: str, ...) -> None`: Persist daily count asynchronously without blocking caller (legacy SystemConfig path).
 
 #### `gemini_quota_catalog.py` - *Gemini quota catalog, canonical model normalization, priority resolution, and token estimation.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_quota_catalog.py`](src/monika/infrastructure/llm/rate_limiting/gemini_quota_catalog.py)

@@ -1872,6 +1872,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── claude_rate_limiter.py
 │       │   │   │   ├── credit_balance_tracker.py
+│       │   │   │   ├── gemini_quota_alerts.py
 │       │   │   │   ├── gemini_quota_catalog.py
 │       │   │   │   ├── gemini_rate_limiter.py
 │       │   │   │   ├── groq_rate_limiter.py
@@ -4148,4 +4149,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3675
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3676

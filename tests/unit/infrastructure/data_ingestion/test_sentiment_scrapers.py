@@ -319,3 +319,224 @@ def test_fxssi_fetch_sync_falls_back_to_browser_on_http_failure():
             assert "EURUSD" in res.get("ratios", {})
             assert res["ratios"]["EURUSD"]["long_percent"] == 52.0
             fake_ctrl.fetch_page.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_myfxbook_official_api_waf_gate_proactive_refresh_and_ram_deferral(monkeypatch):
+    """Cover MyFxBook Tier 0 Official JSON API, Cloudflare WAF gate, 3h proactive refresh, and RAM deferral."""
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from monika.infrastructure.browser.playwright_controller import BrowserMemoryDeferredError
+    from monika.infrastructure.data_ingestion.scrapers.sentiment import myfxbook_sentiment as mfb_mod
+
+    mfb_mod.MyFxBookSentimentFetcher.reset_api_session()
+    try:
+        # Helper predicates
+        assert mfb_mod._is_cloudflare_challenge(200, b"challenges.cloudflare.com") is False
+        assert mfb_mod._is_cloudflare_challenge(403, b"") is False
+        assert mfb_mod._is_cloudflare_challenge(403, b"<html><title>Just a moment...</title></html>") is True
+
+        assert mfb_mod._parse_api_outlook("bad") == {}
+        assert mfb_mod._parse_api_outlook({"error": True, "symbols": []}) == {}
+        assert mfb_mod._parse_api_outlook({"error": False, "symbols": "not_list"}) == {}
+        parsed = mfb_mod._parse_api_outlook(
+            {
+                "error": False,
+                "symbols": [
+                    "bad_entry",
+                    {"name": "", "shortPercentage": 50, "longPercentage": 50},
+                    {"name": "EURUSD", "shortPercentage": "bad", "longPercentage": 50},
+                    {"name": "EUR/USD", "shortPercentage": 35.0, "longPercentage": 65.0},
+                ],
+            }
+        )
+        assert parsed["EURUSD"]["long_percent"] == 65.0
+
+        # Tier 0 Official API: placeholder credentials rejected, valid login + expired session retry + cached reuse
+        monkeypatch.setenv("MYFXBOOK_EMAIL", "your_email_here")
+        monkeypatch.setenv("MYFXBOOK_PASSWORD", "secret123")
+        fetcher = MyFxBookSentimentFetcher(session=None)
+        assert fetcher._resolve_api_credentials() is None
+
+        monkeypatch.setenv("MYFXBOOK_EMAIL", "trader@example.com")
+        monkeypatch.setenv("MYFXBOOK_PASSWORD", "real-pass-99")
+
+        api_calls: list[str] = []
+        api_mode = {"step": 0}
+
+        class _FakeHttp:
+            async def fetch_public_url(self, url: str, **_kw):
+                api_calls.append(url)
+                step = api_mode["step"]
+                api_mode["step"] += 1
+                if "login.json" in url:
+                    if step == 0:
+                        return 500, "application/json", b""
+                    if step == 1:
+                        return 200, "application/json", json.dumps({"error": True}).encode()
+                    return 200, "application/json", json.dumps({"error": False, "session": "tok_live"}).encode()
+                if step == 3:
+                    return 500, "application/json", b""
+                if step == 4:
+                    # Simulate expired session on cached token -> triggers reset + retry
+                    return 200, "application/json", json.dumps({"error": True, "message": "Invalid session"}).encode()
+                if step == 6:
+                    return (
+                        200,
+                        "application/json",
+                        json.dumps(
+                            {
+                                "error": False,
+                                "symbols": [{"name": "EURUSD", "shortPercentage": 40, "longPercentage": 60}],
+                            }
+                        ).encode(),
+                    )
+                return 200, "application/json", json.dumps({"error": False, "symbols": []}).encode()
+
+        monkeypatch.setattr(mfb_mod.HttpClientFactory, "get_instance", classmethod(lambda cls: _FakeHttp()))
+
+        # step 0: login HTTP 500 -> None
+        assert await fetcher._fetch_via_official_api() is None
+        # step 1: login error=True -> None
+        assert await fetcher._fetch_via_official_api() is None
+        # step 2 (login ok) + step 3 (outlook 500) -> None
+        assert await fetcher._fetch_via_official_api() is None
+        # step 4 (cached token) + step 5 (expired error) -> reset + step 6 (re-login) + step 7 (success!)
+        api_res = await fetcher._fetch_via_official_api()
+        assert api_res is not None
+        assert api_res["tier"] == "official_api"
+        assert api_res["ratios"]["EURUSD"]["long_percent"] == 60.0
+        # step 8 (cached token, empty symbols non-error -> break -> None)
+        assert await fetcher._fetch_via_official_api() is None
+
+        # Loop exhaustion branch: attempt 0 error=True -> reset + attempt 1 error=True -> loop finishes -> None
+        with (
+            patch.object(fetcher, "_get_or_login_api_session", AsyncMock(return_value="tok_retry")),
+            patch.object(
+                mfb_mod.HttpClientFactory,
+                "get_instance",
+                classmethod(
+                    lambda cls: SimpleNamespace(
+                        fetch_public_url=AsyncMock(
+                            return_value=(200, "application/json", json.dumps({"error": True}).encode())
+                        )
+                    )
+                ),
+            ),
+        ):
+            assert await fetcher._fetch_via_official_api() is None
+
+        # Tier 0 official API success short-circuits _try_fast_http_tiers cleanly
+        api_ok_payload = {
+            "source": "myfxbook",
+            "tier": "official_api",
+            "ratios": {"EURUSD": {"long_percent": 60.0, "short_percent": 40.0, "long_short_ratio": 1.5}},
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with patch.object(fetcher, "_fetch_via_official_api", AsyncMock(return_value=api_ok_payload)):
+            t0_res, t0_waf, t0_err = await fetcher._try_fast_http_tiers()
+            assert t0_res == api_ok_payload and t0_waf is False and t0_err is None
+
+        # Tier 0 error fallback & CancelledError propagation
+        with patch.object(fetcher, "_fetch_via_official_api", AsyncMock(side_effect=asyncio.CancelledError())):
+            with pytest.raises(asyncio.CancelledError):
+                await fetcher._try_fast_http_tiers()
+
+        monkeypatch.delenv("MYFXBOOK_EMAIL", raising=False)
+        monkeypatch.delenv("MYFXBOOK_PASSWORD", raising=False)
+
+        # Cloudflare 403 WAF gate skips Playwright completely
+        class _FakeWafCurl:
+            def __init__(self, **_kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_a):
+                return None
+
+            async def fetch_public_url(self, *_a, **_kw):
+                return (
+                    403,
+                    "text/html",
+                    b"<html><script src='https://challenges.cloudflare.com/turnstile'></script></html>",
+                )
+
+        with (
+            patch.object(mfb_mod, "CurlCffiClient", _FakeWafCurl),
+            patch.object(
+                mfb_mod,
+                "get_playwright_browser_controller",
+                side_effect=AssertionError("WAF challenge must not launch Playwright"),
+            ),
+        ):
+            waf_res = await fetcher.fetch()
+            assert waf_res["status"] == "waf_gated"
+            assert waf_res["ratios"] == {}
+
+        # Tier 0 official API raises RuntimeError -> falls through cleanly to Tier 1
+        with (
+            patch.object(fetcher, "_fetch_via_official_api", AsyncMock(side_effect=RuntimeError("api down"))),
+            patch.object(mfb_mod, "CurlCffiClient", _FakeWafCurl),
+        ):
+            res_fb, waf_flag, err_fb = await fetcher._try_fast_http_tiers()
+            assert res_fb is None and waf_flag is True and err_fb is None
+
+        # Proactive refresh (cache age 4h: between 3h proactive & 6h max TTL)
+        now_utc = datetime.now(timezone.utc)
+        four_hours_ago = (now_utc - timedelta(hours=4)).isoformat()
+        cached_4h = {
+            "source": "myfxbook",
+            "ratios": {"EURUSD": {"long_percent": 55.0, "short_percent": 45.0, "long_short_ratio": 1.2222}},
+            "fetched_at": four_hours_ago,
+        }
+        mock_sess = create_mock_async_session()
+        mock_cfg = MagicMock(value=json.dumps(cached_4h))
+        mock_sess.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=mock_cfg)))
+        fetcher_db = MyFxBookSentimentFetcher(session=mock_sess)
+
+        # Case A: proactive refresh fails (WAF) -> serves existing <6h DB cache cleanly
+        with patch.object(fetcher_db, "_try_fast_http_tiers", AsyncMock(return_value=(None, True, None))):
+            res_keep = await fetcher_db.fetch()
+            assert res_keep["cached"] is True
+            assert res_keep["ratios"]["EURUSD"]["long_percent"] == 55.0
+
+        # Case B: proactive refresh succeeds -> persists & returns fresh ratios
+        fresh_payload = {
+            "source": "myfxbook",
+            "ratios": {"EURUSD": {"long_percent": 62.0, "short_percent": 38.0, "long_short_ratio": 1.6316}},
+            "fetched_at": now_utc.isoformat(),
+        }
+        with (
+            patch.object(fetcher_db, "_try_fast_http_tiers", AsyncMock(return_value=(fresh_payload, False, None))),
+            patch.object(mfb_mod, "safe_commit", AsyncMock()),
+        ):
+            res_new = await fetcher_db.fetch()
+            assert res_new["ratios"]["EURUSD"]["long_percent"] == 62.0
+
+        # _persist_sentiment with session=None is a safe no-op
+        await fetcher._persist_sentiment("myfxbook_sentiment_latest", fresh_payload)
+
+        # Low-RAM deferral in both MyFxBook and FXSSI -> INFO + structured deferred_low_ram (no warning crash)
+        fake_mem_ctrl = MagicMock()
+        fake_mem_ctrl.fetch_page = AsyncMock(side_effect=BrowserMemoryDeferredError("RAM 23 MB < 350 MB"))
+        with patch.object(mfb_mod, "get_playwright_browser_controller", return_value=fake_mem_ctrl):
+            mfb_ram = await fetcher._afetch_via_browser()
+            assert mfb_ram["status"] == "deferred_low_ram"
+            assert mfb_ram["ratios"] == {}
+
+        fxssi = FXSSISentimentFetcher(session=None)
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.get_playwright_browser_controller",
+            return_value=fake_mem_ctrl,
+        ):
+            fx_ram = await fxssi._afetch_via_browser()
+            assert fx_ram["status"] == "deferred_low_ram"
+            assert fx_ram["ratios"] == {}
+    finally:
+        mfb_mod.MyFxBookSentimentFetcher.reset_api_session()

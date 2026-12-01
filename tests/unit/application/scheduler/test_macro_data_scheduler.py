@@ -79,11 +79,11 @@ class TestMacroDataScheduler:
             mock_binance_cls.return_value = mock_bn
 
             mock_mf = AsyncMock()
-            mock_mf.fetch.return_value = {"long_pct": 48}
+            mock_mf.fetch.return_value = {"ratios": {"EURUSD": {"long_percent": 48.0, "short_percent": 52.0}}}
             mock_myfx_cls.return_value = mock_mf
 
             mock_fx = AsyncMock()
-            mock_fx.fetch.return_value = {"ratio": 52}
+            mock_fx.fetch.return_value = {"ratios": {"EURUSD": {"long_percent": 52.0, "short_percent": 48.0}}}
             mock_fxssi_cls.return_value = mock_fx
 
             mock_vix = AsyncMock()
@@ -208,11 +208,11 @@ class TestMacroDataScheduler:
             mock_binance_cls.return_value = mock_bn
 
             mock_mf = AsyncMock()
-            mock_mf.fetch.return_value = {"long_pct": 48}
+            mock_mf.fetch.return_value = {"status": "waf_gated", "ratios": {}}
             mock_myfx_cls.return_value = mock_mf
 
             mock_fx = AsyncMock()
-            mock_fx.fetch.return_value = {"ratio": 52}
+            mock_fx.fetch.return_value = {"status": "deferred_low_ram", "ratios": {}}
             mock_fxssi_cls.return_value = mock_fx
 
             mock_vix = AsyncMock()

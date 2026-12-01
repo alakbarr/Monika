@@ -177,7 +177,15 @@ class MacroDataScheduler:
                             )
                             sentiment = await fetcher.fetch()
                             results["myfxbook_sentiment"] = sentiment
-                            logger.info("MacroDataScheduler: MyFxBook retail sentiment refreshed")
+                            if isinstance(sentiment, dict) and sentiment.get("ratios"):
+                                logger.info("MacroDataScheduler: MyFxBook retail sentiment refreshed")
+                            else:
+                                note = (
+                                    sentiment.get("status") or sentiment.get("error") or "empty"
+                                    if isinstance(sentiment, dict)
+                                    else "empty"
+                                )
+                                logger.info(f"MacroDataScheduler: MyFxBook retail sentiment unavailable ({note})")
                 except Exception as e:
                     err_msg = self._fmt_err(e)
                     logger.warning(f"MacroDataScheduler: MyFxBook sentiment fetch failed: {err_msg}")
@@ -190,7 +198,15 @@ class MacroDataScheduler:
                             fetcher = ingestion.create_macro_fetcher("fxssi_sentiment", session, settings=self.settings)
                             sentiment = await fetcher.fetch()
                             results["fxssi_sentiment"] = sentiment
-                            logger.info("MacroDataScheduler: FXSSI retail sentiment refreshed")
+                            if isinstance(sentiment, dict) and sentiment.get("ratios"):
+                                logger.info("MacroDataScheduler: FXSSI retail sentiment refreshed")
+                            else:
+                                note = (
+                                    sentiment.get("status") or sentiment.get("error") or "empty"
+                                    if isinstance(sentiment, dict)
+                                    else "empty"
+                                )
+                                logger.info(f"MacroDataScheduler: FXSSI retail sentiment unavailable ({note})")
                 except Exception as e:
                     err_msg = self._fmt_err(e)
                     logger.warning(f"MacroDataScheduler: FXSSI sentiment fetch failed: {err_msg}")

@@ -466,6 +466,11 @@ async def test_ssrf_guard_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
         ssrf_guard.validate_request_url("https://unresolvable.example")
     with pytest.raises(ssrf_guard.SSRFViolationError):
         await ssrf_guard.async_validate_request_url("https://unresolvable.example")
+    with ssrf_guard.quiet_dns_warnings():
+        with pytest.raises(ssrf_guard.SSRFViolationError):
+            ssrf_guard.validate_request_url("https://brunhild.challenges.cloudflare.com")
+        with pytest.raises(ssrf_guard.SSRFViolationError):
+            await ssrf_guard.async_validate_request_url("https://brunhild.challenges.cloudflare.com")
 
 
 # ---------------------------------------------------------------------------

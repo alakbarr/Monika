@@ -18,6 +18,9 @@ webhook dispatchers, and web readers to:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import ipaddress
 import logging
 import socket
@@ -29,6 +32,17 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 
 logger = logging.getLogger("monika.core.security.ssrf_guard")
+_QUIET_DNS_FAILURE: ContextVar[bool] = ContextVar("ssrf_quiet_dns_failure", default=False)
+
+
+@contextmanager
+def quiet_dns_warnings() -> Iterator[None]:
+    """Downgrade fail-closed DNS resolution failures to DEBUG for browser subresources."""
+    token = _QUIET_DNS_FAILURE.set(True)
+    try:
+        yield
+    finally:
+        _QUIET_DNS_FAILURE.reset(token)
 
 
 class SSRFViolationError(PermissionError):
@@ -321,7 +335,10 @@ def validate_request_url(
         resolved_addrs = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
         _verify_resolved_addrs(hostname, resolved_addrs, port=port)
     except socket.gaierror as e:
-        logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
+        if _QUIET_DNS_FAILURE.get():
+            logger.debug(f"[SSRFGuard] Subresource DNS resolution failed for host '{hostname}': {e}")
+        else:
+            logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
         raise SSRFViolationError(
             f"DNS resolution failed for host '{hostname}': access denied by fail-closed SSRF policy."
         ) from e
@@ -339,7 +356,10 @@ async def async_validate_request_url(url: str, allowed_ports: set[int] | None = 
         resolved_addrs = await asyncio.to_thread(socket.getaddrinfo, hostname, port, proto=socket.IPPROTO_TCP)
         _verify_resolved_addrs(hostname, resolved_addrs, port=port)
     except socket.gaierror as e:
-        logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
+        if _QUIET_DNS_FAILURE.get():
+            logger.debug(f"[SSRFGuard] Subresource DNS resolution failed for host '{hostname}': {e}")
+        else:
+            logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
         raise SSRFViolationError(
             f"DNS resolution failed for host '{hostname}': access denied by fail-closed SSRF policy."
         ) from e

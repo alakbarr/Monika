@@ -27,7 +27,10 @@ from monika.infrastructure.database.safe_ops import (
     rollback_if_unowned_tx,
     session_in_sync_transaction,
 )
-from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
+from monika.infrastructure.browser.playwright_controller import (
+    BrowserMemoryDeferredError,
+    get_playwright_browser_controller,
+)
 from monika.infrastructure.browser.stealth_helpers import run_coro_sync
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit
@@ -247,6 +250,9 @@ class FXSSISentimentFetcher:
             return {"error": "FXSSI returned empty or failed to parse."}
         except asyncio.CancelledError:
             raise
+        except BrowserMemoryDeferredError as mem_err:
+            logger.info(f"FXSSI browser fallback deferred under low host RAM: {mem_err}")
+            return {"source": "fxssi", "status": "deferred_low_ram", "ratios": {}}
         except Exception as exc:
             logger.warning(f"Error fetching FXSSI Sentiment: {exc}")
             return {"error": str(exc)}
