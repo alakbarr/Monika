@@ -35,7 +35,20 @@ class CostTracker:
     _cached_pause_state: Optional[bool] = None
     _cached_pause_time: Optional[datetime] = None
     _cached_pause_by_bucket: dict[str, tuple[bool, datetime]] = {}
+    _sent_alert_keys: dict[tuple[str, str], str] = {}
     _cache_invalidated: bool = False
+
+    @classmethod
+    def _should_send_alert(cls, bucket: str, kind: str, current_day: str) -> bool:
+        return cls._sent_alert_keys.get((bucket, kind)) != current_day
+
+    @classmethod
+    def _mark_alert_sent(cls, bucket: str, kind: str, current_day: str) -> None:
+        cls._sent_alert_keys[(bucket, kind)] = current_day
+
+    @classmethod
+    def _clear_alert_key(cls, bucket: str, kind: str) -> None:
+        cls._sent_alert_keys.pop((bucket, kind), None)
 
     @staticmethod
     def _resolve_task_provider(role_cfg: Any, model_name: str) -> str:
@@ -173,6 +186,7 @@ class CostTracker:
         cls._cached_pause_state = False
         cls._cached_pause_time = None
         cls._cached_pause_by_bucket.clear()
+        cls._sent_alert_keys.clear()
         cls._cache_invalidated = True
 
     @staticmethod
@@ -215,6 +229,8 @@ class CostTracker:
         history: list | None = None,
         latest_cost: float = 0.0,
         bucket: str = "trading",
+        *,
+        notify: bool = True,
     ) -> dict:
         """
         Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).
@@ -229,8 +245,11 @@ class CostTracker:
         enforce_budget, budget_usd, weekly_budget_usd, daily_budget_usd = (lambda b: (b[0], b[3], b[2], b[1]))(
             CostTracker._resolve_bucket_limits(cost_cfg, bucket)
         )
-        limit_anthropic = int(cost_cfg.get("daily_anthropic_limit", 10_000_000))
-        limit_gemini = int(cost_cfg.get("daily_gemini_limit", cost_cfg.get("daily_token_limit", 4_000_000)))
+        limit_anthropic = int(cost_cfg.get("daily_anthropic_limit", 0) or 0)
+        raw_gemini_lim = cost_cfg.get("daily_gemini_limit")
+        limit_gemini = int(
+            (raw_gemini_lim if raw_gemini_lim is not None else cost_cfg.get("daily_token_limit", 0)) or 0
+        )
 
         now = datetime.now(UTC)
         current_month = now.strftime("%Y-%m")
@@ -303,23 +322,32 @@ class CostTracker:
             )
             daily_cost_usd = _extract_scalar(db_daily_res, 0.0)
 
-            # Agregasi token harian riil per provider
-            provider_token_res = await session.execute(
-                select(func.lower(TokenUsageLog.provider), func.coalesce(func.sum(TokenUsageLog.total_tokens), 0))
-                .where(TokenUsageLog.timestamp >= day_start_dt)
-                .group_by(func.lower(TokenUsageLog.provider))
-            )
-            provider_token_rows = provider_token_res.all() if hasattr(provider_token_res, "all") else []
-            token_map = {}
-            if isinstance(provider_token_rows, (list, tuple)):
-                for row in provider_token_rows:
-                    if isinstance(row, (list, tuple, Row)) and len(row) >= 2 and isinstance(row[0], str):
-                        try:
-                            token_map[str(row[0])] = int(row[1])
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
-            daily_anthropic = token_map.get("anthropic", 0)
-            daily_gemini = token_map.get("gemini", 0)
+            # Agregasi token harian berbayar per provider (hanya saat cap opt-in > 0 dikonfigurasi)
+            daily_anthropic = 0
+            daily_gemini = 0
+            if limit_anthropic > 0 or limit_gemini > 0:
+                token_conds = [
+                    TokenUsageLog.timestamp >= day_start_dt,
+                    (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+                ]
+                if bucket_filter is not None:
+                    token_conds.append(bucket_filter)
+                provider_token_res = await session.execute(
+                    select(func.lower(TokenUsageLog.provider), func.coalesce(func.sum(TokenUsageLog.total_tokens), 0))
+                    .where(*token_conds)
+                    .group_by(func.lower(TokenUsageLog.provider))
+                )
+                provider_token_rows = provider_token_res.all() if hasattr(provider_token_res, "all") else []
+                token_map = {}
+                if isinstance(provider_token_rows, (list, tuple)):
+                    for row in provider_token_rows:
+                        if isinstance(row, (list, tuple, Row)) and len(row) >= 2 and isinstance(row[0], str):
+                            try:
+                                token_map[str(row[0])] = int(row[1])
+                            except ValueError, TypeError:
+                                logging.getLogger("monika.suppressed").debug("suppressed")
+                daily_anthropic = token_map.get("anthropic", 0)
+                daily_gemini = token_map.get("gemini", 0)
 
         except Exception as db_err:
             logger.warning(f"TokenUsageLog SSOT query failed, falling back to history JSON: {db_err}")
@@ -353,13 +381,17 @@ class CostTracker:
                 (e.get("stage1_tokens", 0) if "claude" in str(e.get("stage1_model", "")).lower() else 0)
                 + (e.get("stage2_tokens", 0) if "claude" in str(e.get("stage2_model", "")).lower() else 0)
                 for e in (history or [])
-                if e.get("cycle_date", "").startswith(current_day)
+                if isinstance(e, dict)
+                and e.get("cycle_date", "").startswith(current_day)
+                and float(e.get("total_cost_usd", e.get("estimated_cost_usd", 0.0)) or 0.0) > 0.0
             )
             daily_gemini = sum(
                 (e.get("stage1_tokens", 0) if "gemini" in str(e.get("stage1_model", "")).lower() else 0)
                 + (e.get("stage2_tokens", 0) if "gemini" in str(e.get("stage2_model", "")).lower() else 0)
                 for e in (history or [])
-                if e.get("cycle_date", "").startswith(current_day)
+                if isinstance(e, dict)
+                and e.get("cycle_date", "").startswith(current_day)
+                and float(e.get("total_cost_usd", e.get("estimated_cost_usd", 0.0)) or 0.0) > 0.0
             )
 
         # Enforce Monotonic Invariants: MTD >= Weekly >= Daily
@@ -373,33 +405,92 @@ class CostTracker:
 
         # 2. Limit validations (respect enforce_budget and 0 = disabled)
         alert_threshold_pct = float(cost_cfg.get("alert_threshold_pct", 80.0) or 80.0)
+        token_warn_ratio = (alert_threshold_pct / 100.0) if 0 < alert_threshold_pct < 100 else 0.9
+        daily_pct = (daily_cost_usd / daily_budget_usd) * 100 if daily_budget_usd > 0 else 0.0
+        weekly_pct = (weekly_cost_usd / weekly_budget_usd) * 100 if weekly_budget_usd > 0 else 0.0
         is_monthly_budget_exceeded = enforce_budget and budget_usd > 0 and usage_pct >= 95
         is_daily_budget_exceeded = enforce_budget and daily_budget_usd > 0 and daily_cost_usd >= daily_budget_usd
         is_weekly_budget_exceeded = enforce_budget and weekly_budget_usd > 0 and weekly_cost_usd >= weekly_budget_usd
-        alerts = []
-        if enforce_budget and budget_usd > 0 and 0 < alert_threshold_pct <= usage_pct < 95:
-            alerts.append(
-                f"Monthly budget at {usage_pct:.1f}% (${mtd_cost:.2f}/${budget_usd:.2f}, alert threshold {alert_threshold_pct:.0f}%)"
-            )
-        if limit_anthropic > 0 and daily_anthropic >= limit_anthropic * 0.9:
-            alerts.append(
-                f"Anthropic limit at {daily_anthropic / limit_anthropic * 100:.1f}% ({daily_anthropic}/{limit_anthropic})"
-            )
-        if limit_gemini > 0 and daily_gemini >= limit_gemini * 0.9:
-            alerts.append(f"Gemini limit at {daily_gemini / limit_gemini * 100:.1f}% ({daily_gemini}/{limit_gemini})")
+
+        soft_checks: list[tuple[str, bool, str]] = [
+            (
+                "monthly_usd_warning",
+                enforce_budget and budget_usd > 0 and 0 < alert_threshold_pct <= usage_pct < 95,
+                f"Monthly budget at {usage_pct:.1f}% (${mtd_cost:.2f}/${budget_usd:.2f}, alert threshold {alert_threshold_pct:.0f}%)",
+            ),
+            (
+                "weekly_usd_warning",
+                enforce_budget and weekly_budget_usd > 0 and 0 < alert_threshold_pct <= weekly_pct < 100,
+                f"Weekly budget at {weekly_pct:.1f}% (${weekly_cost_usd:.2f}/${weekly_budget_usd:.2f}, alert threshold {alert_threshold_pct:.0f}%)",
+            ),
+            (
+                "daily_usd_warning",
+                enforce_budget and daily_budget_usd > 0 and 0 < alert_threshold_pct <= daily_pct < 100,
+                f"Daily budget at {daily_pct:.1f}% (${daily_cost_usd:.2f}/${daily_budget_usd:.2f}, alert threshold {alert_threshold_pct:.0f}%)",
+            ),
+            (
+                "anthropic_token_warning",
+                enforce_budget and limit_anthropic > 0 and daily_anthropic >= limit_anthropic * token_warn_ratio,
+                f"Anthropic paid tokens at {daily_anthropic / limit_anthropic * 100:.1f}% ({daily_anthropic:,}/{limit_anthropic:,})"
+                if limit_anthropic > 0
+                else "",
+            ),
+            (
+                "gemini_token_warning",
+                enforce_budget and limit_gemini > 0 and daily_gemini >= limit_gemini * token_warn_ratio,
+                f"Gemini paid tokens at {daily_gemini / limit_gemini * 100:.1f}% ({daily_gemini:,}/{limit_gemini:,})"
+                if limit_gemini > 0
+                else "",
+            ),
+        ]
+
+        alerts: list[str] = []
+        pending_soft: list[tuple[str, str]] = []
+        for kind, active, text in soft_checks:
+            if active:
+                alerts.append(text)
+                if CostTracker._should_send_alert(bucket, kind, current_day):
+                    pending_soft.append((kind, text))
+            else:
+                CostTracker._clear_alert_key(bucket, kind)
+
         if is_daily_budget_exceeded:
             alerts.append(f"Daily dollar spend limit reached: ${daily_cost_usd:.2f} >= ${daily_budget_usd:.2f}")
+        else:
+            CostTracker._clear_alert_key(bucket, "daily_usd_exceeded")
         if is_weekly_budget_exceeded:
             alerts.append(f"Weekly dollar spend limit reached: ${weekly_cost_usd:.2f} >= ${weekly_budget_usd:.2f}")
+        else:
+            CostTracker._clear_alert_key(bucket, "weekly_usd_exceeded")
+        if not is_monthly_budget_exceeded:
+            CostTracker._clear_alert_key(bucket, "monthly_usd_exceeded")
 
-        if alerts and (usage_pct < 95 and not is_daily_budget_exceeded and not is_weekly_budget_exceeded):
-            msg = "[PERINGATAN] <b>DAILY API LIMIT WARNING</b>\n" + "\n".join(alerts)
+        async def _dispatch_critical(breaker_kind: str, critical_msg: str) -> None:
+            if not notify or not CostTracker._should_send_alert(bucket, breaker_kind, current_day):
+                return
             try:
                 notifier = get_default_notifier()
                 if notifier is not None:
-                    await notifier.send_critical(msg)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                    await notifier.send_critical(critical_msg)
+                    CostTracker._mark_alert_sent(bucket, breaker_kind, current_day)
+            except Exception as crit_err:
+                logger.warning(f"Could not send budget alert: {crit_err}")
+
+        if (
+            notify
+            and pending_soft
+            and not (is_monthly_budget_exceeded or is_daily_budget_exceeded or is_weekly_budget_exceeded)
+        ):
+            msg = f"<b>API BUDGET WARNING [{bucket}]</b>\n" + "\n".join(text for _, text in pending_soft)
+            logger.warning(f"API budget warning [{bucket}]: " + "; ".join(text for _, text in pending_soft))
+            try:
+                notifier = get_default_notifier()
+                if notifier is not None:
+                    await notifier.send_warning(msg)
+                    for kind, _ in pending_soft:
+                        CostTracker._mark_alert_sent(bucket, kind, current_day)
+            except Exception as warn_err:
+                logger.warning(f"Could not send budget warning: {warn_err}")
 
         if is_monthly_budget_exceeded:
             msg = (
@@ -409,12 +500,7 @@ class CostTracker:
                 f"Set <code>cost_tracking.monthly_budget_usd</code> higher or restart to resume."
             )
             logger.error(f"API budget exceeded: ${mtd_cost:.4f} / ${budget_usd:.2f}")
-            try:
-                notifier = get_default_notifier()
-                if notifier is not None:
-                    await notifier.send_critical(msg)
-            except Exception as e:
-                logger.warning(f"Could not send budget alert: {e}")
+            await _dispatch_critical("monthly_usd_exceeded", msg)
 
         should_pause = enforce_budget and (
             is_monthly_budget_exceeded or is_daily_budget_exceeded or is_weekly_budget_exceeded
@@ -445,23 +531,15 @@ class CostTracker:
                 CostTracker._cached_pause_state = True
                 CostTracker._cached_pause_time = now
             if is_daily_budget_exceeded and not is_monthly_budget_exceeded:
-                try:
-                    notifier = get_default_notifier()
-                    if notifier is not None:
-                        await notifier.send_critical(
-                            f"[STOP] <b>DAILY SPEND CIRCUIT BREAKER TRIPPED</b>\nDaily AI spend (${daily_cost_usd:.2f}) reached daily limit (${daily_budget_usd:.2f}). Pausing paid models; continuing with free models."
-                        )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                await _dispatch_critical(
+                    "daily_usd_exceeded",
+                    f"[STOP] <b>DAILY SPEND CIRCUIT BREAKER TRIPPED</b>\nDaily AI spend (${daily_cost_usd:.2f}) reached daily limit (${daily_budget_usd:.2f}). Pausing paid models; continuing with free models.",
+                )
             elif is_weekly_budget_exceeded and not is_monthly_budget_exceeded:
-                try:
-                    notifier = get_default_notifier()
-                    if notifier is not None:
-                        await notifier.send_critical(
-                            f"[STOP] <b>WEEKLY SPEND CIRCUIT BREAKER TRIPPED</b>\nWeekly AI spend (${weekly_cost_usd:.2f}) reached weekly limit (${weekly_budget_usd:.2f}). Pausing paid models; continuing with free models."
-                        )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                await _dispatch_critical(
+                    "weekly_usd_exceeded",
+                    f"[STOP] <b>WEEKLY SPEND CIRCUIT BREAKER TRIPPED</b>\nWeekly AI spend (${weekly_cost_usd:.2f}) reached weekly limit (${weekly_budget_usd:.2f}). Pausing paid models; continuing with free models.",
+                )
         else:
             # Auto-clear lingering budget_pause when cost is safely within budget or enforce=False
             committed = False
@@ -482,20 +560,6 @@ class CostTracker:
                 CostTracker._cached_pause_state = False
                 CostTracker._cached_pause_time = now
 
-        if 80 <= usage_pct < 95:
-            msg = (
-                f"[PERINGATAN] <b>API Budget Warning</b>\n"
-                f"MTD cost: ${mtd_cost:.4f} — {usage_pct:.1f}% of ${budget_usd:.2f} budget used.\n"
-                f"At current pace, budget may be exceeded before month end."
-            )
-            logger.warning(f"API budget at {usage_pct:.1f}%: ${mtd_cost:.4f} / ${budget_usd:.2f}")
-            try:
-                notifier = get_default_notifier()
-                if notifier is not None:
-                    await notifier.send_warning(msg)
-            except Exception as e:
-                logger.warning(f"Could not send budget warning: {e}")
-
         return {
             "mtd_cost": mtd_cost,
             "monthly_budget": budget_usd,
@@ -514,6 +578,8 @@ class CostTracker:
         settings: dict,
         history: list | None = None,
         latest_cost: float = 0.0,
+        *,
+        notify: bool = True,
     ) -> dict:
         """
         Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).
@@ -524,6 +590,7 @@ class CostTracker:
             settings=settings,
             history=history,
             latest_cost=latest_cost,
+            notify=notify,
         )
 
     @staticmethod
@@ -654,6 +721,8 @@ class CostTracker:
 
         for b in buckets_to_clear:
             CostTracker._cached_pause_by_bucket[b] = (False, now)
+            for key in [k for k in CostTracker._sent_alert_keys if k[0] == b]:
+                CostTracker._sent_alert_keys.pop(key, None)
         if bucket in (None, "trading"):
             CostTracker._cached_pause_state = False
             CostTracker._cached_pause_time = now

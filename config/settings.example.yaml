@@ -572,8 +572,10 @@ cost_tracking:
   weekly_budget_usd: 18.0
   daily_budget_usd: 3.0
   alert_threshold_pct: 80
-  daily_anthropic_limit: 10000000
-  daily_gemini_limit: 4000000
+  # Optional paid-only daily token caps (0 = disabled; spend governed by USD caps above,
+  # free-tier Gemini quotas governed per-model/per-key via GeminiRateLimiter in US/Pacific)
+  daily_anthropic_limit: 0
+  daily_gemini_limit: 0
   trading:
     enforce: true
     daily_budget_usd: 3.0
@@ -721,6 +723,7 @@ llm:
         max_concurrent_per_key: 2
         tpm_safety_factor: 0.90
         window_seconds: 62.0
+        rpd_alert_threshold_pct: 85.0
       features:
         tool_calling: true
         thinking_budget: true

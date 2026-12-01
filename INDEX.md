@@ -1544,7 +1544,7 @@
     - `get_instance(settings: dict | None) -> TokenBudgetManager`
     - `reset() -> None` - *Reset the singleton instance for hermetic test isolation.*
     - `get_quota(subsystem: str) -> int` - *Returns the daily token quota for the given subsystem.*
-    - `record_usage(subsystem: str, prompt_tokens: int, completion_tokens: int, ...) -> None` - *Records token spend for a given subsystem and model.*
+    - `record_usage(subsystem: str, prompt_tokens: int, completion_tokens: int, ...) -> None` - *Records token spend for a given subsystem and model (paid usage debits degradation budget).*
     - `can_spend(subsystem: str, estimated_tokens: int) -> bool` - *Determines if the subsystem has enough quota remaining to perform the call.*
     - `get_degradation_tier(subsystem: str) -> str` - *Returns dynamic operational tier:*
     - `get_budget_summary() -> dict[str, Any]` - *Provides a detailed JSON-serializable budget report.*
@@ -16990,6 +16990,8 @@
   - `seconds_until_midnight_pt() -> float`: Return seconds until next US/Pacific midnight.
   - `canonical_gemini_model_name(model_name: str) -> str`: Normalize Gemini model name to canonical form (strip provider prefixes, -high, resolve aliases).
   - `get_model_quota(model_name: str) -> GeminiModelQuota`: Resolve effective per-key GeminiModelQuota with catalog and self-calibration overlays.
+  - `get_rpd_alert_threshold_pct() -> float`: Return configured pool RPD warning threshold percentage (0 = disabled, default 85%).
+  - `get_pool_key_counts(limiter_cls: Any) -> tuple[int, int, int, list[str]]`: Return (total_keys, healthy_keys, forbidden_keys, forbidden_key_ids) for configured Gemini keys.
   - `get_quota_for_model(model_name: str) -> dict[str, int]`: Return backward-compatible {'rpd': ..., 'rpm': ...} quota dict.
   - `configure_from_settings(settings: dict[str, Any]) -> None`: Load per-key Gemini quotas, model_catalog overrides, and wait budgets from settings.
   - `estimate_gemini_payload_tokens(payload: Any) -> int`: Estimate Gemini input token count without double-counting raw base64 inlineData.
@@ -16999,6 +17001,7 @@
   - `async load_db_quota_counts(session: Any, daily_counts: dict[Any, dict[str, Any]]) -> None`: Load today's DB quota counts into daily_counts (legacy SystemConfig path).
   - `async persist_db_quota_count(session: Any, model: str, key_id: str, ...) -> None`: Persist current daily count to DB (legacy best-effort).
   - `compute_usage_snapshot(limiter_cls: Any, model: str) -> dict[str, Any]`: Compute daily and rolling-minute usage snapshot for a model or category.
+  - `compute_all_models_snapshot(limiter_cls: Any) -> dict[str, Any]`: Return PT-day per-model quota snapshots and healthy-key pool summary.
   - `try_acquire_locked(limiter: Any, canon: str, key_id: str, ...) -> bool`: Atomically check cooldowns/RPM/TPM/RPD and reserve a legacy slot under _STATE_LOCK.
 
 #### `gemini_rate_limiter.py` - *GeminiRateLimiter — Per-model, per-key RPM/TPM/RPD quota scheduler with 4-tier priority queue.*
@@ -17017,6 +17020,7 @@
     - `async check_quota(model: str, api_key: Optional[str]) -> bool` - *Check remaining daily quota without consuming a slot.*
     - `async consume_quota(model: str, api_key: Optional[str]) -> bool` - *Deprecated: use try_acquire() or acquire_lease().*
     - `async get_usage(model: str) -> dict[str, Any]` - *Return current daily and rolling-minute usage stats for model or category.*
+    - `async get_all_models_usage() -> dict[str, Any]` - *Return PT-day per-model quota snapshots and healthy-key pool summary.*
 
 #### `groq_rate_limiter.py` - *GroqRateLimiter — In-memory rate limiter untuk Groq API.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/groq_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/groq_rate_limiter.py)
@@ -19566,6 +19570,7 @@
   - `class LocalSessionResponse(BaseSchema)`
   - `class HealthDiagnostics(BaseSchema)`
   - `class GeminiQuotaSlot(BaseSchema)`
+  - `class GeminiQuotaPoolSummary(BaseSchema)`
   - `class DataFreshnessSummary(BaseSchema)`
   - `class HealthStatusResponse(BaseSchema)`
   - `class GeminiQuotaResponse(BaseSchema)`

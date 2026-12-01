@@ -435,9 +435,13 @@ async def test_cost_tracker_alert_threshold_pct(monkeypatch):
 
     session = SimpleNamespace(execute=fake_execute, add=MagicMock(), commit=AsyncMock())
     notified: list[str] = []
+    criticals: list[str] = []
     monkeypatch.setattr(
         "monika.infrastructure.database.cost_tracker.get_default_notifier",
-        lambda: SimpleNamespace(send_critical=AsyncMock(side_effect=lambda msg: notified.append(msg))),
+        lambda: SimpleNamespace(
+            send_warning=AsyncMock(side_effect=lambda msg: notified.append(msg)),
+            send_critical=AsyncMock(side_effect=lambda msg: criticals.append(msg)),
+        ),
     )
     status = await CostTracker.check_and_update_budget_status(
         session=session,
@@ -454,6 +458,7 @@ async def test_cost_tracker_alert_threshold_pct(monkeypatch):
     )
     assert status["usage_pct"] == pytest.approx(60.0)
     assert any("alert threshold 50%" in msg for msg in notified)
+    assert criticals == []
 
 
 @pytest.mark.asyncio

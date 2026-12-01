@@ -479,3 +479,161 @@ class TestCostTracker:
 
         assert mock_cfg_pause.value == "false"
         assert CostTracker.is_budget_paused_cached() is False
+
+    @pytest.mark.asyncio
+    async def test_free_tier_gemini_never_triggers_cost_warning_and_dedup_resets(self, db_session, monkeypatch):
+        from monika.infrastructure.database import cost_tracker as cost_mod
+        from monika.infrastructure.database.models import TokenUsageLog
+
+        CostTracker.invalidate_cache()
+        warnings_sent: list[str] = []
+        criticals_sent: list[str] = []
+
+        class _RecNotifier:
+            async def send_warning(self, m: str) -> None:
+                warnings_sent.append(m)
+
+            async def send_critical(self, m: str) -> None:
+                criticals_sent.append(m)
+
+        monkeypatch.setattr(cost_mod, "get_default_notifier", lambda: _RecNotifier())
+
+        # 3.7M free-tier Gemini tokens ($0.00) must produce zero alerts under default config (0 = disabled)
+        db_session.add(
+            TokenUsageLog(
+                cycle_id="c_free",
+                task_name="specialist",
+                task_role="specialist_technical",
+                subsystem="specialist",
+                provider="gemini",
+                model_name="gemini-3.5-flash-lite",
+                input_tokens=3_350_000,
+                output_tokens=350_000,
+                total_tokens=3_700_000,
+                cost_estimate=0.0,
+                is_paid=False,
+                timestamp=datetime.now(timezone.utc),
+            )
+        )
+        await db_session.commit()
+
+        st_free = await CostTracker.check_and_update_budget_status(
+            db_session,
+            settings={
+                "cost_tracking": {"daily_budget_usd": 3.0, "weekly_budget_usd": 18.0, "monthly_budget_usd": 60.0}
+            },
+            bucket="trading",
+        )
+        assert st_free["alerts"] == []
+        assert st_free["is_paused"] is False
+        assert warnings_sent == []
+        assert criticals_sent == []
+
+        # Even if an explicit daily_gemini_limit > 0 is configured, free-tier rows ($0, is_paid=False) are excluded
+        st_opt_free = await CostTracker.check_and_update_budget_status(
+            db_session,
+            settings={"cost_tracking": {"daily_gemini_limit": 100_000, "daily_budget_usd": 3.0}},
+            bucket="trading",
+        )
+        assert st_opt_free["alerts"] == []
+        assert warnings_sent == []
+
+        # Add paid spend at 85% of daily ($2.55 / $3.00) & weekly ($2.55 / $3.00) -> 1x send_warning (NOT critical)
+        db_session.add(
+            TokenUsageLog(
+                cycle_id="c_paid",
+                task_name="analyze",
+                task_role="stage2_per_asset_primary",
+                subsystem="stage2",
+                provider="gemini",
+                model_name="gemini-2.5-pro",
+                input_tokens=50_000,
+                output_tokens=10_000,
+                total_tokens=60_000,
+                cost_estimate=2.55,
+                is_paid=True,
+                timestamp=datetime.now(timezone.utc),
+            )
+        )
+        await db_session.commit()
+
+        cfg_soft = {
+            "cost_tracking": {
+                "alert_threshold_pct": 80.0,
+                "daily_budget_usd": 3.0,
+                "weekly_budget_usd": 3.0,
+                "monthly_budget_usd": 60.0,
+                "daily_gemini_limit": 50_000,
+            }
+        }
+        # notify=False (read-only /cost report path) must not dispatch any alert
+        st_silent = await CostTracker.check_and_update_budget_status(
+            db_session, cfg_soft, bucket="trading", notify=False
+        )
+        assert st_silent["alerts"]
+        assert warnings_sent == [] and criticals_sent == []
+
+        # First live check sends exactly 1 warning, 0 criticals
+        await CostTracker.check_and_update_budget_status(db_session, cfg_soft, bucket="trading", notify=True)
+        assert len(warnings_sent) == 1
+        assert criticals_sent == []
+        assert "API BUDGET WARNING [trading]" in warnings_sent[0]
+
+        # Second check on same UTC day is deduplicated (0 additional warnings)
+        await CostTracker.check_and_update_budget_status(db_session, cfg_soft, bucket="trading", notify=True)
+        assert len(warnings_sent) == 1
+
+        # Bucket isolation: general bucket has 0 spend & 0 paid tokens -> no warning
+        st_gen = await CostTracker.check_and_update_budget_status(db_session, cfg_soft, bucket="general", notify=True)
+        assert st_gen["alerts"] == []
+        assert len(warnings_sent) == 1
+
+        # Raising budget clears dedup keys; lowering again re-emits warning
+        await CostTracker.check_and_update_budget_status(
+            db_session,
+            {"cost_tracking": {"daily_budget_usd": 100.0, "weekly_budget_usd": 100.0, "monthly_budget_usd": 100.0}},
+            bucket="trading",
+        )
+        await CostTracker.check_and_update_budget_status(db_session, cfg_soft, bucket="trading", notify=True)
+        assert len(warnings_sent) == 2
+
+        # Hard breaker trips send_critical once, deduplicated on repeat, reset by clear_budget_pause
+        cfg_hard = {
+            "cost_tracking": {
+                "alert_threshold_pct": 100.0,
+                "daily_budget_usd": 2.0,
+                "weekly_budget_usd": 100.0,
+                "monthly_budget_usd": 100.0,
+            }
+        }
+        st_hard = await CostTracker.check_and_update_budget_status(db_session, cfg_hard, bucket="trading", notify=True)
+        assert st_hard["is_paused"] is True
+        assert len(criticals_sent) == 1
+        await CostTracker.check_and_update_budget_status(db_session, cfg_hard, bucket="trading", notify=True)
+        assert len(criticals_sent) == 1  # deduplicated
+        await CostTracker.check_and_update_budget_status(db_session, cfg_hard, bucket="trading", notify=False)
+        assert len(criticals_sent) == 1
+        await CostTracker.clear_budget_pause(db_session, bucket="trading")
+        await CostTracker.check_and_update_budget_status(db_session, cfg_hard, bucket="trading", notify=True)
+        assert len(criticals_sent) == 2
+
+        # Cover malformed provider_token_rows branches (non-list, non-str row, ValueError int conversion)
+        for fake_rows in ("not_a_list", [("bad",), (123, 50), ("gemini", "not_an_int")]):
+            fake_sess = create_mock_async_session()
+
+            def _exec(stmt, _rows=fake_rows):
+                r = MagicMock()
+                s = str(stmt).lower()
+                if "group by" in s:
+                    r.all.return_value = _rows
+                elif "system_config" in s:
+                    r.scalar_one_or_none.return_value = None
+                else:
+                    r.scalar_one.return_value = 0.0
+                return r
+
+            fake_sess.execute.side_effect = _exec
+            res_def = await CostTracker.check_and_update_budget_status(
+                fake_sess, {"cost_tracking": {"daily_gemini_limit": 100}}, bucket="trading", notify=False
+            )
+            assert res_def["is_paused"] is False

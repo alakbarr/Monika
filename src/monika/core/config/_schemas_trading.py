@@ -277,9 +277,21 @@ class CostTrackingConfig(SubscriptableConfig):
     weekly_budget_usd: float | None = Field(default=18.0, ge=0.0)
     monthly_budget_usd: float | None = Field(default=60.0, ge=0.0)
     alert_threshold_pct: float = Field(default=80.0, ge=0.0, le=100.0)
-    daily_anthropic_limit: int = Field(default=10_000_000, ge=0)
-    daily_gemini_limit: int = Field(default=4_000_000, ge=0)
-    daily_token_limit: int = Field(default=4_000_000, ge=0)
+    daily_anthropic_limit: int = Field(
+        default=0,
+        ge=0,
+        description="Optional paid-only daily Anthropic token warning cap (0 = disabled)",
+    )
+    daily_gemini_limit: int = Field(
+        default=0,
+        ge=0,
+        description="Optional paid-only daily Gemini token warning cap (0 = disabled; free-tier quotas use GeminiRateLimiter)",
+    )
+    daily_token_limit: int = Field(
+        default=0,
+        ge=0,
+        description="Optional legacy daily token cap alias (0 = disabled)",
+    )
     trading: CostBucketConfig | None = None
     general: CostBucketConfig | None = None
 

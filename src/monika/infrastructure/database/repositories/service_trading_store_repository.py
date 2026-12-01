@@ -122,7 +122,7 @@ class SqlAlchemyServiceTradingStoreRepository:
         settings: Mapping[str, object],
     ) -> tuple[dict[str, object], dict[str, object]]:
         async with db_mod.get_session() as session:
-            b_stat = dict(await CostTracker.check_and_update_budget_status(session, dict(settings)))
+            b_stat = dict(await CostTracker.check_and_update_budget_status(session, dict(settings), notify=False))
             rolling = dict(await CostTracker.get_rolling_7day_cost(session))
         return b_stat, rolling
 

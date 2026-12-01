@@ -508,7 +508,7 @@ async def test_cost_tracker_and_safe_ops_remaining_branches(
     )
     await db_session.commit()
 
-    # Warning 80-95% + anthropic/gemini token alerts + notifier success & failure
+    # Warning 80-95% + anthropic/gemini paid token alerts -> soft send_warning only (never send_critical)
     warn_stat = await ct.check_and_update_budget_status(
         db_session,
         settings={
@@ -520,8 +520,9 @@ async def test_cost_tracker_and_safe_ops_remaining_branches(
         },
         bucket="all",
     )
-    assert warn_stat["alerts"] and notifier_ok.warnings and notifier_ok.criticals
+    assert warn_stat["alerts"] and notifier_ok.warnings and not notifier_ok.criticals
 
+    ct.invalidate_cache()
     notifier_fail = _FakeAsyncNotifier(fail_critical=True, fail_warning=True)
     monkeypatch.setattr(cost_mod, "get_default_notifier", lambda: notifier_fail)
     await ct.check_and_update_budget_status(
@@ -537,17 +538,20 @@ async def test_cost_tracker_and_safe_ops_remaining_branches(
         },
         bucket="all",
     )
-    # Daily exceed failing notifier + weekly exceed failing notifier
+    # Daily exceed failing notifier + weekly exceed failing notifier + monthly exceed failing notifier
+    ct.invalidate_cache()
     await ct.check_and_update_budget_status(
         db_session,
         settings={"cost_tracking": {"daily_budget_usd": 0.1, "weekly_budget_usd": 100.0, "monthly_budget_usd": 100.0}},
         bucket="trading",
     )
+    ct.invalidate_cache()
     await ct.check_and_update_budget_status(
         db_session,
         settings={"cost_tracking": {"daily_budget_usd": 100.0, "weekly_budget_usd": 0.1, "monthly_budget_usd": 100.0}},
         bucket="trading",
     )
+    ct.invalidate_cache()
     await ct.check_and_update_budget_status(
         db_session,
         settings={"cost_tracking": {"daily_budget_usd": 100.0, "weekly_budget_usd": 100.0, "monthly_budget_usd": 0.1}},
