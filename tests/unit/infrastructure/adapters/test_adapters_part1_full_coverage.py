@@ -681,8 +681,22 @@ async def test_diagnostics_graph_llm_market_adapters_full_coverage(monkeypatch: 
         mock_grl._ensure_initialized = AsyncMock()
         assert llm_ad.create_cache_warmer({}) == "cw"
         assert llm_ad.create_graph_checkpoint_saver("c.db") == "cp"
-        usage_d = await llm_ad.get_gemini_rate_usage(tx=object())
-        assert "flash" in usage_d
+        usage_d = await llm_ad.get_llm_quota_usage(tx=object())
+        assert "Gemini Flash" in usage_d["slots"]
+        mock_grl.return_value.get_usage = AsyncMock(return_value={"used": 0, "max_rpd": 500})
+        with patch.dict(
+            "os.environ",
+            {
+                "GEMINI_API_KEY": "",
+                "GEMINI_API_KEYS": "",
+                "GEMINI_PAID_API_KEY": "",
+                "OPENROUTER_API_KEY": "sk-or-live",
+            },
+            clear=False,
+        ):
+            usage_non_gem = await llm_ad.get_llm_quota_usage(tx=object())
+            assert usage_non_gem["slots"] == {}
+            assert "openrouter" in usage_non_gem["active_providers"]
 
     await llm_ad.run_timesfm_universe_forecasts(
         settings={}, symbols=["XAUUSD"], tx=object()

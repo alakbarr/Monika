@@ -81,6 +81,7 @@ async def transcribe_audio_bytes(
 
     openrouter_key = voice_ctx["openrouter_key"]
     groq_key = voice_ctx["groq_key"]
+    openai_key = (settings or {}).get("api_keys", {}).get("openai") or os.getenv("OPENAI_API_KEY")
     gemini_key = (settings or {}).get("api_keys", {}).get("gemini") or os.getenv("GEMINI_API_KEY")
     if not gemini_key:
         keys = os.getenv("GEMINI_API_KEYS", "")
@@ -93,19 +94,30 @@ async def transcribe_audio_bytes(
                 m_lower = model_name.lower()
 
                 if "whisper" in m_lower and "/" in m_lower and not m_lower.startswith("groq/"):
-                    if not openrouter_key:
-                        continue
-                    clean_model = model_name.removeprefix("openrouter/")
-                    res_text = await _post_whisper(
-                        http_session,
-                        "https://openrouter.ai/api/v1/audio/transcriptions",
-                        openrouter_key,
-                        clean_model,
-                        audio,
-                        mime_type,
-                    )
-                    if res_text:
-                        return res_text
+                    if openrouter_key:
+                        clean_model = model_name.removeprefix("openrouter/")
+                        res_text = await _post_whisper(
+                            http_session,
+                            "https://openrouter.ai/api/v1/audio/transcriptions",
+                            openrouter_key,
+                            clean_model,
+                            audio,
+                            mime_type,
+                        )
+                        if res_text:
+                            return res_text
+                    if openai_key and m_lower.startswith("openai/"):
+                        res_text = await _post_whisper(
+                            http_session,
+                            "https://api.openai.com/v1/audio/transcriptions",
+                            openai_key,
+                            "whisper-1",
+                            audio,
+                            mime_type,
+                        )
+                        if res_text:
+                            return res_text
+                    continue
 
                 elif "whisper" in m_lower and ("/" not in m_lower or m_lower.startswith("groq/")):
                     if not groq_key:

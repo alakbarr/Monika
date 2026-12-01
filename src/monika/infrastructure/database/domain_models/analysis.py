@@ -221,7 +221,7 @@ class AssetAnalysis(Base):
 
 
 class PrescreenLog(Base):
-    """Log hasil haiku prescreen untuk evaluasi (blind spot analysis)."""
+    """Log of stage-2 prescreen decisions for blind-spot and skip-quality calibration."""
 
     __tablename__ = "prescreen_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

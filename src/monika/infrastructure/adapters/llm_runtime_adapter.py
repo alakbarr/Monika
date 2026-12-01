@@ -112,16 +112,45 @@ class InfrastructureLlmRuntimeAdapter(LlmRuntimePort):
 
         return SqliteCheckpointSaver(db_path=db_path)
 
-    async def get_gemini_rate_usage(self, *, tx: object) -> dict[str, dict[str, object]]:
+    async def get_llm_quota_usage(self, *, tx: object) -> dict[str, object]:
+        import os
+
+        from monika.core.config.settings import is_placeholder_secret
         from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
 
+        provider_env_map: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("gemini", ("GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY")),
+            ("anthropic", ("ANTHROPIC_API_KEY",)),
+            ("openai", ("OPENAI_API_KEY",)),
+            ("openrouter", ("OPENROUTER_PAID_API_KEY", "OPENROUTER_FREE_API_KEYS", "OPENROUTER_API_KEY")),
+            ("deepseek", ("DEEPSEEK_API_KEY",)),
+            ("groq", ("GROQ_API_KEY",)),
+            ("xai", ("XAI_API_KEY",)),
+            ("ollama", ("OLLAMA_BASE_URL",)),
+        )
+        active_providers = [
+            prov
+            for prov, env_vars in provider_env_map
+            if any(not is_placeholder_secret(part) for var in env_vars for part in os.getenv(var, "").split(","))
+        ]
+        slots: dict[str, dict[str, object]] = {}
         limiter = GeminiRateLimiter(tx)
         await GeminiRateLimiter._ensure_initialized(tx)
         flash_usage = await limiter.get_usage("flash")
         lite_usage = await limiter.get_usage("flash_lite")
+        flash_dict = dict(flash_usage) if isinstance(flash_usage, Mapping) else {}
+        lite_dict = dict(lite_usage) if isinstance(lite_usage, Mapping) else {}
+        has_gemini_activity = (
+            "gemini" in active_providers
+            or int(str(flash_dict.get("used", 0) or 0)) > 0
+            or int(str(lite_dict.get("used", 0) or 0)) > 0
+        )
+        if has_gemini_activity:
+            slots["Gemini Flash"] = {"provider": "gemini", "tier": "flash", **flash_dict}
+            slots["Gemini Lite"] = {"provider": "gemini", "tier": "flash_lite", **lite_dict}
         return {
-            "flash": dict(flash_usage) if isinstance(flash_usage, Mapping) else {},
-            "flash_lite": dict(lite_usage) if isinstance(lite_usage, Mapping) else {},
+            "active_providers": active_providers,
+            "slots": slots,
         }
 
     async def run_timesfm_universe_forecasts(

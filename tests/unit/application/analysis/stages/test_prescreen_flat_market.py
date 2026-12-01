@@ -23,7 +23,7 @@ class PrescreenTestRunner(PrescreenMixin):
 
     def __init__(self):
         self._last_analysis_time = {}
-        self._haiku_client = None
+        self._prescreen_client = None
         self.always_open_assets = set()
         self.settings = {"trading": {"asset_universe": ["EURUSD", "GBPUSD", "XAUUSD"]}}
 

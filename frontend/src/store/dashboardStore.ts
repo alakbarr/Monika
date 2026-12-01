@@ -13,7 +13,7 @@ import type {
   BriefItem,
   RiskStateResponse,
   DecisionDistributionSymbolStats,
-  GeminiQuotaResponse,
+  LLMQuotaResponse,
   AntigravityProfilesResponse,
   AnalysisQualityRealtimeResponse,
 } from '../types/openapi';
@@ -48,7 +48,7 @@ interface DashboardState {
   vixHistory: VixDataPoint[];
   brief: BriefItem | null;
   riskState: RiskStateResponse | null;
-  geminiQuota: GeminiQuotaResponse | null;
+  llmQuota: LLMQuotaResponse | null;
   antigravityProfiles: AntigravityProfilesResponse | null;
   decisionDist: Record<string, DecisionDistributionSymbolStats> | null;
   analysisQuality: AnalysisQualityRealtimeResponse | null;
@@ -107,7 +107,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   vixHistory: [],
   brief: null,
   riskState: null,
-  geminiQuota: null,
+  llmQuota: null,
   antigravityProfiles: null,
   decisionDist: null,
   analysisQuality: null,
@@ -217,7 +217,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         api.edgeMetrics(),
         api.vix(30),
         api.brief(),
-        api.geminiQuota(),
+        api.llmQuota(),
         api.antigravityProfiles(),
         api.decisionDistribution(),
         api.analysisQuality(),
@@ -231,7 +231,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
             edgeMetrics,
             vixHistory,
             briefRes,
-            geminiQuota,
+            llmQuota,
             antigravityProfiles,
             decisionDist,
             analysisQuality,
@@ -244,7 +244,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
               edgeMetrics: edgeMetrics.status === 'fulfilled' ? edgeMetrics.value : state.edgeMetrics,
               vixHistory: vixHistory.status === 'fulfilled' && Array.isArray(vixHistory.value) ? vixHistory.value : state.vixHistory,
               brief: briefRes.status === 'fulfilled' ? briefRes.value.brief : state.brief,
-              geminiQuota: geminiQuota.status === 'fulfilled' ? geminiQuota.value : state.geminiQuota,
+              llmQuota: llmQuota.status === 'fulfilled' ? llmQuota.value : state.llmQuota,
               antigravityProfiles:
                 antigravityProfiles.status === 'fulfilled' ? antigravityProfiles.value : state.antigravityProfiles,
               decisionDist: decisionDist.status === 'fulfilled' && Array.isArray(decisionDist.value) ? decisionDist.value : state.decisionDist,

@@ -584,8 +584,8 @@ async def record_prescreen_outcome(
             await mem_port.log_activity(
                 {
                     "category": "analysis",
-                    "description": f"Haiku prescreen {symbol}: {'ANALYZE' if should_analyze else 'SKIP'} — {screen_reason[:100]}",
-                    "actor": "haiku_prescreen",
+                    "description": f"Prescreen {symbol}: {'ANALYZE' if should_analyze else 'SKIP'} — {screen_reason[:100]}",
+                    "actor": "prescreen",
                 }
             )
     except Exception as e:

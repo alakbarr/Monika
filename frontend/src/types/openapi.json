@@ -4517,174 +4517,6 @@
         "title": "GatewayModelsResponse",
         "type": "object"
       },
-      "GeminiQuotaPoolSummary": {
-        "properties": {
-          "date_pt": {
-            "default": "",
-            "title": "Date Pt",
-            "type": "string"
-          },
-          "forbidden_key_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Forbidden Key Ids",
-            "type": "array"
-          },
-          "forbidden_keys": {
-            "default": 0,
-            "title": "Forbidden Keys",
-            "type": "integer"
-          },
-          "healthy_keys": {
-            "default": 0,
-            "title": "Healthy Keys",
-            "type": "integer"
-          },
-          "reset_tz": {
-            "default": "America/Los_Angeles",
-            "title": "Reset Tz",
-            "type": "string"
-          },
-          "seconds_until_reset_pt": {
-            "default": 0.0,
-            "title": "Seconds Until Reset Pt",
-            "type": "number"
-          },
-          "total_keys": {
-            "default": 0,
-            "title": "Total Keys",
-            "type": "integer"
-          }
-        },
-        "title": "GeminiQuotaPoolSummary",
-        "type": "object"
-      },
-      "GeminiQuotaResponse": {
-        "properties": {
-          "flash": {
-            "$ref": "#/components/schemas/GeminiQuotaSlot"
-          },
-          "flash_lite": {
-            "$ref": "#/components/schemas/GeminiQuotaSlot"
-          },
-          "models": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/GeminiQuotaSlot"
-            },
-            "title": "Models",
-            "type": "object"
-          },
-          "pool": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/GeminiQuotaPoolSummary"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          }
-        },
-        "required": [
-          "flash",
-          "flash_lite",
-          "timestamp"
-        ],
-        "title": "GeminiQuotaResponse",
-        "type": "object"
-      },
-      "GeminiQuotaSlot": {
-        "properties": {
-          "forbidden_keys": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Forbidden Keys"
-          },
-          "healthy_keys": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Healthy Keys"
-          },
-          "max_rpd": {
-            "default": 0,
-            "title": "Max Rpd",
-            "type": "integer"
-          },
-          "pct_used": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pct Used"
-          },
-          "remaining": {
-            "default": 0,
-            "title": "Remaining",
-            "type": "integer"
-          },
-          "reset_tz": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reset Tz"
-          },
-          "seconds_until_reset_pt": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seconds Until Reset Pt"
-          },
-          "total_keys": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Keys"
-          },
-          "used": {
-            "default": 0,
-            "title": "Used",
-            "type": "integer"
-          }
-        },
-        "title": "GeminiQuotaSlot",
-        "type": "object"
-      },
       "GraphCycleItem": {
         "properties": {
           "cycle_id": {
@@ -5140,6 +4972,13 @@
       },
       "HealthStatusResponse": {
         "properties": {
+          "active_llm_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Llm Providers",
+            "type": "array"
+          },
           "api_cost_ytd_usd": {
             "anyOf": [
               {
@@ -5181,16 +5020,6 @@
               }
             ]
           },
-          "gemini_api_available": {
-            "default": false,
-            "title": "Gemini Api Available",
-            "type": "boolean"
-          },
-          "gemini_quota": {
-            "additionalProperties": true,
-            "title": "Gemini Quota",
-            "type": "object"
-          },
           "heartbeat_age_seconds": {
             "anyOf": [
               {
@@ -5224,6 +5053,16 @@
             ],
             "title": "Last Scraper Run"
           },
+          "llm_api_available": {
+            "default": false,
+            "title": "Llm Api Available",
+            "type": "boolean"
+          },
+          "llm_quota": {
+            "additionalProperties": true,
+            "title": "Llm Quota",
+            "type": "object"
+          },
           "mt5_connected": {
             "default": false,
             "title": "Mt5 Connected",
@@ -5245,6 +5084,203 @@
           }
         },
         "title": "HealthStatusResponse",
+        "type": "object"
+      },
+      "LLMQuotaPoolSummary": {
+        "properties": {
+          "date_pt": {
+            "default": "",
+            "title": "Date Pt",
+            "type": "string"
+          },
+          "forbidden_key_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Forbidden Key Ids",
+            "type": "array"
+          },
+          "forbidden_keys": {
+            "default": 0,
+            "title": "Forbidden Keys",
+            "type": "integer"
+          },
+          "healthy_keys": {
+            "default": 0,
+            "title": "Healthy Keys",
+            "type": "integer"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "reset_tz": {
+            "default": "America/Los_Angeles",
+            "title": "Reset Tz",
+            "type": "string"
+          },
+          "seconds_until_reset_pt": {
+            "default": 0.0,
+            "title": "Seconds Until Reset Pt",
+            "type": "number"
+          },
+          "total_keys": {
+            "default": 0,
+            "title": "Total Keys",
+            "type": "integer"
+          }
+        },
+        "title": "LLMQuotaPoolSummary",
+        "type": "object"
+      },
+      "LLMQuotaResponse": {
+        "properties": {
+          "active_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Providers",
+            "type": "array"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LLMQuotaSlot"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LLMQuotaPoolSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providers": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Providers",
+            "type": "object"
+          },
+          "slots": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LLMQuotaSlot"
+            },
+            "title": "Slots",
+            "type": "object"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp"
+        ],
+        "title": "LLMQuotaResponse",
+        "type": "object"
+      },
+      "LLMQuotaSlot": {
+        "properties": {
+          "forbidden_keys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forbidden Keys"
+          },
+          "healthy_keys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Healthy Keys"
+          },
+          "max_rpd": {
+            "default": 0,
+            "title": "Max Rpd",
+            "type": "integer"
+          },
+          "pct_used": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Used"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "reset_tz": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Tz"
+          },
+          "seconds_until_reset_pt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Until Reset Pt"
+          },
+          "tier": {
+            "default": "",
+            "title": "Tier",
+            "type": "string"
+          },
+          "total_keys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Keys"
+          },
+          "used": {
+            "default": 0,
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "title": "LLMQuotaSlot",
         "type": "object"
       },
       "LiquidityZoneItem": {
@@ -12483,29 +12519,6 @@
         ]
       }
     },
-    "/api/v1/gemini-quota": {
-      "get": {
-        "description": "Cek kuota rate limiter API Gemini (harian).",
-        "operationId": "get_gemini_quota_api_v1_gemini_quota_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GeminiQuotaResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Gemini Quota",
-        "tags": [
-          "System",
-          "System"
-        ]
-      }
-    },
     "/api/v1/harness/cycle": {
       "post": {
         "description": "Trigger an autonomous recursive harnessing cycle (Propose -> Probe -> Contrastive Select -> Compose).",
@@ -12667,6 +12680,29 @@
         "summary": "Action Emergency Kill",
         "tags": [
           "Actions"
+        ]
+      }
+    },
+    "/api/v1/llm-quota": {
+      "get": {
+        "description": "Return provider-agnostic daily quota and rate-limit usage across active LLM providers.",
+        "operationId": "get_llm_quota_api_v1_llm_quota_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMQuotaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Llm Quota",
+        "tags": [
+          "System",
+          "System"
         ]
       }
     },

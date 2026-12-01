@@ -199,7 +199,7 @@ class PrescreenComponent(_RunnerComponentBase):
         except Exception as e:
             logger.debug(f"Prescreen calendar check failed: {e}")
 
-        if not self._haiku_client:
+        if not self._prescreen_client:
             return True, "prescreen disabled - no client"
 
         # Risk state check - lightweight
@@ -316,10 +316,10 @@ Rule:
 """
 
         try:
-            if hasattr(self._haiku_client, "thinking_budget"):
-                self._haiku_client.thinking_budget = 0
-            if hasattr(self._haiku_client, "thinking_level"):
-                self._haiku_client.thinking_level = "none"
+            if hasattr(self._prescreen_client, "thinking_budget"):
+                self._prescreen_client.thinking_budget = 0
+            if hasattr(self._prescreen_client, "thinking_level"):
+                self._prescreen_client.thinking_level = "none"
             from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
             from monika.core.primitives.decision_primitives import build_prescreen_questions
 
@@ -327,12 +327,12 @@ Rule:
             padded_system_prompt = PromptCompiler.compile_role_system_prompt(
                 PRESCREEN_SYSTEM_PROMPT,
                 task_role="stage2_prescreen",
-                client=self._haiku_client,
+                client=self._prescreen_client,
                 settings=getattr(self, "settings", None),
                 force_anchor_for_capable=True,
             )
 
-            resp = await self._haiku_client.classify_json(
+            resp = await self._prescreen_client.classify_json(
                 prompt=prompt,
                 system_prompt=padded_system_prompt,
                 schema=PRESCREEN_SCHEMA,

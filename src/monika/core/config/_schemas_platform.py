@@ -319,7 +319,7 @@ class AgenticAnalysisConfig(SubscriptableConfig):
 class AnalysisConfig(SubscriptableConfig):
     stage2_max_bundle_chars: int = Field(default=14000, ge=1000)
     stage2_recovery_max_tool_turns: int = Field(default=8, ge=1)
-    fundamental_model_escalation: str | None = "claude-opus-5"
+    fundamental_model_escalation: str | None = None
     fundamental_escalation_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
     fundamental_max_retries: int = Field(default=3, ge=0)
     fundamental_retry_base_delay: int = Field(default=5, ge=0)

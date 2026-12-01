@@ -46,7 +46,7 @@ class DummyPrescreenRunner(PrescreenMixin):
         self.settings = {"trading": {"asset_universe": ["EURUSD"]}}
         self._last_analysis_time = {}
         self.always_open_assets = {"EURUSD"}
-        self._haiku_client = MagicMock()
+        self._prescreen_client = MagicMock()
 
 
 @pytest.mark.asyncio
@@ -188,8 +188,8 @@ async def test_prescreen_has_non_empty_padded_system_prompt():
         captured_system_prompt = system_prompt
         return {"decision": "YES", "reason": "active setup"}
 
-    runner._haiku_client.classify_json = AsyncMock(side_effect=fake_classify_json)
-    runner._haiku_client.model = "gemini-3.5-flash-lite"
+    runner._prescreen_client.classify_json = AsyncMock(side_effect=fake_classify_json)
+    runner._prescreen_client.model = "gemini-3.5-flash-lite"
 
     # Mock DB queries to bypass early exit filters
     mock_result = MagicMock()

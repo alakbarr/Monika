@@ -748,36 +748,6 @@ export interface GatewayModelsResponse {
   object?: string;
 }
 
-export interface GeminiQuotaPoolSummary {
-  date_pt?: string;
-  forbidden_key_ids?: string[];
-  forbidden_keys?: number;
-  healthy_keys?: number;
-  reset_tz?: string;
-  seconds_until_reset_pt?: number;
-  total_keys?: number;
-}
-
-export interface GeminiQuotaResponse {
-  flash: GeminiQuotaSlot;
-  flash_lite: GeminiQuotaSlot;
-  models?: Record<string, GeminiQuotaSlot>;
-  pool?: GeminiQuotaPoolSummary | null;
-  timestamp: string;
-}
-
-export interface GeminiQuotaSlot {
-  forbidden_keys?: number | null;
-  healthy_keys?: number | null;
-  max_rpd?: number;
-  pct_used?: number | null;
-  remaining?: number;
-  reset_tz?: string | null;
-  seconds_until_reset_pt?: number | null;
-  total_keys?: number | null;
-  used?: number;
-}
-
 export interface GraphCycleItem {
   cycle_id: string;
   duration_ms?: number | null;
@@ -865,20 +835,55 @@ export interface HealthDiagnostics {
 }
 
 export interface HealthStatusResponse {
+  active_llm_providers?: string[];
   api_cost_ytd_usd?: number | null;
   data_freshness?: DataFreshnessSummary | null;
   db_connected?: boolean;
   dead_letter_count?: number;
   diagnostics?: HealthDiagnostics | null;
-  gemini_api_available?: boolean;
-  gemini_quota?: Record<string, unknown>;
   heartbeat_age_seconds?: number | null;
   last_analysis_cycle?: string | null;
   last_scraper_run?: string | null;
+  llm_api_available?: boolean;
+  llm_quota?: Record<string, unknown>;
   mt5_connected?: boolean;
   status?: string;
   timestamp?: string;
   uptime_seconds?: number;
+}
+
+export interface LLMQuotaPoolSummary {
+  date_pt?: string;
+  forbidden_key_ids?: string[];
+  forbidden_keys?: number;
+  healthy_keys?: number;
+  provider?: string;
+  reset_tz?: string;
+  seconds_until_reset_pt?: number;
+  total_keys?: number;
+}
+
+export interface LLMQuotaResponse {
+  active_providers?: string[];
+  models?: Record<string, LLMQuotaSlot>;
+  pool?: LLMQuotaPoolSummary | null;
+  providers?: Record<string, Record<string, unknown>>;
+  slots?: Record<string, LLMQuotaSlot>;
+  timestamp: string;
+}
+
+export interface LLMQuotaSlot {
+  forbidden_keys?: number | null;
+  healthy_keys?: number | null;
+  max_rpd?: number;
+  pct_used?: number | null;
+  provider?: string;
+  remaining?: number;
+  reset_tz?: string | null;
+  seconds_until_reset_pt?: number | null;
+  tier?: string;
+  total_keys?: number | null;
+  used?: number;
 }
 
 export interface LiquidityZoneItem {
@@ -1992,9 +1997,6 @@ export interface ApiOperations {
   'GET /api/v1/factor-analysis': {
     response: FactorAnalysisResponse;
   };
-  'GET /api/v1/gemini-quota': {
-    response: GeminiQuotaResponse;
-  };
   'POST /api/v1/harness/cycle': {
     request: HarnessCycleRequest | null;
     response: HarnessCycleResponse;
@@ -2013,6 +2015,9 @@ export interface ApiOperations {
   };
   'POST /api/v1/kill': {
     response: TradingActionResponse;
+  };
+  'GET /api/v1/llm-quota': {
+    response: LLMQuotaResponse;
   };
   'GET /api/v1/market/candles/{symbol}': {
     params: {
@@ -2704,10 +2709,6 @@ export interface ApiEndpoints {
     summary: 'Get Factor Analysis';
     response: FactorAnalysisResponse;
   };
-  'GET /api/v1/gemini-quota': {
-    summary: 'Get Gemini Quota';
-    response: GeminiQuotaResponse;
-  };
   'POST /api/v1/harness/cycle': {
     summary: 'Trigger Harness Cycle';
     response: HarnessCycleResponse;
@@ -2731,6 +2732,10 @@ export interface ApiEndpoints {
   'POST /api/v1/kill': {
     summary: 'Action Emergency Kill';
     response: TradingActionResponse;
+  };
+  'GET /api/v1/llm-quota': {
+    summary: 'Get Llm Quota';
+    response: LLMQuotaResponse;
   };
   'GET /api/v1/market/candles/{symbol}': {
     summary: 'Get Market Candles';

@@ -31,7 +31,7 @@ class _RunnerComponentBase:
     primary_client: Any
     session_trigger_client: Any
     secondary_client: Any
-    _haiku_client: Optional[Any]
+    _prescreen_client: Optional[Any]
     asset_universe: List[str]
     always_open_assets: Set[str]
     run_parallel: bool

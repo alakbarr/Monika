@@ -24,7 +24,7 @@ export const BenchmarkPanel: React.FC = () => {
   const [candidateList, setCandidateList] = useState<string[]>([]);
   const [selectedTask, setSelectedTask] = useState<string>('stage1_fundamental');
   const [selectedCategory, setSelectedCategory] = useState<string>('macro');
-  const [selectedModels, setSelectedModels] = useState<string[]>(['gemini-3.8-flash']);
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [customModelInput, setCustomModelInput] = useState<string>('');
   const [expandedFamilies, setExpandedFamilies] = useState<Record<string, boolean>>({});
   const [selectedProvider, setSelectedProvider] = useState<string>('direct');
@@ -52,7 +52,9 @@ export const BenchmarkPanel: React.FC = () => {
       const [tRes, mRes] = await Promise.all([api.benchmarkTasks(), api.benchmarkModels()]);
       setTasks(tRes.tasks || []);
       setCategories(tRes.categories || []);
-      setCandidateList(mRes.candidates || []);
+      const candidates = mRes.candidates || [];
+      setCandidateList(candidates);
+      setSelectedModels((prev) => (prev.length === 0 && candidates.length > 0 ? [candidates[0]] : prev));
     } catch (err) {
       console.error('Failed to load benchmark metadata', err);
     }

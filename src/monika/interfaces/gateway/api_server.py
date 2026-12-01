@@ -162,11 +162,11 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
     clean_user_msg = last_user_msg
     model_lower = (req.model or "").lower()
     if "requested_tier" not in metadata and not clean_user_msg.startswith("/"):
-        if any(k in model_lower for k in ["haiku", "flash", "lite"]):
+        if any(k in model_lower for k in ["monika-lite", "tier_lite", "haiku", "flash", "lite"]):
             metadata["requested_tier"] = "tier_lite"
-        elif any(k in model_lower for k in ["claude", "sonnet", "opus"]):
+        elif any(k in model_lower for k in ["monika-deep", "tier_deep", "claude", "sonnet", "opus"]):
             metadata["requested_tier"] = "tier_deep"
-        elif any(k in model_lower for k in ["deepseek", "qwen"]):
+        elif any(k in model_lower for k in ["monika-medium", "tier_medium", "deepseek", "qwen"]):
             metadata["requested_tier"] = "tier_medium"
 
     if req.stream:

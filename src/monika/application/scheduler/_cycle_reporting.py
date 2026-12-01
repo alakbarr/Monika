@@ -541,13 +541,22 @@ async def send_daily_report(scheduler: Any) -> None:
                 logger.debug(f"Failed to check M15 data freshness: {e}")
 
             try:
-                usage_map = await _cs._llm_runtime().get_gemini_rate_usage(tx=session)
-                flash_usage = usage_map.get("flash", {})
-                lite_usage = usage_map.get("flash_lite", {})
-                health_lines.append(
-                    f"• LLM Quota: Flash <code>{flash_usage.get('used', 0)}/{flash_usage.get('max_rpd', 0)}</code> RPD · "
-                    f"Lite <code>{lite_usage.get('used', 0)}/{lite_usage.get('max_rpd', 0)}</code> RPD"
-                )
+                quota_info = await _cs._llm_runtime().get_llm_quota_usage(tx=session)
+                raw_slots = quota_info.get("slots") if isinstance(quota_info, dict) else None
+                raw_providers = quota_info.get("active_providers") if isinstance(quota_info, dict) else None
+                slot_parts: list[str] = []
+                if isinstance(raw_slots, dict):
+                    for slot_label, slot_data in raw_slots.items():
+                        if isinstance(slot_data, dict):
+                            slot_parts.append(
+                                f"{html.escape(str(slot_label))} "
+                                f"<code>{slot_data.get('used', 0)}/{slot_data.get('max_rpd', 0)}</code> RPD"
+                            )
+                if slot_parts:
+                    health_lines.append("• LLM Quota: " + " · ".join(slot_parts))
+                elif isinstance(raw_providers, list) and raw_providers:
+                    prov_str = ", ".join(html.escape(str(p).title()) for p in raw_providers)
+                    health_lines.append(f"• LLM Providers: <code>{prov_str}</code> (active)")
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 

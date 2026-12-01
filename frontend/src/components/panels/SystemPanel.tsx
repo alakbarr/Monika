@@ -11,7 +11,7 @@ import { SystemQualityCard, SsvpHealthCard } from './system/SystemQualityAndTele
 import { LiveLogsViewerCard } from './system/LiveLogsViewerCard';
 
 export const SystemPanel: React.FC = () => {
-  const { health, geminiQuota, antigravityProfiles, analysisQuality } = useDashboardStore();
+  const { health, llmQuota, antigravityProfiles, analysisQuality } = useDashboardStore();
   const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthResponse | null>(null);
   const agProfiles = antigravityProfiles?.profiles ?? [];
 
@@ -84,10 +84,18 @@ export const SystemPanel: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <Cpu size={16} color="var(--color-ink-muted)" />
-                <StatusIndicator status={health?.gemini_api_available ? 'connected' : 'disconnected'} label="Gemini API" size="md" />
+                <StatusIndicator
+                  status={health?.llm_api_available ? 'connected' : 'disconnected'}
+                  label={
+                    health?.active_llm_providers && health.active_llm_providers.length > 0
+                      ? `LLM API (${health.active_llm_providers.map((p) => p.toUpperCase()).join(', ')})`
+                      : 'LLM Provider API'
+                  }
+                  size="md"
+                />
               </div>
-              <Badge variant={health?.gemini_api_available ? 'profit' : 'loss'} size="sm">
-                {health?.gemini_api_available ? 'ONLINE' : 'OFFLINE'}
+              <Badge variant={health?.llm_api_available ? 'profit' : 'loss'} size="sm">
+                {health?.llm_api_available ? 'ONLINE' : 'OFFLINE'}
               </Badge>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
@@ -201,7 +209,7 @@ export const SystemPanel: React.FC = () => {
         </div>
       </Card>
 
-      {geminiQuota && (geminiQuota.flash || geminiQuota.flash_lite) && (
+      {llmQuota && llmQuota.slots && Object.keys(llmQuota.slots).length > 0 && (
         <Card
           header={
             <div
@@ -214,20 +222,19 @@ export const SystemPanel: React.FC = () => {
                 fontFamily: 'var(--font-precision)',
               }}
             >
-              GEMINI API QUOTA (DAILY METRICS)
+              LLM API QUOTA (DAILY METRICS)
             </div>
           }
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {[
-              { label: 'Flash', data: geminiQuota.flash },
-              { label: 'Flash Lite', data: geminiQuota.flash_lite },
-            ]
-              .filter((item): item is { label: string; data: NonNullable<typeof item.data> } => Boolean(item.data))
-              .map(({ label, data }) => {
-                const pctUsed = data.pct_used ?? 0;
+            {Object.entries(llmQuota.slots).map(([slotKey, data]) => {
+              const label =
+                data.provider && data.tier
+                  ? `${data.provider.toUpperCase()} · ${data.tier.replace(/_/g, ' ').toUpperCase()}`
+                  : slotKey;
+              const pctUsed = data.pct_used ?? 0;
               return (
-                <div key={label}>
+                <div key={slotKey}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', alignItems: 'baseline' }}>
                     <span style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', fontWeight: 'var(--weight-bold)', fontFamily: 'var(--font-precision)' }}>
                       {label}

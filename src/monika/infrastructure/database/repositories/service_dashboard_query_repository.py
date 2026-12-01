@@ -156,15 +156,22 @@ class SqlAlchemyServiceDashboardQueryRepository:
         except Exception as exc:
             logger.warning("Data freshness check failed: %s", exc)
 
-        gemini_quota: dict[str, object] = {}
+        llm_quota: dict[str, object] = {}
         try:
             async with _open_tx(tx_opener=tx_opener) as session:
                 limiter = GeminiRateLimiter(session)
-                gemini_quota["flash"] = await limiter.get_usage("flash")
-                gemini_quota["flash_lite"] = await limiter.get_usage("flash_lite")
+                flash_usage = dict(await limiter.get_usage("flash"))
+                lite_usage = dict(await limiter.get_usage("flash_lite"))
                 all_usage = await limiter.get_all_models_usage()
-                gemini_quota["models"] = dict(all_usage.get("models") or {})
-                gemini_quota["pool"] = dict(all_usage.get("pool") or {})
+                llm_quota["slots"] = {
+                    "gemini:flash": {"provider": "gemini", "tier": "flash", **flash_usage},
+                    "gemini:flash_lite": {"provider": "gemini", "tier": "flash_lite", **lite_usage},
+                }
+                llm_quota["models"] = {
+                    str(k): {"provider": "gemini", "tier": str(k), **dict(v)}
+                    for k, v in (all_usage.get("models") or {}).items()
+                }
+                llm_quota["pool"] = {"provider": "gemini", **dict(all_usage.get("pool") or {})}
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -180,15 +187,15 @@ class SqlAlchemyServiceDashboardQueryRepository:
             "last_cycle": last_cycle.isoformat() if last_cycle else None,
             "api_cost": api_cost,
             "data_freshness": data_freshness,
-            "gemini_quota": gemini_quota,
+            "llm_quota": llm_quota,
             "dead_letter_count": dead_letter_count,
         }
 
-    async def get_gemini_quota_usage(
+    async def get_llm_quota_usage(
         self,
         *,
         tx_opener: Optional[object] = None,
-    ) -> dict[str, dict[str, object]]:
+    ) -> dict[str, object]:
         from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
 
         async with _open_tx(tx_opener=tx_opener) as session:
@@ -196,11 +203,17 @@ class SqlAlchemyServiceDashboardQueryRepository:
             flash_usage = dict(await limiter.get_usage("flash"))
             lite_usage = dict(await limiter.get_usage("flash_lite"))
             all_usage = await limiter.get_all_models_usage()
+            pool_raw = {"provider": "gemini", **dict(all_usage.get("pool") or {})}
             return {
-                "flash": flash_usage,
-                "flash_lite": lite_usage,
-                "models": dict(all_usage.get("models") or {}),
-                "pool": dict(all_usage.get("pool") or {}),
+                "slots": {
+                    "gemini:flash": {"provider": "gemini", "tier": "flash", **flash_usage},
+                    "gemini:flash_lite": {"provider": "gemini", "tier": "flash_lite", **lite_usage},
+                },
+                "models": {
+                    str(k): {"provider": "gemini", "tier": str(k), **dict(v)}
+                    for k, v in (all_usage.get("models") or {}).items()
+                },
+                "pool": pool_raw,
             }
 
     async def list_vix_history(

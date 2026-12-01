@@ -73,7 +73,7 @@ def _make_runner(settings: dict[str, Any] | None = None) -> runner_mod.PerAssetR
     r.secondary_client = SimpleNamespace(model="sec-m", role="stage2_secondary")
     r.session_trigger_client = SimpleNamespace(model="trig-m", role="stage2_trigger")
     r.mt5_client = None
-    r._haiku_client = SimpleNamespace(
+    r._prescreen_client = SimpleNamespace(
         thinking_budget=100,
         thinking_level="low",
         classify_json=AsyncMock(return_value={"decision": "YES", "opportunity_score": 8, "reason": "go"}),
@@ -527,15 +527,15 @@ async def test_runner_prescreen_full(monkeypatch: pytest.MonkeyPatch, db_session
             ok_cal, msg_cal = await runner._run_prescreen(db_session, "EURUSD")
             assert ok_cal is False and "High-impact event" in msg_cal
 
-            # Local pre-check exception + calendar exception + _haiku_client None
+            # Local pre-check exception + calendar exception + _prescreen_client None
             mp.setattr(pcal_mod, "compute_prescreen_skip_quality", AsyncMock(side_effect=RuntimeError("cal err")))
             macro_port_mod.register_macro_data_port_factory(
                 lambda _s: SimpleNamespace(get_economic_calendar=AsyncMock(side_effect=RuntimeError("ec err")))
             )
-            orig_h = runner._haiku_client
-            runner._haiku_client = None
+            orig_h = runner._prescreen_client
+            runner._prescreen_client = None
             assert (await runner._run_prescreen(db_session, "EURUSD")) == (True, "prescreen disabled - no client")
-            runner._haiku_client = orig_h
+            runner._prescreen_client = orig_h
 
             # Risk state trading_paused + Saturday skip + llm_prescreen AttributeError (225-226)
             mp.setattr(pcal_mod, "compute_prescreen_skip_quality", AsyncMock(return_value=123))
@@ -576,7 +576,7 @@ async def test_runner_prescreen_full(monkeypatch: pytest.MonkeyPatch, db_session
                 },
             )
             ana_port_mod.register_analysis_data_port_factory(lambda _s: p_sr)
-            runner._haiku_client.classify_json = AsyncMock(return_value={"decision": "YES", "opportunity_score": 8})
+            runner._prescreen_client.classify_json = AsyncMock(return_value={"decision": "YES", "opportunity_score": 8})
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (True, "opportunity_score=8")
 
             macro_port_mod.register_macro_data_port_factory(
@@ -588,7 +588,7 @@ async def test_runner_prescreen_full(monkeypatch: pytest.MonkeyPatch, db_session
                     ),
                 )
             )
-            runner._haiku_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "skip"})
+            runner._prescreen_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "skip"})
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (
                 True,
                 "forced_by_macro_override_breaking_news",
@@ -614,9 +614,9 @@ async def test_runner_prescreen_full(monkeypatch: pytest.MonkeyPatch, db_session
             )
 
             # Unknown pair in NO override (336->360), valid structured_json w/o matching sym (370), override err, minimal client
-            runner._haiku_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "unmapped"})
+            runner._prescreen_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "unmapped"})
             assert (await runner._run_prescreen(db_session, "XYZ")) == (False, "unmapped")
-            runner._haiku_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "skip"})
+            runner._prescreen_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "skip"})
             ana_port_mod.register_analysis_data_port_factory(
                 lambda _s: _PrePort(
                     brief={"confidence": 0.9, "structured_json": json.dumps({"per_asset_macro_matrix": {}})}
@@ -625,19 +625,19 @@ async def test_runner_prescreen_full(monkeypatch: pytest.MonkeyPatch, db_session
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (False, "skip")
             ana_port_mod.register_analysis_data_port_factory(lambda _s: _PrePort(raise_on={"brief", "sr"}))
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (False, "skip")
-            runner._haiku_client = SimpleNamespace(
+            runner._prescreen_client = SimpleNamespace(
                 classify_json=AsyncMock(return_value={"decision": "NO", "reason": "min"})
             )
             ana_port_mod.register_analysis_data_port_factory(
                 lambda _s: _PrePort(brief={"confidence": 0.9, "structured_json": "{bad"})
             )
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (False, "min")
-            runner._haiku_client.classify_json = AsyncMock(return_value={"decision": "MAYBE"})
+            runner._prescreen_client.classify_json = AsyncMock(return_value={"decision": "MAYBE"})
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (False, "prescreen ambiguous - fail closed")
-            runner._haiku_client.classify_json = AsyncMock(side_effect=RuntimeError("llm err"))
+            runner._prescreen_client.classify_json = AsyncMock(side_effect=RuntimeError("llm err"))
             assert (await runner._run_prescreen(db_session, "BTCUSD"))[0] is False
             ana_port_mod.register_analysis_data_port_factory(lambda _s: None)
-            runner._haiku_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "no port"})
+            runner._prescreen_client.classify_json = AsyncMock(return_value={"decision": "NO", "reason": "no port"})
             assert (await runner._run_prescreen(db_session, "BTCUSD")) == (False, "no port")
     finally:
         clock.reset_to_system_time()

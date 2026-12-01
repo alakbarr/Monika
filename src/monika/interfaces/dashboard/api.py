@@ -73,9 +73,9 @@ from monika.interfaces.dashboard.routes.observability import (
 from monika.interfaces.dashboard.routes.system import (
     get_auth_role,
     get_brief,
-    get_gemini_quota,
     get_health,
     get_health_diagnostics,
+    get_llm_quota,
     get_metrics,
     get_vix,
     ping,

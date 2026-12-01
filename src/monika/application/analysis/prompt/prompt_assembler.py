@@ -86,7 +86,7 @@ class PromptAssembler:
     def assemble_stage1_tiers(
         self,
         core_memory: str = "",
-        pad_for_gemini: bool = True,
+        pad_for_prefix_cache: bool = True,
         model_name: Optional[str] = None,
         inject_anchor: Optional[bool] = None,
     ) -> Tuple[str, str, str]:
@@ -109,13 +109,15 @@ class PromptAssembler:
         # Check if anchor is truly needed for this provider/model configuration
         # Base character estimate from identity + mission + memory
         est_chars = len(soul_identity or "") + len(STAGE1_TIER1) + len(core_memory or "") + 4000
-        effective_model = model_name or ("gemini-3" if pad_for_gemini else "")
         if inject_anchor is None:
-            inject_anchor = CacheBreakpointManager.should_inject_anchor(
-                model_name=effective_model,
-                provider_name=(self.settings.get("llm", {}).get("providers", {}).get("default_provider") or ""),
-                current_prompt_chars=est_chars,
-            )
+            if pad_for_prefix_cache and not model_name:
+                inject_anchor = True
+            else:
+                inject_anchor = CacheBreakpointManager.should_inject_anchor(
+                    model_name=model_name or "",
+                    provider_name=(self.settings.get("llm", {}).get("providers", {}).get("default_provider") or ""),
+                    current_prompt_chars=est_chars,
+                )
 
         tier1_sections = []
         if inject_anchor:
@@ -197,23 +199,27 @@ class PromptAssembler:
     def assemble_stage1_tiered(
         self,
         core_memory: str = "",
-        pad_for_gemini: bool = True,
+        pad_for_prefix_cache: bool = True,
     ) -> Any:
         """Returns structured TieredSystemPrompt for Stage 1 prompt cache stability."""
         from monika.domain.ports.runtime_ports import create_tiered_system_prompt as TieredSystemPrompt
 
-        tier1, tier2, tier3 = self.assemble_stage1_tiers(core_memory=core_memory, pad_for_gemini=pad_for_gemini)
+        tier1, tier2, tier3 = self.assemble_stage1_tiers(
+            core_memory=core_memory, pad_for_prefix_cache=pad_for_prefix_cache
+        )
         return TieredSystemPrompt(tier1_stable=tier1, tier2_context=tier2, tier3_volatile=tier3)
 
     def assemble_stage1_system_tuple(
-        self, core_memory: str = "", behavioral_alert: str = "", pad_for_gemini: bool = True
+        self, core_memory: str = "", behavioral_alert: str = "", pad_for_prefix_cache: bool = True
     ) -> Tuple[str, str]:
         """
         Returns (static_system_prompt, dynamic_system_notes) for Stage 1 Macro Analysis.
         Ensures 100% KV-cache hit rate across consecutive runs (>= 4,096 tokens).
         """
         stable_mem, volatile_mem = _split_memory(core_memory)
-        tier1, tier2, tier3 = self.assemble_stage1_tiers(core_memory=stable_mem, pad_for_gemini=pad_for_gemini)
+        tier1, tier2, tier3 = self.assemble_stage1_tiers(
+            core_memory=stable_mem, pad_for_prefix_cache=pad_for_prefix_cache
+        )
         static_sys = "\n\n".join(filter(None, [tier1, tier2, tier3]))
 
         dynamic_parts = []

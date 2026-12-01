@@ -177,7 +177,7 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     });
   });
 
-  it('SystemPanel covers db_engine variants, offline/dead-letter badges, data freshness, uptime, geminiQuota, and YTD cost', async () => {
+  it('SystemPanel covers db_engine variants, offline/dead-letter badges, data freshness, uptime, llmQuota, and YTD cost', async () => {
     vi.spyOn(api, 'ssvpHealth').mockRejectedValueOnce(new Error('ssvp down'));
 
     useDashboardStore.setState({
@@ -186,7 +186,8 @@ describe('RiskPanel & SystemPanel full coverage', () => {
         db_engine: 'sqlite',
         db_connected: false,
         mt5_connected: false,
-        gemini_api_available: false,
+        llm_api_available: false,
+        active_llm_providers: [],
         dead_letter_count: 3,
         uptime_seconds: 7200,
         api_cost_ytd_usd: 12.34,
@@ -197,9 +198,11 @@ describe('RiskPanel & SystemPanel full coverage', () => {
           cot_days_old: null, // null
         },
       } as never,
-      geminiQuota: {
-        flash: { used: 950, max_rpd: 1000, pct_used: 95 },
-        flash_lite: { used: 75, max_rpd: 100, pct_used: 75 },
+      llmQuota: {
+        slots: {
+          'gemini:flash': { provider: 'gemini', tier: 'flash', used: 950, max_rpd: 1000, pct_used: 95 },
+          'gemini:flash_lite': { provider: 'gemini', tier: 'flash_lite', used: 75, max_rpd: 100, pct_used: 75 },
+        },
       } as never,
       antigravityProfiles: {
         bridge_running: true,
@@ -264,8 +267,8 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     expect(screen.getByText('10h')).toBeInTheDocument();
     expect(screen.getByText('6h')).toBeInTheDocument();
     expect(screen.getByText('1d')).toBeInTheDocument();
-    expect(screen.getByText('Flash')).toBeInTheDocument();
-    expect(screen.getByText('Flash Lite')).toBeInTheDocument();
+    expect(screen.getByText('GEMINI · FLASH')).toBeInTheDocument();
+    expect(screen.getByText('GEMINI · FLASH LITE')).toBeInTheDocument();
 
     // Postgres + dead_letter_count=undefined + <70% quota with missing numbers
     useDashboardStore.setState({
@@ -273,11 +276,14 @@ describe('RiskPanel & SystemPanel full coverage', () => {
         database_engine: 'postgresql',
         db_connected: true,
         mt5_connected: true,
-        gemini_api_available: true,
+        llm_api_available: true,
+        active_llm_providers: ['anthropic', 'openrouter'],
         dead_letter_count: undefined,
       } as never,
-      geminiQuota: {
-        flash: {},
+      llmQuota: {
+        slots: {
+          custom_slot: {},
+        },
       } as never,
       antigravityProfiles: {
         bridge_running: true,
@@ -309,7 +315,7 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     // Custom db_type + null health
     useDashboardStore.setState({
       health: { db_type: 'DuckDB', dead_letter_count: 0 } as never,
-      geminiQuota: {} as never,
+      llmQuota: {} as never,
       antigravityProfiles: {
         bridge_running: false,
         bridge_healthy: false,

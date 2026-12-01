@@ -47,9 +47,6 @@ class _ChatAgentBase:
         _client_deep: Any
         _client_research: Any
         _client_intent: Any
-        _gemini_lite: Any
-        _groq_medium: Any
-        _claude_sonnet: Any
         _pending_actions: dict[str, PendingAction]
         _pending_charts: list[Any]
         _pending_files: list[tuple[str, Any]]

@@ -94,11 +94,6 @@ class ChatAgent(
 
         # Client for quick intent tier routing (Decision Model sub-100ms)
         self._client_intent = get_client_for_task("decision_telegram_intent", settings)
-
-        # Backward compatibility aliases
-        self._gemini_lite = self._client_lite
-        self._groq_medium = self._client_medium
-        self._claude_sonnet = self._client_deep
         self._domain_role_clients: dict[str, Any] = {}
 
         self._pending_actions: dict[str, PendingAction] = {}

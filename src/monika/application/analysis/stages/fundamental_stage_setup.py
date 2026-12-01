@@ -85,7 +85,7 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
             actual_user_message = agentic_user
         else:
             static_sys, dynamic_notes = assembler.assemble_stage1_system_tuple(
-                core_memory=core_memory, behavioral_alert=dynamic_system_notes, pad_for_gemini=True
+                core_memory=core_memory, behavioral_alert=dynamic_system_notes, pad_for_prefix_cache=True
             )
             system_prompt = static_sys
             effective_system_prompt = (static_sys, dynamic_notes) if dynamic_notes else static_sys

@@ -218,7 +218,7 @@ def simulate_role_prompt_construction(
     # 1. Macro Orchestration
     if role == "stage1_fundamental":
         assembler = PromptAssembler(settings={"trading": {}})
-        t1, t2, _ = assembler.assemble_stage1_tiers(pad_for_gemini=True, inject_anchor=True)
+        t1, t2, _ = assembler.assemble_stage1_tiers(pad_for_prefix_cache=True, inject_anchor=True)
         sys_prompt = f"{t1}\n\n---\n\n{t2}"
         user_msg = (
             f"Analyze global macro indicators and produce a fundamental brief.\n\n"

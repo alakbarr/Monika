@@ -4449,7 +4449,7 @@
     - `reset_context_tracker() -> None` - *Reset active context tracker state for a new analysis cycle.*
     - `create_cache_warmer(settings: Mapping[str, object]) -> object` - *Construct a runtime prompt-cache warmer bound to `settings`.*
     - `create_graph_checkpoint_saver(db_path: str) -> object` - *Construct a durable local graph checkpoint saver at `db_path`.*
-    - `async get_gemini_rate_usage() -> dict[str, dict[str, object]]` - *Return daily quota usage snapshots for Gemini flash and flash_lite tiers.*
+    - `async get_llm_quota_usage() -> dict[str, object]` - *Return provider-agnostic active LLM provider status and daily rate-limit usage snapshots.*
     - `async run_timesfm_universe_forecasts() -> None` - *Generate and persist TimesFM forecasts for `symbols` when enabled.*
 
 #### `macro_data_port.py` - *Domain port for macroeconomic, sentiment, calendar, and brief data queries.*
@@ -5188,7 +5188,7 @@
     - `async record_activity() -> None`
     - `async probe_engine_health() -> bool`
     - `async fetch_health_diagnostics_bundle() -> dict[str, object]`
-    - `async get_gemini_quota_usage() -> dict[str, dict[str, object]]`
+    - `async get_llm_quota_usage() -> dict[str, object]`
     - `async list_vix_history() -> list[dict[str, object]]`
     - `async get_latest_brief() -> Optional[dict[str, object]]`
     - `async get_overview_db_snapshot() -> dict[str, object]`
@@ -8183,9 +8183,9 @@
 - **Classes**:
   - `class PromptAssembler`: Assembles prompts with strict 4-tier ordering for maximum KV-cache efficiency.
     - `__init__(settings: Optional[dict])`
-    - `assemble_stage1_tiers(core_memory: str, pad_for_gemini: bool, model_name: Optional[str], ...) -> Tuple[str, str, str]` - *Returns structured 3 system tiers (Tier 1, Tier 2, Tier 3) for cache breakpoint injection.*
-    - `assemble_stage1_tiered(core_memory: str, pad_for_gemini: bool) -> Any` - *Returns structured TieredSystemPrompt for Stage 1 prompt cache stability.*
-    - `assemble_stage1_system_tuple(core_memory: str, behavioral_alert: str, pad_for_gemini: bool) -> Tuple[str, str]` - *Returns (static_system_prompt, dynamic_system_notes) for Stage 1 Macro Analysis.*
+    - `assemble_stage1_tiers(core_memory: str, pad_for_prefix_cache: bool, model_name: Optional[str], ...) -> Tuple[str, str, str]` - *Returns structured 3 system tiers (Tier 1, Tier 2, Tier 3) for cache breakpoint injection.*
+    - `assemble_stage1_tiered(core_memory: str, pad_for_prefix_cache: bool) -> Any` - *Returns structured TieredSystemPrompt for Stage 1 prompt cache stability.*
+    - `assemble_stage1_system_tuple(core_memory: str, behavioral_alert: str, pad_for_prefix_cache: bool) -> Tuple[str, str]` - *Returns (static_system_prompt, dynamic_system_notes) for Stage 1 Macro Analysis.*
     - `assemble_stage1(data_bundle: str, portfolio_state: Optional[dict], core_memory: str, ...) -> Tuple[str, str]` - *Returns (system_prompt, user_message) for Stage 1 Macro Analysis.*
     - `assemble_stage1_agentic(core_memory: str, behavioral_alert: str) -> Tuple[str, str]` - *Assembles 4-block cache-invariant Agentic prompt pair for Stage 1.*
     - `assemble_stage2_agentic(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Assembles 4-block cache-invariant Agentic prompt pair for Stage 2.*
@@ -13068,7 +13068,7 @@
     - `async record_activity() -> None`
     - `async get_health() -> Dict[str, Any]`
     - `async get_health_diagnostics() -> Dict[str, Any]`
-    - `async get_gemini_quota_summary() -> Dict[str, Any]`
+    - `async get_llm_quota_summary() -> Dict[str, Any]`
     - `async get_antigravity_profiles_summary() -> Dict[str, Any]`
     - `async get_vix_history() -> List[Dict[str, Any]]`
     - `async get_latest_brief() -> Dict[str, Any]`
@@ -13838,7 +13838,7 @@
     - `reset_context_tracker() -> None`
     - `create_cache_warmer(settings: Mapping[str, object]) -> object`
     - `create_graph_checkpoint_saver(db_path: str) -> object`
-    - `async get_gemini_rate_usage() -> dict[str, dict[str, object]]`
+    - `async get_llm_quota_usage() -> dict[str, object]`
     - `async run_timesfm_universe_forecasts() -> None`
 
 #### `market_data_feed_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #3 (MarketDataFeedPort).*
@@ -15407,7 +15407,7 @@
     - `entry_price(value: Optional[float]) -> None` - *Set harga entry ke dalam field entry_zone JSON secara aman.*
     - `invalidation_condition() -> Optional[str]` - *Alias property untuk invalidation text.*
     - `invalidation_condition(value: Optional[str]) -> None`
-  - `class PrescreenLog(Base)`: Log hasil haiku prescreen untuk evaluasi (blind spot analysis).
+  - `class PrescreenLog(Base)`: Log of stage-2 prescreen decisions for blind-spot and skip-quality calibration.
   - `class CyclePerformance(Base)`: Track setiap siklus analisis untuk pemantauan performa.
   - `class ConfluenceFactorOutcome(Base)`: IMP-11: Track individual confluence factor contribution per trade outcome.
   - `class PlaybookRuleAttribution(Base)`: Playbook rule outcome attribution and closed-loop evolution tracking (SOTA Phase 4).
@@ -16430,7 +16430,7 @@
     - `async record_activity() -> None`
     - `async probe_engine_health() -> bool`
     - `async fetch_health_diagnostics_bundle() -> dict[str, object]`
-    - `async get_gemini_quota_usage() -> dict[str, dict[str, object]]`
+    - `async get_llm_quota_usage() -> dict[str, object]`
     - `async list_vix_history() -> list[dict[str, object]]`
     - `async get_latest_brief() -> Optional[dict[str, object]]`
     - `async get_overview_db_snapshot() -> dict[str, object]`
@@ -19301,7 +19301,7 @@
   - `async get_health()`: Mengecek uptime, koneksi DB, dan status koneksi MT5 (Liveness Probe).
   - `async get_health_diagnostics()`: Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API.
   - `async get_system_logs(request: Request, file: Optional[str], level: str, ...)`: Return read-only secret-redacted runtime log lines confined strictly to logs/.
-  - `async get_gemini_quota()`: Cek kuota rate limiter API Gemini (harian).
+  - `async get_llm_quota()`: Return provider-agnostic daily quota and rate-limit usage across active LLM providers.
   - `async get_antigravity_profiles()`: Read-only status summary of isolated Antigravity ACP profiles.
   - `async get_vix(limit: int)`: Data historis VIX untuk chart sparkline.
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
@@ -19598,11 +19598,11 @@
   - `class AuthRoleResponse(BaseSchema)`
   - `class LocalSessionResponse(BaseSchema)`
   - `class HealthDiagnostics(BaseSchema)`
-  - `class GeminiQuotaSlot(BaseSchema)`
-  - `class GeminiQuotaPoolSummary(BaseSchema)`
+  - `class LLMQuotaSlot(BaseSchema)`
+  - `class LLMQuotaPoolSummary(BaseSchema)`
   - `class DataFreshnessSummary(BaseSchema)`
   - `class HealthStatusResponse(BaseSchema)`
-  - `class GeminiQuotaResponse(BaseSchema)`
+  - `class LLMQuotaResponse(BaseSchema)`
   - `class AntigravityProfileStatusItem(BaseSchema)`
   - `class AntigravityProfilesResponse(BaseSchema)`
   - `class SystemLogLineItem(BaseSchema)`

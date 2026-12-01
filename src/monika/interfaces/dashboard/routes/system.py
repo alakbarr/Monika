@@ -23,8 +23,8 @@ from monika.interfaces.dashboard.schemas import (
     AntigravityProfilesResponse,
     AuthRoleResponse,
     BriefResponse,
-    GeminiQuotaResponse,
     HealthStatusResponse,
+    LLMQuotaResponse,
     LocalSessionResponse,
     PingResponse,
     SystemLogsResponse,
@@ -118,21 +118,21 @@ async def get_system_logs(
 
 
 @router.get(
-    "/gemini-quota",
-    response_model=GeminiQuotaResponse,
+    "/llm-quota",
+    response_model=LLMQuotaResponse,
     tags=["System"],
     dependencies=[Depends(require_role_dep(Role.VIEWER))],
 )
-async def get_gemini_quota():
-    """Cek kuota rate limiter API Gemini (harian)."""
+async def get_llm_quota():
+    """Return provider-agnostic daily quota and rate-limit usage across active LLM providers."""
     from monika.application.services.dashboard_query_service import DashboardQueryService
 
     try:
-        return await DashboardQueryService.get_gemini_quota_summary()
+        return await DashboardQueryService.get_llm_quota_summary()
     except Exception as e:
         err_id = uuid.uuid4().hex[:8]
-        logger.error(f"Failed to get gemini quota [ErrorID: {err_id}]: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to get gemini quota (error_id={err_id})")
+        logger.error(f"Failed to get LLM quota [ErrorID: {err_id}]: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to get LLM quota (error_id={err_id})")
 
 
 @router.get(

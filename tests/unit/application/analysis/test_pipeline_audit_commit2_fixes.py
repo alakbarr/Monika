@@ -328,7 +328,7 @@ async def test_prescreen_fail_closed_adx_and_zero_atr_branches(db_session, monke
     class _Runner(PrescreenComponent):
         def __init__(self, client) -> None:
             self.settings = {}
-            self._haiku_client = client
+            self._prescreen_client = client
             self._last_analysis_time = {"EURUSD": now_dt - timedelta(minutes=30)}
             self.always_open_assets = {"BTCUSD"}
 

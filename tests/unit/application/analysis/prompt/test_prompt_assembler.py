@@ -55,13 +55,16 @@ def test_assemble_stage2_tiers():
 def test_assemble_stage1_system_tuple_gemini_cache_threshold():
     assembler = PromptAssembler({"trading": {"caveman_mode": True}})
     static_sys, dynamic_note = assembler.assemble_stage1_system_tuple(
-        core_memory="Sample Core Memory", behavioral_alert="Sample Alert", pad_for_gemini=True
+        core_memory="Sample Core Memory", behavioral_alert="Sample Alert", pad_for_prefix_cache=True
     )
     assert "senior macro-economic analyst" in static_sys
     assert "CANONICAL SYSTEM GOVERNANCE" in static_sys
     assert "Sample Alert" in dynamic_note
     # Gemini 3 implicit caching threshold is 4,096 tokens (>= 16,384 chars)
     assert estimate_tokens(static_sys) >= 4096
+    # Explicit pad_for_prefix_cache=False defers to CacheBreakpointManager.should_inject_anchor
+    t1_no_pad, _, _ = assembler.assemble_stage1_tiers(pad_for_prefix_cache=False)
+    assert isinstance(t1_no_pad, str)
 
 
 def test_assemble_stage2_tiers_cache_invariance():

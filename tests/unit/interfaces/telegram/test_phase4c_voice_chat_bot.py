@@ -114,6 +114,21 @@ async def test_voice_transcribe_all_branches(monkeypatch: pytest.MonkeyPatch) ->
     ):
         assert await voice_transcribe.transcribe_audio_bytes(settings_custom, b"ogg") == "buy gold"
 
+    # Direct OpenAI whisper fallback when OpenRouter key is absent (success & empty response)
+    settings_openai = {"llm": {"task_roles": {"voice_transcription": {"primary": "openai/whisper-large-v3-turbo"}}}}
+    with (
+        patch.dict("os.environ", {"OPENAI_API_KEY": "sk-openai-live"}, clear=False),
+        patch(
+            "monika.application.services.telegram_query_service.TelegramQueryService.resolve_voice_client_and_keys",
+            return_value={"client": None, "openrouter_key": "", "groq_key": ""},
+        ),
+        patch("monika.interfaces.telegram.voice_transcribe.aiohttp.ClientSession", return_value=mock_sess_cm),
+    ):
+        mock_sess.post = MagicMock(return_value=_make_http_cm(status=200, json_data={"text": "openai ok"}))
+        assert await voice_transcribe.transcribe_audio_bytes(settings_openai, b"ogg") == "openai ok"
+        mock_sess.post = MagicMock(return_value=_make_http_cm(status=200, json_data={"text": ""}))
+        assert await voice_transcribe.transcribe_audio_bytes(settings_openai, b"ogg") == ""
+
     # Groq whisper success when OpenRouter key missing & chat_telegram model fallback
     settings_groq = {"llm": {"task_roles": {"chat_telegram": {"primary": "whisper-local"}}}}
     mock_sess.post = MagicMock(return_value=_make_http_cm(status=200, json_data={"text": "groq ok"}))

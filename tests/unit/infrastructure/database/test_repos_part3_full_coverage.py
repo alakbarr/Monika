@@ -2230,7 +2230,8 @@ async def test_service_dashboard_intel_query_and_trading_repositories(
     )
     diag = await query_repo.fetch_health_diagnostics_bundle(tx_opener=tx_opener)
     assert diag["db_ok"] is True and diag["api_cost"] == 1.25
-    assert "flash" in await query_repo.get_gemini_quota_usage(tx_opener=tx_opener)
+    quota_res = await query_repo.get_llm_quota_usage(tx_opener=tx_opener)
+    assert "gemini:flash" in quota_res["slots"]
     assert len(await query_repo.list_vix_history(tx_opener=tx_opener)) == 1
     assert (await query_repo.get_latest_brief())["id"] == b2.id
     assert (await query_repo.get_overview_db_snapshot(tx_opener=tx_opener))["pos_count"] == 2

@@ -298,8 +298,14 @@ class _FakeDashboardQueryStore:
     async def fetch_health_diagnostics_bundle(self, *, tx_opener: Optional[object] = None) -> dict[str, object]:
         return {"db_ok": self.db_healthy, "api_cost": 1.23456, "dead_letter_count": 2}
 
-    async def get_gemini_quota_usage(self, *, tx_opener: Optional[object] = None) -> dict[str, dict[str, object]]:
-        return {"flash": {"used": 5, "max_rpd": 100}, "flash_lite": {"used": 0, "max_rpd": 0}}
+    async def get_llm_quota_usage(self, *, tx_opener: Optional[object] = None) -> dict[str, object]:
+        return {
+            "slots": {
+                "gemini:flash": {"provider": "gemini", "tier": "flash", "used": 5, "max_rpd": 100},
+                "gemini:flash_lite": {"provider": "gemini", "tier": "flash_lite", "used": 0, "max_rpd": 0},
+                "bad_slot": "ignored",
+            }
+        }
 
     async def list_vix_history(self, *, limit: int = 30, tx_opener: Optional[object] = None) -> list[dict[str, object]]:
         return [{"close": 18.5}]
@@ -1340,16 +1346,31 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
         (diag_common / "ea_heartbeat.txt").write_text(f"{int(now.timestamp())}|diag", encoding="utf-8")
         monkeypatch.setenv("APPDATA", str(diag_appdata))
         await DashboardQueryService.get_health(start_time=now.timestamp() - 5)
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-        monkeypatch.delenv("GEMINI_PAID_API_KEY", raising=False)
+        for env_k in (
+            "GEMINI_API_KEY",
+            "GEMINI_PAID_API_KEY",
+            "GEMINI_API_KEYS",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "OPENROUTER_PAID_API_KEY",
+            "OPENROUTER_FREE_API_KEYS",
+            "DEEPSEEK_API_KEY",
+            "GROQ_API_KEY",
+            "XAI_API_KEY",
+            "OLLAMA_BASE_URL",
+        ):
+            monkeypatch.delenv(env_k, raising=False)
         monkeypatch.setenv("GEMINI_API_KEYS", "your_gemini_api_key_here")
         assert (await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5))[
-            "gemini_api_available"
+            "llm_api_available"
         ] is False
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-real-key")
         monkeypatch.setenv("GEMINI_API_KEYS", "your_gemini_api_key_here,real-gem-key")
         diag = await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5)
         assert diag["mt5_connected"] is True and diag["api_cost_ytd_usd"] == 1.2346
-        assert diag["gemini_api_available"] is True
+        assert diag["llm_api_available"] is True
+        assert "anthropic" in diag["active_llm_providers"] and "gemini" in diag["active_llm_providers"]
         (diag_common / "ea_heartbeat.txt").write_text("corrupt", encoding="utf-8")
         await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5)
         (diag_common / "ea_heartbeat.txt").unlink()
@@ -1364,10 +1385,12 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
         )
         await DashboardQueryService.get_health(start_time=now.timestamp() - 5)
 
-        assert (await DashboardQueryService.get_gemini_quota_summary())["flash"]["pct_used"] == 5.0
-        orig_gq = q_store.get_gemini_quota_usage
+        summary0 = await DashboardQueryService.get_llm_quota_summary()
+        assert summary0["slots"]["gemini:flash"]["pct_used"] == 5.0
+        assert "bad_slot" not in summary0["slots"]
+        orig_gq = q_store.get_llm_quota_usage
 
-        async def _rich_gq(*, tx_opener: Optional[object] = None) -> dict[str, dict[str, object]]:
+        async def _rich_gq(*, tx_opener: Optional[object] = None) -> dict[str, object]:
             base = await orig_gq(tx_opener=tx_opener)
             models_payload: dict[str, object] = {
                 "gemini-3.5-flash-lite": {"used": 400, "remaining": 11600, "max_rpd": 12000},
@@ -1377,12 +1400,20 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
             base["pool"] = {"total_keys": 25, "healthy_keys": 24, "forbidden_keys": 1, "date_pt": "2026-11-30"}
             return base
 
-        monkeypatch.setattr(q_store, "get_gemini_quota_usage", _rich_gq)
-        rich_summary = await DashboardQueryService.get_gemini_quota_summary()
+        monkeypatch.setattr(q_store, "get_llm_quota_usage", _rich_gq)
+        rich_summary = await DashboardQueryService.get_llm_quota_summary()
         assert rich_summary["models"]["gemini-3.5-flash-lite"]["pct_used"] == 3.3
         assert "bad_entry" not in rich_summary["models"]
         assert rich_summary["pool"]["healthy_keys"] == 24
-        monkeypatch.setattr(q_store, "get_gemini_quota_usage", orig_gq)
+
+        # Empty/non-dict slots branch
+        async def _empty_gq(*, tx_opener: Optional[object] = None) -> dict[str, object]:
+            return {"slots": None, "models": None}
+
+        monkeypatch.setattr(q_store, "get_llm_quota_usage", _empty_gq)
+        empty_summary = await DashboardQueryService.get_llm_quota_summary()
+        assert empty_summary["slots"] == {} and empty_summary["models"] == {}
+        monkeypatch.setattr(q_store, "get_llm_quota_usage", orig_gq)
         assert len(await DashboardQueryService.get_vix_history()) == 1
         assert (await DashboardQueryService.get_latest_brief())["brief"] is not None
         q_store.latest_brief = None

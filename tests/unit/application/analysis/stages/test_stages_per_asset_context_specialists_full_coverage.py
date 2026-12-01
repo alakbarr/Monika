@@ -119,8 +119,8 @@ async def test_pipeline_evaluation_context_runner_and_context_helpers(
             return SimpleNamespace(model="p")
 
         mp.setattr(runner_mod, "get_client_for_task", _selective_client)
-        r = PerAssetRunner({"llm": {"task_roles": {"stage2_prescreen": {"primary": "haiku"}}}})
-        assert r.secondary_client is r.primary_client and r._haiku_client is None
+        r = PerAssetRunner({"llm": {"task_roles": {"stage2_prescreen": {"primary": "fast-tier"}}}})
+        assert r.secondary_client is r.primary_client and r._prescreen_client is None
 
     # 4. context_helpers
     assert ch_mod._get_clock() is clock

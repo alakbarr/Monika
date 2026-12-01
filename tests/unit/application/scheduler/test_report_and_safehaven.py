@@ -149,7 +149,7 @@ class TestReportAndSafeHaven:
             assert should_run_eur_slash is False
 
             # XAUUSD and XAU/USD (and lowercase) are safe-haven -> proceed past VIX check
-            stage._haiku_client = None
+            stage._prescreen_client = None
             should_run_xau, reason_xau = await stage._run_prescreen(session=mock_session, symbol="XAUUSD")
             assert should_run_xau is True
 

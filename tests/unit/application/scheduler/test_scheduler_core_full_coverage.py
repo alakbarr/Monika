@@ -272,9 +272,12 @@ class _FakeCacheWarmer:
 class _FakeLlmRuntime:
     def __init__(self) -> None:
         self.warmer = _FakeCacheWarmer()
-        self.rate_usage: dict[str, dict[str, object]] = {
-            "flash": {"used": 1, "max_rpd": 100},
-            "flash_lite": {"used": 2, "max_rpd": 200},
+        self.rate_usage: dict[str, object] = {
+            "active_providers": ["gemini"],
+            "slots": {
+                "Gemini Flash": {"used": 1, "max_rpd": 100},
+                "Gemini Lite": {"used": 2, "max_rpd": 200},
+            },
         }
         self.rate_usage_error: Optional[Exception] = None
         self.timesfm_error: Optional[Exception] = None
@@ -320,7 +323,7 @@ class _FakeLlmRuntime:
             raise self.checkpoint_error
         return SimpleNamespace(conn=None)
 
-    async def get_gemini_rate_usage(self, *, tx: object) -> dict[str, dict[str, object]]:
+    async def get_llm_quota_usage(self, *, tx: object) -> dict[str, object]:
         if self.rate_usage_error is not None:
             raise self.rate_usage_error
         return self.rate_usage
@@ -1443,6 +1446,8 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     await _cycle_reporting.send_daily_report(sched)
 
     # Third pass: VIX normal (<25), m15 count error, inflation check error, LLM error, tearsheet error, MAINTAIN calib
+    core_ports.llm_rt.rate_usage_error = None
+    core_ports.llm_rt.rate_usage = {"active_providers": ["anthropic", "openrouter"], "slots": {"bad": "ignored"}}
     core_ports.store.vix = SimpleNamespace(close=15.0)
     core_ports.store.m15_bar_count = -1
     core_ports.store.configs["news_tier_calibration_directives"] = "{}"
@@ -1482,6 +1487,7 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     await _cycle_reporting.send_daily_report(sched)
 
     # Fourth pass: PaperTracker inner by_symbol exception + inflation error + insufficient calibration data + 0 closed
+    core_ports.llm_rt.rate_usage = {"active_providers": [], "slots": None}
     core_ports.store.trade_outcomes = []
     core_ports.store.configs["news_tier_calibration_directives"] = json.dumps({"USD": "strict"})
     sched.asset_universe = []

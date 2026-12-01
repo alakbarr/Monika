@@ -102,8 +102,8 @@ class LlmRuntimePort(Protocol):
         """Construct a durable local graph checkpoint saver at `db_path`."""
         ...
 
-    async def get_gemini_rate_usage(self, *, tx: object) -> dict[str, dict[str, object]]:
-        """Return daily quota usage snapshots for Gemini flash and flash_lite tiers."""
+    async def get_llm_quota_usage(self, *, tx: object) -> dict[str, object]:
+        """Return provider-agnostic active LLM provider status and daily rate-limit usage snapshots."""
         ...
 
     async def run_timesfm_universe_forecasts(

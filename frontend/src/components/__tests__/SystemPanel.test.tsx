@@ -12,10 +12,11 @@ describe('SystemPanel fail-closed SSVP telemetry and read-only redacted logs reg
         status: 'ok',
         db_connected: true,
         mt5_connected: true,
-        gemini_api_available: true,
+        llm_api_available: true,
+        active_llm_providers: ['openrouter', 'anthropic'],
         dead_letter_count: 0,
       } as unknown as ReturnType<typeof useDashboardStore.getState>['health'],
-      geminiQuota: null,
+      llmQuota: null,
       antigravityProfiles: null,
       analysisQuality: null,
     });

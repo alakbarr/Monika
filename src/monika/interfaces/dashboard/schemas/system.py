@@ -49,7 +49,9 @@ class HealthDiagnostics(BaseSchema):
     active_tasks: int = 0
 
 
-class GeminiQuotaSlot(BaseSchema):
+class LLMQuotaSlot(BaseSchema):
+    provider: str = ""
+    tier: str = ""
     used: int = 0
     remaining: int = 0
     max_rpd: int = 0
@@ -61,7 +63,8 @@ class GeminiQuotaSlot(BaseSchema):
     seconds_until_reset_pt: Optional[float] = None
 
 
-class GeminiQuotaPoolSummary(BaseSchema):
+class LLMQuotaPoolSummary(BaseSchema):
+    provider: str = ""
     total_keys: int = 0
     healthy_keys: int = 0
     forbidden_keys: int = 0
@@ -86,8 +89,9 @@ class HealthStatusResponse(BaseSchema):
     heartbeat_age_seconds: Optional[float] = None
     last_scraper_run: Optional[str] = None
     last_analysis_cycle: Optional[str] = None
-    gemini_api_available: bool = Field(default=False)
-    gemini_quota: Dict[str, Any] = Field(default_factory=dict)
+    llm_api_available: bool = Field(default=False)
+    active_llm_providers: List[str] = Field(default_factory=list)
+    llm_quota: Dict[str, Any] = Field(default_factory=dict)
     data_freshness: Optional[DataFreshnessSummary] = None
     api_cost_ytd_usd: Optional[float] = None
     dead_letter_count: int = Field(default=0)
@@ -95,11 +99,12 @@ class HealthStatusResponse(BaseSchema):
     diagnostics: Optional[HealthDiagnostics] = None
 
 
-class GeminiQuotaResponse(BaseSchema):
-    flash: GeminiQuotaSlot
-    flash_lite: GeminiQuotaSlot
-    models: Dict[str, GeminiQuotaSlot] = Field(default_factory=dict)
-    pool: Optional[GeminiQuotaPoolSummary] = None
+class LLMQuotaResponse(BaseSchema):
+    active_providers: List[str] = Field(default_factory=list)
+    providers: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    slots: Dict[str, LLMQuotaSlot] = Field(default_factory=dict)
+    models: Dict[str, LLMQuotaSlot] = Field(default_factory=dict)
+    pool: Optional[LLMQuotaPoolSummary] = None
     timestamp: str
 
 

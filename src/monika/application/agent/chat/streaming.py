@@ -443,7 +443,7 @@ class StreamingComponent(_ChatAgentBase):
             if domain_profile == "trading":
                 system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
 
-            if preference in ("tier_deep", "claude_sonnet"):
+            if preference == "tier_deep":
                 generator = self._run_tier_deep_stream(
                     system_prompt,
                     history,
@@ -451,7 +451,7 @@ class StreamingComponent(_ChatAgentBase):
                     domain_profile=domain_profile,
                     task_role=domain_task_role,
                 )
-            elif preference in ("tier_medium", "groq_medium"):
+            elif preference == "tier_medium":
                 generator = self._run_tier_medium_stream(
                     system_prompt,
                     history,

@@ -31,7 +31,8 @@ describe('Header safety and execution mode regressions', () => {
         status: 'ok',
         db_connected: true,
         mt5_connected: true,
-        gemini_api_available: true,
+        llm_api_available: true,
+        active_llm_providers: ['openrouter'],
         dead_letter_count: 0,
       } as unknown as ReturnType<typeof useDashboardStore.getState>['health'],
       riskState: {

@@ -497,21 +497,31 @@ async def test_system_tokens_and_uploads(tmp_path: Path, monkeypatch: pytest.Mon
     async with AsyncClient(transport=transport, base_url="http://test", headers={"X-API-Key": "adm_k"}) as client:
         assert (await client.get("/api/v1/metrics")).status_code == 200
         with patch(
-            "monika.application.services.dashboard_query_service.DashboardQueryService.get_gemini_quota_summary",
+            "monika.application.services.dashboard_query_service.DashboardQueryService.get_llm_quota_summary",
             new_callable=AsyncMock,
             return_value={
-                "flash": {"used": 1, "remaining": 99, "max_rpd": 100},
-                "flash_lite": {"used": 0, "remaining": 100, "max_rpd": 100},
+                "active_providers": ["gemini"],
+                "providers": {"gemini": {"configured": True, "quota_type": "rate_limited"}},
+                "slots": {
+                    "gemini:flash": {"provider": "gemini", "tier": "flash", "used": 1, "remaining": 99, "max_rpd": 100},
+                    "gemini:flash_lite": {
+                        "provider": "gemini",
+                        "tier": "flash_lite",
+                        "used": 0,
+                        "remaining": 100,
+                        "max_rpd": 100,
+                    },
+                },
                 "timestamp": "2026-01-01T00:00:00Z",
             },
         ):
-            assert (await client.get("/api/v1/gemini-quota")).status_code == 200
+            assert (await client.get("/api/v1/llm-quota")).status_code == 200
         with patch(
-            "monika.application.services.dashboard_query_service.DashboardQueryService.get_gemini_quota_summary",
+            "monika.application.services.dashboard_query_service.DashboardQueryService.get_llm_quota_summary",
             new_callable=AsyncMock,
             side_effect=RuntimeError("quota err"),
         ):
-            assert (await client.get("/api/v1/gemini-quota")).status_code == 500
+            assert (await client.get("/api/v1/llm-quota")).status_code == 500
         with patch(
             "monika.application.services.dashboard_query_service.DashboardQueryService.get_vix_history",
             new_callable=AsyncMock,

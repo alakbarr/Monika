@@ -219,11 +219,7 @@ class AnalysisPreflightComponent(_ExecutionServiceBase):
                             elapsed_ms=elapsed,
                         ), None
                     else:
-                        score_val = (
-                            verification.get("claude_score")
-                            or verification.get("ai_score")
-                            or verification.get("score")
-                        )
+                        score_val = verification.get("ai_score") or verification.get("score")
                         logger.info(
                             f"Confluence verified for {symbol}: "
                             f"computed={verification.get('computed_score', score_val)}, "

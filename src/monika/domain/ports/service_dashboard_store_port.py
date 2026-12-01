@@ -35,11 +35,11 @@ class ServiceDashboardQueryStorePort(Protocol):
         tx_opener: Optional[object] = None,
     ) -> dict[str, object]: ...
 
-    async def get_gemini_quota_usage(
+    async def get_llm_quota_usage(
         self,
         *,
         tx_opener: Optional[object] = None,
-    ) -> dict[str, dict[str, object]]: ...
+    ) -> dict[str, object]: ...
 
     async def list_vix_history(
         self,

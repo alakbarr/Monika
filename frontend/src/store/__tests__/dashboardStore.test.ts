@@ -17,7 +17,7 @@ function resetStoreState() {
     vixHistory: [],
     brief: null,
     riskState: null,
-    geminiQuota: null,
+    llmQuota: null,
     antigravityProfiles: null,
     decisionDist: null,
     analysisQuality: null,
@@ -217,7 +217,7 @@ describe('dashboardStore', () => {
     const edgeSpy = vi.spyOn(api, 'edgeMetrics').mockResolvedValue({ expectancy: 0.4 } as never);
     const vixSpy = vi.spyOn(api, 'vix').mockResolvedValue([{ value: 18 }] as never);
     const briefSpy = vi.spyOn(api, 'brief').mockResolvedValue({ brief: { summary: 'Calm' } } as never);
-    const quotaSpy = vi.spyOn(api, 'geminiQuota').mockResolvedValue({ remaining: 90 } as never);
+    const quotaSpy = vi.spyOn(api, 'llmQuota').mockResolvedValue({ active_providers: ['openrouter'], slots: {} } as never);
     const agProfilesSpy = vi.spyOn(api, 'antigravityProfiles').mockResolvedValue({
       bridge_running: true,
       bridge_healthy: true,

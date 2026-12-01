@@ -19,6 +19,9 @@ logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
 
 AVAILABLE_MODELS = [
     {"id": "monika-trader", "object": "model", "owned_by": "monika-system"},
+    {"id": "monika-lite", "object": "model", "owned_by": "monika-system"},
+    {"id": "monika-medium", "object": "model", "owned_by": "monika-system"},
+    {"id": "monika-deep", "object": "model", "owned_by": "monika-system"},
     {"id": "claude-sonnet-5", "object": "model", "owned_by": "anthropic"},
     {"id": "gemini-3.8-flash", "object": "model", "owned_by": "google"},
     {"id": "gpt-6-astra", "object": "model", "owned_by": "openai"},

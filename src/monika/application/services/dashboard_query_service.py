@@ -121,6 +121,7 @@ class DashboardQueryService:
 
         api_cost_raw = diag.get("api_cost", 0.0)
         api_cost = float(api_cost_raw) if isinstance(api_cost_raw, (int, float)) else 0.0
+        active_providers = DashboardQueryService._detect_active_llm_providers()
 
         return {
             "status": "ok" if db_ok else "degraded",
@@ -130,12 +131,9 @@ class DashboardQueryService:
             "heartbeat_age_seconds": heartbeat_age,
             "last_scraper_run": diag.get("last_scraper"),
             "last_analysis_cycle": diag.get("last_cycle"),
-            "gemini_api_available": any(
-                not is_placeholder_secret(part)
-                for var in ("GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY")
-                for part in os.getenv(var, "").split(",")
-            ),
-            "gemini_quota": diag.get("gemini_quota") or {},
+            "llm_api_available": bool(active_providers),
+            "active_llm_providers": active_providers,
+            "llm_quota": diag.get("llm_quota") or {},
             "data_freshness": diag.get("data_freshness") or {},
             "api_cost_ytd_usd": round(api_cost, 4),
             "dead_letter_count": int(str(diag.get("dead_letter_count") or 0)),
@@ -143,13 +141,41 @@ class DashboardQueryService:
         }
 
     @staticmethod
-    async def get_gemini_quota_summary(
+    def _detect_active_llm_providers() -> list[str]:
+        provider_env_map: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("gemini", ("GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY")),
+            ("anthropic", ("ANTHROPIC_API_KEY",)),
+            ("openai", ("OPENAI_API_KEY",)),
+            ("openrouter", ("OPENROUTER_PAID_API_KEY", "OPENROUTER_FREE_API_KEYS", "OPENROUTER_API_KEY")),
+            ("deepseek", ("DEEPSEEK_API_KEY",)),
+            ("groq", ("GROQ_API_KEY",)),
+            ("xai", ("XAI_API_KEY",)),
+            ("ollama", ("OLLAMA_BASE_URL",)),
+        )
+        return [
+            prov
+            for prov, env_vars in provider_env_map
+            if any(not is_placeholder_secret(part) for var in env_vars for part in os.getenv(var, "").split(","))
+        ]
+
+    @staticmethod
+    async def get_llm_quota_summary(
         *,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
-        usage = await _query_store().get_gemini_quota_usage(tx_opener=session_factory)
-        flash_usage: Dict[str, Any] = dict(usage.get("flash") or {})
-        lite_usage: Dict[str, Any] = dict(usage.get("flash_lite") or {})
+        usage = await _query_store().get_llm_quota_usage(tx_opener=session_factory)
+        active_providers = DashboardQueryService._detect_active_llm_providers()
+        raw_slots = usage.get("slots")
+        slots_out: Dict[str, Dict[str, Any]] = {}
+        if isinstance(raw_slots, dict):
+            for s_name, s_val in raw_slots.items():
+                if isinstance(s_val, dict):
+                    s_dict = dict(s_val)
+                    s_dict.setdefault(
+                        "pct_used",
+                        round(float(s_dict.get("used", 0)) / max(float(s_dict.get("max_rpd", 1)), 1.0) * 100, 1),
+                    )
+                    slots_out[str(s_name)] = s_dict
         raw_models = usage.get("models")
         models_out: Dict[str, Dict[str, Any]] = {}
         if isinstance(raw_models, dict):
@@ -163,19 +189,14 @@ class DashboardQueryService:
                     models_out[str(m_name)] = m_dict
         raw_pool = usage.get("pool")
         pool_out: Optional[Dict[str, Any]] = dict(raw_pool) if isinstance(raw_pool, dict) and raw_pool else None
+        providers_out: Dict[str, Dict[str, Any]] = {
+            prov: {"configured": True, "quota_type": "rate_limited" if prov == "gemini" else "metered"}
+            for prov in active_providers
+        }
         return {
-            "flash": {
-                **flash_usage,
-                "pct_used": round(
-                    float(flash_usage.get("used", 0)) / max(float(flash_usage.get("max_rpd", 1)), 1.0) * 100, 1
-                ),
-            },
-            "flash_lite": {
-                **lite_usage,
-                "pct_used": round(
-                    float(lite_usage.get("used", 0)) / max(float(lite_usage.get("max_rpd", 1)), 1.0) * 100, 1
-                ),
-            },
+            "active_providers": active_providers,
+            "providers": providers_out,
+            "slots": slots_out,
             "models": models_out,
             "pool": pool_out,
             "timestamp": datetime.now(timezone.utc).isoformat(),

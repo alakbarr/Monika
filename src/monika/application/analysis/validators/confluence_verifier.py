@@ -87,7 +87,6 @@ async def verify_confluence(session: Any, analysis: Any, settings: dict) -> dict
         "verified": verified,
         "computed_score": computed_score,
         "ai_score": ai_score,
-        "claude_score": ai_score,
         "discrepancy": discrepancy,
         "blocking_issues": blocking_issues,
         "symbol": symbol,

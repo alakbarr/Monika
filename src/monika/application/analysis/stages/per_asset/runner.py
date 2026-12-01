@@ -86,13 +86,13 @@ class PerAssetRunner(
         except Exception:
             self.secondary_client = self.primary_client
 
-        # Pre-screener opsional (Haiku)
+        # Optional lightweight LLM pre-screener (provider-agnostic via stage2_prescreen role)
         prescreen_task = settings.get("llm", {}).get("task_roles", {}).get("stage2_prescreen", {})
         prescreen_model = prescreen_task.get("primary", "")
         try:
-            self._haiku_client = get_client_for_task("stage2_prescreen", settings) if prescreen_model else None
+            self._prescreen_client = get_client_for_task("stage2_prescreen", settings) if prescreen_model else None
         except Exception:
-            self._haiku_client = None
+            self._prescreen_client = None
         trading_cfg = settings.get("trading", {})
         self.asset_universe: list[str] = trading_cfg.get("asset_universe", ["XAUUSD", "EURUSD"])
         self.always_open_assets = set(trading_cfg.get("24_7_assets", ["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD"]))
