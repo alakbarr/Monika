@@ -932,7 +932,7 @@ def test_option3_parallel_sessions_fifo_chunks_and_safe_cancel(tmp_path: Path, m
                 urllib.request.urlopen(sat_req, timeout=3.0)
             assert exc_sat.value.code == 429
             body_sat = exc_sat.value.read().decode("utf-8").lower()
-            assert "429 model rate limit" in body_sat
+            assert "antigravity_bridge_busy" in body_sat
             assert "rpm" not in body_sat and "tpm" not in body_sat
         finally:
             state.admission_sem.release()

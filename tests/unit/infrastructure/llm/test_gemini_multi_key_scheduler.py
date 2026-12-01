@@ -1617,6 +1617,7 @@ async def test_remaining_branch_coverage_gaps(monkeypatch: pytest.MonkeyPatch) -
             on_stream_timeout=None,
         )
     with (
+        patch("monika.infrastructure.providers.gemini.auth_cooldown.asyncio.sleep", new_callable=AsyncMock),
         patch(
             "monika.infrastructure.providers.gemini.auth_cooldown.classify_gemini_rpc_error",
             return_value=ParsedGeminiError(

@@ -90,7 +90,7 @@ def test_serial_execution_lock_overflow_returns_429_rate_limit_model(monkeypatch
         body = json.loads(exc.value.read().decode("utf-8"))
         msg = body["error"]["message"]
         reason, _ = classify_error(RuntimeError(msg))
-        assert reason == FailoverReason.RATE_LIMIT_MODEL
+        assert reason == FailoverReason.TRANSIENT_RATE_LIMIT
     finally:
         for _ in range(acquired_slots):
             state.execution_sem.release()
@@ -197,4 +197,6 @@ def test_apply_model_cooldown_clamps_bounds(monkeypatch):
 
 
 def test_acp_server_default_busy_wait_matches_spec():
-    assert bridge_srv.BUSY_WAIT_SEC == 2.0
+    assert bridge_srv.BUSY_WAIT_SEC == 300.0
+    assert bridge_srv.DEFAULT_TIMEOUT_SEC == 450
+    assert bridge_srv.MAX_QUEUE_DEPTH == 12
