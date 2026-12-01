@@ -261,6 +261,10 @@ async def handle_slot_exception(
 
     earliest_ready = getattr(exc, "earliest_ready_in", None)
     retry_delay = extract_retry_after(exc)
+    cooldown_reason = f"{reason.value}: {str(exc).strip()[:100]}"
+    reasons = getattr(wrapper, "_slot_cooldown_reasons", None)
+    if isinstance(reasons, dict):
+        reasons[slot_name] = cooldown_reason
     if is_pool_exhausted and earliest_ready is not None:
         cd_duration = min(max(5.0, float(earliest_ready)), 1800.0)
         apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration)
@@ -270,6 +274,8 @@ async def handle_slot_exception(
             f"[{wrapper.task_role}] Honoring upstream Retry-After delay of {cd_duration:.1f}s for {slot_name}/{model}"
         )
         apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration)
+    elif provider == "antigravity" and reason == FailoverReason.SERVER_ERROR:
+        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=15.0)
     else:
         apply_slot_cooldown_backoff(wrapper, slot_name)
 
@@ -352,6 +358,18 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
     last_error: Any = None
     last_failed_dict: Optional[dict[str, Any]] = None
     prior_errors: list[str] = []
+
+    if all(slot_name != "primary" for slot_name, _ in models_to_try):
+        cd_until = wrapper._slot_cooldowns.get("primary") or wrapper._primary_cooldown_until
+        rem_s = max(0.0, float(cd_until) - time.time()) if cd_until else 0.0
+        reasons = getattr(wrapper, "_slot_cooldown_reasons", None)
+        last_rsn = reasons.get("primary") if isinstance(reasons, dict) else None
+        cd_summary = (
+            f"primary/{wrapper.primary}: in cooldown ({rem_s:.0f}s remaining; {last_rsn})"
+            if last_rsn
+            else f"primary/{wrapper.primary}: in cooldown ({rem_s:.0f}s remaining)"
+        )
+        _append_prior_error(prior_errors, cd_summary)
 
     for slot_name, model in models_to_try:
         provider, skip_err = resolve_slot_provider_if_usable(

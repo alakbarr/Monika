@@ -316,20 +316,97 @@ class ScenarioBasedProbeRunner:
             "final_equity": round(engine.equity, 2),
         }
 
+    _DOMAIN_FIXTURE_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
+        (("xauusd", "gold", "xau", "metal"), "per_asset/xauusd_golden_bundle.json"),
+        (("xtiusd", "xbrusd", "oil", "wti", "crude"), "per_asset/xtiusd_golden_bundle.json"),
+        (("btcusd", "ethusd", "btc", "crypto"), "per_asset/btcusd_golden_bundle.json"),
+        (("gbpusd", "gbp"), "per_asset/gbpusd_golden_bundle.json"),
+        (("usdjpy", "jpy"), "per_asset/usdjpy_golden_bundle.json"),
+        (("eurusd", "eur", "fx"), "per_asset/eurusd_golden_bundle.json"),
+    )
+
+    @staticmethod
+    def _bundle_to_scenarios(bundle: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Derive deterministic probe scenarios from a per-asset golden fixture bundle."""
+        symbol = bundle.get("symbol")
+        raw_price = bundle.get("current_price")
+        if (
+            not isinstance(symbol, str)
+            or not symbol.strip()
+            or not isinstance(raw_price, (int, float))
+            or isinstance(raw_price, bool)
+            or float(raw_price) <= 0.0
+        ):
+            return []
+
+        sym = symbol.strip().upper()
+        price = float(raw_price)
+        indicators = bundle.get("indicators")
+        h4 = indicators.get("H4", {}) if isinstance(indicators, Mapping) else {}
+        raw_atr = h4.get("atr_14") if isinstance(h4, Mapping) else None
+        atr = (
+            float(raw_atr)
+            if isinstance(raw_atr, (int, float)) and not isinstance(raw_atr, bool) and float(raw_atr) > 0.0
+            else price * 0.005
+        )
+        return [
+            {
+                "symbol": sym,
+                "direction": "buy",
+                "entry_price": price,
+                "stop_loss": max(price * 0.5, price - atr * 1.5),
+                "take_profit": price + atr * 3.0,
+                "pnl": 42.0,
+                "spread_pips": 1.2,
+                "vix": 15.5,
+                "confidence": 78,
+                "confluence_score": 15,
+            },
+            {
+                "symbol": sym,
+                "direction": "sell",
+                "entry_price": price,
+                "stop_loss": price + atr * 1.5,
+                "take_profit": max(price * 0.5, price - atr * 2.5),
+                "pnl": -18.0,
+                "spread_pips": 1.4,
+                "vix": 17.0,
+                "confidence": 72,
+                "confluence_score": 13,
+            },
+            {
+                "symbol": sym,
+                "direction": "buy",
+                "entry_price": price,
+                "stop_loss": max(price * 0.5, price - atr * 1.5),
+                "take_profit": price + atr * 2.0,
+                "pnl": -35.0,
+                "spread_pips": 3.2,
+                "vix": 26.0,
+                "confidence": 65,
+                "confluence_score": 11,
+            },
+        ]
+
     def _resolve_scenarios_for_domain(self, domain: str) -> list[dict]:
-        """Resolves scenario fixtures from benchmark fixtures if available."""
+        """Resolves scenario fixtures from authentic per-asset benchmark fixtures."""
         try:
             from monika.application.benchmark.fixture_loader import load_fixture_json
 
             clean_dom = domain.lower()
-            if "eur" in clean_dom or "gbp" in clean_dom or "usd" in clean_dom or "fx" in clean_dom:
-                data = load_fixture_json("per_asset/golden_fx_per_asset.json", default=[])
-                if isinstance(data, list):
-                    return data[:10]
-            elif "gold" in clean_dom or "xau" in clean_dom or "metal" in clean_dom:
-                data = load_fixture_json("per_asset/golden_xauusd_stage2.json", default=[])
-                if isinstance(data, list):
-                    return data[:10]
+            fixture_name: Optional[str] = None
+            for tokens, candidate_fixture in self._DOMAIN_FIXTURE_MAP:
+                if any(tok in clean_dom for tok in tokens):
+                    fixture_name = candidate_fixture
+                    break
+            if fixture_name is None:
+                return []
+
+            data = load_fixture_json(fixture_name, default=[])
+            if isinstance(data, list):
+                return data[:10]
+            if isinstance(data, Mapping):
+                return self._bundle_to_scenarios(data)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
         return []

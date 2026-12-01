@@ -548,16 +548,20 @@ class StrategySynthesisScheduler:
                 ]
             )
 
-            for sym in self.target_symbols:
-                for concept in concepts:
-                    try:
-                        is_dup, dup_reason = self.hypothesis_registry.is_duplicate_or_rejected(concept)
-                        if is_dup:
-                            logger.info(
-                                f"[StrategySynthesis] Concept skipped for {sym} (duplicate/rejected): {dup_reason}"
-                            )
-                            continue
+            active_concepts: list[str] = []
+            for concept in concepts:
+                is_dup, dup_reason = self.hypothesis_registry.is_duplicate_or_rejected(concept)
+                if is_dup:
+                    logger.info(
+                        f"[StrategySynthesis] Concept skipped across {len(self.target_symbols)} symbols "
+                        f"(duplicate/rejected): {dup_reason}"
+                    )
+                    continue
+                active_concepts.append(concept)
 
+            for sym in self.target_symbols:
+                for concept in active_concepts:
+                    try:
                         res = await self.synthesize_code(sym, concept)
                         if not res:
                             continue

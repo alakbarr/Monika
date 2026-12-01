@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Optional
 
+from monika.core.primitives.memory_guard import has_sufficient_host_memory
 from monika.core.validation.market_calendar import is_forex_market_closed
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
@@ -490,11 +491,26 @@ class ScraperRunner:
                 raise RuntimeError("Kitco scraper returned 0 items during active market window")
         return {"saved": n}
 
+    def _check_browser_memory_guard(self, source_name: str) -> Optional[dict]:
+        """Defer heavy Playwright browser scraping when host RAM or OS commit headroom is critically low."""
+        mem_ok, snap = has_sufficient_host_memory(min_available_ram_mb=256.0, min_commit_free_mb=1024.0)
+        if not mem_ok:
+            logger.warning(
+                f"[ScraperRunner] Deferring Playwright scrape '{source_name}' due to low host memory "
+                f"(avail_ram={snap.available_ram_mb:.0f} MB, commit_free={snap.commit_free_mb:.0f} MB, "
+                f"commit_used={snap.commit_percent:.0f}%)."
+            )
+            return {"saved": 0, "status": "deferred_low_memory"}
+        return None
+
     async def _fetch_fedwatch(self) -> dict:
         latest_fw: Optional[datetime] = None
         try:
             async with get_session(read_only=True) as session:
                 latest_fw = await _market_store().get_latest_fedwatch_fetched_at(tx=session)
+        except MemoryError:
+            logger.error("[ScraperRunner] FedWatch freshness check hit MemoryError; deferring Playwright scrape.")
+            return {"saved": 0, "status": "deferred_memory_error"}
         except Exception as exc:
             logger.debug(f"[ScraperRunner] FedWatch freshness check skipped: {exc}")
         if isinstance(latest_fw, _dt.datetime):
@@ -503,6 +519,9 @@ class ScraperRunner:
             if (datetime.now(timezone.utc) - latest_fw).total_seconds() < 4 * 3600:
                 logger.info("[ScraperRunner] Skipping CME FedWatch scrape (<4h fresh cache).")
                 return {"saved": 0, "status": "skipped_fresh_4h"}
+        deferred = self._check_browser_memory_guard("fedwatch")
+        if deferred is not None:
+            return deferred
         scraper: Any = _ingestion_port().create_news_scraper("fedwatch", headless=True)
         awaitable = (
             scraper.afetch_probabilities()

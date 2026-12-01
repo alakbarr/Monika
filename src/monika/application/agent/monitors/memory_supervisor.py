@@ -16,6 +16,7 @@ from typing import Any, Optional
 import psutil
 
 from monika.core.primitives.event_bus import get_event_bus
+from monika.core.primitives.memory_guard import get_host_memory_snapshot
 
 logger = logging.getLogger("TradingAgent.MemorySupervisor")
 
@@ -25,6 +26,9 @@ DEFAULT_COMPACT_MB: float = 2800.0
 DEFAULT_HARD_LIMIT_MB: float = 3400.0
 DEFAULT_COOLDOWN_SECONDS: float = 300.0
 DEFAULT_SYSTEM_LOW_RAM_MB: float = 512.0
+DEFAULT_SYSTEM_CRITICAL_RAM_MB: float = 128.0
+DEFAULT_SYSTEM_LOW_COMMIT_MB: float = 1024.0
+DEFAULT_SYSTEM_WARN_COMMIT_PCT: float = 85.0
 
 
 class MemorySupervisor:
@@ -44,6 +48,9 @@ class MemorySupervisor:
         hard_limit_mb: float = DEFAULT_HARD_LIMIT_MB,
         cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
         system_low_ram_mb: float = DEFAULT_SYSTEM_LOW_RAM_MB,
+        system_critical_ram_mb: float = DEFAULT_SYSTEM_CRITICAL_RAM_MB,
+        system_low_commit_mb: float = DEFAULT_SYSTEM_LOW_COMMIT_MB,
+        system_warn_commit_pct: float = DEFAULT_SYSTEM_WARN_COMMIT_PCT,
     ):
         self.interval_seconds = interval_seconds
         self.warn_mb = warn_mb
@@ -51,6 +58,9 @@ class MemorySupervisor:
         self.hard_limit_mb = hard_limit_mb
         self.cooldown_seconds = cooldown_seconds
         self.system_low_ram_mb = system_low_ram_mb
+        self.system_critical_ram_mb = system_critical_ram_mb
+        self.system_low_commit_mb = system_low_commit_mb
+        self.system_warn_commit_pct = system_warn_commit_pct
         self._running: bool = False
         self._task: Optional[asyncio.Task] = None
         self._process = psutil.Process()
@@ -60,6 +70,7 @@ class MemorySupervisor:
         self._last_warn_log_time: float = 0.0
         self._last_compact_log_time: float = 0.0
         self._last_low_ram_log_time: float = 0.0
+        self._last_commit_warn_log_time: float = 0.0
 
     def get_rss_mb(self) -> float:
         """Get current process Resident Set Size (RSS) in Megabytes."""
@@ -74,6 +85,11 @@ class MemorySupervisor:
             return float(psutil.virtual_memory().available) / (1024.0 * 1024.0)
         except Exception:
             return float("inf")
+
+    def get_system_commit_status(self) -> tuple[float, float]:
+        """Get host OS `(commit_free_mb, commit_percent)` via core memory guard."""
+        snap = get_host_memory_snapshot()
+        return snap.commit_free_mb, snap.commit_percent
 
     async def _recycle_idle_browser(self) -> bool:
         """Best-effort prune of any idle Playwright browser via AgentRuntimeOpsPort."""
@@ -208,6 +224,7 @@ class MemorySupervisor:
                 rss = self.get_rss_mb()
                 now = time.monotonic()
 
+                compacted_tier = 0
                 if rss >= self.hard_limit_mb:
                     should_log = (
                         (self._last_critical_log_time == 0.0)
@@ -222,6 +239,7 @@ class MemorySupervisor:
                         self._last_critical_rss = rss
 
                     await asyncio.to_thread(self.compact_memory, reason=f"hard_limit_exceeded_{rss:.1f}mb", tier=3)
+                    compacted_tier = 3
                 elif rss >= self.compact_mb:
                     should_log = (self._last_compact_log_time == 0.0) or (
                         now - self._last_compact_log_time >= self.cooldown_seconds
@@ -233,6 +251,7 @@ class MemorySupervisor:
                         self._last_compact_log_time = now
 
                     await asyncio.to_thread(self.compact_memory, reason=f"compact_threshold_{rss:.1f}mb", tier=2)
+                    compacted_tier = 2
                 elif rss >= self.warn_mb:
                     should_log = (self._last_warn_log_time == 0.0) or (
                         now - self._last_warn_log_time >= self.cooldown_seconds
@@ -242,20 +261,51 @@ class MemorySupervisor:
                             f"[MemorySupervisor] Memory warning: {rss:.1f} MB exceeds warning threshold {self.warn_mb} MB."
                         )
                         self._last_warn_log_time = now
-                else:
-                    avail_mb = self.get_system_available_ram_mb()
-                    if avail_mb < self.system_low_ram_mb:
-                        should_log = (self._last_low_ram_log_time == 0.0) or (
-                            now - self._last_low_ram_log_time >= self.cooldown_seconds
+
+                avail_mb = self.get_system_available_ram_mb()
+                commit_free_mb, commit_pct = self.get_system_commit_status()
+                is_host_critical = avail_mb < self.system_critical_ram_mb or commit_free_mb < self.system_low_commit_mb
+                if is_host_critical:
+                    should_log = (self._last_low_ram_log_time == 0.0) or (
+                        now - self._last_low_ram_log_time >= self.cooldown_seconds
+                    )
+                    if should_log:
+                        logger.critical(
+                            f"[MemorySupervisor] CRITICAL host memory pressure: avail_ram={avail_mb:.0f} MB "
+                            f"(critical<{self.system_critical_ram_mb:.0f} MB), commit_free={commit_free_mb:.0f} MB "
+                            f"({commit_pct:.0f}% used). Recycling idle browser and running tier-3 compaction."
                         )
-                        if should_log:
-                            logger.warning(
-                                f"[MemorySupervisor] Low host available RAM: {avail_mb:.0f} MB < {self.system_low_ram_mb:.0f} MB. "
-                                "Recycling idle browser and compacting caches."
-                            )
-                            self._last_low_ram_log_time = now
-                        await self._recycle_idle_browser()
+                        self._last_low_ram_log_time = now
+                    await self._recycle_idle_browser()
+                    if compacted_tier < 3:
+                        await asyncio.to_thread(
+                            self.compact_memory, reason=f"critical_host_mem_{avail_mb:.0f}mb", tier=3
+                        )
+                elif avail_mb < self.system_low_ram_mb:
+                    should_log = (self._last_low_ram_log_time == 0.0) or (
+                        now - self._last_low_ram_log_time >= self.cooldown_seconds
+                    )
+                    if should_log:
+                        logger.warning(
+                            f"[MemorySupervisor] Low host available RAM: {avail_mb:.0f} MB < {self.system_low_ram_mb:.0f} MB "
+                            f"(commit_free={commit_free_mb:.0f} MB, {commit_pct:.0f}% used). "
+                            "Recycling idle browser and compacting caches."
+                        )
+                        self._last_low_ram_log_time = now
+                    await self._recycle_idle_browser()
+                    if compacted_tier < 2:
                         await asyncio.to_thread(self.compact_memory, reason=f"low_host_ram_{avail_mb:.0f}mb", tier=2)
+                elif commit_pct >= self.system_warn_commit_pct:
+                    should_log = (self._last_commit_warn_log_time == 0.0) or (
+                        now - self._last_commit_warn_log_time >= self.cooldown_seconds
+                    )
+                    if should_log:
+                        logger.warning(
+                            f"[MemorySupervisor] Elevated OS commit usage: {commit_pct:.0f}% >= "
+                            f"{self.system_warn_commit_pct:.0f}% (commit_free={commit_free_mb:.0f} MB). "
+                            "Check for host OS/driver handle leaks to preserve 24/7 headroom."
+                        )
+                        self._last_commit_warn_log_time = now
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -307,4 +357,7 @@ __all__ = [
     "DEFAULT_HARD_LIMIT_MB",
     "DEFAULT_COOLDOWN_SECONDS",
     "DEFAULT_SYSTEM_LOW_RAM_MB",
+    "DEFAULT_SYSTEM_CRITICAL_RAM_MB",
+    "DEFAULT_SYSTEM_LOW_COMMIT_MB",
+    "DEFAULT_SYSTEM_WARN_COMMIT_PCT",
 ]

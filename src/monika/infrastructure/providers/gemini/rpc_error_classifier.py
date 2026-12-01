@@ -28,6 +28,7 @@ class GeminiErrorKind(str, Enum):
     RPD_EXHAUSTED = "rpd_exhausted"
     TPM_EXHAUSTED = "tpm_exhausted"
     RPM_EXHAUSTED = "rpm_exhausted"
+    QPS_BURST = "qps_burst"
     SERVER_OVERLOAD = "server_overload"
     UNKNOWN = "unknown"
 
@@ -305,6 +306,21 @@ def classify_gemini_rpc_error(error: Any, *, model_name: str = "") -> ParsedGemi
                 quota_metric=tpm_v["quota_metric"] if tpm_v else None,
                 quota_value=tpm_v["quota_value"] if tpm_v else None,
                 should_rotate_key=True,
+                should_rollback_usage=True,
+                detail=clean_detail,
+            )
+
+        if (
+            "identical or near-identical" in body_l
+            or "near-identical request payloads" in body_l
+            or "query-per-second (qps) limit" in body_l
+        ):
+            burst_cd = min(max(retry_delay or 5.0, 2.0), 10.0)
+            return ParsedGeminiError(
+                kind=GeminiErrorKind.QPS_BURST,
+                cooldown_seconds=burst_cd,
+                retry_delay_seconds=retry_delay,
+                should_rotate_key=False,
                 should_rollback_usage=True,
                 detail=clean_detail,
             )

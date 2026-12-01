@@ -58,18 +58,26 @@ class HarnessProposer:
         try:
             cand1_dict = dict(base_tree.to_dict())
             skill_path = f"skills/trading/playbooks/{domain_clean}.md"
+            domain_parts = [p.strip() for p in domain.split("__") if p.strip()]
+            playbook_sym = domain_parts[0].upper() if domain_parts else "MULTI"
+            playbook_regime = domain_parts[1].upper() if len(domain_parts) > 1 else "TRENDING"
             cand1_skill_content = (
                 f"---\n"
                 f"name: {domain_clean}\n"
                 f"description: Empirical playbook for {domain} market regime\n"
+                f"symbol: {playbook_sym}\n"
+                f"regime: {playbook_regime}\n"
+                f"timeframe: H1\n"
+                f"min_rr: 2.0\n"
                 f"---\n\n"
                 f"# Playbook: {domain}\n\n"
-                f"## Market Cue\n"
-                f"Applies when market regime is identified as {domain}.\n\n"
-                f"## Procedural Execution Rules\n"
-                f"1. Wait for multi-timeframe structural confluence before trade proposal.\n"
-                f"2. Confirm liquidity sweep on lower timeframe.\n"
-                f"3. Strictly maintain minimum 1:2 Risk-to-Reward ratio.\n\n"
+                f"## Entry Conditions\n"
+                f"1. Applies when market regime is identified as {domain}.\n"
+                f"2. Wait for multi-timeframe structural confluence before trade proposal.\n"
+                f"3. Confirm liquidity sweep on lower timeframe.\n"
+                f"4. Strictly maintain minimum 1:2 Risk-to-Reward ratio.\n\n"
+                f"## Invalidation\n"
+                f"1. Abort or exit if H1 structural swing breaks against thesis or spread spikes above limit.\n\n"
                 f"## Empirical Context\n"
                 f"{historical_lessons.strip() or 'No prior recorded failures.'}\n"
             )

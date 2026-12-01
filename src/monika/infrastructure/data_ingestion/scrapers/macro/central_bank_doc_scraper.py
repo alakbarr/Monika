@@ -11,6 +11,7 @@ Persists records to `central_bank_documents` table.
 
 import asyncio
 from datetime import datetime, timezone
+import importlib
 import io
 import logging
 import re
@@ -20,7 +21,6 @@ import urllib.parse
 import aiohttp
 import lxml.etree as lxml_etree
 import lxml.html as lxml_html
-import pypdf
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -198,12 +198,22 @@ def _extract_boj_paragraphs(doc_html: str) -> List[str]:
     return _filter_boj_lines("".join(container.itertext()))
 
 
+def _load_pypdf() -> Any:
+    """Lazy-load `pypdf` with 1-shot `importlib.invalidate_caches()` recovery after transient OS OOM."""
+    try:
+        return importlib.import_module("pypdf")
+    except ModuleNotFoundError:
+        importlib.invalidate_caches()
+        return importlib.import_module("pypdf")
+
+
 def _extract_boj_pdf_paragraphs(pdf_bytes: bytes) -> List[str]:
     """Extract clean policy statement paragraphs from BOJ PDF bytes; fail closed with [] on invalid data."""
     if not pdf_bytes:
         return []
     try:
-        reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+        pypdf_mod = _load_pypdf()
+        reader = pypdf_mod.PdfReader(io.BytesIO(pdf_bytes))
         raw_text = "\n".join(page.extract_text() or "" for page in reader.pages)
     except Exception:
         return []

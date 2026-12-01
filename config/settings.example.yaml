@@ -2477,6 +2477,7 @@ llm:
       fallback_2: gemini-3.8-flash
       fallback_3: gemini-2.5-flash
       fallback_4: openrouter/free
+      fallback_5: opencode/hy4-flash-free
     debate_bull:
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -2488,6 +2489,7 @@ llm:
       fallback_2: gemini-3.8-flash
       fallback_3: gemini-2.5-flash
       fallback_4: openrouter/free
+      fallback_5: opencode/hy4-flash-free
     debate_judge:
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -2912,6 +2914,7 @@ llm:
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
       fallback_3: openrouter/free
+      fallback_4: opencode/hy4-flash-free
     specialist_sentiment:
       primary: gemini-3.5-flash-lite
       max_wall_clock_seconds: 300.0
@@ -2921,6 +2924,7 @@ llm:
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
       fallback_3: openrouter/free
+      fallback_4: opencode/hy4-flash-free
     specialist_macro:
       primary: gemini-3.5-flash-lite
       max_wall_clock_seconds: 300.0
@@ -2930,6 +2934,7 @@ llm:
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
       fallback_3: openrouter/free
+      fallback_4: opencode/hy4-flash-free
     portfolio_synthesis:
       primary: gemini-3.5-flash-lite
       thinking:

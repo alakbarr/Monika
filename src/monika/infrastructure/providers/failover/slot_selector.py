@@ -35,9 +35,12 @@ def sync_runtime_hot_models(wrapper: Any) -> None:
 def maybe_restore_primary(wrapper: Any) -> bool:
     """Check if primary provider cooldown has expired and restore it."""
     now = time.time()
+    reasons = getattr(wrapper, "_slot_cooldown_reasons", None)
     expired = [s for s, t in wrapper._slot_cooldowns.items() if now >= t]
     for s in expired:
         wrapper._slot_cooldowns.pop(s, None)
+        if isinstance(reasons, dict):
+            reasons.pop(s, None)
 
     primary_cd = wrapper._slot_cooldowns.get("primary")
     if primary_cd is None and wrapper._primary_cooldown_until is not None:
@@ -332,17 +335,38 @@ def record_slot_success(
     wrapper._candidate_skipper.record_success(wrapper._identity_for_slot(provider, model, client))
     wrapper._slot_backoff_count[slot_name] = 0
     wrapper._slot_cooldowns.pop(slot_name, None)
+    reasons = getattr(wrapper, "_slot_cooldown_reasons", None)
+    if isinstance(reasons, dict):
+        reasons.pop(slot_name, None)
     if slot_name == "primary":
         wrapper._primary_cooldown_until = None
         return
 
     unique_errs = list(dict.fromkeys(str(e).strip()[:160] for e in (prior_errors or ()) if str(e).strip()))
-    prior_error_summary: Any = " | ".join(unique_errs[:3]) if unique_errs else last_error
+    if unique_errs:
+        prior_error_summary: str = " | ".join(unique_errs[:3])
+    elif last_error is not None and str(last_error).strip():
+        prior_error_summary = str(last_error).strip()[:160]
+    else:
+        prior_error_summary = f"primary/{wrapper.primary}: skipped (active cooldown/unavailable)"
     msg = (
         f"[LLMFallbackAudit] Task role '{wrapper.task_role}' downgraded from primary '{wrapper.primary}' "
         f"to {slot_name} '{model}' (method={method_name}, prior_error={prior_error_summary})"
     )
     logger.warning(msg)
+
+    audit_db_ts = getattr(wrapper, "_last_fallback_audit_db_ts", None)
+    now_mono = time.monotonic()
+    should_persist_db = True
+    if isinstance(audit_db_ts, dict):
+        audit_key = (slot_name, model)
+        prev_ts = float(audit_db_ts.get(audit_key, 0.0) or 0.0)
+        if prev_ts > 0.0 and (now_mono - prev_ts) < 60.0:
+            should_persist_db = False
+        else:
+            audit_db_ts[audit_key] = now_mono
+    if not should_persist_db:
+        return
     try:
 
         async def _record_fallback_log(text_msg: str) -> None:

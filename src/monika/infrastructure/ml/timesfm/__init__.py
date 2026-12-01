@@ -13,16 +13,22 @@ from monika.infrastructure.ml.timesfm.repository import (
 )
 from monika.infrastructure.ml.timesfm.sidecar import (
     check_timesfm_sidecar_health,
+    check_timesfm_sidecar_ready,
     ensure_timesfm_sidecar_running,
     get_timesfm_run_dir,
+    get_timesfm_sidecar_log_path,
     get_timesfm_sidecar_token,
+    is_sidecar_circuit_open,
     predict_via_sidecar_http,
+    reset_sidecar_circuit,
+    trip_sidecar_circuit,
 )
 
 __all__ = [
     "TimesFMEngine",
     "_ORIGINAL_GET_MODEL_FUNC",
     "check_timesfm_sidecar_health",
+    "check_timesfm_sidecar_ready",
     "compute_metrics_from_quantiles",
     "ensure_timesfm_sidecar_running",
     "fetch_latest_neural_forecast",
@@ -30,7 +36,11 @@ __all__ = [
     "generate_statistical_quantiles",
     "get_baseline_atr",
     "get_timesfm_run_dir",
+    "get_timesfm_sidecar_log_path",
     "get_timesfm_sidecar_token",
+    "is_sidecar_circuit_open",
     "predict_via_sidecar_http",
+    "reset_sidecar_circuit",
     "save_neural_forecast",
+    "trip_sidecar_circuit",
 ]

@@ -67,7 +67,8 @@ _BILLING_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 _UPSTREAM_RATE_PATTERNS = re.compile(
-    r"upstream.?(?:\b429\b|rate|service|error)|openrouter.?(?:upstream|provider.?rate)",
+    r"upstream.?(?:\b429\b|rate.?limit|rate|quota|throttl)|"
+    r"openrouter.?(?:provider.?rate|upstream.*(?:\b429\b|rate|limit|quota|throttl))",
     re.IGNORECASE,
 )
 _RATE_PATTERNS = re.compile(
@@ -94,7 +95,12 @@ _OVERLOAD_PATTERNS = re.compile(
 _FILTER_PATTERNS = re.compile(r"content.?filter|content.?policy|safety|blocked|harmful", re.IGNORECASE)
 _TIMEOUT_PATTERNS = re.compile(r"timeout|timed.?out|deadline.?exceeded", re.IGNORECASE)
 _CONN_PATTERNS = re.compile(r"connection.?(?:refused|reset|error|closed)|broken.?pipe|\beof\b", re.IGNORECASE)
-_SERVER_PATTERNS = re.compile(r"\b500\b|\b502\b|\b504\b|internal.?server.?error|bad.?gateway", re.IGNORECASE)
+_SERVER_PATTERNS = re.compile(
+    r"\b500\b|\b502\b|\b504\b|internal.?server.?error|bad.?gateway|"
+    r"acp\s+upstream\s+error|process\s+serving\s+this\s+session\s+exited|"
+    r"worker\s+exited|stream\s+closed\s+unexpectedly",
+    re.IGNORECASE,
+)
 _WAF_PATTERNS = re.compile(
     r"cloudflare|just\s+a\s+moment|access\s+denied|cf-ray|blocked\s+by\s+waf|"
     r"403\s+forbidden|\b403\b",

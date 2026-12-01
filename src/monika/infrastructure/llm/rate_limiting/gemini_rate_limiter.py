@@ -25,6 +25,7 @@ from monika.infrastructure.llm.rate_limiting.gemini_quota_alerts import (
     notify_rpd_threshold_if_needed,
     persist_daily_count_async,
     schedule_quota_warning,
+    sync_credential_pool_on_error,
 )
 from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
     _CALIBRATED_LIMITS,
@@ -96,6 +97,7 @@ class GeminiRateLimiter:
     _in_flight: ClassVar[dict[tuple[str, str], int]] = defaultdict(int)
     _cooldowns_mono: ClassVar[dict[Any, float]] = {}
     _cooldown_reasons: ClassVar[dict[Any, str]] = {}
+    _model_qps_until: ClassVar[dict[str, float]] = {}
     _waiters: ClassVar[dict[str, list[_QueueWaiter]]] = defaultdict(list)
     _waiter_seq: ClassVar[int] = 0
     _rr_cursors: ClassVar[dict[str, int]] = defaultdict(int)
@@ -609,6 +611,11 @@ class GeminiRateLimiter:
                 cls._cooldown_reasons[kt] = "tier_zero"
                 cls._mirror_provider_cooldown(lease.api_key, lease.canon_model, now_wall + parsed.cooldown_seconds)
                 cls._schedule_state_save(immediate=True)
+            elif kind_val == "qps_burst":
+                cls._model_qps_until[lease.canon_model] = max(
+                    cls._model_qps_until.get(lease.canon_model, 0.0),
+                    now_mono + min(float(parsed.cooldown_seconds or 5.0), 5.0),
+                )
             elif kind_val in ("tpm_exhausted", "rpm_exhausted", "server_overload", "stream_timeout", "network_error"):
                 cls._cooldowns_mono[kt] = max(cls._cooldowns_mono.get(kt, 0.0), now_mono + parsed.cooldown_seconds)
                 cls._cooldown_reasons[kt] = kind_val
@@ -629,29 +636,7 @@ class GeminiRateLimiter:
 
             cls._wake_waiters_locked(lease.canon_model)
 
-        try:
-            from monika.infrastructure.credentials.credential_pool import get_credential_pool
-
-            pool = get_credential_pool()
-            if pool is not None:
-                if kind_val in ("key_forbidden", "key_invalid"):
-                    pool.report_failure(
-                        "gemini",
-                        lease.api_key,
-                        reason="project_free_tier_forbidden_403"
-                        if kind_val == "key_forbidden"
-                        else (parsed.detail or "api_key_invalid_401"),
-                        is_permanent=True,
-                    )
-                elif kind_val in ("rpd_exhausted", "tier_limit_zero", "tpm_exhausted", "rpm_exhausted"):
-                    pool.report_rate_limit(
-                        "gemini",
-                        lease.api_key,
-                        model=lease.canon_model,
-                        reset_at=now_wall + parsed.cooldown_seconds,
-                    )
-        except Exception as exc:
-            logger.debug(f"CredentialPool error sync non-fatal ({method_name}): {exc}")
+        sync_credential_pool_on_error(lease, kind_val, parsed, now_wall=now_wall, method_name=method_name)
 
     @classmethod
     def release_aborted(cls, lease: GeminiKeyLease) -> None:
@@ -671,6 +656,7 @@ class GeminiRateLimiter:
         with cls._STATE_LOCK:
             cls._cooldowns_mono.clear()
             cls._cooldown_reasons.clear()
+            cls._model_qps_until.clear()
             cls._recent_zero_429s.clear()
             cls._rr_cursors.clear()
 
@@ -678,25 +664,27 @@ class GeminiRateLimiter:
     def reset_state(cls) -> None:
         """Reset all class-level state (used by unit tests)."""
         with cls._STATE_LOCK:
-            cls._daily_counts.clear()
-            cls._rpm_windows.clear()
-            cls._tpm_leases.clear()
-            cls._in_flight.clear()
-            cls._cooldowns_mono.clear()
-            cls._cooldown_reasons.clear()
-            cls._waiters.clear()
+            for state_map in (
+                cls._daily_counts,
+                cls._rpm_windows,
+                cls._tpm_leases,
+                cls._in_flight,
+                cls._cooldowns_mono,
+                cls._cooldown_reasons,
+                cls._model_qps_until,
+                cls._waiters,
+                cls._rr_cursors,
+                cls._recent_zero_429s,
+                cls._last_shared_proj_warn,
+                cls._sent_quota_alerts,
+                _CUSTOM_QUOTAS,
+                _CATALOG_MODEL_QUOTAS,
+                _PROVIDER_RATE_CONFIG,
+                _CALIBRATED_LIMITS,
+            ):
+                state_map.clear()
             cls._waiter_seq = 0
-            cls._rr_cursors.clear()
-            cls._recent_zero_429s.clear()
-            cls._last_shared_proj_warn.clear()
-            cls._sent_quota_alerts.clear()
-            cls._disk_loaded = False
-            cls._save_scheduled = False
-            cls._initialized = False
-            _CUSTOM_QUOTAS.clear()
-            _CATALOG_MODEL_QUOTAS.clear()
-            _PROVIDER_RATE_CONFIG.clear()
-            _CALIBRATED_LIMITS.clear()
+            cls._disk_loaded = cls._save_scheduled = cls._initialized = False
             for task in list(cls._BACKGROUND_TASKS):
                 task.cancel()
             cls._BACKGROUND_TASKS.clear()

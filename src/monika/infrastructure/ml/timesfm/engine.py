@@ -5,13 +5,14 @@
 """TimesFM 3.0 multivariate forecasting engine core."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime
 import importlib
 import logging
 import os
 import sys
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -31,8 +32,11 @@ from monika.infrastructure.ml.timesfm.repository import (
     save_neural_forecast,
 )
 from monika.infrastructure.ml.timesfm.sidecar import (
+    check_timesfm_sidecar_ready,
     ensure_timesfm_sidecar_running,
+    is_sidecar_circuit_open,
     predict_via_sidecar_http,
+    trip_sidecar_circuit,
 )
 
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
@@ -44,6 +48,16 @@ _FACADE_MODULE = "monika.infrastructure.ml.timesfm_engine"
 def _facade_attr(name: str, default: Any) -> Any:
     mod = sys.modules.get(_FACADE_MODULE)
     return getattr(mod, name, default) if mod is not None else default
+
+
+@asynccontextmanager
+async def _symbol_tx_scope(session: AsyncSession) -> AsyncIterator[None]:
+    """Isolate a single symbol's DB work in a savepoint so SQL errors never poison subsequent symbols."""
+    if isinstance(session, AsyncSession):
+        async with session.begin_nested():
+            yield
+        return
+    yield
 
 
 class TimesFMEngine:
@@ -69,7 +83,7 @@ class TimesFMEngine:
         self.multivariate_covariates = tfm_cfg.get("multivariate_covariates", ["DXY", "US10Y", "XTIUSD"])
         self.allow_statistical_fallback = bool(tfm_cfg.get("allow_statistical_fallback", False))
 
-        if self.enabled and self.mode == "sidecar" and self.autospawn:
+        if self.enabled and self.mode == "sidecar" and self.autospawn and not is_sidecar_circuit_open(self.sidecar_url):
             spawn_fn = _facade_attr("ensure_timesfm_sidecar_running", ensure_timesfm_sidecar_running)
             try:
                 threading.Thread(
@@ -374,29 +388,57 @@ class TimesFMEngine:
         timeframe: str = "H1",
         horizon_steps: int = 24,
     ) -> Dict[str, Any]:
-        """Batch generation across all symbols in the asset universe."""
+        """Batch generation across all symbols in the asset universe with per-symbol savepoint isolation."""
         if not self.enabled:
             return {"status": "disabled", "count": 0}
 
-        results = {}
+        sidecar_strict = self.mode == "sidecar" and not self.allow_statistical_fallback and not self._model_initialized
+        if sidecar_strict:
+            if is_sidecar_circuit_open(self.sidecar_url):
+                logger.warning(
+                    f"[TimesFMEngine] Sidecar circuit open for {self.sidecar_url}; "
+                    f"skipping batch forecast for {len(symbols)} symbols (allow_statistical_fallback=False)."
+                )
+                return {"status": "sidecar_unavailable", "count": 0, "forecasts": {}}
+            ready, state_label = await asyncio.to_thread(check_timesfm_sidecar_ready, self.sidecar_url, 1.0)
+            if not ready:
+                trip_sidecar_circuit(
+                    self.sidecar_url,
+                    cooldown_seconds=15.0 if state_label == "loading" else 60.0,
+                )
+                logger.warning(
+                    f"[TimesFMEngine] Sidecar not ready ({state_label}) at {self.sidecar_url}; "
+                    f"skipping batch forecast for {len(symbols)} symbols (allow_statistical_fallback=False)."
+                )
+                return {"status": "sidecar_unavailable", "count": 0, "forecasts": {}}
+
+        results: Dict[str, Any] = {}
         for sym in symbols:
+            if sidecar_strict and is_sidecar_circuit_open(self.sidecar_url):
+                logger.warning(
+                    f"[TimesFMEngine] Sidecar became unavailable mid-batch at {self.sidecar_url}; "
+                    "aborting remaining symbols."
+                )
+                break
             try:
-                fc = await self.compute_forecast(session, sym, timeframe=timeframe, horizon_steps=horizon_steps)
-                if fc and not fc.get("is_fallback", False):
-                    await self.save_forecast(session, fc)
-                    results[sym] = {
-                        "expected_range": fc["expected_range"],
-                        "quantile_skew": fc["quantile_skew"],
-                        "volatility_expansion_ratio": fc["volatility_expansion_ratio"],
-                    }
-                    logger.info(
-                        f"[{sym}] TimesFM 3.0 forecast saved: range={fc['expected_range']:.2f}, "
-                        f"skew={fc['quantile_skew']:.2f}, vol_ratio={fc['volatility_expansion_ratio']:.2f}x"
-                    )
+                async with _symbol_tx_scope(session):
+                    fc = await self.compute_forecast(session, sym, timeframe=timeframe, horizon_steps=horizon_steps)
+                    if fc and not fc.get("is_fallback", False):
+                        await self.save_forecast(session, fc)
+                        results[sym] = {
+                            "expected_range": fc["expected_range"],
+                            "quantile_skew": fc["quantile_skew"],
+                            "volatility_expansion_ratio": fc["volatility_expansion_ratio"],
+                        }
+                        logger.info(
+                            f"[{sym}] TimesFM 3.0 forecast saved: range={fc['expected_range']:.2f}, "
+                            f"skew={fc['quantile_skew']:.2f}, vol_ratio={fc['volatility_expansion_ratio']:.2f}x"
+                        )
             except Exception as e:
                 logger.error(f"[{sym}] Batch TimesFM forecast failed: {e}")
 
-        await session.flush()
+        if results:
+            await session.flush()
         return {"status": "success", "count": len(results), "forecasts": results}
 
 

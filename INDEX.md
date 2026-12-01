@@ -572,6 +572,13 @@
   - `validate_literal_task_roles_in_src(src_root: Optional[Path | str]) -> List[Tuple[str, int, str, str]]`: AST-scan production source files under `src/monika/` for literal task role strings passed to
   - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (61 canonical roles).
 
+#### `role_wall_clock.py` - *Single source of truth for domain and task-role wall-clock / cost budgets.*
+- **Path**: [`src/monika/core/config/role_wall_clock.py`](src/monika/core/config/role_wall_clock.py)
+- **Top-Level Functions**:
+  - `resolve_role_thinking_level(role_cfg: Mapping[str, Any] | None) -> str`: Deterministically extract a lowercase thinking effort level from a task role config.
+  - `resolve_thinking_wall_clock_floor(thinking_level: str, domain_profile: str) -> float`: Return the minimum wall-clock seconds warranted by a role's thinking effort level.
+  - `resolve_role_wall_clock_budget(settings: Any, domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) across domain_budgets and TaskRoleConfig.
+
 #### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave 5 strict extra='forbid').*
 - **Path**: [`src/monika/core/config/schemas.py`](src/monika/core/config/schemas.py)
 - **Classes**:
@@ -7207,6 +7214,7 @@
     - `__init__(interval_seconds: float, warn_mb: float, compact_mb: float, ...)`
     - `get_rss_mb() -> float` - *Get current process Resident Set Size (RSS) in Megabytes.*
     - `get_system_available_ram_mb() -> float` - *Get host-wide available RAM in Megabytes (returns +inf if unavailable).*
+    - `get_system_commit_status() -> tuple[float, float]` - *Get host OS `(commit_free_mb, commit_percent)` via core memory guard.*
     - `compact_memory(reason: str, tier: int) -> dict[str, Any]` - *Executes progressive memory compaction:*
     - `async run_loop(stop_event: Optional[asyncio.Event]) -> None` - *Continuous background monitoring loop.*
     - `start() -> asyncio.Task` - *Start the background monitor task.*
@@ -17071,6 +17079,7 @@
   - `notify_key_forbidden(limiter_cls: Any) -> None`: Emit a once-per-PT-day warning when a Gemini API key is marked FORBIDDEN or INVALID.
   - `check_shared_project_collision_locked(limiter_cls: Any, lease: Any, kind: str, ...) -> None`: Detect and log rapid zero-usage 429 collisions across distinct Gemini keys.
   - `async persist_daily_count_async(limiter_obj: Any, canon_model: str, today: str, ...) -> None`: Persist daily count asynchronously without blocking caller (legacy SystemConfig path).
+  - `sync_credential_pool_on_error(lease: Any, kind_val: str, parsed: Any) -> None`: Propagate permanent/rate-limit Gemini failures to CredentialPool (best-effort).
 
 #### `gemini_quota_catalog.py` - *Gemini quota catalog, canonical model normalization, priority resolution, and token estimation.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_quota_catalog.py`](src/monika/infrastructure/llm/rate_limiting/gemini_quota_catalog.py)
@@ -17388,7 +17397,7 @@
     - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast`
     - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]`
     - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Retrieve latest valid forecast or compute and persist a neural forecast.*
-    - `async generate_and_store_universe_forecasts(session: AsyncSession, symbols: List[str], timeframe: str, ...) -> Dict[str, Any]` - *Batch generation across all symbols in the asset universe.*
+    - `async generate_and_store_universe_forecasts(session: AsyncSession, symbols: List[str], timeframe: str, ...) -> Dict[str, Any]` - *Batch generation across all symbols in the asset universe with per-symbol savepoint isolation.*
 
 #### `in_process.py` - *In-process PyTorch/TimesFM neural inference fallback helper.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/in_process.py`](src/monika/infrastructure/ml/timesfm/in_process.py)
@@ -17425,9 +17434,14 @@
 #### `sidecar.py` - *TimesFM 3.0 out-of-process sidecar lifecycle, token management, and HTTP client.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/sidecar.py`](src/monika/infrastructure/ml/timesfm/sidecar.py)
 - **Top-Level Functions**:
+  - `is_sidecar_circuit_open(sidecar_url: str) -> bool`: Return True while sidecar HTTP circuit breaker is cooling after connection/load failures.
+  - `trip_sidecar_circuit(sidecar_url: str, cooldown_seconds: float) -> None`: Open the sidecar circuit breaker for `cooldown_seconds` to prevent request storms.
+  - `reset_sidecar_circuit(sidecar_url: Optional[str]) -> None`: Reset sidecar circuit breaker (and spawn failure counter when resetting globally).
   - `get_timesfm_run_dir() -> Path`: Return runtime directory for TimesFM sidecar PID/token state.
+  - `get_timesfm_sidecar_log_path() -> Path`: Return bounded log path for TimesFM sidecar stdout/stderr diagnostics.
   - `get_timesfm_sidecar_token() -> Optional[str]`: Read TimesFM sidecar per-boot bearer token from env override or 0o600 runtime file.
   - `check_timesfm_sidecar_health(sidecar_url: str, timeout: float) -> bool`: Quick synchronous loopback-validated health check for TimesFM sidecar microservice.
+  - `check_timesfm_sidecar_ready(sidecar_url: str, timeout: float) -> tuple[bool, str]`: Probe sidecar `/health` and report `(ready_for_predict, state_label)`.
   - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
   - `async predict_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, context: np.ndarray, ...) -> Optional[Dict[str, List[float]]]`: Call isolated out-of-process TimesFM 3.0 HTTP microservice.
 

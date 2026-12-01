@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import atexit
+from contextlib import asynccontextmanager
 import hmac
 import importlib
 import logging
@@ -19,7 +21,7 @@ from pathlib import Path
 import secrets
 import threading
 import time
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 import numpy as np
@@ -36,11 +38,11 @@ from monika.infrastructure.ml.timesfm.sidecar import get_timesfm_run_dir
 
 logger = logging.getLogger("TimesFMSidecar")
 
-app = FastAPI(title="Monika TimesFM 3.0 Sidecar Microservice", version="1.1.0")
-
 # Global model & auth state
 _model: Any = None
 _model_lock = threading.Lock()
+_model_loading: bool = False
+_model_load_error: Optional[str] = None
 _device = "cpu"
 _model_id = "google/timesfm-3.0-pytorch"
 _SIDECAR_AUTH_TOKEN: str = ""
@@ -48,6 +50,35 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _MAX_CONTEXT_POINTS = 4096
 _MAX_HORIZON_STEPS = 168
 _MAX_COVARIATE_SERIES = 16
+
+
+def _load_model_in_background() -> None:
+    """Load TimesFM weights off the ASGI event loop so `/health` responds immediately."""
+    global _model_loading, _model_load_error
+    _model_loading = True
+    _model_load_error = None
+    try:
+        init_timesfm_model(_model_id, _device)
+    except Exception as exc:
+        _model_load_error = f"{type(exc).__name__}: {exc}"
+        logger.error(f"Background TimesFM model initialization failed: {_model_load_error}", exc_info=True)
+    finally:
+        _model_loading = False
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    bg_task: Optional[asyncio.Task[None]] = None
+    if _model is None and not _model_loading:
+        bg_task = asyncio.create_task(asyncio.to_thread(_load_model_in_background))
+    try:
+        yield
+    finally:
+        if bg_task is not None and not bg_task.done():
+            bg_task.cancel()
+
+
+app = FastAPI(title="Monika TimesFM 3.0 Sidecar Microservice", version="1.2.0", lifespan=_lifespan)
 
 
 def _resolve_run_dir() -> Path:
@@ -109,7 +140,7 @@ class PredictResponse(BaseModel):
 
 
 def init_timesfm_model(model_id: str, device: str) -> Any:
-    global _model, _device, _model_id
+    global _model, _device, _model_id, _model_load_error
     with _model_lock:
         if _model is not None:
             return _model
@@ -159,6 +190,7 @@ def init_timesfm_model(model_id: str, device: str) -> Any:
         _model = model
         _device = actual_device
         _model_id = model_id
+        _model_load_error = None
         elapsed = time.perf_counter() - t0
         logger.info(f"TimesFM 3.0 successfully initialized on {_device} in {elapsed:.2f}s.")
         return _model
@@ -166,11 +198,13 @@ def init_timesfm_model(model_id: str, device: str) -> Any:
 
 @app.get("/health")
 def health() -> Dict[str, Any]:
+    status = "ok" if _model is not None else ("error" if _model_load_error else "loading")
     return {
-        "status": "ok",
+        "status": status,
         "model_loaded": _model is not None,
         "device": _device,
         "model_id": _model_id,
+        "error": _model_load_error,
     }
 
 
@@ -178,6 +212,10 @@ def health() -> Dict[str, Any]:
 def predict(req: PredictRequest) -> PredictResponse:
     global _model
     if _model is None:
+        if _model_loading:
+            raise HTTPException(status_code=503, detail="TimesFM model is still loading.")
+        if _model_load_error:
+            raise HTTPException(status_code=503, detail=f"TimesFM model failed to load: {_model_load_error}")
         init_timesfm_model(_model_id, _device)
 
     if _model is None:
@@ -273,7 +311,7 @@ def parent_watchdog(
 
 
 def main() -> int:
-    global _SIDECAR_AUTH_TOKEN
+    global _SIDECAR_AUTH_TOKEN, _device, _model_id
 
     logging.basicConfig(
         level=logging.INFO,
@@ -300,6 +338,9 @@ def main() -> int:
     if str(args.host).strip().lower() not in _LOOPBACK_HOSTS:
         raise SystemExit(f"Security violation: TimesFM sidecar refuses non-loopback host {args.host!r}.")
 
+    _device = str(args.device)
+    _model_id = str(args.model_id)
+
     run_dir = _resolve_run_dir()
     _SIDECAR_AUTH_TOKEN = _init_sidecar_auth_token(run_dir)
     pid_path = run_dir / ".sidecar.pid"
@@ -314,7 +355,6 @@ def main() -> int:
 
     atexit.register(_cleanup)
 
-    init_timesfm_model(args.model_id, args.device)
     config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
     server = uvicorn.Server(config)
 

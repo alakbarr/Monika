@@ -11,9 +11,19 @@ Uses module-level dynamic lookups so existing test patches against
 
 from __future__ import annotations
 
+import importlib
 from typing import Any, Mapping, Optional
 
 from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
+
+
+def _import_module_resilient(module_path: str) -> Any:
+    """Import a submodule with 1-shot cache invalidation if transient OS OOM poisoned FileFinder."""
+    try:
+        return importlib.import_module(module_path)
+    except ModuleNotFoundError:
+        importlib.invalidate_caches()
+        return importlib.import_module(module_path)
 
 
 class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
@@ -90,7 +100,7 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
 
             return mod.MarketStressAuctionFetcher(session, api_key=fred_key)
         if source_name == "macro_trigger_router":
-            from monika.infrastructure.data_ingestion.scrapers.macro import macro_trigger_router as mod
+            mod = _import_module_resilient("monika.infrastructure.data_ingestion.scrapers.macro.macro_trigger_router")
 
             return mod.MacroTriggerRouter(session)
         if source_name == "cross_asset_macro":

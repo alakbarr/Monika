@@ -581,6 +581,14 @@ async def execute_with_gemini_lease(
                         return (fb_res, lease.api_key)
                 raise
 
+            if parsed.kind == GeminiErrorKind.QPS_BURST:
+                if _attempt == 0:
+                    wait_s = min(1.5, float(parsed.cooldown_seconds or 1.5)) + random.uniform(0.1, 0.4)
+                    if loop_deadline is None or (loop_deadline - time.monotonic()) > wait_s + 1.0:
+                        await asyncio.sleep(wait_s)
+                        continue
+                break
+
             if (
                 parsed.kind in (GeminiErrorKind.RPM_EXHAUSTED, GeminiErrorKind.TPM_EXHAUSTED)
                 and getattr(lease, "prior_rpm_count", 0) == 0

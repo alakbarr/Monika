@@ -141,3 +141,37 @@ async def persist_daily_count_async(limiter_obj: Any, canon_model: str, today: s
             await persist_session.commit()
     except Exception as e:
         logger.debug(f"Gemini quota async persist failed (non-fatal): {e}")
+
+
+def sync_credential_pool_on_error(
+    lease: Any,
+    kind_val: str,
+    parsed: Any,
+    *,
+    now_wall: float,
+    method_name: str,
+) -> None:
+    """Propagate permanent/rate-limit Gemini failures to CredentialPool (best-effort)."""
+    try:
+        from monika.infrastructure.credentials.credential_pool import get_credential_pool
+
+        pool = get_credential_pool()
+        if pool is not None:
+            if kind_val in ("key_forbidden", "key_invalid"):
+                pool.report_failure(
+                    "gemini",
+                    lease.api_key,
+                    reason="project_free_tier_forbidden_403"
+                    if kind_val == "key_forbidden"
+                    else (parsed.detail or "api_key_invalid_401"),
+                    is_permanent=True,
+                )
+            elif kind_val in ("rpd_exhausted", "tier_limit_zero", "tpm_exhausted", "rpm_exhausted"):
+                pool.report_rate_limit(
+                    "gemini",
+                    lease.api_key,
+                    model=lease.canon_model,
+                    reset_at=now_wall + parsed.cooldown_seconds,
+                )
+    except Exception as exc:
+        logger.debug(f"CredentialPool error sync non-fatal ({method_name}): {exc}")

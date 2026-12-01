@@ -105,10 +105,18 @@ class MacroCouncilRunner:
     ) -> Optional[dict[str, Any]]:
         """Invoke a single canonical LLM role with strict timeout and fail-closed error handling."""
         eff_timeout = self._resolve_role_timeout(task_role)
+        per_slot_timeout = (
+            min(max(25.0, eff_timeout * 0.45), max(25.0, eff_timeout - 15.0)) if eff_timeout > 25.0 else eff_timeout
+        )
         try:
             client = self.model_gateway.resolve_client_with_fallback(task_role, settings=self.settings)
             async with asyncio.timeout(eff_timeout):
-                res = await client.generate_json(prompt=user_prompt, system=system_prompt, schema=schema)
+                res = await client.generate_json(
+                    prompt=user_prompt,
+                    system=system_prompt,
+                    schema=schema,
+                    _per_model_timeout=per_slot_timeout,
+                )
             return res if isinstance(res, dict) else None
         except asyncio.CancelledError:
             raise

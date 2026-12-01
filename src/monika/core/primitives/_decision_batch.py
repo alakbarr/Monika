@@ -5,6 +5,7 @@ Batch News Classification with Decision Models.
 import asyncio
 import logging
 import re
+import time
 from typing import Any, Union
 
 from typesafe_sdk import Choice, Noul, Score
@@ -77,9 +78,10 @@ async def classify_news_batch_with_decision_model(
     calendar_priors: dict | None = None,
     macro_context: str = "",
     min_confidence: float = 0.60,
-    max_concurrency: int = 4,
+    max_concurrency: int = 2,
     per_item_timeout: float = 20.0,
     batch_timeout_seconds: float | None = None,
+    pacing_seconds: float = 0.0,
 ) -> list[dict[str, Any]] | None:
     """
     Classifies a batch of NewsItem instances using a Decision Model in parallel.
@@ -152,6 +154,8 @@ async def classify_news_batch_with_decision_model(
             currencies = detected_assets if detected_assets else ["NON"]
 
             state = {
+                "news_id": getattr(item, "id", idx),
+                "source": str(getattr(item, "source", "") or "")[:60],
                 "title": str(item.title or "")[:300],
                 "summary": str(item.summary or "")[:1000],
                 "time_in_system_minutes": t_sys,
@@ -354,11 +358,22 @@ async def classify_news_batch_with_decision_model(
             logger.debug(f"[DecisionNewsBatch] Item {idx} classification error: {err_msg}")
             return ("error", None, err_msg)
 
-    eff_concurrency = max(1, min(int(max_concurrency or 4), 10))
+    eff_concurrency = max(1, min(int(max_concurrency or 2), 10))
     sem = asyncio.Semaphore(eff_concurrency)
+    eff_pacing = max(0.0, float(pacing_seconds or 0.0))
+    pace_lock = asyncio.Lock()
+    last_dispatch_mono = 0.0
 
     async def _guarded_classify(j: int, itm: Any) -> tuple[str, dict[str, Any] | None, str]:
+        nonlocal last_dispatch_mono
         async with sem:
+            if eff_pacing > 0.0:
+                async with pace_lock:
+                    now_m = time.monotonic()
+                    wait_for = eff_pacing - (now_m - last_dispatch_mono)
+                    if last_dispatch_mono > 0.0 and wait_for > 0.0:
+                        await asyncio.sleep(wait_for)
+                    last_dispatch_mono = time.monotonic()
             return await _classify_item(j, itm)
 
     tasks = [_guarded_classify(j + 1, item) for j, item in enumerate(batch)]

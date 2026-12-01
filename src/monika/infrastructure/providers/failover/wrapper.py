@@ -38,6 +38,7 @@ class FallbackClientWrapper(BaseLLMClient):
     _shared_state_lock: threading.RLock = threading.RLock()
     _shared_role_slot_cooldowns: dict[str, dict[str, float]] = {}
     _shared_role_backoff: dict[str, dict[str, int]] = {}
+    _shared_role_cooldown_reasons: dict[str, dict[str, str]] = {}
     _KEYLESS_OR_SESSION_PROVIDERS = _KEYLESS_OR_SESSION_PROVIDERS
     _SENTINEL_API_KEYS = _SENTINEL_API_KEYS
 
@@ -68,7 +69,12 @@ class FallbackClientWrapper(BaseLLMClient):
             if self.task_role not in self._shared_role_backoff:
                 self._shared_role_backoff[self.task_role] = {}
             self._slot_backoff_count: dict[str, int] = self._shared_role_backoff[self.task_role]
+
+            if self.task_role not in self._shared_role_cooldown_reasons:
+                self._shared_role_cooldown_reasons[self.task_role] = {}
+            self._slot_cooldown_reasons: dict[str, str] = self._shared_role_cooldown_reasons[self.task_role]
         self._primary_cooldown_until = self._slot_cooldowns.get("primary")
+        self._last_fallback_audit_db_ts: dict[tuple[str, str], float] = {}
         self._active_slot: str = "primary"
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._slot_clients: dict[tuple[str, str], tuple[Any, Any]] = {}

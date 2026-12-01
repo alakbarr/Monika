@@ -956,6 +956,7 @@ Monika/
 │       │   │   ├── protocols.py
 │       │   │   ├── risk_defaults.py
 │       │   │   ├── role_profiles.py
+│       │   │   ├── role_wall_clock.py
 │       │   │   ├── schemas.py
 │       │   │   ├── security.py
 │       │   │   ├── settings.py
@@ -3382,6 +3383,7 @@ Monika/
 │   │   │   │   ├── test_key_validator.py
 │   │   │   │   ├── test_migrations.py
 │   │   │   │   ├── test_modular_config.py
+│   │   │   │   ├── test_role_wall_clock_and_budgets.py
 │   │   │   │   ├── test_settings.py
 │   │   │   │   ├── test_settings_llm.py
 │   │   │   │   ├── test_shared_model_anchor.py
@@ -3786,6 +3788,7 @@ Monika/
 │   │   │   │   ├── test_json_recovery_performance.py
 │   │   │   │   ├── test_llm_factory.py
 │   │   │   │   ├── test_llm_memory_cache_enhancements.py
+│   │   │   │   ├── test_llm_reliability_hardening.py
 │   │   │   │   ├── test_model_routing_config.py
 │   │   │   │   ├── test_multitier_subscription_routing.py
 │   │   │   │   ├── test_nine_router_provider.py
@@ -4040,6 +4043,7 @@ Monika/
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
+│   │   ├── llm_reliability_and_timeout_hardening.md
 │   │   ├── macro_regime_archetype_council.md
 │   │   ├── main_pipeline_edge_optimization_v2.md
 │   │   ├── modular_refactor_of_god_modules.md
@@ -4159,4 +4163,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3686
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3690
