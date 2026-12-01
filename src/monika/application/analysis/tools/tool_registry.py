@@ -8,6 +8,7 @@ high latency, and cache invalidation), this registry provides:
 3. Direct Schema Resolution
 """
 
+from collections.abc import Iterable
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -244,7 +245,8 @@ class ProgressiveToolRegistry:
             list_fn = getattr(unified_tool_registry, "list_tools", None) or getattr(
                 unified_tool_registry, "list_entries", None
             )
-            for entry in list_fn(only_available=False) if callable(list_fn) else ():
+            raw_entries = list_fn(only_available=False) if callable(list_fn) else ()
+            for entry in raw_entries if isinstance(raw_entries, Iterable) else ():
                 if entry.name not in candidates:
                     candidates[entry.name] = entry.get_anthropic_schema()
                     tool_to_cat.setdefault(
@@ -409,7 +411,8 @@ class ProgressiveToolRegistry:
             list_fn = getattr(unified_tool_registry, "list_tools", None) or getattr(
                 unified_tool_registry, "list_entries", None
             )
-            for entry in list_fn(only_available=False) if callable(list_fn) else ():
+            raw_entries = list_fn(only_available=False) if callable(list_fn) else ()
+            for entry in raw_entries if isinstance(raw_entries, Iterable) else ():
                 entry_cat = (entry.category or "").upper()
                 if (
                     entry_cat in target_cats or normalize_tool_category(entry_cat) == canon_cat

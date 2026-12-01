@@ -9,7 +9,9 @@ Execution tier runners (lite, medium, deep, research) and model provider adapter
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterable
 from datetime import datetime, timedelta, timezone
+import inspect
 from typing import Any, AsyncContextManager, AsyncGenerator, Dict, List, Optional
 
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
@@ -209,12 +211,16 @@ class ExecutionTiersComponent(_ChatAgentBase):
                 stream_msgs = [*(history or []), {"role": "user", "content": message_payload}]
                 chunks: List[str] = []
                 delta_cb = getattr(self, "_active_stream_delta_cb", None)
-                async for item in stream_fn(system_prompt=sys_str, messages=stream_msgs):
-                    piece = item if isinstance(item, str) else str(getattr(item, "text", "") or "")
-                    if piece:
-                        chunks.append(piece)
-                        if callable(delta_cb):
-                            await delta_cb(piece)
+                stream_iter = stream_fn(system_prompt=sys_str, messages=stream_msgs)
+                if isinstance(stream_iter, AsyncIterable):
+                    async for item in stream_iter:
+                        piece = item if isinstance(item, str) else str(getattr(item, "text", "") or "")
+                        if piece:
+                            chunks.append(piece)
+                            if callable(delta_cb):
+                                cb_res = delta_cb(piece)
+                                if inspect.isawaitable(cb_res):
+                                    await cb_res
                 return {
                     "reply": "".join(chunks),
                     "tool_calls_made": 0,
