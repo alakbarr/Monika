@@ -212,8 +212,6 @@ def messages_to_gemini_contents(messages: list[Any], dynamic_note: str) -> list[
                     part_dict: dict[str, Any] = {
                         "functionResponse": {"name": tname, "response": {"name": tname, "content": parsed_content}}
                     }
-                    if tid_str and _is_native_gemini_id(tid_str):
-                        part_dict["thoughtSignature"] = tid_str
                     parts.append(part_dict)
                 elif b_type == "tool_use":
                     raw_name = block.get("name") if isinstance(block, dict) else getattr(block, "name", "")

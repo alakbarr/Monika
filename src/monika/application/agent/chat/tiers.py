@@ -250,6 +250,8 @@ class ExecutionTiersComponent(_ChatAgentBase):
             "cached_tokens": result.cached_tokens,
             "total_cost_usd": result.total_cost_usd,
             "proposed_action": result.proposed_action,
+            "tool_evidence": list(getattr(result, "tool_evidence", []) or []),
+            "grounding_verified": bool(result.success),
             "success": result.success,
             "error": result.error,
             "model_used": model_label,

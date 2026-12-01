@@ -75,6 +75,11 @@ GET_TECHNICAL_INDICATORS = _tool(
             "default": "H1",
             "description": "Timeframe for the indicators. Default: 'H1'.",
         },
+        "compact": {
+            "type": "boolean",
+            "default": True,
+            "description": "Return compact latest scalar values + slope without 15-bar series arrays. Default: true.",
+        },
     },
     required=["symbol"],
 )

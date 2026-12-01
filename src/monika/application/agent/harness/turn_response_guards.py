@@ -264,6 +264,7 @@ class TurnResponseGuards:
         effective_max_turns: int,
         slop_retry_done: bool,
         min_chars: int = 0,
+        tool_calls_made: Optional[int] = None,
     ) -> Tuple[bool, str, bool]:
         """Run AntiSlopQualityGate once and either request a retry or sanitize the final text."""
         meets_len = bool(final_text) and len(final_text.strip()) >= min_chars
@@ -278,6 +279,7 @@ class TurnResponseGuards:
                     bool(quality_policy["require_quantitative_grounding"]) and not has_schema
                 ),
                 forbid_emojis=(domain_profile in ("trading", "coding")),
+                tool_calls_made=tool_calls_made,
             )
             if not slop_verdict.passed:
                 active_surface.append_event(

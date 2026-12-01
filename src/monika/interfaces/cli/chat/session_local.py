@@ -60,7 +60,12 @@ async def execute_local_turn(session: Any, text: str, model: str, t0: float) -> 
                 accepts_callback = False
 
         if accepts_callback:
-            reply_text, pending = await session.local_agent.handle(text, token_callback=_token_push)
+            handle_kwargs: dict[str, Any] = {"token_callback": _token_push}
+            if "session_id" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                handle_kwargs["session_id"] = f"cli:{getattr(session.local_agent, 'user_id', 'local')}"
+            reply_text, pending = await session.local_agent.handle(text, **handle_kwargs)
         else:
             reply_text, pending = await session.local_agent.handle(text)
         session.renderer.clear_thinking_spinner()

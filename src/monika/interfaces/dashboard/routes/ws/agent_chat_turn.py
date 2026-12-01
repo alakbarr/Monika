@@ -41,9 +41,16 @@ async def run_chat_turn_impl(
                 await stream_lease.write(chunk, writer_fn=coalescer.push)
 
             try:
-                reply_text, pending = await agent.handle(input_text, token_callback=_leased_token_cb)
+                reply_text, pending = await agent.handle(
+                    input_text,
+                    session_id=session_id,
+                    token_callback=_leased_token_cb,
+                )
             except TypeError:
-                reply_text, pending = await agent.handle(input_text)
+                try:
+                    reply_text, pending = await agent.handle(input_text, token_callback=_leased_token_cb)
+                except TypeError:
+                    reply_text, pending = await agent.handle(input_text)
 
             if "Turn interrupted" in reply_text:
                 return

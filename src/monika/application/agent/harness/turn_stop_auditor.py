@@ -137,6 +137,75 @@ class TurnStopAuditor:
                 )
         return None
 
+    @classmethod
+    def _evaluate_interactive_grounding_guard(
+        cls,
+        harness: Any,
+        final_text: str,
+        current_messages: List[dict],
+        tool_calls_made: int,
+        stop_gate_context: Any = None,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Run provider/tier-agnostic grounding & symbol-coverage guard on interactive/cron turns.
+
+        Returns `(retry_directive, fail_closed_replacement)`.
+        """
+        guard_ctx = getattr(harness, "guard_context", None) or {}
+        if not (guard_ctx.get("interactive_chat") or guard_ctx.get("autonomous_cron")):
+            return None, None
+        active_tools = getattr(harness, "_active_tools_ref", None)
+        if not isinstance(active_tools, list) or not active_tools:
+            return None, None
+
+        from monika.application.agent.harness._grounding_provenance import (
+            audit_grounding_and_coverage,
+            extract_tool_evidence,
+        )
+
+        user_msgs = [
+            m
+            for m in current_messages
+            if isinstance(m, dict)
+            and str(m.get("role", "")).lower() == "user"
+            and isinstance(m.get("content"), str)
+            and not str(m.get("content", ""))
+            .lstrip()
+            .startswith(("[GROUNDING VERIFICATION GUARD]", "[COMPACT SELF-VERIFICATION GUARD]", "<system-reminder"))
+        ]
+        if not user_msgs:
+            return None, None
+        latest_user_text = str(user_msgs[-1].get("content", ""))
+        prior_msgs = user_msgs[:-1]
+        cfg_syms = (getattr(harness, "settings", None) or {}).get("trading", {}).get("symbols", [])
+        tool_evidence = extract_tool_evidence(current_messages)
+        has_proposed = bool(getattr(stop_gate_context, "proposed_actions", None))
+
+        verdict = audit_grounding_and_coverage(
+            user_query=latest_user_text,
+            reply_text=final_text,
+            tool_calls_made=tool_calls_made,
+            tool_evidence=tool_evidence,
+            prior_messages=prior_msgs,
+            extra_symbols=cfg_syms if isinstance(cfg_syms, (list, tuple, set)) else None,
+            has_proposed_action=has_proposed,
+        )
+        if verdict.passed:
+            return None, None
+
+        if not getattr(harness, "_grounding_verify_retried", False):
+            return verdict.directive, None
+
+        if verdict.missing_symbols:
+            sym_list = ", ".join(verdict.missing_symbols)
+            return None, (
+                f"Live verified market data for {sym_list} is currently unavailable; "
+                "refusing to fabricate unverified prices or analysis."
+            )
+        return None, (
+            "Live verified market data is currently unavailable; "
+            "refusing to fabricate unverified prices or account metrics."
+        )
+
     @staticmethod
     def _harness_has_fallback(harness: Any) -> bool:
         """Return True when harness holds an explicit fallback_client or FallbackClientWrapper slots."""
@@ -389,7 +458,7 @@ class TurnStopAuditor:
                             "content": (
                                 f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
                                 f"{todo_audit_msg}\n"
-                                f"Please finish the in-progress tasks or mark them completed/cancelled using 'manage_todo'.\n\n"
+                                f"Please finish the in-progress tasks or mark them completed/cancelled using 'todo_write' / 'manage_todo'.\n\n"
                                 f"{diag.format_directive()}"
                             ),
                         }
@@ -422,6 +491,29 @@ class TurnStopAuditor:
                     emergency_recovery_turns_added=turns_added,
                 )
 
+        # ── 5c. Interactive / Cron Grounding, Provenance & Symbol-Coverage Guard ──
+        if final_text:
+            grounding_directive, fail_closed_text = TurnStopAuditor._evaluate_interactive_grounding_guard(
+                harness=harness,
+                final_text=final_text,
+                current_messages=current_messages,
+                tool_calls_made=tool_calls_made,
+                stop_gate_context=stop_gate_context,
+            )
+            if grounding_directive and turns < effective_max_turns + turns_added:
+                harness._grounding_verify_retried = True
+                logger.info(f"[{stage_name}][AgentHarness] {grounding_directive}")
+                current_messages.append({"role": "user", "content": grounding_directive})
+                return StopAuditVerdict(
+                    can_break=False,
+                    final_text=final_text,
+                    unverified_stop_gate_error=grounding_directive,
+                    emergency_recovery_turns_added=turns_added,
+                )
+            if fail_closed_text:
+                logger.warning(f"[{stage_name}][AgentHarness] Grounding guard failing closed after retry.")
+                final_text = fail_closed_text
+
         # ── 6. Anti-Slop Quality Gate (Enforce Professional Zero-Slop Output) ──
         if final_text:
             has_schema = getattr(harness, "_active_response_schema", None) is not None
@@ -438,6 +530,7 @@ class TurnStopAuditor:
                     and not has_schema
                 ),
                 forbid_emojis=(domain_profile in ("trading", "coding")),
+                tool_calls_made=tool_calls_made,
             )
             if not slop_verdict.passed:
                 if not slop_retry_done and turns < effective_max_turns + turns_added:

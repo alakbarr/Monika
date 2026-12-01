@@ -105,17 +105,52 @@ class GeneralToolPruner:
 
             elif isinstance(parsed, dict):
                 keys = list(parsed.keys())
-                if len(keys) > 10:
+                priority_keys = (
+                    "symbol",
+                    "timeframe",
+                    "bid",
+                    "ask",
+                    "price",
+                    "last",
+                    "close",
+                    "timestamp",
+                    "status",
+                    "error",
+                    "equity",
+                    "balance",
+                    "positions",
+                    "indicators",
+                    "summary",
+                )
+                ordered_keys = [k for k in priority_keys if k in parsed] + [k for k in keys if k not in priority_keys]
+                compact_dict: Dict[str, Any] = {}
+                for k in ordered_keys:
+                    v = parsed[k]
+                    if isinstance(v, list) and len(v) > 4:
+                        compact_dict[k] = v[-3:]
+                    elif isinstance(v, dict):
+                        compact_dict[k] = {
+                            sk: (sv[-3:] if isinstance(sv, list) and len(sv) > 4 else sv)
+                            for sk, sv in v.items()
+                            if sk not in ("series", "history")
+                        }
+                    else:
+                        compact_dict[k] = v
+                compact_dict_str = json.dumps(compact_dict, default=str)
+                if len(compact_dict_str) <= max_chars:
+                    return compact_dict_str
+
+                if len(ordered_keys) > 6:
                     subset: Dict[str, Any] = {}
-                    for k in keys[:6]:
-                        v = parsed[k]
+                    for k in ordered_keys[:6]:
+                        v = compact_dict[k]
                         subset[k] = (
                             (v[:3] if isinstance(v, list) else v)
                             if not isinstance(v, dict)
-                            else {sk: v[sk] for sk in list(v.keys())[:3]}
+                            else {sk: v[sk] for sk in list(v.keys())[:4]}
                         )
-                    for k in keys[-3:]:
-                        subset[k] = parsed[k]
+                    for k in ordered_keys[-2:]:
+                        subset.setdefault(k, compact_dict[k])
                     subset["_pruned_notice"] = f"Dictionary truncated: showing key subset of {len(keys)} total keys."
                     res_str = json.dumps(subset, indent=2, default=str)
                     if len(res_str) <= max_chars:
@@ -124,7 +159,7 @@ class GeneralToolPruner:
                     if len(compact_str) <= max_chars:
                         return compact_str
                     # Ultra-compact dict preview
-                    minimal_subset = {k: parsed[k] for k in keys[:2]}
+                    minimal_subset = {k: compact_dict[k] for k in ordered_keys[:2]}
                     minimal_subset["_pruned_notice"] = f"Dictionary truncated to 2 of {len(keys)} keys."
                     ultra_compact = json.dumps(minimal_subset, default=str)
                     if len(ultra_compact) <= max_chars:

@@ -105,10 +105,16 @@ class AntiSlopQualityGate:
         stage_name: str = "general",
         require_quantitative_grounding: bool = False,
         forbid_emojis: bool = False,
+        tool_calls_made: Optional[int] = None,
     ) -> AntiSlopVerdict:
         """Evaluate text for banned AI slop phrases, unfinished placeholders, and grounding density."""
         if not text or not text.strip():
             return AntiSlopVerdict(passed=True)
+
+        from monika.application.agent.harness._grounding_provenance import is_fail_closed_unavailability_reply
+
+        is_unavail_disclosure = is_fail_closed_unavailability_reply(text)
+        can_demand_numbers = (tool_calls_made is None or tool_calls_made > 0) and not is_unavail_disclosure
 
         violations: List[str] = []
         text_lower = text.lower()
@@ -130,8 +136,8 @@ class AntiSlopQualityGate:
             if emoji_match:
                 violations.append(f"Forbidden Unicode emoji detected: '{emoji_match.group(0)}'")
 
-        # 4. Check quantitative grounding for substantive analytical stages
-        if require_quantitative_grounding and len(text.strip()) >= 160:
+        # 4. Check quantitative grounding for substantive analytical stages (only when tool data exists)
+        if can_demand_numbers and require_quantitative_grounding and len(text.strip()) >= 160:
             anchors = _QUANT_ANCHOR_RE.findall(text)
             if len(anchors) < 2:
                 violations.append(
@@ -144,7 +150,12 @@ class AntiSlopQualityGate:
         is_trading_stage = require_quantitative_grounding or any(
             k in stage_low for k in ("trading", "fundamental", "per_asset", "stage1", "stage2", "debate", "tier_")
         )
-        if is_trading_stage and len(text.strip()) >= 250 and re.search(r"\b(?:buy|sell)\b", text_lower):
+        if (
+            can_demand_numbers
+            and is_trading_stage
+            and len(text.strip()) >= 250
+            and re.search(r"\b(?:buy|sell)\b", text_lower)
+        ):
             anchors = _QUANT_ANCHOR_RE.findall(text)
             if len(anchors) < 2:
                 violations.append(

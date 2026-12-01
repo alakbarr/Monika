@@ -9,9 +9,7 @@ Token streaming, executor event instrumentation, and MCP synchronization.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import re
-from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.application.agent.chat.pending_actions import PendingAction
 from typing import Any, AsyncContextManager, Optional
 
@@ -297,8 +295,8 @@ class StreamingComponent(_ChatAgentBase):
 
             await _get_chat_runtime().initialize_mcp_servers(self.settings)
             mcp_tool_defs = []
-            for name, entry in unified_tool_registry._tools.items():
-                if name.startswith("mcp_"):
+            for entry in unified_tool_registry.list_tools(only_available=False):
+                if entry.name.startswith("mcp_"):
                     mcp_tool_defs.append(entry.get_anthropic_schema())
             if mcp_tool_defs:
                 self._tool_router.update_tools(mcp_tool_defs)
@@ -332,193 +330,53 @@ class StreamingComponent(_ChatAgentBase):
         typing_callback: Optional[Any] = None,
         status_callback: Optional[Any] = None,
     ) -> tuple[str, Optional[PendingAction]]:
-        """Stream real LLM tokens to WebSocket/caller callback with thought tag handling."""
-        async with get_session() as session:
-            history = await self._load_history(session, session_id=session_id)
+        """Stream real LLM tokens to WebSocket/CLI caller via unified tool-aware _handle_internal."""
+        raw_pref = self._detect_model_preference(user_message) or "auto"
+        clean_message = self._strip_tier_command_prefix(user_message, raw_pref)
+        preference = self._normalize_tier_preference(raw_pref)
 
-            raw_pref = self._detect_model_preference(user_message) or "auto"
-            clean_message = self._strip_tier_command_prefix(user_message, raw_pref)
-            preference = self._normalize_tier_preference(raw_pref)
+        explicit_domain = "research" if re.match(r"^\s*/research\b", user_message, re.IGNORECASE) else None
+        domain_profile, _domain_task_role = self._resolve_domain_intent(
+            clean_message,
+            explicit_domain=explicit_domain,
+        )
+        if domain_profile in ("trading", "general"):
+            preference = await self._resolve_tier_with_sticky(clean_message, preference)
+        elif preference == "auto":
+            preference = "tier_deep"
 
-            explicit_domain = "research" if re.match(r"^\s*/research\b", user_message, re.IGNORECASE) else None
-            domain_profile, domain_task_role = self._resolve_domain_intent(
-                clean_message,
-                explicit_domain=explicit_domain,
+        emitted_any = False
+        prev_cb = getattr(self, "_active_stream_delta_cb", None)
+        if token_callback:
+
+            async def _tracked_token_cb(chunk: str) -> None:
+                nonlocal emitted_any
+                if chunk:
+                    emitted_any = True
+                res = token_callback(chunk)
+                if asyncio.iscoroutine(res):
+                    await res
+
+            self._active_stream_delta_cb = _tracked_token_cb
+        else:
+            self._active_stream_delta_cb = prev_cb
+        try:
+            reply, pending = await self._handle_internal(
+                user_message=clean_message,
+                session_id=session_id,
+                typing_callback=typing_callback,
+                status_callback=status_callback,
+                explicit_preference=preference,
             )
-            if domain_profile in ("trading", "general"):
-                preference = await self._resolve_tier_with_sticky(clean_message, preference)
-            elif preference == "auto":
-                preference = "tier_deep"
-
-            stream_client = (
-                self.get_domain_client(domain_task_role or domain_profile)
-                if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
-                else (
-                    getattr(self, "_client_research", None) or getattr(self, "_client_deep", None)
-                    if domain_profile == "research"
-                    else (
-                        getattr(self, "_client_lite", None)
-                        if preference == "tier_lite"
-                        else (
-                            getattr(self, "_client_medium", None)
-                            if preference == "tier_medium"
-                            else getattr(self, "_client_deep", None)
-                        )
-                    )
-                )
-            )
-            safe_str_fn = getattr(self, "_safe_client_str", None)
-            raw_stream_model = (
-                safe_str_fn(stream_client, "model_name", "model")
-                if callable(safe_str_fn) and stream_client is not None
-                else None
-            )
-            stream_model = raw_stream_model if isinstance(raw_stream_model, str) and raw_stream_model else None
-            raw_stream_provider = (
-                safe_str_fn(stream_client, "provider_name", "provider")
-                if callable(safe_str_fn) and stream_client is not None
-                else None
-            )
-            stream_provider = (
-                raw_stream_provider if isinstance(raw_stream_provider, str) and raw_stream_provider else None
-            )
-            selected_tools = self._tool_router.route_tools_for_query(
-                clean_message,
-                domain=domain_profile,
-                model_name=stream_model,
-                provider_name=stream_provider,
-            )
-            needs_tools = bool(selected_tools) or bool(
-                re.search(
-                    r"\b(posisi|order|orders|harga|price|chart|saldo|equity|balance|pnl|profit|loss|close|buy|sell|debat|analisis|analisa|setup|market|vix|dxy|cot|fedwatch|alpha|factor|factors)\b",
-                    clean_message,
-                    re.IGNORECASE,
-                )
-            )
-
-            if preference == "deep_research" or needs_tools:
-                emitted_any = False
-                prev_cb = getattr(self, "_active_stream_delta_cb", None)
-                if token_callback:
-
-                    async def _tracked_token_cb(chunk: str) -> None:
-                        nonlocal emitted_any
-                        if chunk:
-                            emitted_any = True
-                        res = token_callback(chunk)
-                        if asyncio.iscoroutine(res):
-                            await res
-
-                    self._active_stream_delta_cb = _tracked_token_cb
-                else:
-                    self._active_stream_delta_cb = prev_cb
-                try:
-                    reply, pending = await self._handle_internal(
-                        user_message=clean_message,
-                        session_id=session_id,
-                        typing_callback=typing_callback,
-                        status_callback=status_callback,
-                        explicit_preference=preference,
-                    )
-                finally:
-                    self._active_stream_delta_cb = prev_cb
-                if token_callback and reply and not emitted_any:
-                    res = token_callback(reply)
-                    if asyncio.iscoroutine(res):
-                        await res
-                self._last_turn_streamed = True
-                self.was_last_turn_streamed = True
-                return reply, pending
-
-            # Save user message once for direct conversational streaming (_handle_internal handles its own save)
-            await self._save_message(session, "user", clean_message, session_id=session_id)
-            effective_message = self._augment_with_session_plan(session_id, clean_message)
-            system_prompt = await self._build_system_prompt(
-                session,
-                domain_profile=domain_profile,
-                task_role=domain_task_role,
-                task_prompt=effective_message,
-                client=stream_client,
-            )
-            if domain_profile == "trading":
-                system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
-
-            if preference == "tier_deep":
-                generator = self._run_tier_deep_stream(
-                    system_prompt,
-                    history,
-                    effective_message,
-                    domain_profile=domain_profile,
-                    task_role=domain_task_role,
-                )
-            elif preference == "tier_medium":
-                generator = self._run_tier_medium_stream(
-                    system_prompt,
-                    history,
-                    effective_message,
-                    domain_profile=domain_profile,
-                    task_role=domain_task_role,
-                )
-            else:
-                generator = self._run_tier_lite_stream(
-                    system_prompt,
-                    history,
-                    effective_message,
-                    domain_profile=domain_profile,
-                    task_role=domain_task_role,
-                )
-
-            buffer = []
-            lease_ctx = (
-                get_stream_lease_coordinator().acquire_lease(
-                    f"chat_stream:{session_id}",
-                    owner="chat_agent",
-                    timeout_sec=10.0,
-                    duration_sec=60.0,
-                )
-                if session_id
-                else contextlib.nullcontext(None)
-            )
-            try:
-                async with lease_ctx as stream_lease:
-                    async with asyncio.timeout(120.0):
-                        if isinstance(generator, dict):
-                            reply = str(generator.get("reply", ""))
-                            buffer.append(reply)
-                            if token_callback and reply:
-                                if stream_lease is not None:
-                                    await stream_lease.write(reply, writer_fn=token_callback)
-                                else:
-                                    res = token_callback(reply)
-                                    if asyncio.iscoroutine(res):
-                                        await res
-                        else:
-                            async for delta in generator:
-                                text_chunk = delta if isinstance(delta, str) else getattr(delta, "text", str(delta))
-                                buffer.append(text_chunk)
-                                if token_callback:
-                                    if stream_lease is not None:
-                                        await stream_lease.write(text_chunk, writer_fn=token_callback)
-                                    else:
-                                        res = token_callback(text_chunk)
-                                        if asyncio.iscoroutine(res):
-                                            await res
-            except TimeoutError:
-                logger.error("[ChatAgent] Token stream timed out after 120s.")
-                buffer.append("\n\n[GAGAL] Token streaming terputus karena batas waktu (timeout 120s).")
-
-            final_text = "".join(buffer)
-            if not final_text.strip():
-                final_text = "[PERINGATAN] Tidak ada respons yang dihasilkan."
-            else:
-                from monika.application.agent.scratchpad_guard import close_dangling_scratchpad
-
-                final_text = close_dangling_scratchpad(final_text)
-
-            await self._save_message(session, "assistant", final_text, session_id=session_id)
-            self._last_turn_streamed = True
-            self.was_last_turn_streamed = True
-            return final_text, None
+        finally:
+            self._active_stream_delta_cb = prev_cb
+        if token_callback and reply and not emitted_any:
+            res = token_callback(reply)
+            if asyncio.iscoroutine(res):
+                await res
+        self._last_turn_streamed = True
+        self.was_last_turn_streamed = True
+        return reply, pending
 
     async def _stream_response(
         self,

@@ -671,6 +671,10 @@ class TurnRunner:
         harness._active_streamed_deltas = False
         await StreamRelay.emit_final_text_delta(on_text_delta, ctx.final_text, streamed_already)
 
+        from monika.application.agent.harness._grounding_provenance import extract_tool_evidence
+
+        tool_evidence = extract_tool_evidence(final_context)
+
         return result_cls(
             success=error_msg is None,
             final_text=ctx.final_text,
@@ -689,6 +693,7 @@ class TurnRunner:
             phase_latencies=ctx.phase_latencies,
             interrupted_tools=ctx.interrupted_tools,
             proposed_actions=list(ctx.turn_state.stop_gate_context.proposed_actions),
+            tool_evidence=tool_evidence,
             surface=ctx.active_surface,
             termination_reason=termination_reason,
         )

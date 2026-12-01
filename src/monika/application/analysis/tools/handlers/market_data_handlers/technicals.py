@@ -20,11 +20,23 @@ def _market_store() -> ToolMarketStorePort:
     return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
+def _compact_indicator_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Strip multi-bar series/history arrays while keeping all scalar keys expected by validators."""
+    compact_snap: dict[str, Any] = {}
+    for ind_name, val in snapshot.items():
+        if isinstance(val, dict):
+            compact_snap[ind_name] = {k: v for k, v in val.items() if k not in ("series", "history")}
+        else:
+            compact_snap[ind_name] = val
+    return compact_snap
+
+
 async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
     session, symbol, settings = _get_session_and_symbol(args, ctx)
     if not symbol:
         return {"error": "Missing required parameter 'symbol'"}
     timeframe = args.get("timeframe", "H4")
+    compact = bool(args.get("compact", True))
     if session:
         try:
             from monika.application.services.technical_indicator_service import (
@@ -60,7 +72,10 @@ async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
             except Exception as div_err:
                 logger.debug(f"[{symbol}] Divergence calculation notice: {div_err}")
 
-            res = {"symbol": symbol, "timeframe": timeframe, "indicators": snapshot or {}}
+            final_snapshot = (
+                _compact_indicator_snapshot(snapshot) if (compact and isinstance(snapshot, dict)) else (snapshot or {})
+            )
+            res = {"symbol": symbol, "timeframe": timeframe, "indicators": final_snapshot}
             if rsi_divergence:
                 res["rsi_divergence"] = rsi_divergence
             if macd_divergence:

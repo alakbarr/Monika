@@ -72,6 +72,7 @@ class AgentExecutionResult(Mapping[str, Any]):
     phase_latencies: Dict[str, float] = field(default_factory=dict)
     interrupted_tools: List[Dict[str, Any]] = field(default_factory=list)
     proposed_actions: List[Dict[str, Any]] = field(default_factory=list)
+    tool_evidence: List[Dict[str, Any]] = field(default_factory=list)
     surface: Optional[SessionSurface] = None
     termination_reason: str = "completed"
 
@@ -100,6 +101,7 @@ class AgentExecutionResult(Mapping[str, Any]):
             "length_truncated": self.length_truncated,
             "phase_latencies": self.phase_latencies,
             "interrupted_tools": self.interrupted_tools,
+            "tool_evidence": self.tool_evidence,
             "termination_reason": self.termination_reason,
         }
 

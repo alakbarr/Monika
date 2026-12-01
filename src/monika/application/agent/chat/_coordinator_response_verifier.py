@@ -30,12 +30,20 @@ async def try_intercept_trading_command(
     pause_match = (
         None
         if is_question_msg
-        else re.search(r"\b(?:pause|jeda|hentikan\s+trading|stop\s+trading)\b", clean_message, re.IGNORECASE)
+        else re.search(
+            r"\b(?:pause\s+trading|jeda\s+trading|hentikan\s+trading|stop\s+trading)\b",
+            clean_message,
+            re.IGNORECASE,
+        )
     )
     resume_match = (
         None
         if is_question_msg
-        else re.search(r"\b(?:resume|lanjutkan\s+trading|start\s+trading)\b", clean_message, re.IGNORECASE)
+        else re.search(
+            r"\b(?:resume\s+trading|lanjutkan\s+trading|start\s+trading)\b",
+            clean_message,
+            re.IGNORECASE,
+        )
     )
     if pause_match:
         pending = agent._create_pending_action(
@@ -70,7 +78,9 @@ async def try_intercept_trading_command(
     adhoc_match = None
     if not is_inquiry:
         adhoc_match = re.search(
-            r"\b(?:jalankan\s+pipeline|run\s+pipeline|eksekusi\s+pipeline|trigger\s+pipeline|analisis\s+ad-?hoc|analisa\s+ad-?hoc|tolong\s+analis[a|is]|analisis|analisa|analyze|bedah|setup|debat\s*ulang|ulangi\s*debat|re-?debate|evaluasi\s*ulang\s*debat|bandingkan|komparasi|bull\s*vs\s*bear)\s+([A-Za-z0-9,/_\s]{3,100})\b",
+            r"\b(?:jalankan\s+pipeline|run\s+pipeline|eksekusi\s+pipeline|trigger\s+pipeline|"
+            r"analisis\s+ad-?hoc|analisa\s+ad-?hoc|debat\s*ulang|ulangi\s+debat|re-?debate|"
+            r"evaluasi\s*ulang\s+debat|bull\s*vs\s*bear)\s+([A-Za-z0-9,/_\s]{3,100})\b",
             clean_message,
             re.IGNORECASE,
         )
@@ -80,6 +90,7 @@ async def try_intercept_trading_command(
         configured_syms = set(s.upper().replace("/", "") for s in agent.settings.get("trading", {}).get("symbols", []))
         known_assets = {
             "XAUUSD",
+            "XAGUSD",
             "EURUSD",
             "GBPUSD",
             "USDJPY",
@@ -91,13 +102,21 @@ async def try_intercept_trading_command(
             "ETHUSD",
             "XTIUSD",
             "XBRUSD",
+            "USOIL",
+            "US500",
+            "SPX500",
+            "US100",
+            "NAS100",
+            "US30",
+            "GER40",
+            "UK100",
             "SOLUSD",
         } | configured_syms
         valid_syms = [s for s in raw_syms if s in known_assets]
         if valid_syms:
             is_debate_rerun = bool(
                 re.search(
-                    r"\b(debat\s*ulang|ulangi\s*debat|re-?debate|evaluasi\s*ulang\s*debat|bandingkan|komparasi|bull\s*vs\s*bear)\b",
+                    r"\b(debat\s*ulang|ulangi\s*debat|re-?debate|evaluasi\s*ulang\s*debat|bull\s*vs\s*bear)\b",
                     clean_message,
                     re.IGNORECASE,
                 )
@@ -133,34 +152,41 @@ async def try_intercept_trading_command(
 def _reply_makes_unfounded_price_claim(reply_text: str, tool_calls_made: int) -> bool:
     if tool_calls_made > 0:
         return False
-    edu_pattern = r"\b(contoh|misal|misalkan|ilustrasi|definisi|adalah|yaitu|kontrak standar|rumus|cara hitung|pengertian|maksudnya|sebagai acuan|standard lot|micro lot|cent)\b"
+    edu_pattern = (
+        r"\b(contoh|misal|misalkan|ilustrasi|definisi|kontrak standar|rumus|cara hitung|"
+        r"pengertian|maksudnya|sebagai acuan|standard lot|micro lot|cent)\b"
+    )
     if re.search(edu_pattern, reply_text, re.IGNORECASE) and not re.search(
-        r"\b(live|posisi terbuka|saat ini|sekarang|running pnl|floating|real account)\b",
+        r"\b(live|posisi terbuka|posisi berjalan|saat ini|terkini|sekarang|running pnl|floating|real account|diperdagangkan)\b",
         reply_text,
         re.IGNORECASE,
     ):
         return False
 
     symbol_pattern = (
-        r"\b(XAUUSD|EURUSD|GBPUSD|USDJPY|BTCUSD|AUDUSD|USDCAD|USDCHF|NZDUSD|XTIUSD|XBRUSD|USTEC|NAS100|US30)\b"
+        r"\b(XAUUSD|XAGUSD|EURUSD|GBPUSD|USDJPY|BTCUSD|ETHUSD|SOLUSD|AUDUSD|USDCAD|USDCHF|NZDUSD|"
+        r"XTIUSD|XBRUSD|USOIL|UKOIL|US500|SPX500|US100|NAS100|USTEC|US30|GER40|DE40|UK100|JP225|DXY|VIX)\b"
     )
     has_symbol = bool(re.search(symbol_pattern, reply_text, re.IGNORECASE))
 
     live_claim_pattern = (
-        r"\b(saldo|equity|balance|floating|current price|harga sekarang|harga saat ini|posisi saya|open position)\b"
+        r"\b(saldo|equity|balance|floating|current price|harga sekarang|harga saat ini|harga terkini|"
+        r"kutipan harga|posisi saya|posisi berjalan|open position|diperdagangkan di)\b"
     )
     has_live_claim = bool(re.search(live_claim_pattern, reply_text, re.IGNORECASE))
 
     if not (has_symbol or has_live_claim):
         return False
 
-    price_pattern = r"\b\d{1,3}(?:,\d{3})*(?:\.\d{1,5})?\b"
+    price_pattern = r"\b(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,5})?|\d{4,6}(?:\.\d{1,5})?|\d{1,3}\.\d{2,5})\b"
     keyword_pattern = (
-        r"\b(SL|TP|entry|stop\s*loss|take\s*profit|harga|price|resistance|support|"
-        r"pnl|p&l|profit|loss|lot|balance|equity|saldo|untung|rugi|margin)\b"
+        r"\b(SL|TP|entry|stop\s*loss|take\s*profit|harga|price|kutipan|kisaran|resistance|support|"
+        r"supply|demand|invalidasi|invalidation|pnl|p&l|profit|loss|lot|balance|equity|saldo|untung|rugi|margin)\b"
     )
     matches = re.findall(price_pattern, reply_text)
-    has_meaningful_number = any(len(m.replace(",", "").replace(".", "")) >= 3 for m in matches)
+    has_meaningful_number = any(
+        len(m.replace(",", "").replace(".", "")) >= 3 and not (m.isdigit() and 1900 <= int(m) <= 2099) for m in matches
+    )
     return has_meaningful_number and bool(re.search(keyword_pattern, reply_text, re.IGNORECASE))
 
 
@@ -180,9 +206,9 @@ def _reply_makes_unfounded_market_driver_claim(clean_msg: str, reply: str, tool_
     if not bool(re.search(driver_query_pattern, clean_msg, re.IGNORECASE)):
         return False
 
-    edu_pattern = r"\b(definisi|adalah|yaitu|pengertian|maksudnya|rumus)\b"
+    edu_pattern = r"\b(definisi|pengertian|maksudnya|rumus|cara hitung)\b"
     if re.search(edu_pattern, reply, re.IGNORECASE) and not re.search(
-        r"\b(kemarin|senin|hari ini|minggu lalu|waktu|saat ini|jam|pukul)\b", reply, re.IGNORECASE
+        r"\b(kemarin|senin|hari ini|minggu lalu|waktu|saat ini|terkini|jam|pukul)\b", reply, re.IGNORECASE
     ):
         return False
 
@@ -215,11 +241,11 @@ async def verify_and_finalize_chat_response(
     pending: Optional[PendingAction] = None
     proposed_call = response.get("proposed_action")
 
-    is_unfounded_price = domain_profile == "trading" and _reply_makes_unfounded_price_claim(
-        reply_text, response.get("tool_calls_made", 0)
-    )
-    is_unfounded_driver = domain_profile == "trading" and _reply_makes_unfounded_market_driver_claim(
-        clean_message, reply_text, response.get("tool_calls_made", 0)
+    already_verified_inner = bool(response.get("grounding_verified", False))
+    tool_calls_made = int(response.get("tool_calls_made", 0) or 0)
+    is_unfounded_price = not already_verified_inner and _reply_makes_unfounded_price_claim(reply_text, tool_calls_made)
+    is_unfounded_driver = not already_verified_inner and _reply_makes_unfounded_market_driver_claim(
+        clean_message, reply_text, tool_calls_made
     )
 
     if is_unfounded_price or is_unfounded_driver:
@@ -350,36 +376,19 @@ async def verify_and_finalize_chat_response(
 
     if pending:
         action_sym = str(pending.params.get("symbol") or "")
-        capital_and_dangerous_actions = {
-            "place_order",
-            "close_position",
-            "close_positions_batch",
-            "close_all_positions",
-            "modify_sl_tp",
-            "bulk_breakeven",
-            "secure_positions",
-            "set_trailing_stop",
-            "cancel_order",
-            "cancel_stale_pending_orders",
-            "close_paper_trade",
-            "modify_paper_sl_tp",
-            "partial_close_and_breakeven",
-            "pause_trading",
-            "resume_trading",
-            "execute_terminal_command",
-            "desktop_gui_action",
-            "db_mutation",
-            "mcp_write",
-            "file_write",
-            "update_config",
-            "update_config_parameter",
-            "restart_service",
-            "restart_mt5_service",
-        }
+        # Fail-closed explicit allowlist: ONLY safe non-capital note/alert actions may auto-execute
+        # under active symbol session approval; every capital, shell, file, GUI, MCP, cron, or unknown action requires HITL.
+        session_auto_execute_allowlist = frozenset(
+            {
+                "save_market_intelligence",
+                "create_price_alert",
+                "add_watchlist_symbol",
+            }
+        )
         can_auto_execute = (
             bool(action_sym)
             and agent.is_symbol_session_approved(action_sym)
-            and pending.action_type not in capital_and_dangerous_actions
+            and pending.action_type in session_auto_execute_allowlist
         )
         if can_auto_execute:
             logger.info(f"[ChatAgent] Auto-executing session-approved action #{pending.action_id} for {action_sym}")

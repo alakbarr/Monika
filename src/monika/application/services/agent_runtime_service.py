@@ -225,9 +225,13 @@ class AgentRuntimeFacade:
         model_str = str(metadata.get("model") or getattr(client, "model", "") or "")
         prov_str = str(getattr(client, "provider_name", "") or "")
 
+        sync_mcp = getattr(agent, "_ensure_mcp_tools_synced", None)
+        if callable(sync_mcp):
+            await sync_mcp()
+
         requested_tools = metadata.get("tools")
         if isinstance(requested_tools, list) and requested_tools:
-            routed_tools = [dict(t) for t in requested_tools if isinstance(t, dict)][:16]
+            routed_tools = [dict(t) for t in requested_tools if isinstance(t, dict)]
         else:
             router = getattr(agent, "_tool_router", None) or ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
             routed_tools = list(
@@ -237,7 +241,7 @@ class AgentRuntimeFacade:
                     model_name=model_str,
                     provider_name=prov_str,
                 )
-            )[:16]
+            )
 
         compiled = compile_four_block_prompt(
             task_role=resolved_role,
@@ -300,6 +304,14 @@ class AgentRuntimeFacade:
             else getattr(loop_res, "proposed_action", None)
         ) or getattr(agent, "_last_intercepted_pending", None)
         if pending:
+            if isinstance(pending, dict) and hasattr(agent, "_create_pending_action"):
+                created_pending = agent._create_pending_action(pending)
+                if created_pending is not None:
+                    pending = created_pending
+            pending_id = getattr(pending, "action_id", None)
+            pending_map = getattr(agent, "_pending_actions", None)
+            if pending_id and isinstance(pending_map, dict):
+                pending_map[pending_id] = pending
             action_desc = (
                 getattr(pending, "description", None)
                 or f"{getattr(pending, 'direction', '')} {getattr(pending, 'symbol', '')}"
