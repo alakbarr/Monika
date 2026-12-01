@@ -21,10 +21,10 @@ from monika.application.skills.unified_runtime import UnifiedSkillsRuntime
 from monika.application.skills.usage_tracker import SkillUsageTracker
 
 
-def test_curator_protects_all_16_general_skills_and_skips_playbooks_and_references(tmp_path: Path):
-    """All 16 skills/general/* skills are protected in SkillManager.PROTECTED_SKILLS."""
+def test_curator_protects_all_17_general_skills_and_skips_playbooks_and_references(tmp_path: Path):
+    """All 17 skills/general/* skills are protected in SkillManager.PROTECTED_SKILLS."""
     general_dirs = sorted(p.parent.name for p in Path("skills/general").glob("**/SKILL.md"))
-    assert len(general_dirs) == 16
+    assert len(general_dirs) == 17
 
     for skill_name in general_dirs:
         normalized = skill_name.replace("-", "_")

@@ -88,7 +88,8 @@ def test_monika_platform_guide_hub_skill_and_skills_hygiene() -> None:
     assert "monika_platform_guide" in PROTECTED_SKILLS
     assert "PRD.md" in hub_text
     assert "search_tools" in hub_text
-    assert "hermes" not in hub_text.lower()
+    assert "3.0%" not in hub_text
+    assert "6.0%" not in hub_text
 
     persona = Path("skills/trading/telegram-persona/SKILL.md").read_text(encoding="utf-8")
     tutor = Path("skills/trading/trading-tutor/SKILL.md").read_text(encoding="utf-8")
