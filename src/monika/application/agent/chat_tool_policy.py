@@ -96,13 +96,69 @@ class ChatToolPolicy:
         "describe_tool",
     )
 
-    GENERAL_TOOL_NAMES = (
+    UNIVERSAL_CORE_TOOLS = (
+        "search_tools",
+        "describe_tool",
+        "get_market_quote",
+        "get_portfolio_state",
         "web_search",
         "read_url",
         "read_file",
+        "search_files",
+        "skill_view",
+    )
+
+    PACK_TRADING_DEEP = (
+        "get_verified_market_snapshot",
+        "get_technical_indicators",
+        "get_economic_calendar",
+        "get_news_items",
+    )
+
+    PACK_TRADING_PROPOSAL = (
+        "calculate_position_size",
+        "propose_action",
+    )
+
+    PACK_CODING_OPS = (
+        "execute_code",
+        "terminal",
+        "get_system_health",
+        "get_mt5_broker_logs",
+    )
+
+    PACK_DELIVERABLES = (
+        "generate_docx_report",
+        "export_trades_to_excel",
+        "present_deliverables",
+    )
+
+    PACK_POWER_TOOLS = (
+        "get_conversation_history",
+        "manage_cron",
+        "delegate_task",
+        "clarify_with_user",
+        "computer_use",
+        "browser_session_navigate",
+    )
+
+    POWER_TOOL_PATTERNS = re.compile(
+        r"\b(obrolan\s+sebelumnya|chat\s+sebelumnya|kemarin\s+kita\s+bahas|riwayat\s+percakapan|conversation\s+history|session\s+search|"
+        r"cron|jadwalkan|schedule\s+job|setiap\s+(?:pagi|jam|hari|minggu)|"
+        r"subagent|paralel|parallel\s+research|delegasi|delegate|"
+        r"klarifikasi|clarify|pilihan\s+opsi|"
+        r"buka\s+browser|browser\s+session|buka\s+halaman\s+web)\b",
+        re.IGNORECASE,
+    )
+
+    GENERAL_TOOL_NAMES = (
         "search_tools",
-        "load_tool_category",
         "describe_tool",
+        "web_search",
+        "read_url",
+        "read_file",
+        "search_files",
+        "skill_view",
         "get_system_health",
     )
 
@@ -148,18 +204,18 @@ class ChatToolPolicy:
     DOMAIN_BASELINES: Dict[str, tuple[str, ...]] = {
         "trading": (
             "search_tools",
-            "load_tool_category",
             "describe_tool",
             "get_market_quote",
-            "get_system_health",
+            "get_portfolio_state",
             "get_account_info",
+            "get_system_health",
             "web_search",
         ),
         "coding": ("search_tools", "load_tool_category", "describe_tool"),
         "devops": ("search_tools", "load_tool_category", "describe_tool", "get_system_health"),
         "cua": ("search_tools", "load_tool_category", "describe_tool"),
         "research": ("search_tools", "load_tool_category", "describe_tool"),
-        "general": ("search_tools", "load_tool_category", "describe_tool", "web_search", "get_system_health"),
+        "general": GENERAL_TOOL_NAMES,
         "workspace": ("search_tools", "load_tool_category", "describe_tool", "present_deliverables"),
         "skill": ("search_tools", "load_tool_category", "describe_tool", "present_deliverables"),
     }
@@ -185,7 +241,7 @@ class ChatToolPolicy:
     )
 
     SYMBOL_PATTERNS = re.compile(
-        r"\b(eurusd|gbpusd|usdjpy|audusd|usdcad|usdchf|nzdusd|eurgbp|euraud|gbpjpy|cadjpy|chfjpy|audnzd|audjpy|eurchf|gbpaud|gbpcad|gbpchf|nzdjpy|xauusd|gold|emas|btcusd|btc|bitcoin|xtiusd|wti|oil|minyak|xbrusd|brent|ethusd|eth|eu|gu|uj|gj|au|uc|nu|ej|eg|us30|nasdaq|ustec|spx|dow|usdidr)\b",
+        r"\b(eurusd|gbpusd|usdjpy|audusd|usdcad|usdchf|nzdusd|eurgbp|euraud|gbpjpy|eurjpy|cadjpy|chfjpy|audnzd|audjpy|eurchf|gbpaud|gbpcad|gbpchf|nzdjpy|xauusd|gold|emas|xagusd|silver|perak|btcusd|btc|bitcoin|xtiusd|usoil|wti|oil|minyak|xbrusd|ukoil|brent|ethusd|eth|eu|gu|uj|gj|au|uc|nu|ej|eg|us500|spx500|spx|us100|nas100|nasdaq|ustec|us30|dow|ger40|de40|uk100|jp225|dxy|vix|usdidr)\b",
         re.IGNORECASE,
     )
 
@@ -219,7 +275,7 @@ class ChatToolPolicy:
         re.IGNORECASE,
     )
 
-    TIMESFM_PATTERNS = re.compile(r"\b(proyeksi|forecast|timesfm|prediksi|kuantil|quantile)\b", re.IGNORECASE)
+    TIMESFM_PATTERNS = re.compile(r"\b(proyeksi|forecast|timesfm|kuantil|quantile)\b", re.IGNORECASE)
 
     SENTIMENT_PATTERNS = re.compile(
         r"\b(sentimen|sentiment|mood|fear|greed|funding\s*rate|funding|retail|fxssi)\b", re.IGNORECASE

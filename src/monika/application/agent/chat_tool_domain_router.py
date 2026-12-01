@@ -246,6 +246,20 @@ class ChatToolDomainRouter:
             )
             logger.info(f"ChatToolRouter: Selected TIMESFM intent ({len(selected)} tools)")
             return r._finalize_selected(selected)
+        if r.POWER_TOOL_PATTERNS.search(q_clean):
+            power_names = list(r.PACK_POWER_TOOLS)
+            if r.SYMBOL_PATTERNS.search(q_clean) or r.PORTFOLIO_PATTERNS.search(q_clean):
+                power_names = ["get_market_quote", "get_portfolio_state", *power_names]
+            selected = r._get_tools_by_names(power_names)
+            if selected:
+                logger.info(f"ChatToolRouter: Selected POWER_TOOLS intent ({len(selected)} tools)")
+                return r._finalize_selected(
+                    selected,
+                    intent_domain="trading"
+                    if (r.SYMBOL_PATTERNS.search(q_clean) or r.PORTFOLIO_PATTERNS.search(q_clean))
+                    else "general",
+                )
+
         return None
 
     def route_trade_intent(self, q_clean: str) -> List[Dict[str, Any]]:

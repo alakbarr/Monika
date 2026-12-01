@@ -11,6 +11,7 @@ Monika/
 │       │   │   ├── chat/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _coordinator_response_verifier.py
+│       │   │   │   ├── _interactive_prompt_blocks.py
 │       │   │   │   ├── _tier_deep_research.py
 │       │   │   │   ├── action_execution.py
 │       │   │   │   ├── action_state.py
@@ -2855,6 +2856,7 @@ Monika/
 │   │   │   │   │   └── test_runtime_lifecycle.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   ├── test_phase1_grounding_and_streaming.py
+│   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
@@ -4152,4 +4154,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3679
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3681

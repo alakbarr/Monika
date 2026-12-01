@@ -185,11 +185,23 @@ class DocxReportGenerator:
         disc_p.runs[0].font.italic = True
         disc_p.runs[0].font.color.rgb = RGBColor(120, 120, 120)
 
-        # Save File
+        # Save File (locked to output_dir with flat basename & .docx extension allowlist)
         if not filename:
             timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
             filename = f"monika_performance_report_{timestamp}.docx"
-        filepath = os.path.join(self.output_dir, filename)
-        doc.save(filepath)
-        logger.info(f"Docx report successfully saved to {filepath}")
-        return os.path.abspath(filepath)
+        safe_name = os.path.basename(str(filename).strip())
+        if not safe_name or safe_name in (".", "..") or safe_name != str(filename).strip():
+            raise ValueError(f"Invalid report filename (path traversal rejected): {filename!r}")
+        if not safe_name.lower().endswith(".docx"):
+            raise ValueError(f"Invalid report extension (must be .docx): {safe_name!r}")
+        from pathlib import Path
+        from monika.core.security.terminal_guard import assert_safe_write_path
+
+        base_dir = Path(self.output_dir).resolve()
+        target_path = (base_dir / safe_name).resolve()
+        if not target_path.is_relative_to(base_dir):
+            raise ValueError(f"Report path escapes output directory: {target_path}")
+        assert_safe_write_path(str(target_path))
+        doc.save(str(target_path))
+        logger.info(f"Docx report successfully saved to {target_path}")
+        return str(target_path)

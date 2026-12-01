@@ -24,6 +24,9 @@ from monika.core.security.terminal_guard import (
 logger = logging.getLogger("TradingAgent.Agent.Harness.PathPolicy")
 
 
+_ALLOWED_DELIVERABLE_EXTENSIONS = frozenset({".md", ".txt", ".csv", ".json", ".docx", ".xlsx", ".pptx", ".pdf"})
+
+
 class PathPolicy:
     """Validates filesystem path targets for tools."""
 
@@ -35,7 +38,7 @@ class PathPolicy:
         if tool_name == "apply_file_patch":
             patch_text = str(arguments.get("patch_text") or "")
             if not patch_text.strip():
-                return []
+                raise SecurityViolationError("apply_file_patch requires non-empty patch_text.")
             try:
                 from monika.application.analysis.tools.file_patch_engine import V4APatchParser
 
@@ -45,9 +48,15 @@ class PathPolicy:
                         extracted.append(str(op.path))
                     if op.new_path:
                         extracted.append(str(op.new_path))
+                if not extracted:
+                    raise SecurityViolationError("apply_file_patch parsed zero target file paths (fail-closed).")
                 return extracted
-            except Exception:
-                return []
+            except SecurityViolationError:
+                raise
+            except Exception as exc:
+                raise SecurityViolationError(
+                    f"Malformed apply_file_patch payload rejected (fail-closed): {exc}"
+                ) from exc
         raw_path = (
             arguments.get("path")
             or arguments.get("Path")
@@ -66,7 +75,7 @@ class PathPolicy:
         arguments: Dict[str, Any],
         guard_context: Mapping[str, Any],
     ) -> bool:
-        """Allow deliverable writes under reports/, deliverables/, or data/reports/ when not running in cron."""
+        """Allow non-executable deliverable writes under reports/, deliverables/, or data/reports/ outside cron."""
         if (
             bool(guard_context.get("autonomous_cron"))
             or bool(guard_context.get("is_cron"))
@@ -75,7 +84,10 @@ class PathPolicy:
         ):
             return False
 
-        target_paths = cls.extract_target_paths(tool_name, arguments)
+        try:
+            target_paths = cls.extract_target_paths(tool_name, arguments)
+        except SecurityViolationError:
+            return False
         if not target_paths:
             return False
 
@@ -96,6 +108,8 @@ class PathPolicy:
             except SecurityViolationError:
                 return False
             resolved = Path(resolved_str).resolve()
+            if resolved.suffix.lower() not in _ALLOWED_DELIVERABLE_EXTENSIONS:
+                return False
             matched_deliverable = False
             for base_root in seen_roots:
                 try:

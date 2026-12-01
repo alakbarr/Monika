@@ -116,7 +116,7 @@ async def handle_query_database_sql(
     args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Dict[str, Any]:
     """Execute a read-only SELECT SQL query with strict bounds and SQL injection/DDL protection. Admin only."""
-    if executor is not None and not getattr(executor, "is_admin", False):
+    if not getattr(executor, "is_admin", False):
         return {
             "status": "error",
             "error": "Akses Ditolak: Query database SQL hanya diizinkan untuk Admin.",
@@ -202,7 +202,7 @@ async def handle_backup_database(
     args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Dict[str, Any]:
     """Trigger an on-demand PostgreSQL database backup via pg_dump. Admin only."""
-    if executor is not None and not getattr(executor, "is_admin", False):
+    if not getattr(executor, "is_admin", False):
         return {
             "status": "error",
             "error": "Akses Ditolak: Backup database hanya diizinkan untuk Admin.",

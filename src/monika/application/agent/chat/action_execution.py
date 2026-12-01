@@ -405,6 +405,8 @@ class ActionExecutionComponent(_ChatAgentBase):
                 return f"[ERROR] Failed to set trailing stop: {res.get('error') or res.get('message')}"
 
         elif action.action_type == "update_config":
+            if not getattr(self, "is_admin", False):
+                return "[GAGAL] Akses Ditolak: Perubahan konfigurasi hanya diizinkan untuk Admin."
             key = params.get("key") or params.get("parameter")
             value = params.get("value")
             if not key or value is None:
@@ -499,6 +501,70 @@ class ActionExecutionComponent(_ChatAgentBase):
                 executor = ToolExecutor(session, settings=self.settings)
                 res = await executor.execute(tool_name, tool_args)
                 return f"[FILE WRITE OUTPUT]\n{res}"
+
+        elif action.action_type == "hitl_tool_execution":
+            if not getattr(self, "is_admin", False):
+                return "[GAGAL] Akses Ditolak: Eksekusi tool terproteksi hanya diizinkan untuk Admin."
+            from monika.application.analysis.tools.tool_executor import ToolExecutor
+            from monika.core.security.terminal_guard import (
+                SecurityViolationError,
+                assert_safe_write_path,
+                is_hardline_blocked_command,
+            )
+            from monika.core.security.tool_classification import HITL_TOOL_EXECUTION_ALLOWLIST
+
+            tool_name = str(params.get("tool_name") or "").strip().lower()
+            tool_args = params.get("args") or {}
+            if tool_name not in HITL_TOOL_EXECUTION_ALLOWLIST:
+                return f"[ERROR] Tool '{tool_name}' tidak termasuk dalam allowlist HITL execution."
+            if not isinstance(tool_args, dict):
+                return "[ERROR] HITL tool execution args must be an object."
+
+            if tool_name == "terminal_interactive_send":
+                raw_input = str(tool_args.get("input_text") or "")
+                blocked, reason = is_hardline_blocked_command(raw_input)
+                if blocked:
+                    return f"[GAGAL] Diblokir oleh TerminalGuard: {reason}"
+                sid = str(tool_args.get("session_id") or "default")
+                buffers: Dict[str, str] = getattr(self, "_pty_stdin_buffers", {})
+                if not isinstance(buffers, dict):
+                    buffers = {}
+                accumulated = (buffers.get(sid, "") + raw_input)[-4096:]
+                blocked_acc, reason_acc = is_hardline_blocked_command(accumulated)
+                if blocked_acc:
+                    buffers[sid] = ""
+                    self._pty_stdin_buffers = buffers
+                    return f"[GAGAL] Diblokir oleh TerminalGuard (akumulasi stdin): {reason_acc}"
+                if tool_args.get("submit", True) or "\n" in raw_input or "\r" in raw_input:
+                    buffers[sid] = ""
+                else:
+                    buffers[sid] = accumulated
+                self._pty_stdin_buffers = buffers
+            elif tool_name in (
+                "terminal_interactive_open",
+                "terminal_interactive_signal",
+                "terminal_interactive_close",
+            ):
+                sid = str(tool_args.get("session_id") or "")
+                if tool_name == "terminal_interactive_close" and sid:
+                    buffers_close: Dict[str, str] = getattr(self, "_pty_stdin_buffers", {})
+                    if isinstance(buffers_close, dict):
+                        buffers_close.pop(sid, None)
+            elif tool_name in ("save_script", "create_skill"):
+                raw_name = str(
+                    tool_args.get("filename") or tool_args.get("name") or tool_args.get("path") or ""
+                ).strip()
+                if raw_name:
+                    try:
+                        assert_safe_write_path(raw_name)
+                    except SecurityViolationError as sec_err:
+                        return f"[GAGAL] Path tidak diizinkan oleh SafetyFortress: {sec_err}"
+
+            async with get_session() as session:
+                executor = ToolExecutor(session, settings=self.settings)
+                executor.is_admin = True
+                res = await executor.execute(tool_name, tool_args)
+                return f"[HITL TOOL OUTPUT]\n{res}"
 
         elif action.action_type == "exit_plan_mode":
             if not getattr(self, "is_admin", False):

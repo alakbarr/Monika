@@ -337,12 +337,51 @@ async def handle_delegate_task(
         live_writer.emit_event("thought", "Beginning task execution in isolated environment")
 
         resolved_task_role, resolved_domain, toolset_name = _resolve_delegate_role_profile(params.role)
-        scoped_tools = [
-            t
-            for t in unified_tool_registry.get_toolset(toolset_name, format="openai")
-            if not is_broker_write_tool(str((t.get("function") or {}).get("name", t.get("name", ""))))
-            and (current_depth + 1 < coordinator.max_depth or (t.get("function") or {}).get("name") != "delegate_task")
-        ]
+        toolset_names = (
+            ("TRADING", "RESEARCH")
+            if toolset_name in ("TRADING", "RESEARCH") and resolved_domain in ("trading", "research")
+            else (toolset_name,)
+        )
+        is_chat_parent = bool(
+            (
+                isinstance(context, dict)
+                and (context.get("interactive_chat") or str(context.get("task_role", "")).startswith("chat_"))
+            )
+            or (
+                context is not None
+                and not isinstance(context, dict)
+                and bool(getattr(context, "interactive_chat", False))
+            )
+        )
+        from monika.core.security.tool_classification import (
+            FILE_WRITE_TOOLS,
+            HITL_TOOL_EXECUTION_ALLOWLIST,
+            MUTATING_ACTIONS_MAP,
+            is_mutating_mcp_tool,
+        )
+
+        raw_scoped: list[Dict[str, Any]] = []
+        seen_tool_names: set[str] = set()
+        for ts_name in toolset_names:
+            for t in unified_tool_registry.get_toolset(ts_name, format="openai"):
+                t_name = str((t.get("function") or {}).get("name", t.get("name", ""))).strip()
+                if not t_name or t_name in seen_tool_names:
+                    continue
+                if is_broker_write_tool(t_name):
+                    continue
+                if current_depth + 1 >= coordinator.max_depth and t_name == "delegate_task":
+                    continue
+                if is_chat_parent and (
+                    t_name in FILE_WRITE_TOOLS
+                    or t_name in MUTATING_ACTIONS_MAP
+                    or t_name in HITL_TOOL_EXECUTION_ALLOWLIST
+                    or t_name in ("terminal", "computer_use", "execute_code", "execute_analysis_code")
+                    or is_mutating_mcp_tool(t_name)
+                ):
+                    continue
+                seen_tool_names.add(t_name)
+                raw_scoped.append(t)
+        scoped_tools = raw_scoped
         injected_executor = (
             context.get("tool_executor")
             if isinstance(context, dict)
@@ -378,7 +417,7 @@ async def handle_delegate_task(
         )
 
         # Execute using unified SubagentWorker -> UnifiedAgentLoop + SubagentCoordinator
-        spec_metadata: Dict[str, Any] = {}
+        spec_metadata: Dict[str, Any] = {"is_subagent": True, "interactive_chat_parent": is_chat_parent}
         if worktree_path is not None:
             spec_metadata["workspace_cwd"] = str(worktree_path)
         spec = SubagentSpec(
@@ -425,7 +464,7 @@ async def handle_delegate_task(
             diff_summary = worktree_mgr.get_diff()
             land_fn = getattr(worktree_mgr, "land_changes", None)
             if diff_summary.strip() and callable(land_fn):
-                landed = land_fn(apply=is_success)
+                landed = land_fn(apply=(is_success and not is_chat_parent))
                 if isinstance(landed, dict):
                     landing_info = landed
 

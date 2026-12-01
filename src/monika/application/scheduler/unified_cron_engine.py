@@ -443,7 +443,12 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                     elif "research" in role:
                         domain_profile = "research"
                     else:
-                        domain_profile = "trading"
+                        has_market_signal = bool(
+                            ChatToolRouter.SYMBOL_PATTERNS.search(job.prompt)
+                            or ChatToolRouter.MACRO_PATTERNS.search(job.prompt)
+                            or ChatToolRouter.PORTFOLIO_PATTERNS.search(job.prompt)
+                        )
+                        domain_profile = "trading" if has_market_signal else "general"
 
                     settings = load_settings()
                     try:
@@ -482,6 +487,10 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                     cron_messages = compiled.apply_to_messages([], task_text=job.prompt)
 
                     async def _run_agent() -> str:
+                        from monika.application.agent.harness._grounding_provenance import (
+                            audit_grounding_and_coverage,
+                        )
+
                         async with research_store.open_tx() as db_session:
                             db_tx: Any = db_session
                             tool_exec = ToolExecutor(db_tx, settings=settings, model_name=model_str or None)
@@ -508,9 +517,50 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                                 tools=safe_tools,
                                 stage_name=f"cron_{domain_profile}",
                             )
-                        if not loop_res.get("success", False):
-                            raise RuntimeError(str(loop_res.get("error") or "cron agent execution failed"))
-                        return str(loop_res.get("final_text") or "")
+                        is_ok = (
+                            bool(loop_res.get("success", False))
+                            if isinstance(loop_res, dict)
+                            else bool(getattr(loop_res, "success", False))
+                        )
+                        err_val = (
+                            loop_res.get("error") if isinstance(loop_res, dict) else getattr(loop_res, "error", None)
+                        )
+                        final_text = str(
+                            (
+                                loop_res.get("final_text")
+                                if isinstance(loop_res, dict)
+                                else getattr(loop_res, "final_text", "")
+                            )
+                            or ""
+                        )
+                        if not is_ok:
+                            raise RuntimeError(str(err_val or "cron agent execution failed"))
+
+                        tool_evidence = (
+                            loop_res.get("tool_evidence")
+                            if isinstance(loop_res, dict)
+                            else getattr(loop_res, "tool_evidence", None)
+                        )
+                        tool_calls = (
+                            int(loop_res.get("tool_calls_made", 0) or 0)
+                            if isinstance(loop_res, dict)
+                            else int(getattr(loop_res, "tool_calls_made", 0) or 0)
+                        )
+                        audit = audit_grounding_and_coverage(
+                            user_query=job.prompt,
+                            reply_text=final_text,
+                            tool_evidence=list(tool_evidence) if isinstance(tool_evidence, list) else [],
+                            tool_calls_made=tool_calls,
+                        )
+                        if not audit.passed:
+                            logger.warning(
+                                f"[UnifiedCronEngine] Grounding audit blocked delivery for '{job.job_id}': {audit.reason}"
+                            )
+                            return (
+                                f"[SKIPPED - UNVERIFIED DATA] Cron job '{job.name or job.job_id}' aborted delivery "
+                                f"because market figures could not be verified from live runtime tools ({audit.reason})."
+                            )
+                        return final_text
 
                     execution_output = run_coro_sync(_run_agent(), self._loop, timeout=job.timeout_seconds)
                 except Exception as agent_err:

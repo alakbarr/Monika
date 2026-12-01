@@ -118,7 +118,7 @@ def update_post_execution_tracking(
 
 
 def _apply_dynamic_load_tool_category(harness: Any, c_name: str, res_obj: Any, active_tools: List[dict]) -> Any:
-    if c_name != "load_tool_category":
+    if c_name not in ("load_tool_category", "describe_tool"):
         return res_obj
     if isinstance(res_obj, str):
         try:
@@ -126,8 +126,27 @@ def _apply_dynamic_load_tool_category(harness: Any, c_name: str, res_obj: Any, a
         except ValueError, TypeError:
             return None
     if isinstance(res_obj, dict):
-        new_schemas = res_obj.get("schemas", [])
+        new_schemas = res_obj.get("schemas")
+        if new_schemas is None and isinstance(res_obj.get("tool"), dict):
+            new_schemas = [res_obj["tool"]]
         if isinstance(new_schemas, list):
+            from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+            from monika.core.security.tool_classification import is_autonomous_cron_safe_tool
+
+            loaded_cat = str(res_obj.get("category") or "DYNAMIC")
+            task_role = getattr(harness, "task_role", None)
+            allowed = DynamicToolLoader.filter_loaded_tools_for_role(task_role, loaded_cat, new_schemas)
+            guard_ctx = getattr(harness, "guard_context", None) or {}
+            if bool(guard_ctx.get("autonomous_cron")) or bool(guard_ctx.get("is_cron")):
+                allowed = [
+                    sch
+                    for sch in allowed
+                    if isinstance(sch, dict) and is_autonomous_cron_safe_tool(DynamicToolLoader.schema_tool_name(sch))
+                ]
+            if not allowed:
+                res_obj["activated"] = False
+                res_obj["reason"] = "ROLE_CAPABILITY_DENIED"
+                return res_obj
             existing_names = {str(t.get("name", "")) for t in active_tools}
             harness_cfg = (harness.settings or {}).get("harness", {})
             preserve_prefix = bool(
@@ -135,7 +154,7 @@ def _apply_dynamic_load_tool_category(harness: Any, c_name: str, res_obj: Any, a
             )
             if preserve_prefix:
                 newly_added = []
-                for sch in new_schemas:
+                for sch in allowed:
                     if isinstance(sch, dict) and str(sch.get("name", "")) not in existing_names:
                         sch_copy = dict(sch)
                         sch_copy.setdefault("defer_loading", True)
@@ -144,11 +163,12 @@ def _apply_dynamic_load_tool_category(harness: Any, c_name: str, res_obj: Any, a
                 newly_added.sort(key=lambda t: str(t.get("name", "")))
                 active_tools.extend(newly_added)
             else:
-                for sch in new_schemas:
+                for sch in allowed:
                     if isinstance(sch, dict) and str(sch.get("name", "")) not in existing_names:
                         active_tools.append(dict(sch))
                         existing_names.add(str(sch.get("name", "")))
                 active_tools.sort(key=lambda t: str(t.get("name", "")))
+            res_obj["activated"] = True
     return res_obj
 
 

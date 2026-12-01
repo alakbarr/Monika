@@ -3771,6 +3771,11 @@ harness:
       max_wall_clock_seconds: 120.0
       require_quantitative_grounding: false
       require_deliverable_files: false
+    general:
+      max_turn_cost_usd: 0.75
+      max_wall_clock_seconds: 180.0
+      require_quantitative_grounding: false
+      require_deliverable_files: false
     subagent:
       max_turn_cost_usd: 1.00
       max_wall_clock_seconds: 180.0

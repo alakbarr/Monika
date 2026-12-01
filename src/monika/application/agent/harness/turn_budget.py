@@ -34,6 +34,7 @@ _DOMAIN_BUDGET_FALLBACKS: Dict[str, tuple[Optional[float], Optional[float]]] = {
     "research": (2.00, 300.0),
     "cua": (2.00, 300.0),
     "chat": (1.00, 120.0),
+    "general": (0.75, 180.0),
     "subagent": (1.00, 180.0),
 }
 

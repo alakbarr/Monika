@@ -22,16 +22,20 @@ from monika.application.analysis.tools.tools_definitions import (
 
 logger = logging.getLogger("TradingAgent.ToolRegistry")
 
+from monika.core.security.tool_classification import ToolCategory, normalize_tool_category
+
+_CANONICAL_CATEGORY_ENUM: List[str] = [c.value for c in ToolCategory]
+
 LOAD_TOOL_CATEGORY_TOOL = _tool(
     name="load_tool_category",
     description=(
         "Dynamically loads full parameter schemas for a specialized tool category into your active context. "
-        "Available categories: 'MACRO', 'TECHNICAL', 'SENTIMENT', 'EXECUTION', 'POSITION', 'KNOWLEDGE'."
+        f"Available categories: {', '.join(repr(c) for c in _CANONICAL_CATEGORY_ENUM)}."
     ),
     properties={
         "category": {
             "type": "string",
-            "enum": ["MACRO", "TECHNICAL", "SENTIMENT", "EXECUTION", "POSITION", "KNOWLEDGE"],
+            "enum": list(_CANONICAL_CATEGORY_ENUM),
             "description": "Category of tools to load into active session schema.",
         }
     },
@@ -161,11 +165,29 @@ class ProgressiveToolRegistry:
             "calculate_position_size",
         ],
         "CODING": ["execute_code", "apply_file_patch", "patch", "lsp_query", "run_python_script"],
-        "SHELL": ["terminal", "process_manage", "terminal_interactive_start", "terminal_interactive_read"],
+        "SHELL": [
+            "terminal",
+            "process_manage",
+            "terminal_interactive_open",
+            "terminal_interactive_send",
+            "terminal_interactive_read",
+            "terminal_interactive_signal",
+            "terminal_interactive_close",
+        ],
         "FILESYSTEM": ["read_file", "write_file", "patch", "search_files", "list_dir"],
         "CUA": ["computer_use"],
-        "BROWSER": ["browser_navigate", "browser_snapshot", "browser_click", "browser_type"],
+        "BROWSER": [
+            "browser",
+            "browser_session_navigate",
+            "browser_session_snapshot",
+            "browser_session_click",
+            "browser_session_type",
+            "browser_session_close",
+        ],
         "WEB": ["web_search", "read_url", "browser"],
+        "MULTI_AGENT": ["delegate_task", "delegate_specialist_analysis"],
+        "INTERACTIVE": ["clarify_with_user"],
+        "TASK_MANAGEMENT": ["manage_cron", "todo_write"],
     }
 
     def __init__(self, tools_list: Optional[List[Dict[str, Any]]] = None):
@@ -219,10 +241,13 @@ class ProgressiveToolRegistry:
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
-            for entry in unified_tool_registry.list_entries(only_available=False):
+            for entry in unified_tool_registry.list_tools(only_available=False):
                 if entry.name not in candidates:
                     candidates[entry.name] = entry.get_anthropic_schema()
-                    tool_to_cat.setdefault(entry.name, (entry.category or "GENERAL").upper())
+                    tool_to_cat.setdefault(
+                        entry.name,
+                        normalize_tool_category(entry.category or "GENERAL", tool_name=entry.name),
+                    )
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -378,7 +403,7 @@ class ProgressiveToolRegistry:
                 "EXECUTION": ("EXECUTION", "TRADING"),
             }
             target_cats = set(expanded_cats) | set(extra_map.get(canon_cat, ()))
-            for entry in unified_tool_registry.list_entries(only_available=False):
+            for entry in unified_tool_registry.list_tools(only_available=False):
                 entry_cat = (entry.category or "").upper()
                 if (
                     entry_cat in target_cats or normalize_tool_category(entry_cat) == canon_cat

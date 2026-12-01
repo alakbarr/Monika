@@ -54,6 +54,13 @@ def _default_domain_budgets() -> dict[str, DomainBudgetConfig]:
             require_quantitative_grounding=False,
             require_deliverable_files=False,
         ),
+        "general": DomainBudgetConfig(
+            max_turn_cost_usd=0.75,
+            max_wall_clock_seconds=180.0,
+            max_data_age_seconds=None,
+            require_quantitative_grounding=False,
+            require_deliverable_files=False,
+        ),
         "subagent": DomainBudgetConfig(
             max_turn_cost_usd=1.00,
             max_wall_clock_seconds=180.0,

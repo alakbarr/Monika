@@ -34,6 +34,7 @@ class ToolCategory(str, Enum):
 TOOL_CATEGORY_ALIASES: Dict[str, str] = {
     "DEVELOPMENT": ToolCategory.CODING.value,
     "COMPUTATION": ToolCategory.CODING.value,
+    "BENCHMARK": ToolCategory.CODING.value,
     "SYSTEM": ToolCategory.SHELL.value,
     "SYSTEM_AUTOMATION": ToolCategory.CUA.value,
     "RESEARCH": ToolCategory.WEB.value,
@@ -41,9 +42,16 @@ TOOL_CATEGORY_ALIASES: Dict[str, str] = {
     "MARKET_DATA": ToolCategory.TECHNICAL.value,
     "ANALYSIS": ToolCategory.TECHNICAL.value,
     "TRADING_HOURS": ToolCategory.TECHNICAL.value,
+    "SMC": ToolCategory.TECHNICAL.value,
+    "QUANT": ToolCategory.TECHNICAL.value,
+    "SCREENING": ToolCategory.TECHNICAL.value,
+    "NEWS": ToolCategory.SENTIMENT.value,
     "RISK": ToolCategory.POSITION.value,
     "INTEL": ToolCategory.POSITION.value,
     "REPORTING": ToolCategory.POSITION.value,
+    "TRADE_INTEL": ToolCategory.POSITION.value,
+    "ANALYTICS": ToolCategory.POSITION.value,
+    "DATABASE": ToolCategory.POSITION.value,
     "KNOWLEDGE": ToolCategory.MEMORY.value,
     "TRADING": ToolCategory.EXECUTION.value,
     "GEOPOLITICAL": ToolCategory.MACRO.value,
@@ -63,6 +71,7 @@ CORE_META_TOOLS: FrozenSet[str] = frozenset(
         "present_deliverables",
         "ask_question",
         "clarify",
+        "clarify_with_user",
         "enter_plan_mode",
         "propose_plan",
         "exit_plan_mode",
@@ -159,8 +168,64 @@ PROTECTED_FINANCIAL_TOOLS: FrozenSet[str] = frozenset(
         "cancel_order",
         "emergency_stop",
         "kill",
+        "modify_sl_tp",
+        "bulk_breakeven",
+        "secure_positions",
+        "close_paper_trade",
+        "modify_paper_sl_tp",
+        "update_config_parameter",
+        "restart_mt5_service",
     }
 )
+
+HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
+    {
+        "terminal_interactive_open",
+        "terminal_interactive_send",
+        "terminal_interactive_signal",
+        "terminal_interactive_close",
+        "browser_session_click",
+        "browser_session_type",
+        "process_manage",
+        "save_script",
+        "create_skill",
+        "backup_database",
+        "manage_cron",
+        "schedule_cron_job",
+    }
+)
+
+
+def classify_extended_hitl_tool(
+    tool_name: str,
+    arguments: Optional[Dict[str, Any]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Classify extended stateful/mutating tools requiring HITL operator confirmation."""
+    clean = (tool_name or "").strip().lower()
+    args = arguments if isinstance(arguments, dict) else {}
+    if clean in (
+        "terminal_interactive_open",
+        "terminal_interactive_send",
+        "terminal_interactive_signal",
+        "terminal_interactive_close",
+    ):
+        return "hitl_tool_execution", f"Interactive PTY action '{clean}'"
+    if clean in ("browser_session_click", "browser_session_type"):
+        return "hitl_tool_execution", f"Mutating browser session action '{clean}'"
+    if clean == "process_manage":
+        act = str(args.get("action") or "").strip().lower()
+        if act in ("kill", "terminate", "stop"):
+            return "hitl_tool_execution", f"Process management mutation '{act}'"
+        return None, None
+    if clean in ("save_script", "create_skill", "backup_database"):
+        return "hitl_tool_execution", f"Protected admin/workspace action '{clean}'"
+    if clean in ("manage_cron", "schedule_cron_job"):
+        act = str(args.get("action") or "").strip().lower()
+        if act in ("add", "remove", "clear"):
+            return "hitl_tool_execution", f"Cron schedule mutation '{act}'"
+        return None, None
+    return None, None
+
 
 PTC_ALLOWED_CAPABILITIES: FrozenSet[ToolCapability] = frozenset(
     {

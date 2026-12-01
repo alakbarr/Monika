@@ -204,6 +204,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
 
         normalized_domain = (domain_profile or "trading").strip().lower()
         plan_mode = task_role == "plan_architect"
+        cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
         guard_context: Dict[str, Any] = {
             "allow_broker_write": False,
             "domain_profile": normalized_domain,
@@ -211,6 +212,10 @@ class ExecutionTiersComponent(_ChatAgentBase):
             "is_plan_mode": plan_mode,
             "plan_mode": plan_mode,
             "interactive_chat": True,
+            "hitl_interceptor_active": bool(getattr(tool_executor, "_monika_hitl_instrumented", False)),
+            "allow_unprompted_screenshot": bool(
+                cua_cfg.get("allow_unprompted_screenshot", False) if isinstance(cua_cfg, dict) else False
+            ),
             "user_id": str(getattr(self, "user_id", "")),
             "is_admin": bool(getattr(self, "is_admin", False)),
         }
@@ -490,6 +495,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
                         prepared_sys, prepared_user = self._prepare_cache_invariant_prompt(system_prompt, str(message))
                     else:
                         prepared_sys, prepared_user = system_prompt, str(message)
+                    cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
                     loop = UnifiedAgentLoop(
                         llm_client=client,
                         tool_executor=tool_executor,
@@ -504,6 +510,12 @@ class ExecutionTiersComponent(_ChatAgentBase):
                             "domain_profile": normalized_domain,
                             "task_role": task_role or "",
                             "interactive_chat": True,
+                            "hitl_interceptor_active": bool(getattr(tool_executor, "_monika_hitl_instrumented", False)),
+                            "allow_unprompted_screenshot": bool(
+                                cua_cfg.get("allow_unprompted_screenshot", False)
+                                if isinstance(cua_cfg, dict)
+                                else False
+                            ),
                             "is_admin": bool(getattr(self, "is_admin", False)),
                         },
                     )

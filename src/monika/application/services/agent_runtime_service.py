@@ -274,6 +274,12 @@ class AgentRuntimeFacade:
                     "allow_broker_write": False,
                     "gateway_api": True,
                     "interactive_chat": True,
+                    "hitl_interceptor_active": bool(getattr(tool_exec, "_monika_hitl_instrumented", False)),
+                    "allow_unprompted_screenshot": bool(
+                        ((settings.get("cua") or {}) if isinstance(settings, dict) else {}).get(
+                            "allow_unprompted_screenshot", False
+                        )
+                    ),
                     "is_plan_mode": plan_mode,
                     "plan_mode": plan_mode,
                     "domain_profile": domain_profile,

@@ -34,6 +34,8 @@ from monika.core.security.terminal_guard import (
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
+    classify_extended_hitl_tool,
+    is_autonomous_cron_safe_tool,
     is_broker_write_tool,
     is_in_plan_mode,
     is_mutating_mcp_tool,
@@ -84,37 +86,45 @@ class ToolSafetyPolicy:
                 action_desc = f"Execute mutating terminal command: {cmd}"
         elif tool_name == "computer_use":
             gui_action = str((arguments or {}).get("action", "")).lower().strip()
-            if gui_action != "screenshot":
+            allow_unprompted = bool(guard_ctx.get("allow_unprompted_screenshot", False))
+            if gui_action != "screenshot" or (
+                (domain_profile == "chat" or guard_ctx.get("interactive_chat") is True) and not allow_unprompted
+            ):
                 action_type = "desktop_gui_action"
                 action_desc = f"Desktop GUI action '{gui_action}'"
         elif is_mutating_mcp_tool(tool_name):
             action_type = "mcp_write"
             action_desc = f"MCP write tool '{tool_name}'"
-        elif (
-            require_approval is True
-            or (
-                require_approval is None
-                and domain_profile == "chat"
-                and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
-            )
-            or (
-                tool_name == "exit_plan_mode"
-                and (
-                    guard_ctx.get("interactive_chat") is True
-                    or guard_ctx.get("gateway_api") is True
-                    or guard_ctx.get("require_operator_approval") is True
+        else:
+            ext_type, ext_desc = classify_extended_hitl_tool(tool_name, arguments)
+            if ext_type is not None:
+                action_type = ext_type
+                action_desc = ext_desc
+            elif (
+                require_approval is True
+                or (
+                    require_approval is None
+                    and domain_profile == "chat"
+                    and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
                 )
-            )
-        ):
-            if tool_name in FILE_WRITE_TOOLS:
-                action_type = "file_write"
-                action_desc = f"File write tool '{tool_name}'"
-            elif tool_name == "exit_plan_mode":
-                action_type = "exit_plan_mode"
-                action_desc = "Exit Plan Mode and enable workspace mutations"
-            elif tool_name in MUTATING_ACTIONS_MAP:
-                action_type = MUTATING_ACTIONS_MAP[tool_name]
-                action_desc = f"Mutating tool '{tool_name}' ({action_type})"
+                or (
+                    tool_name == "exit_plan_mode"
+                    and (
+                        guard_ctx.get("interactive_chat") is True
+                        or guard_ctx.get("gateway_api") is True
+                        or guard_ctx.get("require_operator_approval") is True
+                    )
+                )
+            ):
+                if tool_name in FILE_WRITE_TOOLS:
+                    action_type = "file_write"
+                    action_desc = f"File write tool '{tool_name}'"
+                elif tool_name == "exit_plan_mode":
+                    action_type = "exit_plan_mode"
+                    action_desc = "Exit Plan Mode and enable workspace mutations"
+                elif tool_name in MUTATING_ACTIONS_MAP:
+                    action_type = MUTATING_ACTIONS_MAP[tool_name]
+                    action_desc = f"Mutating tool '{tool_name}' ({action_type})"
 
         return action_type, action_desc
 
@@ -220,10 +230,95 @@ class ToolSafetyPolicy:
         effective_guard_ctx: Dict[str, Any] = dict(guard_context or {})
         t_lower = (tool_name or "").strip().lower()
         scoped_deliverable_allowed = False
-        is_interactive_proposal = (
-            tool_name == "propose_action"
+        is_cron_ctx = (
+            bool(effective_guard_ctx.get("autonomous_cron"))
+            or bool(effective_guard_ctx.get("is_cron"))
+            or "cron" in str(effective_guard_ctx.get("trigger_source") or "").strip().lower()
+        )
+        if is_cron_ctx and not is_autonomous_cron_safe_tool(tool_name):
+            return _blocked_outcome(
+                call_id,
+                tool_name,
+                {
+                    "status": "blocked_by_safety_fortress",
+                    "error": f"Tool '{tool_name}' is forbidden in unattended autonomous cron execution.",
+                },
+                "ROLE_CAPABILITY_DENIED",
+            )
+
+        if tool_name == "terminal":
+            cmd = str((arguments or {}).get("command", "")).strip()
+            blocked, reason = is_hardline_blocked_command(cmd)
+            if blocked:
+                return _blocked_outcome(
+                    call_id,
+                    tool_name,
+                    {"status": "blocked_by_safety_fortress", "error": reason},
+                    "SECURITY_BLOCKLIST",
+                )
+        elif tool_name == "terminal_interactive_send":
+            raw_stdin = str((arguments or {}).get("input_text", ""))
+            blocked, reason = is_hardline_blocked_command(raw_stdin)
+            if blocked:
+                return _blocked_outcome(
+                    call_id,
+                    tool_name,
+                    {"status": "blocked_by_safety_fortress", "error": reason},
+                    "SECURITY_BLOCKLIST",
+                )
+
+        if tool_name in FILE_WRITE_TOOLS or tool_name in ReadBeforeMutateGuard.MUTATION_TOOLS:
+            try:
+                write_targets = PathPolicy.extract_target_paths(tool_name, arguments)
+            except SecurityViolationError as sec_err:
+                return _blocked_outcome(
+                    call_id,
+                    tool_name,
+                    {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
+                    "SECURITY_PATH_VIOLATION",
+                )
+            for tp in write_targets:
+                try:
+                    assert_safe_write_path(tp)
+                except SecurityViolationError as sec_err:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
+                        "SECURITY_PATH_VIOLATION",
+                    )
+
+        if tool_name in ReadBeforeMutateGuard.READ_TOOLS:
+            try:
+                read_targets = PathPolicy.extract_target_paths(tool_name, arguments)
+            except SecurityViolationError as sec_err:
+                return _blocked_outcome(
+                    call_id,
+                    tool_name,
+                    {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
+                    "SECURITY_PATH_VIOLATION",
+                )
+            for tp in read_targets:
+                try:
+                    assert_safe_read_path(tp)
+                except SecurityViolationError as sec_err:
+                    return _blocked_outcome(
+                        call_id,
+                        tool_name,
+                        {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
+                        "SECURITY_PATH_VIOLATION",
+                    )
+
+        in_plan_mode = is_in_plan_mode(effective_guard_ctx) is True
+        hitl_interceptor_active = bool(
+            effective_guard_ctx.get("hitl_interceptor_active") is True
             and effective_guard_ctx.get("interactive_chat") is True
-            and is_in_plan_mode(effective_guard_ctx) is not True
+            and not is_cron_ctx
+            and not effective_guard_ctx.get("is_subagent")
+            and not in_plan_mode
+        )
+        is_interactive_proposal = (
+            tool_name == "propose_action" and effective_guard_ctx.get("interactive_chat") is True and not in_plan_mode
         )
 
         if task_role:
@@ -264,7 +359,7 @@ class ToolSafetyPolicy:
                         },
                         "ROLE_CAPABILITY_DENIED",
                     )
-                if t_lower == "computer_use" and not cap_profile.allow_cua:
+                if t_lower == "computer_use" and not cap_profile.allow_cua and not hitl_interceptor_active:
                     return _blocked_outcome(
                         call_id,
                         tool_name,
@@ -284,7 +379,7 @@ class ToolSafetyPolicy:
                             effective_guard_ctx,
                         )
                     )
-                    if not scoped_deliverable_allowed:
+                    if not scoped_deliverable_allowed and not hitl_interceptor_active:
                         return _blocked_outcome(
                             call_id,
                             tool_name,
@@ -295,7 +390,11 @@ class ToolSafetyPolicy:
                             },
                             "ROLE_CAPABILITY_DENIED",
                         )
-                if t_lower in MUTATING_ACTIONS_MAP and not cap_profile.allow_broker_write:
+                if (
+                    t_lower in MUTATING_ACTIONS_MAP
+                    and not cap_profile.allow_broker_write
+                    and not hitl_interceptor_active
+                ):
                     return _blocked_outcome(
                         call_id,
                         tool_name,
@@ -311,6 +410,7 @@ class ToolSafetyPolicy:
             effective_guard_ctx.get("allow_broker_write") is False
             and is_broker_write_tool(tool_name)
             and not is_interactive_proposal
+            and not (hitl_interceptor_active and t_lower in MUTATING_ACTIONS_MAP)
         ):
             return _blocked_outcome(
                 call_id,
@@ -323,40 +423,17 @@ class ToolSafetyPolicy:
                 "ROLE_CAPABILITY_DENIED",
             )
 
-        if tool_name == "terminal":
-            cmd = str((arguments or {}).get("command", "")).strip()
-            blocked, reason = is_hardline_blocked_command(cmd)
-            if blocked:
-                return _blocked_outcome(
-                    call_id,
-                    tool_name,
-                    {"status": "blocked_by_safety_fortress", "error": reason},
-                    "SECURITY_BLOCKLIST",
-                )
-
-        if tool_name in FILE_WRITE_TOOLS or tool_name in ReadBeforeMutateGuard.MUTATION_TOOLS:
-            for tp in PathPolicy.extract_target_paths(tool_name, arguments):
-                try:
-                    assert_safe_write_path(tp)
-                except SecurityViolationError as sec_err:
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
-                        {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
-                        "SECURITY_PATH_VIOLATION",
-                    )
-
-        if tool_name in ReadBeforeMutateGuard.READ_TOOLS:
-            for tp in PathPolicy.extract_target_paths(tool_name, arguments):
-                try:
-                    assert_safe_read_path(tp)
-                except SecurityViolationError as sec_err:
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
-                        {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
-                        "SECURITY_PATH_VIOLATION",
-                    )
+        if hitl_interceptor_active and effective_approval_cb is None and effective_require_approval is not False:
+            deferred_action_type, _ = cls.classify_action_type(
+                tool_name=tool_name,
+                arguments=arguments or {},
+                domain_profile=domain_profile,
+                require_approval=effective_require_approval,
+                guard_context=effective_guard_ctx,
+                scoped_deliverable_allowed=scoped_deliverable_allowed,
+            )
+            if deferred_action_type is not None:
+                return None
 
         return await cls.evaluate_gate(
             call_id=call_id,

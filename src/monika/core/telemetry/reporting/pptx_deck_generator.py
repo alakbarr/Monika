@@ -231,14 +231,26 @@ class PptxDeckGenerator:
         p_body.font.color.rgb = DARK_GRAY
         p_body.space_before = Pt(16)
 
-        # Save File
+        # Save File (locked to output_dir with flat basename & .pptx extension allowlist)
         if not filename:
             timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
             filename = f"monika_pitch_deck_{timestamp}.pptx"
-        filepath = os.path.join(self.output_dir, filename)
-        prs.save(filepath)
-        logger.info(f"Pptx pitch deck successfully saved to {filepath}")
-        return os.path.abspath(filepath)
+        safe_name = os.path.basename(str(filename).strip())
+        if not safe_name or safe_name in (".", "..") or safe_name != str(filename).strip():
+            raise ValueError(f"Invalid deck filename (path traversal rejected): {filename!r}")
+        if not safe_name.lower().endswith(".pptx"):
+            raise ValueError(f"Invalid deck extension (must be .pptx): {safe_name!r}")
+        from pathlib import Path
+        from monika.core.security.terminal_guard import assert_safe_write_path
+
+        base_dir = Path(self.output_dir).resolve()
+        target_path = (base_dir / safe_name).resolve()
+        if not target_path.is_relative_to(base_dir):
+            raise ValueError(f"Deck path escapes output directory: {target_path}")
+        assert_safe_write_path(str(target_path))
+        prs.save(str(target_path))
+        logger.info(f"Pptx pitch deck successfully saved to {target_path}")
+        return str(target_path)
 
     def _add_slide_header(self, slide, title_text, navy_color, gold_color):
         from pptx.dml.color import RGBColor

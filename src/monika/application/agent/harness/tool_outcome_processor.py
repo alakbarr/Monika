@@ -35,45 +35,91 @@ class ToolOutcomeProcessor:
         active_tool_name_set: Set[str],
         dynamic_tool_schemas: Dict[str, Dict[str, Any]],
         dynamic_promoted_lru: deque[str],
-    ) -> None:
+    ) -> Optional[str]:
+        from monika.core.security.tool_classification import is_autonomous_cron_safe_tool
+
         try:
             loaded_payload = json.loads(outcome.content)
-            new_schemas = loaded_payload.get("schemas") if isinstance(loaded_payload, dict) else None
-            loaded_cat = (
-                str(loaded_payload.get("category", "dynamic")) if isinstance(loaded_payload, dict) else "dynamic"
+            if not isinstance(loaded_payload, dict):
+                return None
+            new_schemas = loaded_payload.get("schemas")
+            if new_schemas is None and isinstance(loaded_payload.get("tool"), dict):
+                new_schemas = [loaded_payload["tool"]]
+            loaded_cat = str(loaded_payload.get("category", "dynamic"))
+            if not isinstance(new_schemas, list) or not new_schemas:
+                return None
+
+            allowed_schemas = harness._filter_loaded_tools_for_role(loaded_cat, new_schemas)
+            guard_ctx = getattr(harness, "guard_context", None) or {}
+            is_cron = (
+                bool(guard_ctx.get("autonomous_cron"))
+                or bool(guard_ctx.get("is_cron"))
+                or "cron" in str(guard_ctx.get("trigger_source") or "").strip().lower()
             )
-            if isinstance(new_schemas, list):
-                allowed_schemas = harness._filter_loaded_tools_for_role(loaded_cat, new_schemas)
-                newly_registered: List[Dict[str, Any]] = []
-                for s in allowed_schemas:
-                    if isinstance(s, dict):
-                        s_name = harness._schema_tool_name(s)
-                        if s_name and s_name not in active_tool_name_set:
-                            dynamic_tool_schemas[s_name] = s
-                            newly_registered.append(s)
-                if newly_registered:
-                    newly_registered.sort(key=lambda item: harness._schema_tool_name(item))
-                    native_additions = harness._promote_dynamic_tools_with_lru(
-                        active_tools,
-                        active_tool_name_set,
-                        newly_registered,
-                        dynamic_promoted_lru,
-                    )
-                    promoted_for_prompt = native_additions or newly_registered
-                    active_surface.append_event(
-                        event_type="user/message",
-                        message={
-                            "role": "user",
-                            "content": (
-                                f'<loaded_tool_schemas category="{loaded_cat}">\n'
-                                f"{json.dumps(promoted_for_prompt)}\n"
-                                "</loaded_tool_schemas>"
-                            ),
-                        },
-                        surface_op="append",
-                    )
+            if is_cron:
+                allowed_schemas = [
+                    s
+                    for s in allowed_schemas
+                    if isinstance(s, dict) and is_autonomous_cron_safe_tool(harness._schema_tool_name(s))
+                ]
+
+            if not allowed_schemas:
+                loaded_payload["activated"] = False
+                loaded_payload["reason"] = "ROLE_CAPABILITY_DENIED"
+                return json.dumps(loaded_payload)
+
+            already_active = False
+            newly_registered: List[Dict[str, Any]] = []
+            for s in allowed_schemas:
+                if isinstance(s, dict):
+                    s_name = harness._schema_tool_name(s)
+                    if not s_name:
+                        continue
+                    if s_name in active_tool_name_set:
+                        already_active = True
+                    else:
+                        newly_registered.append(s)
+
+            if not newly_registered:
+                if already_active:
+                    loaded_payload["activated"] = True
+                    return json.dumps(loaded_payload)
+                return None
+
+            newly_registered.sort(key=lambda item: harness._schema_tool_name(item))
+            native_additions = harness._promote_dynamic_tools_with_lru(
+                active_tools,
+                active_tool_name_set,
+                newly_registered,
+                dynamic_promoted_lru,
+            )
+            if not native_additions:
+                loaded_payload["activated"] = False
+                loaded_payload["reason"] = "CAPACITY_FULL"
+                return json.dumps(loaded_payload)
+
+            for added in native_additions:
+                s_name = harness._schema_tool_name(added)
+                if s_name:
+                    dynamic_tool_schemas[s_name] = added
+            loaded_payload["activated"] = True
+            loaded_payload["activated_tools"] = [harness._schema_tool_name(item) for item in native_additions]
+            active_surface.append_event(
+                event_type="user/message",
+                message={
+                    "role": "user",
+                    "content": (
+                        f'<loaded_tool_schemas category="{loaded_cat}">\n'
+                        f"{json.dumps(native_additions)}\n"
+                        "</loaded_tool_schemas>"
+                    ),
+                },
+                surface_op="append",
+            )
+            return json.dumps(loaded_payload)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
+            return None
 
     @classmethod
     def process_and_append_tool_outcomes(
@@ -100,6 +146,7 @@ class ToolOutcomeProcessor:
         turn_media_sources: List[str] = []
         for outcome in outcomes:
             tool_calls_made += 1
+            effective_content = outcome.content
             if outcome.is_error:
                 escalation_steps += 1
             else:
@@ -109,8 +156,8 @@ class ToolOutcomeProcessor:
                     dynamic_promoted_lru.append(outcome.name)
                 if outcome.name == mandatory_tool:
                     unpersisted_validation_failures.discard(outcome.name)
-                if outcome.name == "load_tool_category":
-                    cls.handle_dynamic_tool_load(
+                if outcome.name in ("load_tool_category", "describe_tool"):
+                    updated_payload = cls.handle_dynamic_tool_load(
                         harness,
                         outcome,
                         active_surface,
@@ -119,15 +166,17 @@ class ToolOutcomeProcessor:
                         dynamic_tool_schemas,
                         dynamic_promoted_lru,
                     )
+                    if updated_payload is not None:
+                        effective_content = updated_payload
             harness.stall_guard.record_call(
                 outcome.name,
-                outcome.content,
+                effective_content,
                 turn_idx=turns,
                 tool_args=call_args_by_id.get(outcome.call_id),
             )
             pruned_content = harness.general_tool_pruner.prune_by_tool_type(
                 outcome.name,
-                outcome.content,
+                effective_content,
                 max_chars=max_tool_result_chars,
             )
             if outcome.name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:

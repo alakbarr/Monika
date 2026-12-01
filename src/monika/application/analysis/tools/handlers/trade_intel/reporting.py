@@ -28,14 +28,40 @@ def _store() -> ToolTradeIntelStorePort:
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
+def _resolve_safe_report_path(
+    raw_filename: Optional[str],
+    *,
+    default_filename: str,
+    allowed_exts: tuple[str, ...],
+) -> tuple[str, str]:
+    """Resolve a flat, traversal-safe report path strictly inside the canonical reports directory."""
+    from monika.core.security.terminal_guard import assert_safe_write_path
+
+    data_root = os.environ.get("MONIKA_DATA_DIR")
+    reports_dir = (Path(data_root) / "reports") if data_root else Path("data/reports")
+    base_dir = reports_dir.resolve()
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    candidate = str(raw_filename or default_filename).strip()
+    safe_name = os.path.basename(candidate)
+    if not safe_name or safe_name in (".", "..") or safe_name != candidate:
+        raise ValueError(f"Invalid report filename (path traversal rejected): {candidate!r}")
+    if not any(safe_name.lower().endswith(ext) for ext in allowed_exts):
+        raise ValueError(f"Invalid report extension for '{safe_name}'; allowed: {allowed_exts}")
+
+    target_path = (base_dir / safe_name).resolve()
+    if not target_path.is_relative_to(base_dir):
+        raise ValueError(f"Report path escapes reports directory: {target_path}")
+    assert_safe_write_path(str(target_path))
+    return str(target_path), safe_name
+
+
 async def handle_export_trades_to_excel(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Exports trading history (live positions and paper trades) to an Excel (.xlsx) file."""
     import pandas as pd
 
-    out_dir = args.get("output_dir") or "data/exports"
-    os.makedirs(out_dir, exist_ok=True)
     limit = int(args.get("limit", 500))
 
     trade_rows = []
@@ -98,12 +124,14 @@ async def handle_export_trades_to_excel(
         return {"status": "empty", "message": "No closed trade records found to export."}
 
     df = pd.DataFrame(trade_rows)
-    filename = (
-        args.get("filename") or f"monika_trades_journal_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.xlsx"
-    )
-    filepath = os.path.join(out_dir, filename)
+    default_name = f"monika_trades_journal_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.xlsx"
 
     try:
+        abs_path, filename = _resolve_safe_report_path(
+            args.get("filename"),
+            default_filename=default_name,
+            allowed_exts=(".xlsx",),
+        )
         # Calculate Executive KPIs
         total_trades = len(df)
         wins = df[df["PnL ($)"] > 0]
@@ -130,11 +158,13 @@ async def handle_export_trades_to_excel(
             ]
         )
 
-        with pd.ExcelWriter(filepath, engine="openpyxl") as writer:
-            kpi_df.to_excel(writer, sheet_name="Executive_KPIs", index=False)
-            df.to_excel(writer, sheet_name="Trade_Journal", index=False)
+        def _write_excel() -> None:
+            with pd.ExcelWriter(abs_path, engine="openpyxl") as writer:
+                kpi_df.to_excel(writer, sheet_name="Executive_KPIs", index=False)
+                df.to_excel(writer, sheet_name="Trade_Journal", index=False)
 
-        abs_path = os.path.abspath(filepath)
+        await asyncio.to_thread(_write_excel)
+
         if executor and hasattr(executor, "add_pending_file"):
             executor.add_pending_file(
                 file_path=abs_path,
@@ -156,12 +186,12 @@ async def handle_export_trades_to_excel(
     "export_trades_to_excel",
     aliases=["export_excel", "generate_excel_journal"],
     category="REPORTING",
-    parallel_safe=True,
+    parallel_safe=False,
 )
 class ExportTradesToExcelHandler(ToolHandler):
     name = "export_trades_to_excel"
     category = "REPORTING"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_export_trades_to_excel(args, session=session, executor=executor, **kwargs)
@@ -201,13 +231,24 @@ async def handle_generate_docx_report(args: dict, session: Optional[Any] = None,
         "Ensure news event proximity filters continue to isolate high-impact FOMC/NFP releases.",
     ]
 
-    docx_gen = DocxReportGenerator(output_dir=args.get("output_dir", "data/reports"))
-    filepath = docx_gen.generate_report(
+    default_name = f"monika_performance_report_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.docx"
+    try:
+        safe_path, safe_name = _resolve_safe_report_path(
+            args.get("filename"),
+            default_filename=default_name,
+            allowed_exts=(".docx",),
+        )
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+
+    docx_gen = DocxReportGenerator(output_dir=str(Path(safe_path).parent))
+    filepath = await asyncio.to_thread(
+        docx_gen.generate_report,
         metrics=metrics_dict,
         narrative_synthesis=narrative,
         recommendations=recommendations,
         title=args.get("title", "Monika Quantitative Portfolio Performance Report"),
-        filename=args.get("filename"),
+        filename=safe_name,
     )
     executor = kwargs.get("executor")
     if executor and hasattr(executor, "add_pending_file") and filepath and os.path.exists(filepath):
@@ -225,12 +266,12 @@ async def handle_generate_docx_report(args: dict, session: Optional[Any] = None,
 
 
 @register_tool(
-    "generate_docx_report", aliases=["generate_word_report", "export_docx"], category="REPORTING", parallel_safe=True
+    "generate_docx_report", aliases=["generate_word_report", "export_docx"], category="REPORTING", parallel_safe=False
 )
 class GenerateDocxReportHandler(ToolHandler):
     name = "generate_docx_report"
     category = "REPORTING"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_generate_docx_report(args, session=session, executor=executor, **kwargs)
@@ -259,12 +300,23 @@ async def handle_generate_pptx_deck(args: dict, session: Optional[Any] = None, *
         trades=trades, initial_equity=float(args.get("initial_equity", 10000.0))
     )
 
-    deck_gen = PptxDeckGenerator(output_dir=args.get("output_dir", "data/reports"))
-    filepath = deck_gen.generate_pitch_deck(
+    default_name = f"monika_pitch_deck_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.pptx"
+    try:
+        safe_path, safe_name = _resolve_safe_report_path(
+            args.get("filename"),
+            default_filename=default_name,
+            allowed_exts=(".pptx",),
+        )
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+
+    deck_gen = PptxDeckGenerator(output_dir=str(Path(safe_path).parent))
+    filepath = await asyncio.to_thread(
+        deck_gen.generate_pitch_deck,
         metrics=metrics_res.to_dict(),
         title=args.get("title", "Monika Autonomous Trading Agent"),
         subtitle=args.get("subtitle", "Quantitative Multi-Agent Architecture & Performance Deck"),
-        filename=args.get("filename"),
+        filename=safe_name,
     )
     executor = kwargs.get("executor")
     if executor and hasattr(executor, "add_pending_file") and filepath and os.path.exists(filepath):
@@ -281,12 +333,12 @@ async def handle_generate_pptx_deck(args: dict, session: Optional[Any] = None, *
 
 
 @register_tool(
-    "generate_pptx_deck", aliases=["generate_powerpoint_deck", "export_pptx"], category="REPORTING", parallel_safe=True
+    "generate_pptx_deck", aliases=["generate_powerpoint_deck", "export_pptx"], category="REPORTING", parallel_safe=False
 )
 class GeneratePptxDeckHandler(ToolHandler):
     name = "generate_pptx_deck"
     category = "REPORTING"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_generate_pptx_deck(args, session=session, executor=executor, **kwargs)
@@ -315,9 +367,13 @@ async def handle_generate_tearsheet_report(args: dict, session: Optional[Any] = 
     )
 
     format_type = str(args.get("format", "html")).lower()
-    os.makedirs("data/reports", exist_ok=True)
     ts_now = int(clock.now().timestamp())
-    out_path = os.path.abspath(f"data/reports/tearsheet_{ts_now}.{'pdf' if format_type == 'pdf' else 'html'}")
+    ext = "pdf" if format_type == "pdf" else "html"
+    out_path, _ = _resolve_safe_report_path(
+        None,
+        default_filename=f"tearsheet_{ts_now}.{ext}",
+        allowed_exts=(".pdf", ".html"),
+    )
     html_title = args.get("title", "Monika Quantitative Performance Tearsheet")
     html_content = metrics_res.to_standalone_html(title=html_title)
 
@@ -325,7 +381,7 @@ async def handle_generate_tearsheet_report(args: dict, session: Optional[Any] = 
         try:
             from weasyprint import HTML
 
-            HTML(string=html_content).write_pdf(out_path)
+            await asyncio.to_thread(HTML(string=html_content).write_pdf, out_path)
         except Exception:
             out_path = out_path.replace(".pdf", ".html")
             await asyncio.to_thread(Path(out_path).write_text, html_content, encoding="utf-8")
@@ -349,12 +405,12 @@ async def handle_generate_tearsheet_report(args: dict, session: Optional[Any] = 
     "generate_tearsheet_report",
     aliases=["generate_pdf_report", "export_tearsheet"],
     category="REPORTING",
-    parallel_safe=True,
+    parallel_safe=False,
 )
 class GenerateTearsheetReportHandler(ToolHandler):
     name = "generate_tearsheet_report"
     category = "REPORTING"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_generate_tearsheet_report(args, session=session, executor=executor, **kwargs)
@@ -362,11 +418,17 @@ class GenerateTearsheetReportHandler(ToolHandler):
 
 async def handle_export_dataset_file(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """Exports database tables and decisions into CSV or Apache Parquet format."""
-    table_name = str(args.get("table_name", "paper_trades")).lower().strip()
-    format_type = str(args.get("format", "csv")).lower().strip()
-    os.makedirs("data/exports", exist_ok=True)
+    import re
+
+    raw_table = str(args.get("table_name", "paper_trades")).lower().strip()
+    table_name = re.sub(r"[^a-z0-9_]", "", raw_table) or "paper_trades"
+    format_type = "parquet" if str(args.get("format", "csv")).lower().strip() in ("parquet", "pq") else "csv"
     ts_now = int(clock.now().timestamp())
-    out_path = os.path.abspath(f"data/exports/{table_name}_{ts_now}.{format_type}")
+    out_path, _ = _resolve_safe_report_path(
+        None,
+        default_filename=f"{table_name}_{ts_now}.{format_type}",
+        allowed_exts=(".csv", ".parquet"),
+    )
 
     if not session:
         return {"error": "Database session required for export_dataset_file"}
@@ -376,14 +438,14 @@ async def handle_export_dataset_file(args: dict, session: Optional[Any] = None, 
     data = await _store().export_named_dataset_rows(tx=session, table_name=table_name, limit=2000)
 
     df = pd.DataFrame(data)
-    if format_type in ("parquet", "pq"):
+    if format_type == "parquet":
         try:
-            df.to_parquet(out_path)
+            await asyncio.to_thread(df.to_parquet, out_path)
         except Exception:
             out_path = out_path.replace(".parquet", ".csv")
-            df.to_csv(out_path, index=False)
+            await asyncio.to_thread(df.to_csv, out_path, index=False)
     else:
-        df.to_csv(out_path, index=False)
+        await asyncio.to_thread(df.to_csv, out_path, index=False)
 
     executor = kwargs.get("executor")
     if executor and hasattr(executor, "add_pending_file"):
@@ -400,12 +462,12 @@ async def handle_export_dataset_file(args: dict, session: Optional[Any] = None, 
 
 
 @register_tool(
-    "export_dataset_file", aliases=["export_parquet", "export_table_data"], category="REPORTING", parallel_safe=True
+    "export_dataset_file", aliases=["export_parquet", "export_table_data"], category="REPORTING", parallel_safe=False
 )
 class ExportDatasetFileHandler(ToolHandler):
     name = "export_dataset_file"
     category = "REPORTING"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_export_dataset_file(args, session=session, executor=executor, **kwargs)

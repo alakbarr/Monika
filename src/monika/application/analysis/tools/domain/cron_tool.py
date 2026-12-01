@@ -121,6 +121,35 @@ class CronRegistry:
 _cron_registry = CronRegistry()
 
 
+MAX_CRON_JOBS = 20
+
+
+def _validate_cron_schedule_and_instruction(cron_expr: str, instruction: str) -> Optional[str]:
+    """Fail-closed validation of cron cadence (min 5m) and instruction safety (TerminalGuard + PromptInjection)."""
+    from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+    from monika.core.security.terminal_guard import is_hardline_blocked_command
+
+    parts = [p for p in str(cron_expr or "").strip().split() if p]
+    if len(parts) != 5:
+        return "Invalid cron_expression: must have exactly 5 fields (minute hour day month weekday)."
+    minute_field = parts[0]
+    if minute_field == "*":
+        return "Cron interval too frequent ('* * * * *'): minimum cadence is every 5 minutes (e.g. '*/5 * * * *')."
+    if minute_field.startswith("*/"):
+        step_str = minute_field[2:]
+        if not step_str.isdigit() or int(step_str) < 5:
+            return f"Cron interval '{minute_field}' is below the 5-minute safety floor."
+
+    blocked, reason = is_hardline_blocked_command(instruction)
+    if blocked:
+        return f"Cron instruction blocked by TerminalGuard: {reason}"
+
+    scan_res = PromptInjectionScanner.scan(instruction)
+    if not scan_res.is_safe:
+        return f"Cron instruction rejected by PromptInjectionScanner (score={scan_res.threat_score:.2f})."
+    return None
+
+
 @unified_tool_registry.register(
     name="schedule_cron_job",
     category="TASK_MANAGEMENT",
@@ -145,6 +174,12 @@ async def handle_manage_cron(
             return {"success": False, "error": "cron_expression is required (e.g. '0 9 * * 1-5')."}
         if not params.instruction:
             return {"success": False, "error": "instruction is required."}
+        validation_err = _validate_cron_schedule_and_instruction(params.cron_expression, params.instruction)
+        if validation_err:
+            return {"success": False, "error": validation_err}
+        existing_names = {j.name for j in _cron_registry.list_jobs()}
+        if params.name not in existing_names and len(existing_names) >= MAX_CRON_JOBS:
+            return {"success": False, "error": f"Cron job limit reached ({MAX_CRON_JOBS} max scheduled jobs)."}
 
         job = _cron_registry.add_job(
             name=params.name,

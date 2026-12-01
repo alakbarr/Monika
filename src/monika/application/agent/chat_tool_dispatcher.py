@@ -180,6 +180,12 @@ class ChatToolDispatcher:
             suppressed_aliases.add("patch")
         if "todo_write" in raw_names:
             suppressed_aliases.add("manage_todo")
+        if "read_url" in raw_names or "read_url" in baseline_names:
+            suppressed_aliases.add("web_fetch")
+        if "clarify_with_user" in raw_names:
+            suppressed_aliases.add("ask_question")
+        if "manage_cron" in raw_names:
+            suppressed_aliases.add("schedule_cron_job")
 
         for tool_def in selected:
             if not isinstance(tool_def, dict):
@@ -191,6 +197,8 @@ class ChatToolDispatcher:
             seen.add(name)
 
         baseline_present = [self._router.tool_map[inj] for inj in baseline_names if inj in self._router.tool_map]
+        if cap <= 10 and len(baseline_present) > max(3, cap // 2):
+            baseline_present = baseline_present[: max(3, cap // 2)]
         baseline_set = {t.get("name") for t in baseline_present if t.get("name")}
         missing_baseline = [t for t in baseline_present if t.get("name") not in seen]
         if len(deduped) + len(missing_baseline) <= cap:
@@ -309,10 +317,25 @@ class ChatToolDispatcher:
             coding_names: List[str] = list(r.CODING_TOOL_NAMES)
             if re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE):
                 coding_names = ["compile_mql5_ea", *coding_names]
+            has_hybrid_market = bool(
+                r.SYMBOL_PATTERNS.search(q_clean)
+                or r.PORTFOLIO_PATTERNS.search(q_clean)
+                or r.TRADE_KEYWORDS.search(q_clean)
+            )
+            if has_hybrid_market:
+                coding_names = [
+                    "get_market_quote",
+                    "get_portfolio_state",
+                    "get_verified_market_snapshot",
+                    "get_technical_indicators",
+                    *coding_names,
+                ]
             selected = r._get_tools_by_names(coding_names)
             if selected:
-                logger.info(f"ChatToolRouter: Selected CODING intent ({len(selected)} tools)")
-                return r._finalize_selected(selected, intent_domain="coding")
+                logger.info(
+                    f"ChatToolRouter: Selected CODING intent (hybrid={has_hybrid_market}, {len(selected)} tools)"
+                )
+                return r._finalize_selected(selected, intent_domain="trading" if has_hybrid_market else "coding")
 
         if r.DEVOPS_PATTERNS.search(q_clean):
             selected = r._get_tools_by_names(list(r.DEVOPS_TOOL_NAMES))
@@ -376,13 +399,14 @@ class ChatToolDispatcher:
                 r.SKILL_PATTERNS,
                 r.CODING_PATTERNS,
                 r.CUA_PATTERNS,
+                r.POWER_TOOL_PATTERNS,
             )
         )
 
     def _workspace_tools(self, q_clean: str) -> tuple[List[str], bool]:
         r = self._router
         q_lower = q_clean.lower()
-        names: List[str] = []
+        names: List[str] = ["read_file", "search_files"]
         if any(k in q_lower for k in ("excel", "spreadsheet", "sheet", "sheets", "xlsx", "xls", "csv")):
             names.extend(
                 [
@@ -415,6 +439,8 @@ class ChatToolDispatcher:
         if has_trading_ctx:
             names.extend(
                 [
+                    "get_market_quote",
+                    "get_portfolio_state",
                     "get_open_positions",
                     "get_trade_history",
                     "get_account_info",

@@ -103,36 +103,59 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "terminal",
         "terminal_interactive_open",
         "terminal_interactive_send",
+        "terminal_interactive_signal",
         "terminal_interactive_close",
         "execute_code",
         "execute_analysis_code",
         "computer_use",
         "browser",
+        "browser_session_navigate",
+        "browser_session_snapshot",
+        "browser_session_click",
+        "browser_session_type",
+        "browser_session_close",
         "propose_plan",
         "exit_plan_mode",
         "ask_question",
+        "clarify_with_user",
         "spawn_subagent",
         "delegate_task",
         "remove_file",
         "delete_file",
         "update_config_parameter",
         "restart_mt5_service",
+        "memory",
+        "manage_cron",
+        "schedule_cron_job",
+        "save_script",
+        "run_saved_script",
+        "process_manage",
+        "create_skill",
+        "skill_manage",
+        "backup_database",
+        "export_trades_to_excel",
+        "generate_docx_report",
+        "generate_pptx_deck",
+        "generate_tearsheet_report",
+        "export_dataset_file",
     }
 )
 
 
 def is_autonomous_cron_safe_tool(name: str) -> bool:
-    """Return True only for read-only / non-mutating tools safe in unattended cron runs."""
+    """Return True only for READ or PURE_COMPUTE tools safe in unattended cron runs."""
     clean = (name or "").strip().lower()
     if not clean:
         return False
-    return not (
+    if (
         clean in AUTONOMOUS_CRON_BLOCKED_TOOLS
         or clean in FILE_WRITE_TOOLS
         or clean in MUTATING_ACTIONS_MAP
         or is_broker_write_tool(clean)
         or is_mutating_mcp_tool(clean)
-    )
+    ):
+        return False
+    return resolve_tool_capability(clean) in PTC_ALLOWED_CAPABILITIES
 
 
 _ERROR_STATUS_VALUES: FrozenSet[str] = frozenset(
@@ -313,6 +336,9 @@ def resolve_tool_capability(
         "restart_service",
         "update_config",
         "process_manage",
+        "backup_database",
+        "manage_cron",
+        "schedule_cron_job",
     }:
         return ToolCapability.ADMIN_CONTROL
 
@@ -345,6 +371,11 @@ def resolve_tool_capability(
             "execute_analysis_code",
             "terminal",
             "monika_execute_quant_calc",
+            "export_trades_to_excel",
+            "generate_docx_report",
+            "generate_pptx_deck",
+            "generate_tearsheet_report",
+            "export_dataset_file",
         }
         or clean.startswith("terminal_interactive")
         or (

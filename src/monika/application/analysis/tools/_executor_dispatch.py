@@ -87,12 +87,35 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
     if normalized_name == "describe_tool":
         from monika.application.analysis.tools.tool_registry import default_registry
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+        from monika.core.security.tool_classification import normalize_tool_category
 
         name_to_desc = tool_input.get("tool_name", "") if isinstance(tool_input, dict) else str(tool_input)
-        schema = default_registry.describe_tool(name_to_desc)
+        canonical = unified_tool_registry.resolve_name(name_to_desc)
+        entry = unified_tool_registry.get_tool(canonical) or unified_tool_registry.get_tool(name_to_desc)
+        if entry is not None:
+            schema = entry.get_anthropic_schema()
+            canon_cat = normalize_tool_category(entry.category or "GENERAL", tool_name=entry.name)
+        else:
+            schema = default_registry.describe_tool(canonical) or default_registry.describe_tool(name_to_desc)
+            canon_cat = (
+                normalize_tool_category("GENERAL", tool_name=str(schema.get("name") or canonical))
+                if isinstance(schema, dict)
+                else "GENERAL"
+            )
         if schema:
-            return {"status": "success", "tool": schema}
-        return {"status": "error", "message": f"Tool '{name_to_desc}' not found in registry."}
+            return {
+                "status": "success",
+                "tool": schema,
+                "schemas": [schema],
+                "category": canon_cat,
+                "activated": True,
+            }
+        return {
+            "status": "error",
+            "activated": False,
+            "message": f"Tool '{name_to_desc}' not found in registry.",
+        }
 
     if normalized_name == "load_tool_category":
         from monika.application.analysis.tools.tool_registry import default_registry

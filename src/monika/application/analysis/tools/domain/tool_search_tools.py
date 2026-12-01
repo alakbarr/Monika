@@ -115,12 +115,38 @@ async def handle_describe_tool(
     context: Optional[Any] = None,
 ) -> str:
     """Retrieve full schema and parameter specification for a tool, activating it in the session."""
-    engine = get_tool_search_engine()
+    from monika.application.analysis.tools.tool_registry import default_registry
+    from monika.core.security.tool_classification import normalize_tool_category
+
     canonical = unified_tool_registry.resolve_name(params.tool_name)
-    desc = engine.describe_tool(canonical)
-    if not desc:
-        return f"[ERROR] Tool '{params.tool_name}' not found in registry."
-    return json.dumps(desc, indent=2)
+    entry = unified_tool_registry.get_tool(canonical) or unified_tool_registry.get_tool(params.tool_name)
+    if entry is not None:
+        schema = entry.get_anthropic_schema()
+        canon_cat = normalize_tool_category(entry.category or "GENERAL", tool_name=entry.name)
+    else:
+        schema = default_registry.describe_tool(canonical) or default_registry.describe_tool(params.tool_name)
+        if not schema:
+            return json.dumps(
+                {
+                    "status": "error",
+                    "activated": False,
+                    "message": f"Tool '{params.tool_name}' not found in registry.",
+                }
+            )
+        canon_cat = normalize_tool_category("GENERAL", tool_name=str(schema.get("name") or canonical))
+
+    engine = get_tool_search_engine()
+    engine.describe_tool(str(schema.get("name") or canonical))
+    return json.dumps(
+        {
+            "status": "success",
+            "tool": schema,
+            "schemas": [schema],
+            "category": canon_cat,
+            "activated": True,
+        },
+        indent=2,
+    )
 
 
 @unified_tool_registry.register(

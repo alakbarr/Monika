@@ -481,39 +481,36 @@ _extend_unique(PER_ASSET_ANALYSIS_TOOLS, PORTFOLIO_RISK_AND_SCANNER_TOOLS)
 _extend_unique(OPERATOR_INTERACTIVE_TOOLS, [DIFF_CENTRAL_BANK_DOCUMENTS, TODO_WRITE])
 
 
+_INTERACTIVE_EXCLUDED_TOOLS: frozenset[str] = frozenset(
+    {
+        "submit_asset_analysis",
+        "submit_fundamental_brief",
+        "transition_analysis_phase",
+        "web_fetch",
+        "ask_question",
+        "schedule_cron_job",
+        "manage_todo",
+    }
+)
+
+
 def _sync_unified_interactive_tools() -> list[dict]:
-    """Append canonical interactive/general-purpose tools from UnifiedToolRegistry into OPERATOR_INTERACTIVE_TOOLS."""
+    """Append all canonical interactive-eligible tools from UnifiedToolRegistry into OPERATOR_INTERACTIVE_TOOLS."""
     try:
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
         unified_tool_registry.register_post_domain_hook(_sync_unified_interactive_tools)
-        unified_tool_registry._ensure_builtins_loaded()
-        desired_names = (
-            "apply_file_patch",
-            "search_files",
-            "lsp_query",
-            "present_deliverables",
-            "execute_code",
-            "describe_tool",
-            "load_tool_category",
-            "process_manage",
-            "enter_plan_mode",
-            "propose_plan",
-            "exit_plan_mode",
-            "skill_manage",
-            "tool_search",
-        )
+        entries = unified_tool_registry.list_tools(only_available=False)
         existing_names = {str(t.get("name", "")) for t in OPERATOR_INTERACTIVE_TOOLS if isinstance(t, dict)}
         appended: list[dict] = []
-        for tool_name in desired_names:
-            if tool_name in existing_names:
+        for entry in entries:
+            tool_name = str(getattr(entry, "name", "") or "").strip()
+            if not tool_name or tool_name in existing_names or tool_name in _INTERACTIVE_EXCLUDED_TOOLS:
                 continue
-            entry = unified_tool_registry.get_tool(tool_name)
-            if entry is not None:
-                schema = entry.get_anthropic_schema()
-                OPERATOR_INTERACTIVE_TOOLS.append(schema)
-                existing_names.add(tool_name)
-                appended.append(schema)
+            schema = entry.get_anthropic_schema()
+            OPERATOR_INTERACTIVE_TOOLS.append(schema)
+            existing_names.add(tool_name)
+            appended.append(schema)
         all_tools = globals().get("ALL_TOOLS")
         if appended and isinstance(all_tools, list):
             _extend_unique(all_tools, appended)

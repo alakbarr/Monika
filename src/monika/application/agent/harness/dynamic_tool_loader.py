@@ -19,17 +19,16 @@ from monika.application.agent.harness.stream_relay import StreamRelay
 
 logger = logging.getLogger("Monika.Application.Agent.DynamicToolLoader")
 
-PROTECTED_DYNAMIC_EVICTION_TOOLS: frozenset[str] = frozenset(
-    {
-        "load_tool_category",
-        "search_tools",
-        "describe_tool",
-        "read_file",
-        "propose_action",
-        "present_deliverables",
-        "calculate_position_size",
-    }
+_PRIORITY_PROTECTED_ORDER: tuple[str, ...] = (
+    "search_tools",
+    "describe_tool",
+    "load_tool_category",
+    "read_file",
+    "get_market_quote",
+    "get_portfolio_state",
 )
+
+PROTECTED_DYNAMIC_EVICTION_TOOLS: frozenset[str] = frozenset(_PRIORITY_PROTECTED_ORDER)
 
 
 class DynamicToolLoader:
@@ -113,7 +112,8 @@ class DynamicToolLoader:
                     filtered.append(schema)
                 return filtered
         except Exception as exc:
-            logger.debug(f"[UnifiedAgentLoop] Role tool filter skipped for '{category}': {exc}")
+            logger.warning(f"[UnifiedAgentLoop] Role tool filter failed closed for '{category}': {exc}")
+            return []
         return schemas
 
     @staticmethod
@@ -200,6 +200,12 @@ class DynamicToolLoader:
                     return True
             return False
 
+        protected_limit = min(len(_PRIORITY_PROTECTED_ORDER), max(4, max_cap - 2))
+        cap_protected = frozenset(_PRIORITY_PROTECTED_ORDER[:protected_limit])
+
+        def _is_cap_protected(name: str) -> bool:
+            return not name or name in cap_protected or name.startswith("submit_")
+
         promoted: List[Dict[str, Any]] = []
         for item in deduped_candidates:
             t_name = cls.schema_tool_name(item)
@@ -207,7 +213,7 @@ class DynamicToolLoader:
                 evicted = False
                 for _ in range(len(dynamic_promoted_lru)):
                     oldest = dynamic_promoted_lru.popleft()
-                    if oldest in seen_names or cls.is_protected_from_dynamic_eviction(oldest):
+                    if oldest in seen_names or _is_cap_protected(oldest):
                         dynamic_promoted_lru.append(oldest)
                         continue
                     if _remove_active_tool(oldest):
@@ -216,7 +222,7 @@ class DynamicToolLoader:
                 if not evicted:
                     for idx in range(len(active_tools) - 1, -1, -1):
                         cand_name = cls.schema_tool_name(active_tools[idx])
-                        if cls.is_protected_from_dynamic_eviction(cand_name) or cand_name in seen_names:
+                        if _is_cap_protected(cand_name) or cand_name in seen_names:
                             continue
                         active_tools.pop(idx)
                         active_tool_name_set.discard(cand_name)

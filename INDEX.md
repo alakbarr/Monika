@@ -1147,7 +1147,7 @@
 - **Top-Level Functions**:
   - `is_safe_read_only_terminal(cmd: str) -> bool`: Classify shell commands as safe read-only queries versus mutating or dangerous actions.
   - `is_mutating_mcp_tool(tool_name: str) -> bool`: Classify MCP tools for approval; unknown tools fail closed (require approval).
-  - `is_autonomous_cron_safe_tool(name: str) -> bool`: Return True only for read-only / non-mutating tools safe in unattended cron runs.
+  - `is_autonomous_cron_safe_tool(name: str) -> bool`: Return True only for READ or PURE_COMPUTE tools safe in unattended cron runs.
   - `is_tool_error_payload(res: Any) -> bool`: Determine if a tool return payload (dict or str) represents an error or block.
   - `resolve_tool_capability(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> ToolCapability`: Resolve a deterministic fail-closed ToolCapability for any tool lacking explicit metadata.
   - `is_external_mcp_safe(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> bool`: Fail-closed capability allowlist for tools exposed over external MCP servers/dispatchers.
@@ -1316,6 +1316,7 @@
   - `normalize_tool_category(raw_category: str) -> str`: Normalize any tool category or legacy synonym into its canonical ToolCategory string.
   - `expand_category_aliases(raw_category: str) -> Tuple[str, ...]`: Return a category along with its canonical target and any legacy synonyms sharing that target.
   - `is_tool_category_allowed(tool_category: str, allowed_categories: Iterable[str]) -> bool`: Symmetrically check whether a tool category (or synonym) is permitted for a role.
+  - `classify_extended_hitl_tool(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Tuple[Optional[str], Optional[str]]`: Classify extended stateful/mutating tools requiring HITL operator confirmation.
   - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
   - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
   - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
@@ -6337,6 +6338,13 @@
   - `async try_intercept_trading_command(agent: Any, clean_message: str, status_callback: Optional[Any], ...) -> Optional[tuple[str, Optional[PendingAction]]]`: Intercept direct conversational pause/resume or ad-hoc LangGraph pipeline triggers.
   - `async verify_and_finalize_chat_response(agent: Any) -> tuple[str, Optional[PendingAction]]`
 
+#### `_interactive_prompt_blocks.py` - *Modular static prompt blocks and concise runtime status builders for Interactive Chat.*
+- **Path**: [`src/monika/application/agent/chat/_interactive_prompt_blocks.py`](src/monika/application/agent/chat/_interactive_prompt_blocks.py)
+- **Top-Level Functions**:
+  - `is_interactive_chat_role(task_role: Optional[str]) -> bool`: Return True for operator-facing interactive chat roles across all surfaces.
+  - `build_interactive_chat_role_directive() -> str`: Construct the cache-invariant static role directive for interactive chat turns.
+  - `build_concise_runtime_snapshot() -> str`: Build a compact runtime header that preserves focus on the user's actual request.
+
 #### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
 - **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
 - **Top-Level Functions**:
@@ -6643,7 +6651,7 @@
 - **Classes**:
   - `class PathPolicy`: Validates filesystem path targets for tools.
     - `extract_target_paths(tool_name: str, arguments: Any) -> List[str]` - *Extract filesystem path arguments for safety validation and deliverable tracking.*
-    - `is_scoped_deliverable_write_allowed(tool_name: str, arguments: Dict[str, Any], guard_context: Mapping[str, Any]) -> bool` - *Allow deliverable writes under reports/, deliverables/, or data/reports/ when not running in cron.*
+    - `is_scoped_deliverable_write_allowed(tool_name: str, arguments: Dict[str, Any], guard_context: Mapping[str, Any]) -> bool` - *Allow non-executable deliverable writes under reports/, deliverables/, or data/reports/ outside cron.*
 
 #### `physical_deliverable_gate.py` - *Physical Deliverables & State Verification Gate.*
 - **Path**: [`src/monika/application/agent/harness/physical_deliverable_gate.py`](src/monika/application/agent/harness/physical_deliverable_gate.py)
@@ -6887,7 +6895,7 @@
 - **Path**: [`src/monika/application/agent/harness/tool_outcome_processor.py`](src/monika/application/agent/harness/tool_outcome_processor.py)
 - **Classes**:
   - `class ToolOutcomeProcessor`: Processes executed tool outcomes onto SessionSurface and updates dynamic tool registries.
-    - `handle_dynamic_tool_load(harness: Any, outcome: ToolCallOutcome, active_surface: Any, ...) -> None`
+    - `handle_dynamic_tool_load(harness: Any, outcome: ToolCallOutcome, active_surface: Any, ...) -> Optional[str]`
     - `process_and_append_tool_outcomes(harness: Any) -> Tuple[int, int]` - *Process tool outcomes, append tool/result events, and forward multimodal image blocks.*
     - `synthesize_recovery_results(active_surface: Any, recovery: ToolCallRecovery) -> None`
     - `evaluate_stall_and_completion(harness: Any, ctx: Any, outcomes: List[ToolCallOutcome], ...) -> Optional[Tuple[str, Optional[str], str, bool]]` - *Evaluate StallGuard, elastic turns, prefetch turn refund, and mandatory completion.*

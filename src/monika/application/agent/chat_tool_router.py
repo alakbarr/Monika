@@ -34,6 +34,13 @@ class ChatToolRouter:
     CODING_TOOL_NAMES = ChatToolPolicy.CODING_TOOL_NAMES
     DEVOPS_PATTERNS = ChatToolPolicy.DEVOPS_PATTERNS
     DEVOPS_TOOL_NAMES = ChatToolPolicy.DEVOPS_TOOL_NAMES
+    UNIVERSAL_CORE_TOOLS = ChatToolPolicy.UNIVERSAL_CORE_TOOLS
+    PACK_TRADING_DEEP = ChatToolPolicy.PACK_TRADING_DEEP
+    PACK_TRADING_PROPOSAL = ChatToolPolicy.PACK_TRADING_PROPOSAL
+    PACK_CODING_OPS = ChatToolPolicy.PACK_CODING_OPS
+    PACK_DELIVERABLES = ChatToolPolicy.PACK_DELIVERABLES
+    PACK_POWER_TOOLS = ChatToolPolicy.PACK_POWER_TOOLS
+    POWER_TOOL_PATTERNS = ChatToolPolicy.POWER_TOOL_PATTERNS
     GENERAL_TOOL_NAMES = ChatToolPolicy.GENERAL_TOOL_NAMES
     CUA_PATTERNS = ChatToolPolicy.CUA_PATTERNS
     CUA_TOOL_NAMES = ChatToolPolicy.CUA_TOOL_NAMES
@@ -174,9 +181,16 @@ class ChatToolRouter:
                 settings=settings_obj if isinstance(settings_obj, dict) else None,
             )
 
-        if adaptive_cap is not None and len(selected) > adaptive_cap:
+        if adaptive_cap is not None:
             eff_domain = self._infer_intent_domain(selected, explicit_domain=domain)
-            return self._finalize_selected(selected, intent_domain=eff_domain, max_tools=adaptive_cap)
+            # Reserve >=2 dynamic LRU slots on compact tiers so describe_tool can always promote tools
+            target_cap = (
+                min(adaptive_cap, max(4, adaptive_cap - 2))
+                if (adaptive_cap <= 10 and eff_domain in ("trading", "general"))
+                else adaptive_cap
+            )
+            if len(selected) > target_cap:
+                return self._finalize_selected(selected, intent_domain=eff_domain, max_tools=target_cap)
         return selected
 
     def _route_tools_core(self, query: str, *, domain: Optional[str] = None) -> List[Dict[str, Any]]:

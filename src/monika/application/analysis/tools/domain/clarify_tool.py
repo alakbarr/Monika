@@ -50,15 +50,24 @@ async def handle_clarify_with_user(
     """
     from monika.application.analysis.tools.handlers.interactive_question import handle_ask_question
 
-    options = list(params.options) if params.options else []
-    if params.default_choice and not any("(recommended)" in o.lower() for o in options):
-        options.append(f"(recommended) {params.default_choice}")
+    options = [str(o).strip() for o in (params.options or []) if str(o).strip()]
+    if params.default_choice:
+        default_clean = str(params.default_choice).strip()
+        recommended_opt = (
+            default_clean if "(recommended)" in default_clean.lower() else f"(Recommended) {default_clean}"
+        )
+        options = [o for o in options if o.lower() != default_clean.lower() and o.lower() != recommended_opt.lower()]
+        options.insert(0, recommended_opt)
+    elif options and not any("(recommended)" in o.lower() for o in options):
+        options[0] = f"(Recommended) {options[0]}"
+    elif not options:
+        options = ["(Recommended) Yes", "No"]
 
     res = await handle_ask_question(
         questions=[
             {
                 "question": params.question,
-                "options": options or ["Yes", "No"],
+                "options": options,
                 "is_multi_select": False,
             }
         ],
@@ -67,10 +76,11 @@ async def handle_clarify_with_user(
     output = {
         "type": "clarification_request",
         "question": params.question,
-        "options": params.options,
-        "default_choice": params.default_choice,
+        "options": options,
+        "default_choice": options[0],
         "urgency": params.urgency,
         "status": "awaiting_user_response",
+        "turn_action": "present_to_user_and_stop",
         "hub_response": res,
     }
     logger.info(f"[ClarifyTool] Emitted clarification request: {params.question}")

@@ -17,6 +17,7 @@ from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
+    classify_extended_hitl_tool,
     is_mutating_mcp_tool,
     is_safe_read_only_terminal,
 )
@@ -217,7 +218,11 @@ class StreamingComponent(_ChatAgentBase):
             # Safety Fortress Gate: Intercept interactive computer_use GUI actions
             if tool_name == "computer_use":
                 gui_action = str((tool_input or {}).get("action", "")).lower().strip()
-                if gui_action != "screenshot":
+                cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
+                allow_unprompted_ss = bool(
+                    cua_cfg.get("allow_unprompted_screenshot", False) if isinstance(cua_cfg, dict) else False
+                )
+                if gui_action != "screenshot" or not allow_unprompted_ss:
                     action_type = "desktop_gui_action"
                     coord = (tool_input or {}).get("coordinate")
                     txt = (tool_input or {}).get("text")
@@ -261,6 +266,40 @@ class StreamingComponent(_ChatAgentBase):
                         ),
                     }
 
+            # Safety Fortress Gate: Intercept extended HITL-protected tools (PTY, browser mutations, cron/skill/db writes)
+            ext_action_type, ext_desc = classify_extended_hitl_tool(tool_name, tool_input or {})
+            if ext_action_type is not None:
+                pending = self._create_pending_action(
+                    {
+                        "action_type": ext_action_type,
+                        "params": {"tool_name": tool_name, "args": tool_input or {}},
+                        "description": ext_desc or f"Protected tool execution: {tool_name}",
+                    }
+                )
+                if pending is None:
+                    logger.warning(
+                        f"[SafetyFortress] Protected tool '{tool_name}' blocked: approval channel unavailable."
+                    )
+                    return {
+                        "status": "blocked_by_safety_fortress",
+                        "error": (
+                            f"Tool '{tool_name}' requires operator approval, but no approval channel is available."
+                        ),
+                    }
+                self._last_intercepted_pending = pending
+                logger.info(
+                    f"[SafetyFortress] Intercepted protected tool '{tool_name}' -> PendingAction #{pending.action_id}"
+                )
+                return {
+                    "status": "pending_operator_approval",
+                    "action_id": pending.action_id,
+                    "action_type": ext_action_type,
+                    "message": (
+                        f"Tool '{tool_name}' requires operator authorization. "
+                        f"Proposal #{pending.action_id} generated for operator confirmation."
+                    ),
+                }
+
             if listener:
                 try:
                     cb = listener("start", {"tool": tool_name, "input": tool_input})
@@ -285,6 +324,7 @@ class StreamingComponent(_ChatAgentBase):
             return res
 
         executor.execute = _wrapped_exec
+        setattr(executor, "_monika_hitl_instrumented", True)
 
     async def _ensure_mcp_tools_synced(self):
         """Ensure active MCP servers are initialized and bridged tools are added to _tool_router."""
