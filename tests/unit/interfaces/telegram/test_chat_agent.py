@@ -276,7 +276,7 @@ async def test_chat_agent_adhoc_pipeline_routing(mock_get_session):
     ) as mock_adhoc:
         mock_adhoc.return_value = mock_adhoc_result
 
-        reply, pending = await agent.handle("Tolong analisa XAUUSD sekarang")
+        reply, pending = await agent.handle("Jalankan pipeline XAUUSD sekarang")
 
         mock_adhoc.assert_called_once()
         args, kwargs = mock_adhoc.call_args

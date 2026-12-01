@@ -87,11 +87,11 @@ class TestGeminiAndNewsFixes(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(len(fn_responses), 2)
 
-            # Genuine signature must have thoughtSignature attached
+            # Gemini protocol: thoughtSignature belongs only on model functionCall, NEVER on user functionResponse
             res1 = next(r for r in fn_responses if r["functionResponse"]["name"] == "get_quote")
-            self.assertEqual(res1.get("thoughtSignature"), genuine_sig)
+            self.assertNotIn("thoughtSignature", res1)
 
-            # Synthetic OpenAI id must NOT have thoughtSignature attached
+            # Synthetic OpenAI id must also NOT have thoughtSignature attached
             res2 = next(r for r in fn_responses if r["functionResponse"]["name"] == "get_news")
             self.assertNotIn("thoughtSignature", res2)
 
