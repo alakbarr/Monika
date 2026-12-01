@@ -1878,6 +1878,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── claude_rate_limiter.py
 │       │   │   │   ├── credit_balance_tracker.py
+│       │   │   │   ├── gemini_lease_scheduler.py
 │       │   │   │   ├── gemini_quota_alerts.py
 │       │   │   │   ├── gemini_quota_catalog.py
 │       │   │   │   ├── gemini_rate_limiter.py
@@ -3786,6 +3787,7 @@ Monika/
 │   │   │   │   ├── test_gemini_and_news_fixes.py
 │   │   │   │   ├── test_gemini_decision_provider.py
 │   │   │   │   ├── test_gemini_interactions_provider.py
+│   │   │   │   ├── test_gemini_qps_burst_hardening.py
 │   │   │   │   ├── test_gemini_schema_normalization.py
 │   │   │   │   ├── test_gemini_token_governance.py
 │   │   │   │   ├── test_json_recovery_performance.py
@@ -4044,6 +4046,7 @@ Monika/
 │   │   ├── database_architecture_modernization.md
 │   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
+│   │   ├── gemini_decision_qps_burst_hardening.md
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
@@ -4167,4 +4170,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3694
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3697

@@ -17077,6 +17077,13 @@
     - `async get_monthly_expense_summary(session) -> Dict[str, Any]` - *Menghitung akumulasi estimasi pengeluaran per provider sejak awal bulan berjalan.*
     - `async get_full_credit_report() -> Dict[str, Any]` - *Mengumpulkan seluruh metrik saldo live, sisa kuota, dan pengeluaran bulan berjalan.*
 
+#### `gemini_lease_scheduler.py` - *Key-pool candidate scanning, waiter-fit evaluation, and fair selection helpers for GeminiRateLimiter.*
+- **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_lease_scheduler.py`](src/monika/infrastructure/llm/rate_limiting/gemini_lease_scheduler.py)
+- **Top-Level Functions**:
+  - `scan_ready_candidates_locked(limiter: Any, pool: list[str], canon: str, ...) -> tuple[list[dict[str, Any]], Optional[float], int, int, int, int, bool]`: Scan all pool keys under `_STATE_LOCK` and classify ready vs cooling candidates.
+  - `waiter_can_use_ready(waiter: Any, ready_candidates: list[dict[str, Any]]) -> bool`: Return True when a queued waiter has at least one matching ready key with TPM headroom.
+  - `select_ready_candidate_locked(limiter: Any, canon: str, pool: list[str], ...) -> dict[str, Any]`: Choose the best ready candidate honoring sticky cache preference and fair 1% RPD round-robin.
+
 #### `gemini_quota_alerts.py` - *Deduplicated PT-day Gemini quota & key-health alerting helpers.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_quota_alerts.py`](src/monika/infrastructure/llm/rate_limiting/gemini_quota_alerts.py)
 - **Top-Level Functions**:

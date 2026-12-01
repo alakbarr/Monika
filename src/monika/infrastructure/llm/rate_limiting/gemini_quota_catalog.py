@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import zoneinfo
@@ -21,7 +22,7 @@ _STATE_LOCK = threading.RLock()
 _STATE_IO_LOCK = threading.RLock()
 
 _CUSTOM_QUOTAS: dict[str, int] = {}
-_CATALOG_MODEL_QUOTAS: dict[str, dict[str, int]] = {}
+_CATALOG_MODEL_QUOTAS: dict[str, dict[str, int | float]] = {}
 _PROVIDER_RATE_CONFIG: dict[str, float] = {}
 _CALIBRATED_LIMITS: dict[tuple[str, str, str], tuple[str, int]] = {}
 
@@ -70,6 +71,7 @@ class GeminiModelQuota:
     max_concurrent_per_key: int = 2
     tpm_safety_factor: float = 0.90
     window_seconds: float = 62.0
+    min_dispatch_interval_seconds: float = 0.0
 
 
 @dataclass
@@ -175,15 +177,18 @@ def get_model_quota(
         rpm, tpm, rpd = _builtin_per_key_quota(canon_lower, tier=tier)
         cat = _CATALOG_MODEL_QUOTAS.get(canon_lower)
         cat_mc: Optional[int] = None
+        min_dispatch_interval = 0.0
         if cat:
             if "rpm" in cat:
-                rpm = cat["rpm"]
+                rpm = int(cat["rpm"])
             if "tpm" in cat:
-                tpm = cat["tpm"]
+                tpm = int(cat["tpm"])
             if "rpd" in cat:
-                rpd = cat["rpd"]
+                rpd = int(cat["rpd"])
             if "max_concurrent_per_key" in cat:
-                cat_mc = cat["max_concurrent_per_key"]
+                cat_mc = int(cat["max_concurrent_per_key"])
+            if "min_dispatch_interval_seconds" in cat:
+                min_dispatch_interval = float(cat["min_dispatch_interval_seconds"])
 
         if key_id:
             today_pt = get_today_pt()
@@ -215,6 +220,7 @@ def get_model_quota(
         max_concurrent_per_key=max(1, max_concurrent),
         tpm_safety_factor=safety_factor,
         window_seconds=window_seconds,
+        min_dispatch_interval_seconds=max(0.0, min_dispatch_interval),
     )
 
 
@@ -281,11 +287,16 @@ def configure_from_settings(settings: dict[str, Any]) -> None:
                 rl = entry.get("rate_limits")
                 if not isinstance(rl, dict):
                     continue
-                parsed_rl: dict[str, int] = {}
+                parsed_rl: dict[str, int | float] = {}
                 for field in ("rpm", "tpm", "rpd", "max_concurrent_per_key"):
                     val = rl.get(field)
                     if isinstance(val, (int, float)) and not isinstance(val, bool) and int(val) > 0:
                         parsed_rl[field] = int(val)
+                iv_val = rl.get("min_dispatch_interval_seconds")
+                if isinstance(iv_val, (int, float)) and not isinstance(iv_val, bool):
+                    iv_f = float(iv_val)
+                    if math.isfinite(iv_f) and iv_f >= 0.0:
+                        parsed_rl["min_dispatch_interval_seconds"] = min(10.0, iv_f)
                 if parsed_rl:
                     canon_key = canonical_gemini_model_name(str(entry_key)).lower()
                     _CATALOG_MODEL_QUOTAS[canon_key] = dict(parsed_rl)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from typing import Any, Optional
 
@@ -208,15 +209,33 @@ async def handle_slot_exception(
         reason.can_failover(is_hot_path=is_hot_path) if hasattr(reason, "can_failover") else reason.should_failover
     )
     if not can_failover and reason.max_retries > 0 and slot_retries < reason.max_retries:
-        backoff = reason.backoff_seconds * (1.5**slot_retries)
-        slot_retries += 1
-        logger.info(
-            f"[{wrapper.task_role}] {reason.value} — retrying {slot_name} "
-            f"after {backoff:.1f}s (attempt {slot_retries}/{reason.max_retries})"
-        )
-        if backoff > 0:
-            await asyncio.sleep(backoff)
-        return True, slot_retries, None, None
+        from monika.infrastructure.providers.base_provider import extract_retry_after
+
+        upstream_retry = extract_retry_after(exc)
+        if (
+            reason in (FailoverReason.TRANSIENT_RATE_LIMIT, FailoverReason.RATE_LIMIT_API, FailoverReason.RATE_LIMIT)
+            and upstream_retry is not None
+            and upstream_retry > 25.0
+            and getattr(wrapper, "fallbacks", None)
+        ):
+            logger.info(
+                f"[{wrapper.task_role}] {reason.value} on {slot_name}/{model} requested "
+                f"{upstream_retry:.1f}s delay (>25s) — failing over immediately instead of stalling."
+            )
+        else:
+            backoff = reason.backoff_seconds * (1.5**slot_retries)
+            if upstream_retry is not None and upstream_retry > 0:
+                backoff = max(backoff, upstream_retry)
+            if backoff > 0:
+                backoff += random.uniform(0.25, min(2.0, max(0.5, backoff * 0.15)))
+            slot_retries += 1
+            logger.info(
+                f"[{wrapper.task_role}] {reason.value} — retrying {slot_name} "
+                f"after {backoff:.1f}s (attempt {slot_retries}/{reason.max_retries})"
+            )
+            if backoff > 0:
+                await asyncio.sleep(backoff)
+            return True, slot_retries, None, None
 
     is_server_or_timeout = reason in (
         FailoverReason.SERVER_ERROR,

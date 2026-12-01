@@ -2148,6 +2148,7 @@ llm:
         rpm: 200
         tpm: 50000
         rpd: 10000
+        min_dispatch_interval_seconds: 0.5
     antigravity-preview-latest:
       provider: gemini
       context_window: 1048576
@@ -3483,7 +3484,10 @@ news_classification:
   batch_timeout_seconds: 45.0
   max_pass_seconds: 120.0
   watcher_timeout_seconds: 150.0
-  decision_max_concurrency: 4
+  decision_max_concurrency: 2
+  decision_pacing_seconds: 0.75
+  decision_multi_item_batch: true
+  decision_multi_item_chunk_size: 5
   slice_schedule:
     interval_minutes: 120
 

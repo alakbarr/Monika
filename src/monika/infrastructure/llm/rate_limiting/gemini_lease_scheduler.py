@@ -1,0 +1,183 @@
+"""Key-pool candidate scanning, waiter-fit evaluation, and fair selection helpers for GeminiRateLimiter."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
+    get_model_quota,
+    seconds_until_midnight_pt,
+)
+
+
+def scan_ready_candidates_locked(
+    limiter: Any,
+    pool: list[str],
+    canon: str,
+    tier: str,
+    estimated_tokens: int,
+    now_mono: float,
+    now_wall: float,
+    today_pt: str,
+    remaining_budget: float,
+    allow_cooling_sole_key: bool,
+) -> tuple[list[dict[str, Any]], Optional[float], int, int, int, int, bool]:
+    """Scan all pool keys under `_STATE_LOCK` and classify ready vs cooling candidates."""
+    ready_candidates: list[dict[str, Any]] = []
+    earliest_ready_in: Optional[float] = None
+    rpd_blocked_count = 0
+    forbidden_count = 0
+    pool_rpd_used = 0
+    pool_rpd_cap = 0
+    has_inflight_busy = False
+
+    for k in pool:
+        kid = limiter._resolve_key_id(k)
+        kt = (canon, kid)
+        quota = get_model_quota(canon, tier=tier, key_id=kid)
+        limiter._prune_key_windows_locked(kt, quota.window_seconds, now_mono, now_wall, today_pt)
+
+        f_mono = limiter._cooldowns_mono.get(("FORBIDDEN", kid), 0.0)
+        prov_forb, prov_cd_rem = limiter._provider_cooldown_remaining(k, canon, now_wall)
+        if f_mono > now_mono or prov_forb:
+            forbidden_count += 1
+            continue
+
+        kt_mono = limiter._cooldowns_mono.get(kt, 0.0)
+        cd_rem = max(0.0, kt_mono - now_mono, prov_cd_rem)
+
+        rpd_used = int(limiter._daily_counts.get(kt, {}).get("count", 0))
+        pool_rpd_used += rpd_used
+        pool_rpd_cap += quota.rpd
+        rpd_wait = 0.0
+        if rpd_used >= quota.rpd:
+            rpd_wait = seconds_until_midnight_pt()
+            rpd_blocked_count += 1
+
+        in_flight = limiter._in_flight[kt]
+        is_busy_inflight = in_flight >= quota.max_concurrent_per_key
+
+        rpm_win = limiter._rpm_windows[kt]
+        rpm_used = len(rpm_win)
+        rpm_wait = 0.0
+        if rpm_used >= quota.rpm and rpm_win:
+            head = rpm_win[0]
+            head_ts = head[0] if isinstance(head, tuple) else float(head)
+            head_mono = now_mono - (now_wall - head_ts) if (not isinstance(head, tuple) and head_ts > 1e9) else head_ts
+            rpm_wait = max(0.05, quota.window_seconds - (now_mono - head_mono))
+
+        tpm_map = limiter._tpm_leases[kt]
+        effective_tpm = int(quota.tpm * quota.tpm_safety_factor)
+        tpm_used = sum(tok for _ts, tok in tpm_map.values())
+        tpm_wait = 0.0
+        if estimated_tokens > 0 and tpm_used + estimated_tokens > effective_tpm:
+            if tpm_used == 0 and estimated_tokens <= quota.tpm:
+                tpm_wait = 0.0
+            else:
+                freed = 0
+                target_ts = now_mono
+                for ts_val, tok_val in sorted(tpm_map.values(), key=lambda x: x[0]):
+                    freed += tok_val
+                    target_ts = ts_val
+                    if tpm_used - freed + estimated_tokens <= effective_tpm:
+                        break
+                tpm_wait = max(0.05, quota.window_seconds - (now_mono - target_ts))
+
+        key_ready_in = max(cd_rem, rpd_wait, rpm_wait, tpm_wait)
+
+        sole_cooling_ok = (
+            allow_cooling_sole_key
+            and len(pool) == 1
+            and rpd_wait == 0.0
+            and rpm_wait == 0.0
+            and tpm_wait == 0.0
+            and not is_busy_inflight
+        )
+
+        if (key_ready_in <= 0.0 and not is_busy_inflight) or sole_cooling_ok:
+            ready_candidates.append(
+                {
+                    "key": k,
+                    "kid": kid,
+                    "kt": kt,
+                    "quota": quota,
+                    "in_flight": in_flight,
+                    "rpm_used": rpm_used,
+                    "tpm_used": tpm_used,
+                    "rpd_used": rpd_used,
+                    "rpm_ratio": rpm_used / max(1, quota.rpm),
+                    "tpm_ratio": tpm_used / max(1, quota.tpm),
+                    "rpd_ratio": rpd_used / max(1, quota.rpd),
+                }
+            )
+        else:
+            if earliest_ready_in is None or key_ready_in < earliest_ready_in:
+                earliest_ready_in = key_ready_in
+            if is_busy_inflight and rpd_wait == 0.0 and key_ready_in <= max(0.0, remaining_budget):
+                has_inflight_busy = True
+
+    return (
+        ready_candidates,
+        earliest_ready_in,
+        rpd_blocked_count,
+        forbidden_count,
+        pool_rpd_used,
+        pool_rpd_cap,
+        has_inflight_busy,
+    )
+
+
+def waiter_can_use_ready(waiter: Any, ready_candidates: list[dict[str, Any]]) -> bool:
+    """Return True when a queued waiter has at least one matching ready key with TPM headroom."""
+    return any(
+        c["kid"] in waiter.key_ids
+        and (
+            c["tpm_used"] == 0
+            or c["tpm_used"] + waiter.est_tokens <= int(c["quota"].tpm * c["quota"].tpm_safety_factor)
+        )
+        for c in ready_candidates
+    )
+
+
+def select_ready_candidate_locked(
+    limiter: Any,
+    canon: str,
+    pool: list[str],
+    pool_idx: dict[str, int],
+    ready_candidates: list[dict[str, Any]],
+    estimated_tokens: int,
+    preferred_key: Optional[str],
+    prefer_sticky_cache: bool,
+) -> dict[str, Any]:
+    """Choose the best ready candidate honoring sticky cache preference and fair 1% RPD round-robin."""
+    if prefer_sticky_cache and preferred_key:
+        for cand in ready_candidates:
+            q_c = cand["quota"]
+            if (
+                cand["key"] == preferred_key
+                and cand["in_flight"] == 0
+                and cand["rpm_ratio"] < 0.6
+                and ((cand["tpm_used"] + estimated_tokens) / max(1, q_c.tpm)) < 0.6
+                and cand["rpd_ratio"] < 0.85
+            ):
+                return cand
+
+    cursor = limiter._rr_cursors[canon] % len(pool)
+    chosen = min(
+        ready_candidates,
+        key=lambda c: (
+            c["in_flight"],
+            max(c["rpm_ratio"], c["tpm_ratio"]),
+            int(c["rpd_ratio"] * 100),
+            (pool_idx[c["key"]] - cursor) % len(pool),
+        ),
+    )
+    limiter._rr_cursors[canon] = (pool_idx[chosen["key"]] + 1) % len(pool)
+    return chosen
+
+
+__all__ = [
+    "scan_ready_candidates_locked",
+    "select_ready_candidate_locked",
+    "waiter_can_use_ready",
+]

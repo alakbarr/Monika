@@ -1,6 +1,7 @@
 """Provider call preparation, Retry-After extraction, and budget configuration."""
 
 from dataclasses import dataclass
+import math
 import re
 import sys
 import time
@@ -117,6 +118,12 @@ def prepare_provider_call(
     )
 
 
+_GOOGLE_RETRY_DELAY_RE = re.compile(
+    r'"retrydelay"\s*:\s*"(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?"',
+    re.IGNORECASE,
+)
+
+
 def extract_retry_after(error_or_headers: Any) -> Optional[float]:
     """
     Extract upstream Retry-After delay (in seconds) from HTTP headers or exception payloads.
@@ -124,6 +131,15 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
     """
     if error_or_headers is None:
         return None
+
+    direct_ra = getattr(error_or_headers, "retry_after", None)
+    if (
+        isinstance(direct_ra, (int, float))
+        and not isinstance(direct_ra, bool)
+        and math.isfinite(direct_ra)
+        and direct_ra > 0
+    ):
+        return float(direct_ra)
 
     headers = getattr(error_or_headers, "headers", None)
     if headers is None and isinstance(error_or_headers, dict):
@@ -164,7 +180,19 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
         if isinstance(resets_at, (int, float)) and resets_at > 0:
             return max(1.0, float(resets_at) - time.time())
 
-    msg = str(error_or_headers).lower()
+    raw_body = getattr(error_or_headers, "body", None)
+    body_str = str(raw_body) if raw_body is not None else ""
+    combined = f"{error_or_headers} {body_str}" if body_str else str(error_or_headers)
+
+    m_google = _GOOGLE_RETRY_DELAY_RE.search(combined)
+    if m_google and (m_google.group(1) is not None or m_google.group(2) is not None):
+        mins = float(m_google.group(1)) if m_google.group(1) is not None else 0.0
+        secs = float(m_google.group(2)) if m_google.group(2) is not None else 0.0
+        total = mins * 60.0 + secs
+        if math.isfinite(total) and total > 0:
+            return total
+
+    msg = combined.lower()
     m_resets_in = re.search(r"resets_in_seconds[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", msg)
     if m_resets_in:
         return max(1.0, float(m_resets_in.group(1)))

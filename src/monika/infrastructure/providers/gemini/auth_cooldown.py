@@ -582,12 +582,20 @@ async def execute_with_gemini_lease(
                 raise
 
             if parsed.kind == GeminiErrorKind.QPS_BURST:
-                if _attempt == 0:
-                    wait_s = min(1.5, float(parsed.cooldown_seconds or 1.5)) + random.uniform(0.1, 0.4)
-                    if loop_deadline is None or (loop_deadline - time.monotonic()) > wait_s + 1.0:
-                        await asyncio.sleep(wait_s)
+                eff_qps_delay = float(parsed.retry_delay_seconds or parsed.cooldown_seconds or 5.0)
+                eff_qps_cd = min(max(eff_qps_delay, 2.0), 60.0)
+                if _attempt == 0 and eff_qps_delay <= 5.0:
+                    if loop_deadline is None or (loop_deadline - time.monotonic()) * 0.5 > eff_qps_cd:
                         continue
-                break
+                raise GeminiQuotaExhaustedError(
+                    f"Gemini {model} hit upstream QPS_BURST throttle (retry_delay={eff_qps_cd:.1f}s)",
+                    model=canonical_gemini_model_name(model),
+                    all_keys_exhausted=True,
+                    earliest_ready_in=eff_qps_cd,
+                    reason="qps_burst",
+                    body=str(getattr(exc, "body", "") or parsed.detail or exc),
+                    retry_after=eff_qps_cd,
+                ) from exc
 
             if (
                 parsed.kind in (GeminiErrorKind.RPM_EXHAUSTED, GeminiErrorKind.TPM_EXHAUSTED)

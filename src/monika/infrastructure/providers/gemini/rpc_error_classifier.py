@@ -315,7 +315,7 @@ def classify_gemini_rpc_error(error: Any, *, model_name: str = "") -> ParsedGemi
             or "near-identical request payloads" in body_l
             or "query-per-second (qps) limit" in body_l
         ):
-            burst_cd = min(max(retry_delay or 5.0, 2.0), 10.0)
+            burst_cd = min(max(retry_delay or 5.0, 2.0), 60.0)
             return ParsedGeminiError(
                 kind=GeminiErrorKind.QPS_BURST,
                 cooldown_seconds=burst_cd,

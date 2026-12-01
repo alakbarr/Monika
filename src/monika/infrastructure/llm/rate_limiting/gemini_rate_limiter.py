@@ -12,11 +12,16 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Optional
 
 from monika.core.paths import get_data_dir
+from monika.infrastructure.llm.rate_limiting.gemini_lease_scheduler import (
+    scan_ready_candidates_locked,
+    select_ready_candidate_locked,
+    waiter_can_use_ready,
+)
 from monika.infrastructure.llm.rate_limiting.gemini_quota_alerts import (
     check_shared_project_collision_locked,
     dispatch_quota_warning_task,
@@ -70,6 +75,7 @@ class _QueueWaiter:
     est_tokens: int
     event: asyncio.Event
     loop: asyncio.AbstractEventLoop
+    key_ids: frozenset[str] = field(default_factory=frozenset)
     cancelled: bool = False
 
 
@@ -98,6 +104,8 @@ class GeminiRateLimiter:
     _cooldowns_mono: ClassVar[dict[Any, float]] = {}
     _cooldown_reasons: ClassVar[dict[Any, str]] = {}
     _model_qps_until: ClassVar[dict[str, float]] = {}
+    _model_last_dispatch: ClassVar[dict[str, float]] = {}
+    QPS_INLINE_WAIT_CAP_SECONDS: ClassVar[float] = 5.0
     _waiters: ClassVar[dict[str, list[_QueueWaiter]]] = defaultdict(list)
     _waiter_seq: ClassVar[int] = 0
     _rr_cursors: ClassVar[dict[str, int]] = defaultdict(int)
@@ -291,6 +299,7 @@ class GeminiRateLimiter:
             )
 
         pool_idx = {k: i for i, k in enumerate(pool)}
+        pool_key_ids = frozenset(self._resolve_key_id(k) for k in pool)
         loop = asyncio.get_running_loop()
         waiter: Optional[_QueueWaiter] = None
 
@@ -303,189 +312,158 @@ class GeminiRateLimiter:
                     today_pt = get_today_pt()
                     remaining_budget = deadline_mono - now_mono
 
-                    has_higher_or_equal_waiter = waiter is None and any(
-                        not w.cancelled and w.priority <= priority for w in self._waiters[canon]
-                    )
+                    qps_until = self._model_qps_until.get(canon, 0.0)
+                    qps_wait = qps_until - now_mono
+                    if qps_wait <= 0.0 and canon in self._model_qps_until:
+                        self._model_qps_until.pop(canon, None)
 
-                    ready_candidates: list[dict[str, Any]] = []
-                    earliest_ready_in: Optional[float] = None
-                    rpd_blocked_count = 0
-                    forbidden_count = 0
-                    pool_rpd_used = 0
-                    pool_rpd_cap = 0
-                    has_inflight_busy = False
+                    min_interval = float(getattr(base_quota, "min_dispatch_interval_seconds", 0.0) or 0.0)
+                    last_dispatch = self._model_last_dispatch.get(canon, -1e9)
+                    pace_wait = max(0.0, min_interval - (now_mono - last_dispatch)) if min_interval > 0.0 else 0.0
 
-                    for k in pool:
-                        kid = self._resolve_key_id(k)
-                        kt = (canon, kid)
-                        quota = get_model_quota(canon, tier=tier, key_id=kid)
-                        self._prune_key_windows_locked(kt, quota.window_seconds, now_mono, now_wall, today_pt)
-
-                        f_mono = self._cooldowns_mono.get(("FORBIDDEN", kid), 0.0)
-                        prov_forb, prov_cd_rem = self._provider_cooldown_remaining(k, canon, now_wall)
-                        if f_mono > now_mono or prov_forb:
-                            forbidden_count += 1
-                            continue
-
-                        kt_mono = self._cooldowns_mono.get(kt, 0.0)
-                        cd_rem = max(0.0, kt_mono - now_mono, prov_cd_rem)
-
-                        rpd_used = int(self._daily_counts.get(kt, {}).get("count", 0))
-                        pool_rpd_used += rpd_used
-                        pool_rpd_cap += quota.rpd
-                        rpd_wait = 0.0
-                        if rpd_used >= quota.rpd:
-                            rpd_wait = seconds_until_midnight_pt()
-                            rpd_blocked_count += 1
-
-                        in_flight = self._in_flight[kt]
-                        is_busy_inflight = in_flight >= quota.max_concurrent_per_key
-
-                        rpm_win = self._rpm_windows[kt]
-                        rpm_used = len(rpm_win)
-                        rpm_wait = 0.0
-                        if rpm_used >= quota.rpm and rpm_win:
-                            head = rpm_win[0]
-                            head_ts = head[0] if isinstance(head, tuple) else float(head)
-                            head_mono = (
-                                now_mono - (now_wall - head_ts)
-                                if (not isinstance(head, tuple) and head_ts > 1e9)
-                                else head_ts
+                    if qps_wait > 0.0:
+                        inline_cap = min(max(0.0, remaining_budget), self.QPS_INLINE_WAIT_CAP_SECONDS)
+                        if qps_wait - inline_cap > 0.01:
+                            raise GeminiQuotaExhaustedError(
+                                f"Gemini {canon} in upstream QPS burst cooldown ({qps_wait:.1f}s remaining)",
+                                model=canon,
+                                all_keys_exhausted=True,
+                                earliest_ready_in=qps_wait,
+                                reason="qps_burst",
+                                retry_after=qps_wait,
                             )
-                            rpm_wait = max(0.05, quota.window_seconds - (now_mono - head_mono))
-
-                        tpm_map = self._tpm_leases[kt]
-                        effective_tpm = int(quota.tpm * quota.tpm_safety_factor)
-                        tpm_used = sum(tok for _ts, tok in tpm_map.values())
-                        tpm_wait = 0.0
-                        if estimated_tokens > 0 and tpm_used + estimated_tokens > effective_tpm:
-                            if tpm_used == 0 and estimated_tokens <= quota.tpm:
-                                tpm_wait = 0.0
-                            else:
-                                freed = 0
-                                target_ts = now_mono
-                                for ts_val, tok_val in sorted(tpm_map.values(), key=lambda x: x[0]):
-                                    freed += tok_val
-                                    target_ts = ts_val
-                                    if tpm_used - freed + estimated_tokens <= effective_tpm:
-                                        break
-                                tpm_wait = max(0.05, quota.window_seconds - (now_mono - target_ts))
-
-                        key_ready_in = max(cd_rem, rpd_wait, rpm_wait, tpm_wait)
-
-                        sole_cooling_ok = (
-                            allow_cooling_sole_key
-                            and len(pool) == 1
-                            and rpd_wait == 0.0
-                            and rpm_wait == 0.0
-                            and tpm_wait == 0.0
-                            and not is_busy_inflight
+                        sleep_cap = min(max(0.01, remaining_budget), max(0.01, qps_wait + 0.01))
+                    elif pace_wait > 0.0:
+                        if pace_wait - remaining_budget > 0.01:
+                            raise GeminiQuotaExhaustedError(
+                                f"Gemini {canon} dispatch pacing wait ({pace_wait:.2f}s) exceeds wait budget",
+                                model=canon,
+                                all_keys_exhausted=True,
+                                earliest_ready_in=pace_wait,
+                                reason="qps_pacing",
+                                retry_after=pace_wait,
+                            )
+                        sleep_cap = min(max(0.01, remaining_budget), max(0.01, pace_wait + 0.005))
+                    else:
+                        (
+                            ready_candidates,
+                            earliest_ready_in,
+                            rpd_blocked_count,
+                            forbidden_count,
+                            pool_rpd_used,
+                            pool_rpd_cap,
+                            has_inflight_busy,
+                        ) = scan_ready_candidates_locked(
+                            self,
+                            pool,
+                            canon,
+                            tier,
+                            estimated_tokens,
+                            now_mono,
+                            now_wall,
+                            today_pt,
+                            remaining_budget,
+                            allow_cooling_sole_key,
                         )
 
-                        if (key_ready_in <= 0.0 and not is_busy_inflight) or sole_cooling_ok:
-                            ready_candidates.append(
-                                {
-                                    "key": k,
-                                    "kid": kid,
-                                    "kt": kt,
-                                    "quota": quota,
-                                    "in_flight": in_flight,
-                                    "rpm_used": rpm_used,
-                                    "tpm_used": tpm_used,
-                                    "rpd_used": rpd_used,
-                                    "rpm_ratio": rpm_used / max(1, quota.rpm),
-                                    "tpm_ratio": tpm_used / max(1, quota.tpm),
-                                    "rpd_ratio": rpd_used / max(1, quota.rpd),
-                                }
+                        strictly_higher = [
+                            w
+                            for w in self._waiters[canon]
+                            if not w.cancelled
+                            and w is not waiter
+                            and w.priority < priority
+                            and waiter_can_use_ready(w, ready_candidates)
+                        ]
+                        has_blocking_waiter = bool(strictly_higher) or (
+                            waiter is None
+                            and any(
+                                not w.cancelled and w.priority <= priority and waiter_can_use_ready(w, ready_candidates)
+                                for w in self._waiters[canon]
                             )
-                        else:
-                            if earliest_ready_in is None or key_ready_in < earliest_ready_in:
-                                earliest_ready_in = key_ready_in
-                            if is_busy_inflight and rpd_wait == 0.0 and key_ready_in <= max(0.0, remaining_budget):
-                                has_inflight_busy = True
+                        )
 
-                    if ready_candidates and not has_higher_or_equal_waiter:
-                        chosen: Optional[dict[str, Any]] = None
-                        if prefer_sticky_cache and preferred_key:
-                            for cand in ready_candidates:
-                                q_c = cand["quota"]
-                                if (
-                                    cand["key"] == preferred_key
-                                    and cand["in_flight"] == 0
-                                    and cand["rpm_ratio"] < 0.6
-                                    and ((cand["tpm_used"] + estimated_tokens) / max(1, q_c.tpm)) < 0.6
-                                    and cand["rpd_ratio"] < 0.85
-                                ):
-                                    chosen = cand
-                                    break
-
-                        if chosen is None:
-                            cursor = self._rr_cursors[canon] % len(pool)
-                            chosen = min(
+                        if ready_candidates and not has_blocking_waiter:
+                            chosen = select_ready_candidate_locked(
+                                self,
+                                canon,
+                                pool,
+                                pool_idx,
                                 ready_candidates,
-                                key=lambda c: (
-                                    c["in_flight"],
-                                    max(c["rpm_ratio"], c["tpm_ratio"]),
-                                    c["rpd_ratio"],
-                                    (pool_idx[c["key"]] - cursor) % len(pool),
-                                ),
+                                estimated_tokens,
+                                preferred_key,
+                                prefer_sticky_cache,
                             )
-                            self._rr_cursors[canon] = (pool_idx[chosen["key"]] + 1) % len(pool)
 
-                        lease_id = uuid.uuid4().hex[:12]
-                        kt_c = chosen["kt"]
-                        self._in_flight[kt_c] += 1
-                        self._rpm_windows[kt_c].append((now_mono, lease_id))
-                        if estimated_tokens > 0:
-                            self._tpm_leases[kt_c][lease_id] = (now_mono, estimated_tokens)
-                        self._daily_counts[kt_c] = {"date": today_pt, "count": chosen["rpd_used"] + 1}
+                            lease_id = uuid.uuid4().hex[:12]
+                            kt_c = chosen["kt"]
+                            self._in_flight[kt_c] += 1
+                            self._rpm_windows[kt_c].append((now_mono, lease_id))
+                            if estimated_tokens > 0:
+                                self._tpm_leases[kt_c][lease_id] = (now_mono, estimated_tokens)
+                            self._daily_counts[kt_c] = {"date": today_pt, "count": chosen["rpd_used"] + 1}
+                            self._model_last_dispatch[canon] = now_mono
 
-                        if waiter is not None:
-                            waiter.cancelled = True
-                            if waiter in self._waiters[canon]:
-                                self._waiters[canon].remove(waiter)
+                            if waiter is not None:
+                                waiter.cancelled = True
+                                if waiter in self._waiters[canon]:
+                                    self._waiters[canon].remove(waiter)
 
-                        self._schedule_state_save(immediate=False)
-                        notify_rpd_threshold_if_needed(
-                            self.__class__,
-                            canon=canon,
-                            tier=tier,
-                            pool_rpd_used=pool_rpd_used,
-                            pool_rpd_cap=pool_rpd_cap,
-                            healthy_cnt=len(pool) - forbidden_count,
-                            today_pt=today_pt,
-                        )
-                        return GeminiKeyLease(
-                            api_key=chosen["key"],
-                            key_id=chosen["kid"],
-                            canon_model=canon,
-                            lease_id=lease_id,
-                            reserved_tokens=estimated_tokens,
-                            acquired_at_mono=now_mono,
-                            is_paid=(tier == "paid"),
-                            prior_daily_count=chosen["rpd_used"],
-                            prior_rpm_count=chosen["rpm_used"],
-                        )
-
-                    all_rpd = (rpd_blocked_count + forbidden_count) == len(pool) and rpd_blocked_count > 0
-                    if remaining_budget <= 0.0 or (
-                        not has_inflight_busy and (earliest_ready_in is None or earliest_ready_in > remaining_budget)
-                    ):
-                        if all_rpd:
-                            notify_rpd_exhausted(
-                                self.__class__, canon=canon, healthy_cnt=len(pool) - forbidden_count, today_pt=today_pt
+                            self._schedule_state_save(immediate=False)
+                            notify_rpd_threshold_if_needed(
+                                self.__class__,
+                                canon=canon,
+                                tier=tier,
+                                pool_rpd_used=pool_rpd_used,
+                                pool_rpd_cap=pool_rpd_cap,
+                                healthy_cnt=len(pool) - forbidden_count,
+                                today_pt=today_pt,
                             )
-                        raise GeminiQuotaExhaustedError(
-                            f"All Gemini keys exhausted or cooling for {canon}",
-                            model=canon,
-                            all_keys_exhausted=True,
-                            all_keys_rpd_exhausted=all_rpd,
-                            earliest_ready_in=earliest_ready_in,
-                            reason="rpd_exhausted" if all_rpd else "quota_exhausted",
-                        )
+                            return GeminiKeyLease(
+                                api_key=chosen["key"],
+                                key_id=chosen["kid"],
+                                canon_model=canon,
+                                lease_id=lease_id,
+                                reserved_tokens=estimated_tokens,
+                                acquired_at_mono=now_mono,
+                                is_paid=(tier == "paid"),
+                                prior_daily_count=chosen["rpd_used"],
+                                prior_rpm_count=chosen["rpm_used"],
+                            )
 
-                    eff_wait = earliest_ready_in if earliest_ready_in is not None else 2.0
-                    sleep_cap = min(remaining_budget, max(0.05, eff_wait))
+                        all_rpd = (rpd_blocked_count + forbidden_count) == len(pool) and rpd_blocked_count > 0
+                        if remaining_budget <= 0.0 or (
+                            not ready_candidates
+                            and not has_inflight_busy
+                            and (earliest_ready_in is None or earliest_ready_in > remaining_budget)
+                        ):
+                            if all_rpd:
+                                notify_rpd_exhausted(
+                                    self.__class__,
+                                    canon=canon,
+                                    healthy_cnt=len(pool) - forbidden_count,
+                                    today_pt=today_pt,
+                                )
+                            raise GeminiQuotaExhaustedError(
+                                f"All Gemini keys exhausted or cooling for {canon}",
+                                model=canon,
+                                all_keys_exhausted=True,
+                                all_keys_rpd_exhausted=all_rpd,
+                                earliest_ready_in=earliest_ready_in,
+                                reason="rpd_exhausted" if all_rpd else "quota_exhausted",
+                            )
+
+                        if strictly_higher:
+                            for hw in strictly_higher:
+                                if not hw.loop.is_closed() and not hw.event.is_set():
+                                    hw.loop.call_soon_threadsafe(hw.event.set)
+                            sleep_cap = min(max(0.01, remaining_budget), max(0.01, min_interval or 0.02))
+                        else:
+                            eff_wait = (
+                                0.02
+                                if ready_candidates
+                                else (earliest_ready_in if earliest_ready_in is not None else 2.0)
+                            )
+                            sleep_cap = min(remaining_budget, max(0.05, eff_wait))
 
                     if waiter is None:
                         self.__class__._waiter_seq += 1
@@ -495,6 +473,7 @@ class GeminiRateLimiter:
                             est_tokens=estimated_tokens,
                             event=asyncio.Event(),
                             loop=loop,
+                            key_ids=pool_key_ids,
                         )
                         self._waiters[canon].append(waiter)
                         self._waiters[canon].sort(key=lambda w: (w.priority, w.seq))
@@ -612,9 +591,13 @@ class GeminiRateLimiter:
                 cls._mirror_provider_cooldown(lease.api_key, lease.canon_model, now_wall + parsed.cooldown_seconds)
                 cls._schedule_state_save(immediate=True)
             elif kind_val == "qps_burst":
+                raw_qps_cd = (
+                    parsed.retry_delay_seconds if parsed.retry_delay_seconds is not None else parsed.cooldown_seconds
+                )
+                qps_cd = min(max(float(raw_qps_cd or 5.0), 2.0), 60.0)
                 cls._model_qps_until[lease.canon_model] = max(
                     cls._model_qps_until.get(lease.canon_model, 0.0),
-                    now_mono + min(float(parsed.cooldown_seconds or 5.0), 5.0),
+                    now_mono + qps_cd,
                 )
             elif kind_val in ("tpm_exhausted", "rpm_exhausted", "server_overload", "stream_timeout", "network_error"):
                 cls._cooldowns_mono[kt] = max(cls._cooldowns_mono.get(kt, 0.0), now_mono + parsed.cooldown_seconds)
@@ -657,6 +640,7 @@ class GeminiRateLimiter:
             cls._cooldowns_mono.clear()
             cls._cooldown_reasons.clear()
             cls._model_qps_until.clear()
+            cls._model_last_dispatch.clear()
             cls._recent_zero_429s.clear()
             cls._rr_cursors.clear()
 
@@ -672,6 +656,7 @@ class GeminiRateLimiter:
                 cls._cooldowns_mono,
                 cls._cooldown_reasons,
                 cls._model_qps_until,
+                cls._model_last_dispatch,
                 cls._waiters,
                 cls._rr_cursors,
                 cls._recent_zero_429s,
