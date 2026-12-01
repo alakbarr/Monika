@@ -252,4 +252,4 @@ async def test_telegram_profile_command_lists_and_switches_with_nonce(tmp_path, 
     assert saved["trading"]["strategy_profile"] == "profile_b_optimal"
     assert saved["trading"]["decision_mode"] == "hybrid"
     assert saved["trading"]["paper_trading"]["enabled"] is True
-    assert "BERHASIL" in query.edit_message_text.call_args[0][0]
+    assert "applied" in query.edit_message_text.call_args[0][0].lower()

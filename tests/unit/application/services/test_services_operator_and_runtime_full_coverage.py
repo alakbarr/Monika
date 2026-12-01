@@ -630,21 +630,21 @@ def test_pairing_service_full_coverage(tmp_path: Path, monkeypatch: pytest.Monke
         monkeypatch.setattr(pair_mod, "os", posix_os)
         msg1, otp1 = mgr.create_pairing_request("telegram", "u1", username="alice", ttl_seconds=60)
         assert otp1 and chmod_calls and chmod_calls[0][1] == 0o600
-        assert "COOLDOWN" in mgr.create_pairing_request("telegram", "u1")[0]
+        assert "already pending" in mgr.create_pairing_request("telegram", "u1")[0].lower()
 
         # Expired verification
-        assert "Tidak ditemukan" in mgr.verify_pairing_code("telegram", "nobody", "1234")[1]
+        assert "no active pairing request" in mgr.verify_pairing_code("telegram", "nobody", "1234")[1].lower()
         msg_exp, _ = mgr.create_pairing_request("discord", "u2", ttl_seconds=-10)
         assert msg_exp
-        assert "KEDALUWARSA" in mgr.verify_pairing_code("discord", "u2", "AAAA-BBBB")[1]
+        assert "expired" in mgr.verify_pairing_code("discord", "u2", "AAAA-BBBB")[1].lower()
 
         # Wrong attempts triggering lockout, then attempting during lockout
         assert not mgr.verify_pairing_code("telegram", "u1", "WRONG")[0]
         assert not mgr.verify_pairing_code("telegram", "u1", "WRONG")[0]
         ok_last, msg_last = mgr.verify_pairing_code("telegram", "u1", "WRONG")
-        assert ok_last is False and "Batas percobaan" in msg_last
-        assert "TERKUNCI" in mgr.create_pairing_request("telegram", "u1")[0]
-        assert "TERKUNCI" in mgr.verify_pairing_code("telegram", "u1", otp1)[1]
+        assert ok_last is False and "maximum attempts exceeded" in msg_last.lower()
+        assert "temporarily locked" in mgr.create_pairing_request("telegram", "u1")[0].lower()
+        assert "temporarily locked" in mgr.verify_pairing_code("telegram", "u1", otp1)[1].lower()
 
         # Expired lockout + existing non-expired request past 30s cooldown with attempts == 0
         now_box = [1_700_000_000.0]

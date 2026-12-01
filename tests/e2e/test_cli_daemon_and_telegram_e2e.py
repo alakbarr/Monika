@@ -188,7 +188,7 @@ async def test_daemon_pid_lock_task_registry_and_guardian_http_kill_e2e(
     assert by_name["CoreWatcher"]["is_alive"] is True
     assert by_name["CoreWatcher"]["is_core"] is True
     formatted = TaskRegistry.get_formatted_status_table(registry)
-    assert "CoreWatcher" in formatted and "[CORE]" in formatted
+    assert "CoreWatcher" in formatted and "CORE" in formatted
 
     shutdown_event.set()
     await asyncio.wait_for(t_loop, timeout=5.0)
@@ -310,7 +310,7 @@ async def test_telegram_supervision_kill_pause_approval_and_voice_safety_e2e(
 
         cb_pause_upd = _make_callback_update(user_id=1001, data=pause_cb_data)
         await handle_callback_query(bot, cb_pause_upd, SimpleNamespace(args=[]))
-        assert "dijeda" in cb_pause_upd.callback_query.edit_message_text.call_args.args[0].lower()
+        assert "trading paused" in cb_pause_upd.callback_query.edit_message_text.call_args.args[0].lower()
 
         async with session_factory() as check_sess:
             rs_row = (await check_sess.execute(select(RiskState).order_by(RiskState.id.desc()))).scalars().first()

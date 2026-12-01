@@ -379,17 +379,17 @@ async def test_telegram_override_trailing_close_fail_closed_on_bad_inputs():
         ctx.args = ["max_risk", bad_arg, "-y"]
         await cmd_override(bot, update, ctx)
         msg = str(update.message.reply_text.await_args.args[0]).lower()
-        assert "tidak valid" in msg or "gagal" in msg
+        assert "invalid" in msg or "failed" in msg
 
     ctx_tr = MagicMock()
     ctx_tr.args = ["not_a_ticket", "1.5"]
     await cmd_trailing(bot, update, ctx_tr)
-    assert "penggunaan" in str(update.message.reply_text.await_args.args[0]).lower()
+    assert "usage:" in str(update.message.reply_text.await_args.args[0]).lower()
 
     ctx_cl = MagicMock()
     ctx_cl.args = ["abc"]
     await cmd_close(bot, update, ctx_cl)
-    assert "angka" in str(update.message.reply_text.await_args.args[0]).lower()
+    assert "integer" in str(update.message.reply_text.await_args.args[0]).lower()
 
 
 @pytest.mark.asyncio

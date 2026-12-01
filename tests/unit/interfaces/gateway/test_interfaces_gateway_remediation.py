@@ -98,7 +98,7 @@ async def test_telegram_callback_admin_guards():
     mock_update.callback_query = mock_query
 
     await bot._handle_callback(mock_update, MagicMock())
-    assert mock_query.answer.await_args.args == ("[AKSES DITOLAK] Likuidasi portofolio hanya diizinkan untuk Admin.",)
+    assert mock_query.answer.await_args.args == ("Access denied: Portfolio liquidation is restricted to Admins.",)
     assert mock_query.answer.await_args.kwargs == {"show_alert": True}
     assert mock_query.edit_message_text.await_count == 0
 
@@ -106,7 +106,7 @@ async def test_telegram_callback_admin_guards():
     mock_query.reset_mock()
     mock_query.data = "killswitch:confirm:nonce123"
     await bot._handle_callback(mock_update, MagicMock())
-    assert mock_query.answer.await_args.args == ("[AKSES DITOLAK] Kill Switch only permitted for Admin.",)
+    assert mock_query.answer.await_args.args == ("Access denied: Kill Switch is restricted to Admins.",)
     assert mock_query.answer.await_args.kwargs == {"show_alert": True}
     assert mock_query.edit_message_text.await_count == 0
 
@@ -114,6 +114,6 @@ async def test_telegram_callback_admin_guards():
     mock_query.reset_mock()
     mock_query.data = "mdl:s:primary:gpt-5"
     await bot._handle_callback(mock_update, MagicMock())
-    assert mock_query.answer.await_args.args == ("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.",)
+    assert mock_query.answer.await_args.args == ("Access denied: Model switching is restricted to Admins.",)
     assert mock_query.answer.await_args.kwargs == {"show_alert": True}
     assert mock_query.edit_message_text.await_count == 0

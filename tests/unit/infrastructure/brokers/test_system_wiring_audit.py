@@ -152,7 +152,7 @@ async def test_task_registry_active_tasks_tracking():
         assert status_table[0]["status"] == "RUNNING"
 
         table_md = registry.get_formatted_status_table()
-        assert "[AKTIF]" in table_md
+        assert "RUNNING" in table_md
         assert "TestWorker" in table_md
     finally:
         shutdown_ev.set()

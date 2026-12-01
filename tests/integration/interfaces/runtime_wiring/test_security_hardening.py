@@ -274,14 +274,14 @@ def test_pairing_cooldown_lockout_and_no_cleartext_otp_log(tmp_path: Path, caplo
     with caplog.at_level(logging.INFO):
         msg1, otp1 = mgr.create_pairing_request("telegram", "u_sec_1", username="alice")
         assert otp1 != ""
-        assert "OTORISASI" in msg1
+        assert "AUTHORIZATION" in msg1
         # Cleartext OTP must NEVER appear in logs
         assert all(otp1 not in rec.getMessage() for rec in caplog.records)
 
         # Immediate re-request during cooldown blocked (prevents resetting attempts)
         msg_cd, otp_cd = mgr.create_pairing_request("telegram", "u_sec_1", username="alice")
         assert otp_cd == ""
-        assert "COOLDOWN" in msg_cd
+        assert "already pending" in msg_cd.lower()
 
         # Exhaust attempts -> triggers lockout
         for _ in range(3):
@@ -289,7 +289,7 @@ def test_pairing_cooldown_lockout_and_no_cleartext_otp_log(tmp_path: Path, caplo
             assert ok is False
         msg_lock, otp_lock = mgr.create_pairing_request("telegram", "u_sec_1", username="alice")
         assert otp_lock == ""
-        assert "TERKUNCI" in msg_lock
+        assert "temporarily locked" in msg_lock.lower()
 
 
 def test_cli_export_boundary_check(tmp_path: Path) -> None:

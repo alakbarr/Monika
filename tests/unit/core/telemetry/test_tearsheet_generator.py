@@ -42,7 +42,7 @@ def test_tearsheet_empty_trades():
     assert "$10,000.00" in md
 
     html = result.to_telegram_html()
-    assert "Executive Quant Tearsheet" in html
+    assert "executive quant tearsheet" in html.lower()
     assert "<code>$10,000.00</code>" in html
 
     d = result.to_dict()
@@ -179,7 +179,7 @@ def test_tearsheet_rendering_formats():
     assert "EURUSD" in md
 
     html = result.to_telegram_html()
-    assert "Executive Quant Tearsheet" in html
+    assert "executive quant tearsheet" in html.lower()
     assert "<b>Sharpe:</b>" in html
     assert "CAGR:" in html
     assert "VaR (95%):" in html

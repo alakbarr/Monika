@@ -182,7 +182,7 @@ def test_pairing_manager_lifecycle(temp_pairing_file):
     # Generate pairing challenge
     msg, otp_code = mgr.create_pairing_request("telegram", "user_999", username="test_trader", ttl_seconds=60)
     assert len(otp_code) == 9  # format XXXX-XXXX (8 chars + 1 hyphen)
-    assert "Pairing Authorization Required" in msg
+    assert "pairing authorization required" in msg.lower()
 
     # Invalid code attempt
     success, reason = mgr.verify_pairing_code("telegram", "user_999", "WRONG-CODE")

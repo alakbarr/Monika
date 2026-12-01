@@ -607,7 +607,7 @@ async def test_task_registry_all_branches(tmp_path: Path, monkeypatch: pytest.Mo
     task_registry.TaskRegistry.reset()
     reg = task_registry.TaskRegistry.get_instance(asyncio.Event())
     assert task_registry.TaskRegistry.get_global_instance() is reg
-    assert "Belum ada worker" in task_registry.TaskRegistry.get_formatted_status_table(
+    assert "No active workers" in task_registry.TaskRegistry.get_formatted_status_table(
         task_registry.TaskRegistry(asyncio.Event())
     )
 
@@ -681,7 +681,7 @@ async def test_task_registry_all_branches(tmp_path: Path, monkeypatch: pytest.Mo
     rows = reg.get_task_status_table()
     assert len(rows) == 5
     table_str = task_registry.TaskRegistry.get_formatted_status_table(reg)
-    assert "[CORE]" in table_str
+    assert "CORE" in table_str and "MT5Client" in table_str
 
     t_run.cancel()
     await asyncio.gather(t_run, return_exceptions=True)
