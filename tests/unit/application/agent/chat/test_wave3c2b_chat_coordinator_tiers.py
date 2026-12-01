@@ -939,69 +939,13 @@ async def test_streaming_tiers_and_deep_research_full(monkeypatch: pytest.Monkey
     await agent._handle_token_callback_stream("cek saldo", async_tok_cb)
     await agent._handle_token_callback_stream("cek saldo", None)
 
-    # Direct conversational stream (no tools): domain devops (preference=auto->tier_deep), general, trading, dict/async gen, with/without lease/cb
+    # Unified streaming path delegates even zero-tool conversational turns through _handle_internal
     monkeypatch.setattr(agent._tool_router, "route_tools_for_query", lambda *_a, **_kw: [])
-    agent._build_system_prompt = AsyncMock(return_value="sys")
-    agent._load_history = AsyncMock(return_value=[])
-    agent._save_message = AsyncMock()
-    agent._classify_query_complexity = AsyncMock(return_value="simple")
-
-    class _FakeLease:
-        async def write(self, chunk: str, writer_fn=None) -> None:
-            if writer_fn:
-                res = writer_fn(chunk)
-                if asyncio.iscoroutine(res):
-                    await res
-
-    class _LeaseCtx:
-        async def __aenter__(self):
-            return _FakeLease()
-
-        async def __aexit__(self, *_a):
-            return False
-
-    monkeypatch.setattr(
-        streaming,
-        "get_stream_lease_coordinator",
-        lambda: SimpleNamespace(acquire_lease=lambda *_a, **_kw: _LeaseCtx()),
-    )
-
-    agent._run_tier_deep_stream = lambda *_a, **_kw: {"reply": "dict_reply"}
+    agent._handle_internal = AsyncMock(return_value=("unified_reply", None))
     res_d, _ = await agent._handle_token_callback_stream("/deep hello", async_tok_cb, session_id="s1")
-    assert res_d == "dict_reply"
-
-    agent._run_tier_deep_stream = lambda *_a, **_kw: {"reply": ""}
-    await agent._handle_token_callback_stream("/deep eurusd", None, session_id=None)
-    agent._run_tier_deep_stream = lambda *_a, **_kw: {"reply": "d2"}
-    await agent._handle_token_callback_stream("/deep hello", async_tok_cb, session_id=None)
-    await agent._handle_token_callback_stream("/deep hello", lambda c: tokens_out.append(c), session_id=None)
-
-    agent._run_tier_medium_stream = lambda *_a, **_kw: gen_chunks()
-    res_m, _ = await agent._handle_token_callback_stream("/medium hello", async_tok_cb, session_id=None)
-    assert "</think>" in res_m
-    await agent._handle_token_callback_stream("/medium hello", None, session_id=None)
-    await agent._handle_token_callback_stream("/medium hello", lambda c: tokens_out.append(c), session_id=None)
-    await agent._handle_token_callback_stream("halo teman", async_tok_cb, session_id="s1")
-    agent._run_tier_deep_stream = lambda *_a, **_kw: gen_chunks()
-    await agent._handle_token_callback_stream("deploy docker", async_tok_cb, session_id="s1")
-    agent._run_tier_lite_stream = lambda *_a, **_kw: gen_chunks()
-    await agent._handle_token_callback_stream("/fast deploy docker", async_tok_cb, session_id="s1")
-
-    async def empty_gen():
-        if False:
-            yield ""
-
-    agent._run_tier_lite_stream = lambda *_a, **_kw: empty_gen()
-    res_e, _ = await agent._handle_token_callback_stream("/fast hello", async_tok_cb, session_id="s1")
-    assert "Tidak ada respons" in res_e
-
-    async def timeout_gen():
-        raise TimeoutError()
-        yield ""
-
-    agent._run_tier_lite_stream = lambda *_a, **_kw: timeout_gen()
-    res_to, _ = await agent._handle_token_callback_stream("/fast hello", async_tok_cb, session_id=None)
-    assert "timeout 120s" in res_to
+    assert res_d == "unified_reply"
+    res_no_cb, _ = await agent._handle_token_callback_stream("/fast hello", None, session_id=None)
+    assert res_no_cb == "unified_reply"
 
     # Restore stream methods and test tiers.py directly
     agent._run_tier_lite_stream = tiers.ExecutionTiersComponent._run_tier_lite_stream.__get__(
