@@ -132,7 +132,7 @@ class UnifiedAgentLoop:
         order_reconciler: Optional[Any] = None,
         max_tool_turns: int = 10,
         max_steps_per_turn: int = DEFAULT_MAX_STEPS_PER_TURN,
-        per_turn_timeout_seconds: float = DEFAULT_TURN_TIMEOUT_SECONDS,
+        per_turn_timeout_seconds: Optional[float] = None,
         max_turn_cost_usd: Optional[float] = None,
         max_turn_wall_clock_seconds: Optional[float] = None,
         max_parallel_tool_calls: int = DEFAULT_MAX_PARALLEL_TOOL_CALLS,
@@ -170,7 +170,7 @@ class UnifiedAgentLoop:
             )
         )
         self.per_turn_timeout_seconds = float(
-            per_turn_timeout_seconds if per_turn_timeout_seconds != DEFAULT_TURN_TIMEOUT_SECONDS else cfg_turn_timeout
+            per_turn_timeout_seconds if per_turn_timeout_seconds is not None else cfg_turn_timeout
         )
         self.domain_profile = domain_profile
         self.task_role = task_role

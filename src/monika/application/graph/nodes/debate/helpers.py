@@ -424,6 +424,12 @@ def resolve_debate_timeout(settings: Optional[Dict[str, Any]] = None, client: An
                 thinking_budget=thinking_budget,
                 supports_native_thinking=supports_native_thinking,
             )
+            role_name = getattr(client, "task_role", None) or getattr(client, "role", None)
+            roles = llm_cfg.get("task_roles", {}) if isinstance(llm_cfg.get("task_roles"), dict) else {}
+            role_cfg = roles.get(role_name, {}) if isinstance(role_name, str) else {}
+            role_pm = role_cfg.get("per_model_timeout_seconds") if isinstance(role_cfg, dict) else None
+            if role_pm is not None:
+                return max(configured, floor, float(role_pm) + 120.0)
             return max(configured, floor)
         except Exception as e:
             logger.debug(f"Failed to resolve dynamic thinking timeout floor: {e}")

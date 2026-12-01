@@ -78,6 +78,8 @@ async def classify_news_batch_with_decision_model(
     macro_context: str = "",
     min_confidence: float = 0.60,
     max_concurrency: int = 4,
+    per_item_timeout: float = 20.0,
+    batch_timeout_seconds: float | None = None,
 ) -> list[dict[str, Any]] | None:
     """
     Classifies a batch of NewsItem instances using a Decision Model in parallel.
@@ -227,7 +229,7 @@ async def classify_news_batch_with_decision_model(
                     },
                 )
 
-            resp = await raw_decision_client.decide(state=state, questions=questions, timeout=15.0)
+            resp = await raw_decision_client.decide(state=state, questions=questions, timeout=per_item_timeout)
             if resp is None or not getattr(resp, "answers", None):
                 return ("empty", None, f"item_{idx}_empty_response")
 
@@ -360,7 +362,18 @@ async def classify_news_batch_with_decision_model(
             return await _classify_item(j, itm)
 
     tasks = [_guarded_classify(j + 1, item) for j, item in enumerate(batch)]
-    results = await asyncio.gather(*tasks)
+    if batch_timeout_seconds is not None and batch_timeout_seconds > 0:
+        try:
+            async with asyncio.timeout(batch_timeout_seconds):
+                results = await asyncio.gather(*tasks)
+        except TimeoutError:
+            logger.warning(
+                f"[DecisionNewsBatch] Batch decision pass exceeded {batch_timeout_seconds:.1f}s timeout; "
+                "falling back to Generation Model chain"
+            )
+            return None
+    else:
+        results = await asyncio.gather(*tasks)
 
     classified_items: list[dict[str, Any]] = []
     low_conf_reasons: list[str] = []

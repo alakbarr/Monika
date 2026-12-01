@@ -237,9 +237,10 @@ class AntiOscillationGuard:
         self._batch_cycle_guard = BatchCycleGuard(max_period=4, history_len=32)
 
     def evaluate(self, sig: str, tool_name: str) -> GuardrailVerdict:
-        terminal_submission_tools = ("submit_fundamental_brief", "submit_asset_analysis")
+        from monika.core.primitives.constants import TERMINAL_SUBMISSION_TOOLS
+
         cycle = self._batch_cycle_guard.detect_cycle()
-        if cycle and tool_name not in terminal_submission_tools:
+        if cycle and tool_name not in TERMINAL_SUBMISSION_TOOLS:
             period, laps = cycle
             return GuardrailVerdict(
                 allowed=False,
@@ -265,7 +266,7 @@ class AntiOscillationGuard:
         threshold = getattr(self, "threshold", 2)
         if tool_name in ("calculate_position_size", "calculate_size", "get_optimal_intraday_levels"):
             threshold = max(threshold, 5)
-        elif tool_name in terminal_submission_tools:
+        elif tool_name in TERMINAL_SUBMISSION_TOOLS:
             threshold = max(threshold, 4)
 
         if self._consecutive_count >= threshold or recent_count >= threshold or total_count >= (threshold + 1):

@@ -84,10 +84,19 @@ class ToolDispatchCoordinator:
     @classmethod
     def is_mandatory_stage_tool(cls, tool_name: str, stage_name: str) -> bool:
         """Return True if tool_name is the mandatory submission tool for the active stage."""
+        from monika.core.primitives.constants import TERMINAL_SUBMISSION_TOOLS
+
         mandatory = cls.get_mandatory_tool_for_stage(stage_name)
         if mandatory:
             return tool_name == mandatory
-        return tool_name in ("submit_fundamental_brief", "submit_asset_analysis")
+        return tool_name in TERMINAL_SUBMISSION_TOOLS
+
+    @staticmethod
+    def is_read_only_planned_call(call: PlannedToolCall) -> bool:
+        """Classify read-only data calls using canonical DATA_READ_TOOLS and concurrency-safety metadata."""
+        from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS
+
+        return bool(call.is_concurrency_safe or call.name in DATA_READ_TOOLS)
 
     @staticmethod
     def is_tool_concurrency_safe(tool_executor: Any, tool_name: str) -> bool:
@@ -295,6 +304,7 @@ class ToolDispatchCoordinator:
         assistant_text: str = "",
         target_symbol: Optional[str] = None,
         loop_executor: Optional[Any] = None,
+        deferred_read_errors: Optional[List[str]] = None,
     ) -> ToolCallOutcome:
         """Validate, safety-check, execute, and record outcomes for a single PlannedToolCall."""
         stage_ctx = str(merged_guard_ctx.get("stage_name", "general"))
@@ -515,6 +525,8 @@ class ToolDispatchCoordinator:
         else:
             if harness._is_mandatory_stage_tool(call.name, stage_ctx):
                 unpersisted_validation_failures.add(call.name)
+            elif deferred_read_errors is not None and ToolDispatchCoordinator.is_read_only_planned_call(call):
+                deferred_read_errors.append(call.name)
             else:
                 harness.guardrail_controller.record_denial()
         recovery.mark_completed(call.call_id)
@@ -586,6 +598,7 @@ class ToolDispatchCoordinator:
                 for tc in tool_calls
             ]
             planned_calls = harness._detect_intra_batch_dependencies(raw_planned)
+            deferred_read_errors: List[str] = []
 
             async def _execute_single_call(call: PlannedToolCall) -> ToolCallOutcome:
                 if harness._is_cancel_requested(ctx.cancel_event):
@@ -614,9 +627,19 @@ class ToolDispatchCoordinator:
                     assistant_text=extracted_text or "",
                     target_symbol=ctx.target_symbol_ctx,
                     loop_executor=ctx.loop_executor,
+                    deferred_read_errors=deferred_read_errors,
                 )
 
             outcomes = await scheduler.execute_batch(calls=planned_calls, execute_fn=_execute_single_call)
+            if deferred_read_errors:
+                planned_by_id = {c.call_id: c for c in planned_calls}
+                any_read_succeeded = any(
+                    not o.is_error and cls.is_read_only_planned_call(planned_by_id[o.call_id])
+                    for o in outcomes
+                    if o.call_id in planned_by_id
+                )
+                if not any_read_succeeded:
+                    harness.guardrail_controller.record_denial()
             call_args_by_id = {c.call_id: c.arguments for c in raw_planned}
             mandatory_tool = harness.get_mandatory_tool_for_stage(ctx.stage_name)
             ctx.tool_calls_made, ctx.escalation_steps = harness._process_and_append_tool_outcomes(

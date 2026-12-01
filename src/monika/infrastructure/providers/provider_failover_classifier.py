@@ -181,6 +181,10 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     if _OPENCODE_ENTITLEMENT_PATTERNS.search(full_text):
         return FailoverReason.MODEL_ENTITLEMENT, "OpenCode model entitlement, free-tier, or ZDR policy restriction"
 
+    # 0c. Local Antigravity ACP bridge contention (must precede generic model/retry_after regex)
+    if "antigravity_bridge_busy" in full_text.lower():
+        return FailoverReason.TRANSIENT_RATE_LIMIT, "Antigravity local bridge busy serving another turn"
+
     # 1. Explicit TPM/RPM or 429 rate-limit signals checked BEFORE token_limit overflow regex
     has_delay_hint = bool(
         re.search(r'"retrydelay":\s*"[\d\.]+s"', full_text, re.IGNORECASE)

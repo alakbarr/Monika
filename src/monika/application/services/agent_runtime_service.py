@@ -109,7 +109,7 @@ class AgentRuntimeFacade:
                 fallback_client=getattr(unified_loop, "fallback_client", None),
                 max_tool_turns=int(getattr(unified_loop, "max_tool_turns", 5) or 5),
                 max_steps_per_turn=int(getattr(unified_loop, "max_steps_per_turn", 12) or 12),
-                per_turn_timeout_seconds=float(getattr(unified_loop, "per_turn_timeout_seconds", 180.0) or 180.0),
+                per_turn_timeout_seconds=getattr(unified_loop, "per_turn_timeout_seconds", None),
                 settings=eff_settings,
                 execution_service=getattr(unified_loop, "execution_service", None),
                 guardrail_controller=getattr(unified_loop, "guardrail_controller", None),

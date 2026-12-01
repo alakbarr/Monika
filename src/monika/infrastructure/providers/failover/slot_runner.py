@@ -96,6 +96,39 @@ async def handle_slot_exception(
     exc: Exception,
 ) -> tuple[bool, int, Any, Optional[dict[str, Any]]]:
     err_msg = str(exc).lower()
+    raw_body = str(getattr(exc, "body", "") or "").lower()
+    if "antigravity_bridge_busy" in err_msg or "antigravity_bridge_busy" in raw_body:
+        is_hot_path = getattr(wrapper, "task_role", "") in HOT_PATH_ROLES
+        client_thinking = str(getattr(client, "thinking_level", "none") or "none").strip().lower()
+        is_zero_thinking_hot_path = is_hot_path and client_thinking in ("none", "off", "")
+        if not is_zero_thinking_hot_path and slot_retries < 2:
+            from monika.infrastructure.providers.base_provider import extract_retry_after
+
+            retry_delay = extract_retry_after(exc)
+            delay = min(max(float(retry_delay or 5.0), 5.0), 10.0)
+            slot_retries += 1
+            logger.info(
+                f"[{wrapper.task_role}] antigravity_bridge_busy on {slot_name}/{model} — "
+                f"retrying after {delay:.1f}s (attempt {slot_retries}/2)"
+            )
+            await asyncio.sleep(delay)
+            return True, slot_retries, None, None
+        logger.warning(
+            f"[{wrapper.task_role}] antigravity_bridge_busy on {slot_name}/{model} — "
+            "failing over without poisoning circuit breaker or slot cooldown."
+        )
+        return (
+            False,
+            slot_retries,
+            exc,
+            {
+                "slot": slot_name,
+                "model": model,
+                "reason": "transient_rate_limit",
+                "detail": "Antigravity bridge busy",
+            },
+        )
+
     if "response_format" in err_msg or "schema validation" in err_msg or "json_schema" in err_msg:
         _UNSUPPORTED_SCHEMA_ROUTES.add((provider, model))
         logger.warning(f"[{wrapper.task_role}] Memoized unsupported response_format for {provider}/{model}")
@@ -381,9 +414,18 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                     isinstance(safe_kwargs.get("max_tokens"), int)
                     and not isinstance(safe_kwargs.get("max_tokens"), bool)
                 )
-                with headroom_already_resolved(mark_resolved):
-                    call_coro: Any = method(*safe_args, **safe_kwargs)
-                    result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
+                if (
+                    method_name not in ("run_agent", "run_agent_from_messages")
+                    and getattr(client, "supports_transport_slot", False) is True
+                ):
+                    async with client.acquire_transport_slot(queue_timeout=max(slot_timeout, 600.0)):
+                        with headroom_already_resolved(mark_resolved):
+                            call_coro: Any = method(*safe_args, **safe_kwargs)
+                            result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
+                else:
+                    with headroom_already_resolved(mark_resolved):
+                        call_coro = method(*safe_args, **safe_kwargs)
+                        result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
 
                 if (
                     method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]

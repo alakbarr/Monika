@@ -77,7 +77,7 @@ class HarnessConfig(SubscriptableConfig):
     retain_recent_turns: int | None = Field(default=2, ge=1)
     preserve_tool_prefix: bool | None = True
     preserve_tool_prefix_order: bool | None = True
-    per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=600.0)
+    per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=900.0)
     unified_loop_enabled: bool | None = True
     domain_budgets: dict[str, DomainBudgetConfig] = Field(default_factory=_default_domain_budgets)
 
@@ -429,11 +429,11 @@ class NewsSliceScheduleConfig(SubscriptableConfig):
 
 class NewsClassificationConfig(SubscriptableConfig):
     slice_schedule: NewsSliceScheduleConfig | None = None
-    batch_size: int = Field(default=25, ge=1)
-    batch_timeout_seconds: float = Field(default=35.0, gt=0.0)
+    batch_size: int | None = Field(default=None, ge=1)
+    batch_timeout_seconds: float = Field(default=45.0, gt=0.0)
     max_classify_items: int = Field(default=400, ge=1)
-    max_pass_seconds: float = Field(default=75.0, gt=0.0)
-    watcher_timeout_seconds: float = Field(default=90.0, gt=0.0)
+    max_pass_seconds: float = Field(default=120.0, gt=0.0)
+    watcher_timeout_seconds: float = Field(default=150.0, gt=0.0)
     decision_max_concurrency: int = Field(default=4, ge=1, le=10)
 
 

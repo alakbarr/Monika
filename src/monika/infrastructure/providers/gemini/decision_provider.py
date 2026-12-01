@@ -100,7 +100,7 @@ class GeminiDecisionProvider(GeminiProvider):
         self,
         state: Any,
         questions: dict[str, Any] | list[dict[str, Any]],
-        timeout: float = 15.0,
+        timeout: float = 20.0,
         **kwargs: Any,
     ) -> Any:
         """Execute a native closed-set Decision Model evaluation via POST /v1beta/decisions."""
@@ -120,7 +120,7 @@ class GeminiDecisionProvider(GeminiProvider):
         task_name = str(kwargs.get("task_name") or getattr(self, "role", None) or "decision")
         resolved_role = kwargs.get("task_role") or getattr(self, "role", None)
         db_session = kwargs.get("session")
-        eff_timeout = max(1.0, float(timeout or 15.0))
+        eff_timeout = max(1.0, float(timeout or 20.0))
 
         rl_cls = GeminiRateLimiter
         candidate_keys, tier, preferred_key = resolve_candidate_keys(self)
@@ -250,7 +250,7 @@ class GeminiDecisionProvider(GeminiProvider):
         response = await self.decide(
             state=state,
             questions=decision_questions,
-            timeout=float(kwargs.get("timeout", 15.0) or 15.0),
+            timeout=float(kwargs.get("timeout", 20.0) or 20.0),
             task_name=kwargs.get("task_name", getattr(self, "role", None) or "classify_json"),
             task_role=kwargs.get("task_role") or getattr(self, "role", None),
             session=kwargs.get("session"),

@@ -265,8 +265,11 @@ class NewsWatcher:
                         "[NewsWatcher] News classification already in progress in another worker; skipping duplicate pass."
                     )
                 else:
-                    classify_timeout = float(
-                        self.settings.get("news_classification", {}).get("watcher_timeout_seconds", 90.0)
+                    nc_cfg = self.settings.get("news_classification", {}) or {}
+                    max_pass_secs = float(nc_cfg.get("max_pass_seconds", 120.0))
+                    classify_timeout = max(
+                        float(nc_cfg.get("watcher_timeout_seconds", 150.0)),
+                        max_pass_secs + 30.0,
                     )
                     processor = getattr(self, "_news_processor", None) or NewsDigestProcessor(self.settings)
                     self._news_processor = processor

@@ -12,9 +12,11 @@ truncation guardrails, client fallback swapping, and adaptive thinking budget cl
 from __future__ import annotations
 
 from collections import deque
+from contextlib import asynccontextmanager
 from decimal import Decimal
 import json
 import logging
+import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from monika.application.agent.harness.dynamic_tool_loader import (
@@ -505,6 +507,105 @@ class ContextBudgetManager:
         return effective_max_turns, max_total_steps
 
     @staticmethod
+    @asynccontextmanager
+    async def acquire_optional_transport_slot(llm_client: Any):
+        """Acquire a provider's optional transport slot outside per-turn execution timeouts."""
+        if getattr(llm_client, "supports_transport_slot", False) is True:
+            async with llm_client.acquire_transport_slot():
+                yield
+        else:
+            yield
+
+    @staticmethod
+    def is_timeout_exception(exc: Exception) -> bool:
+        """Identify TimeoutError, HTTP 504, and OpenAI/httpx timeout exceptions uniformly."""
+        return (
+            isinstance(exc, TimeoutError)
+            or type(exc).__name__ in ("APITimeoutError", "ReadTimeout", "ConnectTimeout", "TimeoutException")
+            or getattr(exc, "status_code", None) == 504
+        )
+
+    @staticmethod
+    def clamp_step_timeout(effective_timeout: float, deadline: Optional[float]) -> float:
+        """Clamp an individual LLM step timeout to the remaining loop deadline."""
+        base = max(0.05, float(effective_timeout))
+        if deadline is None:
+            return base
+        return min(base, max(min(base, 10.0), deadline - time.monotonic()))
+
+    @staticmethod
+    def compute_loop_deadline_budget(
+        effective_timeout: float,
+        effective_wall_clock_limit: Optional[float],
+        effective_max_turns: int,
+    ) -> float:
+        """Compute outer loop safety deadline budget without truncating wall-clock multi-turn runs."""
+        if effective_wall_clock_limit is not None:
+            return max(effective_wall_clock_limit + 180.0, effective_timeout)
+        return max(effective_timeout * max(1, min(effective_max_turns, 4)), effective_timeout)
+
+    @staticmethod
+    def maybe_inject_wall_clock_wrapup(
+        harness: Any,
+        ctx: Any,
+        wall_clock_mgr: Any,
+        stage_name: str,
+    ) -> bool:
+        """Inject a one-time 80% wall-clock wrap-up notice (mandatory-tool-aware when applicable)."""
+        if wall_clock_mgr is None or stage_name in ("offline", "test") or not wall_clock_mgr.should_inject_wrapup():
+            return False
+        wall_clock_mgr.mark_wrapup_injected()
+        m_tool = harness.get_mandatory_tool_for_stage(stage_name)
+        pending_m = (
+            m_tool
+            if (m_tool and (m_tool not in ctx.called_tools or m_tool in ctx.unpersisted_validation_failures))
+            else None
+        )
+        ctx.active_surface.append_event(
+            event_type="user/message",
+            message={"role": "user", "content": wall_clock_mgr.get_wrapup_notice(pending_m)},
+            surface_op="append",
+        )
+        return True
+
+    @staticmethod
+    def prepare_mandatory_grace_turn(
+        harness: Any,
+        ctx: Any,
+        stage_name: str,
+        deadline: float,
+        now: float,
+    ) -> Optional[Tuple[List[Dict[str, Any]], float, str]]:
+        """Prepare and announce a single mandatory-tool-only grace submission turn when wall-clock expires."""
+        mandatory_tool = harness.get_mandatory_tool_for_stage(stage_name)
+        is_unpersisted = bool(
+            mandatory_tool
+            and mandatory_tool in ctx.active_tool_name_set
+            and (mandatory_tool not in ctx.called_tools or mandatory_tool in ctx.unpersisted_validation_failures)
+        )
+        remaining = deadline - now
+        if not is_unpersisted or remaining < 45.0:
+            return None
+        grace_tools = [t for t in ctx.active_tools if harness._schema_tool_name(t) == mandatory_tool]
+        if not grace_tools:
+            return None
+        grace_timeout = min(180.0, max(30.0, remaining - 15.0))
+        grace_tool_name = str(mandatory_tool)
+        harness._next_turn_tool_choice = {"type": "function", "function": {"name": grace_tool_name}}
+        ctx.active_surface.append_event(
+            event_type="user/message",
+            message={
+                "role": "user",
+                "content": (
+                    "[SYSTEM GRACE SUBMISSION TURN]: Wall-clock budget expired. All read tools are disabled. "
+                    f"Immediately call `{grace_tool_name}` now using your gathered findings."
+                ),
+            },
+            surface_op="append",
+        )
+        return grace_tools, grace_timeout, grace_tool_name
+
+    @staticmethod
     def check_turn_budget_limits(
         *,
         now: float,
@@ -517,10 +618,12 @@ class ContextBudgetManager:
         turn_cost_usd: float,
         effective_wall_clock_limit: Optional[float],
         stage_name: str,
+        loop_budget: Optional[float] = None,
     ) -> Optional[Tuple[str, Optional[str]]]:
         """Evaluate turn timeout, USD cost governor, and wall-clock governor limits."""
         if now >= deadline:
-            return "timeout", f"Turn loop timed out after {effective_timeout:.1f}s at turn {turns}"
+            reported = loop_budget if loop_budget is not None else effective_timeout
+            return "timeout", f"Turn loop timed out after {reported:.1f}s at turn {turns}"
         if (
             effective_turn_cost_limit is not None
             and not is_currently_free_tier

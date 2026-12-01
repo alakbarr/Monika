@@ -662,7 +662,7 @@ llm:
   default_model: gemini-3.5-flash-lite
   default_provider: gemini
   embedding_model: gemini-embedding-2
-  per_turn_timeout_seconds: 360.0
+  per_turn_timeout_seconds: 480.0
   chat_sticky_model: true  # Keep model affinity consistent across chat turns to maximize KV cache reuse
   small_roles_anchor:
     enabled: true
@@ -849,13 +849,14 @@ llm:
       enabled: false
       api_style: openai_compatible
       base_url: http://127.0.0.1:8877/v1
-      timeout_seconds: 600
+      timeout_seconds: 780
       max_retries: 0
+      max_concurrent: 2
       streaming:
         enabled: true
-        idle_timeout_seconds: 120
-        first_chunk_timeout_seconds: 180
-        safety_timeout_seconds: 600
+        idle_timeout_seconds: 180
+        first_chunk_timeout_seconds: 480
+        safety_timeout_seconds: 840
       features:
         tool_calling: true
         reasoning: true
@@ -2096,6 +2097,20 @@ llm:
       supports_tool_calling: true
       supports_caching: true
       cost_tier: free
+    gemini-4-argon-antigravity:
+      provider: antigravity
+      model_name: gemini-4-argon
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: free
+    gemini-4-carbon-antigravity:
+      provider: antigravity
+      model_name: gemini-4-carbon
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: free
     gemini-4-hydrogen:
       provider: antigravity
       model_name: gemini-4-hydrogen
@@ -2373,8 +2388,8 @@ llm:
     stage1_fundamental:
       primary: gemini-3.5-flash-lite
       provider: gemini
-      per_model_timeout_seconds: 600.0
-      max_wall_clock_seconds: 300.0
+      per_model_timeout_seconds: 1020.0
+      max_wall_clock_seconds: 780.0
       thinking: medium
       thinking_budget: 4096
       max_tokens: 8192
@@ -2387,7 +2402,8 @@ llm:
     stage1_escalation:
       primary: gemini-3.5-flash-lite
       provider: gemini
-      max_wall_clock_seconds: 300.0
+      per_model_timeout_seconds: 960.0
+      max_wall_clock_seconds: 720.0
       thinking: high
       max_tokens: 16384
       max_tool_turns: 15
@@ -2407,7 +2423,8 @@ llm:
     stage2_per_asset_primary:
       primary: gemini-3.5-flash-lite
       provider: gemini
-      max_wall_clock_seconds: 300.0
+      per_model_timeout_seconds: 720.0
+      max_wall_clock_seconds: 480.0
       thinking: medium
       thinking_budget: 4096
       max_tokens: 8192
@@ -2419,7 +2436,8 @@ llm:
     stage2_per_asset_secondary:
       primary: gemini-3.5-flash-lite
       provider: gemini
-      max_wall_clock_seconds: 300.0
+      per_model_timeout_seconds: 600.0
+      max_wall_clock_seconds: 360.0
       thinking: high
       max_tokens: 16384
       max_tool_turns: 12
@@ -2430,6 +2448,8 @@ llm:
     stage2_session_trigger:  # Gated by trading.schedule.session_trigger_enabled + NewsWatcher/PostReleaseAnalyzer
       primary: gemini-3.5-flash-lite
       provider: gemini
+      per_model_timeout_seconds: 720.0
+      max_wall_clock_seconds: 480.0
       thinking: low
       max_tokens: 8192
       max_tool_turns: 4
@@ -2471,7 +2491,8 @@ llm:
     debate_judge:
       primary: gemini-3.5-flash-lite
       provider: gemini
-      max_wall_clock_seconds: 300.0
+      per_model_timeout_seconds: 600.0
+      max_wall_clock_seconds: 540.0
       thinking: high
       max_tokens: 16384
       temperature: 0.0
@@ -3002,6 +3023,8 @@ llm:
       fallback_3: openrouter/free
     chat_telegram_medium:
       primary: glm-5.3-flash
+      per_model_timeout_seconds: 540.0
+      max_wall_clock_seconds: 300.0
       thinking:
         primary: medium
         fallback_1: medium
@@ -3022,6 +3045,8 @@ llm:
       fallback_4: openrouter/free
     chat_telegram_complex:
       primary: glm-5.3
+      per_model_timeout_seconds: 840.0
+      max_wall_clock_seconds: 600.0
       thinking:
         primary: high
         fallback_1: high
@@ -3060,6 +3085,8 @@ llm:
       fallback_2: openrouter/free
     chat_interactive_balanced:
       primary: glm-5.3-flash
+      per_model_timeout_seconds: 540.0
+      max_wall_clock_seconds: 300.0
       thinking:
         primary: medium
         fallback_1: medium
@@ -3079,6 +3106,8 @@ llm:
       fallback_4: openrouter/free
     chat_interactive_reasoning:
       primary: glm-5.3
+      per_model_timeout_seconds: 840.0
+      max_wall_clock_seconds: 600.0
       thinking:
         primary: high
         fallback_1: high
@@ -3098,6 +3127,8 @@ llm:
       fallback_4: openrouter/free
     chat_interactive_pro:
       primary: glm-5.3
+      per_model_timeout_seconds: 840.0
+      max_wall_clock_seconds: 600.0
       thinking:
         primary: high
         fallback_1: high
@@ -3117,6 +3148,8 @@ llm:
       fallback_4: openrouter/free
     deep_research:
       primary: claude-opus-5.5
+      per_model_timeout_seconds: 960.0
+      max_wall_clock_seconds: 720.0
       thinking:
         primary: high
         fallback_1: high
@@ -3442,6 +3475,9 @@ strategy_synthesis:
   min_walk_forward_sharpe: 1.0
   min_walk_forward_efficiency: 0.4
 news_classification:
+  batch_timeout_seconds: 45.0
+  max_pass_seconds: 120.0
+  watcher_timeout_seconds: 150.0
   decision_max_concurrency: 4
   slice_schedule:
     interval_minutes: 120
@@ -3742,7 +3778,7 @@ harness:
   max_context_chars: 100000
   retain_recent_turns: 2
   preserve_tool_prefix: true                # Appends dynamically loaded tools after baseline tools to prevent shifting indices at token 0
-  per_turn_timeout_seconds: 360.0
+  per_turn_timeout_seconds: 480.0
   unified_loop_enabled: true
   domain_budgets:
     trading:

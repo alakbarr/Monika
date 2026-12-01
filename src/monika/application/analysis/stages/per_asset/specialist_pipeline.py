@@ -252,7 +252,13 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
 
             # ── H3: Isolated Subagent Execution ──
             async def run_specialist_isolated(role, client, prompt, data_view):
-                specialist_timeout = 360.0
+                cfg_turn = float(
+                    ((getattr(self, "settings", None) or {}).get("llm", {}) or {}).get(
+                        "per_turn_timeout_seconds", 360.0
+                    )
+                    or 360.0
+                )
+                specialist_timeout = max(cfg_turn, 360.0)
                 thinking_lvl = getattr(client, "thinking_level", None)
                 thinking_budget = getattr(client, "thinking_budget", None)
                 caps = getattr(client, "capabilities", None)
@@ -262,7 +268,7 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                     or (thinking_budget and thinking_budget > 0)
                     or supports_native_thinking
                 ):
-                    specialist_timeout = 600.0
+                    specialist_timeout = max(cfg_turn + 120.0, 600.0)
 
                 try:
                     return await asyncio.wait_for(

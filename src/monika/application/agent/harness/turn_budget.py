@@ -16,9 +16,13 @@ from __future__ import annotations
 from decimal import Decimal
 import logging
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from monika.core.analytics.pricing import cost_usd
+from monika.core.config.role_wall_clock import (
+    DOMAIN_BUDGET_FALLBACKS as _DOMAIN_BUDGET_FALLBACKS,
+    resolve_role_wall_clock_budget,
+)
 
 logger = logging.getLogger("TradingAgent.Agent.Harness.TurnBudget")
 
@@ -27,16 +31,6 @@ DEFAULT_MAX_STEPS_PER_TURN: int = 20
 DEFAULT_MAX_TURN_COST_USD: Optional[float] = 1.50
 DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: Optional[float] = 360.0
 DEFAULT_MAX_PARALLEL_TOOL_CALLS: int = 8
-
-_DOMAIN_BUDGET_FALLBACKS: Dict[str, tuple[Optional[float], Optional[float]]] = {
-    "trading": (1.50, 180.0),
-    "coding": (3.50, 600.0),
-    "research": (2.00, 300.0),
-    "cua": (2.00, 300.0),
-    "chat": (1.00, 120.0),
-    "general": (0.75, 180.0),
-    "subagent": (1.00, 180.0),
-}
 
 
 def calculate_turn_cost_usd(
@@ -60,36 +54,7 @@ def resolve_domain_turn_budgets(
     task_role: Optional[str] = None,
 ) -> tuple[Optional[float], Optional[float]]:
     """Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig."""
-    cfg = settings or {}
-    harness_cfg = cfg.get("harness", {}) if isinstance(cfg, dict) else getattr(cfg, "harness", {}) or {}
-    if not isinstance(harness_cfg, dict):
-        harness_cfg = dict(harness_cfg)
-    domain_budgets = harness_cfg.get("domain_budgets", {}) or {}
-    prof_cfg = domain_budgets.get(domain_profile, {}) if isinstance(domain_budgets, dict) else {}
-    if prof_cfg and not isinstance(prof_cfg, dict):
-        prof_cfg = dict(prof_cfg)
-
-    fb_cost, fb_wall = _DOMAIN_BUDGET_FALLBACKS.get(domain_profile, (0.35, 45.0))
-    cost_cap = prof_cfg.get("max_turn_cost_usd", fb_cost) if isinstance(prof_cfg, dict) else fb_cost
-    wall_cap = prof_cfg.get("max_wall_clock_seconds", fb_wall) if isinstance(prof_cfg, dict) else fb_wall
-
-    if task_role:
-        llm_cfg = cfg.get("llm", {}) if isinstance(cfg, dict) else getattr(cfg, "llm", {}) or {}
-        if not isinstance(llm_cfg, dict):
-            llm_cfg = dict(llm_cfg)
-        roles = llm_cfg.get("task_roles", {}) or {}
-        role_cfg = roles.get(task_role, {}) if isinstance(roles, dict) else {}
-        if role_cfg and not isinstance(role_cfg, dict):
-            role_cfg = dict(role_cfg)
-        if isinstance(role_cfg, dict):
-            if role_cfg.get("max_turn_cost_usd") is not None:
-                cost_cap = role_cfg["max_turn_cost_usd"]
-            if role_cfg.get("max_wall_clock_seconds") is not None:
-                wall_cap = role_cfg["max_wall_clock_seconds"]
-
-    resolved_cost = None if cost_cap is None or float(cost_cap) <= 0 else float(cost_cap)
-    resolved_wall = None if wall_cap is None or float(wall_cap) <= 0 else float(wall_cap)
-    return resolved_cost, resolved_wall
+    return resolve_role_wall_clock_budget(settings, domain_profile=domain_profile, task_role=task_role)
 
 
 def resolve_domain_quality_policy(
@@ -130,22 +95,27 @@ class WallClockBudgetManager:
         self,
         budget_seconds: float = DEFAULT_TURN_BUDGET_SECONDS,
         wrapup_ratio: float = DEFAULT_WRAPUP_RATIO,
+        clock: Optional[Callable[[], float]] = None,
     ):
         self.budget_seconds = budget_seconds
         self.wrapup_ratio = wrapup_ratio
-        self.start_time: float = time.time()
+        self._clock = clock
+        self.start_time: float = self._now()
         self._wrapup_injected: bool = False
+
+    def _now(self) -> float:
+        return self._clock() if self._clock is not None else time.time()
 
     def reset(self, budget_seconds: Optional[float] = None) -> None:
         """Reset timer for a new turn."""
         if budget_seconds:
             self.budget_seconds = budget_seconds
-        self.start_time = time.time()
+        self.start_time = self._now()
         self._wrapup_injected = False
 
     @property
     def elapsed_seconds(self) -> float:
-        return time.time() - self.start_time
+        return self._now() - self.start_time
 
     @property
     def remaining_seconds(self) -> float:
@@ -169,7 +139,13 @@ class WallClockBudgetManager:
             f"{self.budget_seconds:.1f}s elapsed ({self.elapsed_seconds / self.budget_seconds:.1%})."
         )
 
-    def get_wrapup_notice(self) -> str:
+    def get_wrapup_notice(self, mandatory_tool: Optional[str] = None) -> str:
+        if mandatory_tool:
+            return (
+                "[SYSTEM NOTICE - WALL-CLOCK BUDGET WRAP-UP]: You have consumed 80% of your allotted "
+                "execution time budget. Stop ALL further read/exploratory tools immediately and call "
+                f"`{mandatory_tool}` right now with your verified findings."
+            )
         return RUN_BUDGET_WRAPUP_NOTICE
 
 

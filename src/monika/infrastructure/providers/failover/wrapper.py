@@ -369,8 +369,11 @@ class FallbackClientWrapper(BaseLLMClient):
             call_kwargs["max_tokens"] = max_tokens
         return await self._execute_with_fallback("classify_json", prompt, **call_kwargs)
 
-    async def decide(self, state: Any, questions: dict, timeout: float = 15.0, **kwargs: Any) -> Any:
-        return await self._execute_with_fallback("decide", state=state, questions=questions, timeout=timeout, **kwargs)
+    async def decide(self, state: Any, questions: dict, timeout: Optional[float] = None, **kwargs: Any) -> Any:
+        call_kwargs = dict(kwargs)
+        if timeout is not None:
+            call_kwargs["timeout"] = timeout
+        return await self._execute_with_fallback("decide", state=state, questions=questions, **call_kwargs)
 
     async def run_tool_agent(
         self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None, **kwargs

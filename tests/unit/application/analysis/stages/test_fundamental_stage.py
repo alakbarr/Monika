@@ -888,3 +888,49 @@ class TestFundamentalStage:
         assert structured["macro_regime"] == "transition"
         assert structured["per_asset_macro_matrix"]["USDJPY"]["directional_bias"] == "bullish"
         assert structured["asset_priced_in_scores"]["USDJPY"] == 4
+
+
+@pytest.mark.asyncio
+async def test_fundamental_stage_caps_timeout_only_retries_at_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Stage 1 stops outer timeout retries after attempt 1 instead of amplifying 3x15m=45m."""
+    from tests.conftest import create_mock_async_session
+
+    monkeypatch.setattr("monika.application.analysis.stages.fundamental_stage.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(
+        "monika.application.analysis.prefetch.stage1_prefetcher.Stage1DataBundler.prefetch_all_data",
+        AsyncMock(return_value=("{}", set())),
+    )
+
+    # Case 1: Dict result timeout error stops after 2 calls (initial + 1 retry) even with max_retries=4
+    mock_client_dict = MagicMock()
+    mock_client_dict.model = "gemini-4-neon"
+    mock_client_dict.run_agent = AsyncMock(return_value={"success": False, "error": "timeout after 1020s"})
+    monkeypatch.setattr(
+        "monika.application.analysis.stages.fundamental_stage.get_client_for_task",
+        lambda _t, _cfg=None: mock_client_dict,
+    )
+    stage = FundamentalStage(
+        {
+            "llm": {"task_roles": {"stage1_fundamental": {"primary": "gemini-4-neon"}}},
+            "analysis": {"stage1_max_retries": 4, "stage1_retry_base_delay": 1.0},
+        }
+    )
+    await stage.run(create_mock_async_session())
+    assert mock_client_dict.run_agent.await_count == 2
+
+    # Case 2: Raised timeout exception stops after 2 calls (initial + 1 retry)
+    mock_client_exc = MagicMock()
+    mock_client_exc.model = "gemini-4-neon"
+    mock_client_exc.run_agent = AsyncMock(side_effect=RuntimeError("LLM request timeout"))
+    monkeypatch.setattr(
+        "monika.application.analysis.stages.fundamental_stage.get_client_for_task",
+        lambda _t, _cfg=None: mock_client_exc,
+    )
+    stage_exc = FundamentalStage(
+        {
+            "llm": {"task_roles": {"stage1_fundamental": {"primary": "gemini-4-neon"}}},
+            "analysis": {"stage1_max_retries": 4, "stage1_retry_base_delay": 1.0},
+        }
+    )
+    await stage_exc.run(create_mock_async_session())
+    assert mock_client_exc.run_agent.await_count == 2

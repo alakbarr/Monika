@@ -26,6 +26,7 @@ from monika.application.agent.harness.message_repair import repair_message_histo
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
+from monika.application.agent.harness.turn_budget import WallClockBudgetManager
 from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
 from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
 from monika.application.analysis.tools.session_scope import bind_tool_session_id, reset_tool_session_id
@@ -105,6 +106,8 @@ class TurnRunner:
         effective_timeout: float,
         stage_name: str,
         phase_latencies: Dict[str, float],
+        deadline: Optional[float] = None,
+        max_timeout_retries: Optional[int] = None,
     ) -> Tuple[Any, Optional[Exception], int]:
         """Run an LLM step with bounded retries, emergency compaction, and fallback swap."""
         response = None
@@ -112,6 +115,9 @@ class TurnRunner:
         step_error: Optional[Exception] = None
         msgs_for_step = repair_message_history(list(current_messages))
         plugin_mgr = get_plugin_manager()
+        allowed_timeout_retries = (
+            (0 if effective_timeout >= 240.0 else 1) if max_timeout_retries is None else max_timeout_retries
+        )
         try:
             await plugin_mgr.emit(
                 PluginHook.PRE_LLM_CALL,
@@ -127,31 +133,37 @@ class TurnRunner:
                     event_type="step/start",
                     metadata={"turn": turns, "step": total_steps, "global_step": total_steps},
                 )
+                step_cap = ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline)
                 try:
                     step_llm_start = time.monotonic()
                     sys_prompt_for_llm = (
                         harness._surface_node_0 if harness._surface_node_0 is not None else system_prompt
                     )
                     msgs_for_llm = copy.deepcopy(msgs_for_step)
-                    async with asyncio.timeout(effective_timeout):
-                        response = await harness._invoke_llm_step(
-                            msgs_for_llm,
-                            active_tools,
-                            sys_prompt_for_llm,
-                        )
+                    async with ContextBudgetManager.acquire_optional_transport_slot(harness.llm_client):
+                        step_cap = ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline)
+                        async with asyncio.timeout(step_cap):
+                            response = await harness._invoke_llm_step(
+                                msgs_for_llm,
+                                active_tools,
+                                sys_prompt_for_llm,
+                            )
 
                     phase_latencies[f"turn_{turns}_step_{total_steps}_llm"] = time.monotonic() - step_llm_start
                     step_error = None
                     break
-                except TimeoutError:
-                    step_error = TimeoutError(f"LLM call timed out after {int(effective_timeout)}s")
-                    if in_step_retries < 1:
-                        in_step_retries += 1
-                        logger.warning(f"[UnifiedAgentLoop] Timeout on turn {turns} step {total_steps}; retrying once.")
-                        continue
-                    logger.error(f"[UnifiedAgentLoop] {step_error}")
-                    break
                 except Exception as exc:
+                    if ContextBudgetManager.is_timeout_exception(exc):
+                        step_error = TimeoutError(f"LLM call timed out after {int(step_cap)}s")
+                        has_retry_budget = deadline is None or (deadline - time.monotonic()) >= 60.0
+                        if in_step_retries < allowed_timeout_retries and has_retry_budget:
+                            in_step_retries += 1
+                            logger.warning(
+                                f"[UnifiedAgentLoop] Timeout on turn {turns} step {total_steps}; retrying once."
+                            )
+                            continue
+                        logger.error(f"[UnifiedAgentLoop] {step_error}")
+                        break
                     step_error = exc
                     err_str = str(exc).lower()
                     if (
@@ -186,15 +198,18 @@ class TurnRunner:
                         harness._surface_node_0 if harness._surface_node_0 is not None else system_prompt
                     )
                     step_error = None
+                    fb_cap = ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline)
                     try:
-                        async with asyncio.timeout(max(0.05, float(effective_timeout))):
-                            response = await harness._invoke_llm_step(
-                                copy.deepcopy(msgs_for_fb),
-                                active_tools,
-                                sys_prompt_for_llm,
-                            )
+                        async with ContextBudgetManager.acquire_optional_transport_slot(harness.llm_client):
+                            fb_cap = ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline)
+                            async with asyncio.timeout(fb_cap):
+                                response = await harness._invoke_llm_step(
+                                    copy.deepcopy(msgs_for_fb),
+                                    active_tools,
+                                    sys_prompt_for_llm,
+                                )
                     except TimeoutError:
-                        step_error = TimeoutError(f"Fallback LLM call timed out after {effective_timeout:.2f}s")
+                        step_error = TimeoutError(f"Fallback LLM call timed out after {fb_cap:.2f}s")
                         response = None
                     except Exception as fb_exc:
                         step_error = fb_exc
@@ -335,7 +350,6 @@ class TurnRunner:
             else harness.max_turn_wall_clock_seconds
         )
         start_time = time.monotonic()
-        deadline = start_time + effective_timeout
 
         ctx = init_loop_run_state(
             harness,
@@ -362,6 +376,18 @@ class TurnRunner:
         ctx.loop_executor = ToolDispatchCoordinator.resolve_loop_executor(
             harness, session, ctx.prefetch_tools, ctx.target_symbol_ctx
         )
+        loop_budget = ContextBudgetManager.compute_loop_deadline_budget(
+            effective_timeout, effective_wall_clock_limit, ctx.effective_max_turns
+        )
+        deadline = start_time + loop_budget
+        wall_clock_mgr = (
+            WallClockBudgetManager(budget_seconds=effective_wall_clock_limit, clock=time.monotonic)
+            if effective_wall_clock_limit is not None
+            else None
+        )
+        if wall_clock_mgr is not None:
+            wall_clock_mgr.start_time = start_time
+        grace_submission_used = False
         tool_session_token = bind_tool_session_id(ctx.raw_sess_id)
         streamed_already = False
         total_input_tokens = total_output_tokens = total_thinking_tokens = total_cached_tokens = 0
@@ -393,10 +419,16 @@ class TurnRunner:
         if state is not None and hasattr(state, "mark_running"):
             state.mark_running()
 
+        configured_stall = float((harness.settings or {}).get("turn_stall_timeout_seconds", 60.0))
+        eff_stall = (
+            max(configured_stall, 300.0)
+            if base_thinking_level in ("high", "xhigh", "max", "extended")
+            else configured_stall
+        )
         liveness_watchdog = TurnLivenessWatchdog(
             turn_id=ctx.raw_sess_id,
-            timeout_seconds=effective_timeout,
-            stall_timeout_seconds=float((harness.settings or {}).get("turn_stall_timeout_seconds", 60.0)),
+            timeout_seconds=max(effective_timeout + 60.0, 540.0),
+            stall_timeout_seconds=eff_stall,
             check_interval_seconds=float((harness.settings or {}).get("turn_liveness_check_interval", 5.0)),
             cancel_event=cancel_event if isinstance(cancel_event, asyncio.Event) else None,
             abort_on_hang=False,
@@ -409,8 +441,10 @@ class TurnRunner:
                 if harness._is_cancel_requested(cancel_event):
                     termination_reason, error_msg = "cancelled", "Execution cancelled by cancel_event."
                     break
+                now_mono = time.monotonic()
+                ContextBudgetManager.maybe_inject_wall_clock_wrapup(harness, ctx, wall_clock_mgr, stage_name)
                 budget_halt = ContextBudgetManager.check_turn_budget_limits(
-                    now=time.monotonic(),
+                    now=now_mono,
                     start_time=start_time,
                     deadline=deadline,
                     effective_timeout=effective_timeout,
@@ -420,10 +454,23 @@ class TurnRunner:
                     turn_cost_usd=turn_cost_usd,
                     effective_wall_clock_limit=effective_wall_clock_limit,
                     stage_name=stage_name,
+                    loop_budget=loop_budget,
                 )
+                grace_turn_tools: Optional[List[Dict[str, Any]]] = None
+                step_timeout_for_turn = effective_timeout
+                step_max_timeout_retries: Optional[int] = None
                 if budget_halt is not None:
-                    termination_reason, error_msg = budget_halt
-                    break
+                    grace_plan = (
+                        ContextBudgetManager.prepare_mandatory_grace_turn(harness, ctx, stage_name, deadline, now_mono)
+                        if budget_halt[0] == "wall_clock_governor" and not grace_submission_used
+                        else None
+                    )
+                    if grace_plan is None:
+                        termination_reason, error_msg = budget_halt
+                        break
+                    grace_turn_tools, step_timeout_for_turn, _ = grace_plan
+                    grace_submission_used = True
+                    step_max_timeout_retries = 0
 
                 ctx.turns += 1
                 ctx.turn_state.turn_id = f"turn_{ctx.turns}"
@@ -435,7 +482,7 @@ class TurnRunner:
 
                 harness._apply_turn_thinking_budget(
                     turns=ctx.turns,
-                    called_tools=ctx.called_tools,
+                    called_tools=ctx.called_tools | ctx.prefetch_tools,
                     base_thinking_level=base_thinking_level,
                     escalation_steps=ctx.escalation_steps,
                     touched_snapshots=touched_thinking_snapshots,
@@ -444,9 +491,13 @@ class TurnRunner:
                     empty_recovery_temp_override if empty_recovery_temp_override is not None else caller_temperature
                 )
                 turn_tools = (
-                    harness._prune_tools_for_recovery(ctx.active_tools, stage_name=stage_name)
-                    if empty_recovery_prune_tools and ctx.active_tools
-                    else ctx.active_tools
+                    grace_turn_tools
+                    if grace_turn_tools is not None
+                    else (
+                        harness._prune_tools_for_recovery(ctx.active_tools, stage_name=stage_name)
+                        if empty_recovery_prune_tools and ctx.active_tools
+                        else ctx.active_tools
+                    )
                 )
                 response, step_error, ctx.total_steps = await harness._execute_llm_turn_with_retries(
                     active_surface=ctx.active_surface,
@@ -455,9 +506,11 @@ class TurnRunner:
                     system_prompt=system_prompt,
                     turns=ctx.turns,
                     total_steps=ctx.total_steps,
-                    effective_timeout=effective_timeout,
+                    effective_timeout=step_timeout_for_turn,
                     stage_name=stage_name,
                     phase_latencies=ctx.phase_latencies,
+                    deadline=deadline,
+                    max_timeout_retries=step_max_timeout_retries,
                 )
                 if step_error is not None or response is None:
                     termination_reason = "step_error"
@@ -555,7 +608,7 @@ class TurnRunner:
                         turns=ctx.turns,
                         total_steps=ctx.total_steps,
                         effective_max_turns=ctx.effective_max_turns,
-                        effective_timeout=effective_timeout,
+                        effective_timeout=ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline),
                         phase2_schema_synthesized=phase2_schema_synthesized,
                     )
                     total_input_tokens += s_in

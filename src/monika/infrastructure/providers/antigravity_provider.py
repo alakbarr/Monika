@@ -13,8 +13,12 @@ immediate failover instead of being silently swallowed or delayed by retry loops
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 import logging
+import os
 from typing import Any, Optional
+import weakref
 
 from monika.core.config.antigravity_spec import validate_profile_id
 from monika.infrastructure.auth import antigravity_bridge as _antigravity_bridge
@@ -25,6 +29,12 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 logger = logging.getLogger("TradingAgent.AntigravityProvider")
 
 _SENTINEL_BRIDGE_TOKEN = "antigravity_local_token"
+_HELD_ANTIGRAVITY_SLOTS: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
+    "_held_antigravity_slots", default=frozenset()
+)
+_PROFILE_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Semaphore]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 class AntigravityProvider(OpenAIProvider):
@@ -34,6 +44,7 @@ class AntigravityProvider(OpenAIProvider):
     _allow_openai_env_fallback: bool = False
     _propagate_classify_errors: bool = True
     supports_non_streaming: bool = False
+    supports_transport_slot: bool = True
 
     def __init__(
         self,
@@ -82,6 +93,52 @@ class AntigravityProvider(OpenAIProvider):
         )
         self.provider_name = "antigravity"
         self._prompt_cache_key_supported = False
+        raw_conc = provider_cfg.get("max_concurrent")
+        if raw_conc is None:
+            raw_conc = os.environ.get("ANTIGRAVITY_MAX_CONCURRENT", 2)
+        self._max_concurrent = max(1, min(4, int(raw_conc)))
+        self._timeout_seconds = float(provider_cfg.get("timeout_seconds", 600.0) or 600.0)
+
+    @classmethod
+    def get_profile_semaphore(
+        cls,
+        base_url: str,
+        profile_id: str,
+        max_concurrent: int = 2,
+    ) -> asyncio.Semaphore:
+        """Return an event-loop-scoped semaphore coordinating concurrent Antigravity bridge turns."""
+        loop = asyncio.get_running_loop()
+        limit = max(1, min(4, int(max_concurrent)))
+        loop_map = _PROFILE_SEMAPHORES.setdefault(loop, {})
+        key = (str(base_url or DEFAULT_ANTIGRAVITY_PROXY_URL).rstrip("/"), str(profile_id or "default"))
+        sem = loop_map.get(key)
+        if sem is None:
+            sem = asyncio.Semaphore(limit)
+            loop_map[key] = sem
+        return sem
+
+    @asynccontextmanager
+    async def acquire_transport_slot(self, queue_timeout: Optional[float] = None):
+        """Acquire one per-HTTP-turn bridge permit with re-entrant ContextVar guard."""
+        key = (str(self._configured_base_url or DEFAULT_ANTIGRAVITY_PROXY_URL).rstrip("/"), self.profile_id)
+        held = _HELD_ANTIGRAVITY_SLOTS.get()
+        if key in held:
+            yield
+            return
+        sem = self.get_profile_semaphore(key[0], key[1], self._max_concurrent)
+        eff_wait = max(1.0, float(queue_timeout)) if queue_timeout is not None else max(600.0, self._timeout_seconds)
+        await asyncio.wait_for(sem.acquire(), timeout=eff_wait)
+        token = _HELD_ANTIGRAVITY_SLOTS.set(held | {key})
+        try:
+            yield
+        finally:
+            _HELD_ANTIGRAVITY_SLOTS.reset(token)
+            sem.release()
+
+    def _should_inject_hot_path_wait_header(self) -> bool:
+        role_name = str(getattr(self, "role", "") or "")
+        thinking = str(getattr(self, "thinking_level", "none") or "none").strip().lower()
+        return role_name in HOT_PATH_ROLES and thinking in ("none", "off", "")
 
     def _get_provider_name(self) -> str:
         return "antigravity"
@@ -113,14 +170,22 @@ class AntigravityProvider(OpenAIProvider):
         self._v3_verified = True
 
     def _prepare_request_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        """Inject bounded hot-path queue wait header (`X-Monika-Busy-Wait-Sec: 5`) when applicable."""
+        """Inject bounded hot-path queue wait header (`X-Monika-Busy-Wait-Sec: 5`) for zero-thinking hot-path roles."""
         updated = dict(kwargs)
-        role_name = str(getattr(self, "role", "") or "")
-        if role_name in HOT_PATH_ROLES:
+        if self._should_inject_hot_path_wait_header():
             headers = dict(updated.get("extra_headers") or {})
             headers.setdefault("X-Monika-Busy-Wait-Sec", "5")
             updated["extra_headers"] = headers
         return updated
+
+    async def _create_chat_completion(self, kwargs: dict) -> Any:
+        call_kwargs = dict(kwargs)
+        if self._should_inject_hot_path_wait_header():
+            headers = dict(call_kwargs.get("extra_headers") or {})
+            headers.setdefault("X-Monika-Busy-Wait-Sec", "5")
+            call_kwargs["extra_headers"] = headers
+        async with self.acquire_transport_slot():
+            return await super()._create_chat_completion(call_kwargs)
 
     async def generate(
         self,

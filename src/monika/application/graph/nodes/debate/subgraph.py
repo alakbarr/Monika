@@ -370,7 +370,7 @@ class DebateOrchestrator:
                     decision_questions=decision_q,
                     temperature=0.0,
                 )
-                raw_eval = await asyncio.wait_for(call_res, timeout=5.0) if inspect.isawaitable(call_res) else None
+                raw_eval = await asyncio.wait_for(call_res, timeout=20.0) if inspect.isawaitable(call_res) else None
                 if isinstance(raw_eval, dict) and raw_eval:
                     decision_evaluation = raw_eval
                     original_context["decision_evaluation"] = decision_evaluation

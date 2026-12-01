@@ -8,6 +8,7 @@ Second-pass verification, breaking news cross-checks, calendar corroboration, an
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Optional
@@ -131,13 +132,17 @@ class _NewsClassificationEscalationComponent(_NewsDigestBase):
             settings=getattr(self, "settings", None),
             force_anchor_for_capable=True,
         )
+        call_timeout = self._resolve_news_call_timeout()
+        if call_timeout is None:
+            return {}
         try:
-            result = await self._classification_escalation.classify_json(
-                prompt=prompt,
-                system_prompt=padded_escalation_sys,
-                schema=NEWS_CLASSIFICATION_SCHEMA,
-                task_role="news_classification_escalation",
-            )
+            async with asyncio.timeout(call_timeout):
+                result = await self._classification_escalation.classify_json(
+                    prompt=prompt,
+                    system_prompt=padded_escalation_sys,
+                    schema=NEWS_CLASSIFICATION_SCHEMA,
+                    task_role="news_classification_escalation",
+                )
         except Exception as e:
             logger.warning(f"[NewsClassification] Re-verification failed (non-fatal): {e}")
             return {}
@@ -211,13 +216,17 @@ class _NewsClassificationEscalationComponent(_NewsDigestBase):
             settings=getattr(self, "settings", None),
             force_anchor_for_capable=True,
         )
+        call_timeout = self._resolve_news_call_timeout()
+        if call_timeout is None:
+            return {}
         try:
-            result = await self._classification_escalation.classify_json(
-                prompt=prompt,
-                system_prompt=padded_escalation_sys,
-                schema=NEWS_CLASSIFICATION_SCHEMA,
-                task_role="news_classification_escalation",
-            )
+            async with asyncio.timeout(call_timeout):
+                result = await self._classification_escalation.classify_json(
+                    prompt=prompt,
+                    system_prompt=padded_escalation_sys,
+                    schema=NEWS_CLASSIFICATION_SCHEMA,
+                    task_role="news_classification_escalation",
+                )
         except Exception as e:
             logger.warning(f"[NewsClassification] Escalation re-verify failed (non-fatal, keeping original): {e}")
             return {}
@@ -328,6 +337,9 @@ Respond JSON array of objects:
                     getattr(self._classification_verifier, "provider_name", None) == "typesafe"
                     or getattr(self._classification_verifier, "supports_native_decisions", False) is True
                 )
+                call_timeout = self._resolve_news_call_timeout()
+                if call_timeout is None:
+                    break
                 if is_native_decision:
                     from monika.core.primitives.decision_primitives import Choice
 
@@ -341,9 +353,10 @@ Respond JSON array of objects:
                                 "LOW": "Irrelevant noise, minor commentary without broader market relevance",
                             },
                         )
-                    chunk_res = await self._classification_verifier.classify_json(
-                        prompt="", state=text, decision_questions=chunk_questions
-                    )
+                    async with asyncio.timeout(call_timeout):
+                        chunk_res = await self._classification_verifier.classify_json(
+                            prompt="", state=text, decision_questions=chunk_questions
+                        )
                     if chunk_res and isinstance(chunk_res, dict):
                         result = [
                             {
@@ -354,6 +367,9 @@ Respond JSON array of objects:
                             for j in range(len(chunk))
                         ]
                     else:
+                        fb_timeout = self._resolve_news_call_timeout()
+                        if fb_timeout is None:
+                            break
                         fb_client, fb_role = self._resolve_generation_client(
                             self._classification_verifier, "news_classification_verifier"
                         )
@@ -364,19 +380,21 @@ Respond JSON array of objects:
                             self._classification_verifier,
                             padded_verifier_sys,
                         )
-                        result = await fb_client.classify_json(
-                            prompt=prompt,
-                            system_prompt=fb_sys,
-                            schema=verify_schema,
-                            task_role=fb_role,
-                        )
+                        async with asyncio.timeout(fb_timeout):
+                            result = await fb_client.classify_json(
+                                prompt=prompt,
+                                system_prompt=fb_sys,
+                                schema=verify_schema,
+                                task_role=fb_role,
+                            )
                 else:
-                    result = await self._classification_verifier.classify_json(
-                        prompt=prompt,
-                        system_prompt=padded_verifier_sys,
-                        schema=verify_schema,
-                        task_role="news_classification_verifier",
-                    )
+                    async with asyncio.timeout(call_timeout):
+                        result = await self._classification_verifier.classify_json(
+                            prompt=prompt,
+                            system_prompt=padded_verifier_sys,
+                            schema=verify_schema,
+                            task_role="news_classification_verifier",
+                        )
                 if not result:
                     continue
                 if isinstance(result, dict):

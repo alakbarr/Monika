@@ -6504,6 +6504,12 @@
     - `resolve_is_free_tier(client: Any) -> bool`
     - `compute_step_cost_decimal(model_id: str, in_tok: int, out_tok: int, ...) -> Decimal`
     - `maybe_extend_elastic_turns(todo_state: Optional[Any]) -> Tuple[int, int]` - *Extend turn horizon by +2 when making non-stalled progress near the turn boundary.*
+    - `async acquire_optional_transport_slot(llm_client: Any)` - *Acquire a provider's optional transport slot outside per-turn execution timeouts.*
+    - `is_timeout_exception(exc: Exception) -> bool` - *Identify TimeoutError, HTTP 504, and OpenAI/httpx timeout exceptions uniformly.*
+    - `clamp_step_timeout(effective_timeout: float, deadline: Optional[float]) -> float` - *Clamp an individual LLM step timeout to the remaining loop deadline.*
+    - `compute_loop_deadline_budget(effective_timeout: float, effective_wall_clock_limit: Optional[float], effective_max_turns: int) -> float` - *Compute outer loop safety deadline budget without truncating wall-clock multi-turn runs.*
+    - `maybe_inject_wall_clock_wrapup(harness: Any, ctx: Any, wall_clock_mgr: Any, ...) -> bool` - *Inject a one-time 80% wall-clock wrap-up notice (mandatory-tool-aware when applicable).*
+    - `prepare_mandatory_grace_turn(harness: Any, ctx: Any, stage_name: str, ...) -> Optional[Tuple[List[Dict[str, Any]], float, str]]` - *Prepare and announce a single mandatory-tool-only grace submission turn when wall-clock expires.*
     - `check_turn_budget_limits() -> Optional[Tuple[str, Optional[str]]]` - *Evaluate turn timeout, USD cost governor, and wall-clock governor limits.*
 
 #### `context_compressor.py` - *Multi-Phase Hierarchical Context Compressor (HIGH-4) Coordinator Facade.*
@@ -6891,6 +6897,7 @@
   - `class ToolDispatchCoordinator`: Coordinates planned tool validation, shielding, batching, and outcome updates.
     - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Return mandatory submission tool for trading analysis stages.*
     - `is_mandatory_stage_tool(tool_name: str, stage_name: str) -> bool` - *Return True if tool_name is the mandatory submission tool for the active stage.*
+    - `is_read_only_planned_call(call: PlannedToolCall) -> bool` - *Classify read-only data calls using canonical DATA_READ_TOOLS and concurrency-safety metadata.*
     - `is_tool_concurrency_safe(tool_executor: Any, tool_name: str) -> bool` - *Determine if a tool call is safe to run concurrently via fail-closed ToolBatchPlanner.*
     - `detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]` - *Demote read/write calls sharing a mutated resource to sequential barriers.*
     - `compute_tool_signature(tool_name: str, arguments: Any) -> str` - *Compute deterministic MD5 signature for a tool call and its arguments.*
@@ -6969,14 +6976,14 @@
 - **Path**: [`src/monika/application/agent/harness/turn_budget.py`](src/monika/application/agent/harness/turn_budget.py)
 - **Classes**:
   - `class WallClockBudgetManager`: Tracks turn elapsed time and generates wrap-up notices to ensure timely response.
-    - `__init__(budget_seconds: float, wrapup_ratio: float)`
+    - `__init__(budget_seconds: float, wrapup_ratio: float, clock: Optional[Callable[[], float]])`
     - `reset(budget_seconds: Optional[float]) -> None` - *Reset timer for a new turn.*
     - `elapsed_seconds() -> float`
     - `remaining_seconds() -> float`
     - `is_expired() -> bool`
     - `should_inject_wrapup() -> bool` - *True if budget >= wrapup_ratio (80%) and wrapup hasn't been injected yet.*
     - `mark_wrapup_injected() -> None` - *Mark wrapup as delivered so it is not duplicated.*
-    - `get_wrapup_notice() -> str`
+    - `get_wrapup_notice(mandatory_tool: Optional[str]) -> str`
   - `class TurnPreflightGate`: Validates model capabilities, token pressure, and context floors before API calls.
     - `validate_context_floor(context_window: int, estimated_required_tokens: int) -> Tuple[bool, str]` - *Validates whether the model's context window meets the minimal required floor.*
     - `calculate_token_pressure(estimated_prompt_tokens: int, context_window: int) -> float` - *Returns token pressure ratio (0.0 - 1.0).*
@@ -9072,7 +9079,7 @@
     - `reset() -> None`
   - `class DenialCircuitBreakerGuard`: Tracks consecutive rejections or guardrail denials within a cycle.
     - `__init__(threshold: int)`
-    - `evaluate(tool_name: str) -> GuardrailVerdict`
+    - `evaluate(tool_name: str, args: Optional[Dict[str, Any]]) -> GuardrailVerdict`
     - `record_denial() -> bool` - *Record a denial/rejection event. Returns True if breaker just tripped.*
     - `record_success() -> None` - *Reset consecutive denials upon successful action.*
     - `reset() -> None`
@@ -17501,6 +17508,8 @@
 - **Classes**:
   - `class AntigravityProvider(OpenAIProvider)`: OpenAI-compatible client targeting the local hardened Antigravity ACP bridge.
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
+    - `get_profile_semaphore(base_url: str, profile_id: str, max_concurrent: int) -> asyncio.Semaphore` - *Return an event-loop-scoped semaphore coordinating concurrent Antigravity bridge turns.*
+    - `async acquire_transport_slot(queue_timeout: Optional[float])` - *Acquire one per-HTTP-turn bridge permit with re-entrant ContextVar guard.*
     - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: str, ...)`
@@ -17963,7 +17972,7 @@
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-    - `async decide(state: Any, questions: dict, timeout: float) -> Any`
+    - `async decide(state: Any, questions: dict, timeout: Optional[float]) -> Any`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict`
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict`

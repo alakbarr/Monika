@@ -181,7 +181,8 @@ async def validate_or_repair_structured_content(
     ]
     repair_kwargs["temperature"] = 0.0
     try:
-        repair_resp = await provider_obj._create_chat_completion(repair_kwargs)
+        async with asyncio.timeout(60.0):
+            repair_resp = await provider_obj._create_chat_completion(repair_kwargs)
         if repair_resp:
             await record_response_usage(provider_obj, repair_resp, "generate_content_repair")
         if repair_resp and getattr(repair_resp, "choices", None):

@@ -63,6 +63,7 @@ class RecoveryComponent(_RunnerComponentBase):
                         raw_settings.get("stage2_recovery_max_tool_turns", 8),
                     )
                 )
+                rec_role = getattr(active_client, "task_role", None) or "stage2_per_asset_primary"
                 rec_result = await active_client.run_agent_from_messages(
                     session=session,
                     system_prompt=system_prompt,
@@ -71,6 +72,8 @@ class RecoveryComponent(_RunnerComponentBase):
                     max_tool_turns=rec_turns,
                     stage_name=f"per_asset_{symbol}",
                     prefetch_satisfied_tools=prefetch_satisfied_tools,
+                    task_role=rec_role,
+                    domain_profile="trading",
                 )
                 if rec_result.get("success"):
                     data_port = get_analysis_data_port(session)

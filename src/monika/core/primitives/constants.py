@@ -44,3 +44,23 @@ COMPOSITE_BUNDLE_TOOLS: frozenset[str] = frozenset(
         "get_institutional_data",
     }
 )
+
+FUNDAMENTAL_SUBMISSION_TOOLS: frozenset[str] = frozenset(
+    {
+        "submit_fundamental_brief",
+        "submit_fundamental",
+        "submit_fundamental_analysis",
+        "submit_fundamental_brief_schema",
+    }
+)
+
+ASSET_SUBMISSION_TOOLS: frozenset[str] = frozenset(
+    {
+        "submit_asset_analysis",
+        "submit_asset",
+        "submit_trade_analysis",
+        "submit_asset_analysis_schema",
+    }
+)
+
+TERMINAL_SUBMISSION_TOOLS: frozenset[str] = FUNDAMENTAL_SUBMISSION_TOOLS | ASSET_SUBMISSION_TOOLS

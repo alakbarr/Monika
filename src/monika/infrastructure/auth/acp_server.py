@@ -330,7 +330,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         if not target_state.admission_sem.acquire(blocking=False):
             self._send_error_json(
                 429,
-                "429 model rate limit: Antigravity bridge queue saturated",
+                "antigravity_bridge_busy: Antigravity bridge queue saturated",
                 code="antigravity_bridge_busy",
                 retry_after=5,
             )
@@ -400,7 +400,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 return True
         self._send_error_json(
             429,
-            "429 model rate limit: Antigravity bridge busy serving another role",
+            "antigravity_bridge_busy: Antigravity bridge busy serving another role",
             code="antigravity_bridge_busy",
             retry_after=5,
         )
@@ -553,7 +553,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 on_chunk=on_chunk,
             )
         except BridgeUpstreamError as exc:
-            if exc.http_status == 429:
+            if exc.http_status == 429 and "antigravity_bridge_busy" not in exc.message:
                 _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
             if not headers_sent:
                 if exc.http_status != 499:
@@ -610,7 +610,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 disconnect_check=self._is_client_disconnected,
             )
         except BridgeUpstreamError as exc:
-            if exc.http_status == 429:
+            if exc.http_status == 429 and "antigravity_bridge_busy" not in exc.message:
                 _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
             if exc.http_status != 499:
                 self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)

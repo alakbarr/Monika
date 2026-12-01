@@ -8,8 +8,9 @@ Shared logging, constants, and typing infrastructure for NewsDigestProcessor mix
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
+import logging
+import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
 
 logger = logging.getLogger("TradingAgent.NewsDigest")
@@ -17,6 +18,8 @@ logger = logging.getLogger("TradingAgent.NewsDigest")
 
 class _NewsDigestBase:
     """Type-checking base contract for NewsDigestProcessor modular mixins."""
+
+    _active_pass_deadline: Optional[float] = None
 
     if TYPE_CHECKING:
         settings: dict
@@ -90,6 +93,33 @@ class _NewsDigestBase:
         async def _compute_coverage_gaps(self, session: Any, digest_text: str) -> str: ...
         async def _cleanup_old_digests(self, session: Any) -> None: ...
         async def get_latest_digest(self, session: Any, hours_back: int = 12) -> Optional[str]: ...
+
+    def _resolve_news_batch_size(self) -> int:
+        """Resolve effective news classification batch size (news_classification -> task_roles -> 6), clamped 1..10."""
+        settings = getattr(self, "settings", None) or {}
+        nc_cfg = settings.get("news_classification", {}) or {}
+        raw_bs = nc_cfg.get("batch_size")
+        if raw_bs is None:
+            raw_bs = (
+                (settings.get("llm", {}) or {})
+                .get("task_roles", {})
+                .get("news_classification", {})
+                .get("batch_size", 6)
+            )
+        return max(1, min(int(raw_bs), 10))
+
+    def _resolve_news_call_timeout(self) -> Optional[float]:
+        """Return bounded per-call timeout respecting batch_timeout and remaining pass deadline."""
+        settings = getattr(self, "settings", None) or {}
+        nc_cfg = settings.get("news_classification", {}) or {}
+        batch_timeout = float(nc_cfg.get("batch_timeout_seconds", 45.0))
+        pass_deadline = getattr(self, "_active_pass_deadline", None)
+        if pass_deadline is None:
+            return batch_timeout
+        remaining = pass_deadline - time.monotonic()
+        if remaining < 8.0:
+            return None
+        return min(batch_timeout, remaining)
 
     def _resolve_generation_client(self, primary_client: Any, default_role: str) -> tuple[Any, str]:
         """Route array-schema classify_json away from native Decision Models to news_classification_escalation."""

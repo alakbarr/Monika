@@ -100,8 +100,24 @@ class DenialCircuitBreakerGuard:
         self._consecutive_denials: int = 0
         self._is_tripped: bool = False
 
-    def evaluate(self, tool_name: str) -> GuardrailVerdict:
+    def evaluate(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> GuardrailVerdict:
         if self._is_tripped:
+            from monika.core.primitives.constants import ASSET_SUBMISSION_TOOLS, FUNDAMENTAL_SUBMISSION_TOOLS
+
+            if tool_name in FUNDAMENTAL_SUBMISSION_TOOLS:
+                return _verdict(
+                    allowed=True,
+                    guard_name="DenialCircuitBreakerGuard",
+                    reason="Terminal fundamental submission allowed to conclude cycle",
+                )
+            if tool_name in ASSET_SUBMISSION_TOOLS:
+                decision = str((args or {}).get("decision", "")).strip().lower()
+                if decision == "wait":
+                    return _verdict(
+                        allowed=True,
+                        guard_name="DenialCircuitBreakerGuard",
+                        reason="Terminal WAIT submission allowed to conclude cycle safely",
+                    )
             return _verdict(
                 allowed=False,
                 guard_name="DenialCircuitBreakerGuard",
@@ -348,7 +364,7 @@ def validate_controller_tool_call(
         ToolCallSignature,
     )
 
-    v_breaker = controller.denial_breaker.evaluate(tool_name)
+    v_breaker = controller.denial_breaker.evaluate(tool_name, args=args)
     if not v_breaker.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_breaker.guard_name}: {v_breaker.reason}")
         return v_breaker

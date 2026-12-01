@@ -24,6 +24,7 @@ from monika.infrastructure.auth.acp_protocol import (
     ACP_CLIENT_VERSION,
     ACPTurnResult,
     ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+    BUSY_WAIT_SEC,
     BridgeState,
     BridgeUpstreamError,
     MAX_WORKER_REQUESTS,
@@ -434,7 +435,7 @@ class AntigravityACPWorker:
                 if rem <= 0:
                     raise BridgeUpstreamError(
                         429,
-                        "429 model rate limit: Antigravity bridge draining for worker recycle",
+                        "antigravity_bridge_busy: Antigravity bridge draining for worker recycle",
                         retry_after=5,
                     )
                 self._lifecycle_cond.wait(timeout=min(0.5, rem))
@@ -579,7 +580,7 @@ class AntigravityACPWorker:
         Execute a strictly stateless concurrent-safe ACP turn:
         `session/new -> set model -> session/prompt -> session/close`.
         """
-        proc, epoch = self._enter_active_turn(timeout_sec=min(max(timeout_sec, 5.0), 15.0))
+        proc, epoch = self._enter_active_turn(timeout_sec=min(max(timeout_sec, 15.0), float(BUSY_WAIT_SEC)))
         sandbox_dir = self._resolve_sandbox_dir()
         profile_root, app_data_dir = self._resolve_profile_root_and_app_dir()
         sid: str | None = None

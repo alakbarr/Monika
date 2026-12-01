@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import time
 from typing import Any, Optional
 
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
@@ -187,12 +189,18 @@ async def execute_generate_loop(
         data, inp, outp, cached, thoughts = await _run_non_streaming(api_key, payload)
         return ((data, False), inp, outp, cached, thoughts)
 
+    t_call_start = time.monotonic()
+
     async def _on_stream_timeout() -> Optional[tuple[Any, bool]]:
         try:
-            logger.info(f"Gemini {provider_obj.model} attempting non-streaming fallback for generate...")
+            rem_timeout = min(120.0, max(15.0, timeout_sec - (time.monotonic() - t_call_start)))
+            logger.info(
+                f"Gemini {provider_obj.model} attempting non-streaming fallback for generate (timeout={rem_timeout:.0f}s)..."
+            )
 
             async def _attempt_fb(api_key: str, _lease: Any) -> tuple[dict[str, Any], int, int, int, int]:
-                return await _run_non_streaming(api_key, payload)
+                async with asyncio.timeout(rem_timeout):
+                    return await _run_non_streaming(api_key, payload)
 
             fb_data, _fb_key = await execute_with_gemini_lease(
                 provider_obj=provider_obj,
@@ -205,7 +213,7 @@ async def execute_generate_loop(
                 attempt_fn=_attempt_fb,
                 rate_limiter_cls=rate_limiter_cls,
                 preferred_key=preferred_key,
-                timeout_seconds=timeout_sec,
+                timeout_seconds=rem_timeout,
                 allow_cooling_sole_key=(len(candidate_keys) == 1),
             )
             return (fb_data, False)

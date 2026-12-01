@@ -340,7 +340,16 @@ def compute_slot_timeout(
     supports_native_thinking = getattr(caps, "supports_native_thinking", False) is True
 
     if method_name in ["run_agent", "run_agent_from_messages"]:
-        role_turns = float((wrapper.role_config or {}).get("max_tool_turns") or 15)
+        from monika.core.config.role_wall_clock import resolve_role_wall_clock_budget
+
+        role_turns = float((getattr(wrapper, "role_config", None) or {}).get("max_tool_turns") or 15)
+        domain_profile = str(safe_kwargs.get("domain_profile") or getattr(wrapper, "domain_profile", None) or "trading")
+        _, resolved_wall = resolve_role_wall_clock_budget(
+            getattr(wrapper, "settings", None),
+            domain_profile=domain_profile,
+            task_role=getattr(wrapper, "task_role", None),
+        )
+        wall_slot_floor = (resolved_wall + 240.0) if resolved_wall is not None else 0.0
         model_floor = resolve_stale_timeout_floor(
             model_name=model,
             default_timeout=0.0,
@@ -359,8 +368,8 @@ def compute_slot_timeout(
             900.0 if (is_thinking_active and is_macro_fundamental) else (600.0 if is_thinking_active else 300.0)
         )
         if is_thinking_active:
-            return max(per_model_timeout, model_floor, role_turns * 90.0, floor_budget)
-        return max(per_model_timeout, role_turns * 45.0, floor_budget)
+            return max(per_model_timeout, model_floor, role_turns * 90.0, floor_budget, wall_slot_floor)
+        return max(per_model_timeout, role_turns * 45.0, floor_budget, wall_slot_floor)
 
     model_floor = resolve_stale_timeout_floor(
         model_name=model,

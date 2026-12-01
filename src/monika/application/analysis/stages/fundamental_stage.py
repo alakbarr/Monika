@@ -345,8 +345,14 @@ class FundamentalStage:
                     break
                 last_error = result.get("error", "unknown error")
 
-                # Don't retry on structural errors (only transient API overload)
+                # Don't retry on structural errors (only transient API overload; cap timeout retries to 1)
                 error_str = str(last_error).lower()
+                is_timeout_only = "timeout" in error_str and not any(
+                    x in error_str for x in ("overloaded", "rate_limit", "529", "503")
+                )
+                if is_timeout_only and attempt >= 1:
+                    logger.warning(f"Stage 1 timeout retry limit reached: {last_error}. Halting outer retries.")
+                    break
                 if any(x in error_str for x in ["overloaded", "rate_limit", "timeout", "529", "503"]):
                     delay = base_delay * (2**attempt)
                     logger.warning(
@@ -359,6 +365,12 @@ class FundamentalStage:
             except Exception as e:
                 last_error = str(e)
                 error_str = last_error.lower()
+                is_timeout_only = "timeout" in error_str and not any(
+                    x in error_str for x in ("overloaded", "rate_limit")
+                )
+                if is_timeout_only and attempt >= 1:
+                    logger.warning(f"Stage 1 timeout exception retry limit reached: {e}. Halting outer retries.")
+                    break
                 if any(x in error_str for x in ["overloaded", "rate_limit", "timeout"]):
                     delay = base_delay * (2**attempt)
                     logger.warning(

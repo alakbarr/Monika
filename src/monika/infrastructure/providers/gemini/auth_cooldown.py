@@ -494,11 +494,18 @@ async def execute_with_gemini_lease(
     tried_keys: set[str] = set()
     last_err: Optional[Exception] = None
     consecutive_zero_usage_429 = 0
+    consecutive_503 = 0
     min_zero_usage_cooldown: Optional[float] = None
     logged_first_err = False
+    loop_deadline = (time.monotonic() + float(timeout_seconds)) if timeout_seconds is not None else None
 
     effective_lease_role = task_role or (method_name if method_name == "embedding" else None)
     for _attempt in range(max_attempts):
+        eff_lease_timeout = (
+            min(float(timeout_seconds), max(0.05, loop_deadline - time.monotonic()))
+            if loop_deadline is not None and timeout_seconds is not None
+            else timeout_seconds
+        )
         lease = await limiter.acquire_lease(
             model,
             candidate_keys,
@@ -508,7 +515,7 @@ async def execute_with_gemini_lease(
             preferred_key=preferred_key,
             prefer_sticky_cache=prefer_sticky_cache,
             tier=tier,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=eff_lease_timeout,
             allow_cooling_sole_key=allow_cooling_sole_key,
         )
         try:
@@ -601,6 +608,33 @@ async def execute_with_gemini_lease(
                     ) from exc
             else:
                 consecutive_zero_usage_429 = 0
+
+            if parsed.kind == GeminiErrorKind.SERVER_OVERLOAD:
+                consecutive_503 += 1
+                if consecutive_503 >= 5:
+                    logger.warning(
+                        "[GeminiProvider] Aborting '%s' after %d consecutive HTTP 503 overload errors; failing over.",
+                        model,
+                        consecutive_503,
+                    )
+                    break
+                if consecutive_503 >= 2:
+                    backoff = min(0.5 * (2 ** (consecutive_503 - 2)), 3.0) + random.uniform(0.0, 0.3)
+                    if loop_deadline is not None:
+                        rem = loop_deadline - time.monotonic()
+                        if rem <= 1.5:
+                            break
+                        backoff = min(backoff, rem - 1.5)
+                    await asyncio.sleep(backoff)
+                elif (
+                    loop_deadline is not None
+                    and timeout_seconds is not None
+                    and float(timeout_seconds) >= 2.0
+                    and (loop_deadline - time.monotonic()) <= 1.5
+                ):
+                    break
+            else:
+                consecutive_503 = 0
 
             if len(tried_keys) + 1 < len(candidate_keys):
                 tried_keys.add(lease.api_key)

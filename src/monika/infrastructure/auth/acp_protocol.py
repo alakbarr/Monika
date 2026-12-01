@@ -37,10 +37,10 @@ from monika.infrastructure.auth.antigravity_bridge import (
 )
 
 PORT = int(os.environ.get("ANTIGRAVITY_PORT", 8877))
-DEFAULT_TIMEOUT_SEC = max(10, int(os.environ.get("ANTIGRAVITY_TIMEOUT", 420)))
+DEFAULT_TIMEOUT_SEC = max(10, int(os.environ.get("ANTIGRAVITY_TIMEOUT", 450)))
 MAX_CONCURRENT_SESSIONS = max(1, min(4, int(os.environ.get("ANTIGRAVITY_MAX_CONCURRENT", 2))))
-MAX_QUEUE_DEPTH = max(0, min(16, int(os.environ.get("ANTIGRAVITY_MAX_QUEUE", 4))))
-BUSY_WAIT_SEC = max(0.5, min(240.0, float(os.environ.get("ANTIGRAVITY_BUSY_WAIT_SEC", 2.0))))
+MAX_QUEUE_DEPTH = max(0, min(32, int(os.environ.get("ANTIGRAVITY_MAX_QUEUE", 12))))
+BUSY_WAIT_SEC = max(0.5, min(600.0, float(os.environ.get("ANTIGRAVITY_BUSY_WAIT_SEC", 300.0))))
 MIN_SPACING_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_MIN_SPACING_SEC", 1.5)))
 SPACING_JITTER_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_SPACING_JITTER_SEC", 0.5)))
 MAX_WORKER_REQUESTS = max(10, int(os.environ.get("ANTIGRAVITY_MAX_WORKER_REQUESTS", 100)))
