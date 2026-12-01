@@ -19,7 +19,10 @@ from monika.core.primitives._decision_batch import classify_news_batch_with_deci
 from monika.core.primitives.memory_guard import HostMemorySnapshot
 import monika.infrastructure.adapters.scheduler_ingestion_adapter as sia_mod
 import monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scraper as cbd_mod
-from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
+    GeminiQuotaExhaustedError,
+    GeminiRateLimiter,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.providers.failover.slot_runner import execute_with_fallback
 from monika.infrastructure.providers.failover.slot_selector import (
@@ -394,7 +397,7 @@ async def test_gemini_qps_burst_does_not_poison_key_pool() -> None:
     parsed = classify_gemini_rpc_error(qps_exc, model_name="gemini-decision-1")
     assert parsed.kind == GeminiErrorKind.QPS_BURST
     assert parsed.should_rotate_key is False
-    assert parsed.cooldown_seconds == 10.0
+    assert parsed.cooldown_seconds == 30.0
 
     keys = ["key_a", "key_b", "key_c"]
     used_keys: list[str] = []
@@ -403,10 +406,8 @@ async def test_gemini_qps_burst_does_not_poison_key_pool() -> None:
         used_keys.append(api_key)
         raise qps_exc
 
-    with (
-        patch("monika.infrastructure.providers.gemini.auth_cooldown.asyncio.sleep", AsyncMock()) as mock_sleep,
-        pytest.raises(APIStatusError),
-    ):
+    # Long upstream retry_after (30.0s) fails fast with GeminiQuotaExhaustedError without wiping out key pool!
+    with pytest.raises(GeminiQuotaExhaustedError) as exc_long:
         await execute_with_gemini_lease(
             provider_obj=None,
             model="gemini-decision-1",
@@ -418,14 +419,14 @@ async def test_gemini_qps_burst_does_not_poison_key_pool() -> None:
             method_name="decide",
             timeout_seconds=30.0,
         )
-    # Only retried once after short backoff — did NOT wipe out all keys in pool!
-    assert len(used_keys) == 2
-    assert mock_sleep.await_count == 1
+    assert exc_long.value.exhaustion_reason == "qps_burst"
+    assert exc_long.value.earliest_ready_in == pytest.approx(30.0)
+    assert len(used_keys) == 1
     assert GeminiRateLimiter._cooldowns_mono == {}
     assert "gemini-decision-1" in GeminiRateLimiter._model_qps_until
 
-    # Tight deadline skips sleep & breaks immediately
-    with pytest.raises(APIStatusError):
+    # Queued caller during active >5s QPS cooldown also fails fast immediately without touching keys
+    with pytest.raises(GeminiQuotaExhaustedError) as exc_gated:
         await execute_with_gemini_lease(
             provider_obj=None,
             model="gemini-decision-1",
@@ -435,10 +436,45 @@ async def test_gemini_qps_burst_does_not_poison_key_pool() -> None:
             task_role="news_classification",
             attempt_fn=_always_qps,
             method_name="decide",
-            timeout_seconds=0.5,
+            timeout_seconds=30.0,
         )
+    assert exc_gated.value.exhaustion_reason == "qps_burst"
+    assert len(used_keys) == 1
+
     GeminiRateLimiter.clear_cooldowns()
     assert GeminiRateLimiter._model_qps_until == {}
+
+    # Short QPS_BURST (<=5.0s) waits once atomically via _model_qps_until and retries once
+    short_qps_exc = APIStatusError(
+        status=429,
+        body="HTTP 429: The query-per-second (QPS) limit for identical or near-identical request payloads has been exceeded.",
+        retry_after=2.0,
+    )
+    short_keys_used: list[str] = []
+
+    async def _short_qps(api_key: str, _lease):
+        short_keys_used.append(api_key)
+        raise short_qps_exc
+
+    with (
+        patch.object(GeminiRateLimiter, "acquire_lease", wraps=GeminiRateLimiter().acquire_lease),
+        patch("asyncio.Event.wait", AsyncMock(return_value=True)),
+        pytest.raises(GeminiQuotaExhaustedError) as exc_short,
+    ):
+        await execute_with_gemini_lease(
+            provider_obj=None,
+            model="gemini-decision-1",
+            candidate_keys=keys,
+            tier="free",
+            estimated_tokens=100,
+            task_role="news_classification",
+            attempt_fn=_short_qps,
+            method_name="decide",
+            timeout_seconds=30.0,
+        )
+    assert exc_short.value.exhaustion_reason == "qps_burst"
+    assert len(short_keys_used) == 2
+    assert GeminiRateLimiter._cooldowns_mono == {}
     GeminiRateLimiter.reset_state()
 
 
@@ -533,3 +569,41 @@ async def test_strategy_synthesis_prefilters_rejected_concepts_once(caplog) -> N
     assert len(dup_calls) == 5
     skip_logs = [r.message for r in caplog.records if "Concept skipped across 3 symbols" in r.message]
     assert len(skip_logs) == 5
+
+
+def test_recursive_harness_cycle_zero_sizer_warning_and_live_mt5_isolated(tmp_path, caplog) -> None:
+    """Reproduce 02:46:35 XTIUSD__TRENDING cycle: zero PositionSizer WARNINGs and zero calls to live MT5."""
+    from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
+    from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
+    from monika.core.container import ServiceContainer
+    from monika.domain.risk.position_sizing import PositionSizer
+
+    spy_mt5 = MagicMock()
+    spy_mt5.get_account_info = AsyncMock(side_effect=AssertionError("live MT5 get_account_info leaked"))
+    spy_mt5.get_symbol_info = AsyncMock(side_effect=AssertionError("live MT5 get_symbol_info leaked"))
+    spy_mt5.calc_margin = AsyncMock(side_effect=AssertionError("live MT5 calc_margin leaked"))
+    spy_mt5.symbol_info = MagicMock(side_effect=AssertionError("live MT5 symbol_info leaked"))
+
+    ServiceContainer.reset()
+    try:
+        c = ServiceContainer.get_instance()
+        c.register("settings", {})
+        c.register("mt5_client", spy_mt5)
+        c.register_instance("position_sizer", PositionSizer(settings={}, mt5_client=spy_mt5))
+
+        svc = RecursiveHarnessService(
+            library=DomainExperienceLibrary(root_dir=tmp_path, db_enabled=False),
+            settings={},
+        )
+        with caplog.at_level(logging.WARNING, logger="monika.domain.risk.position_sizing"):
+            caplog.clear()
+            result = svc.run_recursion_cycle(domain="XTIUSD__TRENDING", k_candidates=2)
+
+        assert result.selection.chosen_candidate_id == "base"
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+        assert spy_mt5.get_account_info.await_count == 0
+        assert spy_mt5.get_symbol_info.await_count == 0
+        assert spy_mt5.calc_margin.await_count == 0
+        assert spy_mt5.symbol_info.call_count == 0
+    finally:
+        ServiceContainer.reset()

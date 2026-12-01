@@ -1071,6 +1071,7 @@ Monika/
 │       │   │   ├── decision_primitives.py
 │       │   │   ├── event_bus.py
 │       │   │   ├── file_lock.py
+│       │   │   ├── memory_guard.py
 │       │   │   ├── prompt_primitives.py
 │       │   │   ├── retry.py
 │       │   │   ├── tick_coalescer.py
@@ -3420,6 +3421,7 @@ Monika/
 │   │   │   │   ├── test_event_bus_enhancements.py
 │   │   │   │   ├── test_execution_remediation_invariants.py
 │   │   │   │   ├── test_fuzzy_and_confirm.py
+│   │   │   │   ├── test_memory_guard.py
 │   │   │   │   ├── test_multiagent_and_delegation.py
 │   │   │   │   ├── test_pretrade_gate.py
 │   │   │   │   ├── test_primitives_full_coverage.py
@@ -3759,7 +3761,8 @@ Monika/
 │   │   │   │   ├── test_mcp_core_full_coverage.py
 │   │   │   │   └── test_mcp_servers_full_coverage.py
 │   │   │   ├── ml/
-│   │   │   │   └── test_ml_full_coverage.py
+│   │   │   │   ├── test_ml_full_coverage.py
+│   │   │   │   └── test_timesfm_resilience.py
 │   │   │   ├── network/
 │   │   │   │   ├── test_curl_cffi_client.py
 │   │   │   │   ├── test_http_client_factory.py
@@ -3820,6 +3823,7 @@ Monika/
 │   │   │   │   ├── test_quantized_thinking.py
 │   │   │   │   ├── test_role_fallback_chain.py
 │   │   │   │   ├── test_roles_capabilities_and_thinking_ssot.py
+│   │   │   │   ├── test_runtime_log_resilience.py
 │   │   │   │   ├── test_settings_task_roles.py
 │   │   │   │   ├── test_small_and_free_model_resilience.py
 │   │   │   │   ├── test_small_model_amplification.py
@@ -4163,4 +4167,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3690
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3694

@@ -479,10 +479,20 @@ class PositionSizer:
         **kwargs,
     ) -> SizingResult:
         """Menghitung lot untuk trade yang diusulkan (synchronous fallback)."""
-        logger.warning(
-            "[PositionSizer] calculate() (sync) called — ADX regime multiplier NOT applied. "
-            "Use calculate_with_session() for production trading."
-        )
+        is_backtest_run = bool(is_backtest)
+        if is_backtest_run:
+            logger.debug(
+                "[PositionSizer] calculate() (sync) called in backtest/offline mode — "
+                "ADX regime multiplier NOT applied (dynamic session multipliers: "
+                "VIX defensive default, TimesFM, EVT, streak, churn, dynamic DB pip value skipped)."
+            )
+        else:
+            logger.warning(
+                "[PositionSizer] calculate() (sync) called outside backtest mode — "
+                "ADX regime multiplier NOT applied (dynamic session multipliers: "
+                "VIX defensive default, TimesFM, EVT, streak, churn, dynamic DB pip value skipped). "
+                "Use calculate_with_session() for production trading."
+            )
         risk_cfg = self._risk_cfg()
         if risk_percent_override is not None:
             raw_input_risk = risk_percent_override
@@ -566,7 +576,6 @@ class PositionSizer:
                 [f"Instrument specifications unavailable for {symbol}"],
             )
 
-        is_backtest_run = is_backtest or bool(kwargs.get("is_backtest", False))
         return self._calculate_core(
             symbol=symbol,
             direction=direction,

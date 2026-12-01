@@ -548,8 +548,14 @@ def test_resolve_shared_position_sizer_all_branches(monkeypatch: pytest.MonkeyPa
     assert c.get("position_sizer") is s1
     assert c.get("mt5_client") is mt5_a
 
-    # 2. Existing matches -> same singleton
+    # 2. Existing matches (including explicit mt5_a matching _mt5) -> same singleton
     assert resolvers_mod.resolve_shared_position_sizer(settings={"s": 1}) is s1
+    assert resolvers_mod.resolve_shared_position_sizer(settings={"s": 1}, mt5_client=mt5_a) is s1
+
+    # 2b. Explicit mt5_client=None MUST NOT match live singleton with _mt5=mt5_a (isolation guarantee)
+    iso_none = resolvers_mod.resolve_shared_position_sizer(settings={"s": 1}, mt5_client=None)
+    assert iso_none is not s1
+    assert getattr(iso_none, "_mt5", "missing") is None
 
     # 3. Existing mismatch -> isolated instance
     iso1 = resolvers_mod.resolve_shared_position_sizer(settings={"s": 2}, mt5_client=mt5_b)
@@ -711,6 +717,48 @@ def test_resolve_shared_execution_service_and_env(monkeypatch: pytest.MonkeyPatc
     assert resolvers_mod.resolve_execution_environment() == "docker:True"
     resolve_env_untyped = getattr(resolvers_mod, "resolve_execution_environment")
     assert resolve_env_untyped("not-a-dict") == "host:False"
+
+
+def test_resolve_shared_execution_service_preserves_explicit_none_mt5_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("monika.core.config.settings.load_settings", lambda: {"paper_trading": {"enabled": True}})
+    seen_rg_mt5: list[object] = []
+    seen_sizer_mt5: list[object] = []
+
+    def _rec_rg(*_a: object, mt5_client: object = resolvers_mod._UNSET, **_kw: object) -> MagicMock:
+        seen_rg_mt5.append(mt5_client)
+        return MagicMock()
+
+    def _rec_sizer(*_a: object, mt5_client: object = resolvers_mod._UNSET, **_kw: object) -> MagicMock:
+        seen_sizer_mt5.append(mt5_client)
+        return MagicMock()
+
+    monkeypatch.setattr(resolvers_mod, "resolve_shared_risk_gate", _rec_rg)
+    monkeypatch.setattr(resolvers_mod, "resolve_shared_position_sizer", _rec_sizer)
+
+    # 1. Container holds live_mt5, caller passes explicit mt5_client=None -> child resolvers get None (not _UNSET)
+    live_mt5 = object()
+    ServiceContainer.reset()
+    c = ServiceContainer.get_instance()
+    c.register("settings", {"paper_trading": {"enabled": True}})
+    c.register("mt5_client", live_mt5)
+    resolvers_mod.resolve_shared_execution_service(mt5_client=None, dry_run=True)
+    assert seen_rg_mt5[-1] is None and seen_sizer_mt5[-1] is None
+
+    # 2. Container holds live_mt5, caller leaves mt5_client=_UNSET -> child resolvers get live_mt5
+    resolvers_mod.resolve_shared_execution_service()
+    assert seen_rg_mt5[-1] is live_mt5 and seen_sizer_mt5[-1] is live_mt5
+
+    # 3. Existing execution_service has mt5=None, caller leaves mt5_client=_UNSET -> child resolvers get _UNSET
+    ServiceContainer.reset()
+    c = ServiceContainer.get_instance()
+    c.register("settings", {"paper_trading": {"enabled": True}})
+    c.register_instance(
+        "execution_service", SimpleNamespace(mt5=None, dry_run=True, broker_adapter=None, gate=None, sizer=None)
+    )
+    resolvers_mod.resolve_shared_execution_service(dry_run=False)
+    assert seen_rg_mt5[-1] is resolvers_mod._UNSET and seen_sizer_mt5[-1] is resolvers_mod._UNSET
 
 
 # ---------------------------------------------------------------------------

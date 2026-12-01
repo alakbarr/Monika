@@ -216,3 +216,43 @@ class TestPositionSizing:
             avg_atr=1e-9,
         )
         assert 0.0 <= lot_flat_atr <= 10.0
+
+    def test_sync_calculate_warning_vs_backtest_debug_logging(self, settings, caplog):
+        import logging
+
+        sizer = PositionSizer(settings)
+        with caplog.at_level(logging.DEBUG, logger="monika.domain.risk.position_sizing"):
+            caplog.clear()
+            res_prod = sizer.calculate(
+                symbol="EURUSD",
+                direction="buy",
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+                account_equity=10000.0,
+                is_backtest=False,
+            )
+            assert res_prod.is_valid is True
+            prod_warns = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+            assert any(
+                "outside backtest mode" in m
+                and "ADX regime multiplier NOT applied" in m
+                and "calculate_with_session()" in m
+                for m in prod_warns
+            )
+
+            caplog.clear()
+            res_bt = sizer.calculate(
+                symbol="EURUSD",
+                direction="buy",
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+                account_equity=10000.0,
+                is_backtest=True,
+            )
+            assert res_bt.is_valid is True
+            bt_warns = [r for r in caplog.records if r.levelno >= logging.WARNING]
+            bt_debugs = [r.message for r in caplog.records if r.levelno == logging.DEBUG]
+            assert bt_warns == []
+            assert any("backtest/offline mode" in m for m in bt_debugs)

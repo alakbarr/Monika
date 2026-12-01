@@ -64,7 +64,7 @@ def resolve_shared_position_sizer(
     existing = container.get("position_sizer")
     if existing is not None:
         settings_ok = _settings_compatible_with_container(container, settings)
-        mt5_ok = mt5_client is _UNSET or getattr(existing, "mt5", None) is mt5_client
+        mt5_ok = mt5_client is _UNSET or getattr(existing, "_mt5", None) is mt5_client
         if settings_ok and mt5_ok:
             return existing
         eff_cfg = settings if settings is not None else container.get("settings", {})
@@ -181,10 +181,11 @@ def resolve_shared_execution_service(
             return existing
         eff_cfg = settings if settings is not None else container.get("settings", {})
         eff_mt5 = getattr(existing, "mt5", None) if mt5_client is _UNSET else mt5_client
+        child_mt5 = eff_mt5 if (mt5_client is not _UNSET or eff_mt5 is not None) else _UNSET
         eff_dry = resolve_paper_trading_enabled(eff_cfg) if dry_run is _UNSET else bool(dry_run)
-        eff_rg = resolve_shared_risk_gate(eff_cfg, mt5_client=eff_mt5) if risk_gate is _UNSET else risk_gate
+        eff_rg = resolve_shared_risk_gate(eff_cfg, mt5_client=child_mt5) if risk_gate is _UNSET else risk_gate
         eff_sizer = (
-            resolve_shared_position_sizer(eff_cfg, mt5_client=eff_mt5) if position_sizer is _UNSET else position_sizer
+            resolve_shared_position_sizer(eff_cfg, mt5_client=child_mt5) if position_sizer is _UNSET else position_sizer
         )
         return ExecutionService(
             settings=eff_cfg,
@@ -203,15 +204,10 @@ def resolve_shared_execution_service(
         else (resolve_paper_trading_enabled(eff_cfg) if dry_run is _UNSET else bool(dry_run))
     )
     eff_adapter = container.get("broker_adapter") if broker_adapter is _UNSET else broker_adapter
-    eff_rg = (
-        resolve_shared_risk_gate(eff_cfg, mt5_client=eff_mt5 if eff_mt5 is not None else _UNSET)
-        if risk_gate is _UNSET
-        else risk_gate
-    )
+    child_mt5 = eff_mt5 if (mt5_client is not _UNSET or eff_mt5 is not None) else _UNSET
+    eff_rg = resolve_shared_risk_gate(eff_cfg, mt5_client=child_mt5) if risk_gate is _UNSET else risk_gate
     eff_sizer = (
-        resolve_shared_position_sizer(eff_cfg, mt5_client=eff_mt5 if eff_mt5 is not None else _UNSET)
-        if position_sizer is _UNSET
-        else position_sizer
+        resolve_shared_position_sizer(eff_cfg, mt5_client=child_mt5) if position_sizer is _UNSET else position_sizer
     )
     svc = ExecutionService(
         settings=eff_cfg,

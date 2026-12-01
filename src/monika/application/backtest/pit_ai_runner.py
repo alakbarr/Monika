@@ -421,7 +421,8 @@ async def _run_macro_council_pit_step(
         tier, tier_mult = (
             ("HIGH", 1.0) if net_score >= 2 else (("STANDARD", 0.85) if net_score >= 0 else ("CAUTIOUS", 0.65))
         )
-        sizing = cfg_sizer.calculate(
+        sizing = await cfg_sizer.calculate_with_session(
+            session=session,
             symbol=sym,
             direction=direction,
             entry_price=float(pkt["entry_price"]),
@@ -429,9 +430,13 @@ async def _run_macro_council_pit_step(
             take_profit=float(pkt["take_profit"]),
             account_equity=self.equity,
             risk_percent_override=base_risk,
+            vix_level=pkt.get("vix_spot"),
+            as_of=current_time,
             signal_risk_multiplier=tier_mult,
+            enforce_risk_ceiling=True,
             source_strategy_id=MACRO_COUNCIL_SLOT,
             decision_source=MACRO_COUNCIL_SLOT,
+            is_paper=True,
             is_backtest=True,
         )
         if not sizing.is_valid or sizing.recommended_lots <= 0:

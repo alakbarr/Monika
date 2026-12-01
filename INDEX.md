@@ -1061,6 +1061,14 @@
   - `class FileLockGuard`: Cross-platform file locking guard for exclusive file/database operations.
     - `__init__(lock_path: Path | str, timeout: float)`
 
+#### `memory_guard.py` - *Cross-layer host RAM and OS virtual commit headroom probes.*
+- **Path**: [`src/monika/core/primitives/memory_guard.py`](src/monika/core/primitives/memory_guard.py)
+- **Classes**:
+  - `class HostMemorySnapshot`: Point-in-time host physical RAM and OS virtual commit headroom.
+- **Top-Level Functions**:
+  - `get_host_memory_snapshot() -> HostMemorySnapshot`: Capture host physical RAM and OS commit headroom (fail-open to +inf if probe fails).
+  - `has_sufficient_host_memory(min_available_ram_mb: float, min_commit_free_mb: float) -> tuple[bool, HostMemorySnapshot]`: Return `(is_sufficient, snapshot)` against physical RAM and OS commit floors.
+
 #### `prompt_primitives.py`
 - **Path**: [`src/monika/core/primitives/prompt_primitives.py`](src/monika/core/primitives/prompt_primitives.py)
 - **Top-Level Functions**:

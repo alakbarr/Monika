@@ -156,6 +156,7 @@ class ScenarioBasedProbeRunner:
             from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
             from monika.application.benchmark.paired_evaluator import PairedStrategyEvaluator
             from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade
+            from monika.domain.risk.position_sizing import PositionSizer
 
             start_dt = datetime(2025, 1, 1, tzinfo=UTC)
             engine = PointInTimeBacktestEngine(
@@ -164,6 +165,7 @@ class ScenarioBasedProbeRunner:
                 settings=self.settings,
                 mode="replay",
                 initial_equity=10000.0,
+                position_sizer=PositionSizer(settings=self.settings, mt5_client=None),
             )
             evaluator = PairedStrategyEvaluator()
             has_fail_closed = "fail-closed" in lower_guardrails or "fail closed" in lower_guardrails
@@ -294,6 +296,7 @@ class ScenarioBasedProbeRunner:
         from datetime import timedelta
 
         from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
+        from monika.domain.risk.position_sizing import PositionSizer
 
         start_dt = datetime(2025, 1, 1, tzinfo=UTC)
         engine = PointInTimeBacktestEngine(
@@ -302,6 +305,7 @@ class ScenarioBasedProbeRunner:
             settings=self.settings,
             mode="replay",
             initial_equity=initial_equity,
+            position_sizer=PositionSizer(settings=self.settings, mt5_client=None),
         )
         executed = 0
         for item in analysis_items:

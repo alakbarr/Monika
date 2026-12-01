@@ -1048,6 +1048,37 @@ def test_e2e_test_files_have_tests_or_live_mark():
     assert not violations, "E2E test discovery/live-mark guard violations:\n" + "\n".join(violations)
 
 
+def test_position_sizer_sync_calculate_allowlist_contract():
+    """Enforce that synchronous PositionSizer.calculate() is never called outside offline prober allowlist."""
+    allowlist = frozenset({"application/analysis/recursive_harness/prober.py"})
+    violations: list[str] = []
+
+    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+        rel_src = py_file.relative_to(_SRC_ROOT).as_posix()
+        text = py_file.read_text(encoding="utf-8", errors="replace")
+        if ".calculate(" not in text:
+            continue
+        tree = ast.parse(text, filename=rel_src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "calculate":
+                if rel_src not in allowlist:
+                    violations.append(
+                        f"{rel_src}:{node.lineno} forbidden sync .calculate() call; "
+                        "use await calculate_with_session() instead"
+                    )
+                    continue
+                has_explicit_backtest = any(
+                    kw.arg == "is_backtest" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                    for kw in node.keywords
+                )
+                if not has_explicit_backtest:
+                    violations.append(
+                        f"{rel_src}:{node.lineno} allowlisted sync .calculate() must pass literal is_backtest=True"
+                    )
+
+    assert not violations, "PositionSizer sync calculate() contract violations:\n" + "\n".join(violations)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     _get_src_summaries()
@@ -1070,6 +1101,7 @@ def _run_ast_guards() -> int:
         test_no_new_pragma_no_cover_in_src_or_tests,
         test_alembic_single_head_invariant,
         test_e2e_test_files_have_tests_or_live_mark,
+        test_position_sizer_sync_calculate_allowlist_contract,
     )
     failed = 0
     for check in checks:

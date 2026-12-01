@@ -1100,7 +1100,9 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
     fake_engine_gate._record_and_evaluate_trade.assert_awaited_once()
 
     # Invalid sizing skipped cleanly
-    bad_sizer = SimpleNamespace(calculate=lambda **_kw: SimpleNamespace(is_valid=False, recommended_lots=0.0))
+    bad_sizer = SimpleNamespace(
+        calculate_with_session=AsyncMock(return_value=SimpleNamespace(is_valid=False, recommended_lots=0.0))
+    )
     await _run_macro_council_pit_step(
         fake_engine_gate,
         session=MagicMock(),
@@ -1419,3 +1421,93 @@ async def test_macro_council_dispatch_commits_cycle_performance_and_timeout_thin
     )
     assert len(recorded) == 1
     assert len(committed) == 1
+
+
+@pytest.mark.asyncio
+async def test_macro_council_pit_step_uses_calculate_with_session_and_applies_regime_multiplier(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PIT Macro-Regime Council step awaits calculate_with_session, passes as_of/vix/ceiling, and scales by regime."""
+    import logging
+
+    from monika.domain.ports import (
+        analysis_repository as ar_mod,
+        get_default_regime_classifier,
+        macro_data_port as md_mod,
+        register_regime_classifier,
+    )
+    from monika.domain.risk.position_sizing import PositionSizer
+
+    settings = _council_settings()
+    now = datetime(2026, 4, 20, 12, 0, tzinfo=UTC)
+    h1, h4, d1 = _make_uptrend_pullback_bars()
+    monkeypatch.setattr(ar_mod, "get_analysis_data_port", lambda _s: _make_fake_analysis_port(h1, h4, d1))
+    monkeypatch.setattr(md_mod, "get_macro_data_port", lambda _s: _make_fake_macro_port())
+
+    orig_classifier = get_default_regime_classifier()
+    active_mult = 1.0
+
+    async def _regime_stub(_session: Any, _symbol: str, _cfg: Any, as_of: Any = None) -> dict[str, Any]:
+        assert as_of == now
+        return {
+            "regime": "RANGE" if active_mult < 1.0 else "TREND",
+            "size_multiplier": active_mult,
+            "composite_quality": 0.5,
+        }
+
+    try:
+        register_regime_classifier(_regime_stub)
+
+        async def _run_once(mult: float) -> tuple[float, list[dict[str, Any]]]:
+            nonlocal active_mult
+            active_mult = mult
+            sizer = PositionSizer(settings=settings)
+            captured_calls: list[dict[str, Any]] = []
+            orig_calc_session = sizer.calculate_with_session
+
+            async def _spy_calc_with_session(**kw: Any) -> Any:
+                captured_calls.append(dict(kw))
+                return await orig_calc_session(**kw)
+
+            def _forbid_sync_calc(*_a: Any, **_kw: Any) -> Any:
+                raise AssertionError("PIT Macro-Regime Council must not call sync calculate()")
+
+            monkeypatch.setattr(sizer, "calculate_with_session", _spy_calc_with_session)
+            monkeypatch.setattr(sizer, "calculate", _forbid_sync_calc)
+
+            eng = SimpleNamespace(
+                equity=25000.0,
+                trades=[],
+                _evaluator=None,
+                _active_positions_snapshot=lambda ap, _t: list(ap.values()),
+                _get_daily_pnl_for_dt=lambda _t: 0.0,
+            )
+            await _run_macro_council_pit_step(
+                eng,
+                session=MagicMock(),
+                symbols=["DE30"],
+                current_time=now,
+                active_positions={},
+                cfg_settings=settings,
+                cfg_sizer=sizer,
+                cfg_gate=None,
+            )
+            assert len(eng.trades) == 1
+            return float(eng.trades[0].executed_lots), captured_calls
+
+        with caplog.at_level(logging.WARNING, logger="monika.domain.risk.position_sizing"):
+            caplog.clear()
+            lots_trend, calls_trend = await _run_once(1.0)
+            lots_chop, calls_chop = await _run_once(0.40)
+
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+        assert len(calls_trend) == 1 and len(calls_chop) == 1
+        assert calls_trend[0]["as_of"] == now
+        assert calls_trend[0]["vix_level"] == pytest.approx(15.0)
+        assert calls_trend[0]["enforce_risk_ceiling"] is True
+        assert calls_trend[0]["is_backtest"] is True
+        assert 0.0 < lots_chop < lots_trend
+        assert lots_chop <= lots_trend * 0.45
+    finally:
+        register_regime_classifier(orig_classifier)
