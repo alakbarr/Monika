@@ -334,9 +334,11 @@ class StreamingComponent(_ChatAgentBase):
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
             await _get_chat_runtime().initialize_mcp_servers(self.settings)
+            if hasattr(unified_tool_registry, "_ensure_builtins_loaded"):
+                unified_tool_registry._ensure_builtins_loaded()
             mcp_tool_defs = []
-            for entry in unified_tool_registry.list_tools(only_available=False):
-                if entry.name.startswith("mcp_"):
+            for t_name, entry in getattr(unified_tool_registry, "_tools", {}).items():
+                if str(t_name).startswith("mcp_") and hasattr(entry, "get_anthropic_schema"):
                     mcp_tool_defs.append(entry.get_anthropic_schema())
             if mcp_tool_defs:
                 self._tool_router.update_tools(mcp_tool_defs)

@@ -865,12 +865,12 @@ async def test_cron_tool_full(tmp_path, monkeypatch):
         ] is False
         assert (
             await cron_tool.handle_manage_cron(
-                cron_tool.CronActionInput(action="add", name="a", cron_expression="* * * * *")
+                cron_tool.CronActionInput(action="add", name="a", cron_expression="*/15 * * * *")
             )
         )["success"] is False
         assert (
             await cron_tool.handle_manage_cron(
-                cron_tool.CronActionInput(action="add", name="a", cron_expression="* * * * *", instruction="run")
+                cron_tool.CronActionInput(action="add", name="a", cron_expression="*/15 * * * *", instruction="run")
             )
         )["success"] is True
         assert (await cron_tool.handle_manage_cron(cron_tool.CronActionInput(action="list")))["total"] == 1
@@ -889,7 +889,7 @@ async def test_cron_tool_full(tmp_path, monkeypatch):
         fake_engine.register_job.side_effect = RuntimeError("reg fail")
         assert (
             await cron_tool.handle_manage_cron(
-                cron_tool.CronActionInput(action="add", name="b", cron_expression="* * * * *", instruction="run")
+                cron_tool.CronActionInput(action="add", name="b", cron_expression="*/15 * * * *", instruction="run")
             )
         )["success"] is False
 

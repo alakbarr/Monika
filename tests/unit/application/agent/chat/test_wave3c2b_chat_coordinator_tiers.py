@@ -291,7 +291,7 @@ async def test_coordinator_and_verifier_full_branches(monkeypatch: pytest.Monkey
     st_err = AsyncMock(side_effect=RuntimeError("st"))
     agent._save_message = AsyncMock(side_effect=RuntimeError("db"))
     adhoc_txt, _ = await verifier.try_intercept_trading_command(
-        agent, "analisis XAUUSD EURUSD", st_err, "s1", lambda: _TxCtx()
+        agent, "jalankan pipeline XAUUSD EURUSD", st_err, "s1", lambda: _TxCtx()
     )
     assert "Adhoc done" in adhoc_txt
     assert (
@@ -299,15 +299,18 @@ async def test_coordinator_and_verifier_full_branches(monkeypatch: pytest.Monkey
         is None
     )
     assert (
-        await verifier.try_intercept_trading_command(agent, "analisis unknownxyz", None, "s1", lambda: _TxCtx()) is None
+        await verifier.try_intercept_trading_command(
+            agent, "jalankan pipeline unknownxyz", None, "s1", lambda: _TxCtx()
+        )
+        is None
     )
     agent._save_message = AsyncMock()
     adhoc_sync_txt, _ = await verifier.try_intercept_trading_command(
-        agent, "analisis XAUUSD", lambda _m: None, "s1", lambda: _TxCtx()
+        agent, "jalankan pipeline XAUUSD", lambda _m: None, "s1", lambda: _TxCtx()
     )
     assert "Adhoc done" in adhoc_sync_txt
     adhoc_no_cb, _ = await verifier.try_intercept_trading_command(
-        agent, "analisis XAUUSD", None, "s1", lambda: _TxCtx()
+        agent, "jalankan pipeline XAUUSD", None, "s1", lambda: _TxCtx()
     )
     assert "Adhoc done" in adhoc_no_cb
 
@@ -645,13 +648,13 @@ async def test_prompt_builder_full_branches(monkeypatch: pytest.MonkeyPatch) -> 
         agent._inject_macro_playbooks("plain sys <!-- MONIKA_DYNAMIC_SKILLS_INJECTED -->", user_query="fomc")
         == "plain sys <!-- MONIKA_DYNAMIC_SKILLS_INJECTED -->"
     )
-    assert "## AUTHORITATIVE" in agent._inject_macro_playbooks("plain sys", user_query="")
+    assert agent._inject_macro_playbooks("plain sys", user_query="") == "plain sys"
     few_rt = SimpleNamespace(
         load_skill_content=lambda *_a, **_kw: "body",
         match_skills_for_prompt=lambda _q: ["only_one"],
     )
     monkeypatch.setattr("monika.application.skills.unified_runtime.get_skills_runtime", lambda: few_rt)
-    assert "ONLY-ONE" in agent._inject_macro_playbooks("plain sys", user_query="something non macro")
+    assert agent._inject_macro_playbooks("plain sys", user_query="something non macro") == "plain sys"
 
     # match_skills_for_prompt error & empty playbook_sections
     monkeypatch.setattr(
@@ -824,10 +827,13 @@ async def test_streaming_tiers_and_deep_research_full(monkeypatch: pytest.Monkey
     raw_exec = SimpleNamespace(execute=AsyncMock(return_value="X" * 150))
     agent._instrument_executor(raw_exec)
 
-    # Normal read-only tool + safe terminal + screenshot computer_use + sync listener
+    # Normal read-only tool + safe terminal + HITL-gated screenshot (opt-in via allow_unprompted_screenshot) + sync listener
     assert "X" in await raw_exec.execute("get_market_quote", {"symbol": "EURUSD"})
     assert "X" in await raw_exec.execute("terminal", {"command": "ls"})
+    assert (await raw_exec.execute("computer_use", {"action": "screenshot"}))["status"] == "pending_operator_approval"
+    agent.settings = {"cua": {"allow_unprompted_screenshot": True}}
     assert "X" in await raw_exec.execute("computer_use", {"action": "screenshot"})
+    agent.settings = {}
     assert "start" in events and "result" in events
     agent.set_tool_event_listener(lambda ev, _p: events.append(f"sync_{ev}"))
     agent._instrument_executor(raw_exec)
