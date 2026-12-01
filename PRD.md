@@ -199,6 +199,7 @@ flowchart TD
 ### FR-7: Omnichannel Gateway & Remote Supervision
 - **FR-7.1 (Supervision Bot & Voice Safety Gate):** Telegram bot supporting operator commands (`/status`, `/positions`, `/brief`, `/risk`, `/pause`, `/resume`, `/kill`) with voice note processing (Whisper speech-to-text) protected by `VoiceSafetyGate`.
 - **FR-7.2 (Multi-Platform Adapters):** Integrated Telegram Bot (`telegram_notifier.py`) with async Discord webhook forwarding (`DISCORD_WEBHOOK_URL` via `HttpClientFactory`) and Webhooks with priority outbox, poison-pill eviction, and turn-lease concurrency management.
+- **FR-7.3 (Unified Cognitive Chat, Inner Grounding Provenance & Hardened Multi-Format Ingestion):** All interactive surfaces (Telegram streaming/non-streaming, CLI, Dashboard WebSocket, Gateway) route through a single tool-aware `UnifiedAgentLoop` turn contract with provider/tier-agnostic inner grounding verification (`_grounding_provenance.py`, `TurnStopAuditor`), a priority-ordered Universal Core + dual-hook dynamic `describe_tool` activation reserving `>=2` LRU slots on compact models, unified HITL handoff across `ToolSafetyPolicy` and `_instrument_executor` (blocking unprompted screenshots, PTY/browser/cron/skill/db mutations unless operator-confirmed), and hardened Telegram multi-format document ingestion (`.pdf`, `.csv`, `.xlsx`, `.docx`, `.txt`, `.md`, `.json`, `.yaml`, `.py`, `.log`; rejecting `.xls`, >5 MB files, and >25 MB uncompressed ZIP bombs).
 
 ### FR-8: Memory, Continuous Learning & Crystallized Skills
 - **FR-8.1 (Layered Memory Architecture):**
@@ -207,6 +208,7 @@ flowchart TD
   - *Layer 2 (Chronicle):* Ongoing log of weekly market regimes and narratives.
   - *Layer 3 (Episodic Reflection):* Post-trade reflections evaluating thesis vs. reality.
 - **FR-8.2 (Skill Crystallization Engine):** Autonomously transforms repeatedly successful trading strategies into permanent markdown skills (`continuous_learning.py`, `skills/crystallized/`), audited by `SkillsGuard` (with `PlaybookLinter` enforced on trading playbooks and structured Trigger/Invalidation templates on crystallized skills) and persisted via `MemoryStorePort`.
+- **FR-8.3 (Single-SSoT Durable Chat Transcript, Isolated `memory` & Portable `session_search`):** Persists interactive chat transcripts and compact verified tool digests onto canonical SQLAlchemy tables (`agent_sessions`, `agent_session_messages`, `session_tool_records`) via `AgentChatStorePort` with PostgreSQL 16 + SQLite parity and automated retention pruning; exposes a namespace-isolated curated `memory` tool (`chat_memory_user` / admin-only `chat_memory_agent`, hard deny-list on risk/workspace categories, Block-2 frozen session snapshot caching, untrusted-turn write guard, and multilingual prompt-injection defense) alongside portable `session_search` (hiding `subagent`/`tool`, demoting `cron`) and the protected `monika-platform-guide` self-awareness hub skill.
 
 ### FR-9: Decision Model Fast-Reflex Architecture
 - **FR-9.1 (Sub-Second Reflex Trigger):** Fast-path evaluation pipeline executing rule-based triggers without invoking multi-turn LLM debates.

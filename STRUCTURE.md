@@ -374,6 +374,7 @@ Monika/
 │       │   │   │   │   ├── kanban_tools.py
 │       │   │   │   │   ├── lsp_tool.py
 │       │   │   │   │   ├── macro_handlers.py
+│       │   │   │   │   ├── memory_tool.py
 │       │   │   │   │   ├── multimodal_tools.py
 │       │   │   │   │   ├── plan_mode_tools.py
 │       │   │   │   │   ├── position_handlers.py
@@ -1778,6 +1779,7 @@ Monika/
 │       │   │   │   └── script.py.mako
 │       │   │   ├── repositories/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _agent_chat_session_repo.py
 │       │   │   │   ├── _analysis_macro_queries.py
 │       │   │   │   ├── _graph_repository_helpers.py
 │       │   │   │   ├── _memory_reflection_queries.py
@@ -2858,6 +2860,7 @@ Monika/
 │   │   │   │   ├── test_phase1_grounding_and_streaming.py
 │   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
 │   │   │   │   ├── test_phase3_safety_and_routing.py
+│   │   │   │   ├── test_phase4_memory_session_and_media.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
@@ -4155,4 +4158,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3682
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3685

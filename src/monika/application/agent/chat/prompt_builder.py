@@ -315,6 +315,26 @@ class PromptBuilderComponent(_ChatAgentBase):
             )
         )
 
+        # Deterministic hybrid & multi-symbol tier promotion (100% provider/model-agnostic)
+        from monika.application.agent.chat_tool_policy import ChatToolPolicy
+        from monika.application.agent.harness._grounding_provenance import extract_requested_symbols
+
+        requested_symbols = extract_requested_symbols(msg)
+        has_hybrid_coding_market = bool(
+            (ChatToolPolicy.CODING_PATTERNS.search(msg) or ChatToolPolicy.WORKSPACE_PATTERNS.search(msg))
+            and (
+                requested_symbols
+                or ChatToolPolicy.PORTFOLIO_PATTERNS.search(msg)
+                or ChatToolPolicy.TRADE_KEYWORDS.search(msg)
+            )
+        )
+        if has_hybrid_coding_market:
+            return "complex"
+        if len(requested_symbols) >= 2:
+            return "complex" if has_multistep_or_analytical else "medium"
+        if has_multistep_or_analytical and len(requested_symbols) == 1:
+            return "medium"
+
         # Exact match or starts with a simple command (only if no analytical/causal/multi-step intent)
         if (
             re.match(

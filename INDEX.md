@@ -9554,6 +9554,15 @@
     - `async get_market_correlations(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_indonesia_macro(session: Optional[Any]) -> Dict[str, Any]`
 
+#### `memory_tool.py` - *Isolated Curated Persistent Memory Tool (`memory`).*
+- **Path**: [`src/monika/application/analysis/tools/domain/memory_tool.py`](src/monika/application/analysis/tools/domain/memory_tool.py)
+- **Classes**:
+  - `class MemoryActionInput(BaseModel)`: Schema for isolated curated persistent memory operations.
+  - `class MemoryToolHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_memory_tool(params: MemoryActionInput, context: Optional[Any], session: Optional[Any], ...) -> Dict[str, Any]`: Manage curated, isolated per-user or admin-agent persistent memory notes.
+
 #### `multimodal_tools.py` - *Multimodal Vision & Financial Chart Analysis Tool for Monika.*
 - **Path**: [`src/monika/application/analysis/tools/domain/multimodal_tools.py`](src/monika/application/analysis/tools/domain/multimodal_tools.py)
 - **Classes**:
@@ -15611,6 +15620,17 @@
 
 #### `__init__.py` - *Monika Database Repositories.*
 - **Path**: [`src/monika/infrastructure/database/repositories/__init__.py`](src/monika/infrastructure/database/repositories/__init__.py)
+
+#### `_agent_chat_session_repo.py` - *Single-SSoT SQLAlchemy Session Transcript, Tool Digest & Portable Search Helpers.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_agent_chat_session_repo.py`](src/monika/infrastructure/database/repositories/_agent_chat_session_repo.py)
+- **Top-Level Functions**:
+  - `async ensure_agent_session_row(session: Any) -> None`: Ensure parent `agent_sessions` row exists before child message/tool writes (FK safety).
+  - `async append_session_message_row(session: Any) -> int`: Persist one redacted message row into `agent_session_messages` with FK-ordered parent upsert.
+  - `async record_session_tool_digest_row(session: Any) -> None`: Persist a compact redacted tool digest into `session_tool_records`.
+  - `async list_session_message_rows(session: Any) -> list[SessionMessageRecord]`: Return newest-first active messages for `session_id` from `agent_session_messages`.
+  - `async list_session_tool_digest_rows(session: Any) -> list[SessionToolDigest]`: Return newest-first compact tool digests for `session_id`.
+  - `async purge_session_ledger_rows(session: Any) -> int`: Delete session messages, tool digests, and parent session row for `session_id`.
+  - `async search_sessions_portable(session: Any) -> list[SessionSearchHit]`: Portable PostgreSQL 16 + SQLite cross-session search with BM25/recency rerank and legacy fallback.
 
 #### `_analysis_macro_queries.py` - *SMC, macro, fundamental brief, news, and position query helpers for SqlAlchemyAnalysisDataRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_analysis_macro_queries.py`](src/monika/infrastructure/database/repositories/_analysis_macro_queries.py)
