@@ -66,10 +66,18 @@ async def trigger_reanalysis(
                     settings=watcher.settings, tx=session_inner
                 )
                 daily_budget = float(
-                    budget_summary.get("daily_limit", cost_cfg.get("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD))
+                    budget_summary.get(
+                        "daily_budget",
+                        budget_summary.get("daily_limit", cost_cfg.get("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD)),
+                    )
                 )
                 weekly_budget = float(
-                    budget_summary.get("weekly_limit", cost_cfg.get("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD))
+                    budget_summary.get(
+                        "weekly_budget",
+                        budget_summary.get(
+                            "weekly_limit", cost_cfg.get("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD)
+                        ),
+                    )
                 )
                 daily_cost = float(budget_summary.get("daily_cost", 0.0) or 0.0)
                 weekly_cost = float(budget_summary.get("weekly_cost", 0.0) or 0.0)

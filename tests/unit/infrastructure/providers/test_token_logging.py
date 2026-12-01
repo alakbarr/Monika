@@ -97,3 +97,57 @@ async def test_save_token_usage_records_comprehensive_fields():
             provider="dummy",
             is_already_uncached=True,
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_thinking_tokens_included_in_total_and_paid_billing_only():
+    """Gemini candidatesTokenCount excludes thoughtsTokenCount; include thinking in total_tokens & paid billing."""
+    from decimal import Decimal
+
+    gemini_client = DummyClient(model="gemini-2.5-pro", role="stage2_per_asset_primary", subsystem="stage2")
+    gemini_client.provider_name = "gemini"
+    mock_session = create_mock_async_session()
+
+    with (
+        patch("monika.infrastructure.database.models.TokenUsageLog") as MockLog,
+        patch("monika.core.analytics.pricing.cost_usd_decimal", return_value=Decimal("0.012300")) as mock_cost,
+    ):
+        await gemini_client._save_token_usage(
+            model_name="gemini-2.5-pro",
+            task_name="generate",
+            input_tokens=1000,
+            output_tokens=200,
+            thinking_tokens=300,
+            is_paid=True,
+            session=mock_session,
+        )
+        rec = MockLog.call_args.kwargs
+        assert rec["output_tokens"] == 200
+        assert rec["thinking_tokens"] == 300
+        assert rec["total_tokens"] == 1500
+        assert rec["cost_estimate"] == 0.0123
+        mock_cost.assert_called_once_with(
+            model_name="gemini-2.5-pro",
+            input_tokens=1000,
+            output_tokens=500,  # 200 candidates + 300 thoughts billed as output
+            cached_tokens=0,
+            cache_creation_tokens=0,
+            provider="gemini",
+            is_already_uncached=True,
+        )
+
+    # Free-tier Gemini still logs total_tokens accurately with $0.00 cost
+    with patch("monika.infrastructure.database.models.TokenUsageLog") as MockLogFree:
+        await gemini_client._save_token_usage(
+            model_name="gemini-3.5-flash-lite",
+            task_name="generate",
+            input_tokens=0,
+            output_tokens=0,
+            thinking_tokens=40,
+            is_paid=False,
+            is_direct_free_tier=True,
+            session=mock_session,
+        )
+        rec_free = MockLogFree.call_args.kwargs
+        assert rec_free["total_tokens"] == 40
+        assert rec_free["cost_estimate"] == 0.0

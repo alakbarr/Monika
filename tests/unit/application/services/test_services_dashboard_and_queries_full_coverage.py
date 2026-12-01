@@ -1365,6 +1365,24 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
         await DashboardQueryService.get_health(start_time=now.timestamp() - 5)
 
         assert (await DashboardQueryService.get_gemini_quota_summary())["flash"]["pct_used"] == 5.0
+        orig_gq = q_store.get_gemini_quota_usage
+
+        async def _rich_gq(*, tx_opener: Optional[object] = None) -> dict[str, dict[str, object]]:
+            base = await orig_gq(tx_opener=tx_opener)
+            models_payload: dict[str, object] = {
+                "gemini-3.5-flash-lite": {"used": 400, "remaining": 11600, "max_rpd": 12000},
+                "bad_entry": "ignored",
+            }
+            base["models"] = models_payload
+            base["pool"] = {"total_keys": 25, "healthy_keys": 24, "forbidden_keys": 1, "date_pt": "2026-11-30"}
+            return base
+
+        monkeypatch.setattr(q_store, "get_gemini_quota_usage", _rich_gq)
+        rich_summary = await DashboardQueryService.get_gemini_quota_summary()
+        assert rich_summary["models"]["gemini-3.5-flash-lite"]["pct_used"] == 3.3
+        assert "bad_entry" not in rich_summary["models"]
+        assert rich_summary["pool"]["healthy_keys"] == 24
+        monkeypatch.setattr(q_store, "get_gemini_quota_usage", orig_gq)
         assert len(await DashboardQueryService.get_vix_history()) == 1
         assert (await DashboardQueryService.get_latest_brief())["brief"] is not None
         q_store.latest_brief = None

@@ -674,6 +674,27 @@ async def test_brief_contamination_guard_and_ssvp_coordinator(monkeypatch: pytes
     )
     assert ok_zero_lim is True
 
+    # Non-list JSON history + USD budget remaining calculation when daily_token_limit=0
+    store.configs["api_cost_tracking"] = json.dumps({"not": "a_list"})
+    assert (
+        await coord.check_pre_stage2_sync(
+            None,
+            {
+                "cost_tracking": {"daily_token_limit": 0, "daily_budget_usd": 3.0},
+                "trading": {"asset_universe": ["EURUSD"]},
+            },
+        )
+    )[0] is True
+    store.configs["api_cost_tracking"] = json.dumps([{"cycle_date": "2026-05-11T08:00:00Z", "total_cost_usd": 2.80}])
+    ok_usd_low, _, _ = await coord.check_pre_stage2_sync(
+        None,
+        {
+            "cost_tracking": {"daily_token_limit": 0, "trading": {"enforce": True, "daily_budget_usd": 3.0}},
+            "trading": {"asset_universe": ["EURUSD", "GBPUSD"]},
+        },
+    )
+    assert ok_usd_low is True
+
     del store.configs["api_cost_tracking"]
     monkeypatch.setattr(BriefContaminationGuard, "validate_brief_integrity", AsyncMock(return_value=(True, [], 0.1)))
     ok_no_cfg, _, _ = await coord.check_pre_stage2_sync(

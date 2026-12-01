@@ -162,6 +162,9 @@ class SqlAlchemyServiceDashboardQueryRepository:
                 limiter = GeminiRateLimiter(session)
                 gemini_quota["flash"] = await limiter.get_usage("flash")
                 gemini_quota["flash_lite"] = await limiter.get_usage("flash_lite")
+                all_usage = await limiter.get_all_models_usage()
+                gemini_quota["models"] = dict(all_usage.get("models") or {})
+                gemini_quota["pool"] = dict(all_usage.get("pool") or {})
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -192,7 +195,13 @@ class SqlAlchemyServiceDashboardQueryRepository:
             limiter = GeminiRateLimiter(session)
             flash_usage = dict(await limiter.get_usage("flash"))
             lite_usage = dict(await limiter.get_usage("flash_lite"))
-            return {"flash": flash_usage, "flash_lite": lite_usage}
+            all_usage = await limiter.get_all_models_usage()
+            return {
+                "flash": flash_usage,
+                "flash_lite": lite_usage,
+                "models": dict(all_usage.get("models") or {}),
+                "pool": dict(all_usage.get("pool") or {}),
+            }
 
     async def list_vix_history(
         self,

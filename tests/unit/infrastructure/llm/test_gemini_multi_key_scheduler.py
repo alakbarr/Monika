@@ -1764,3 +1764,124 @@ async def test_waiter_removed_and_transport_recovery_none() -> None:
     assert not GeminiRateLimiter._waiters.get("gemini-w1")
     lim_w.release_aborted(l_res)
     assert GeminiRateLimiter._in_flight.get(("gemini-w1", l_res.key_id), 0) == 0
+
+
+@pytest.mark.asyncio
+async def test_healthy_pool_snapshot_and_deduplicated_quota_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify healthy-key pool capacity, compute_all_models_snapshot, and 1x/PT-day warning alerts."""
+    from monika.domain.ports import risk_ports
+    from monika.infrastructure.llm.rate_limiting import gemini_quota_catalog as gqc
+
+    GeminiRateLimiter.reset_state()
+    GeminiProvider.clear_cooldowns()
+
+    # Configure 3 keys + custom RPD=10 and threshold=80%
+    keys = ["AIzaPoolKey01", "AIzaPoolKey02", "AIzaPoolKey03"]
+    monkeypatch.setattr(gqc, "_read_secret_or_env", lambda k: ",".join(keys) if k == "GEMINI_API_KEYS" else "")
+    configure_from_settings(
+        {
+            "llm": {
+                "providers": {"gemini": {"rate_limits": {"rpd_alert_threshold_pct": 80.0}}},
+                "model_catalog": {
+                    "gemini-qtest": {"provider": "gemini", "rate_limits": {"rpm": 20, "tpm": 250_000, "rpd": 5}}
+                },
+            }
+        }
+    )
+    assert gqc.get_rpd_alert_threshold_pct() == 80.0
+
+    sent_warnings: list[str] = []
+
+    class _CapNotifier:
+        async def send_warning(self, msg: str) -> None:
+            sent_warnings.append(msg)
+
+    monkeypatch.setattr(risk_ports, "get_default_notifier", lambda: _CapNotifier())
+
+    lim = GeminiRateLimiter()
+    # Mark key 3 as FORBIDDEN -> 1x key health warning, healthy pool drops 3 -> 2 (max_rpd = 10)
+    l_forb = await lim.acquire_lease("gemini-qtest", [keys[2]], estimated_tokens=100)
+    parsed_403 = classify_gemini_rpc_error(APIStatusError(status=403, body="API key forbidden"))
+    lim.release_on_error(l_forb, APIStatusError(status=403, body="API key forbidden"), parsed_403)
+    if GeminiRateLimiter._BACKGROUND_TASKS:
+        await asyncio.gather(*list(GeminiRateLimiter._BACKGROUND_TASKS), return_exceptions=True)
+    assert any("Gemini API Key Health Warning" in w and "2/3" in w for w in sent_warnings)
+
+    # Snapshot reflects healthy_keys=2 (excluding FORBIDDEN) and ignores non-tuple / stale / blank model entries
+    today_pt = gqc.get_today_pt()
+    with GeminiRateLimiter._STATE_LOCK:
+        GeminiRateLimiter._daily_counts["bad_key"] = {"date": today_pt, "count": 99}
+        GeminiRateLimiter._daily_counts[("gemini-stale", "k1")] = {"date": "1999-01-01", "count": 99}
+        GeminiRateLimiter._daily_counts[("   ", "k1")] = {"date": today_pt, "count": 99}
+    all_snap = await lim.get_all_models_usage()
+    assert all_snap["pool"]["total_keys"] == 3
+    assert all_snap["pool"]["healthy_keys"] == 2
+    assert all_snap["pool"]["forbidden_keys"] == 1
+    assert "gemini-qtest" in all_snap["models"]
+    assert all_snap["models"]["gemini-qtest"]["max_rpd"] == 10
+    assert all_snap["models"]["gemini-qtest"]["healthy_keys"] == 2
+
+    # Session branch on get_all_models_usage
+    class _EmptySess:
+        async def execute(self, _stmt: Any) -> Any:
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    lim_sess = GeminiRateLimiter(session=_EmptySess())
+    GeminiRateLimiter._initialized = False
+    assert (await lim_sess.get_all_models_usage())["pool"]["healthy_keys"] == 2
+
+    # Acquire 8 leases across 2 healthy keys (8/10 = 80% >= threshold) -> 1x RPD warning (deduplicated on 9th & 10th)
+    sent_warnings.clear()
+    for _ in range(10):
+        lease = await lim.acquire_lease("gemini-qtest", keys, estimated_tokens=100)
+        lim.commit_lease(lease, actual_input_tokens=100, output_tokens=10)
+    if GeminiRateLimiter._BACKGROUND_TASKS:
+        await asyncio.gather(*list(GeminiRateLimiter._BACKGROUND_TASKS), return_exceptions=True)
+    rpd_warns = [w for w in sent_warnings if "Gemini RPD Quota Warning" in w]
+    assert len(rpd_warns) == 1
+
+    # 11th lease hits full pool RPD exhaustion -> 1x exhausted warning
+    with pytest.raises(GeminiQuotaExhaustedError) as exc_exh:
+        await lim.acquire_lease("gemini-qtest", keys, estimated_tokens=100)
+    assert exc_exh.value.all_keys_rpd_exhausted is True
+    if GeminiRateLimiter._BACKGROUND_TASKS:
+        await asyncio.gather(*list(GeminiRateLimiter._BACKGROUND_TASKS), return_exceptions=True)
+    assert any("Gemini RPD Quota Exhausted" in w for w in sent_warnings)
+
+    # Cover _schedule_quota_warning & _dispatch_quota_warning_task branches:
+    # 1. duplicate dedup key
+    before_tasks = len(GeminiRateLimiter._BACKGROUND_TASKS)
+    GeminiRateLimiter._schedule_quota_warning(("gemini-qtest", "rpd_warning", today_pt), "dup")
+    assert len(GeminiRateLimiter._BACKGROUND_TASKS) == before_tasks
+
+    # 2. notifier is None
+    monkeypatch.setattr(risk_ports, "get_default_notifier", lambda: None)
+    await GeminiRateLimiter._dispatch_quota_warning_task(("m", "none_case", today_pt), "msg")
+
+    # 3. notifier raises Exception -> key discarded from _sent_quota_alerts
+    class _FailNotifier:
+        async def send_warning(self, _msg: str) -> None:
+            raise RuntimeError("tg fail")
+
+    monkeypatch.setattr(risk_ports, "get_default_notifier", lambda: _FailNotifier())
+    fail_key = ("m", "err_case", today_pt)
+    GeminiRateLimiter._sent_quota_alerts.add(fail_key)
+    await GeminiRateLimiter._dispatch_quota_warning_task(fail_key, "msg")
+    assert fail_key not in GeminiRateLimiter._sent_quota_alerts
+
+    # 4. CancelledError -> key discarded and re-raised
+    class _CancelNotifier:
+        async def send_warning(self, _msg: str) -> None:
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(risk_ports, "get_default_notifier", lambda: _CancelNotifier())
+    cancel_key = ("m", "cancel_case", today_pt)
+    GeminiRateLimiter._sent_quota_alerts.add(cancel_key)
+    with pytest.raises(asyncio.CancelledError):
+        await GeminiRateLimiter._dispatch_quota_warning_task(cancel_key, "msg")
+    assert cancel_key not in GeminiRateLimiter._sent_quota_alerts
+
+    # 5. RuntimeError when no running loop
+    monkeypatch.setattr(gem_rl.asyncio, "get_running_loop", lambda: (_ for _ in ()).throw(RuntimeError("no loop")))
+    GeminiRateLimiter._schedule_quota_warning(("m", "no_loop", today_pt), "msg")
+    assert ("m", "no_loop", today_pt) not in GeminiRateLimiter._sent_quota_alerts

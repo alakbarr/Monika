@@ -25,6 +25,14 @@ _CATALOG_MODEL_QUOTAS: dict[str, dict[str, int]] = {}
 _PROVIDER_RATE_CONFIG: dict[str, float] = {}
 _CALIBRATED_LIMITS: dict[tuple[str, str, str], tuple[str, int]] = {}
 
+DEFAULT_CORE_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-decision-1",
+    "gemini-3.1-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-embedding-2",
+)
+
 
 class GeminiQuotaExhaustedError(RateLimitError):
     """Raised when all candidate Gemini keys for a model are exhausted or exceed wait budget."""
@@ -210,12 +218,49 @@ def get_model_quota(
     )
 
 
-def get_quota_for_model(model_name: str, *, per_key: bool = False) -> dict[str, int]:
+def get_rpd_alert_threshold_pct() -> float:
+    """Return configured pool RPD warning threshold percentage (0 = disabled, default 85%)."""
+    with _STATE_LOCK:
+        return float(_PROVIDER_RATE_CONFIG.get("rpd_alert_threshold_pct", 85.0))
+
+
+def get_pool_key_counts(
+    limiter_cls: Any,
+    *,
+    now_mono: Optional[float] = None,
+) -> tuple[int, int, int, list[str]]:
+    """Return (total_keys, healthy_keys, forbidden_keys, forbidden_key_ids) for configured Gemini keys."""
+    import time
+
+    total_keys = _get_num_keys()
+    ref_mono = time.monotonic() if now_mono is None else now_mono
+    with limiter_cls._STATE_LOCK:
+        forbidden_ids = sorted(
+            str(cd_key[1])
+            for cd_key, until_mono in list(limiter_cls._cooldowns_mono.items())
+            if isinstance(cd_key, tuple) and len(cd_key) >= 2 and cd_key[0] == "FORBIDDEN" and until_mono > ref_mono
+        )
+    forbidden_keys = len(forbidden_ids)
+    healthy_keys = max(0, total_keys - forbidden_keys)
+    return (total_keys, healthy_keys, forbidden_keys, forbidden_ids)
+
+
+def get_quota_for_model(
+    model_name: str,
+    *,
+    per_key: bool = False,
+    healthy_keys: Optional[int] = None,
+) -> dict[str, int]:
     """Return backward-compatible {'rpd': ..., 'rpm': ...} quota dict."""
     canon_lower = canonical_gemini_model_name(model_name).lower()
     tier = "paid" if any(k in canon_lower for k in ("pro", "argon", "carbon", "neon", "ultra")) else "free"
     q = get_model_quota(model_name, tier=tier)
-    mult = 1 if (per_key or tier == "paid") else _get_num_keys()
+    if per_key or tier == "paid":
+        mult = 1
+    elif healthy_keys is not None:
+        mult = max(0, int(healthy_keys))
+    else:
+        mult = _get_num_keys()
     return {"rpd": q.rpd * mult, "rpm": q.rpm * mult}
 
 
@@ -281,6 +326,9 @@ def configure_from_settings(settings: dict[str, Any]) -> None:
                 if "window_seconds" in rl_cfg and rl_cfg["window_seconds"] is not None:
                     ws = float(rl_cfg["window_seconds"])
                     _PROVIDER_RATE_CONFIG["window_seconds"] = min(120.0, max(60.0, ws))
+                if "rpd_alert_threshold_pct" in rl_cfg and rl_cfg["rpd_alert_threshold_pct"] is not None:
+                    rpd_pct = float(rl_cfg["rpd_alert_threshold_pct"])
+                    _PROVIDER_RATE_CONFIG["rpd_alert_threshold_pct"] = min(100.0, max(0.0, rpd_pct))
 
 
 def _resolve_quota_cfg(canon: str, per_key: bool, quota_fn: Any = None) -> dict[str, int]:
@@ -544,14 +592,15 @@ def compute_usage_snapshot(limiter_cls: Any, model: str, *, cfg: Optional[dict[s
 
     today = get_today_pt()
     q = model.lower().strip()
-    resolved_cfg = cfg if cfg is not None else get_quota_for_model(model)
+    now_mono = time.monotonic()
+    now_wall = time.time()
+    total_keys, healthy_keys, forbidden_keys, _ = get_pool_key_counts(limiter_cls, now_mono=now_mono)
+    resolved_cfg = cfg if cfg is not None else get_quota_for_model(model, healthy_keys=healthy_keys)
     max_rpd = resolved_cfg.get("rpd", 0)
     max_rpm = resolved_cfg.get("rpm", 0)
     is_category_query = q in ("flash", "flash_lite", "flash-lite")
 
     with limiter_cls._STATE_LOCK:
-        now_mono = time.monotonic()
-        now_wall = time.time()
         if is_category_query:
             total_used = 0
             for k, val in list(limiter_cls._daily_counts.items()):
@@ -565,11 +614,11 @@ def compute_usage_snapshot(limiter_cls: Any, model: str, *, cfg: Optional[dict[s
                 elif "flash" in m_str and "lite" not in m_str:
                     total_used += c_count
             current = total_used
-            rpm_used = tpm_used = queue_depth = cooling_keys = rpd_exhausted_keys = forbidden_keys = max_tpm = 0
+            rpm_used = tpm_used = queue_depth = cooling_keys = rpd_exhausted_keys = max_tpm = 0
         else:
             canon = canonical_gemini_model_name(model)
             q_model = get_model_quota(canon)
-            max_tpm = q_model.tpm * _get_num_keys()
+            max_tpm = q_model.tpm * healthy_keys
             current = rpm_used = tpm_used = cooling_keys = rpd_exhausted_keys = 0
             for k, val in list(limiter_cls._daily_counts.items()):
                 if isinstance(k, tuple) and k[0] == canon and isinstance(val, dict) and val.get("date") == today:
@@ -585,19 +634,16 @@ def compute_usage_snapshot(limiter_cls: Any, model: str, *, cfg: Optional[dict[s
             for cd_key, until_mono in list(limiter_cls._cooldowns_mono.items()):
                 if isinstance(cd_key, tuple) and cd_key[0] == canon and until_mono > now_mono:
                     cooling_keys += 1
-            forbidden_keys = sum(
-                1
-                for cd_key, until_mono in limiter_cls._cooldowns_mono.items()
-                if isinstance(cd_key, tuple) and cd_key[0] == "FORBIDDEN" and until_mono > now_mono
-            )
             queue_depth = sum(1 for w in limiter_cls._waiters.get(canon, []) if not w.cancelled)
 
+    pct_used = round((current / max_rpd) * 100.0, 1) if max_rpd > 0 else 0.0
     return {
         "tier": model,
         "date": today,
         "used": current,
         "remaining": max(0, max_rpd - current),
         "max_rpd": max_rpd,
+        "pct_used": pct_used,
         "rpm_used": rpm_used,
         "max_rpm": max_rpm,
         "tpm_used": tpm_used,
@@ -606,6 +652,42 @@ def compute_usage_snapshot(limiter_cls: Any, model: str, *, cfg: Optional[dict[s
         "cooling_keys": cooling_keys,
         "rpd_exhausted_keys": rpd_exhausted_keys,
         "forbidden_keys": forbidden_keys,
+        "total_keys": total_keys,
+        "healthy_keys": healthy_keys,
+        "reset_tz": "America/Los_Angeles",
+        "seconds_until_reset_pt": round(seconds_until_midnight_pt(), 1),
+    }
+
+
+def compute_all_models_snapshot(limiter_cls: Any) -> dict[str, Any]:
+    """Return PT-day per-model quota snapshots and healthy-key pool summary."""
+    import time
+
+    today = get_today_pt()
+    now_mono = time.monotonic()
+    total_keys, healthy_keys, forbidden_keys, forbidden_ids = get_pool_key_counts(limiter_cls, now_mono=now_mono)
+    active_models: set[str] = set(DEFAULT_CORE_GEMINI_MODELS)
+    with limiter_cls._STATE_LOCK:
+        for k, val in list(limiter_cls._daily_counts.items()):
+            if isinstance(k, tuple) and len(k) >= 2 and isinstance(val, dict) and val.get("date") == today:
+                m_name = str(k[0]).strip()
+                if m_name:
+                    active_models.add(m_name)
+
+    models_out: dict[str, dict[str, Any]] = {
+        m_name: compute_usage_snapshot(limiter_cls, m_name) for m_name in sorted(active_models)
+    }
+    return {
+        "models": models_out,
+        "pool": {
+            "total_keys": total_keys,
+            "healthy_keys": healthy_keys,
+            "forbidden_keys": forbidden_keys,
+            "forbidden_key_ids": forbidden_ids,
+            "date_pt": today,
+            "reset_tz": "America/Los_Angeles",
+            "seconds_until_reset_pt": round(seconds_until_midnight_pt(), 1),
+        },
     }
 
 

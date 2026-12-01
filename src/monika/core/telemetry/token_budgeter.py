@@ -57,6 +57,7 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
         }
         self._usage_by_model: dict[str, int] = {}
         self._total_spent = 0
+        self._free_tokens_spent = 0
         self._warned_buckets: dict[str, int] = {}
 
     @classmethod
@@ -89,6 +90,7 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
             }
             self._usage_by_model.clear()
             self._total_spent = 0
+            self._free_tokens_spent = 0
             self._warned_buckets.clear()
 
     def _normalize_subsystem(self, subsystem: str) -> str:
@@ -118,12 +120,29 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
         completion_tokens: int,
         model: str = "",
         cached_tokens: int = 0,
+        *,
+        is_paid: bool = True,
     ) -> None:
-        """Records token spend for a given subsystem and model."""
+        """Records token spend for a given subsystem and model (paid usage debits degradation budget)."""
         with self._mu:
             self._maybe_reset_daily()
             norm = self._normalize_subsystem(subsystem)
             total = prompt_tokens + completion_tokens
+
+            try:
+                from monika.core.telemetry.metrics_exporter import metrics
+
+                metrics.inc_counter(
+                    "llm_tokens_consumed_total",
+                    float(total),
+                    labels={"subsystem": norm, "model": model or "unknown"},
+                )
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+
+            if not is_paid:
+                self._free_tokens_spent += total
+                return
 
             sub_dict = self._usage_by_subsystem.setdefault(
                 norm, {"prompt": 0, "completion": 0, "cached": 0, "total": 0}
@@ -137,17 +156,6 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
 
             if model:
                 self._usage_by_model[model] = self._usage_by_model.get(model, 0) + total
-
-            try:
-                from monika.core.telemetry.metrics_exporter import metrics
-
-                metrics.inc_counter(
-                    "llm_tokens_consumed_total",
-                    float(total),
-                    labels={"subsystem": norm, "model": model or "unknown"},
-                )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
 
             quota = self.get_quota(norm)
             pct = (sub_dict["total"] / max(1, quota)) * 100.0
@@ -233,6 +241,7 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
                 "date": self._current_day.isoformat(),
                 "daily_budget": self.daily_budget,
                 "total_spent": self._total_spent,
+                "free_tokens_spent": self._free_tokens_spent,
                 "total_pct_used": round((self._total_spent / max(1, self.daily_budget)) * 100.0, 1),
                 "subsystems": subsystem_status,
                 "models": dict(self._usage_by_model),

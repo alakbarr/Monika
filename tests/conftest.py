@@ -217,6 +217,11 @@ def _reset_singletons() -> None:
 
             ClaudeRateLimiter.reset()
 
+        if "monika.infrastructure.llm.rate_limiting.gemini_rate_limiter" in sys.modules:
+            from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+            GeminiRateLimiter.reset_state()
+
         if "monika.infrastructure.database.telemetry_sinks" in sys.modules:
             from monika.infrastructure.database import telemetry_sinks
 

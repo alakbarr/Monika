@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import aiohttp
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import TokenUsageLog
@@ -238,7 +238,24 @@ class CreditBalanceTracker:
         Menghitung konsumsi kuota harian Free Tier (RPD/TPD) untuk Gemini & Groq
         berdasarkan pemanggilan yang tercatat sejak 00:00 UTC hari ini.
         """
-        today_utc = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
+            PT_TZ,
+            canonical_gemini_model_name,
+            get_model_quota,
+            get_pool_key_counts,
+            get_today_pt,
+        )
+        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+        now_utc = datetime.now(timezone.utc)
+        today_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        pt_day_start_utc = (
+            datetime.now(PT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        )
+        window_cond = or_(
+            and_(func.lower(TokenUsageLog.provider) == "gemini", TokenUsageLog.timestamp >= pt_day_start_utc),
+            and_(func.lower(TokenUsageLog.provider) != "gemini", TokenUsageLog.timestamp >= today_utc),
+        )
 
         async def _query(s):
             stmt = (
@@ -248,7 +265,7 @@ class CreditBalanceTracker:
                     func.count(TokenUsageLog.id).label("call_count"),
                     func.coalesce(func.sum(TokenUsageLog.total_tokens), 0).label("sum_tokens"),
                 )
-                .where(TokenUsageLog.timestamp >= today_utc)
+                .where(window_cond)
                 .group_by(TokenUsageLog.provider, TokenUsageLog.model_name)
             )
             rows = (await s.execute(stmt)).all()
@@ -260,53 +277,85 @@ class CreditBalanceTracker:
             async with get_session() as s:
                 rows = await _query(s)
 
-        # Limits standar Google Gemini & Groq Free Tier
-        LIMITS = {
-            "gemini-3.7-flash": {"rpd_limit": 20, "label": "Gemini 3.7 Flash"},
-            "gemini-3.6-flash": {"rpd_limit": 20, "label": "Gemini 3.6 Flash"},
-            "gemini-3.5-flash": {"rpd_limit": 20, "label": "Gemini 3.5 Flash"},
-            "gemini-3.5-flash-lite": {"rpd_limit": 500, "label": "Gemini 3.5 Flash-Lite"},
-            "gemini-3.1-flash-lite": {"rpd_limit": 500, "label": "Gemini 3.1 Flash-Lite"},
-            "gemini-3.0-flash-preview": {"rpd_limit": 500, "label": "Gemini 3.0 Flash"},
-            "groq-compound": {"rpd_limit": 250, "tpd_limit": 2000000, "label": "Groq Compound"},
-            "groq-compound-mini": {"rpd_limit": 250, "tpd_limit": 2000000, "label": "Groq Compound Mini"},
-            "groq-gpt-oss-120b": {"rpd_limit": 1000, "tpd_limit": 200000, "label": "Groq GPT-OSS 120B"},
-            "groq-gpt-oss-20b": {"rpd_limit": 1000, "tpd_limit": 200000, "label": "Groq GPT-OSS 20B"},
-            "qwen3.6-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.6 27B"},
-            "groq-qwen3.6-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.6 27B"},
-            "qwen3.8-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.8 27B"},
-            "groq-qwen3.8-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.8 27B"},
-        }
+        GeminiRateLimiter._ensure_disk_loaded()
+        _, healthy_gemini_keys, _, _ = get_pool_key_counts(GeminiRateLimiter)
+        today_pt = get_today_pt()
+        limiter_counts: dict[str, int] = {}
+        with GeminiRateLimiter._STATE_LOCK:
+            for k, val in list(GeminiRateLimiter._daily_counts.items()):
+                if isinstance(k, tuple) and len(k) >= 2 and isinstance(val, dict) and val.get("date") == today_pt:
+                    canon_k = canonical_gemini_model_name(str(k[0])).lower()
+                    limiter_counts[canon_k] = limiter_counts.get(canon_k, 0) + int(val.get("count", 0))
 
-        quota_data = {}
+        gemini_labels = {
+            "gemini-3.8-flash": "Gemini 3.8 Flash",
+            "gemini-3.7-flash": "Gemini 3.7 Flash",
+            "gemini-3.6-flash": "Gemini 3.6 Flash",
+            "gemini-3.5-flash": "Gemini 3.5 Flash",
+            "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
+            "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
+            "gemini-3.0-flash-preview": "Gemini 3.0 Flash",
+            "gemini-decision-1": "Gemini Decision 1",
+            "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+            "gemini-embedding-2": "Gemini Embedding 2",
+        }
+        # Limits standar Google Gemini (per-key RPD x healthy independent GCP keys, PT reset) & Groq Free Tier (UTC)
+        LIMITS: dict[str, dict[str, Any]] = {
+            m: {
+                "rpd_limit": get_model_quota(m, tier="free").rpd * healthy_gemini_keys,
+                "label": lbl,
+                "is_gemini": True,
+            }
+            for m, lbl in gemini_labels.items()
+        }
+        LIMITS.update(
+            {
+                "groq-compound": {"rpd_limit": 250, "tpd_limit": 2000000, "label": "Groq Compound"},
+                "groq-compound-mini": {"rpd_limit": 250, "tpd_limit": 2000000, "label": "Groq Compound Mini"},
+                "groq-gpt-oss-120b": {"rpd_limit": 1000, "tpd_limit": 200000, "label": "Groq GPT-OSS 120B"},
+                "groq-gpt-oss-20b": {"rpd_limit": 1000, "tpd_limit": 200000, "label": "Groq GPT-OSS 20B"},
+                "qwen3.6-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.6 27B"},
+                "groq-qwen3.6-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.6 27B"},
+                "qwen3.8-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.8 27B"},
+                "groq-qwen3.8-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.8 27B"},
+            }
+        )
+
+        quota_data: dict[str, dict[str, Any]] = {}
         for r in rows:
             m = str(r.model_name).lower()
             norm_m = m.replace("/", "-")
             cfg = LIMITS.get(m) or LIMITS.get(norm_m)
             if cfg:
                 key_name = norm_m
-                rpd_limit = cfg.get("rpd_limit", 500)
-                used_calls = r.call_count
+                rpd_limit = int(cfg["rpd_limit"])
+                used_calls = int(r.call_count)
+                if cfg.get("is_gemini"):
+                    used_calls = max(used_calls, limiter_counts.get(canonical_gemini_model_name(key_name).lower(), 0))
                 remaining_calls = max(0, rpd_limit - used_calls)
                 quota_data[key_name] = {
                     "label": cfg["label"],
                     "used_calls": used_calls,
                     "rpd_limit": rpd_limit,
                     "remaining_calls": remaining_calls,
-                    "pct_used": round((used_calls / rpd_limit) * 100, 1) if rpd_limit else 0,
+                    "pct_used": round((used_calls / rpd_limit) * 100, 1) if rpd_limit else 0.0,
                     "total_tokens_today": r.sum_tokens,
                 }
 
-        # Masukkan model penting yang belum dipanggil hari ini (0 used)
+        # Masukkan model penting yang belum dipanggil di DB (atau hanya tercatat di rate limiter PT)
         for m, cfg in LIMITS.items():
             if m not in quota_data:
-                rpd_limit = cfg.get("rpd_limit", 500)
+                rpd_limit = int(cfg["rpd_limit"])
+                used_calls = (
+                    limiter_counts.get(canonical_gemini_model_name(m).lower(), 0) if cfg.get("is_gemini") else 0
+                )
+                remaining_calls = max(0, rpd_limit - used_calls)
                 quota_data[m] = {
                     "label": cfg["label"],
-                    "used_calls": 0,
+                    "used_calls": used_calls,
                     "rpd_limit": rpd_limit,
-                    "remaining_calls": rpd_limit,
-                    "pct_used": 0.0,
+                    "remaining_calls": remaining_calls,
+                    "pct_used": round((used_calls / rpd_limit) * 100, 1) if rpd_limit else 0.0,
                     "total_tokens_today": 0,
                 }
 

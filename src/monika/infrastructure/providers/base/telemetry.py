@@ -190,10 +190,17 @@ async def save_token_usage_record(
     is_paid: Optional[bool] = None,
     cost_source: Optional[str] = None,
     input_is_uncached: bool = False,
+    thinking_is_separate: Optional[bool] = None,
     **kwargs: Any,
 ) -> None:
     """Persist comprehensive token usage telemetry to DB and in-cycle budgets."""
-    if input_tokens == 0 and output_tokens == 0 and cached_tokens == 0 and cache_creation_tokens == 0:
+    if (
+        input_tokens == 0
+        and output_tokens == 0
+        and cached_tokens == 0
+        and cache_creation_tokens == 0
+        and thinking_tokens == 0
+    ):
         return
 
     from monika.core.analytics.pricing import CanonicalUsage, cost_decimal_from_canonical, is_paid_model
@@ -248,6 +255,25 @@ async def save_token_usage_record(
             )
             provider_name = cls_name or "llm"
 
+        clean_thinking = max(0, int(thinking_tokens or 0))
+        resolved_thinking_separate = (
+            bool(thinking_is_separate)
+            if thinking_is_separate is not None
+            else (str(provider_name).strip().lower() == "gemini")
+        )
+        billable_output = normalized_output + (clean_thinking if resolved_thinking_separate else 0)
+        billing_usage = (
+            CanonicalUsage(
+                input_tokens=canon_usage.input_tokens,
+                output_tokens=billable_output,
+                cache_read_tokens=canon_usage.cache_read_tokens,
+                cache_creation_tokens=canon_usage.cache_creation_tokens,
+                input_is_uncached=canon_usage.input_is_uncached,
+            )
+            if resolved_thinking_separate and clean_thinking > 0
+            else canon_usage
+        )
+
         resolved_is_paid = is_paid
         client_auth_method = getattr(client_obj, "antigravity_auth_method", None)
         from monika.core.config.antigravity_spec import (
@@ -289,7 +315,7 @@ async def save_token_usage_record(
                 else:
                     dec_cost = cost_decimal_from_canonical(
                         model_name,
-                        canon_usage,
+                        billing_usage,
                         provider=provider_name,
                         auth_method=client_auth_method,
                     )
@@ -348,9 +374,10 @@ async def save_token_usage_record(
             budgeter.record_usage(
                 subsystem=str(resolved_subsystem or "general"),
                 prompt_tokens=normalized_total_input,
-                completion_tokens=normalized_output,
+                completion_tokens=billable_output,
                 model=model_name,
                 cached_tokens=canon_usage.cache_read_tokens,
+                is_paid=bool(resolved_is_paid),
             )
         except Exception as exc:
             logger.debug("TokenBudgetManager record_usage failed: %s", exc)
@@ -410,8 +437,8 @@ async def save_token_usage_record(
             cycle_id=resolved_cycle_id,
             input_tokens=normalized_total_input,
             output_tokens=normalized_output,
-            thinking_tokens=thinking_tokens,
-            total_tokens=normalized_total_input + normalized_output,
+            thinking_tokens=clean_thinking,
+            total_tokens=normalized_total_input + billable_output,
             cached_tokens=canon_usage.cache_read_tokens,
             cache_creation_tokens=canon_usage.cache_creation_tokens,
             cost_estimate=cost_estimate,

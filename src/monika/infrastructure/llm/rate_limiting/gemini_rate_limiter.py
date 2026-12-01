@@ -17,6 +17,15 @@ from pathlib import Path
 from typing import Any, ClassVar, Optional
 
 from monika.core.paths import get_data_dir
+from monika.infrastructure.llm.rate_limiting.gemini_quota_alerts import (
+    check_shared_project_collision_locked,
+    dispatch_quota_warning_task,
+    notify_key_forbidden,
+    notify_rpd_exhausted,
+    notify_rpd_threshold_if_needed,
+    persist_daily_count_async,
+    schedule_quota_warning,
+)
 from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
     _CALIBRATED_LIMITS,
     _CATALOG_MODEL_QUOTAS,
@@ -30,10 +39,12 @@ from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
     _get_num_keys,
     _resolve_quota_cfg,
     canonical_gemini_model_name,
+    compute_all_models_snapshot,
     compute_usage_snapshot,
     configure_from_settings,
     estimate_gemini_payload_tokens,
     get_model_quota,
+    get_pool_key_counts,
     get_quota_for_model,
     get_today_pt,
     load_db_quota_counts,
@@ -90,6 +101,7 @@ class GeminiRateLimiter:
     _rr_cursors: ClassVar[dict[str, int]] = defaultdict(int)
     _recent_zero_429s: ClassVar[dict[str, list[tuple[float, str, str]]]] = defaultdict(list)
     _last_shared_proj_warn: ClassVar[dict[str, float]] = {}
+    _sent_quota_alerts: ClassVar[set[tuple[str, str, str]]] = set()
     _disk_loaded: ClassVar[bool] = False
     _save_scheduled: ClassVar[bool] = False
 
@@ -161,6 +173,14 @@ class GeminiRateLimiter:
             task.add_done_callback(cls._BACKGROUND_TASKS.discard)
 
     @classmethod
+    async def _dispatch_quota_warning_task(cls, alert_key: tuple[str, str, str], message: str) -> None:
+        await dispatch_quota_warning_task(cls, alert_key, message)
+
+    @classmethod
+    def _schedule_quota_warning(cls, alert_key: tuple[str, str, str], message: str) -> None:
+        schedule_quota_warning(cls, alert_key, message)
+
+    @classmethod
     def _wake_waiters_locked(cls, canon_model: str) -> None:
         waiters = cls._waiters.get(canon_model)
         if not waiters:
@@ -200,28 +220,8 @@ class GeminiRateLimiter:
             cls._daily_counts[kt] = {"date": today_pt, "count": 0}
 
     @classmethod
-    def _check_shared_project_collision_locked(
-        cls,
-        lease: GeminiKeyLease,
-        kind: str,
-        now_mono: float,
-    ) -> None:
-        is_zero_rpd = kind == "rpd_exhausted" and lease.prior_daily_count == 0
-        is_zero_rpm_tpm = kind in ("rpm_exhausted", "tpm_exhausted") and lease.prior_rpm_count == 0
-        if not (is_zero_rpd or is_zero_rpm_tpm):
-            return
-        canon = lease.canon_model
-        events = cls._recent_zero_429s[canon]
-        events.append((now_mono, lease.key_id, kind))
-        cls._recent_zero_429s[canon] = [ev for ev in events if now_mono - ev[0] <= 15.0]
-        distinct_kids = {ev[1] for ev in cls._recent_zero_429s[canon] if ev[2] == kind}
-        if len(distinct_kids) >= 2 and now_mono - cls._last_shared_proj_warn.get(canon, -1e9) >= 3600.0:
-            cls._last_shared_proj_warn[canon] = now_mono
-            logger.warning(
-                f"[GeminiRateLimiter] Possible shared Google Cloud project detected for '{canon}' "
-                f"across keys {sorted(distinct_kids)} (both hit {kind} with 0 local usage). "
-                "Google enforces Gemini limits per GCP project, not per API key."
-            )
+    def _check_shared_project_collision_locked(cls, lease: GeminiKeyLease, kind: str, now_mono: float) -> None:
+        check_shared_project_collision_locked(cls, lease, kind, now_mono)
 
     @classmethod
     def _mirror_provider_cooldown(
@@ -309,6 +309,8 @@ class GeminiRateLimiter:
                     earliest_ready_in: Optional[float] = None
                     rpd_blocked_count = 0
                     forbidden_count = 0
+                    pool_rpd_used = 0
+                    pool_rpd_cap = 0
                     has_inflight_busy = False
 
                     for k in pool:
@@ -327,6 +329,8 @@ class GeminiRateLimiter:
                         cd_rem = max(0.0, kt_mono - now_mono, prov_cd_rem)
 
                         rpd_used = int(self._daily_counts.get(kt, {}).get("count", 0))
+                        pool_rpd_used += rpd_used
+                        pool_rpd_cap += quota.rpd
                         rpd_wait = 0.0
                         if rpd_used >= quota.rpd:
                             rpd_wait = seconds_until_midnight_pt()
@@ -440,6 +444,15 @@ class GeminiRateLimiter:
                                 self._waiters[canon].remove(waiter)
 
                         self._schedule_state_save(immediate=False)
+                        notify_rpd_threshold_if_needed(
+                            self.__class__,
+                            canon=canon,
+                            tier=tier,
+                            pool_rpd_used=pool_rpd_used,
+                            pool_rpd_cap=pool_rpd_cap,
+                            healthy_cnt=len(pool) - forbidden_count,
+                            today_pt=today_pt,
+                        )
                         return GeminiKeyLease(
                             api_key=chosen["key"],
                             key_id=chosen["kid"],
@@ -456,6 +469,10 @@ class GeminiRateLimiter:
                     if remaining_budget <= 0.0 or (
                         not has_inflight_busy and (earliest_ready_in is None or earliest_ready_in > remaining_budget)
                     ):
+                        if all_rpd:
+                            notify_rpd_exhausted(
+                                self.__class__, canon=canon, healthy_cnt=len(pool) - forbidden_count, today_pt=today_pt
+                            )
                         raise GeminiQuotaExhaustedError(
                             f"All Gemini keys exhausted or cooling for {canon}",
                             model=canon,
@@ -565,6 +582,14 @@ class GeminiRateLimiter:
                     lease.api_key, lease.canon_model, now_wall + parsed.cooldown_seconds, is_forbidden=True
                 )
                 cls._schedule_state_save(immediate=True)
+                notify_key_forbidden(
+                    cls,
+                    key_id=lease.key_id,
+                    kind_val=kind_val,
+                    canon_model=lease.canon_model,
+                    today_pt=today_pt,
+                    now_mono=now_mono,
+                )
             elif kind_val == "rpd_exhausted":
                 q = get_model_quota(lease.canon_model, tier="paid" if lease.is_paid else "free", key_id=lease.key_id)
                 if parsed.quota_value and parsed.quota_value > 0 and parsed.quota_value < q.rpd:
@@ -664,6 +689,7 @@ class GeminiRateLimiter:
             cls._rr_cursors.clear()
             cls._recent_zero_429s.clear()
             cls._last_shared_proj_warn.clear()
+            cls._sent_quota_alerts.clear()
             cls._disk_loaded = False
             cls._save_scheduled = False
             cls._initialized = False
@@ -732,19 +758,7 @@ class GeminiRateLimiter:
 
     async def _persist_async(self, canon_model: str, today: str, key_tuple: tuple[str, str]) -> None:
         """Persist daily count asynchronously without blocking caller."""
-        try:
-            from monika.infrastructure.database.db import get_session as _gs
-
-            async with _gs(immediate_write=True) as persist_session:
-                key_id = key_tuple[1] if isinstance(key_tuple, tuple) and len(key_tuple) >= 2 else "default"
-                key = f"gemini_quota_{canon_model}_{key_id}_{today}"
-                count = self._daily_counts.get(key_tuple, {}).get("count", 0)
-                from monika.infrastructure.database.models import SystemConfig as _SC
-
-                await _SC.upsert(persist_session, key=key, value=str(count))
-                await persist_session.commit()
-        except Exception as e:
-            logger.debug(f"Gemini quota async persist failed (non-fatal): {e}")
+        await persist_daily_count_async(self, canon_model, today, key_tuple)
 
     async def check_quota(self, model: str, api_key: Optional[str] = None) -> bool:
         """Check remaining daily quota without consuming a slot."""
@@ -768,6 +782,19 @@ class GeminiRateLimiter:
 
     async def get_usage(self, model: str) -> dict[str, Any]:
         """Return current daily and rolling-minute usage stats for model or category."""
+        self._ensure_disk_loaded()
         if self._session:
             await self._ensure_initialized(self._session)
-        return compute_usage_snapshot(self.__class__, model, cfg=get_quota_for_model(model))
+        _, healthy_keys, _, _ = get_pool_key_counts(self.__class__)
+        try:
+            cfg = get_quota_for_model(model, healthy_keys=healthy_keys)
+        except TypeError:
+            cfg = get_quota_for_model(model)
+        return compute_usage_snapshot(self.__class__, model, cfg=cfg)
+
+    async def get_all_models_usage(self) -> dict[str, Any]:
+        """Return PT-day per-model quota snapshots and healthy-key pool summary."""
+        self._ensure_disk_loaded()
+        if self._session:
+            await self._ensure_initialized(self._session)
+        return compute_all_models_snapshot(self.__class__)

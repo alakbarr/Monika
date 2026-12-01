@@ -126,8 +126,12 @@ async def test_unconfigured_keys():
 
 
 @pytest.mark.asyncio
-async def test_daily_quota_and_monthly_expense_summary():
+async def test_daily_quota_and_monthly_expense_summary(monkeypatch):
     """Memverifikasi kalkulasi kuota harian dan pengeluaran bulan berjalan dari DB."""
+    from monika.infrastructure.llm.rate_limiting import gemini_quota_catalog as gqc
+
+    # Hermetic 1-key baseline regardless of host .env GEMINI_API_KEYS
+    monkeypatch.setattr(gqc, "_read_secret_or_env", lambda _k: "")
     mock_session = create_mock_async_session()
 
     # Mock daily quota query
@@ -160,3 +164,44 @@ async def test_daily_quota_and_monthly_expense_summary():
     assert expenses["total_month_calls"] == 190
     assert "anthropic" in expenses["by_provider"]
     assert expenses["by_provider"]["anthropic"]["cost_usd"] == 3.25
+
+
+@pytest.mark.asyncio
+async def test_daily_quota_multi_key_healthy_scaling_and_limiter_merge(monkeypatch):
+    """Verify independent multi-key healthy scaling (excluding FORBIDDEN), limiter PT merge, and Groq UTC rows."""
+    import time
+
+    from monika.infrastructure.llm.rate_limiting import gemini_quota_catalog as gqc
+    from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
+
+    GeminiRateLimiter.reset_state()
+    keys_25 = [f"AIzaIndepKey{i:02d}" for i in range(25)]
+    monkeypatch.setattr(gqc, "_read_secret_or_env", lambda k: ",".join(keys_25) if k == "GEMINI_API_KEYS" else "")
+    today_pt = gqc.get_today_pt()
+    with GeminiRateLimiter._STATE_LOCK:
+        GeminiRateLimiter._cooldowns_mono[("FORBIDDEN", "deadkey12345")] = time.monotonic() + 3600.0
+        GeminiRateLimiter._daily_counts[("gemini-3.5-flash-lite", "k1")] = {"date": today_pt, "count": 400}
+        GeminiRateLimiter._daily_counts[("gemini-decision-1", "k1")] = {"date": today_pt, "count": 269}
+        GeminiRateLimiter._daily_counts["legacy_non_tuple"] = {"date": today_pt, "count": 99}
+        GeminiRateLimiter._daily_counts[("gemini-3.5-flash-lite", "stale")] = {"date": "1999-01-01", "count": 99}
+
+    mock_session = create_mock_async_session()
+    rows = [
+        MagicMock(provider="gemini", model_name="gemini-3.5-flash-lite", call_count=350, sum_tokens=3_000_000),
+        MagicMock(provider="groq", model_name="groq-compound", call_count=12, sum_tokens=50_000),
+    ]
+    mock_exec = MagicMock()
+    mock_exec.all.return_value = rows
+    mock_session.execute = AsyncMock(return_value=mock_exec)
+
+    quotas = await CreditBalanceTracker.get_daily_quota_summary(session=mock_session)
+    # 24 healthy keys * 500 RPD = 12,000; used = max(350 DB, 400 limiter) = 400
+    assert quotas["gemini-3.5-flash-lite"]["rpd_limit"] == 12_000
+    assert quotas["gemini-3.5-flash-lite"]["used_calls"] == 400
+    assert quotas["gemini-3.5-flash-lite"]["remaining_calls"] == 11_600
+    # 24 healthy keys * 10,000 RPD = 240,000; used merged from limiter even when not in DB rows
+    assert quotas["gemini-decision-1"]["rpd_limit"] == 240_000
+    assert quotas["gemini-decision-1"]["used_calls"] == 269
+    # Groq unaffected by Gemini key scaling
+    assert quotas["groq-compound"]["rpd_limit"] == 250
+    assert quotas["groq-compound"]["used_calls"] == 12

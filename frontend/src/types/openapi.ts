@@ -748,16 +748,33 @@ export interface GatewayModelsResponse {
   object?: string;
 }
 
+export interface GeminiQuotaPoolSummary {
+  date_pt?: string;
+  forbidden_key_ids?: string[];
+  forbidden_keys?: number;
+  healthy_keys?: number;
+  reset_tz?: string;
+  seconds_until_reset_pt?: number;
+  total_keys?: number;
+}
+
 export interface GeminiQuotaResponse {
   flash: GeminiQuotaSlot;
   flash_lite: GeminiQuotaSlot;
+  models?: Record<string, GeminiQuotaSlot>;
+  pool?: GeminiQuotaPoolSummary | null;
   timestamp: string;
 }
 
 export interface GeminiQuotaSlot {
+  forbidden_keys?: number | null;
+  healthy_keys?: number | null;
   max_rpd?: number;
   pct_used?: number | null;
   remaining?: number;
+  reset_tz?: string | null;
+  seconds_until_reset_pt?: number | null;
+  total_keys?: number | null;
   used?: number;
 }
 

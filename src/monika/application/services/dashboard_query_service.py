@@ -150,6 +150,19 @@ class DashboardQueryService:
         usage = await _query_store().get_gemini_quota_usage(tx_opener=session_factory)
         flash_usage: Dict[str, Any] = dict(usage.get("flash") or {})
         lite_usage: Dict[str, Any] = dict(usage.get("flash_lite") or {})
+        raw_models = usage.get("models")
+        models_out: Dict[str, Dict[str, Any]] = {}
+        if isinstance(raw_models, dict):
+            for m_name, m_val in raw_models.items():
+                if isinstance(m_val, dict):
+                    m_dict = dict(m_val)
+                    m_dict.setdefault(
+                        "pct_used",
+                        round(float(m_dict.get("used", 0)) / max(float(m_dict.get("max_rpd", 1)), 1.0) * 100, 1),
+                    )
+                    models_out[str(m_name)] = m_dict
+        raw_pool = usage.get("pool")
+        pool_out: Optional[Dict[str, Any]] = dict(raw_pool) if isinstance(raw_pool, dict) and raw_pool else None
         return {
             "flash": {
                 **flash_usage,
@@ -163,6 +176,8 @@ class DashboardQueryService:
                     float(lite_usage.get("used", 0)) / max(float(lite_usage.get("max_rpd", 1)), 1.0) * 100, 1
                 ),
             },
+            "models": models_out,
+            "pool": pool_out,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 

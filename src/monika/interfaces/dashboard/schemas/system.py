@@ -54,6 +54,21 @@ class GeminiQuotaSlot(BaseSchema):
     remaining: int = 0
     max_rpd: int = 0
     pct_used: Optional[float] = None
+    total_keys: Optional[int] = None
+    healthy_keys: Optional[int] = None
+    forbidden_keys: Optional[int] = None
+    reset_tz: Optional[str] = None
+    seconds_until_reset_pt: Optional[float] = None
+
+
+class GeminiQuotaPoolSummary(BaseSchema):
+    total_keys: int = 0
+    healthy_keys: int = 0
+    forbidden_keys: int = 0
+    forbidden_key_ids: List[str] = Field(default_factory=list)
+    date_pt: str = ""
+    reset_tz: str = "America/Los_Angeles"
+    seconds_until_reset_pt: float = 0.0
 
 
 class DataFreshnessSummary(BaseSchema):
@@ -83,6 +98,8 @@ class HealthStatusResponse(BaseSchema):
 class GeminiQuotaResponse(BaseSchema):
     flash: GeminiQuotaSlot
     flash_lite: GeminiQuotaSlot
+    models: Dict[str, GeminiQuotaSlot] = Field(default_factory=dict)
+    pool: Optional[GeminiQuotaPoolSummary] = None
     timestamp: str
 
 

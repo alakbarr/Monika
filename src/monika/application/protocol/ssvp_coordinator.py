@@ -105,20 +105,36 @@ class SSVPCoordinator:
         if budget_val:
             try:
                 history = json.loads(budget_val)
-                now = clock.now()
-                current_day = now.strftime("%Y-%m-%d")
-                daily_tokens = sum(
-                    e.get("stage1_tokens", 0) + e.get("stage2_tokens", 0)
-                    for e in history
-                    if e.get("cycle_date", "").startswith(current_day)
-                )
-                daily_limit = int(
-                    settings.get("cost_tracking", {}).get(
-                        "daily_token_limit", settings.get("cost_tracking", {}).get("daily_anthropic_limit", 10_000_000)
-                    )
-                )
-                daily_pct_used = (daily_tokens / daily_limit) * 100 if daily_limit else 0.0
-                budget_remaining_pct = 100.0 - daily_pct_used
+                if isinstance(history, list):
+                    now = clock.now()
+                    current_day = now.strftime("%Y-%m-%d")
+                    today_entries = [
+                        e
+                        for e in history
+                        if isinstance(e, dict) and str(e.get("cycle_date", "")).startswith(current_day)
+                    ]
+                    cost_cfg = settings.get("cost_tracking", {}) or {}
+                    daily_limit = int(cost_cfg.get("daily_token_limit") or 0)
+                    if daily_limit > 0:
+                        daily_tokens = sum(
+                            int(e.get("stage1_tokens", 0) or 0) + int(e.get("stage2_tokens", 0) or 0)
+                            for e in today_entries
+                        )
+                        daily_pct_used = (daily_tokens / daily_limit) * 100.0
+                        budget_remaining_pct = max(0.0, 100.0 - daily_pct_used)
+                    else:
+                        raw_trading = cost_cfg.get("trading")
+                        trading_cfg: dict[str, Any] = raw_trading if isinstance(raw_trading, dict) else {}
+                        enforce_usd = bool(trading_cfg.get("enforce", cost_cfg.get("enforce", True)))
+                        raw_usd_cap = trading_cfg.get("daily_budget_usd", cost_cfg.get("daily_budget_usd"))
+                        daily_usd_cap = float(raw_usd_cap) if raw_usd_cap is not None else 0.0
+                        if enforce_usd and daily_usd_cap > 0.0:
+                            daily_usd_spent = sum(
+                                float(e.get("total_cost_usd", e.get("estimated_cost_usd", 0.0)) or 0.0)
+                                for e in today_entries
+                            )
+                            daily_pct_used = (daily_usd_spent / daily_usd_cap) * 100.0
+                            budget_remaining_pct = max(0.0, 100.0 - daily_pct_used)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 

@@ -4517,6 +4517,49 @@
         "title": "GatewayModelsResponse",
         "type": "object"
       },
+      "GeminiQuotaPoolSummary": {
+        "properties": {
+          "date_pt": {
+            "default": "",
+            "title": "Date Pt",
+            "type": "string"
+          },
+          "forbidden_key_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Forbidden Key Ids",
+            "type": "array"
+          },
+          "forbidden_keys": {
+            "default": 0,
+            "title": "Forbidden Keys",
+            "type": "integer"
+          },
+          "healthy_keys": {
+            "default": 0,
+            "title": "Healthy Keys",
+            "type": "integer"
+          },
+          "reset_tz": {
+            "default": "America/Los_Angeles",
+            "title": "Reset Tz",
+            "type": "string"
+          },
+          "seconds_until_reset_pt": {
+            "default": 0.0,
+            "title": "Seconds Until Reset Pt",
+            "type": "number"
+          },
+          "total_keys": {
+            "default": 0,
+            "title": "Total Keys",
+            "type": "integer"
+          }
+        },
+        "title": "GeminiQuotaPoolSummary",
+        "type": "object"
+      },
       "GeminiQuotaResponse": {
         "properties": {
           "flash": {
@@ -4524,6 +4567,23 @@
           },
           "flash_lite": {
             "$ref": "#/components/schemas/GeminiQuotaSlot"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GeminiQuotaSlot"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeminiQuotaPoolSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "timestamp": {
             "title": "Timestamp",
@@ -4540,6 +4600,28 @@
       },
       "GeminiQuotaSlot": {
         "properties": {
+          "forbidden_keys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forbidden Keys"
+          },
+          "healthy_keys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Healthy Keys"
+          },
           "max_rpd": {
             "default": 0,
             "title": "Max Rpd",
@@ -4560,6 +4642,39 @@
             "default": 0,
             "title": "Remaining",
             "type": "integer"
+          },
+          "reset_tz": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Tz"
+          },
+          "seconds_until_reset_pt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Until Reset Pt"
+          },
+          "total_keys": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Keys"
           },
           "used": {
             "default": 0,

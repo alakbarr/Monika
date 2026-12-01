@@ -65,7 +65,22 @@ def test_degraded_warning_threshold_deduplication_and_daily_reset(caplog: pytest
         tb.record_usage("stage1", prompt_tokens=1_000, completion_tokens=0, model="m")  # 126% -> warn #3 (125%)
         assert len(caplog.records) == 3
 
-        # Simulate UTC day rollover -> warned buckets reset
+        # Simulate UTC day rollover -> warned buckets and free_tokens_spent reset
+        tb.record_usage("stage1", prompt_tokens=500_000, completion_tokens=0, model="gemini-free", is_paid=False)
+        assert tb.get_budget_summary()["free_tokens_spent"] == 500_000
         tb._current_day = tb._current_day - timedelta(days=1)
         tb.record_usage("stage1", prompt_tokens=18_500, completion_tokens=0, model="m")  # 92.5% -> fresh warn #4
         assert len(caplog.records) == 4
+        assert tb.get_budget_summary()["free_tokens_spent"] == 0
+
+
+def test_free_tier_usage_does_not_degrade_paid_budget():
+    tb = TokenBudgetManager({"llm": {"daily_token_budget": 100_000}})
+    tb.record_usage(
+        "stage2", prompt_tokens=5_000_000, completion_tokens=250_000, model="gemini-3.5-flash-lite", is_paid=False
+    )
+    assert tb.get_degradation_tier("stage2") == "normal"
+    summary = tb.get_budget_summary()
+    assert summary["total_spent"] == 0
+    assert summary["total_pct_used"] == 0.0
+    assert summary["free_tokens_spent"] == 5_250_000
