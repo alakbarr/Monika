@@ -6837,7 +6837,7 @@
     - `extract_tool_calls(msg: dict) -> List[Tuple[str, Dict[str, Any]]]` - *Extract normalized `(tool_name, args_dict)` pairs from OpenAI or Anthropic tool blocks.*
     - `extract_read_files(messages: List[dict]) -> List[str]` - *Extract files read from tool arguments or text.*
     - `extract_modified_files(messages: List[dict]) -> List[str]` - *Extract files modified or written from tool arguments or text.*
-    - `extract_structured_trading_sections(messages: List[dict]) -> Dict[str, List[str]]` - *Extract facts classified into 8 standardized trading domain sections.*
+    - `extract_structured_trading_sections(messages: List[dict]) -> Dict[str, List[str]]` - *Extract facts classified into standardized trading domain sections (including symbols & tool provenance).*
     - `extract_structured_coding_research_sections(messages: List[dict], todo_state: Optional[Any], plan_state: Optional[Any]) -> Dict[str, List[str]]` - *Extract facts classified into 8 general coding & research summary sections.*
     - `extract_deterministic_facts(messages: List[dict], domain_profile: Optional[str]) -> List[str]` - *Fallback rule-based extraction when auxiliary LLM is unavailable.*
     - `build_summarization_directive(resolved_profile: str) -> str` - *Build domain-specific summarization prompt directive without duplicating templates.*
