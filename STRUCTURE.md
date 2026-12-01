@@ -24,6 +24,7 @@ Monika/
 │       │   │   │   └── tiers.py
 │       │   │   ├── harness/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _grounding_provenance.py
 │       │   │   │   ├── action_reviewer.py
 │       │   │   │   ├── anti_slop_gate.py
 │       │   │   │   ├── context_budget_manager.py
@@ -2853,6 +2854,7 @@ Monika/
 │   │   │   │   ├── turn_phase_machine/
 │   │   │   │   │   └── test_runtime_lifecycle.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
+│   │   │   │   ├── test_phase1_grounding_and_streaming.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
@@ -4150,4 +4152,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3677
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3679

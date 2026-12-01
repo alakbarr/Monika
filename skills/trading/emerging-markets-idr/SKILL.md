@@ -26,7 +26,7 @@ The Indonesian Rupiah (IDR) and Asian Emerging Market (EM) assets operate under 
   get_price_history(symbol="USDIDR", timeframe="D1", count=100)
   ```
 - **Global Context**:
-  Pair with `get_dxy()` and `get_treasury_yield(symbol="10Y")` to evaluate macro yield differentials.
+  Pair with `get_dxy()` and `get_treasury_yields()` to evaluate macro yield differentials.
 
 ## 3. Analytical Interpretation Directives
 - **BI-Rate Hike / Hold**: An unexpected hike or hawkish hold by BI bolsters SRBI yields and stabilizes USD/IDR.

@@ -15,10 +15,10 @@ Position sizing is deterministically computed by `src/monika/domain/execution/si
 $$\text{Risk Amount (\$) } = \text{Account Equity} \times \text{Risk Percentage (e.g. 1.0\%)}$$
 $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} \times \text{Tick Value per Point}}$$
 
-### Concrete Sizing Example:
+### Concrete Sizing Formula Illustration [ILLUSTRATIVE MATH ONLY — NEVER QUOTE AS LIVE PRICE]:
 - **Account Equity**: $\$10,000.00$
 - **Risk Allocation**: $1.0\% = \$100.00$
-- **EURUSD Entry**: $1.08500$, **Structural SL**: $1.08250$ ($25.0\text{ pips} = 250\text{ points}$)
+- **FX Structural SL Distance**: $\Delta_{\text{SL}} = 25.0\text{ pips} = 250\text{ points}$ from live verified entry price $P_{\text{live}}$
 - **Tick Value**: $\$1.00$ per point per standard lot ($100,000$ units)
 - **Calculated Lot Size**: $\frac{\$100.00}{250 \times \$1.00} = \mathbf{0.40\text{ Lots}}$
 

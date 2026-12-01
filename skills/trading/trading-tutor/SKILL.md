@@ -30,11 +30,11 @@ Support human operators from complete beginners to developing traders by demysti
 Rumus Institusional:
 Ukuran Lot = (Modal x % Risiko) / (Jarak Stop Loss x Nilai Pip)
 
-Contoh:
+Contoh [RUMUS ILUSTRATIF — BUKAN HARGA LIVE]:
 • Modal Akun: $10,000
 • Batas Risiko: 1% ($100)
-• Simbol: XAUUSD (Gold)
-• Entry: 2650.00, SL: 2640.00 (Jarak: $10 = 100 pips)
+• Simbol: <SYMBOL> (ambil harga live via get_market_quote)
+• Jarak SL: $10.00 (= 100 pips dari harga entry live P)
 • Nilai Pip per 1.00 lot: $1.00 per pip ($10 per $1 move)
 • Lot = $100 / (100 pips x $1.00) = 0.10 Lot.
 ```

@@ -201,6 +201,15 @@ def compile_four_block_prompt(
         if extra_sec and str(extra_sec).strip():
             block2_parts.append(str(extra_sec).strip())
 
+    role_low = str(task_role or "").strip().lower()
+    if role_low.startswith(("chat_telegram", "chat_interactive")):
+        from monika.application.agent.chat._interactive_prompt_blocks import MONIKA_SELF_HELP_GUIDANCE
+
+        if MONIKA_SELF_HELP_GUIDANCE not in block1_frozen and not any(
+            "monika-platform-guide" in part for part in block2_parts
+        ):
+            block2_parts.append(MONIKA_SELF_HELP_GUIDANCE)
+
     block2_static = "\n\n---\n\n".join(block2_parts).strip()
 
     raw_system = f"{block1_frozen}\n\n---\n\n{block2_static}".strip() if block2_static else block1_frozen
@@ -217,7 +226,7 @@ def compile_four_block_prompt(
     block3_volatile = f"[VOLATILE RUNTIME CONTEXT]\n{volatile_tail}" if volatile_tail else ""
 
     # Block 4: Task Instruction + COMPACT Scaffolding (for small/free/local) + 3-Point Self-Check at Tail
-    self_check = _build_self_check(profile, params)
+    self_check = _build_self_check(profile, params, task_role=task_role)
     clean_task = task_prompt.strip() if task_prompt else ""
     compact_scaffold = (
         _build_compact_execution_scaffold(

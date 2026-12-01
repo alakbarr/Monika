@@ -65,6 +65,7 @@ PROTECTED_SKILLS: FrozenSet[str] = frozenset(
         "system_devops_lifecycle",
         "systematic_debugging",
         "web_research_fallback",
+        "monika_platform_guide",
     }
 )
 

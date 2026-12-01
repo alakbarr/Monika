@@ -45,7 +45,7 @@ In financial quantitative research, in-sample optimization without rigorous out-
 | **Trade Count Sample Size** | > 150 trades | > 500 trades | Lack of statistical significance ($p > 0.05$) |
 
 ## 4. Execution Tools & Code Integration
-- **Backtesting Harness**: Use `run_backtest(strategy_name, symbol, start_date, end_date)`.
+- **Backtesting & Simulation Harness**: Use `run_strategy_backtest`, `run_monte_carlo_simulation`, `run_trade_counterfactual`, or `execute_code`.
 - **Custom Quantitative Analysis**: When running custom scripts or econometric models, leverage `save_script`, `run_saved_script`, or `execute_analysis_code` with `scipy`, `statsmodels`, `pandas`, and `numpy`.
 - **Parameter Plateau**: Never select solitary isolated peak parameters. Choose the center of broad parameter plateaus where nearby permutations remain profitable.
 - **Seasonality Auditing**: Incorporate `get_seasonality(symbol, timeframe="monthly")` to eliminate calendar-skew bias.

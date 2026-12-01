@@ -6438,6 +6438,17 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/agent/harness/__init__.py`](src/monika/application/agent/harness/__init__.py)
 
+#### `_grounding_provenance.py` - *Provider- and domain-agnostic grounding, numeric provenance, and requested-symbol*
+- **Path**: [`src/monika/application/agent/harness/_grounding_provenance.py`](src/monika/application/agent/harness/_grounding_provenance.py)
+- **Classes**:
+  - `class GroundingVerdict`: Result of evaluating a candidate reply for live grounding, provenance, and symbol coverage.
+- **Top-Level Functions**:
+  - `is_fail_closed_unavailability_reply(reply_text: str) -> bool`: Return True when the reply explicitly discloses missing live data rather than fabricating numbers.
+  - `extract_requested_symbols(user_text: str) -> List[str]`: Extract explicitly requested market symbols (plus colloquial aliases and pronoun carry-over).
+  - `extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]`: Extract compact verified numeric facts from executed non-error tool results.
+  - `extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]`: Extract candidate price claims `(value, is_target_level)` while filtering non-price metrics.
+  - `audit_grounding_and_coverage() -> GroundingVerdict`: Audit an interactive or cron reply for symbol coverage, zero-tool fabrication, and price provenance.
+
 #### `action_reviewer.py` - *Safety action reviewer prompt builder with prompt-injection-resistant history filtering.*
 - **Path**: [`src/monika/application/agent/harness/action_reviewer.py`](src/monika/application/agent/harness/action_reviewer.py)
 - **Top-Level Functions**:

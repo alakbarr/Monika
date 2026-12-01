@@ -370,7 +370,22 @@ def quarantine_volatile_context(
     return stable_out, volatile_out
 
 
-def _build_self_check(domain_profile: str, params: PromptSSoTParameters) -> str:
+_INTERACTIVE_CHAT_SELF_CHECK = (
+    "\n\n<interactive_grounding_check>\n"
+    "INTERACTIVE QUALITY & GROUNDING CHECK:\n"
+    "1. Answer the EXACT symbol, file, or question requested by the operator.\n"
+    "2. Ground every live price, indicator, position, news catalyst, or file fact in actual tool outputs "
+    "from this turn (never cite memorized/template numbers).\n"
+    "3. If live data is unavailable or a tool fails, state that clearly and refuse to fabricate numbers.\n"
+    "4. Match the operator's language cleanly with zero emojis.\n"
+    "</interactive_grounding_check>"
+)
+
+
+def _build_self_check(domain_profile: str, params: PromptSSoTParameters, task_role: str = "") -> str:
+    role_low = str(task_role or "").strip().lower()
+    if role_low.startswith(("chat_telegram", "chat_interactive")):
+        return _INTERACTIVE_CHAT_SELF_CHECK
     profile = _normalize_domain_profile(domain_profile)
     if profile == "trading":
         return _TRADING_SELF_CHECK.format(min_rr_ratio=params.min_rr_ratio)
@@ -393,6 +408,15 @@ def _build_compact_execution_scaffold(
     """Build deterministic 3-step execution checklist + 1 domain-exact JSON exemplar for COMPACT (:free/<=14B/local) models."""
     role_lower = str(task_role or "").strip().lower()
     prompt_lower = str(task_prompt or "").strip().lower()
+
+    if role_lower.startswith(("chat_telegram", "chat_interactive")):
+        return (
+            "=== COMPACT INTERACTIVE CHECKLIST ===\n"
+            "1. Call live tools FIRST (`get_market_quote`, `get_portfolio_state`, `read_file`, `web_search`, "
+            "or `search_tools` -> `describe_tool`) before citing any live price, position, or fact.\n"
+            "2. Answer strictly for the exact symbol/topic the user requested — never fabricate numbers.\n"
+            "3. Respond clearly in the user's language with zero emojis."
+        )
 
     if profile == "trading":
         if "stage1" in role_lower or "submit_fundamental_brief" in prompt_lower:
