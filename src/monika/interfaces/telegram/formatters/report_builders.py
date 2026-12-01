@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import html
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from monika.core.streaming.markup_sanitizer import format_signed_usd, render_unicode_table
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +111,7 @@ async def build_pipeline_text(bot: Any) -> str:
             }
         )
     except Exception as e:
-        return f"[ FAILED ] Error: {e}"
+        return f"Error loading pipeline status: {e}"
 
 
 async def build_playbooks_text() -> str:
@@ -135,7 +138,7 @@ async def build_playbooks_text() -> str:
             )
         return format_playbooks_slip(items)
     except Exception as e:
-        return f"[ GAGAL ] Error: {e}"
+        return f"Error loading playbooks: {e}"
 
 
 async def build_rollback_text(name: str) -> str:
@@ -155,7 +158,7 @@ async def build_rollback_text(name: str) -> str:
             }
         )
     except Exception as e:
-        return f"[ GAGAL ] Error: {e}"
+        return f"Error rolling back playbook: {e}"
 
 
 async def build_crystallized_text() -> str:
@@ -167,7 +170,7 @@ async def build_crystallized_text() -> str:
         items = await asyncio.to_thread(_read_crystallized_skills_sync, SkillCrystallizer().SKILLS_DIR)
         return format_crystallized_slip(items)
     except Exception as e:
-        return f"[ GAGAL ] Error: {e}"
+        return f"Error loading crystallized skills: {e}"
 
 
 async def build_tokens_text() -> str:
@@ -176,41 +179,50 @@ async def build_tokens_text() -> str:
 
         summary = await TokenAuditor.get_summary(hours=24)
         if not summary or summary["total_calls"] == 0:
-            return "[LAPORAN] *Belum ada konsumsi token tercatat hari ini (24 jam terakhir).*"
+            return "<b>No token usage recorded in the last 24 hours.</b>"
 
-        lines = [
-            "*[LAPORAN] Laporan Konsumsi Token (24 Jam Terakhir)*\n",
-            f"• *Total Panggilan*: {summary['total_calls']:,} calls",
-            f"• *Total Input*: {summary['input_tokens']:,} tokens",
-            f"• *Total Output*: {summary['output_tokens']:,} tokens",
-            f"• *Total Akumulasi*: {summary['total_tokens']:,} tokens",
+        summary_rows = [
+            ["Total Calls", f"{summary['total_calls']:,}"],
+            ["Input Tokens", f"{summary['input_tokens']:,}"],
+            ["Output Tokens", f"{summary['output_tokens']:,}"],
+            ["Total Tokens", f"{summary['total_tokens']:,}"],
         ]
         if summary["cached_tokens"] > 0:
-            lines.append(
-                f"• *Prompt Caching*: {summary['cached_tokens']:,} tokens ({summary['cache_hit_rate_pct']:.1f}% hemat)"
+            summary_rows.append(
+                ["Prompt Caching", f"{summary['cached_tokens']:,} ({summary['cache_hit_rate_pct']:.1f}% saved)"]
             )
-        lines.append(f"• *Estimasi Biaya*: `${summary['total_cost_usd']:.4f} USD`\n")
+        summary_rows.append(["Estimated Cost", f"${summary['total_cost_usd']:.4f} USD"])
+
+        lines = [
+            "<b>● TOKEN CONSUMPTION REPORT (24H)</b>",
+            f"<pre>{html.escape(render_unicode_table(['Metric', 'Value'], summary_rows, align=['l', 'r']))}</pre>",
+        ]
 
         subsystems = await TokenAuditor.get_subsystem_breakdown(hours=24)
         if subsystems:
-            lines.append("*• Berdasarkan Subsystem:*")
-            for s in subsystems[:6]:
-                lines.append(
-                    f"  • *{s['subsystem']}*: {s['sum_total']:,} tokens (${s['sum_cost_usd']:.4f} | {s['pct_cost']:.1f}%)"
-                )
-            lines.append("")
+            sub_rows = [
+                [str(s["subsystem"]), f"{s['sum_total']:,}", f"${s['sum_cost_usd']:.4f} ({s['pct_cost']:.1f}%)"]
+                for s in subsystems[:6]
+            ]
+            lines.append(
+                "\n<b>By Subsystem</b>\n"
+                f"<pre>{html.escape(render_unicode_table(['Subsystem', 'Tokens', 'Cost'], sub_rows, align=['l', 'r', 'r']))}</pre>"
+            )
 
         roles = await TokenAuditor.get_role_breakdown(hours=24)
         if roles:
-            lines.append("*[ASISTEN AI] Top Task Roles Terbesar:*")
-            for r in roles[:5]:
-                lines.append(
-                    f"  • `{r['task_role']}`: {r['calls']} calls, avg {r['avg_total']:,.0f} tok (${r['sum_cost_usd']:.4f})"
-                )
+            role_rows = [
+                [str(r["task_role"]), str(r["calls"]), f"{r['avg_total']:,.0f}", f"${r['sum_cost_usd']:.4f}"]
+                for r in roles[:5]
+            ]
+            lines.append(
+                "\n<b>Top Task Roles</b>\n"
+                f"<pre>{html.escape(render_unicode_table(['Role', 'Calls', 'Avg Tok', 'Cost'], role_rows, align=['l', 'r', 'r', 'r']))}</pre>"
+            )
 
         return "\n".join(lines)
     except Exception as e:
-        return f"[GAGAL] Error: {e}"
+        return f"Error loading token report: {e}"
 
 
 async def build_credits_text() -> str:
@@ -218,69 +230,74 @@ async def build_credits_text() -> str:
         from monika.application.services.telegram_query_service import TelegramQueryService
 
         rep = await TelegramQueryService.get_credit_report()
-        lines = ["*[KUOTA] LAPORAN SISA KREDIT & KUOTA API*\n", "*• Saldo Live Provider (Tier Berbayar):*"]
+        lines = ["<b>● API CREDITS &amp; QUOTA REPORT</b>\n", "<b>Paid Provider Balances</b>"]
 
         or_data = rep.get("openrouter", {})
         paid_status = or_data.get("paid_key", {})
         if paid_status.get("status") == "ok":
             lines.append(
-                f"• *OpenRouter (Paid Key)*: `${paid_status.get('remaining_usd', 0.0):.2f} USD` tersisa "
-                f"(Total: `${paid_status.get('total_credits_usd', 0.0):.2f}` | Terpakai: `${paid_status.get('total_usage_usd', 0.0):.2f}`)"
+                f"• <b>OpenRouter (Paid Key):</b> <code>${paid_status.get('remaining_usd', 0.0):.2f} USD</code> remaining "
+                f"(Total: <code>${paid_status.get('total_credits_usd', 0.0):.2f}</code> · Used: <code>${paid_status.get('total_usage_usd', 0.0):.2f}</code>)"
             )
         elif paid_status.get("status") == "insufficient_credits":
-            lines.append("• *OpenRouter (Paid Key)*: [PERINGATAN] `$0.00 USD` (Saldo top-up habis)")
+            lines.append("• <b>OpenRouter (Paid Key):</b> ▲ <code>$0.00 USD</code> (Top-up credits depleted)")
         elif not paid_status.get("configured"):
-            lines.append("• *OpenRouter (Paid Key)*: _OPENROUTER_PAID_API_KEY belum disetel_")
+            lines.append("• <b>OpenRouter (Paid Key):</b> <i>OPENROUTER_PAID_API_KEY not configured</i>")
         else:
-            lines.append(f"• *OpenRouter (Paid Key)*: [PERINGATAN] Status: {paid_status.get('message', 'Error')}")
+            lines.append(
+                f"• <b>OpenRouter (Paid Key):</b> ▲ Status: {html.escape(str(paid_status.get('message', 'Error')))}"
+            )
 
         ds_data = rep.get("deepseek", {})
         if ds_data.get("status") == "ok":
             lines.append(
-                f"• *DeepSeek*: `${ds_data.get('total_balance_usd', 0.0):.2f} USD` tersisa "
-                f"(Top-up: `${ds_data.get('topped_up_balance_usd', 0.0):.2f}` | Bonus: `${ds_data.get('granted_balance_usd', 0.0):.2f}`)"
+                f"• <b>DeepSeek:</b> <code>${ds_data.get('total_balance_usd', 0.0):.2f} USD</code> remaining "
+                f"(Top-up: <code>${ds_data.get('topped_up_balance_usd', 0.0):.2f}</code> · Granted: <code>${ds_data.get('granted_balance_usd', 0.0):.2f}</code>)"
             )
         elif ds_data.get("status") == "unconfigured":
-            lines.append("• *DeepSeek*: _API Key tidak aktif / opsional_")
+            lines.append("• <b>DeepSeek:</b> <i>API key not configured / optional</i>")
         else:
-            lines.append(f"• *DeepSeek*: [PERINGATAN] Status: {ds_data.get('message', 'Error')}")
+            lines.append(f"• <b>DeepSeek:</b> ▲ Status: {html.escape(str(ds_data.get('message', 'Error')))}")
 
-        lines.append("")
         free_keys = or_data.get("free_keys", {})
         if free_keys.get("configured_count", 0) > 0:
             act = free_keys.get("active_count", 0)
             cfg = free_keys.get("configured_count", 0)
-            icon = "[AKTIF]" if act == cfg else ("[WASPADA]" if act > 0 else "[KRITIS]")
-            lines.append("*• Pool Kunci Gratisan OpenRouter (Free Tier Models):*")
-            lines.append(f"{icon} *OpenRouter Free Keys*: `{act} / {cfg}` Kunci Aktif & Siap (`is_free_tier: true`)")
-            lines.append("")
+            marker = "●" if act == cfg else ("▲" if act > 0 else "▼")
+            lines.append("\n<b>OpenRouter Free-Tier Key Pool</b>")
+            lines.append(
+                f"{marker} <b>Active Keys:</b> <code>{act} / {cfg}</code> ready (<code>is_free_tier: true</code>)"
+            )
 
         quotas = rep.get("quotas", {})
         if quotas:
-            lines.append("*• Sisa Kuota Harian Free Tier (Hari Ini):*")
+            quota_rows = []
             for km, q in quotas.items():
-                icon = "[AKTIF]" if q["pct_used"] < 70 else ("[WASPADA]" if q["pct_used"] < 90 else "[KRITIS]")
-                lines.append(
-                    f"{icon} `{km}`: *{q['remaining_calls']}* / {q['rpd_limit']} RPD tersisa ({q['used_calls']} calls)"
-                )
-            lines.append("")
+                marker = "●" if q["pct_used"] < 70 else ("▲" if q["pct_used"] < 90 else "▼")
+                quota_rows.append([f"{marker} {km}", f"{q['remaining_calls']}/{q['rpd_limit']}", f"{q['used_calls']}"])
+            lines.append(
+                "\n<b>Daily Free-Tier Quota Remaining</b>\n"
+                f"<pre>{html.escape(render_unicode_table(['Pool', 'Remaining', 'Used'], quota_rows, align=['l', 'r', 'r']))}</pre>"
+            )
 
         expenses = rep.get("expenses", {})
         if expenses:
-            m_str = expenses.get("month_str", "Bulan Ini")
+            m_str = html.escape(str(expenses.get("month_str", "This Month")))
             lines.append(
-                f"*• Akumulasi Pengeluaran ({m_str}):* `${expenses.get('total_month_usd', 0.0):.4f} USD` ({expenses.get('total_month_calls', 0):,} calls)"
+                f"\n<b>Accumulated Spend ({m_str}):</b> <code>${expenses.get('total_month_usd', 0.0):.4f} USD</code> "
+                f"({expenses.get('total_month_calls', 0):,} calls)"
             )
             for prov, pdata in sorted(
                 expenses.get("by_provider", {}).items(), key=lambda x: x[1].get("cost_usd", 0), reverse=True
             ):
                 lines.append(
-                    f"  • *{prov.title()}*: `${pdata['cost_usd']:.4f}` ({pdata['calls']} calls, {pdata['tokens']:,} tok)"
+                    f"• <b>{html.escape(str(prov).title())}:</b> <code>${pdata['cost_usd']:.4f}</code> "
+                    f"({pdata['calls']} calls · {pdata['tokens']:,} tok)"
                 )
 
         return "\n".join(lines)
     except Exception as e:
-        return f"[GAGAL] Error Credit Balance Tracker: {e}"
+        return f"Error loading Credit Balance Tracker: {e}"
 
 
 async def build_weekly_report() -> str:
@@ -303,41 +320,42 @@ async def build_weekly_report() -> str:
         total_pnl = sum(p.pnl or 0 for p in closed)
         wins = [p for p in closed if (p.pnl or 0) > 0]
         losses = [p for p in closed if (p.pnl or 0) <= 0]
-        win_rate = len(wins) / len(closed) * 100 if closed else 0
+        wr_display = (
+            f"{len(wins) / len(closed) * 100:.1f}% ({len(wins)}W/{len(losses)}L)" if closed else "N/A (0 closed)"
+        )
 
+        perf_rows = [
+            ["Closed Trades", str(len(closed))],
+            ["Win Rate", wr_display],
+            ["Total Realized P&L", format_signed_usd(total_pnl)],
+            ["Cycles Completed", str(cycles)],
+            ["Avg Cost / Cycle", f"${avg_cost_q:.4f}" if avg_cost_q else "N/A"],
+        ]
         lines = [
-            f"*[LAPORAN] Weekly Report — {week_ago.strftime('%d %b')} to {now.strftime('%d %b %Y')}*\n",
-            "*Trading Performance:*",
-            f"  Closed trades: {len(closed)}",
-            f"  Win rate: {win_rate:.1f}%",
-            f"  Total P&L: `{'${:+.2f}'.format(total_pnl)}`",
-            f"  Winners: {len(wins)} | Losers: {len(losses)}",
-            "",
+            f"<b>● Weekly Report · {week_ago.strftime('%d %b')} to {now.strftime('%d %b %Y')}</b>",
+            f"<pre>{html.escape(render_unicode_table(['Weekly Metric', 'Value'], perf_rows, align=['l', 'r']))}</pre>",
         ]
 
         exp = stats.get("expectancy_per_trade_R") if stats else None
         if exp is not None:
-            lines.append("*Edge Status:*")
+            lines.append("\n<b>Edge Status</b>")
             if exp > 0:
-                lines.append(f"  [AKTIF] EDGE POSITIVE: Expectancy = +{exp:.2f}R per trade")
+                lines.append(f"• ● EDGE POSITIVE: Expectancy = <code>+{exp:.2f}R</code> per trade")
             elif exp > -0.1:
-                lines.append(f"  [WASPADA] EDGE UNCERTAIN: Expectancy = {exp:.2f}R per trade")
+                lines.append(f"• ▲ EDGE UNCERTAIN: Expectancy = <code>{exp:.2f}R</code> per trade")
             else:
-                lines.append(f"  [KRITIS] EDGE NEGATIVE: Expectancy = {exp:.2f}R per trade — AUTO-SUSPEND RISK")
+                lines.append(f"• ▼ EDGE NEGATIVE: Expectancy = <code>{exp:.2f}R</code> per trade — auto-suspend risk")
         if suspended:
-            lines.append(f"  [DIJEDA] Suspended Symbols: {', '.join(suspended)}")
-        if stats or dir_acc:
-            lines.append("")
+            lines.append(f"• Suspended Symbols: <code>{html.escape(', '.join(suspended))}</code>")
 
         if dir_acc and "error" not in dir_acc and not dir_acc.get("insufficient_data"):
-            lines.append("*Analysis Quality:*")
+            lines.append("\n<b>Analysis Quality</b>")
             lines.append(
-                f"  [TARGET] Direction Accuracy (4h): {dir_acc.get('direction_accuracy_4h', dir_acc.get('overall_accuracy_4h_pct'))}%"
+                f"• 4H Direction Accuracy: <code>{dir_acc.get('direction_accuracy_4h', dir_acc.get('overall_accuracy_4h_pct'))}%</code>"
             )
             brier = dir_acc.get("brier_score", dir_acc.get("mean_brier_score"))
             if brier is not None:
-                lines.append(f"  [KEYAKINAN] Confidence Brier Score: {brier:.3f} (closer to 0 is better)")
-            lines.append("")
+                lines.append(f"• Confidence Brier Score: <code>{brier:.3f}</code> (lower is better)")
 
         try:
             from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
@@ -345,48 +363,50 @@ async def build_weekly_report() -> str:
             report_trades = closed if closed else paper_closed
             if report_trades:
                 ts = QuantTearsheetGenerator.generate_from_trades(report_trades)
-                lines.append("*Quant Tearsheet Highlights:*")
+                lines.append("\n<b>Quant Tearsheet Highlights</b>")
                 lines.append(
-                    f"  Sharpe: `{ts.annualized_sharpe:.2f}` | Sortino: `{ts.annualized_sortino:.2f}` | Calmar: `{ts.calmar_ratio:.2f}`"
+                    f"• Sharpe: <code>{ts.annualized_sharpe:.2f}</code> · Sortino: <code>{ts.annualized_sortino:.2f}</code> · Calmar: <code>{ts.calmar_ratio:.2f}</code>"
                 )
                 lines.append(
-                    f"  Max DD: `{ts.max_drawdown_pct:.2f}%` | Profit Factor: `{ts.profit_factor:.2f}` | Payoff: `{ts.payoff_ratio:.2f}`"
+                    f"• Max DD: <code>{ts.max_drawdown_pct:.2f}%</code> · Profit Factor: <code>{ts.profit_factor:.2f}</code> · Payoff: <code>{ts.payoff_ratio:.2f}</code>"
                 )
-                lines.append(f"  Expectancy: `{ts.expectancy_r:+.2f}R` (`${ts.expectancy_usd:+,.2f}`)")
-                lines.append("")
+                lines.append(
+                    f"• Expectancy: <code>{ts.expectancy_r:+.2f}R</code> ({format_signed_usd(ts.expectancy_usd)})"
+                )
         except Exception as e:
             logger.debug(f"Tearsheet in weekly report failed: {e}")
 
-        lines.extend(
-            [
-                "*System Performance:*",
-                f"  Cycles completed: {cycles}",
-                f"  Avg cost per cycle: `${avg_cost_q:.4f}`" if avg_cost_q else "  Avg cost: N/A",
-            ]
-        )
         if tok_result:
-            lines.append("\n*Token Usage:*")
+            lines.append("\n<b>Token Usage</b>")
             for row in tok_result:
-                lines.append(f"  {row.provider.upper()}: {row.total:,} tokens")
+                lines.append(f"• {html.escape(str(row.provider).upper())}: <code>{row.total:,}</code> tokens")
 
         if closed:
-            lines.append("\n*Trade Breakdown by Asset:*")
             by_symbol: Dict[str, Dict[str, Any]] = {}
             for p in closed:
                 if p.symbol not in by_symbol:
                     by_symbol[p.symbol] = {"pnl": 0, "count": 0}
                 by_symbol[p.symbol]["pnl"] += p.pnl or 0
                 by_symbol[p.symbol]["count"] += 1
-            for sym, d in sorted(by_symbol.items(), key=lambda x: x[1]["pnl"], reverse=True):
-                lines.append(f"  {sym}: {d['count']} trades, `{'${:+.2f}'.format(d['pnl'])}`")
+            asset_rows = [
+                [str(sym), str(d["count"]), format_signed_usd(d["pnl"])]
+                for sym, d in sorted(by_symbol.items(), key=lambda x: x[1]["pnl"], reverse=True)
+            ]
+            lines.append(
+                "\n<b>Trade Breakdown by Asset</b>\n"
+                f"<pre>{html.escape(render_unicode_table(['Asset', 'Trades', 'Net P&L'], asset_rows, align=['l', 'r', 'r']))}</pre>"
+            )
 
         if source_perf.get("by_decision_source"):
-            lines.append("\n*Performance by Decision Source (Model):*")
+            lines.append("\n<b>Performance by Decision Source</b>")
             for source, d in sorted(
                 source_perf["by_decision_source"].items(), key=lambda x: x[1]["win_rate"], reverse=True
             ):
-                lines.append(f"  {source}: {d['win_rate']}% WR ({d['trades']} trades, avg {d['avg_pnl_pct']:+.3f}%)")
+                lines.append(
+                    f"• <code>{html.escape(str(source))}</code>: {d['win_rate']}% WR "
+                    f"({d['trades']} trades · avg {d['avg_pnl_pct']:+.3f}%)"
+                )
 
         return "\n".join(lines)
     except Exception as e:
-        return f"[GAGAL] Error generating report: {e}"
+        return f"Error generating weekly report: {e}"

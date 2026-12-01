@@ -674,3 +674,56 @@ async def test_streaming_lease_stale_eviction_and_unlocked_stale() -> None:
         proceed_old.set()
         await holder_task
         assert new_h.is_valid
+
+
+def test_sanitizer_reporting_formatting_helpers_full_coverage() -> None:
+    from datetime import datetime, timezone
+
+    ref = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+    ref_naive = datetime(2026, 12, 1, 12, 0, 0)
+
+    # format_human_utc: None/empty, datetime (naive & aware), ISO str valid/invalid, non-str/dt, future/sec/min/hr/day
+    assert sanitizer.format_human_utc(None, now=ref) == "N/A"
+    assert sanitizer.format_human_utc("", now=ref) == "N/A"
+    assert sanitizer.format_human_utc("not-a-timestamp", now=ref) == "not-a-timestamp"
+    assert sanitizer.format_human_utc(12345, now=ref) == "12345"
+    assert sanitizer.format_human_utc(datetime(2026, 12, 1, 13, 0, 0, tzinfo=timezone.utc), now=ref) == (
+        "01 Dec 2026, 13:00 UTC"
+    )
+    assert sanitizer.format_human_utc(datetime(2026, 12, 1, 11, 59, 45), now=ref_naive) == (
+        "01 Dec 2026, 11:59 UTC (just now)"
+    )
+    assert sanitizer.format_human_utc("2026-12-01T11:45:00Z", now=ref) == "01 Dec 2026, 11:45 UTC (15m ago)"
+    assert sanitizer.format_human_utc("2026-12-01T09:00:00+00:00", now=ref) == "01 Dec 2026, 09:00 UTC (3h ago)"
+    assert sanitizer.format_human_utc("2026-11-12T01:00:15.011713+00:00", now=ref) == (
+        "12 Nov 2026, 01:00 UTC (19d ago)"
+    )
+    assert "UTC" in sanitizer.format_human_utc("2026-11-12T01:00:15Z")
+
+    # format_signed_usd: positive, zero, negative, None, invalid, NaN/inf
+    assert sanitizer.format_signed_usd(0.0) == "+$0.00"
+    assert sanitizer.format_signed_usd(None) == "+$0.00"
+    assert sanitizer.format_signed_usd(1234.5) == "+$1,234.50"
+    assert sanitizer.format_signed_usd(-42.1) == "-$42.10"
+    assert sanitizer.format_signed_usd("bad") == "$0.00"
+    assert sanitizer.format_signed_usd(float("nan")) == "$0.00"
+
+    # format_instrument_price: None, invalid, NaN, index/commodity/crypto, JPY, standard FX
+    assert sanitizer.format_instrument_price("US500", None) == "-"
+    assert sanitizer.format_instrument_price("US500", "n/a") == "n/a"
+    assert sanitizer.format_instrument_price("US500", float("inf")) == "-"
+    assert sanitizer.format_instrument_price("US500", 7203.129892) == "7,203.13"
+    assert sanitizer.format_instrument_price("XTIUSD", 78.725504) == "78.73"
+    assert sanitizer.format_instrument_price("BTCUSD", 96123.456) == "96,123.46"
+    assert sanitizer.format_instrument_price("USDJPY", 154.1234) == "154.123"
+    assert sanitizer.format_instrument_price("EURUSD", 1.084561) == "1.08456"
+
+    # format_grouped_universe: all 4 groups, blanks ignored, and partial/empty lists
+    full = sanitizer.format_grouped_universe(["", "US500", "XAUUSD", "BTCUSD", "EURUSD"])
+    assert "Indices (1):" in full
+    assert "Metals &amp; Energy (1):" in full
+    assert "Crypto (1):" in full
+    assert "FX (1):" in full
+    assert sanitizer.format_grouped_universe([]) == ""
+    assert sanitizer.format_grouped_universe(["US500"]) == "<b>Indices (1):</b> US500"
+    assert sanitizer.format_grouped_universe(["EURUSD"]) == "<b>FX (1):</b> EURUSD"

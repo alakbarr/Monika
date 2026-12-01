@@ -37,46 +37,62 @@ class TelegramCommandService:
 
     @staticmethod
     async def get_calibration_lines(settings: Dict[str, Any]) -> List[str]:
+        import html as _html
+
         from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
         from monika.application.analytics.specialist_tracker import compute_specialist_reliability
         from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
         from monika.application.protocol.enhanced_cds import get_cds_thresholds_async
+        from monika.core.streaming.sanitizer import format_human_utc
 
-        lines = ["[KONFIGURASI] *System Calibration States*"]
+        lines = ["<b>● SYSTEM CALIBRATION STATES</b>"]
         op_store = _op_store()
         async with op_store.open_tx() as raw_session:
             session: Any = raw_session
             cal_val = await op_store.get_system_config_value("news_tier_calibration_directives", tx=session)
             if cal_val:
                 cal_data = json.loads(cal_val)
-                if cal_data:
-                    lines.append("\n[BERITA] *News Directives:*")
-                    for k, v in cal_data.items():
-                        lines.append(f"• `{k}`: {v}")
+                if isinstance(cal_data, dict) and cal_data:
+                    lines.append("\n<b>News Impact Directives</b>")
+                    directives = cal_data.get("directives")
+                    if isinstance(directives, list) and directives:
+                        for d in directives:
+                            lines.append(f"• {_html.escape(str(d))}")
+                    else:
+                        lines.append("• All news impact tiers calibrated — no active overrides.")
+                    if cal_data.get("computed_at"):
+                        lines.append(
+                            f"• Updated: <code>{_html.escape(format_human_utc(cal_data['computed_at']))}</code>"
+                        )
 
             ceilings = await get_currency_confidence_ceiling(session, days_back=30)
             if ceilings:
-                lines.append("\n[TARGET] *Confidence Ceilings:*")
+                lines.append("\n<b>Confidence Ceilings</b>")
                 for cur, cap in ceilings.items():
-                    lines.append(f"• `{cur}`: Max {cap}")
+                    lines.append(f"• <code>{_html.escape(str(cur))}</code>: Max {cap}")
 
             cds_thr = await get_cds_thresholds_async(session, settings)
-            lines.append("\n[ANALISIS] *SSVP CDS Thresholds:*")
+            lines.append("\n<b>SSVP CDS Thresholds</b>")
             for k, v in cds_thr.items():
-                lines.append(f"• `{k}`: {v}")
+                lines.append(f"• <code>{_html.escape(str(k))}</code>: {v}")
 
             spec_rel = await compute_specialist_reliability(session)
             if spec_rel.get("specialists"):
-                lines.append("\n[OPERATOR]‍[PORTOFOLIO] *Specialist Trust Weights:*")
+                lines.append("\n<b>Specialist Trust Weights</b>")
                 for name, d in spec_rel["specialists"].items():
-                    flag = " [PERINGATAN] CHRONIC" if d.get("chronically_unreliable") else ""
-                    lines.append(f"• `{name}`: {d['trust_weight']} (acc={d['accuracy_pct']}%, n={d['total']}){flag}")
+                    flag = " · ▲ CHRONIC" if d.get("chronically_unreliable") else ""
+                    lines.append(
+                        f"• <code>{_html.escape(str(name))}</code>: {d['trust_weight']} "
+                        f"(acc={d['accuracy_pct']}%, n={d['total']}){flag}"
+                    )
 
             infl_val = await op_store.get_system_config_value("score_inflation_correction_threshold", tx=session)
             if infl_val:
                 infl_data = json.loads(infl_val)
+                set_at_human = format_human_utc(infl_data.get("set_at")) if infl_data.get("set_at") else "N/A"
                 lines.append(
-                    f"\n[LAPORAN] *Score Inflation Correction:* threshold={infl_data.get('threshold')} (set {infl_data.get('set_at', '')[:10]})"
+                    f"\n<b>Score Inflation Correction</b>\n"
+                    f"• Threshold: <code>{infl_data.get('threshold')}</code> (updated {_html.escape(set_at_human)})"
                 )
 
             try:
@@ -85,7 +101,7 @@ class TelegramCommandService:
                 ece = cal_rep.get("ece")
                 if brier is not None:
                     ece_str = f", ECE={ece:.4f}" if ece is not None else ""
-                    lines.append(f"\n[TARGET] *Confidence Calibration:* Brier={brier:.4f}{ece_str}")
+                    lines.append(f"\n<b>Confidence Calibration</b>\n• Brier={brier:.4f}{ece_str}")
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
         return lines

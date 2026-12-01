@@ -1260,6 +1260,7 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     # Fallback branches in weekly report
     core_ports.store.closed_paper_error = RuntimeError("paper err")
     monkeypatch.setattr(at_mod, "get_direction_accuracy_report", lambda *_a: _const_coro({}))
+    monkeypatch.setattr(at_mod, "compute_factor_effectiveness", lambda *_a: _const_coro({}))
     monkeypatch.setattr(at_mod, "analyze_debate_impact", lambda *_a: _const_coro({}))
     monkeypatch.setattr(edge_mod, "compute_edge_status", lambda *_a: _const_coro({"status": "insufficient_data"}))
     core_ports.provider.client = SimpleNamespace(generate_text=lambda *_a, **_k: _const_coro("   "))
@@ -1299,7 +1300,12 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     core_ports.store.cycle_performances = [SimpleNamespace(assets_analyzed=3, assets_skipped=1)]
     core_ports.store.recent_analyses = [SimpleNamespace(symbol="EURUSD", decision="buy", confidence=0.8)]
     core_ports.store.m15_bar_count = 42
-    core_ports.store.configs["news_tier_calibration_directives"] = json.dumps({"USD": "strict"})
+    core_ports.store.configs["news_tier_calibration_directives"] = json.dumps(
+        {
+            "directives": ["HIGH tier tightened after over-classification audit."],
+            "computed_at": "2026-11-12T01:00:15.011713+00:00",
+        }
+    )
 
     monkeypatch.setattr(
         pt_mod,
@@ -1396,6 +1402,12 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     )
     await _cycle_reporting.send_daily_report(sched)
     assert len(core_ports.notif.infos) == 1
+    first_daily = core_ports.notif.infos[0]
+    assert "Prescreen Skip" in first_daily
+    assert "Haiku" not in first_daily
+    assert "12 Nov 2026" in first_daily
+    assert "<blockquote expandable>" in first_daily
+    assert "┌" in first_daily
 
     # Second pass: VIX defensive / normal, DEFLATING, error fallbacks, empty analyses, 0 M15 bars
     sched._mt5 = SimpleNamespace()
@@ -1469,7 +1481,10 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     core_ports.provider.client = RuntimeError("prov err")
     await _cycle_reporting.send_daily_report(sched)
 
-    # Fourth pass: PaperTracker inner by_symbol exception + inflation error + insufficient calibration data
+    # Fourth pass: PaperTracker inner by_symbol exception + inflation error + insufficient calibration data + 0 closed
+    core_ports.store.trade_outcomes = []
+    core_ports.store.configs["news_tier_calibration_directives"] = json.dumps({"USD": "strict"})
+    sched.asset_universe = []
     monkeypatch.setattr(
         at_mod, "get_confluence_calibration_status", lambda *_a: _const_coro({"insufficient_data": True})
     )
@@ -1482,6 +1497,9 @@ async def test_cycle_reporting_daily_calibrations_weekly_and_daily(core_ports, m
     )
     monkeypatch.setattr(at_mod, "detect_score_inflation", lambda *_a, **_k: _err_coro(RuntimeError("inf err")))
     await _cycle_reporting.send_daily_report(sched)
+    assert "N/A (0 closed)" in core_ports.notif.infos[-1]
+    assert "+$0.00" in core_ports.notif.infos[-1]
+    assert "0/1 (" not in core_ports.notif.infos[-1]
 
     # Outer error
     core_ports.store.open_tx_error = RuntimeError("daily outer err")

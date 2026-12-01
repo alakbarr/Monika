@@ -1394,6 +1394,10 @@
   - `balance_telegram_html(html_text: str) -> str`: Close any unclosed Telegram HTML tags cleanly.
   - `split_telegram_html(html_text: str, max_len: int) -> list[str]`: Split Telegram HTML text into balanced chunks strictly respecting max_len.
   - `sanitize_telegram_html(text: str) -> str`: Safely converts Markdown/plain-text/HTML into Telegram ParseMode.HTML compliant markup,
+  - `format_human_utc(raw: Any) -> str`: Format an ISO timestamp or datetime into human-friendly UTC with relative age.
+  - `format_signed_usd(amount: Any) -> str`: Format a USD currency amount with leading sign before '$' (+$0.00 / -$12.34).
+  - `format_instrument_price(symbol: str, price: Any) -> str`: Format price/SL levels with instrument-appropriate decimal precision.
+  - `format_grouped_universe(symbols: Sequence[str]) -> str`: Group an asset universe by asset class for compact expandable display.
 
 #### `session_keys.py`
 - **Path**: [`src/monika/core/streaming/session_keys.py`](src/monika/core/streaming/session_keys.py)

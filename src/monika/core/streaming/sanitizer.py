@@ -7,9 +7,11 @@ and balancing/splitting HTML safely across Telegram's 4096-character limit.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import html
+import math
 import re
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 EMOJI_PATTERN = re.compile(
     "["
@@ -372,6 +374,106 @@ def sanitize_telegram_html(text: str) -> str:
     return balance_telegram_html(content.strip())
 
 
+_INDEX_PREFIXES = ("US500", "US100", "US30", "JP225", "DE30", "UK100", "EU50", "FR40", "AU200", "HK50", "USTEC", "SPX")
+_COMMODITY_PREFIXES = ("XAU", "XAG", "XTI", "XBR", "WTI", "BRENT")
+_CRYPTO_PREFIXES = ("BTC", "ETH", "SOL", "XRP", "BNB")
+
+
+def format_human_utc(raw: Any, *, now: Optional[datetime] = None) -> str:
+    """Format an ISO timestamp or datetime into human-friendly UTC with relative age."""
+    if raw is None or raw == "":
+        return "N/A"
+    dt: Optional[datetime] = None
+    if isinstance(raw, datetime):
+        dt = raw
+    elif isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return raw.strip()
+    else:
+        return str(raw)
+
+    dt_utc = dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    ref = (
+        now.astimezone(UTC)
+        if (now is not None and now.tzinfo is not None)
+        else (now.replace(tzinfo=UTC) if now is not None else datetime.now(UTC))
+    )
+    delta_s = int((ref - dt_utc).total_seconds())
+    base = dt_utc.strftime("%d %b %Y, %H:%M UTC")
+    if delta_s < 0:
+        return base
+    if delta_s < 60:
+        rel = "just now"
+    elif delta_s < 3600:
+        rel = f"{delta_s // 60}m ago"
+    elif delta_s < 86400:
+        rel = f"{delta_s // 3600}h ago"
+    else:
+        rel = f"{delta_s // 86400}d ago"
+    return f"{base} ({rel})"
+
+
+def format_signed_usd(amount: Any) -> str:
+    """Format a USD currency amount with leading sign before '$' (+$0.00 / -$12.34)."""
+    try:
+        val = float(amount or 0.0)
+    except TypeError, ValueError:
+        return "$0.00"
+    if not math.isfinite(val):
+        return "$0.00"
+    return f"+${val:,.2f}" if val >= 0 else f"-${abs(val):,.2f}"
+
+
+def format_instrument_price(symbol: str, price: Any) -> str:
+    """Format price/SL levels with instrument-appropriate decimal precision."""
+    if price is None:
+        return "-"
+    try:
+        val = float(price)
+    except TypeError, ValueError:
+        return str(price)
+    if not math.isfinite(val):
+        return "-"
+    sym = (symbol or "").upper()
+    if sym.startswith(_INDEX_PREFIXES) or sym.startswith(_COMMODITY_PREFIXES) or sym.startswith(_CRYPTO_PREFIXES):
+        return f"{val:,.2f}"
+    if sym.endswith("JPY"):
+        return f"{val:,.3f}"
+    return f"{val:.5f}"
+
+
+def format_grouped_universe(symbols: Sequence[str]) -> str:
+    """Group an asset universe by asset class for compact expandable display."""
+    indices: list[str] = []
+    commodities: list[str] = []
+    crypto: list[str] = []
+    fx: list[str] = []
+    for raw_sym in symbols:
+        sym = str(raw_sym).strip().upper()
+        if not sym:
+            continue
+        if sym.startswith(_INDEX_PREFIXES):
+            indices.append(sym)
+        elif sym.startswith(_COMMODITY_PREFIXES):
+            commodities.append(sym)
+        elif sym.startswith(_CRYPTO_PREFIXES):
+            crypto.append(sym)
+        else:
+            fx.append(sym)
+    parts: list[str] = []
+    if indices:
+        parts.append(f"<b>Indices ({len(indices)}):</b> {', '.join(indices)}")
+    if commodities:
+        parts.append(f"<b>Metals &amp; Energy ({len(commodities)}):</b> {', '.join(commodities)}")
+    if crypto:
+        parts.append(f"<b>Crypto ({len(crypto)}):</b> {', '.join(crypto)}")
+    if fx:
+        parts.append(f"<b>FX ({len(fx)}):</b> {', '.join(fx)}")
+    return "\n".join(parts)
+
+
 __all__ = [
     "EMOJI_PATTERN",
     "ASCII_EMOTICON_PATTERN",
@@ -381,4 +483,8 @@ __all__ = [
     "balance_telegram_html",
     "split_telegram_html",
     "sanitize_telegram_html",
+    "format_human_utc",
+    "format_signed_usd",
+    "format_instrument_price",
+    "format_grouped_universe",
 ]

@@ -919,6 +919,10 @@ async def test_bot_lifecycle_and_report_text_builders_remaining() -> None:
         assert "Error" in await report_builders.build_rollback_text("pb")
 
     with patch("monika.application.analysis.memory.skill_crystallizer.SkillCrystallizer") as m_sc:
+        from pathlib import Path as _Path
+
+        m_sc.return_value.SKILLS_DIR = _Path("/nonexistent_crystallized_dir")
+        assert isinstance(await report_builders.build_crystallized_text(), str)
         m_sc.side_effect = RuntimeError("sc err")
         assert "Error" in await report_builders.build_crystallized_text()
 
@@ -952,9 +956,9 @@ async def test_bot_lifecycle_and_report_text_builders_remaining() -> None:
         m_ta.get_role_breakdown = AsyncMock(
             side_effect=[[{"task_role": "chat_tg", "calls": 5, "avg_total": 20.0, "sum_cost_usd": 0.01}], []]
         )
-        assert "Belum ada" in await report_builders.build_tokens_text()
+        assert "No token usage" in await report_builders.build_tokens_text()
         assert "Prompt Caching" in await report_builders.build_tokens_text()
-        assert "Estimasi Biaya" in await report_builders.build_tokens_text()
+        assert "Estimated Cost" in await report_builders.build_tokens_text()
         assert "Error" in await report_builders.build_tokens_text()
 
     with patch(
@@ -991,21 +995,33 @@ async def test_bot_lifecycle_and_report_text_builders_remaining() -> None:
                 },
             },
             {
-                "openrouter": {"paid_key": {"status": "insufficient_credits"}, "free_keys": {"configured_count": 0}},
+                "openrouter": {
+                    "paid_key": {"status": "insufficient_credits"},
+                    "free_keys": {"configured_count": 2, "active_count": 1},
+                },
                 "deepseek": {"status": "unconfigured"},
                 "quotas": {},
                 "expenses": {},
             },
-            {"openrouter": {"paid_key": {"configured": False}}, "deepseek": {"status": "error", "message": "ds err"}},
             {
-                "openrouter": {"paid_key": {"configured": True, "status": "error", "message": "or err"}},
+                "openrouter": {
+                    "paid_key": {"configured": False},
+                    "free_keys": {"configured_count": 2, "active_count": 0},
+                },
+                "deepseek": {"status": "error", "message": "ds err"},
+            },
+            {
+                "openrouter": {
+                    "paid_key": {"configured": True, "status": "error", "message": "or err"},
+                    "free_keys": {"configured_count": 0},
+                },
                 "deepseek": {"status": "unconfigured"},
             },
             RuntimeError("cr err"),
         ]
-        assert "Saldo top-up" not in await report_builders.build_credits_text()
-        assert "Saldo top-up habis" in await report_builders.build_credits_text()
-        assert "belum disetel" in await report_builders.build_credits_text()
+        assert "Top-up credits depleted" not in await report_builders.build_credits_text()
+        assert "Top-up credits depleted" in await report_builders.build_credits_text()
+        assert "not configured" in await report_builders.build_credits_text()
         assert "or err" in await report_builders.build_credits_text()
         assert "Error" in await report_builders.build_credits_text()
 

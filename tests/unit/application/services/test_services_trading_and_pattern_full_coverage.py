@@ -888,7 +888,12 @@ async def test_telegram_query_and_command_services_full_coverage(
 
         # TelegramCommandService full suite
         assert (await tg_cmd_mod.TelegramCommandService.get_cost_report({}))[0]["mtd"] == 1.0
-        op_store.cfg_values["news_tier_calibration_directives"] = json.dumps({"USD": "high"})
+        op_store.cfg_values["news_tier_calibration_directives"] = json.dumps(
+            {
+                "directives": ["HIGH tier tightened after false positives."],
+                "computed_at": "2026-11-12T01:00:15.011713+00:00",
+            }
+        )
         op_store.cfg_values["score_inflation_correction_threshold"] = json.dumps(
             {"threshold": 7, "set_at": "2026-01-01T00:00:00Z"}
         )
@@ -915,6 +920,10 @@ async def test_telegram_query_and_command_services_full_coverage(
         )
         cal_lines = await tg_cmd_mod.TelegramCommandService.get_calibration_lines({})
         assert any("Brier=" in ln for ln in cal_lines)
+        assert any("12 Nov 2026" in ln for ln in cal_lines)
+
+        op_store.cfg_values["news_tier_calibration_directives"] = json.dumps({"USD": "high"})
+        await tg_cmd_mod.TelegramCommandService.get_calibration_lines({})
 
         op_store.cfg_values["news_tier_calibration_directives"] = json.dumps({})
         op_store.cfg_values.pop("score_inflation_correction_threshold")
