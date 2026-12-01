@@ -28,7 +28,7 @@ class ChatMicroCompactor:
     ASSISTANT_SUMMARY_MAX_CHARS = 300  # Max chars for compacted assistant turn
     MIN_MESSAGES_TO_COMPACT = 6  # Don't compact if fewer messages
 
-    def __init__(self, max_history_tokens: int = 12000, evict_older_turns: bool = True):
+    def __init__(self, max_history_tokens: int = 12000, evict_older_turns: bool = False):
         self.max_history_tokens = max_history_tokens
         self.evict_older_turns = evict_older_turns
 
@@ -115,15 +115,19 @@ class ChatMicroCompactor:
         return result
 
     def _summarize_assistant(self, content: str) -> str:
-        """Extract key information from assistant response for compact summary."""
-        # Extract key conclusions, prices, recommendations
+        """Extract key information and deterministic financial anchors for compact summary."""
+        from monika.application.agent.harness.context_compressor import FinancialAnchorExtractor
+
+        anchor_extractor = FinancialAnchorExtractor()
+        anchor_extractor.extract_anchors(content)
+        anchor_block = anchor_extractor.render_anchor_block()
+
         lines = content.split("\n")
         key_lines = []
         for line in lines:
             line_stripped = line.strip()
             if not line_stripped:
                 continue
-            # Keep lines with prices, percentages, or key trading terms
             if re.search(
                 r"\d+\.\d+|buy|sell|hold|bullish|bearish|support|resistance|"
                 r"stop.?loss|take.?profit|ATR|RSI|trend|breakout|consolidat",
@@ -133,6 +137,9 @@ class ChatMicroCompactor:
                 key_lines.append(line_stripped)
 
         summary = " | ".join(key_lines[:5])
+        if anchor_block:
+            compact_anchors = " ".join(line.strip() for line in anchor_block.splitlines() if line.strip())
+            summary = f"{compact_anchors} | {summary}" if summary else compact_anchors
         if len(summary) > self.ASSISTANT_SUMMARY_MAX_CHARS:
             summary = summary[: self.ASSISTANT_SUMMARY_MAX_CHARS] + "..."
         return summary or (content[:200] + "...")

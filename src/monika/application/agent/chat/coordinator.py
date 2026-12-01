@@ -528,8 +528,10 @@ class ChatAgent(
                 history = await self._load_history(session, session_id=session_id)
                 db_message = (
                     re.sub(
-                        r"<volatile_overlay>[\s\S]*?</volatile_overlay>\s*|<context_snapshot>[\s\S]*?</context_snapshot>\s*",
-                        "",
+                        r"<volatile_overlay>[\s\S]*?</volatile_overlay>\s*"
+                        r"|<context_snapshot>[\s\S]*?</context_snapshot>\s*"
+                        r"|<untrusted_document[^>]*>[\s\S]*?</untrusted_document>\s*",
+                        "[Uploaded document content omitted from history]\n",
                         clean_message,
                     ).strip()
                     or clean_message
@@ -544,7 +546,11 @@ class ChatAgent(
                     client=client,
                 )
                 executor = ToolExecutor(session, settings=self.settings)
+                executor.user_id = str(getattr(self, "user_id", "") or "") or None
+                executor.session_id = str(session_id) if session_id else None
                 executor.is_admin = getattr(self, "is_admin", False)
+                if "<untrusted_document" in clean_message:
+                    executor.untrusted_content_ingested = True
                 self._instrument_executor(executor)
 
                 if preference == "deep_research":
@@ -606,6 +612,11 @@ class ChatAgent(
                     import logging as _logging
 
                     _logging.getLogger("monika.suppressed").debug("suppressed")
+
+        if isinstance(response, dict) and response.get("tool_evidence"):
+            save_digests_fn = getattr(self, "_save_tool_digests", None)
+            if callable(save_digests_fn):
+                await save_digests_fn(session_id, list(response["tool_evidence"]))
 
         from monika.application.agent.chat._coordinator_response_verifier import (
             verify_and_finalize_chat_response,

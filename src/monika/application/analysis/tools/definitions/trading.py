@@ -421,7 +421,6 @@ PROPOSE_ACTION = _tool(
                 "set_trailing_stop",
                 "cancel_stale_pending_orders",
                 "update_config",
-                "update_user_preference",
                 "execute_terminal_command",
                 "desktop_gui_action",
                 "partial_close_and_breakeven",

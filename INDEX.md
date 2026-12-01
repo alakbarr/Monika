@@ -3892,6 +3892,10 @@
   - `class ChatOpenPaperTradeSnapshot`: Detached open paper trade snapshot for system prompt context injection.
   - `class ChatRiskStateSnapshot`: Detached daily risk state snapshot for system prompt context injection.
   - `class ChatUserPreferenceSnapshot`: Detached active operator preference record for prompt context injection.
+  - `class SessionMessageRecord`: Detached durable session message stored in the canonical agent_session_messages ledger.
+  - `class SessionToolDigest`: Detached compact factual digest of a verified tool call for cross-turn provenance.
+  - `class SessionSearchHit`: Detached ranked cross-session search hit portable across PostgreSQL and SQLite.
+  - `class UserMemoryEntry`: Detached isolated user or agent curated memory note.
   - `class ChatClosedPaperTradeResult`: Outcome of closing an open paper trade, retaining opaque record handle for linked position sync.
   - `class ChatModifiedPaperTradeResult`: Outcome of modifying stop-loss / take-profit levels on an open paper trade.
   - `class ChatDbMutationOutcome`: Outcome of an admin-approved database mutation action.
@@ -3919,7 +3923,14 @@
     - `async list_open_paper_trades() -> list[ChatOpenPaperTradeSnapshot]` - *Return all open paper trades for prompt context injection.*
     - `async count_pending_triggers() -> int` - *Count currently pending market triggers.*
     - `async get_latest_risk_state_since() -> Optional[ChatRiskStateSnapshot]` - *Return the most recent risk state record at or after `since`.*
-    - `async list_active_user_preferences() -> list[ChatUserPreferenceSnapshot]` - *Return all active operator preferences for prompt injection.*
+    - `async list_active_user_preferences() -> list[ChatUserPreferenceSnapshot]` - *Return active operator preferences scoped by user_id and categories, excluding chart_workspace.*
+    - `async delete_user_preference() -> bool` - *Delete or deactivate a user preference record and return True if removed.*
+    - `async ensure_agent_session() -> None` - *Ensure parent agent_sessions record exists before child writes.*
+    - `async append_session_message() -> int` - *Append a redacted turn message into agent_session_messages and return its ID.*
+    - `async record_session_tool_digest() -> None` - *Record a compact factual tool digest into session_tool_records.*
+    - `async list_session_messages() -> list[SessionMessageRecord]` - *Return newest-first active messages from agent_session_messages.*
+    - `async list_session_tool_digests() -> list[SessionToolDigest]` - *Return newest-first tool digests for a session.*
+    - `async search_sessions() -> list[SessionSearchHit]` - *Portable search across agent_session_messages and legacy telegram_conversations.*
     - `async save_deep_research_intel() -> Optional[int]` - *Persist synthesized deep-research intelligence and return its record ID.*
 
 #### `agent_runtime_ops_port.py` - *Typed Domain Operations Port for Agent Runtime, Harness, Monitors, and Startup Checks*
@@ -6406,7 +6417,7 @@
 - **Path**: [`src/monika/application/agent/chat/history.py`](src/monika/application/agent/chat/history.py)
 - **Classes**:
   - `class HistoryComponent(_ChatAgentBase)`: Mixin managing database persistence and context window history loading.
-    - `async reset_session(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Membersihkan atau mereset riwayat percakapan sesi dari basis data dan SessionDbWal.*
+    - `async reset_session(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Membersihkan atau mereset riwayat percakapan sesi dari basis data dan cache memori beku.*
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
@@ -10398,7 +10409,7 @@
 - **Top-Level Functions**:
   - `async handle_create_price_alert(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_get_active_triggers(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
-  - `async handle_get_conversation_history(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
+  - `async handle_session_search(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Unified portable cross-session search across canonical chat sessions and legacy transcripts.
   - `async handle_get_spread_snapshot(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_get_market_correlations(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Calculates rolling cross-asset return correlations across market symbols.
   - `async handle_get_recent_activity(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Recent agent activity log entries.
@@ -15731,6 +15742,7 @@
     - `async cancel_trade_trigger() -> Optional[int]`
     - `async upsert_system_config_value() -> None`
     - `async upsert_user_preference() -> None`
+    - `async delete_user_preference() -> bool`
     - `async get_position_entry_price_by_ticket() -> Optional[float]`
     - `async execute_admin_table_mutation() -> ChatDbMutationOutcome`
     - `async list_open_positions() -> list[ChatOpenPositionSnapshot]`
@@ -15738,6 +15750,12 @@
     - `async count_pending_triggers() -> int`
     - `async get_latest_risk_state_since() -> Optional[ChatRiskStateSnapshot]`
     - `async list_active_user_preferences() -> list[ChatUserPreferenceSnapshot]`
+    - `async ensure_agent_session() -> None`
+    - `async append_session_message() -> int`
+    - `async record_session_tool_digest() -> None`
+    - `async list_session_messages() -> list[SessionMessageRecord]`
+    - `async list_session_tool_digests() -> list[SessionToolDigest]`
+    - `async search_sessions() -> list[SessionSearchHit]`
     - `async save_deep_research_intel() -> Optional[int]`
 
 #### `agent_runtime_repository.py` - *SQLAlchemy & SQLite WAL implementation of `AgentRuntimeStorePort` (PR R3.5 Slice D4).*
@@ -19967,7 +19985,7 @@
     - `async handle_document(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
     - `async resolve_action_agent(bot: Any, user_id: int, action_id: str, ...) -> Optional[Any]` - *Resolves the appropriate ChatAgent for an action across topic sessions and memory/DB.*
 
-#### `media_vision.py` - *Photo Vision and PDF Document Processing Controller for Telegram Bot.*
+#### `media_vision.py` - *Photo Vision and Multi-Format Document Processing Controller for Telegram Bot.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/media_vision.py`](src/monika/interfaces/telegram/controllers/media_vision.py)
 - **Top-Level Functions**:
   - `async handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE, ...) -> None`

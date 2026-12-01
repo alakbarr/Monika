@@ -138,34 +138,121 @@ class GetActiveTriggersHandler(ToolHandler):
         return await handle_get_active_triggers(args, session=session, executor=executor, **kwargs)
 
 
-async def handle_get_conversation_history(
+def _parse_time_filter(raw: Optional[str]) -> Optional[datetime]:
+    """Parse ISO-8601 timestamp or relative duration ('24h', '7d', '2w') into UTC datetime."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    import re
+
+    rel = re.fullmatch(r"(\d+)\s*([hdwm])", text.lower())
+    if rel:
+        qty = int(rel.group(1))
+        unit = rel.group(2)
+        delta = (
+            timedelta(hours=qty)
+            if unit == "h"
+            else (
+                timedelta(days=qty)
+                if unit == "d"
+                else (timedelta(weeks=qty) if unit == "w" else timedelta(minutes=qty))
+            )
+        )
+        return datetime.now(timezone.utc) - delta
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+async def handle_session_search(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
+    """Unified portable cross-session search across canonical chat sessions and legacy transcripts."""
     effective_session = session or getattr(executor, "session", None)
-    limit = int(args.get("limit", 10))
+    limit = max(1, min(int(args.get("limit", 10) or 10), 25))
     if not effective_session:
-        return {"history": []}
+        return {"status": "empty", "hits": [], "history": []}
+
+    query = args.get("query")
+    session_id = args.get("session_id")
+    around_id = args.get("around_message_id")
+    after_dt = _parse_time_filter(args.get("after"))
+    before_dt = _parse_time_filter(args.get("before"))
+    caller_uid = getattr(executor, "user_id", None) if executor is not None else None
+
+    try:
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.agent_chat_store_port import AgentChatStorePort
+
+        chat_store = resolve_port("agent_chat_store", AgentChatStorePort)
+        if hasattr(chat_store, "search_sessions"):
+            hits = await chat_store.search_sessions(
+                tx=effective_session,
+                user_id=str(caller_uid) if caller_uid else None,
+                query=str(query).strip() if query else None,
+                session_id=str(session_id).strip() if session_id else None,
+                around_message_id=int(around_id) if around_id is not None else None,
+                after=after_dt,
+                before=before_dt,
+                limit=limit,
+            )
+            serialized = [
+                {
+                    "session_id": h.session_id,
+                    "platform": h.platform,
+                    "title": h.title,
+                    "message_id": h.message_id,
+                    "role": h.role,
+                    "message": h.snippet,
+                    "snippet": h.snippet,
+                    "score": h.score,
+                    "timestamp": h.created_at.isoformat() if h.created_at else None,
+                }
+                for h in hits
+            ]
+            if serialized or query or session_id or after_dt or before_dt:
+                return {
+                    "status": "success",
+                    "count": len(serialized),
+                    "hits": serialized,
+                    "history": serialized,
+                }
+    except Exception as exc:
+        logger.debug("session_search via AgentChatStorePort fell back to legacy store: %s", exc)
+
     rows: list[Any] = await _store().list_recent_conversations(tx=effective_session, limit=limit)
-    return {
-        "history": [
-            {
-                "role": r.role,
-                "message": r.message,
-                "timestamp": r.timestamp.isoformat() if r.timestamp else None,
-            }
-            for r in reversed(rows)
-        ]
-    }
+    legacy_items = [
+        {
+            "role": r.role,
+            "message": r.message,
+            "snippet": str(r.message or "")[:2000],
+            "timestamp": r.timestamp.isoformat() if r.timestamp else None,
+        }
+        for r in reversed(rows)
+    ]
+    return {"status": "success", "count": len(legacy_items), "hits": legacy_items, "history": legacy_items}
 
 
-@register_tool("get_conversation_history", aliases=["conversation_history"], category="SYSTEM", parallel_safe=True)
+handle_get_conversation_history = handle_session_search
+
+
+@register_tool(
+    "session_search",
+    aliases=["get_conversation_history", "conversation_history"],
+    category="MEMORY",
+    parallel_safe=True,
+)
 class GetConversationHistoryHandler(ToolHandler):
-    name = "get_conversation_history"
-    category = "SYSTEM"
+    name = "session_search"
+    category = "MEMORY"
     parallel_safe = True
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
-        return await handle_get_conversation_history(args, session=session, executor=executor, **kwargs)
+        return await handle_session_search(args, session=session, executor=executor, **kwargs)
 
 
 async def handle_get_spread_snapshot(

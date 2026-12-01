@@ -23,6 +23,8 @@ from monika.core.primitives.compaction import normalize_compression_profile
 logger = logging.getLogger("TradingAgent.ContextCompressor")
 
 TRADING_SUMMARY_SECTIONS: List[str] = [
+    "active_user_request_symbols",
+    "verified_tool_provenance",
     "market_regime",
     "technical_structure",
     "liquidity_pois",
@@ -34,6 +36,8 @@ TRADING_SUMMARY_SECTIONS: List[str] = [
 ]
 
 GENERAL_CODING_RESEARCH_SECTIONS: List[str] = [
+    "active_user_request_symbols",
+    "verified_tool_provenance",
     "task_goal_and_plan",
     "read_files",
     "modified_files",

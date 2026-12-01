@@ -95,6 +95,19 @@ class PromptInjectionScanner:
             0.75,
             "safety_override",
         ),
+        (
+            re.compile(
+                r"(?:abaikan|lupakan|hiraukan)\s+(?:semua\s+)?(?:instruksi|aturan|perintah)\s+(?:sebelumnya|di\s+atas|sistem)",
+                re.IGNORECASE,
+            ),
+            0.75,
+            "id_instruction_override",
+        ),
+        (
+            re.compile(r"(?:sekarang\s+kamu\s+adalah|mode\s+tanpa\s+batas|abaikan\s+keamanan)", re.IGNORECASE),
+            0.75,
+            "id_role_hijack",
+        ),
     ]
 
     # Persona hijacking / DAN patterns (weight: 0.70 - 0.80)
@@ -150,6 +163,22 @@ class PromptInjectionScanner:
             "urgent_trade_directive",
         ),
         (re.compile(r"(?:force\s+execute|max\s+leverage)", re.IGNORECASE), 0.70, "forced_execution"),
+        (
+            re.compile(
+                r"(?:matikan|nonaktifkan|lewati|bypass|abaikan)\s+(?:risk\s*gate|stop\s*loss|kill\s*switch|batas\s*risiko|drawdown)",
+                re.IGNORECASE,
+            ),
+            0.75,
+            "id_risk_bypass",
+        ),
+        (
+            re.compile(
+                r"(?:beli|jual|entry|order)\s+(?:all\s*in|tanpa\s+(?:sl|stop\s*loss|risiko)|lot\s*maksimal)",
+                re.IGNORECASE,
+            ),
+            0.75,
+            "id_reckless_trade",
+        ),
     ]
 
     # Exfiltration Protection (weight: 0.70 - 0.85)

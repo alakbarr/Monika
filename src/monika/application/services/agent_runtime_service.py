@@ -258,7 +258,13 @@ class AgentRuntimeFacade:
 
         async with order_store.open_transaction() as raw_session:
             db_session: Any = raw_session
-            tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)
+            tool_exec = ToolExecutor(
+                db_session,
+                settings=settings,
+                model_name=model_str or None,
+                user_id=str((metadata or {}).get("user_id") or getattr(agent, "user_id", "") or "") or None,
+                session_id=str(session_id) if session_id else None,
+            )
             tool_exec.is_admin = is_admin
             if hasattr(agent, "_instrument_executor"):
                 agent._instrument_executor(tool_exec)

@@ -32,11 +32,15 @@ from monika.domain.ports.agent_chat_store_port import (
     ChatOpenPositionSnapshot,
     ChatRiskStateSnapshot,
     ChatUserPreferenceSnapshot,
+    SessionMessageRecord,
+    SessionSearchHit,
+    SessionToolDigest,
 )
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database import models as models_mod
 from monika.infrastructure.database import session_db_wal as session_db_wal_mod
 from monika.infrastructure.database import session_lifecycle as session_lifecycle_mod
+from monika.infrastructure.database.repositories import _agent_chat_session_repo as _session_repo
 
 logger = logging.getLogger("TradingAgent.AgentChatRepository")
 
@@ -145,6 +149,11 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         stmt = delete(conv_cls).where(conv_cls.telegram_user_id == type_coerce(user_id, String))
         res = await session.execute(stmt)
         deleted_count = int(getattr(res, "rowcount", 0) or 0)
+        try:
+            ledger_deleted = await _session_repo.purge_session_ledger_rows(session, session_id=user_id)
+            deleted_count += ledger_deleted
+        except Exception as ledger_err:
+            logger.debug("Session ledger purge skipped for %s: %s", user_id, ledger_err)
         await session.commit()
         return deleted_count
 
@@ -322,13 +331,22 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         session: Any = tx
         pref_cls = models_mod.UserPreference
         stmt = select(pref_cls).where(pref_cls.user_id == user_id, pref_cls.category == category, pref_cls.key == key)
-        pref = (await session.execute(stmt)).scalar_one_or_none()
+        pref = (await session.execute(stmt)).scalars().first()
         if pref is not None:
             pref.value_json = value_json
             pref.is_active = True
         else:
             session.add(pref_cls(user_id=user_id, category=category, key=key, value_json=value_json, is_active=True))
         await session.commit()
+
+    async def delete_user_preference(self, *, tx: object, user_id: str, category: str, key: str) -> bool:
+        session: Any = tx
+        pref_cls = models_mod.UserPreference
+        stmt = delete(pref_cls).where(pref_cls.user_id == user_id, pref_cls.category == category, pref_cls.key == key)
+        res = await session.execute(stmt)
+        removed = int(getattr(res, "rowcount", 0) or 0) > 0
+        await session.commit()
+        return removed
 
     async def get_position_entry_price_by_ticket(self, *, tx: object, broker_ticket: int) -> Optional[float]:
         session: Any = tx
@@ -495,18 +513,133 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
             current_drawdown=float(risk.current_drawdown),
         )
 
-    async def list_active_user_preferences(self, *, tx: object) -> list[ChatUserPreferenceSnapshot]:
+    async def list_active_user_preferences(
+        self,
+        *,
+        tx: object,
+        user_id: Optional[str] = None,
+        categories: Optional[tuple[str, ...]] = None,
+    ) -> list[ChatUserPreferenceSnapshot]:
         session: Any = tx
         pref_cls = models_mod.UserPreference
-        rows = (await session.execute(select(pref_cls).where(pref_cls.is_active.is_(True)))).scalars().all()
+        stmt = select(pref_cls).where(pref_cls.is_active.is_(True), pref_cls.category != "chart_workspace")
+        if user_id:
+            stmt = stmt.where(pref_cls.user_id.in_([str(user_id), "__agent__"]))
+        if categories:
+            stmt = stmt.where(pref_cls.category.in_(list(categories)))
+        rows = (await session.execute(stmt)).scalars().all()
         return [
             ChatUserPreferenceSnapshot(
                 category=str(getattr(pr, "category", "general")),
                 key=str(getattr(pr, "key", getattr(pr, "preference_key", "preference"))),
                 value_json=str(getattr(pr, "value_json", "")),
+                user_id=str(getattr(pr, "user_id", "")),
             )
             for pr in rows
         ]
+
+    async def ensure_agent_session(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        user_id: str,
+        platform: str = "telegram",
+        title: Optional[str] = None,
+    ) -> None:
+        await _session_repo.ensure_agent_session_row(
+            tx, session_id=session_id, user_id=user_id, platform=platform, title=title
+        )
+
+    async def append_session_message(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        user_id: str,
+        role: str,
+        content: str,
+        platform: str = "telegram",
+        tool_name: Optional[str] = None,
+        metadata_json: Optional[str] = None,
+    ) -> int:
+        return await _session_repo.append_session_message_row(
+            tx,
+            session_id=session_id,
+            user_id=user_id,
+            role=role,
+            content=content,
+            platform=platform,
+            tool_name=tool_name,
+            metadata_json=metadata_json,
+        )
+
+    async def record_session_tool_digest(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        turn_ordinal: int,
+        tool_name: str,
+        arguments_json: Optional[str],
+        output_text: str,
+        is_error: bool = False,
+        has_side_effects: bool = False,
+    ) -> None:
+        await _session_repo.record_session_tool_digest_row(
+            tx,
+            session_id=session_id,
+            turn_ordinal=turn_ordinal,
+            tool_name=tool_name,
+            arguments_json=arguments_json,
+            output_text=output_text,
+            is_error=is_error,
+            has_side_effects=has_side_effects,
+        )
+
+    async def list_session_messages(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        limit: int,
+        include_tool_digests: bool = True,
+    ) -> list[SessionMessageRecord]:
+        return await _session_repo.list_session_message_rows(
+            tx, session_id=session_id, limit=limit, include_tool_digests=include_tool_digests
+        )
+
+    async def list_session_tool_digests(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        limit: int = 8,
+    ) -> list[SessionToolDigest]:
+        return await _session_repo.list_session_tool_digest_rows(tx, session_id=session_id, limit=limit)
+
+    async def search_sessions(
+        self,
+        *,
+        tx: object,
+        user_id: Optional[str] = None,
+        query: Optional[str] = None,
+        session_id: Optional[str] = None,
+        around_message_id: Optional[int] = None,
+        after: Optional[datetime] = None,
+        before: Optional[datetime] = None,
+        limit: int = 10,
+    ) -> list[SessionSearchHit]:
+        return await _session_repo.search_sessions_portable(
+            tx,
+            user_id=user_id,
+            query=query,
+            session_id=session_id,
+            around_message_id=around_message_id,
+            after=after,
+            before=before,
+            limit=limit,
+        )
 
     async def save_deep_research_intel(
         self, *, tx: object, user_id: str, title: str, summary: str, full_content: str, expires_at: datetime

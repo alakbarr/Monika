@@ -67,6 +67,54 @@ class ChatUserPreferenceSnapshot:
     category: str
     key: str
     value_json: str
+    user_id: str = ""
+
+
+@dataclass(frozen=True)
+class SessionMessageRecord:
+    """Detached durable session message stored in the canonical agent_session_messages ledger."""
+
+    id: int
+    session_id: str
+    role: str
+    content: str
+    tool_name: Optional[str]
+    created_at: Optional[datetime]
+
+
+@dataclass(frozen=True)
+class SessionToolDigest:
+    """Detached compact factual digest of a verified tool call for cross-turn provenance."""
+
+    tool_name: str
+    summary_text: str
+    is_error: bool
+    created_at: float
+
+
+@dataclass(frozen=True)
+class SessionSearchHit:
+    """Detached ranked cross-session search hit portable across PostgreSQL and SQLite."""
+
+    session_id: str
+    platform: str
+    title: str
+    message_id: int
+    role: str
+    snippet: str
+    score: float
+    created_at: Optional[datetime]
+
+
+@dataclass(frozen=True)
+class UserMemoryEntry:
+    """Detached isolated user or agent curated memory note."""
+
+    user_id: str
+    category: str
+    key: str
+    value_json: str
+    updated_at: Optional[datetime]
 
 
 @dataclass(frozen=True)
@@ -313,8 +361,103 @@ class AgentChatStorePort(Protocol):
         """Return the most recent risk state record at or after `since`."""
         ...
 
-    async def list_active_user_preferences(self, *, tx: object) -> list[ChatUserPreferenceSnapshot]:
-        """Return all active operator preferences for prompt injection."""
+    async def list_active_user_preferences(
+        self,
+        *,
+        tx: object,
+        user_id: Optional[str] = None,
+        categories: Optional[tuple[str, ...]] = None,
+    ) -> list[ChatUserPreferenceSnapshot]:
+        """Return active operator preferences scoped by user_id and categories, excluding chart_workspace."""
+        ...
+
+    async def delete_user_preference(
+        self,
+        *,
+        tx: object,
+        user_id: str,
+        category: str,
+        key: str,
+    ) -> bool:
+        """Delete or deactivate a user preference record and return True if removed."""
+        ...
+
+    async def ensure_agent_session(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        user_id: str,
+        platform: str = "telegram",
+        title: Optional[str] = None,
+    ) -> None:
+        """Ensure parent agent_sessions record exists before child writes."""
+        ...
+
+    async def append_session_message(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        user_id: str,
+        role: str,
+        content: str,
+        platform: str = "telegram",
+        tool_name: Optional[str] = None,
+        metadata_json: Optional[str] = None,
+    ) -> int:
+        """Append a redacted turn message into agent_session_messages and return its ID."""
+        ...
+
+    async def record_session_tool_digest(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        turn_ordinal: int,
+        tool_name: str,
+        arguments_json: Optional[str],
+        output_text: str,
+        is_error: bool = False,
+        has_side_effects: bool = False,
+    ) -> None:
+        """Record a compact factual tool digest into session_tool_records."""
+        ...
+
+    async def list_session_messages(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        limit: int,
+        include_tool_digests: bool = True,
+    ) -> list[SessionMessageRecord]:
+        """Return newest-first active messages from agent_session_messages."""
+        ...
+
+    async def list_session_tool_digests(
+        self,
+        *,
+        tx: object,
+        session_id: str,
+        limit: int = 8,
+    ) -> list[SessionToolDigest]:
+        """Return newest-first tool digests for a session."""
+        ...
+
+    async def search_sessions(
+        self,
+        *,
+        tx: object,
+        user_id: Optional[str] = None,
+        query: Optional[str] = None,
+        session_id: Optional[str] = None,
+        around_message_id: Optional[int] = None,
+        after: Optional[datetime] = None,
+        before: Optional[datetime] = None,
+        limit: int = 10,
+    ) -> list[SessionSearchHit]:
+        """Portable search across agent_session_messages and legacy telegram_conversations."""
         ...
 
     async def save_deep_research_intel(
@@ -341,4 +484,8 @@ __all__ = [
     "ChatOpenPositionSnapshot",
     "ChatRiskStateSnapshot",
     "ChatUserPreferenceSnapshot",
+    "SessionMessageRecord",
+    "SessionSearchHit",
+    "SessionToolDigest",
+    "UserMemoryEntry",
 ]

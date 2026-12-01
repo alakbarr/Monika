@@ -106,6 +106,7 @@ class ChatToolPolicy:
         "read_file",
         "search_files",
         "skill_view",
+        "memory",
     )
 
     PACK_TRADING_DEEP = (
@@ -134,7 +135,7 @@ class ChatToolPolicy:
     )
 
     PACK_POWER_TOOLS = (
-        "get_conversation_history",
+        "session_search",
         "manage_cron",
         "delegate_task",
         "clarify_with_user",

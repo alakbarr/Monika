@@ -509,20 +509,43 @@ class PromptBuilderComponent(_ChatAgentBase):
                 )
 
             try:
-                prefs = await store.list_active_user_preferences(tx=session)
                 caller_uid = str(getattr(self, "user_id", "") or "")
-                for pr in prefs or []:
-                    cat = str(getattr(pr, "category", "") or "").lower()
-                    pr_uid = str(getattr(pr, "user_id", "") or "")
-                    if cat == "chart_workspace":
-                        continue
-                    if caller_uid and pr_uid and pr_uid not in (caller_uid, "default", "__agent__"):
-                        continue
-                    user_memory_notes.append(f"[{cat.upper()}] {pr.key}: {pr.value_json}")
+                cache = getattr(self, "_frozen_memory_snapshots", None)
+                if not isinstance(cache, dict):
+                    cache = {}
+                    setattr(self, "_frozen_memory_snapshots", cache)
+                cache_key = caller_uid or "__default__"
+                if cache_key in cache:
+                    user_memory_notes = list(cache[cache_key])
+                else:
+                    try:
+                        prefs = await store.list_active_user_preferences(tx=session, user_id=caller_uid or None)
+                    except TypeError:
+                        prefs = await store.list_active_user_preferences(tx=session)
+                    for pr in prefs or []:
+                        cat = str(getattr(pr, "category", "") or "").lower()
+                        pr_uid = str(getattr(pr, "user_id", "") or "")
+                        if cat == "chart_workspace":
+                            continue
+                        if caller_uid and pr_uid and pr_uid not in (caller_uid, "default", "__agent__"):
+                            continue
+                        user_memory_notes.append(f"[{cat.upper()}] {pr.key}: {pr.value_json}")
+                    if user_memory_notes:
+                        cache[cache_key] = tuple(user_memory_notes)
             except Exception as e:
                 logger.debug(f"UserPreference injection failed: {e}")
         except Exception as e:
             logger.debug(f"System prompt dynamic tail enrichment failed: {e}")
+
+        frozen_core_memory: Optional[str] = None
+        if user_memory_notes:
+            notes_body = "\n".join(f"- {note}" for note in user_memory_notes[:20])
+            frozen_core_memory = (
+                "<user_memory_notes>\n"
+                "Reference-only persistent operator notes (subordinate to live tool evidence and Safety Fortress):\n"
+                f"{notes_body}\n"
+                "</user_memory_notes>"
+            )
 
         dynamic_snapshot = build_concise_runtime_snapshot(
             paper_enabled=bool(self.settings.get("paper_trading", {}).get("enabled", True)),
@@ -530,12 +553,13 @@ class PromptBuilderComponent(_ChatAgentBase):
             open_paper_count=open_paper_count,
             pending_triggers=pending_trigger_count,
             risk_status=risk_status,
-            user_memory_notes=user_memory_notes,
+            user_memory_notes=None,
         )
         compiled = compile_four_block_prompt(
             task_role=resolved_role,
             domain_profile="trading",
             role_directive=static_prompt,
+            core_memory=frozen_core_memory,
             task_prompt=task_prompt,
             extra_volatile=[dynamic_snapshot] if dynamic_snapshot else None,
             settings=getattr(self, "settings", {}),

@@ -493,7 +493,13 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
                         async with research_store.open_tx() as db_session:
                             db_tx: Any = db_session
-                            tool_exec = ToolExecutor(db_tx, settings=settings, model_name=model_str or None)
+                            tool_exec = ToolExecutor(
+                                db_tx,
+                                settings=settings,
+                                model_name=model_str or None,
+                                user_id="cron",
+                                session_id=f"cron:{job.job_id}",
+                            )
                             harness = UnifiedAgentLoop(
                                 llm_client=client,
                                 tool_executor=tool_exec,

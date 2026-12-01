@@ -180,6 +180,9 @@ class ToolOutcomeProcessor:
                 max_chars=max_tool_result_chars,
             )
             if outcome.name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:
+                exec_ref = getattr(harness, "tool_executor", None)
+                if exec_ref is not None and hasattr(exec_ref, "untrusted_content_ingested"):
+                    setattr(exec_ref, "untrusted_content_ingested", True)
                 try:
                     pruned_content = PromptInjectionScanner.sanitize_or_block(pruned_content, source=outcome.name)
                 except Exception as ex:

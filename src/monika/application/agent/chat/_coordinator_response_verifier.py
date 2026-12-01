@@ -291,6 +291,8 @@ async def verify_and_finalize_chat_response(
             )
         async with get_session_fn() as retry_session:
             retry_executor = tool_executor_cls(retry_session, settings=agent.settings)
+            retry_executor.user_id = str(getattr(agent, "user_id", "") or "") or None
+            retry_executor.session_id = str(session_id) if session_id else None
             retry_executor.is_admin = getattr(agent, "is_admin", False)
             agent._instrument_executor(retry_executor)
             if preference == "deep_research":

@@ -25,6 +25,20 @@ def get_session() -> AsyncContextManager[Any]:
     return _get_chat_store().open_tx()
 
 
+_UNTRUSTED_TOOL_NAMES = frozenset(
+    {
+        "web_search",
+        "read_url",
+        "web_fetch",
+        "browser",
+        "browser_session_navigate",
+        "browser_session_snapshot",
+        "search_academic",
+        "search_social_sentiment",
+    }
+)
+
+
 class HistoryComponent(_ChatAgentBase):
     """Mixin managing database persistence and context window history loading."""
 
@@ -45,10 +59,27 @@ class HistoryComponent(_ChatAgentBase):
             logger.warning(f"[ChatAgent] Failed to close durable failed turn: {e}")
 
     async def _save_message(self, session: Any, role: str, message: str, session_id: Optional[str] = None) -> None:
-        """Simpan obrolan ke DB."""
+        """Simpan obrolan ke DB (single-SSoT agent_session_messages dengan fallback kompatibel)."""
         try:
             uid_str = str(session_id) if session_id else str(self.user_id)
-            await _get_chat_store().save_conversation_message(
+            caller_uid = str(getattr(self, "user_id", uid_str) or uid_str)
+            platform = str(getattr(self, "interface", "telegram") or "telegram").strip().lower()
+            store = _get_chat_store()
+            append_fn = getattr(store, "append_session_message", None)
+            if callable(append_fn):
+                try:
+                    await append_fn(
+                        tx=session,
+                        session_id=uid_str,
+                        user_id=caller_uid,
+                        role=role,
+                        content=message,
+                        platform=platform,
+                    )
+                    return
+                except Exception as ledger_err:
+                    logger.debug("append_session_message fell back to save_conversation_message: %s", ledger_err)
+            await store.save_conversation_message(
                 tx=session,
                 user_id=uid_str,
                 role=role,
@@ -57,8 +88,45 @@ class HistoryComponent(_ChatAgentBase):
         except Exception as e:
             logger.debug(f"Save message failed (non-fatal): {e}")
 
+    async def _save_tool_digests(
+        self,
+        session_id: Optional[str],
+        tool_evidence: list[dict[str, Any]],
+    ) -> None:
+        """Persist compact factual digests of trusted internal tool calls in a short standalone transaction."""
+        if not tool_evidence:
+            return
+        store = _get_chat_store()
+        record_fn = getattr(store, "record_session_tool_digest", None)
+        if not callable(record_fn):
+            return
+        sid = str(session_id) if session_id else str(self.user_id)
+        try:
+            async with get_session() as digest_tx:
+                for idx, ev in enumerate(tool_evidence[:8]):
+                    if not isinstance(ev, dict):
+                        continue
+                    t_name = str(ev.get("tool") or ev.get("tool_name") or "").strip()
+                    if not t_name or t_name in _UNTRUSTED_TOOL_NAMES or t_name.startswith("mcp_"):
+                        continue
+                    summary_txt = str(ev.get("content") or ev.get("summary") or "")
+                    if "<untrusted_external_content" in summary_txt or "<untrusted_document" in summary_txt:
+                        continue
+                    await record_fn(
+                        tx=digest_tx,
+                        session_id=sid,
+                        turn_ordinal=idx,
+                        tool_name=t_name,
+                        arguments_json=None,
+                        output_text=summary_txt[:800],
+                        is_error=bool(ev.get("is_error", False)),
+                        has_side_effects=False,
+                    )
+        except Exception as exc:
+            logger.debug("Save tool digests skipped (non-fatal): %s", exc)
+
     async def reset_session(self, session_id: Optional[Union[str, int]] = None, hard_delete: bool = True) -> int:
-        """Membersihkan atau mereset riwayat percakapan sesi dari basis data dan SessionDbWal."""
+        """Membersihkan atau mereset riwayat percakapan sesi dari basis data dan cache memori beku."""
         uid_str = str(session_id) if session_id is not None else str(self.user_id)
         deleted_count = 0
         try:
@@ -72,6 +140,11 @@ class HistoryComponent(_ChatAgentBase):
         except Exception as e:
             logger.error(f"[ChatAgent] Failed resetting session '{uid_str}' in database: {e}")
 
+        # Clear frozen memory snapshot cache so cross-session curated notes reload cleanly on next turn
+        frozen_cache = getattr(self, "_frozen_memory_snapshots", None)
+        if isinstance(frozen_cache, dict):
+            frozen_cache.clear()
+
         # Close/reset in SessionDbWal & SessionLifecycle if active
         try:
             await _get_chat_store().mark_session_wal_closed(user_id=uid_str, reason="user_reset")
@@ -83,11 +156,35 @@ class HistoryComponent(_ChatAgentBase):
     async def _load_history(self, session: Any, session_id: Optional[str] = None) -> list[dict]:
         """Muat obrolan terakhir dalam format message list dengan session timeout dan truncation terbaru."""
         uid_str = str(session_id) if session_id else str(self.user_id)
-        rows = await _get_chat_store().list_recent_conversation_messages(
-            tx=session,
-            user_id=uid_str,
-            limit=HISTORY_WINDOW,
-        )
+        store = _get_chat_store()
+        rows: list[Any] = []
+        list_ledger_fn = getattr(store, "list_session_messages", None)
+        if callable(list_ledger_fn):
+            try:
+                ledger_rows = await list_ledger_fn(
+                    tx=session,
+                    session_id=uid_str,
+                    limit=HISTORY_WINDOW,
+                    include_tool_digests=False,
+                )
+                if ledger_rows:
+                    rows = [
+                        type(
+                            "_LedgerRow",
+                            (),
+                            {"role": r.role, "message": r.content, "timestamp": r.created_at},
+                        )()
+                        for r in ledger_rows
+                    ]
+            except Exception as ledger_err:
+                logger.debug("list_session_messages fallback to telegram_conversations: %s", ledger_err)
+
+        if not rows:
+            rows = await store.list_recent_conversation_messages(
+                tx=session,
+                user_id=uid_str,
+                limit=HISTORY_WINDOW,
+            )
 
         if not rows:
             return []
@@ -130,7 +227,7 @@ class HistoryComponent(_ChatAgentBase):
         messages = [{"role": role, "content": content} for role, content in selected_rows]
         from monika.application.agent.chat_compaction import ChatMicroCompactor
 
-        compactor = ChatMicroCompactor(max_history_tokens=MAX_HISTORY_CHARS // 4)
+        compactor = ChatMicroCompactor(max_history_tokens=MAX_HISTORY_CHARS // 4, evict_older_turns=False)
         messages = compactor.compact_history(messages)
         return messages
 

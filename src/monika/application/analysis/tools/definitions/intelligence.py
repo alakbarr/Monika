@@ -45,14 +45,30 @@ GET_RECENT_ACTIVITY = _tool(
 )
 
 
-GET_CONVERSATION_HISTORY = _tool(
-    name="get_conversation_history",
-    description="Fetch previous Telegram conversation messages for context continuity.",
+SESSION_SEARCH = _tool(
+    name="session_search",
+    description=(
+        "Search or browse past user conversations and sessions across Telegram, CLI, and Dashboard. "
+        "Supports keyword search (query), time filters (after/before ISO or '24h'/'7d'/'2w'), or "
+        "inspecting messages inside a specific session_id (optionally around_message_id)."
+    ),
     properties={
-        "limit": {"type": "integer", "description": "Number of most recent messages to fetch. Default: 20."},
+        "query": {"type": "string", "description": "Optional keywords to search across past session transcripts."},
+        "session_id": {"type": "string", "description": "Optional specific session ID to inspect."},
+        "around_message_id": {
+            "type": "integer",
+            "description": "Optional message ID to center context window when session_id is provided.",
+        },
+        "after": {
+            "type": "string",
+            "description": "Optional lower time bound (ISO-8601 or relative like '24h', '7d', '2w').",
+        },
+        "before": {"type": "string", "description": "Optional upper time bound (ISO-8601 or relative)."},
+        "limit": {"type": "integer", "description": "Maximum number of hits/messages to return (1-25, default 10)."},
     },
     required=[],
 )
+GET_CONVERSATION_HISTORY = SESSION_SEARCH
 
 
 WEB_SEARCH = _tool(

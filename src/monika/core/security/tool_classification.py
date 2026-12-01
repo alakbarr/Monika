@@ -88,6 +88,7 @@ CORE_META_TOOLS: FrozenSet[str] = frozenset(
         "get_edge_tracker_status",
         "get_calibration_status",
         "get_conversation_history",
+        "session_search",
         "get_recent_activity",
         "get_latency_breakdown",
     }

@@ -271,6 +271,24 @@ async def cleanup_old_data(
                 logger.info(f"Deleted {deleted} old records from {label} (kept >= {days} days)")
             total_deleted += deleted
 
+        # ---- AgentSessionMessage, SessionToolRecord & AgentSession pruning ----
+        from monika.infrastructure.database.models import AgentSession, AgentSessionMessage, SessionToolRecord
+
+        chat_session_days = max(int(retention_cfg.get("agent_sessions", 90)), 7)
+        chat_cutoff = now - timedelta(days=chat_session_days)
+        chat_cutoff_epoch = chat_cutoff.timestamp()
+        msg_deleted = await _chunked_delete(session, AgentSessionMessage, AgentSessionMessage.created_at < chat_cutoff)
+        tool_deleted = await _chunked_delete(
+            session, SessionToolRecord, SessionToolRecord.created_at < chat_cutoff_epoch
+        )
+        sess_res = await session.execute(delete(AgentSession).where(AgentSession.updated_at < chat_cutoff))
+        sess_deleted = getattr(sess_res, "rowcount", 0) or 0
+        if msg_deleted or tool_deleted or sess_deleted:
+            logger.info(
+                f"Deleted expired chat session ledger rows (messages={msg_deleted}, tool_records={tool_deleted}, sessions={sess_deleted})"
+            )
+            total_deleted += msg_deleted + tool_deleted + sess_deleted
+
         # ---- Inactive TradeTrigger pruning (fired, cancelled, expired, invalid) ----
         from monika.infrastructure.database.models import TradeTrigger
 

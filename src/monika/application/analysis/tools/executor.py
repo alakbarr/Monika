@@ -101,6 +101,8 @@ class ToolExecutor(
         prefetch_satisfied_tools: Optional[set] = None,
         symbol: Optional[str] = None,
         registry: Optional[Any] = None,
+        user_id: Optional[str] = None,
+        session_id: Optional[str] = None,
     ):
         self.session = session
         self.submit_attempts = 0
@@ -109,6 +111,9 @@ class ToolExecutor(
         self.monotonic_restrictions = set()
         self.model_name = model_name
         self.symbol = symbol.strip().upper().replace("/", "") if symbol and isinstance(symbol, str) else None
+        self.user_id: Optional[str] = str(user_id) if user_id is not None and str(user_id).strip() else None
+        self.session_id: Optional[str] = str(session_id) if session_id is not None and str(session_id).strip() else None
+        self.untrusted_content_ingested: bool = False
         self._submitted_analysis_id: Optional[int] = None
         self._submitted_brief_id: Optional[int] = None
         self._pending_charts: dict[str, Any] = {}
@@ -374,6 +379,8 @@ class ToolExecutor(
         "cron_manage": "manage_cron",
         "web_fetch": "read_url",
         "tool_search": "search_tools",
+        "get_conversation_history": "session_search",
+        "conversation_history": "session_search",
         "get_account_balance": "get_account_info",
         "get_market_data": "get_price_history",
         "fetch_market_data": "get_price_history",
