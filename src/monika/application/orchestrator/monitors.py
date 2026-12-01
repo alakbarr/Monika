@@ -442,6 +442,7 @@ class AgentMonitorsComponent:
             DEFAULT_COMPACT_MB,
             DEFAULT_COOLDOWN_SECONDS,
             DEFAULT_HARD_LIMIT_MB,
+            DEFAULT_SYSTEM_LOW_RAM_MB,
             DEFAULT_WARN_MB,
             run_memory_supervisor,
         )
@@ -453,20 +454,23 @@ class AgentMonitorsComponent:
 
         from monika.core.config.settings import get_timesfm_config
 
-        # Adaptive threshold detection: when TimesFM / PyTorch foundation models are active,
-        # baseline RAM requires the ML-aware profile (~2.0-2.1 GB). If disabled, use standard profile (~300-500 MB).
+        # Adaptive threshold detection: 2.4GB profile applies ONLY when TimesFM runs in-process.
+        # In default sidecar mode, main Python process stays compact (~400-700 MB).
         tfm_cfg = get_timesfm_config(getattr(self, "settings", None))
-        ml_active = bool(tfm_cfg.get("enabled", True))
+        tfm_enabled = bool(tfm_cfg.get("enabled", True))
+        tfm_mode = str(tfm_cfg.get("mode", "sidecar") or "sidecar").strip().lower()
+        ml_in_process = tfm_enabled and tfm_mode != "sidecar"
 
-        default_warn = DEFAULT_WARN_MB if ml_active else 500.0
-        default_compact = DEFAULT_COMPACT_MB if ml_active else 750.0
-        default_hard = DEFAULT_HARD_LIMIT_MB if ml_active else 1000.0
+        default_warn = DEFAULT_WARN_MB if ml_in_process else (700.0 if tfm_enabled else 500.0)
+        default_compact = DEFAULT_COMPACT_MB if ml_in_process else (950.0 if tfm_enabled else 750.0)
+        default_hard = DEFAULT_HARD_LIMIT_MB if ml_in_process else (1400.0 if tfm_enabled else 1000.0)
 
         warn_mb = float(mem_cfg.get("warn_mb") or default_warn)
         compact_mb = float(mem_cfg.get("compact_mb") or default_compact)
         hard_limit_mb = float(mem_cfg.get("hard_limit_mb") or default_hard)
         interval_seconds = float(mem_cfg.get("interval_seconds") or 30.0)
         cooldown_seconds = float(mem_cfg.get("cooldown_seconds") or DEFAULT_COOLDOWN_SECONDS)
+        system_low_ram_mb = float(mem_cfg.get("system_low_ram_mb") or DEFAULT_SYSTEM_LOW_RAM_MB)
 
         await run_memory_supervisor(
             stop_event=self.shutdown_event,
@@ -475,6 +479,7 @@ class AgentMonitorsComponent:
             compact_mb=compact_mb,
             hard_limit_mb=hard_limit_mb,
             cooldown_seconds=cooldown_seconds,
+            system_low_ram_mb=system_low_ram_mb,
         )
 
 

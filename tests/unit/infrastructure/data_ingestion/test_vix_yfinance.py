@@ -506,3 +506,57 @@ class TestVIXFetcher:
         saved_single = await fetcher2._save_single(datetime(2024, 1, 2, 14, 35, 12, tzinfo=timezone.utc), 19.4)
         assert saved_single == 1
         assert added2[0].date == datetime(2024, 1, 2, 0, 0, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_mt5_vix_fetcher_sta_serialization_and_negative_cache(monkeypatch):
+    """Verify MT5VIXFetcher routes through active MT5Client STA worker and caches negative probes for 6h."""
+    from types import SimpleNamespace
+    from monika.core.container import clear_container_singleton, get_container
+    from monika.infrastructure.data_ingestion.sources import vix_mt5
+
+    vix_mt5.MT5VIXFetcher.reset_cache()
+    sta_calls: list[object] = []
+
+    async def _run_sta_no_sym(fn, *, priority=None, timeout=None):
+        sta_calls.append((fn, priority, timeout))
+        return vix_mt5._NO_VIX_SYMBOL
+
+    fake_client = SimpleNamespace(_run_in_executor=_run_sta_no_sym)
+    container = get_container()
+    prev = container.get("singleton:mt5_client")
+    container.register("singleton:mt5_client", fake_client)
+    try:
+        assert await vix_mt5.MT5VIXFetcher.fetch_vix() is None
+        assert len(sta_calls) == 1
+        # Second call hits 6h negative cache without touching MT5 STA worker
+        assert await vix_mt5.MT5VIXFetcher.fetch_vix() is None
+        assert len(sta_calls) == 1
+
+        # Reset cache and return live tick via STA worker
+        vix_mt5.MT5VIXFetcher.reset_cache()
+        live_ts = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+
+        async def _run_sta_ok(fn, *, priority=None, timeout=None):
+            sta_calls.append((fn, priority, timeout))
+            return (21.5, live_ts)
+
+        fake_client._run_in_executor = _run_sta_ok
+        res = await vix_mt5.MT5VIXFetcher.fetch_vix()
+        assert res == (21.5, live_ts)
+        assert len(sta_calls) == 2
+
+        # Symbol present but no live tick -> returns None without negative caching
+        async def _run_sta_none(fn, *, priority=None, timeout=None):
+            sta_calls.append((fn, priority, timeout))
+            return None
+
+        fake_client._run_in_executor = _run_sta_none
+        assert await vix_mt5.MT5VIXFetcher.fetch_vix() is None
+        assert len(sta_calls) == 3
+    finally:
+        vix_mt5.MT5VIXFetcher.reset_cache()
+        if prev is None:
+            clear_container_singleton("singleton:mt5_client")
+        else:
+            container.register("singleton:mt5_client", prev)

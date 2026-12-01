@@ -596,3 +596,23 @@ async def test_agent_builder_all_branches(monkeypatch: pytest.MonkeyPatch) -> No
         tsm8.state_cache.update_snapshot(open_symbols={"EURUSD"})
         await evals8["trailing_stop_manager"]([], {})
         tsm8.run_once.assert_awaited_once()
+        # Immediate repeat with unchanged count is throttled within 30s cadence
+        await evals8["trailing_stop_manager"]([], {})
+        tsm8.run_once.assert_awaited_once()
+        # In-flight single-flight guard skips overlapping concurrent call
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _slow_run_once(**_kw):
+            entered.set()
+            await release.wait()
+
+        monkeypatch.setattr(tsm8, "run_once", _slow_run_once)
+        t_first = asyncio.create_task(evals8["trailing_stop_manager"]([{"symbol": "EURUSD"}, {"symbol": "XAUUSD"}], {}))
+        await asyncio.wait_for(entered.wait(), timeout=1.0)
+        await evals8["trailing_stop_manager"]([{"symbol": "EURUSD"}, {"symbol": "XAUUSD"}, {"symbol": "US500"}], {})
+        release.set()
+        await t_first
+        # Verify recovery_event was wired into PositionSupervisor
+        assert agent8.position_supervisor is not None
+        assert agent8.position_supervisor._recovery_event is agent8._recovery_complete

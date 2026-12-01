@@ -37,8 +37,8 @@ def _trade_store() -> SchedulerTradeStorePort:
     return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
 
 
-def get_session(*, read_only: bool = False) -> AsyncContextManager[Any]:
-    """Open a managed persistence transaction via SchedulerTradeStorePort."""
+def get_session(*, read_only: bool = True) -> AsyncContextManager[Any]:
+    """Open a managed persistence transaction via SchedulerTradeStorePort (read-only by default)."""
     return _trade_store().open_tx(read_only=read_only)
 
 

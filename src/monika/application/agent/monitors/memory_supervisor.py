@@ -24,6 +24,7 @@ DEFAULT_WARN_MB: float = 2400.0
 DEFAULT_COMPACT_MB: float = 2800.0
 DEFAULT_HARD_LIMIT_MB: float = 3400.0
 DEFAULT_COOLDOWN_SECONDS: float = 300.0
+DEFAULT_SYSTEM_LOW_RAM_MB: float = 512.0
 
 
 class MemorySupervisor:
@@ -42,12 +43,14 @@ class MemorySupervisor:
         compact_mb: float = DEFAULT_COMPACT_MB,
         hard_limit_mb: float = DEFAULT_HARD_LIMIT_MB,
         cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
+        system_low_ram_mb: float = DEFAULT_SYSTEM_LOW_RAM_MB,
     ):
         self.interval_seconds = interval_seconds
         self.warn_mb = warn_mb
         self.compact_mb = compact_mb
         self.hard_limit_mb = hard_limit_mb
         self.cooldown_seconds = cooldown_seconds
+        self.system_low_ram_mb = system_low_ram_mb
         self._running: bool = False
         self._task: Optional[asyncio.Task] = None
         self._process = psutil.Process()
@@ -56,6 +59,7 @@ class MemorySupervisor:
         self._last_critical_rss: float = 0.0
         self._last_warn_log_time: float = 0.0
         self._last_compact_log_time: float = 0.0
+        self._last_low_ram_log_time: float = 0.0
 
     def get_rss_mb(self) -> float:
         """Get current process Resident Set Size (RSS) in Megabytes."""
@@ -63,6 +67,26 @@ class MemorySupervisor:
             return float(self._process.memory_info().rss) / (1024.0 * 1024.0)
         except Exception:
             return 0.0
+
+    def get_system_available_ram_mb(self) -> float:
+        """Get host-wide available RAM in Megabytes (returns +inf if unavailable)."""
+        try:
+            return float(psutil.virtual_memory().available) / (1024.0 * 1024.0)
+        except Exception:
+            return float("inf")
+
+    async def _recycle_idle_browser(self) -> bool:
+        """Best-effort prune of any idle Playwright browser via AgentRuntimeOpsPort."""
+        try:
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+            return bool(
+                await resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).arecycle_idle_browser_runtime()
+            )
+        except Exception as exc:
+            logger.debug(f"[MemorySupervisor] Idle browser recycle skipped: {exc}")
+            return False
 
     def compact_memory(self, reason: str = "manual", tier: int = 1) -> dict[str, Any]:
         """
@@ -218,6 +242,20 @@ class MemorySupervisor:
                             f"[MemorySupervisor] Memory warning: {rss:.1f} MB exceeds warning threshold {self.warn_mb} MB."
                         )
                         self._last_warn_log_time = now
+                else:
+                    avail_mb = self.get_system_available_ram_mb()
+                    if avail_mb < self.system_low_ram_mb:
+                        should_log = (self._last_low_ram_log_time == 0.0) or (
+                            now - self._last_low_ram_log_time >= self.cooldown_seconds
+                        )
+                        if should_log:
+                            logger.warning(
+                                f"[MemorySupervisor] Low host available RAM: {avail_mb:.0f} MB < {self.system_low_ram_mb:.0f} MB. "
+                                "Recycling idle browser and compacting caches."
+                            )
+                            self._last_low_ram_log_time = now
+                        await self._recycle_idle_browser()
+                        await asyncio.to_thread(self.compact_memory, reason=f"low_host_ram_{avail_mb:.0f}mb", tier=2)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -247,6 +285,7 @@ async def run_memory_supervisor(
     compact_mb: float = DEFAULT_COMPACT_MB,
     hard_limit_mb: float = DEFAULT_HARD_LIMIT_MB,
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
+    system_low_ram_mb: float = DEFAULT_SYSTEM_LOW_RAM_MB,
 ) -> None:
     """Coroutine entrypoint for running the memory supervisor."""
     supervisor = MemorySupervisor(
@@ -255,6 +294,7 @@ async def run_memory_supervisor(
         compact_mb=compact_mb,
         hard_limit_mb=hard_limit_mb,
         cooldown_seconds=cooldown_seconds,
+        system_low_ram_mb=system_low_ram_mb,
     )
     await supervisor.run_loop(stop_event=stop_event)
 
@@ -266,4 +306,5 @@ __all__ = [
     "DEFAULT_COMPACT_MB",
     "DEFAULT_HARD_LIMIT_MB",
     "DEFAULT_COOLDOWN_SECONDS",
+    "DEFAULT_SYSTEM_LOW_RAM_MB",
 ]

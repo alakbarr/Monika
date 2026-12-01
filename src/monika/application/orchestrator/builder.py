@@ -8,13 +8,13 @@ Component initialization and wiring mixin for TradingAgent.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
-    import asyncio
     from monika.application.analysis.stages.fundamental_stage import FundamentalStage
     from monika.application.analysis.stages.per_asset import PerAssetStage
     from monika.application.execution.execution_service import ExecutionService
@@ -269,6 +269,7 @@ class AgentBuilderComponent:
             self.position_supervisor = PositionSupervisor(
                 mt5_client=self.mt5_client,
                 settings=self.settings,
+                recovery_event=self._recovery_complete,
             )
             if self.position_guardian is not None and hasattr(self.position_guardian, "check_and_protect"):
                 guardian = self.position_guardian
@@ -292,13 +293,19 @@ class AgentBuilderComponent:
                 )
             if self.trailing_stop_manager is not None and hasattr(self.trailing_stop_manager, "run_once"):
                 trailing_mgr = self.trailing_stop_manager
+                _trailing_inflight = asyncio.Lock()
+                _last_trailing_time = [0.0]
+                _last_trailing_count = [-1]
 
                 async def _trailing_eval(pos: Any, acct: Any) -> None:
+                    import time
+
                     # Ensure state cache stays fresh across 10s supervisor cycles (including paper-trading DB positions)
                     if not trailing_mgr.state_cache.is_fresh():
                         await trailing_mgr.state_cache.ensure_fresh()
                     # Deduplicate: if no open positions in MT5 and no open positions in DB cache, skip redundant polling
                     if not pos and not trailing_mgr.state_cache.has_any_open_positions:
+                        _last_trailing_count[0] = 0
                         if trailing_mgr.order_emulator and trailing_mgr.order_emulator.get_all_tracked():
                             await trailing_mgr.order_emulator.sync_positions([])
                         return
@@ -311,7 +318,23 @@ class AgentBuilderComponent:
                             if isinstance(p, dict) and p.get("symbol")
                         }
                         trailing_mgr.state_cache.update_snapshot(open_symbols=open_syms)
-                    await trailing_mgr.run_once(prefetched_mt5_positions=pos)
+
+                    # Single-flight + 30s cadence throttle (ClientOrderEmulator already evaluates every tick in RAM)
+                    if _trailing_inflight.locked():
+                        return
+                    now_m = time.monotonic()
+                    eff_count = len(pos) if pos else len(trailing_mgr.state_cache.open_symbols)
+                    if (
+                        _last_trailing_time[0] > 0.0
+                        and eff_count == _last_trailing_count[0]
+                        and (now_m - _last_trailing_time[0]) < 30.0
+                    ):
+                        return
+
+                    async with _trailing_inflight:
+                        _last_trailing_time[0] = time.monotonic()
+                        _last_trailing_count[0] = eff_count
+                        await trailing_mgr.run_once(prefetched_mt5_positions=pos)
 
                 self.position_supervisor.register_evaluator(
                     "trailing_stop_manager",

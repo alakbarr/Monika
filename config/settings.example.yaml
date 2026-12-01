@@ -3796,6 +3796,7 @@ memory_supervisor:
   compact_mb: 2800.0
   hard_limit_mb: 3400.0
   cooldown_seconds: 300.0
+  system_low_ram_mb: 512.0
 
 observability:
   otlp:

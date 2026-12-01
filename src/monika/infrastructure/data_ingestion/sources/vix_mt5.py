@@ -6,9 +6,11 @@
 MetaTrader 5 Real-Time VIX CFD Fetcher (Tier 0).
 
 Probes the local connected MT5 terminal for candidate VIX CFD instruments
-(e.g., 'VIX', 'VOLX', 'VIX.f', 'USVOL', 'VIXX', '.VIX', 'VIXIndex') off the event
-loop with a hard timeout, normalizes broker server timestamps via BrokerTimeResolver,
-and rejects non-positive/non-finite prices fail-closed.
+(e.g., 'VIX', 'VOLX', 'VIX.f', 'USVOL', 'VIXX', '.VIX', 'VIXIndex') serialized
+through MT5Client's STA worker when active (preventing MetaTrader5 C-extension
+thread contention), caches negative symbol probes for 6h per client, normalizes
+broker server timestamps via BrokerTimeResolver, and rejects non-positive or
+non-finite prices fail-closed.
 """
 
 from __future__ import annotations
@@ -17,11 +19,33 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import math
-from typing import Optional, Tuple
+import time
+from typing import Callable, Optional, Protocol, Tuple, runtime_checkable
 
 logger = logging.getLogger("TradingAgent.VIX.MT5")
 
 _MT5_VIX_TIMEOUT_SECONDS = 10.0
+_NEGATIVE_PROBE_TTL_SECONDS = 6 * 3600
+
+
+class _NoVixSymbolType:
+    """Sentinel distinguishing 'broker exposes no VIX symbol' from transient tick absence."""
+
+
+_NO_VIX_SYMBOL = _NoVixSymbolType()
+_ProbeResult = Optional[Tuple[float, datetime]] | _NoVixSymbolType
+
+
+@runtime_checkable
+class _STAExecutorClient(Protocol):
+    async def _run_in_executor(
+        self,
+        func: Callable[[], _ProbeResult],
+        *,
+        priority: int = ...,
+        timeout: Optional[float] = ...,
+    ) -> _ProbeResult: ...
+
 
 CANDIDATE_VIX_SYMBOLS: Tuple[str, ...] = (
     "VIX",
@@ -39,8 +63,8 @@ def _is_valid_vix(value: float) -> bool:
     return math.isfinite(value) and value > 0.0
 
 
-def _fetch_vix_sync() -> Optional[Tuple[float, datetime]]:
-    """Synchronously probe MT5 for live VIX price & normalized UTC timestamp."""
+def _probe_vix_sync() -> _ProbeResult:
+    """Synchronously probe MT5 for live VIX price, returning (val, ts), _NO_VIX_SYMBOL, or None."""
     import MetaTrader5 as mt5
 
     terminal_info = mt5.terminal_info()
@@ -50,11 +74,13 @@ def _fetch_vix_sync() -> Optional[Tuple[float, datetime]]:
     from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
 
     offset_seconds = BrokerTimeResolver.resolve_offset_seconds()
+    any_symbol_found = False
 
     for sym in CANDIDATE_VIX_SYMBOLS:
         info = mt5.symbol_info(sym)
         if info is None:
             continue
+        any_symbol_found = True
         if not info.visible:
             mt5.symbol_select(sym, True)
 
@@ -76,19 +102,52 @@ def _fetch_vix_sync() -> Optional[Tuple[float, datetime]]:
                 logger.info(f"[MT5VIX] Found real-time VIX M5 close on symbol '{sym}': {close_val} (ts: {ts})")
                 return close_val, ts
 
-    return None
+    return None if any_symbol_found else _NO_VIX_SYMBOL
+
+
+def _fetch_vix_sync() -> Optional[Tuple[float, datetime]]:
+    """Synchronously probe MT5 for live VIX price & normalized UTC timestamp."""
+    res = _probe_vix_sync()
+    return None if isinstance(res, _NoVixSymbolType) else res
 
 
 class MT5VIXFetcher:
     """Fetches real-time VIX CFD rates from active MetaTrader 5 broker terminal if available."""
 
+    _negative_probe_until: dict[int, float] = {}
+
+    @classmethod
+    def reset_cache(cls) -> None:
+        """Clear cached negative VIX symbol probes (used on reconnect or test isolation)."""
+        cls._negative_probe_until.clear()
+
     @classmethod
     async def fetch_vix(cls) -> Optional[Tuple[float, datetime]]:
         """
-        Attempts to read live VIX rate from local MT5 connection in a worker thread
-        bounded by an explicit async timeout.
+        Read live VIX rate via MT5Client's serialized STA worker when active,
+        falling back to asyncio.to_thread when invoked standalone.
         """
         try:
+            from monika.core.container import get_container
+            from monika.infrastructure.brokers.mt5.constants import PRIORITY_BACKGROUND
+
+            mt5_client = get_container().get("singleton:mt5_client")
+            if isinstance(mt5_client, _STAExecutorClient):
+                client_key = id(mt5_client)
+                now_mono = time.monotonic()
+                if cls._negative_probe_until.get(client_key, 0.0) > now_mono:
+                    return None
+                raw_res = await mt5_client._run_in_executor(
+                    _probe_vix_sync,
+                    priority=PRIORITY_BACKGROUND,
+                    timeout=_MT5_VIX_TIMEOUT_SECONDS,
+                )
+                if isinstance(raw_res, _NoVixSymbolType):
+                    cls._negative_probe_until[client_key] = now_mono + _NEGATIVE_PROBE_TTL_SECONDS
+                    logger.info("[MT5VIX] Broker does not expose VIX CFD symbols; caching negative probe for 6h.")
+                    return None
+                return raw_res
+
             async with asyncio.timeout(_MT5_VIX_TIMEOUT_SECONDS):
                 return await asyncio.to_thread(_fetch_vix_sync)
         except asyncio.CancelledError:

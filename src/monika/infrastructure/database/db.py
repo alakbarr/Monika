@@ -253,8 +253,16 @@ def get_engine():
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
             is_pg = "postgresql" in db_url
-            default_pool = 15 if is_pg else 5
-            default_overflow = 15 if is_pg else 5
+            low_ram_host = False
+            if is_pg:
+                try:
+                    import psutil
+
+                    low_ram_host = int(psutil.virtual_memory().total) <= 17 * 1024 * 1024 * 1024
+                except Exception:
+                    low_ram_host = False
+            default_pool = (8 if low_ram_host else 15) if is_pg else 5
+            default_overflow = (8 if low_ram_host else 15) if is_pg else 5
             default_timeout = 30.0 if is_pg else 15.0
 
             pool_size = int(cfg_db.get("pool_size", default_pool))

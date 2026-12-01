@@ -332,3 +332,46 @@ class TestDB:
             assert make_url(passed_url).password == "s3cr3t@p%ss"
         finally:
             await pg_engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_postgres_pool_defaults_adapt_to_host_ram(self, monkeypatch):
+        from types import SimpleNamespace
+        import psutil
+
+        captured_kwargs: list[dict[str, object]] = []
+
+        def _fake_create_engine(_url, **kwargs):
+            captured_kwargs.append(dict(kwargs))
+            return SimpleNamespace(url=_url, dialect=SimpleNamespace(name="postgresql"))
+
+        import monika.core.config.settings as settings_mod
+
+        monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost:5432/monika")
+        monkeypatch.setattr(db_mod, "create_async_engine", _fake_create_engine)
+        monkeypatch.setattr(settings_mod, "load_settings", lambda: {})
+
+        # 1) Low-RAM host (14 GiB) -> pool_size=8, max_overflow=8
+        monkeypatch.setattr(db_mod, "engine", None)
+        monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(total=14 * 1024**3))
+        db_mod.get_engine()
+        assert captured_kwargs[-1]["pool_size"] == 8
+        assert captured_kwargs[-1]["max_overflow"] == 8
+
+        # 2) High-RAM host (32 GiB) -> pool_size=15, max_overflow=15
+        monkeypatch.setattr(db_mod, "engine", None)
+        monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(total=32 * 1024**3))
+        db_mod.get_engine()
+        assert captured_kwargs[-1]["pool_size"] == 15
+        assert captured_kwargs[-1]["max_overflow"] == 15
+
+        # 3) psutil failure -> fails safe to 15/15
+        def _boom():
+            raise RuntimeError("psutil unavailable")
+
+        monkeypatch.setattr(db_mod, "engine", None)
+        monkeypatch.setattr(psutil, "virtual_memory", _boom)
+        db_mod.get_engine()
+        assert captured_kwargs[-1]["pool_size"] == 15
+        assert captured_kwargs[-1]["max_overflow"] == 15
+        monkeypatch.setattr(db_mod, "engine", None)
+        monkeypatch.setattr(db_mod, "_engine_loop", None)

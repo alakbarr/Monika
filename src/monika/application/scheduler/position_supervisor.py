@@ -6,6 +6,7 @@ distributing consistent position snapshots to specialized evaluators without pol
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -88,6 +89,7 @@ class PositionSupervisor:
             acct_snap = dict(self._latest_account_info) if self._latest_account_info else None
 
             async def _run_eval(name: str, fn: Callable[[List[Dict[str, Any]], Optional[Dict[str, Any]]], Any]) -> None:
+                eval_t0 = time.monotonic()
                 try:
                     async with asyncio.timeout(30.0):
                         if inspect.iscoroutinefunction(fn):
@@ -97,8 +99,11 @@ class PositionSupervisor:
                             if inspect.isawaitable(res):
                                 await res
                 except Exception as eval_err:
+                    elapsed_s = time.monotonic() - eval_t0
                     eval_detail = f"{type(eval_err).__name__}: {eval_err}" if str(eval_err) else type(eval_err).__name__
-                    logger.warning(f"[PositionSupervisor] Evaluator '{name}' raised error: {eval_detail}")
+                    logger.warning(
+                        f"[PositionSupervisor] Evaluator '{name}' raised error: {eval_detail} (elapsed={elapsed_s:.2f}s)"
+                    )
 
             if self._evaluators:
                 await asyncio.gather(*(_run_eval(n, fn) for n, fn in list(self._evaluators.items())))

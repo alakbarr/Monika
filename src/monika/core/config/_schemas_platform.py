@@ -158,6 +158,7 @@ class MemorySupervisorConfig(SubscriptableConfig):
     compact_mb: float | None = Field(default=2800.0, ge=100.0)
     hard_limit_mb: float | None = Field(default=3400.0, ge=200.0)
     cooldown_seconds: float | None = Field(default=300.0, ge=10.0)
+    system_low_ram_mb: float | None = Field(default=512.0, ge=64.0)
 
 
 class OtlpConfig(SubscriptableConfig):

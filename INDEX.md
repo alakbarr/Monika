@@ -7158,6 +7158,7 @@
   - `class MemorySupervisor`: 24/7 Process Health & RSS Memory Supervisor.
     - `__init__(interval_seconds: float, warn_mb: float, compact_mb: float, ...)`
     - `get_rss_mb() -> float` - *Get current process Resident Set Size (RSS) in Megabytes.*
+    - `get_system_available_ram_mb() -> float` - *Get host-wide available RAM in Megabytes (returns +inf if unavailable).*
     - `compact_memory(reason: str, tier: int) -> dict[str, Any]` - *Executes progressive memory compaction:*
     - `async run_loop(stop_event: Optional[asyncio.Event]) -> None` - *Continuous background monitoring loop.*
     - `start() -> asyncio.Task` - *Start the background monitor task.*
@@ -12885,7 +12886,7 @@
     - `stop() -> None`
     - `async on_tick(event: Any) -> None` - *EventBus subscriber handler for TickPriceEvent.*
 - **Top-Level Functions**:
-  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort.
+  - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerTradeStorePort (read-only by default).
 
 #### `trigger_checker.py` - *Trigger Checker: Pemantauan presisi tinggi (interval pendek).*
 - **Path**: [`src/monika/application/scheduler/trigger_checker.py`](src/monika/application/scheduler/trigger_checker.py)
@@ -15143,7 +15144,8 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_mt5.py`](src/monika/infrastructure/data_ingestion/sources/vix_mt5.py)
 - **Classes**:
   - `class MT5VIXFetcher`: Fetches real-time VIX CFD rates from active MetaTrader 5 broker terminal if available.
-    - `async fetch_vix() -> Optional[Tuple[float, datetime]]` - *Attempts to read live VIX rate from local MT5 connection in a worker thread*
+    - `reset_cache() -> None` - *Clear cached negative VIX symbol probes (used on reconnect or test isolation).*
+    - `async fetch_vix() -> Optional[Tuple[float, datetime]]` - *Read live VIX rate via MT5Client's serialized STA worker when active,*
 
 #### `vix_yfinance.py` - *Resilient Multi-Tier VIX Data Fetcher.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_yfinance.py`](src/monika/infrastructure/data_ingestion/sources/vix_yfinance.py)
