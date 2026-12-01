@@ -200,7 +200,8 @@ async def test_clarify_tool():
     parsed = json.loads(result_str)
     assert parsed["type"] == "clarification_request"
     assert parsed["question"] == "Select risk tolerance level?"
-    assert "moderate" in parsed["options"]
+    assert any("moderate" in opt for opt in parsed["options"])
+    assert parsed["options"][0].startswith("(Recommended)")
 
 
 @pytest.mark.asyncio

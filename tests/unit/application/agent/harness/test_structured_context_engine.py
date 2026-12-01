@@ -8,9 +8,11 @@ from monika.application.agent.harness.context_compressor import ContextCompresso
 
 
 def test_structured_8_section_trading_summary_constants():
-    """Verify standard 8 structured trading sections are defined."""
-    assert len(TRADING_SUMMARY_SECTIONS) == 8
+    """Verify standardized 10 structured trading sections (8 base + 2 provenance/symbol) are defined."""
+    assert len(TRADING_SUMMARY_SECTIONS) == 10
     expected = [
+        "active_user_request_symbols",
+        "verified_tool_provenance",
         "market_regime",
         "technical_structure",
         "liquidity_pois",

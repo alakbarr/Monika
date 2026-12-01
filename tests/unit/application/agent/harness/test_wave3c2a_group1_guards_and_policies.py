@@ -353,9 +353,12 @@ def test_action_reviewer_all_branches() -> None:
 
 
 def test_path_policy_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from monika.core.security.nt_guard import SecurityViolationError
+
     PP = path_policy.PathPolicy
     assert PP.extract_target_paths("write_file", "not-a-dict") == []
-    assert PP.extract_target_paths("apply_file_patch", {"patch_text": "   "}) == []
+    with pytest.raises(SecurityViolationError):
+        PP.extract_target_paths("apply_file_patch", {"patch_text": "   "})
 
     patch_txt = (
         "*** Update File: reports/a.md ***\n"
@@ -364,17 +367,16 @@ def test_path_policy_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     )
     extracted = PP.extract_target_paths("apply_file_patch", {"patch_text": patch_txt})
     assert extracted == ["reports/a.md", "reports/b.md", "reports/c.md"]
-    assert (
+    with pytest.raises(SecurityViolationError):
         PP.extract_target_paths("apply_file_patch", {"patch_text": "<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE"})
-        == []
-    )
 
-    # Force V4APatchParser exception path
+    # Force V4APatchParser exception path -> fail-closed SecurityViolationError
     monkeypatch.setattr(
         "monika.application.analysis.tools.file_patch_engine.V4APatchParser.parse",
         lambda _txt: (_ for _ in ()).throw(ValueError("bad patch")),
     )
-    assert PP.extract_target_paths("apply_file_patch", {"patch_text": "*** Update File: x ***"}) == []
+    with pytest.raises(SecurityViolationError):
+        PP.extract_target_paths("apply_file_patch", {"patch_text": "*** Update File: x ***"})
     assert PP.extract_target_paths("write_file", {"filepath": "reports/out.md"}) == ["reports/out.md"]
     assert PP.extract_target_paths("write_file", {}) == []
 

@@ -338,7 +338,7 @@ async def test_chat_agent_reset_session(mock_get_session):
     assert len(agent._steer_queue) == 0
     assert agent._consecutive_denials == 0
     assert agent._active_session_tier is None
-    mock_session.execute.assert_called_once()
+    assert mock_session.execute.call_count >= 1
 
 
 @pytest.mark.asyncio

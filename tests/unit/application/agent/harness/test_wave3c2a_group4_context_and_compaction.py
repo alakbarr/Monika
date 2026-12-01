@@ -155,7 +155,7 @@ def test_dynamic_tool_loader_all_branches(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(
         role_profiles, "resolve_canonical_task_role", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("err"))
     )
-    assert DTL.filter_loaded_tools_for_role("restricted_role", "DYNAMIC", schemas) == schemas
+    assert DTL.filter_loaded_tools_for_role("restricted_role", "DYNAMIC", schemas) == []
 
     # cap_dynamic_tools_for_capacity & resolve_compact_tool_cap
     assert DTL.cap_dynamic_tools_for_capacity(None, None, [], current_active_count=0) == []

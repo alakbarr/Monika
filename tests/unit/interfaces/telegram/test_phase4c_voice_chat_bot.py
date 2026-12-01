@@ -472,10 +472,16 @@ async def test_chat_agent_streaming_and_fallbacks(monkeypatch: pytest.MonkeyPatc
         "_resolve_tier_with_sticky",
         AsyncMock(side_effect=["tier_deep", "tier_medium", "tier_lite"]),
     )
+
+    async def _internal_delta12(**_kwargs):
+        cb = getattr(agent, "_active_stream_delta_cb", None)
+        if callable(cb):
+            await cb("delta1")
+            await cb("delta2")
+        return "delta1delta2", None
+
     monkeypatch.setattr(agent._tool_router, "route_tools_for_query", lambda *_a, **_kw: [])
-    monkeypatch.setattr(agent, "_run_tier_deep_stream", lambda *_a, **_kw: _gen())
-    monkeypatch.setattr(agent, "_run_tier_medium_stream", lambda *_a, **_kw: _gen())
-    monkeypatch.setattr(agent, "_run_tier_lite_stream", lambda *_a, **_kw: _gen())
+    monkeypatch.setattr(agent, "_handle_internal", _internal_delta12)
 
     with patch.object(ca_mod, "get_session", return_value=fake_ctx):
         upd = SimpleNamespace(
@@ -522,9 +528,15 @@ async def test_chat_agent_streaming_and_fallbacks(monkeypatch: pytest.MonkeyPatc
     async def _gen_long():
         yield long_text
 
+    async def _internal_long(**_kwargs):
+        cb = getattr(agent, "_active_stream_delta_cb", None)
+        if callable(cb):
+            await cb(long_text)
+        return long_text, None
+
     monkeypatch.setattr(agent, "_normalize_tier_preference", lambda *_a, **_kw: "auto")
     monkeypatch.setattr(agent, "_resolve_domain_intent", lambda *_a, **_kw: ("research", "researcher"))
-    monkeypatch.setattr(agent, "_run_tier_deep_stream", lambda *_a, **_kw: _gen_long())
+    monkeypatch.setattr(agent, "_handle_internal", _internal_long)
     with patch.object(ca_mod, "get_session", return_value=fake_ctx):
         upd_edit = SimpleNamespace(
             message=SimpleNamespace(reply_text=AsyncMock(return_value=SimpleNamespace(edit_text=AsyncMock())))

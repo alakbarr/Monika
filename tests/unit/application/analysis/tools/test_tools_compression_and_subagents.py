@@ -132,7 +132,7 @@ def test_p4_1_toolsets_have_zero_missing_tools_and_canonical_skills(caplog: pyte
     assert unified_tool_registry.resolve_name("skills_list_tool") == "skills_list"
     assert unified_tool_registry.resolve_name("skill_view_tool") == "skill_view"
     assert unified_tool_registry.resolve_name("execute_analysis_code") == "execute_code"
-    assert unified_tool_registry.resolve_name("todo_write") == "manage_todo"
+    assert unified_tool_registry.resolve_name("todo_write") == "todo_write"
     assert default_tool_registry.resolve_name("available_skills") == "skills_list"
 
 
@@ -246,8 +246,8 @@ def test_p4_2_profile_normalization_and_inference() -> None:
     assert normalize_compression_profile("general_coding_research") == "general_coding_research"
     coding_msgs = _build_coding_research_messages(pad_chars=50)
     assert normalize_compression_profile("auto", messages=coding_msgs) == "general_coding_research"
-    assert len(GENERAL_CODING_RESEARCH_SECTIONS) == 8
-    assert len(TRADING_SUMMARY_SECTIONS) == 8
+    assert len(GENERAL_CODING_RESEARCH_SECTIONS) == 10
+    assert len(TRADING_SUMMARY_SECTIONS) == 10
 
 
 @pytest.mark.asyncio

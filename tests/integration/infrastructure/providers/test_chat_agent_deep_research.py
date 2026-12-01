@@ -320,9 +320,7 @@ async def test_system_prompt_relaxed_character_limit():
         # Verify old rigid restriction is gone
         assert "- Limit response length <= 3000 characters." not in static_prompt
 
-        # Verify relaxed institutional-grade multi-chunk phrasing is present
-        assert "ADAPTIVE DEPTH & SKEPTICAL RIGOR" in static_prompt
-        assert "concise (<= 800 characters) ONLY for greetings or single-number status checks" in static_prompt
-        assert "exhaustive institutional-grade analysis" in static_prompt
-        assert "utilizing multi-chunk message delivery when needed" in static_prompt
-        assert "multi-chunk message delivery" in static_prompt
+        # Verify concise Phase-2 self-awareness & trading constitution without hardcoded character ceiling
+        assert "MONIKA TRADING CONSTITUTION" in static_prompt
+        assert "Platform Self-Awareness" in static_prompt
+        assert "Mechanical Fortress" in static_prompt

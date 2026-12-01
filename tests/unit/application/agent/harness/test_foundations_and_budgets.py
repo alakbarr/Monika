@@ -144,7 +144,7 @@ def test_turn_deliverables_captures_untracked_files(tmp_path: Path) -> None:
 
 def test_chat_micro_compactor_defaults_evict_true() -> None:
     c = ChatMicroCompactor()
-    assert c.evict_older_turns is True
+    assert c.evict_older_turns is False
 
 
 def test_prompt_section_registry_compatibility_and_kv_stability() -> None:

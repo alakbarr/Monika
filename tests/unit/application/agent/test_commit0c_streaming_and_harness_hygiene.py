@@ -552,16 +552,18 @@ async def test_telegram_handle_streaming_strips_bare_tier_prefix(db_session) -> 
         reply, _ = await agent.handle(fake_update, SimpleNamespace(), stream=True)
 
     assert reply.startswith("Ready.")
+    from monika.infrastructure.database.models import AgentSessionMessage
+
     rows = (
         (
             await db_session.execute(
-                select(TelegramConversation).where(
-                    TelegramConversation.telegram_user_id == "999",
-                    TelegramConversation.role == "user",
+                select(AgentSessionMessage).where(
+                    AgentSessionMessage.session_id == "999",
+                    AgentSessionMessage.role == "user",
                 )
             )
         )
         .scalars()
         .all()
     )
-    assert [row.message for row in rows] == ["halo monika"]
+    assert [row.content for row in rows] == ["halo monika"]

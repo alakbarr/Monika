@@ -71,10 +71,10 @@ class TestChatAgentToolUnderstanding:
             prompt = await agent._build_system_prompt(mock_session)
             full_prompt = "\n".join(prompt) if isinstance(prompt, tuple) else prompt
 
-            assert "Master Intent-to-Tool Matrix" in full_prompt
-            assert "Paper Trading & Portfolio Snapshot" in full_prompt
-            assert "Anti-Hallucination Rules (MANDATORY)" in full_prompt
-            assert "get_paper_trading_performance" in full_prompt
+            assert "Platform Self-Awareness" in full_prompt
+            assert "MONIKA TRADING CONSTITUTION" in full_prompt
+            assert "get_portfolio_state" in full_prompt
+            assert "Mechanical Fortress" in full_prompt
 
     @pytest.mark.asyncio
     @patch("monika.application.agent.chat_agent.get_client_for_task")

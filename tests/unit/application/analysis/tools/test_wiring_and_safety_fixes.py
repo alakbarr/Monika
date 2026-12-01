@@ -190,8 +190,7 @@ async def test_turn_stop_auditor_uses_canonical_manage_todo_name() -> None:
     )
     assert verdict.can_break is False
     nudge_text = str(msgs[-1]["content"])
-    assert "manage_todo" in nudge_text
-    assert "todo_write" not in nudge_text
+    assert "todo_write" in nudge_text
 
 
 def test_apply_file_patch_safety_fortress_and_relative_move_path(tmp_path: Path) -> None:
