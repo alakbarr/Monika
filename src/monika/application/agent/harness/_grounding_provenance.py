@@ -235,7 +235,7 @@ def _collect_prices_from_payload(payload: Any, out_prices: List[float], symbols_
             symbols_seen.add(re.sub(r"[^A-Z0-9]", "", sym_val.upper()))
         for key in _PRICE_DICT_KEYS:
             val = payload.get(key)
-            if _is_valid_price(val):
+            if isinstance(val, (int, float, str)) and _is_valid_price(val):
                 out_prices.append(float(val))
         for val in payload.values():
             if isinstance(val, (dict, list)):
@@ -258,7 +258,8 @@ def extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, 
                 if not isinstance(tc, dict):
                     continue
                 tc_id = str(tc.get("id") or "")
-                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                fn_raw = tc.get("function")
+                fn: Dict[str, Any] = fn_raw if isinstance(fn_raw, dict) else {}
                 name = str(fn.get("name") or tc.get("name") or "")
                 args = tc.get("input") or fn.get("arguments") or {}
                 if isinstance(args, str):
@@ -275,7 +276,8 @@ def extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, 
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         bid = str(block.get("id") or "")
                         bname = str(block.get("name") or "")
-                        binp = block.get("input") if isinstance(block.get("input"), dict) else {}
+                        binp_raw = block.get("input")
+                        binp: Dict[str, Any] = binp_raw if isinstance(binp_raw, dict) else {}
                         bsym = re.sub(r"[^A-Z0-9]", "", str(binp.get("symbol", "")).upper())
                         if bid:
                             call_meta[bid] = (bname, bsym)

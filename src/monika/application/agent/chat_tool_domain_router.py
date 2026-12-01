@@ -247,7 +247,7 @@ class ChatToolDomainRouter:
             logger.info(f"ChatToolRouter: Selected TIMESFM intent ({len(selected)} tools)")
             return r._finalize_selected(selected)
         if r.POWER_TOOL_PATTERNS.search(q_clean):
-            power_names = list(r.PACK_POWER_TOOLS)
+            power_names: List[str] = list(r.PACK_POWER_TOOLS)
             if r.SYMBOL_PATTERNS.search(q_clean) or r.PORTFOLIO_PATTERNS.search(q_clean):
                 power_names = ["get_market_quote", "get_portfolio_state", *power_names]
             selected = r._get_tools_by_names(power_names)

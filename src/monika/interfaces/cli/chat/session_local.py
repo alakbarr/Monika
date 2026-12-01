@@ -7,7 +7,7 @@ from __future__ import annotations
 import inspect
 import sys
 import time
-from typing import Any, List
+from typing import Any, List, Optional
 
 from monika.interfaces.cli.chat.renderer import ThinkingScrubber
 from monika.interfaces.cli.chat.session_artifacts import (
@@ -50,6 +50,7 @@ async def execute_local_turn(session: Any, text: str, model: str, t0: float) -> 
     try:
         handle_fn = getattr(session.local_agent, "handle", None)
         accepts_callback = False
+        sig: Optional[inspect.Signature] = None
         if callable(handle_fn):
             try:
                 sig = inspect.signature(handle_fn)
@@ -61,8 +62,9 @@ async def execute_local_turn(session: Any, text: str, model: str, t0: float) -> 
 
         if accepts_callback:
             handle_kwargs: dict[str, Any] = {"token_callback": _token_push}
-            if "session_id" in sig.parameters or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            if sig is not None and (
+                "session_id" in sig.parameters
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             ):
                 handle_kwargs["session_id"] = f"cli:{getattr(session.local_agent, 'user_id', 'local')}"
             reply_text, pending = await session.local_agent.handle(text, **handle_kwargs)

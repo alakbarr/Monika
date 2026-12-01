@@ -65,10 +65,9 @@ class HistoryComponent(_ChatAgentBase):
             caller_uid = str(getattr(self, "user_id", uid_str) or uid_str)
             platform = str(getattr(self, "interface", "telegram") or "telegram").strip().lower()
             store = _get_chat_store()
-            append_fn = getattr(store, "append_session_message", None)
-            if callable(append_fn):
+            if hasattr(store, "append_session_message"):
                 try:
-                    await append_fn(
+                    await store.append_session_message(
                         tx=session,
                         session_id=uid_str,
                         user_id=caller_uid,
@@ -97,8 +96,7 @@ class HistoryComponent(_ChatAgentBase):
         if not tool_evidence:
             return
         store = _get_chat_store()
-        record_fn = getattr(store, "record_session_tool_digest", None)
-        if not callable(record_fn):
+        if not hasattr(store, "record_session_tool_digest"):
             return
         sid = str(session_id) if session_id else str(self.user_id)
         try:
@@ -112,7 +110,7 @@ class HistoryComponent(_ChatAgentBase):
                     summary_txt = str(ev.get("content") or ev.get("summary") or "")
                     if "<untrusted_external_content" in summary_txt or "<untrusted_document" in summary_txt:
                         continue
-                    await record_fn(
+                    await store.record_session_tool_digest(
                         tx=digest_tx,
                         session_id=sid,
                         turn_ordinal=idx,
@@ -158,10 +156,9 @@ class HistoryComponent(_ChatAgentBase):
         uid_str = str(session_id) if session_id else str(self.user_id)
         store = _get_chat_store()
         rows: list[Any] = []
-        list_ledger_fn = getattr(store, "list_session_messages", None)
-        if callable(list_ledger_fn):
+        if hasattr(store, "list_session_messages"):
             try:
-                ledger_rows = await list_ledger_fn(
+                ledger_rows = await store.list_session_messages(
                     tx=session,
                     session_id=uid_str,
                     limit=HISTORY_WINDOW,

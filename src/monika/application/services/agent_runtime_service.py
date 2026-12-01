@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
@@ -227,7 +228,9 @@ class AgentRuntimeFacade:
 
         sync_mcp = getattr(agent, "_ensure_mcp_tools_synced", None)
         if callable(sync_mcp):
-            await sync_mcp()
+            sync_res = sync_mcp()
+            if inspect.isawaitable(sync_res):
+                await sync_res
 
         requested_tools = metadata.get("tools")
         if isinstance(requested_tools, list) and requested_tools:

@@ -587,13 +587,13 @@ class PromptBuilderComponent(_ChatAgentBase):
             open_paper_count=open_paper_count,
             pending_triggers=pending_trigger_count,
             risk_status=risk_status,
-            user_memory_notes=None,
+            user_memory_notes=(),
         )
         compiled = compile_four_block_prompt(
             task_role=resolved_role,
             domain_profile="trading",
             role_directive=static_prompt,
-            core_memory=frozen_core_memory,
+            core_memory=frozen_core_memory or "",
             task_prompt=task_prompt,
             extra_volatile=[dynamic_snapshot] if dynamic_snapshot else None,
             settings=getattr(self, "settings", {}),

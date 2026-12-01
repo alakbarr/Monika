@@ -404,11 +404,9 @@ async def search_sessions_portable(
             )
             seen_texts.add((role_val, msg_txt[:120]))
 
-    hits.sort(
-        key=lambda h: (
-            h.score,
-            _as_utc(h.created_at).timestamp() if h.created_at is not None else 0.0,
-        ),
-        reverse=True,
-    )
+    def _hit_sort_key(hit: SessionSearchHit) -> tuple[float, float]:
+        ts_utc = _as_utc(hit.created_at)
+        return (hit.score, ts_utc.timestamp() if ts_utc is not None else 0.0)
+
+    hits.sort(key=_hit_sort_key, reverse=True)
     return hits[:eff_limit]

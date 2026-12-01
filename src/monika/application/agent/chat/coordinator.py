@@ -614,9 +614,7 @@ class ChatAgent(
                     _logging.getLogger("monika.suppressed").debug("suppressed")
 
         if isinstance(response, dict) and response.get("tool_evidence"):
-            save_digests_fn = getattr(self, "_save_tool_digests", None)
-            if callable(save_digests_fn):
-                await save_digests_fn(session_id, list(response["tool_evidence"]))
+            await self._save_tool_digests(session_id, list(response["tool_evidence"]))
 
         from monika.application.agent.chat._coordinator_response_verifier import (
             verify_and_finalize_chat_response,
