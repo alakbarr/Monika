@@ -499,15 +499,29 @@ def _sync_unified_interactive_tools() -> list[dict]:
     try:
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
+        if hasattr(unified_tool_registry, "_ensure_builtins_loaded"):
+            unified_tool_registry._ensure_builtins_loaded()
         unified_tool_registry.register_post_domain_hook(_sync_unified_interactive_tools)
         entries = unified_tool_registry.list_tools(only_available=False)
+        if not isinstance(entries, (list, tuple)) or not entries:
+            fallback_names = (
+                "apply_file_patch",
+                "memory",
+                "session_search",
+                "clarify_with_user",
+                "manage_cron",
+                "delegate_task",
+            )
+            entries = [e for n in fallback_names if (e := unified_tool_registry.get_tool(n)) is not None]
         existing_names = {str(t.get("name", "")) for t in OPERATOR_INTERACTIVE_TOOLS if isinstance(t, dict)}
         appended: list[dict] = []
         for entry in entries:
-            tool_name = str(getattr(entry, "name", "") or "").strip()
+            schema = entry.get_anthropic_schema()
+            tool_name = str(
+                (schema.get("name") if isinstance(schema, dict) else "") or getattr(entry, "name", "") or ""
+            ).strip()
             if not tool_name or tool_name in existing_names or tool_name in _INTERACTIVE_EXCLUDED_TOOLS:
                 continue
-            schema = entry.get_anthropic_schema()
             OPERATOR_INTERACTIVE_TOOLS.append(schema)
             existing_names.add(tool_name)
             appended.append(schema)

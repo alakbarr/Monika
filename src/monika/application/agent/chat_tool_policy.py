@@ -178,6 +178,7 @@ class ChatToolPolicy:
 
     CUA_TOOL_NAMES = (
         "computer_use",
+        "capture_terminal_screenshot",
         "terminal",
         "browser",
         "read_url",
@@ -185,7 +186,6 @@ class ChatToolPolicy:
         "search_tools",
         "load_tool_category",
         "describe_tool",
-        "capture_terminal_screenshot",
         "process_manage",
         "write_file",
         "present_deliverables",

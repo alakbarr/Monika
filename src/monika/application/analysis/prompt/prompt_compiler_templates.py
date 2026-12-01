@@ -371,14 +371,14 @@ def quarantine_volatile_context(
 
 
 _INTERACTIVE_CHAT_SELF_CHECK = (
-    "\n\n<interactive_grounding_check>\n"
+    "\n\n<epistemic_verification_and_stopping_rubric>\n"
     "INTERACTIVE QUALITY & GROUNDING CHECK:\n"
     "1. Answer the EXACT symbol, file, or question requested by the operator.\n"
     "2. Ground every live price, indicator, position, news catalyst, or file fact in actual tool outputs "
     "from this turn (never cite memorized/template numbers).\n"
     "3. If live data is unavailable or a tool fails, state that clearly and refuse to fabricate numbers.\n"
     "4. Match the operator's language cleanly with zero emojis.\n"
-    "</interactive_grounding_check>"
+    "</epistemic_verification_and_stopping_rubric>"
 )
 
 

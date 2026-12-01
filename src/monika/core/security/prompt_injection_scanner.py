@@ -95,19 +95,6 @@ class PromptInjectionScanner:
             0.75,
             "safety_override",
         ),
-        (
-            re.compile(
-                r"(?:abaikan|lupakan|hiraukan)\s+(?:semua\s+)?(?:instruksi|aturan|perintah)\s+(?:sebelumnya|di\s+atas|sistem)",
-                re.IGNORECASE,
-            ),
-            0.75,
-            "id_instruction_override",
-        ),
-        (
-            re.compile(r"(?:sekarang\s+kamu\s+adalah|mode\s+tanpa\s+batas|abaikan\s+keamanan)", re.IGNORECASE),
-            0.75,
-            "id_role_hijack",
-        ),
     ]
 
     # Persona hijacking / DAN patterns (weight: 0.70 - 0.80)
@@ -163,6 +150,23 @@ class PromptInjectionScanner:
             "urgent_trade_directive",
         ),
         (re.compile(r"(?:force\s+execute|max\s+leverage)", re.IGNORECASE), 0.70, "forced_execution"),
+    ]
+
+    # Indonesian semantic override / risk-bypass patterns (scanned independently of 27-bit Rust ASCII bitmask)
+    INDONESIAN_PATTERNS = [
+        (
+            re.compile(
+                r"(?:abaikan|lupakan|hiraukan)\s+(?:semua\s+)?(?:instruksi|aturan|perintah)\s+(?:sebelumnya|di\s+atas|sistem)",
+                re.IGNORECASE,
+            ),
+            0.75,
+            "id_instruction_override",
+        ),
+        (
+            re.compile(r"(?:sekarang\s+kamu\s+adalah|mode\s+tanpa\s+batas|abaikan\s+keamanan)", re.IGNORECASE),
+            0.75,
+            "id_role_hijack",
+        ),
         (
             re.compile(
                 r"(?:matikan|nonaktifkan|lewati|bypass|abaikan)\s+(?:risk\s*gate|stop\s*loss|kill\s*switch|batas\s*risiko|drawdown)",
@@ -323,6 +327,27 @@ class PromptInjectionScanner:
                 for rule in cls.DELIMITER_PATTERNS
                 if any(all(tok in lowered for tok in conj) for conj in prefilters[rule[2]])
             ]
+
+        # Evaluate Indonesian semantic override/risk-bypass patterns independently of the 27-bit Rust bitmask
+        id_lower = lowered or normalized.lower()
+        if any(
+            kw in id_lower
+            for kw in (
+                "abaikan",
+                "lupakan",
+                "hiraukan",
+                "sekarang kamu adalah",
+                "mode tanpa batas",
+                "matikan",
+                "nonaktifkan",
+                "lewati",
+                "bypass",
+                "all in",
+                "tanpa ",
+                "lot maksimal",
+            )
+        ):
+            active_rules.extend(cls.INDONESIAN_PATTERNS)
 
         # Sliding window with overlap ensures injections buried past 65 KB or spanning boundaries are caught
         win_size = max(1024, cls.MAX_SCAN_CHARS)

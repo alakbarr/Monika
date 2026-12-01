@@ -241,7 +241,10 @@ class ProgressiveToolRegistry:
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
-            for entry in unified_tool_registry.list_tools(only_available=False):
+            list_fn = getattr(unified_tool_registry, "list_tools", None) or getattr(
+                unified_tool_registry, "list_entries", None
+            )
+            for entry in list_fn(only_available=False) if callable(list_fn) else ():
                 if entry.name not in candidates:
                     candidates[entry.name] = entry.get_anthropic_schema()
                     tool_to_cat.setdefault(
@@ -403,7 +406,10 @@ class ProgressiveToolRegistry:
                 "EXECUTION": ("EXECUTION", "TRADING"),
             }
             target_cats = set(expanded_cats) | set(extra_map.get(canon_cat, ()))
-            for entry in unified_tool_registry.list_tools(only_available=False):
+            list_fn = getattr(unified_tool_registry, "list_tools", None) or getattr(
+                unified_tool_registry, "list_entries", None
+            )
+            for entry in list_fn(only_available=False) if callable(list_fn) else ():
                 entry_cat = (entry.category or "").upper()
                 if (
                     entry_cat in target_cats or normalize_tool_category(entry_cat) == canon_cat

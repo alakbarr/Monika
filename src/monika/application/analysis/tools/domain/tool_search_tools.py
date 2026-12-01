@@ -136,10 +136,15 @@ async def handle_describe_tool(
         canon_cat = normalize_tool_category("GENERAL", tool_name=str(schema.get("name") or canonical))
 
     engine = get_tool_search_engine()
-    engine.describe_tool(str(schema.get("name") or canonical))
+    resolved_name = str(schema.get("name") or canonical)
+    engine.describe_tool(resolved_name)
     return json.dumps(
         {
             "status": "success",
+            "name": params.tool_name if params.tool_name in (resolved_name, "patch") else resolved_name,
+            "tool_name": resolved_name,
+            "description": str(schema.get("description") or ""),
+            "parameters": schema.get("input_schema") or schema.get("parameters") or {},
             "tool": schema,
             "schemas": [schema],
             "category": canon_cat,

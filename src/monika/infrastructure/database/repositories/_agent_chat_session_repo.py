@@ -158,6 +158,9 @@ async def list_session_message_rows(
     rows = (await session.execute(stmt)).scalars().all()
     out: list[SessionMessageRecord] = []
     for row in rows:
+        raw_content = getattr(row, "content", None)
+        if not isinstance(raw_content, str):
+            continue
         role = str(getattr(row, "role", "") or "")
         if not include_tool_digests and role == "tool":
             continue
@@ -166,7 +169,7 @@ async def list_session_message_rows(
                 id=int(getattr(row, "id", 0) or 0),
                 session_id=str(getattr(row, "session_id", sid)),
                 role=role,
-                content=str(getattr(row, "content", "") or ""),
+                content=raw_content,
                 tool_name=getattr(row, "tool_name", None),
                 created_at=getattr(row, "created_at", None),
             )
@@ -208,6 +211,11 @@ async def purge_session_ledger_rows(session: Any, *, session_id: str) -> int:
     rec_cls = models_mod.SessionToolRecord
     sess_cls = models_mod.AgentSession
 
+    existing_id = (
+        (await session.execute(select(msg_cls.id).where(msg_cls.session_id == sid).limit(1))).scalars().first()
+    )
+    if not isinstance(existing_id, int):
+        return 0
     res_msg = await session.execute(delete(msg_cls).where(msg_cls.session_id == sid))
     await session.execute(delete(rec_cls).where(rec_cls.session_id == sid))
     await session.execute(delete(sess_cls).where(sess_cls.id == sid))

@@ -125,6 +125,13 @@ class TelegramChatAgent(CoreChatAgent):
         streamed_res = stream_task.result()
         self._last_turn_streamed = True
         self.was_last_turn_streamed = True
+        if (
+            streamed_res
+            and reply
+            and reply.startswith(streamed_res)
+            and re.fullmatch(r"\s*_\[[^|\]]+\]_\s*", reply[len(streamed_res) :])
+        ):
+            return streamed_res, pending
         return (reply or streamed_res), pending
 
     async def _stream_response(

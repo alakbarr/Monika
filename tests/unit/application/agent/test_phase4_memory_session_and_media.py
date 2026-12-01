@@ -506,5 +506,6 @@ async def test_phase4_full_branch_coverage_memory_and_session_repo(mem_session: 
     assert len(hits_leg_only) == 1 and hits_leg_only[0].session_id == "legacy:u_leg_only"
     hits_leg_browse = await repo.search_sessions(tx=mem_session, user_id="u_leg_only", query=None, limit=5)
     assert len(hits_leg_browse) == 1
-    # Non-matching query returns 0 hits
+    # Non-matching query returns 0 hits & purging empty session returns 0
     assert await repo.search_sessions(tx=mem_session, user_id="u_cov", query="nonexistentxyz", limit=5) == []
+    assert await repo.purge_conversation_messages(tx=mem_session, user_id="nonexistent_empty_session") == 0

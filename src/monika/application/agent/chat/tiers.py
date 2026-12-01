@@ -197,6 +197,32 @@ class ExecutionTiersComponent(_ChatAgentBase):
             )
         )
         if not has_unified:
+            stream_fn = UnifiedAgentLoop._get_real_client_method(
+                client, "generate_content_stream"
+            ) or UnifiedAgentLoop._get_real_client_method(client, "stream_generate")
+            if not tools and callable(stream_fn):
+                sys_str = (
+                    system_prompt[0]
+                    if isinstance(system_prompt, tuple)
+                    else str(getattr(system_prompt, "system_prompt", system_prompt) or "")
+                )
+                stream_msgs = [*(history or []), {"role": "user", "content": message_payload}]
+                chunks: List[str] = []
+                delta_cb = getattr(self, "_active_stream_delta_cb", None)
+                async for item in stream_fn(system_prompt=sys_str, messages=stream_msgs):
+                    piece = item if isinstance(item, str) else str(getattr(item, "text", "") or "")
+                    if piece:
+                        chunks.append(piece)
+                        if callable(delta_cb):
+                            await delta_cb(piece)
+                return {
+                    "reply": "".join(chunks),
+                    "tool_calls_made": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "model_name": "",
+                    "tool_evidence": [],
+                }
             raise RuntimeError(
                 "Configured LLM client does not implement UnifiedAgentLoop interfaces "
                 "(run_tool_agent/generate_with_tools/generate_content/generate)."

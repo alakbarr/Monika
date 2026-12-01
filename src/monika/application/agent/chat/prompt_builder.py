@@ -263,8 +263,41 @@ class PromptBuilderComponent(_ChatAgentBase):
     def _inject_macro_playbooks(
         self, system_prompt: Union[str, tuple[str, str]], user_query: str = ""
     ) -> Union[str, tuple[str, str]]:
-        """Progressive disclosure pass-through: skills index lives in Block 2; load full skills via skill_view."""
-        return system_prompt
+        """Inject authoritative macro-event playbooks on macro/deep-research queries without bloating normal chat."""
+        if user_query and not self._is_macro_event_query(user_query):
+            return system_prompt
+
+        from monika.application.skills.unified_runtime import get_skills_runtime
+
+        runtime = get_skills_runtime()
+        playbook_sections: list[str] = []
+        for raw_name, header in self._MACRO_PLAYBOOK_HEADERS:
+            try:
+                content = runtime.load_skill_content(raw_name, required=True)
+                if content:
+                    playbook_sections.append(f"{header}\n{content}")
+            except Exception as e:
+                logger.warning(f"[ChatAgent] Failed to load {raw_name}: {e}")
+
+        if not playbook_sections:
+            return system_prompt
+
+        injected_block = f"\n\n---\n\n{self._INJECTION_MARKER}\n\n" + "\n\n---\n\n".join(playbook_sections)
+
+        def _already_injected(text: str) -> bool:
+            return self._INJECTION_MARKER in text or "## AUTHORITATIVE EVENT PROBABILITY PLAYBOOK" in text
+
+        if isinstance(system_prompt, tuple):
+            static_prompt, dynamic_snapshot = system_prompt
+            self_check = str(getattr(system_prompt, "self_check_suffix", "") or "")
+            if _already_injected(static_prompt) or _already_injected(dynamic_snapshot or ""):
+                return system_prompt
+            dynamic_tail = f"{dynamic_snapshot}{injected_block}" if dynamic_snapshot else injected_block
+            return _CompiledPromptPair(static_prompt, dynamic_tail, self_check_suffix=self_check)
+
+        if _already_injected(system_prompt):
+            return system_prompt
+        return f"{system_prompt}{injected_block}"
 
     async def _classify_query_complexity(self, msg: str) -> str:
         """Use heuristics to classify query complexity reliably."""
@@ -346,8 +379,6 @@ class PromptBuilderComponent(_ChatAgentBase):
             return "complex"
         if len(requested_symbols) >= 2:
             return "complex" if has_multistep_or_analytical else "medium"
-        if has_multistep_or_analytical and len(requested_symbols) == 1:
-            return "medium"
 
         # Exact match or starts with a simple command (only if no analytical/causal/multi-step intent)
         if (
@@ -376,7 +407,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                     choice_val = tier.get("choice") if isinstance(tier, dict) else tier
                     tier_str = str(choice_val or "").lower()
                     if tier_str in ("none", "light"):
-                        return "simple"
+                        return "medium" if (has_multistep_or_analytical and requested_symbols) else "simple"
                     elif tier_str == "medium":
                         return "medium"
                     elif tier_str == "heavy":

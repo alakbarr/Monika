@@ -233,7 +233,9 @@ class SummaryCompactor:
 
     @staticmethod
     def extract_structured_trading_sections(messages: List[dict]) -> Dict[str, List[str]]:
-        """Extract facts classified into 8 standardized trading domain sections."""
+        """Extract facts classified into standardized trading domain sections (including symbols & tool provenance)."""
+        from monika.application.agent.harness._grounding_provenance import extract_requested_symbols
+
         categorized: Dict[str, List[str]] = {sec: [] for sec in TRADING_SUMMARY_SECTIONS}
         seen: set[str] = set()
 
@@ -244,6 +246,20 @@ class SummaryCompactor:
                 text = content
             elif isinstance(content, list):
                 text = " ".join(str(b.get("content", "")) for b in content if isinstance(b, dict))
+
+            for sym in extract_requested_symbols(text):
+                key = f"sym:{sym.lower()}"
+                if key not in seen:
+                    seen.add(key)
+                    categorized["active_user_request_symbols"].append(sym)
+
+            for m_prov in re.findall(
+                r"((?:tool|verified|quote)\s*[:=]\s*[^,\n\.]+|verified\s+quotes?)", text, re.IGNORECASE
+            ):
+                pf = m_prov.strip()
+                if pf and f"prov:{pf.lower()}" not in seen:
+                    seen.add(f"prov:{pf.lower()}")
+                    categorized["verified_tool_provenance"].append(pf)
 
             for sec, pat in _TRADING_SECTION_PATTERNS:
                 for m in re.findall(pat, text, re.IGNORECASE):
