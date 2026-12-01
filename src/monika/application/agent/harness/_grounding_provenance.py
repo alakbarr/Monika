@@ -387,6 +387,25 @@ def audit_grounding_and_coverage(
         extra_symbols=extra_symbols,
     )
 
+    # 0. Premature-cutoff / truncated-stub guard after successful tool calls (e.g. "•" or bare heading)
+    alnum_len = len(re.findall(r"[A-Za-z0-9]", reply_text))
+    if (
+        tool_calls_made > 0
+        and tool_evidence
+        and not has_proposed_action
+        and alnum_len < 40
+        and not re.search(r"\d", reply_text)
+    ):
+        return GroundingVerdict(
+            passed=False,
+            reason="truncated_stub_after_tool_calls",
+            directive=(
+                "[GROUNDING VERIFICATION GUARD]: Your previous draft stopped prematurely with only a stub "
+                f"({reply_text.strip()[:40]!r}) despite having verified tool outputs. Write the complete, "
+                "concrete answer now citing the verified data from the tool results."
+            ),
+        )
+
     # 1. Requested-symbol coverage check (triggers when a substantive reply omits a requested symbol
     #    or pivots to a different symbol like US500 instead of XAUUSD; skips short PendingAction acks).
     reply_symbols = _scan_text_for_symbols(reply_text, known_symbols)

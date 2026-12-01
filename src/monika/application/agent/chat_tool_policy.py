@@ -146,7 +146,10 @@ class ChatToolPolicy:
     )
 
     POWER_TOOL_PATTERNS = re.compile(
-        r"\b(obrolan\s+sebelumnya|chat\s+sebelumnya|kemarin\s+kita\s+bahas|riwayat\s+percakapan|conversation\s+history|session\s+search|"
+        r"\b((?:obrolan|chat|percakapan|diskusi)\s+(?:sebelumnya|kemarin|tadi|lalu|terdahulu)|"
+        r"cari\s+(?:obrolan|chat|percakapan|diskusi)|"
+        r"kemarin\s+kita\s+(?:bahas|diskusi|obrol\w*)|"
+        r"riwayat\s+(?:percakapan|obrolan|chat)|(?:previous|past)\s+(?:conversation|chat)|conversation\s+history|session\s+search|"
         r"cron|jadwalkan|schedule\s+job|setiap\s+(?:pagi|jam|hari|minggu)|"
         r"subagent|paralel|parallel\s+research|delegasi|delegate|"
         r"klarifikasi|clarify|pilihan\s+opsi|"

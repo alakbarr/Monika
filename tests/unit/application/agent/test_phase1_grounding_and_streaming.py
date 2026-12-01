@@ -504,3 +504,21 @@ def test_grounding_provenance_edge_branches_for_full_coverage() -> None:
         for t in router.route_tools_for_query("Hitung bunga majemuk Rp 15.000.000 selama 12 tahun", domain="general")
     }
     assert "execute_code" in math_names
+    # Premature-cutoff stub after live tool calls (e.g., "•" or bare header) must trigger retry
+    for stub in ("•", "ANALISIS TERKINI XAUUSD"):
+        stub_v = audit_grounding_and_coverage(
+            user_query="bagaimana dengan xauusd ?",
+            reply_text=stub,
+            tool_calls_made=3,
+            tool_evidence=[{"tool": "get_market_quote", "symbols": ["XAUUSD"], "prices": [3639.93]}],
+        )
+        assert stub_v.passed is False
+        assert stub_v.reason == "truncated_stub_after_tool_calls"
+    # Natural Indonesian past-chat phrasing ("obrolan kemarin") must route session_search directly
+    search_names = {
+        t["name"]
+        for t in router.route_tools_for_query(
+            "Lalu cari obrolan kemarin tentang breakout sesi London.", domain="general"
+        )
+    }
+    assert "session_search" in search_names
