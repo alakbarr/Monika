@@ -195,6 +195,8 @@ class ChatToolDomainRouter:
                 "get_market_correlations",
                 "get_price_history",
             ]
+            if re.search(r"\b(polymarket|prediction\s*market|pasar\s*prediksi|odds)\b", q_clean, re.I):
+                pre_event_tools = ["get_prediction_market_odds", *pre_event_tools]
             if r.SYMBOL_PATTERNS.search(q_clean):
                 pre_event_tools.extend(["get_chart", "get_technical_indicators", "get_asset_analysis"])
             selected = r._get_tools_by_names(pre_event_tools)
@@ -279,6 +281,8 @@ class ChatToolDomainRouter:
             "calculate_position_size",
             "get_risk_state",
         ]
+        if re.search(r"\b(?:ticket|tiket)\s*#?\d+\b|#\d{4,}", q_clean, re.I):
+            trade_tool_names = ["get_trade_details", "get_trade_history", *trade_tool_names]
         if re.search(r"\bmargin\b", q_clean, re.I):
             trade_tool_names.append("calculate_margin")
         if re.search(r"\b(alert|notifikasi|notif|ingat)\b", q_clean, re.I):
@@ -380,7 +384,10 @@ class ChatToolDomainRouter:
             if has_report:
                 _add_names(["get_paper_trading_performance", "query_signal_performance"])
             if has_system:
-                _add_names(["get_system_health", "get_token_usage_and_costs"])
+                if re.search(r"\b(cpu|ram|disk|telemetri|telemetry)\b", q_clean, re.I):
+                    _add_names(["get_server_telemetry", "get_system_health", "get_token_usage_and_costs"])
+                else:
+                    _add_names(["get_system_health", "get_token_usage_and_costs"])
             if has_database:
                 _add_names(["read_database_records", "run_analytical_query"])
 

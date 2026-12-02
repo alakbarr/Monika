@@ -218,8 +218,13 @@ def classify_extended_hitl_tool(
         if act in ("kill", "terminate", "stop"):
             return "hitl_tool_execution", f"Process management mutation '{act}'"
         return None, None
-    if clean in ("save_script", "create_skill", "backup_database"):
+    if clean in ("save_script", "create_skill", "backup_database", "restart_mt5_service", "update_config_parameter"):
         return "hitl_tool_execution", f"Protected admin/workspace action '{clean}'"
+    if clean == "skill_manage":
+        act = str(args.get("action") or "").strip().lower()
+        if act in ("create", "edit", "patch", "delete", "write_file", "remove_file", "remove"):
+            return "hitl_tool_execution", f"Skill workspace mutation '{act}'"
+        return None, None
     if clean in ("manage_cron", "schedule_cron_job"):
         act = str(args.get("action") or "").strip().lower()
         if act in ("add", "remove", "clear"):

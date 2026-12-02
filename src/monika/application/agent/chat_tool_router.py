@@ -41,6 +41,7 @@ class ChatToolRouter:
     PACK_DELIVERABLES = ChatToolPolicy.PACK_DELIVERABLES
     PACK_POWER_TOOLS = ChatToolPolicy.PACK_POWER_TOOLS
     POWER_TOOL_PATTERNS = ChatToolPolicy.POWER_TOOL_PATTERNS
+    MEMORY_PATTERNS = ChatToolPolicy.MEMORY_PATTERNS
     GENERAL_TOOL_NAMES = ChatToolPolicy.GENERAL_TOOL_NAMES
     CUA_PATTERNS = ChatToolPolicy.CUA_PATTERNS
     CUA_TOOL_NAMES = ChatToolPolicy.CUA_TOOL_NAMES
@@ -214,6 +215,14 @@ class ChatToolRouter:
         if not q_clean:
             return self.all_tools
 
+        if (
+            (not domain or str(domain).strip().lower() == "trading")
+            and self.GREETING_PATTERNS.search(q_clean)
+            and not self._dispatcher._has_functional_intent(q_clean)
+        ):
+            logger.info("ChatToolRouter: Selected ZERO-TOOL mode for conversational greeting")
+            return []
+
         if domain:
             explicit = self._dispatcher.route_explicit_domain(q_clean, domain)
             if explicit is not None:
@@ -232,6 +241,7 @@ class ChatToolRouter:
                 or self.WORKSPACE_PATTERNS.search(q_clean)
                 or self.BACKTEST_PATTERNS.search(q_clean)
                 or self.SCRIPTING_PATTERNS.search(q_clean)
+                or self.INTEL_PATTERNS.search(q_clean)
                 or intent_val in ("coding_workspace", "general_chat")
             )
             if not is_slash_or_special and not is_non_trading_vertical:

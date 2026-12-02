@@ -95,6 +95,8 @@ def scan_ready_candidates_locked(
         )
 
         if (key_ready_in <= 0.0 and not is_busy_inflight) or sole_cooling_ok:
+            recent_err_ts = getattr(limiter, "_recent_error_mono", {}).get(kt, 0.0)
+            recent_error_penalty = 1 if (recent_err_ts > 0.0 and (now_mono - recent_err_ts) < 600.0) else 0
             ready_candidates.append(
                 {
                     "key": k,
@@ -102,6 +104,7 @@ def scan_ready_candidates_locked(
                     "kt": kt,
                     "quota": quota,
                     "in_flight": in_flight,
+                    "recent_error_penalty": recent_error_penalty,
                     "rpm_used": rpm_used,
                     "tpm_used": tpm_used,
                     "rpd_used": rpd_used,
@@ -167,6 +170,7 @@ def select_ready_candidate_locked(
         ready_candidates,
         key=lambda c: (
             c["in_flight"],
+            c.get("recent_error_penalty", 0),
             max(c["rpm_ratio"], c["tpm_ratio"]),
             int(c["rpd_ratio"] * 100),
             (pool_idx[c["key"]] - cursor) % len(pool),

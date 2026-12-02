@@ -153,6 +153,9 @@ class TurnStopAuditor:
         guard_ctx = getattr(harness, "guard_context", None) or {}
         if not (guard_ctx.get("interactive_chat") or guard_ctx.get("autonomous_cron")):
             return None, None
+        domain_profile = str(guard_ctx.get("domain_profile") or "").strip().lower()
+        if domain_profile in ("coding", "devops", "cua"):
+            return None, None
         active_tools = getattr(harness, "_active_tools_ref", None)
         if not isinstance(active_tools, list) or not active_tools:
             return None, None
@@ -174,16 +177,26 @@ class TurnStopAuditor:
         ]
         if not user_msgs:
             return None, None
-        latest_user_text = str(user_msgs[-1].get("content", ""))
+        latest_user_text = str(guard_ctx.get("original_user_query") or user_msgs[-1].get("content", ""))
+        if re.search(
+            r"```(?:python|py|ts|tsx|js|rust|sql|mql5)?\b|\b(?:review\s+kode|unit\s+test|pytest|tuliskan\s+contoh\s+unit\s+test)\b",
+            latest_user_text,
+            re.IGNORECASE,
+        ):
+            return None, None
         prior_msgs = user_msgs[:-1]
         cfg_syms = (getattr(harness, "settings", None) or {}).get("trading", {}).get("symbols", [])
         tool_evidence = extract_tool_evidence(current_messages)
+        pre_calls = int(guard_ctx.get("pre_verified_tool_calls", 0) or 0)
+        pre_evidence = guard_ctx.get("pre_verified_evidence")
+        if isinstance(pre_evidence, list) and pre_evidence:
+            tool_evidence = [*tool_evidence, *pre_evidence]
         has_proposed = bool(getattr(stop_gate_context, "proposed_actions", None))
 
         verdict = audit_grounding_and_coverage(
             user_query=latest_user_text,
             reply_text=final_text,
-            tool_calls_made=tool_calls_made,
+            tool_calls_made=tool_calls_made + pre_calls,
             tool_evidence=tool_evidence,
             prior_messages=prior_msgs,
             extra_symbols=cfg_syms if isinstance(cfg_syms, (list, tuple, set)) else None,

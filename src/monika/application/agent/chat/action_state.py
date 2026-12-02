@@ -263,8 +263,23 @@ class ActionStateComponent(_ChatAgentBase):
             "file_write",
             "exit_plan_mode",
             "partial_close_and_breakeven",
+            "hitl_tool_execution",
         ):
             logger.warning(f"Unknown proposed action type: {action_type}")
+            return None
+
+        _ADMIN_ONLY_ACTIONS = (
+            "mcp_write",
+            "file_write",
+            "exit_plan_mode",
+            "desktop_gui_action",
+            "execute_terminal_command",
+            "db_mutation",
+            "update_config",
+            "hitl_tool_execution",
+        )
+        if action_type in _ADMIN_ONLY_ACTIONS and not getattr(self, "is_admin", False):
+            logger.warning(f"[ChatAgent] {action_type} proposal rejected: admin access is required.")
             return None
 
         if action_type == "db_mutation":
@@ -279,15 +294,6 @@ class ActionStateComponent(_ChatAgentBase):
                 f"• Data: {json.dumps(params.get('data', {}))}\n"
                 f"• Alasan: {rsn}"
             )
-        elif action_type == "mcp_write" and not getattr(self, "is_admin", False):
-            logger.warning("[ChatAgent] MCP write proposal rejected: admin access is required.")
-            return None
-        elif action_type == "file_write" and not getattr(self, "is_admin", False):
-            logger.warning("[ChatAgent] File write proposal rejected: admin access is required.")
-            return None
-        elif action_type == "exit_plan_mode" and not getattr(self, "is_admin", False):
-            logger.warning("[ChatAgent] exit_plan_mode proposal rejected: admin access is required.")
-            return None
         elif action_type == "close_all_positions":
             flt = params.get("filter", "all")
             rsn = proposed.get("reason") or params.get("reason", "Permintaan penutupan posisi massal")
@@ -331,6 +337,10 @@ class ActionStateComponent(_ChatAgentBase):
             tck = params.get("ticket")
             vol = params.get("volume") or params.get("lots")
             description = f"Partial Close & Geser Breakeven:\n• Tiket: #{tck}\n• Volume Ditutup: {vol} lot\n• SL Sisa: Geser ke BE (harga entri)"
+        elif action_type == "hitl_tool_execution":
+            t_name = params.get("tool_name", "unknown")
+            t_args = params.get("args", {})
+            description = f"Aksi Terproteksi (HITL):\n• Tool: {t_name}\n• Detail: {proposed.get('description') or json.dumps(t_args, default=str)[:200]}"
 
         # HIGH-2: Tool Guardrail validation
         verdict = self.guardrail_controller.validate_tool_call(

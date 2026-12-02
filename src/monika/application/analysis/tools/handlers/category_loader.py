@@ -13,11 +13,16 @@ from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
 
-async def handle_load_tool_category(args: dict, **kwargs) -> Any:
+async def handle_load_tool_category(args: dict, executor: Optional[Any] = None, **kwargs) -> Any:
+    from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
     from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
 
     reg = ProgressiveToolRegistry()
-    return reg.load_category(args.get("category", ""))
+    schemas = reg.load_category(args.get("category", ""))
+    if getattr(executor, "is_admin", None) is False:
+        blocked = get_non_admin_blocked_tools()
+        schemas = [s for s in schemas if str(s.get("name") or "") not in blocked]
+    return schemas
 
 
 async def handle_get_market_context(
@@ -94,7 +99,7 @@ class LoadToolCategoryHandler(ToolHandler):
     parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
-        return await handle_load_tool_category(args, **kwargs)
+        return await handle_load_tool_category(args, executor=executor, **kwargs)
 
 
 @register_tool("get_market_context", aliases=["market_context"], category="GENERAL", parallel_safe=True)

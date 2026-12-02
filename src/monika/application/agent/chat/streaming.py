@@ -191,6 +191,13 @@ class StreamingComponent(_ChatAgentBase):
                         }
                     )
                     if pending is None:
+                        if getattr(self, "is_admin", None) is False:
+                            logger.warning(f"[SafetyFortress] Non-admin terminal command '{cmd}' rejected by RBAC.")
+                            return {
+                                "status": "blocked_by_safety_fortress",
+                                "blocked_by_rbac": True,
+                                "error": "Akses Ditolak: eksekusi terminal mutating hanya diizinkan untuk Admin.",
+                            }
                         logger.warning(
                             f"[SafetyFortress] Terminal command '{cmd}' blocked: approval channel unavailable."
                         )
@@ -242,6 +249,12 @@ class StreamingComponent(_ChatAgentBase):
                         }
                     )
                     if pending is None:
+                        if not getattr(self, "is_admin", False):
+                            logger.warning("[SafetyFortress] Non-admin computer_use call rejected by RBAC.")
+                            return {
+                                "status": "blocked_by_rbac",
+                                "error": "Akses Ditolak: kontrol desktop GUI (computer_use) hanya diizinkan untuk Admin.",
+                            }
                         logger.warning(
                             f"[SafetyFortress] GUI action '{gui_action}' blocked: approval channel unavailable."
                         )
@@ -277,6 +290,12 @@ class StreamingComponent(_ChatAgentBase):
                     }
                 )
                 if pending is None:
+                    if not getattr(self, "is_admin", False):
+                        logger.warning(f"[SafetyFortress] Non-admin protected tool '{tool_name}' rejected by RBAC.")
+                        return {
+                            "status": "blocked_by_rbac",
+                            "error": f"Akses Ditolak: tool terproteksi '{tool_name}' hanya diizinkan untuk Admin.",
+                        }
                     logger.warning(
                         f"[SafetyFortress] Protected tool '{tool_name}' blocked: approval channel unavailable."
                     )
@@ -300,6 +319,33 @@ class StreamingComponent(_ChatAgentBase):
                     ),
                 }
 
+            # Safety Fortress Gate: Block propose_action immediately when Denial Circuit Breaker is tripped
+            if tool_name == "propose_action":
+                if getattr(self, "_proposals_paused", False):
+                    logger.warning("[SafetyFortress] propose_action blocked: denial circuit breaker is active.")
+                    return {
+                        "status": "blocked_by_denial_circuit_breaker",
+                        "error": (
+                            "DENIAL_CIRCUIT_BREAKER_ACTIVE: Auto-proposals are paused after 3 consecutive "
+                            "operator denials. Operator must run /resume_proposals to re-enable."
+                        ),
+                    }
+                stale_syms = getattr(self, "_turn_stale_quote_symbols", None)
+                prop_type = str((tool_input or {}).get("action_type", "")).lower().strip()
+                prop_params = (tool_input or {}).get("params") or {}
+                prop_sym = (
+                    str(prop_params.get("symbol", "")).upper().replace("/", "") if isinstance(prop_params, dict) else ""
+                )
+                if prop_type == "place_order" and isinstance(stale_syms, set) and prop_sym and prop_sym in stale_syms:
+                    logger.warning(f"[SafetyFortress] place_order for {prop_sym} blocked: quote is stale/unavailable.")
+                    return {
+                        "status": "blocked_stale_quote",
+                        "error": (
+                            f"STALE_OR_UNAVAILABLE_QUOTE: Refusing to propose order for {prop_sym} because "
+                            "live market quote is stale or unavailable (Fail-Closed)."
+                        ),
+                    }
+
             if listener:
                 try:
                     cb = listener("start", {"tool": tool_name, "input": tool_input})
@@ -309,6 +355,18 @@ class StreamingComponent(_ChatAgentBase):
                     logger.debug(f"[ChatAgent] Error in tool listener start: {e}")
 
             res = await orig_exec(tool_name, tool_input)
+
+            if tool_name == "get_market_quote" and isinstance(res, dict):
+                q_sym = str(res.get("symbol") or (tool_input or {}).get("symbol") or "").upper().replace("/", "")
+                stale_set = getattr(self, "_turn_stale_quote_symbols", None)
+                if not isinstance(stale_set, set):
+                    stale_set = set()
+                    setattr(self, "_turn_stale_quote_symbols", stale_set)
+                if q_sym:
+                    if res.get("is_stale") or res.get("status") in ("stale_quote", "no_data", "invalid_quote"):
+                        stale_set.add(q_sym)
+                    elif res.get("status") == "success":
+                        stale_set.discard(q_sym)
 
             if listener:
                 try:

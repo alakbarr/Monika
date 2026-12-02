@@ -383,7 +383,11 @@ def build_tool_agent_payload(
         from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
         anchored_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            flat_sys, model_name=provider_obj.model, provider_name="gemini"
+            flat_sys,
+            model_name=provider_obj.model,
+            provider_name="gemini",
+            task_role=getattr(provider_obj, "task_role", None),
+            settings=getattr(provider_obj, "settings", None),
         )
         payload["systemInstruction"] = {"parts": [{"text": anchored_sys}]}
     if gemini_tools:

@@ -215,6 +215,23 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         msg_lower = text.lower().strip()
 
+        # Specific single-tool macro lookups (calendar schedules, statement text diffs,
+        # prediction-market odds, G10 divergence tables) should route directly to their
+        # dedicated tool on the standard tier rather than spawning 4 deep-research subagents.
+        single_tool_macro_exclusions = (
+            r"\b(?:jadwal\s+rilis|kalender\s+ekonomi|high[\s\-]?impact)\b|"
+            r"\b(?:polymarket|prediction\s*market|pasar\s*prediksi)\b|"
+            r"\b(?:economic\s+surprise|kejutan\s+ekonomi|actual\s+vs\s+forecast)\b|"
+            r"\b(?:fed\s+net\s+liquidity|net\s+liquidity)\b|"
+            r"\b(?:redline|perubahan\s+frasa)\b|\(\s*diff\s*\)|\bdiff\s+(?:pernyataan|statement)\b|"
+            r"\bg10\b[^\n]{0,40}\bdivergen|\bdivergen[^\n]{0,40}\bg10\b"
+        )
+        if re.search(single_tool_macro_exclusions, msg_lower) and not re.search(
+            r"\b(deep[\s\-]?research|riset\s*mendalam|komprehensif|preseden\s*historis|market\s*surprise|kejutan\s*pasar)\b",
+            msg_lower,
+        ):
+            return False
+
         # Compound self-sufficient triggers that inherently signify macro event / probability analysis
         compound_triggers = (
             r"\b(market\s*surprise|kejutan\s*pasar|keputusan\s*(?:suku\s*)?bunga|rate\s*decision|"
@@ -228,7 +245,7 @@ class PromptBuilderComponent(_ChatAgentBase):
             r"\b(fedwatch|cme\s*fedwatch|cme|fomc|(?:the\s+)?fed\b|"
             r"fed\s*(?:hike|cut|hold|pause|pivot|decision)|"
             r"suku\s*bunga|interest\s*rate|"
-            r"(?:rate\s*)?(?:hike|cut|hold)|decision|keputusan\s*(?:bunga|rate|suku\s*bunga)|"
+            r"rate\s+(?:hike|cut|hold|decision)|(?:fomc|ecb|boj|boe|bi)\s+decision|keputusan\s*(?:bunga|rate|suku\s*bunga)|"
             r"bank\s*sentral|central\s*bank|press\s*conference|presser|konferensi\s*pers|"
             r"dot\s*plot|sep\b|kebijakan\s*moneter|monetary\s*policy|"
             r"greenspan|alan\s*greenspan|bernanke|ben\s*bernanke|yellen|janet\s*yellen|"

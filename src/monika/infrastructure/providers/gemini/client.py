@@ -211,7 +211,11 @@ class GeminiProvider(BaseLLMClient):
             )
         else:
             eff_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-                raw_sys, model_name=self.model, provider_name="gemini"
+                raw_sys,
+                model_name=self.model,
+                provider_name="gemini",
+                task_role=getattr(self, "task_role", None),
+                settings=getattr(self, "settings", None),
             )
 
         base_prompt = prompt if schema else f"{prompt}\n\nRespond with ONLY valid JSON, no markdown, no explanation."

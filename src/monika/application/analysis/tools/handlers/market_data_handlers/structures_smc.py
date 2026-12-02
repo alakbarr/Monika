@@ -9,7 +9,11 @@ Market structure, swing points, structure breaks, SMC zones (OB, FVG), Fibonacci
 from typing import Any
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
+from monika.application.analysis.tools.handlers.market_data_handlers.base import (
+    _get_session_and_symbol,
+    candidate_symbol_aliases,
+    logger,
+)
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 
@@ -58,15 +62,21 @@ async def handle_get_structure_breaks(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "breaks": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    breaks: Any = await _market_store().list_structure_breaks(
-        symbol=symbol,
-        timeframe=timeframe,
-        until=as_of,
-        limit=5,
-        tx=session,
-    )
+    breaks: Any = []
+    matched_sym = symbol
+    for cand in candidate_symbol_aliases(symbol, args.get("symbol")):
+        breaks = await _market_store().list_structure_breaks(
+            symbol=cand,
+            timeframe=timeframe,
+            until=as_of,
+            limit=5,
+            tx=session,
+        )
+        if breaks:
+            matched_sym = cand
+            break
     return {
-        "symbol": symbol,
+        "symbol": matched_sym,
         "timeframe": timeframe,
         "breaks": [
             {

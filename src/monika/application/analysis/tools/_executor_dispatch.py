@@ -78,20 +78,58 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         return await executor._tool_todo_write(tool_input)
 
     if normalized_name == "search_tools":
+        from monika.application.agent.chat_tool_policy import ChatToolPolicy
         from monika.application.analysis.tools.tool_registry import default_registry
 
         query = tool_input.get("query", "") if isinstance(tool_input, dict) else str(tool_input)
         limit = int(tool_input.get("limit", 5)) if isinstance(tool_input, dict) else 5
-        matches = default_registry.search_tools(query, limit=limit)
+        is_non_admin = getattr(executor, "is_admin", None) is False
+        raw_matches = default_registry.search_tools(query, limit=max(limit * 3, 15) if is_non_admin else limit)
+        if is_non_admin:
+            blocked = set(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | {
+                "query_database_sql",
+                "read_database_records",
+                "inspect_database_schema",
+                "backup_database",
+                "restart_mt5_service",
+                "update_config_parameter",
+                "manage_cron",
+                "skill_manage",
+                "create_skill",
+                "capture_terminal_screenshot",
+            }
+            matches = [m for m in raw_matches if str(m.get("name") or "") not in blocked][:limit]
+        else:
+            matches = raw_matches[:limit]
         return {"status": "success", "query": query, "matches": matches}
 
     if normalized_name == "describe_tool":
+        from monika.application.agent.chat_tool_policy import ChatToolPolicy
         from monika.application.analysis.tools.tool_registry import default_registry
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
         from monika.core.security.tool_classification import normalize_tool_category
 
         name_to_desc = tool_input.get("tool_name", "") if isinstance(tool_input, dict) else str(tool_input)
         canonical = unified_tool_registry.resolve_name(name_to_desc)
+        if getattr(executor, "is_admin", None) is False:
+            blocked = set(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | {
+                "query_database_sql",
+                "read_database_records",
+                "inspect_database_schema",
+                "backup_database",
+                "restart_mt5_service",
+                "update_config_parameter",
+                "manage_cron",
+                "skill_manage",
+                "create_skill",
+                "capture_terminal_screenshot",
+            }
+            if canonical in blocked or name_to_desc in blocked:
+                return {
+                    "status": "blocked_by_rbac",
+                    "activated": False,
+                    "message": f"Tool '{canonical or name_to_desc}' requires admin privileges.",
+                }
         entry = unified_tool_registry.get_tool(canonical) or unified_tool_registry.get_tool(name_to_desc)
         if entry is not None:
             schema = entry.get_anthropic_schema()
@@ -118,10 +156,24 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         }
 
     if normalized_name == "load_tool_category":
+        from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
         from monika.application.analysis.tools.tool_registry import default_registry
 
         category = tool_input.get("category", "") if isinstance(tool_input, dict) else str(tool_input)
         schemas = default_registry.load_category(category)
+        if getattr(executor, "is_admin", None) is False:
+            blocked = get_non_admin_blocked_tools()
+            schemas = [s for s in schemas if str(s.get("name") or "") not in blocked]
+            if not schemas:
+                return {
+                    "status": "error",
+                    "category": category,
+                    "blocked_by_rbac": True,
+                    "loaded_count": 0,
+                    "tools": [],
+                    "schemas": [],
+                    "message": f"Access denied: category '{category}' requires administrator privileges.",
+                }
         return {
             "status": "success",
             "category": category,

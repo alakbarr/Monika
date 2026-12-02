@@ -82,6 +82,26 @@ class LoadToolCategoryInput(BaseModel):
     )
 
 
+def get_non_admin_blocked_tools() -> frozenset[str]:
+    """Return the canonical set of admin-only tool names hidden from non-admin users."""
+    from monika.application.agent.chat_tool_policy import ChatToolPolicy
+
+    return frozenset(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | frozenset(
+        {
+            "query_database_sql",
+            "read_database_records",
+            "inspect_database_schema",
+            "backup_database",
+            "restart_mt5_service",
+            "update_config_parameter",
+            "manage_cron",
+            "skill_manage",
+            "create_skill",
+            "capture_terminal_screenshot",
+        }
+    )
+
+
 @unified_tool_registry.register(
     name="tool_search",
     category="CORE",
@@ -94,11 +114,17 @@ async def handle_tool_search(
 ) -> str:
     """Search for relevant tools without loading their complete JSON schemas."""
     engine = get_tool_search_engine()
-    results = engine.search_tools(
+    is_non_admin = getattr(context, "is_admin", None) is False
+    raw_results = engine.search_tools(
         query=params.query,
         category=params.category,
-        limit=params.limit,
+        limit=max(params.limit * 3, 20) if is_non_admin else params.limit,
     )
+    if is_non_admin:
+        blocked = get_non_admin_blocked_tools()
+        results = [r for r in raw_results if str(r.get("name") or "") not in blocked][: params.limit]
+    else:
+        results = raw_results[: params.limit]
     if not results:
         return f"No tools found matching query '{params.query}' in category '{params.category or 'ALL'}'."
     return json.dumps(results, indent=2)
@@ -119,6 +145,17 @@ async def handle_describe_tool(
     from monika.core.security.tool_classification import normalize_tool_category
 
     canonical = unified_tool_registry.resolve_name(params.tool_name)
+    if getattr(context, "is_admin", None) is False:
+        blocked = get_non_admin_blocked_tools()
+        if canonical in blocked or params.tool_name in blocked:
+            return json.dumps(
+                {
+                    "status": "error",
+                    "activated": False,
+                    "blocked_by_rbac": True,
+                    "message": f"Access denied: tool '{canonical}' requires administrator privileges.",
+                }
+            )
     entry = unified_tool_registry.get_tool(canonical) or unified_tool_registry.get_tool(params.tool_name)
     if entry is not None:
         schema = entry.get_anthropic_schema()
@@ -191,6 +228,24 @@ async def handle_load_tool_category(
             if entry is not None:
                 schemas.append(entry.get_anthropic_schema())
                 seen_names.add(name)
+
+    if getattr(context, "is_admin", None) is False:
+        blocked = get_non_admin_blocked_tools()
+        loaded = [n for n in loaded if n not in blocked]
+        schemas = [s for s in schemas if str(s.get("name") or "") not in blocked]
+        if not loaded and not schemas:
+            return json.dumps(
+                {
+                    "status": "error",
+                    "category": cat_upper,
+                    "blocked_by_rbac": True,
+                    "loaded_count": 0,
+                    "tools": [],
+                    "schemas": [],
+                    "message": f"Access denied: category '{cat_upper}' contains admin-only tools.",
+                },
+                indent=2,
+            )
 
     if not loaded and not schemas:
         return f"No tools found in category '{params.category}'."

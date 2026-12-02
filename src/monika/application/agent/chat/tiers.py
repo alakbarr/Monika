@@ -172,6 +172,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
                     domain=domain_profile,
                     model_name=model_name,
                     provider_name=provider_name,
+                    is_admin=getattr(self, "is_admin", None),
                     intent_signals=intent_signals,
                 )
             )
@@ -201,6 +202,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         domain_profile: str = "trading",
         max_turns: int = 8,
         session: Optional[Any] = None,
+        extra_guard_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Run a conversational tier turn on UnifiedAgentLoop (or temporary legacy mock bridge)."""
         has_unified = any(
@@ -266,6 +268,8 @@ class ExecutionTiersComponent(_ChatAgentBase):
             "user_id": str(getattr(self, "user_id", "")),
             "is_admin": bool(getattr(self, "is_admin", False)),
         }
+        if isinstance(extra_guard_context, dict) and extra_guard_context:
+            guard_context.update(extra_guard_context)
 
         gc = getattr(self, "guardrail_controller", None)
         if gc is not None and hasattr(gc, "reset_interactive_turn"):
@@ -282,13 +286,29 @@ class ExecutionTiersComponent(_ChatAgentBase):
             task_role=task_role,
             guard_context=guard_context,
         )
+        eff_system_prompt = system_prompt
+        sess_scope = str(
+            getattr(tool_executor, "session_id", None) or getattr(self, "_active_session_id", None) or ""
+        ).strip()
+        client_model = self._safe_client_str(client, "model_name", "model", "primary")
+        if sess_scope and client_model:
+            from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
+
+            if CacheBreakpointManager._is_free_tier_catalog_model(
+                settings=getattr(self, "settings", None),
+                model_name=client_model,
+            ):
+                scope_tag = f"[Session:{sess_scope}]"
+                if isinstance(eff_system_prompt, str) and not eff_system_prompt.startswith("[Session:"):
+                    eff_system_prompt = f"{scope_tag}\n{eff_system_prompt}"
+
         messages: List[Dict[str, Any]] = [
             *(history or []),
             {"role": "user", "content": message_payload},
         ]
         result = await loop.run_loop(
             session=session,
-            system_prompt=system_prompt,
+            system_prompt=eff_system_prompt,
             messages=messages,
             tools=list(tools),
             stage_name=stage_name,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from typing import Any, Callable, Dict, List
 
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
@@ -172,6 +173,19 @@ def _apply_dynamic_load_tool_category(harness: Any, c_name: str, res_obj: Any, a
     return res_obj
 
 
+def _sanitize_non_finite_json(obj: Any) -> Any:
+    """Recursively replace NaN/Inf floats with None so JSON payloads remain strictly RFC 8259 compliant."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_non_finite_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_non_finite_json(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_sanitize_non_finite_json(v) for v in obj]
+    return obj
+
+
 def serialize_prune_and_build_entry(
     harness: Any,
     c_name: str,
@@ -206,18 +220,23 @@ def serialize_prune_and_build_entry(
             sanitized_result, is_valid, warning = res_obj, True, ""
         if not is_valid:
             error_context = validator_cls.build_error_context(c_name, warning)
+            safe_val = _sanitize_non_finite_json(sanitized_result)
             tool_res_content = (
-                json.dumps(sanitized_result, default=str) if not isinstance(sanitized_result, str) else sanitized_result
+                json.dumps(safe_val, allow_nan=False, default=str) if not isinstance(safe_val, str) else safe_val
             ) + error_context
         else:
+            safe_val = _sanitize_non_finite_json(sanitized_result)
             tool_res_content = (
-                json.dumps(sanitized_result, ensure_ascii=False, default=str)
-                if not isinstance(sanitized_result, str)
-                else sanitized_result
+                json.dumps(safe_val, ensure_ascii=False, allow_nan=False, default=str)
+                if not isinstance(safe_val, str)
+                else safe_val
             )
     except Exception:
         try:
-            tool_res_content = json.dumps(res_obj, default=str) if not isinstance(res_obj, str) else res_obj
+            safe_res = _sanitize_non_finite_json(res_obj)
+            tool_res_content = (
+                json.dumps(safe_res, allow_nan=False, default=str) if not isinstance(safe_res, str) else safe_res
+            )
         except Exception as fallback_err:
             logger.error(f"[{stage_name}][AgentHarness] Failed to serialize tool result for '{c_name}': {fallback_err}")
             tool_res_content = json.dumps(

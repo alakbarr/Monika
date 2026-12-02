@@ -35,6 +35,7 @@ class ToolOutcomeProcessor:
         active_tool_name_set: Set[str],
         dynamic_tool_schemas: Dict[str, Dict[str, Any]],
         dynamic_promoted_lru: deque[str],
+        deferred_schema_events: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[str]:
         from monika.core.security.tool_classification import is_autonomous_cron_safe_tool
 
@@ -104,18 +105,22 @@ class ToolOutcomeProcessor:
                     dynamic_tool_schemas[s_name] = added
             loaded_payload["activated"] = True
             loaded_payload["activated_tools"] = [harness._schema_tool_name(item) for item in native_additions]
-            active_surface.append_event(
-                event_type="user/message",
-                message={
-                    "role": "user",
-                    "content": (
-                        f'<loaded_tool_schemas category="{loaded_cat}">\n'
-                        f"{json.dumps(native_additions)}\n"
-                        "</loaded_tool_schemas>"
-                    ),
-                },
-                surface_op="append",
-            )
+            schema_msg = {
+                "role": "user",
+                "content": (
+                    f'<loaded_tool_schemas category="{loaded_cat}">\n'
+                    f"{json.dumps(native_additions)}\n"
+                    "</loaded_tool_schemas>"
+                ),
+            }
+            if deferred_schema_events is not None:
+                deferred_schema_events.append(schema_msg)
+            else:
+                active_surface.append_event(
+                    event_type="user/message",
+                    message=schema_msg,
+                    surface_op="append",
+                )
             return json.dumps(loaded_payload)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
@@ -144,6 +149,7 @@ class ToolOutcomeProcessor:
         """Process tool outcomes, append tool/result events, and forward multimodal image blocks."""
         turn_media_blocks: List[Dict[str, Any]] = []
         turn_media_sources: List[str] = []
+        deferred_schema_events: List[Dict[str, Any]] = []
         for outcome in outcomes:
             tool_calls_made += 1
             effective_content = outcome.content
@@ -165,6 +171,7 @@ class ToolOutcomeProcessor:
                         active_tool_name_set,
                         dynamic_tool_schemas,
                         dynamic_promoted_lru,
+                        deferred_schema_events=deferred_schema_events,
                     )
                     if updated_payload is not None:
                         effective_content = updated_payload
@@ -205,6 +212,12 @@ class ToolOutcomeProcessor:
                 turn_media_blocks.extend(outcome.media_blocks)
                 turn_media_sources.append(outcome.name)
 
+        for schema_msg in deferred_schema_events:
+            active_surface.append_event(
+                event_type="user/message",
+                message=schema_msg,
+                surface_op="append",
+            )
         if turn_media_blocks:
             sources_label = ", ".join(dict.fromkeys(turn_media_sources))
             active_surface.append_event(

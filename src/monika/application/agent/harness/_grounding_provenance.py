@@ -64,10 +64,26 @@ _SYMBOL_REVERSE_TERMS: Dict[str, Tuple[str, ...]] = {
     "XAUUSD": ("xauusd", "xau/usd", "emas", "gold"),
     "XAGUSD": ("xagusd", "xag/usd", "perak", "silver"),
     "US500": ("us500", "spx500", "s&p 500", "sp500"),
+    "SPX500": ("us500", "spx500", "s&p 500", "sp500"),
     "US100": ("us100", "nas100", "ustec", "nasdaq"),
+    "USTEC": ("us100", "nas100", "ustec", "nasdaq"),
+    "NAS100": ("us100", "nas100", "ustec", "nasdaq"),
+    "GER40": ("ger40", "de40", "de30", "dax"),
+    "DE40": ("ger40", "de40", "de30", "dax"),
     "USOIL": ("usoil", "xtiusd", "wti", "minyak", "crude oil"),
+    "XTIUSD": ("usoil", "xtiusd", "wti", "minyak", "crude oil"),
+    "UKOIL": ("ukoil", "xbrusd", "brent"),
+    "XBRUSD": ("ukoil", "xbrusd", "brent"),
     "BTCUSD": ("btcusd", "btc/usd", "bitcoin"),
 }
+
+_NEGATED_SYMBOL_CLAUSE_RE = re.compile(
+    r"\b(?:jangan|bukan|tanpa|tidak\s+usah|gak\s+usah|ga\s+usah|stop|hindari|kecuali|"
+    r"do\s+not|don't|without|except|instead\s+of)\s+"
+    r"(?:bahas|jelaskan|cek|tampilkan|analisis|analisa|mention|discuss|include|focus\s+on|talk\s+about)?"
+    r"[^.,;!?\n]{0,40}",
+    re.IGNORECASE,
+)
 
 _FOLLOWUP_PRONOUN_RE = re.compile(
     r"\b(?:yang\s+tadi|lanjutannya|gimana\s+tadi|bagaimana\s+tadi|untuk\s+itu|that\s+one|same\s+pair|"
@@ -82,7 +98,7 @@ _PRICE_TOKEN_RE = re.compile(
 
 _INDICATOR_CONTEXT_RE = re.compile(
     r"\b(?:rsi|atr|ema|sma|macd|stoch(?:astic)?|adx|cci|bbands?|bollinger|period|bar|candle|pip|pips|"
-    r"spread|slippage|commission|swap|fee|balance|saldo|equity|ekuitas|margin(?:\s*free)?|profit|loss|pnl|floating|"
+    r"spread|slippage|commission|swap|fee|balance|saldo|equity|ekuitas|margin(?:\s*(?:free|dibutuhkan|diperlukan|awal|total|required))?|notional|contract\s*size|profit|loss|pnl|floating|"
     r"lot|lots|volume|size|leverage|margin\s*level|win\s*rate|sharpe|sortino|calmar|kelly|hurst|drawdown|"
     r"risk|risiko|reward|ratio|rasio|r:r|rr|score|confidence|prob(?:ability)?|yields?|cpi|pmi|gdp|nfp|dxy|vix|funding|"
     r"ekspektasi|expectation|forecast|konsensus|consensus|previous|sebelumnya|actual|aktual|buffer|minimal|min|max|maksimal|maks|"
@@ -208,7 +224,9 @@ def extract_requested_symbols(
     """Extract explicitly requested market symbols (plus colloquial aliases and pronoun carry-over)."""
     known = _build_known_symbols(extra_symbols)
     cleaned_user = re.sub(r"<volatile_overlay>[\s\S]*?</volatile_overlay>", "", user_text or "")
-    found = _scan_text_for_symbols(cleaned_user, known)
+    # Strip negated symbol clauses (e.g. "jangan bahas US500 saja!") before scanning
+    positive_user = _NEGATED_SYMBOL_CLAUSE_RE.sub(" ", cleaned_user)
+    found = _scan_text_for_symbols(positive_user, known)
     if found:
         return found
     if prior_messages and _FOLLOWUP_PRONOUN_RE.search(cleaned_user):
@@ -217,33 +235,99 @@ def extract_requested_symbols(
                 continue
             content = msg.get("content")
             if isinstance(content, str):
-                prev_syms = _scan_text_for_symbols(
-                    re.sub(r"<volatile_overlay>[\s\S]*?</volatile_overlay>", "", content),
-                    known,
+                prev_clean = _NEGATED_SYMBOL_CLAUSE_RE.sub(
+                    " ", re.sub(r"<volatile_overlay>[\s\S]*?</volatile_overlay>", "", content)
                 )
+                prev_syms = _scan_text_for_symbols(prev_clean, known)
                 if prev_syms:
                     return prev_syms[:2]
     return []
 
 
-def _collect_prices_from_payload(payload: Any, out_prices: List[float], symbols_seen: Set[str], depth: int = 0) -> None:
+def _collect_prices_from_payload(
+    payload: Any,
+    out_prices: List[float],
+    symbols_seen: Set[str],
+    depth: int = 0,
+    out_scalars: Optional[List[float]] = None,
+) -> None:
     if depth > 4:
         return
     if isinstance(payload, dict):
-        sym_val = payload.get("symbol")
-        if isinstance(sym_val, str) and sym_val.strip():
-            symbols_seen.add(re.sub(r"[^A-Z0-9]", "", sym_val.upper()))
+        for sym_key in ("symbol", "asset1", "asset2", "symbol1", "symbol2", "pair"):
+            sym_val = payload.get(sym_key)
+            if isinstance(sym_val, str) and sym_val.strip():
+                symbols_seen.add(re.sub(r"[^A-Z0-9]", "", sym_val.upper()))
         for key in _PRICE_DICT_KEYS:
             val = payload.get(key)
-            if isinstance(val, (int, float, str)) and _is_valid_price(val):
+            if isinstance(val, (int, float, str)) and not isinstance(val, bool) and _is_valid_price(val):
                 out_prices.append(float(val))
-        for val in payload.values():
+        for k, val in payload.items():
+            if out_scalars is not None:
+                if isinstance(k, str) and any(ch.isdigit() for ch in k):
+                    for m in _PRICE_TOKEN_RE.finditer(k[:200]):
+                        v_key = float(m.group(1).replace(",", ""))
+                        if _is_valid_price(v_key):
+                            out_scalars.append(v_key)
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    abs_val = abs(float(val))
+                    if _is_valid_price(abs_val):
+                        out_scalars.append(abs_val)
+                elif isinstance(val, str) and k in ("summary", "title", "rationale", "content", "message", "details"):
+                    for m in _PRICE_TOKEN_RE.finditer(val[:2500]):
+                        v_tok = float(m.group(1).replace(",", ""))
+                        if _is_valid_price(v_tok):
+                            out_scalars.append(v_tok)
             if isinstance(val, (dict, list)):
-                _collect_prices_from_payload(val, out_prices, symbols_seen, depth + 1)
+                _collect_prices_from_payload(val, out_prices, symbols_seen, depth + 1, out_scalars=out_scalars)
     else:
         for item in payload[:15]:
             if isinstance(item, (dict, list)):
-                _collect_prices_from_payload(item, out_prices, symbols_seen, depth + 1)
+                _collect_prices_from_payload(item, out_prices, symbols_seen, depth + 1, out_scalars=out_scalars)
+            elif out_scalars is not None and isinstance(item, str):
+                for m in _PRICE_TOKEN_RE.finditer(item[:500]):
+                    v_item = float(m.group(1).replace(",", ""))
+                    if _is_valid_price(v_item):
+                        out_scalars.append(v_item)
+
+
+def _extract_prior_verified_numbers(prior_messages: Optional[Sequence[Dict[str, Any]]]) -> List[float]:
+    """Collect grounded numeric anchors already present in prior assistant/tool messages of this conversation."""
+    if not prior_messages:
+        return []
+    nums: List[float] = []
+    for msg in prior_messages[-12:]:
+        role = str(msg.get("role", "")).lower()
+        if role not in ("assistant", "tool"):
+            continue
+        content = msg.get("content")
+        text = content if isinstance(content, str) else ""
+        if not text:
+            continue
+        for m in _PRICE_TOKEN_RE.finditer(text[:3000]):
+            val = float(m.group(1).replace(",", ""))
+            if _is_valid_price(val):
+                nums.append(val)
+    return sorted(set(round(v, 5) for v in nums))[:80]
+
+
+def _build_derived_price_references(verified_prices: Sequence[float]) -> List[float]:
+    """Build mathematically derived ratios/products/diffs (e.g. Gold/Silver ratio, synthetic crosses, spreads)."""
+    uniq = sorted(set(round(p, 5) for p in verified_prices if p > 0))[:14]
+    derived: List[float] = []
+    for i, a in enumerate(uniq):
+        for j, b in enumerate(uniq):
+            if i == j or b <= 0:
+                continue
+            ratio = a / b
+            if _is_valid_price(ratio):
+                derived.append(round(ratio, 5))
+            if i < j:
+                prod = a * b
+                if _is_valid_price(prod):
+                    derived.append(round(prod, 5))
+                derived.append(round(abs(a - b), 5))
+    return derived
 
 
 def extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -304,18 +388,22 @@ def extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, 
             ):
                 continue
             prices: List[float] = []
+            scalars: List[float] = []
             syms: Set[str] = set()
-            _collect_prices_from_payload(parsed, prices, syms)
+            _collect_prices_from_payload(parsed, prices, syms, out_scalars=scalars)
             tname, arg_sym = call_meta.get(tid, ("tool", ""))
             if arg_sym:
                 syms.add(arg_sym)
-            if prices or syms:
-                dedup_prices = sorted(set(round(p, 5) for p in prices))[:12]
+            is_non_error_success = isinstance(parsed, dict) and parsed.get("status") == "success"
+            if prices or syms or scalars or is_non_error_success:
+                dedup_prices = sorted(set(round(p, 5) for p in prices))[:16]
+                dedup_scalars = sorted(set(round(s, 5) for s in scalars))[:64]
                 evidence.append(
                     {
                         "tool": tname,
                         "symbols": sorted(syms),
                         "prices": dedup_prices,
+                        "scalars": dedup_scalars,
                     }
                 )
     return evidence
@@ -334,6 +422,9 @@ def extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]:
         prefix = clean_text[max(0, start - 36) : start]
         suffix = clean_text[end : min(len(clean_text), end + 16)]
 
+        # Exclude signed negative values (scores, deltas, PnL, correlations — never spot prices)
+        if prefix.rstrip().endswith(("-", "\u2212")):
+            continue
         # Exclude ratios (1:2.5, 1.5:1), percentages, lot counts, dates, years, ports, and labeled indicators
         if re.search(r"\b\d+\s*:$", prefix.rstrip()) or re.match(r"^\s*:\s*\d", suffix):
             continue
@@ -363,6 +454,8 @@ def _symbol_mentioned_in_reply(symbol: str, reply_text: str) -> bool:
     for term in _SYMBOL_REVERSE_TERMS.get(symbol, ()):
         if term in low:
             return True
+    if symbol == "XAUUSD" and re.search(r"\bxau\b", low):
+        return True
     return False
 
 
@@ -378,6 +471,15 @@ def audit_grounding_and_coverage(
 ) -> GroundingVerdict:
     """Audit an interactive or cron reply for symbol coverage, zero-tool fabrication, and price provenance."""
     if not reply_text or not reply_text.strip():
+        if tool_calls_made > 0 and tool_evidence and not has_proposed_action:
+            return GroundingVerdict(
+                passed=False,
+                reason="empty_reply_after_tool_calls",
+                directive=(
+                    "[GROUNDING VERIFICATION GUARD]: Your previous draft was empty despite receiving "
+                    "verified tool outputs. Write the complete, concrete answer now citing the verified tool data."
+                ),
+            )
         return GroundingVerdict(passed=True)
     if is_fail_closed_unavailability_reply(reply_text):
         return GroundingVerdict(passed=True)
@@ -391,11 +493,12 @@ def audit_grounding_and_coverage(
 
     # 0. Premature-cutoff / truncated-stub guard after successful tool calls (e.g. "•" or bare heading)
     alnum_len = len(re.findall(r"[A-Za-z0-9]", reply_text))
+    is_truncated_stub = alnum_len < 20 or (alnum_len < 40 and not reply_text.rstrip().endswith((".", "!", "?")))
     if (
         tool_calls_made > 0
         and tool_evidence
         and not has_proposed_action
-        and alnum_len < 40
+        and is_truncated_stub
         and not re.search(r"\d", reply_text)
     ):
         return GroundingVerdict(
@@ -448,22 +551,40 @@ def audit_grounding_and_coverage(
             ),
         )
 
-    # 3. Numeric provenance verification against fetched tool prices
-    if tool_calls_made > 0 and claimed_prices and tool_evidence:
+    # 3. Numeric provenance verification against fetched tool prices (skip when a PendingAction was already emitted)
+    if tool_calls_made > 0 and claimed_prices and tool_evidence and not has_proposed_action:
         verified_prices: List[float] = [
             float(p) for item in tool_evidence for p in (item.get("prices") or ()) if _is_valid_price(p)
         ]
 
         if verified_prices:
-            min_ref = min(verified_prices)
-            # For high-priced instruments (>=100 like Gold/Indices/BTC), ignore small-magnitude non-price metrics
-            # (<10% of min quote, e.g., ATR 24.60, RSI 58.40, PMI 49.20, R:R 1.67, risk USD 32.39)
-            scale_floor = (min_ref * 0.1) if min_ref >= 100.0 else 0.0
-            spot_claims = [val for val, is_target in claimed_prices if not is_target and val >= scale_floor]
-            target_claims = [val for val, is_target in claimed_prices if is_target and val >= scale_floor]
+            verified_scalars: List[float] = [
+                float(s) for item in tool_evidence for s in (item.get("scalars") or ()) if _is_valid_price(s)
+            ]
+            prior_nums = _extract_prior_verified_numbers(prior_messages)
+            derived_refs = _build_derived_price_references(verified_prices)
+            all_grounded_refs = verified_prices + verified_scalars + prior_nums + derived_refs
+
+            high_prices = [p for p in verified_prices if p >= 100.0]
+            low_prices = [p for p in verified_prices if p < 100.0]
+
+            def _in_instrument_price_band(val: float) -> bool:
+                for hp in high_prices:
+                    if hp * 0.45 <= val <= hp * 2.2:
+                        return True
+                for lp in low_prices:
+                    if lp * 0.35 <= val <= lp * 2.5:
+                        return True
+                return False
+
+            def _matches_any(val: float, refs: Sequence[float], tol: float) -> bool:
+                return any(abs(val - ref) / max(abs(ref), 1e-9) <= tol for ref in refs)
+
+            spot_claims = [val for val, is_target in claimed_prices if not is_target and _in_instrument_price_band(val)]
+            target_claims = [val for val, is_target in claimed_prices if is_target and _in_instrument_price_band(val)]
 
             for claimed_val in spot_claims:
-                if not any(abs(claimed_val - ref) / max(abs(ref), 1e-9) <= _SPOT_TOLERANCE for ref in verified_prices):
+                if not _matches_any(claimed_val, all_grounded_refs, _SPOT_TOLERANCE):
                     ref_sample = ", ".join(f"{p:.4f}".rstrip("0").rstrip(".") for p in sorted(set(verified_prices))[:4])
                     return GroundingVerdict(
                         passed=False,
@@ -475,9 +596,7 @@ def audit_grounding_and_coverage(
                         ),
                     )
             for claimed_val in target_claims:
-                if not any(
-                    abs(claimed_val - ref) / max(abs(ref), 1e-9) <= _TARGET_TOLERANCE for ref in verified_prices
-                ):
+                if not _matches_any(claimed_val, all_grounded_refs, _TARGET_TOLERANCE):
                     ref_sample = ", ".join(f"{p:.4f}".rstrip("0").rstrip(".") for p in sorted(set(verified_prices))[:4])
                     return GroundingVerdict(
                         passed=False,

@@ -19,7 +19,7 @@ _CLOSE_THINK_RE = re.compile(
 _OPEN_TAG_RE = re.compile(r"<\s*([a-zA-Z0-9_\-]+)\b[^>]*>")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 _INCOMPLETE_SECRET_RE = re.compile(
-    r"(?:sk-[A-Za-z0-9_-]{1,25}|gsk_[A-Za-z0-9_-]{1,25}|AIza[0-9A-Za-z\-_]{0,34}|bot\d{1,12}(?::[A-Za-z0-9_-]{0,34})?|(?:api[_-]?key|token|secret|password|bearer)\s*[:=]\s*['\"]?[A-Za-z0-9_.-]{1,12})$",
+    r"(?:(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{1,25}|(?<![A-Za-z0-9_])gsk_[A-Za-z0-9_-]{1,25}|AIza[0-9A-Za-z\-_]{0,34}|bot\d{1,12}(?::[A-Za-z0-9_-]{0,34})?|(?:api[_-]?key|token|secret|password|bearer)\s*[:=]\s*['\"]?[A-Za-z0-9_.-]{1,12})$",
     re.IGNORECASE,
 )
 
@@ -37,7 +37,7 @@ SECRET_PATTERNS = [
         "[REDACTED_SECRET]",
     ),
     (re.compile(r"bot\d{8,12}:[A-Za-z0-9_-]{35,}", re.IGNORECASE), "[REDACTED_TELEGRAM_TOKEN]"),
-    (re.compile(r"sk-[A-Za-z0-9_\-]{20,}", re.IGNORECASE), "[REDACTED_API_KEY]"),
+    (re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_\-]{20,}"), "[REDACTED_API_KEY]"),
     (re.compile(r"gsk_[A-Za-z0-9_-]{20,}", re.IGNORECASE), "[REDACTED_GROQ_KEY]"),
     (re.compile(r"AIza[0-9A-Za-z\-_]{35}", re.IGNORECASE), "[REDACTED_GEMINI_KEY]"),
 ]

@@ -6148,6 +6148,13 @@
     - `__init__(max_history_tokens: int, evict_older_turns: bool)`
     - `compact_history(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Compact chat history, preserving all user messages verbatim.*
 
+#### `chat_intent_fusion.py` - *Unified Decision-Model Intent Fusion & Semantic-First Tool Ranking.*
+- **Path**: [`src/monika/application/agent/chat_intent_fusion.py`](src/monika/application/agent/chat_intent_fusion.py)
+- **Top-Level Functions**:
+  - `strip_internal_routing_wrappers(message: str) -> str`: Strip internal SessionPlan and volatile overlay headers before intent/tool routing.
+  - `extract_interleaved_entity_anchors(q_clean: str) -> List[str]`: Extract high-precision entity anchors grouped by domain and interleaved round-robin.
+  - `fuse_intent_and_semantic_tools(router: ChatToolRouter, q_clean: str) -> Optional[List[Dict[str, Any]]]`: Fuse Decision Model intent + capability probabilities with entity anchors & semantic search.
+
 #### `chat_tool_dispatcher.py` - *Semantic vector indexing and intent-to-tool dispatching for ChatToolRouter.*
 - **Path**: [`src/monika/application/agent/chat_tool_dispatcher.py`](src/monika/application/agent/chat_tool_dispatcher.py)
 - **Classes**:
@@ -6695,7 +6702,7 @@
     - `capture_git_snapshot() -> Optional[Set[str]]` - *Captures working tree porcelain status at turn start.*
     - `async get_git_diff_changes_async() -> Set[str]` - *Non-blocking wrapper for get_git_diff_changes inside async event loops.*
     - `get_git_diff_changes() -> Set[str]` - *Returns set of relative paths changed/created since start of turn.*
-    - `resolve_path(path_str: str) -> Path` - *Resolves path safely against workspace root.*
+    - `resolve_path(path_str: str) -> Path` - *Resolves path safely against workspace root and Monika data artifact directories.*
     - `verify_file_deliverable(path_str: str, min_bytes: int) -> DeliverableVerdict` - *Probes a single file deliverable for existence and minimum size.*
     - `verify_deliverables_batch(paths: List[str], min_bytes: int) -> DeliverableVerdict` - *Probes multiple deliverables, collecting verified and missing paths.*
     - `async audit_claimed_completion_async(response_text: str, touched_files: Optional[List[str]], ledger: Optional[Any]) -> DeliverableVerdict` - *Non-blocking completion audit that offloads git status/path verification to a worker thread.*
@@ -9584,7 +9591,7 @@
 #### `memory_tool.py` - *Isolated Curated Persistent Memory Tool (`memory`).*
 - **Path**: [`src/monika/application/analysis/tools/domain/memory_tool.py`](src/monika/application/analysis/tools/domain/memory_tool.py)
 - **Classes**:
-  - `class MemoryActionInput(BaseModel)`: Schema for isolated curated persistent memory operations.
+  - `class MemoryActionInput(BaseModel)`: Save, update, list, or delete persistent cross-session user preferences, notes, reminders, and agent memories.
   - `class MemoryToolHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
@@ -9761,6 +9768,7 @@
   - `class LoadToolCategoryInput(BaseModel)`: Input parameters for mounting an entire category pack.
 - **Top-Level Functions**:
   - `get_tool_search_engine() -> ToolSearchEngine`: Return the global ToolSearchEngine singleton, synced with unified_tool_registry.
+  - `get_non_admin_blocked_tools() -> frozenset[str]`: Return the canonical set of admin-only tool names hidden from non-admin users.
   - `async handle_tool_search(params: ToolSearchInput, context: Optional[Any]) -> str`: Search for relevant tools without loading their complete JSON schemas.
   - `async handle_describe_tool(params: DescribeToolInput, context: Optional[Any]) -> str`: Retrieve full schema and parameter specification for a tool, activating it in the session.
   - `async handle_load_tool_category(params: LoadToolCategoryInput, context: Optional[Any]) -> str`: Mount all tools in a specific category pack into active session context.
@@ -9911,7 +9919,7 @@
   - `class DescribeToolHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_load_tool_category(args: dict) -> Any`
+  - `async handle_load_tool_category(args: dict, executor: Optional[Any]) -> Any`
   - `async handle_get_market_context(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_get_institutional_data(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_get_macro_rates(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
@@ -10335,6 +10343,8 @@
 
 #### `base.py` - *Base execution context and session resolution helpers for market data tools.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/market_data_handlers/base.py`](src/monika/application/analysis/tools/handlers/market_data_handlers/base.py)
+- **Top-Level Functions**:
+  - `candidate_symbol_aliases(canonical_symbol: str, raw_symbol: Optional[Any]) -> list[str]`: Return ordered deduplicated symbol candidates (canonical first, then raw request & broker aliases).
 
 #### `charts.py` - *Candlestick charts, SMC chart plotting, and equity curve visualizations.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/market_data_handlers/charts.py`](src/monika/application/analysis/tools/handlers/market_data_handlers/charts.py)

@@ -43,8 +43,21 @@ async def run_tier_deep_research(
         system_prompt = agent._inject_macro_playbooks(system_prompt, user_query=message)
 
     all_mapped = {t.get("name"): t for t in OPERATOR_INTERACTIVE_TOOLS if t.get("name")}
+    _READONLY_EXCLUDED_SUBAGENT_TOOLS = frozenset(
+        {
+            "propose_action",
+            "update_config_parameter",
+            "restart_mt5_service",
+            "close_positions_batch",
+            "set_trailing_stop",
+            "cancel_stale_pending_orders",
+        }
+    )
     if is_trading_research:
-        all_tools = sorted(all_mapped.values(), key=lambda t: str(t.get("name", "")))
+        all_tools = sorted(
+            (t for n, t in all_mapped.items() if n not in _READONLY_EXCLUDED_SUBAGENT_TOOLS),
+            key=lambda t: str(t.get("name", "")),
+        )
     else:
         from monika.application.agent.chat_tool_router import ChatToolRouter
 
@@ -119,12 +132,36 @@ async def run_tier_deep_research(
     total_out = 0
     total_tools = 0
 
+    from monika.application.agent.harness._grounding_provenance import (
+        _PRICE_TOKEN_RE,
+        _scan_text_for_symbols,
+        _BASE_KNOWN_SYMBOLS,
+    )
+
+    pre_verified_evidence: list[dict[str, Any]] = []
     for idx, res in enumerate(results, 1):
         total_in += res.input_tokens
         total_out += res.output_tokens
         total_tools += res.tool_calls_made
         content = res.content if res.success else f"[{res.role} mengalami kendala: {res.error}]"
         sections.append(f"=== {idx}. {res.role.upper()} REPORT ===\n{content}")
+        if res.success and res.tool_calls_made > 0 and isinstance(res.content, str) and res.content.strip():
+            sub_scalars = sorted(
+                {
+                    round(float(m.group(1).replace(",", "")), 5)
+                    for m in _PRICE_TOKEN_RE.finditer(res.content[:8000])
+                    if float(m.group(1).replace(",", "")) > 0
+                }
+            )[:128]
+            sub_syms = _scan_text_for_symbols(res.content[:8000], set(_BASE_KNOWN_SYMBOLS))
+            pre_verified_evidence.append(
+                {
+                    "tool": f"subagent:{res.role}",
+                    "symbols": sub_syms,
+                    "prices": [],
+                    "scalars": sub_scalars,
+                }
+            )
 
     synthesis_input = (
         f"User Query: {message}\n\n"
@@ -198,6 +235,11 @@ async def run_tier_deep_research(
         domain_profile=domain_profile,
         max_turns=12,
         session=session,
+        extra_guard_context={
+            "original_user_query": str(message or ""),
+            "pre_verified_tool_calls": total_tools,
+            "pre_verified_evidence": pre_verified_evidence,
+        },
     )
 
     total_in += synth_response.get("input_tokens", 0)
@@ -223,7 +265,9 @@ async def run_tier_deep_research(
         except Exception as persist_err:
             logger.debug(f"[DeepResearch] Background persistence error: {persist_err}")
 
-    reply_final = synth_response.get("reply", "Riset selesai namun sintesis tidak menghasilkan output.")
+    reply_final = (synth_response.get("reply") or "").strip() or (
+        "\n\n".join(sections).strip() if sections else "Riset selesai namun sintesis tidak menghasilkan output."
+    )
     if is_trading_research and agent._is_macro_event_query(message):
         reply_final += (
             "\n\n[INFO] _Hasil riset telah disimpan otomatis ke memori sistem (user_market_intel) "

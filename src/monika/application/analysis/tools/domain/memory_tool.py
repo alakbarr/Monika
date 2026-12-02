@@ -89,7 +89,7 @@ def _resolve_caller_context(context: Optional[Any], executor: Optional[Any]) -> 
 
 
 class MemoryActionInput(BaseModel):
-    """Schema for isolated curated persistent memory operations."""
+    """Save, update, list, or delete persistent cross-session user preferences, notes, reminders, and agent memories."""
 
     action: Literal["add", "replace", "remove", "list"] = Field(
         ..., description="Operation: 'add' (create/append), 'replace' (overwrite/patch), 'remove', or 'list'."

@@ -43,7 +43,7 @@ class CacheBreakpointManager:
    - Capital Preservation Prime Directive: Long-term portfolio survival and strict downside containment strictly supersede alpha generation. Never risk capital on ambiguous, unconfirmed, or low-conviction setups.
    - Hard Risk Boundaries: Maximum risk per trade is strictly capped at 1.0% of account equity. Maximum daily portfolio loss is capped at {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%. Maximum cumulative weekly drawdown threshold is capped at {DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT:.1f}%. If any risk boundary is breached, system-wide circuit breakers mandate immediate cessation of new entries.
    - Deterministic Lot Sizing: Position sizing must always be calculated via deterministic mathematical formulas factoring exact Stop Loss pip/point distance, account balance, tick value, and asset-specific contract size. Mental arithmetic or subjective lot estimation is strictly prohibited.
-   - Mandatory Asymmetric Reward-to-Risk (R:R >= 1.5): Every directional order proposal must provide a projected Take Profit to Stop Loss ratio of at least 1.5:1 (|TP - Entry| >= 1.5 * |Entry - SL|). Trades failing the minimum 1.5 R:R ratio are automatically invalid and rejected by execution gates.
+   - Mandatory Asymmetric Reward-to-Risk (default R:R >= 1.5; strategy-scoped EV-positive whitelist per ev_rr_policy.py): Directional order proposals default to at least 1.5:1 (|TP - Entry| >= 1.5 * |Entry - SL|), unless explicitly governed by a whitelisted EV-positive strategy with server-derived calibrated win probability and positive expected value bounds in ev_rr_policy.py.
    - Average Daily Range (ADR) Bound: Take Profit targets for intraday and swing horizons must reside within 40%-90% of 5-day ADR (per RiskContract SSoT), or harmonized to 1.25x-2.0x H4 ATR when ADR is compressed, to ensure mathematical achievability within standard session expansion.
 
 3. SMART MONEY CONCEPTS (SMC) & INSTITUTIONAL ORDERFLOW FRAMEWORK:
@@ -299,6 +299,46 @@ This constitution establishes immutable operating standards for all participants
         return True
 
     @classmethod
+    def _is_free_tier_catalog_model(
+        cls,
+        settings: Optional[Dict[str, Any]] = None,
+        model_name: Optional[str] = None,
+    ) -> bool:
+        """Return True when model_catalog marks model_name as cost_tier == 'free' (no paid KV-cache ROI)."""
+        if not settings or not model_name:
+            return False
+        llm_cfg = (
+            settings.get("llm")
+            if (isinstance(settings, dict) or hasattr(settings, "get"))
+            else getattr(settings, "llm", None)
+        )
+        if llm_cfg is None:
+            return False
+        catalog = (
+            llm_cfg.get("model_catalog")
+            if (isinstance(llm_cfg, dict) or hasattr(llm_cfg, "get"))
+            else getattr(llm_cfg, "model_catalog", None)
+        )
+        if not isinstance(catalog, dict):
+            return False
+        mod_clean = str(model_name).strip()
+        entry = catalog.get(mod_clean)
+        if entry is None:
+            mod_low = mod_clean.lower()
+            for k, v in catalog.items():
+                if isinstance(k, str) and k.lower() == mod_low:
+                    entry = v
+                    break
+        if entry is None:
+            return False
+        cost_tier = (
+            entry.get("cost_tier")
+            if (isinstance(entry, dict) or hasattr(entry, "get"))
+            else getattr(entry, "cost_tier", None)
+        )
+        return isinstance(cost_tier, str) and cost_tier.strip().lower() == "free"
+
+    @classmethod
     def should_inject_anchor(
         cls,
         model_name: Optional[str] = None,
@@ -322,8 +362,10 @@ This constitution establishes immutable operating standards for all participants
         if any(p in prov for p in ("ollama", "groq", "vllm", "local")):
             return False
 
-        # Non-caching router models (e.g. openrouter/free, :free): never inject padding anchor
+        # Non-caching router models (e.g. openrouter/free, :free) or free-tier catalog models: never inject padding anchor
         if mod in ("openrouter/free", "free") or mod.endswith(":free") or ":free" in mod:
+            return False
+        if not force and cls._is_free_tier_catalog_model(settings=settings, model_name=model_name):
             return False
 
         if not cls.is_small_roles_anchor_enabled(settings=settings, task_role=task_role):
@@ -358,8 +400,10 @@ This constitution establishes immutable operating standards for all participants
         if any(p in prov for p in ("ollama", "groq", "vllm", "local")):
             return raw
 
-        # Non-caching router models (e.g. openrouter/free, :free): never inject padding anchor
+        # Non-caching router models (e.g. openrouter/free, :free) or free-tier catalog models: never inject padding anchor
         if mod in ("openrouter/free", "free") or mod.endswith(":free") or ":free" in mod:
+            return raw
+        if not force and cls._is_free_tier_catalog_model(settings=settings, model_name=model_name):
             return raw
 
         # 2. DeepSeek has 64-token KV disk cache unit; do not inject large anchor
@@ -387,6 +431,15 @@ This constitution establishes immutable operating standards for all participants
             return f"{anchor}\n\n=== ROLE DIRECTIVE ===\n\n{raw}"
 
         # 6. Generic padding discipline for prompt without task_role
+        # Never append autonomous trading-debate governance rules onto interactive chat/coding/CUA prompts
+        if not force and (
+            raw.startswith("You are Monika,")
+            or "## Capabilities & Scope" in raw
+            or "=== ROLE:" in raw
+            or "=== ROLE DIRECTIVE ===" in raw
+        ):
+            return raw
+
         if not cls.should_inject_anchor(
             model_name=model_name,
             provider_name=provider_name,

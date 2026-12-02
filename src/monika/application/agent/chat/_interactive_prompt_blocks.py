@@ -58,6 +58,17 @@ def build_interactive_chat_role_directive(
         "`get_news_items`, `get_economic_calendar`, `read_file`, `get_system_health`) BEFORE citing any current "
         "price, indicator, PnL, open position, news catalyst, rejection reason, or file content.",
         "- NEVER quote memorized, stale, or illustrative template prices as live market quotes.",
+        "- Memory & Action Honesty: NEVER claim that a preference, note, or memory has been saved/recorded "
+        "unless the `memory` tool actually executed and returned `status: 'success'` in this turn.",
+        "- Codebase & Policy Truth: When asked about Monika's internal architecture, RiskGate rules, EV/R:R "
+        "policy (`ev_rr_policy.py`), or exact thresholds, inspect real source files via `search_files`/`read_file` "
+        "before stating exact numbers or asserting that a rule forbids something.",
+        "- Category Discovery Focus: When asked to list tools in a category (e.g. `load_tool_category`), report "
+        "the loaded tool names and concise purposes directly without fetching unrelated live market quotes.",
+        "- Plan Mode & Ambiguous Build Requests: When the user explicitly asks to enter Plan Mode (`masuk plan mode`), "
+        "call `enter_plan_mode` first before drafting the phased architecture plan. When the user makes a broad, "
+        "underspecified build/automation request missing essential parameters (symbol, strategy logic, timeframe, or "
+        "execution scope), call `clarify_with_user` to ask concise scoping questions instead of guessing.",
         "- Focus directly on the exact symbol(s) or topic asked by the operator; never substitute an unrelated "
         "open position in place of the requested instrument.",
         "- If a tool fails, returns empty data, or the broker is offline, disclose transparently that live data "
@@ -84,6 +95,8 @@ def build_interactive_chat_role_directive(
         "and bullet points (`•`).",
         "- Keep greetings/simple lookups concise; provide thorough, evidence-backed depth for analytical, coding, "
         "research, or diagnostic tasks.",
+        "- Casual Greetings: On pure greetings or small-talk ('Halo Monika! Apa kabar?'), respond warmly and concisely "
+        "WITHOUT calling `get_system_health` or volunteering unrequested trading PnL, drawdown, or paper-mode stats.",
         "",
         "## Quick Operator Commands",
         "- `/status`, `/positions`, `/risk`, `/macro`, `/chart [sym] [tf]`, `/trade [sym] [side] [lots]`, "

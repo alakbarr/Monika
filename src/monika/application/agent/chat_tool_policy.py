@@ -42,7 +42,7 @@ class ChatToolPolicy:
     )
 
     SCRIPTING_PATTERNS = re.compile(
-        r"\b(script|python|korelasi.*rolling|sandbox|code|kode|rumus|hurst|kelly|plateau|custom\s*indicator|otomatisasi|automation|tulis\s+kode|buatkan\s+script|jalankan\s+script|simpan\s+script|save\s+script|list\s+script|daftar\s+script|run\s+script)\b",
+        r"\b(script|python|sandbox|code|kode\s+(?:python|script|program|indikator|backtest|monika|sumber|source)|rumus|hurst|kelly|custom\s*indicator|otomatisasi|automation|tulis\s+kode|buatkan\s+script|jalankan\s+script|simpan\s+script|save_script|list_saved_scripts|run_saved_script|list\s+script|daftar\s+script|run\s+script|saved\s+script|script\s+tersimpan)\b",
         re.IGNORECASE,
     )
 
@@ -78,21 +78,22 @@ class ChatToolPolicy:
 
     DEVOPS_PATTERNS = re.compile(
         r"\b(docker|compose|kubernetes|k8s|kubectl|helm|terraform|ansible|nginx|caddy|"
-        r"systemd|systemctl|journalctl|ci/cd|github\s+actions|pipeline|deploy|deployment|"
+        r"systemd|systemctl|journalctl|ci/cd|github\s+actions|(?:ci/?cd|deploy(?:ment)?|build|github\s+actions)\s+pipeline|deploy|deployment|"
         r"container|pod|service\s+logs|server\s+logs|reverse\s+proxy|ssl\s+cert|port\s+listening|"
         r"cron\s*job|health\s*check|uvicorn|gunicorn|supervisor)\b",
         re.IGNORECASE,
     )
 
     DEVOPS_TOOL_NAMES = (
+        "get_server_telemetry",
+        "get_system_health",
+        "read_system_logs",
         "read_file",
         "terminal",
         "apply_file_patch",
         "write_file",
         "search_files",
-        "read_system_logs",
         "process_manage",
-        "get_system_health",
         "search_tools",
         "load_tool_category",
         "describe_tool",
@@ -146,14 +147,25 @@ class ChatToolPolicy:
     )
 
     POWER_TOOL_PATTERNS = re.compile(
-        r"\b((?:obrolan|chat|percakapan|diskusi)\s+(?:sebelumnya|kemarin|tadi|lalu|terdahulu)|"
-        r"cari\s+(?:obrolan|chat|percakapan|diskusi)|"
+        r"\b((?:obrolan|chat|percakapan|diskusi)\s+(?:sebelumnya|kemarin|tadi|lalu|terdahulu|terakhir)|"
+        r"cari\s+(?:obrolan|chat|percakapan|diskusi|riwayat)|"
+        r"daftar\s+sesi|sesi\s+(?:percakapan|obrolan|chat)|"
         r"kemarin\s+kita\s+(?:bahas|diskusi|obrol\w*)|"
-        r"riwayat\s+(?:percakapan|obrolan|chat)|(?:previous|past)\s+(?:conversation|chat)|conversation\s+history|session\s+search|"
-        r"cron|jadwalkan|schedule\s+job|setiap\s+(?:pagi|jam|hari|minggu)|"
-        r"subagent|paralel|parallel\s+research|delegasi|delegate|"
-        r"klarifikasi|clarify|pilihan\s+opsi|"
+        r"riwayat\s+(?:percakapan|obrolan|chat|sesi)|(?:previous|past)\s+(?:conversation|chat)|conversation\s+history|session[_ ]?search|"
+        r"cron|jadwalkan|schedule\s+job|setiap\s+(?:pagi|jam|hari|minggu)|manage_cron|"
+        r"subagent|paralel|parallel\s+research|delegasi\w*|delegate(?:_task)?|"
+        r"klarifikasi|clarify(?:_with_user)?|pilihan\s+opsi|tanyakan\s+preferensi|opsi\s+pilihan|"
+        r"manage_todo|daftar\s+todo|checklist\s+(?:mingguan|persiapan|tugas)|"
+        r"exit_plan_mode|enter_plan_mode|(?:keluar|masuk)\s+(?:dari\s+|ke\s+)?plan\s+mode|"
         r"buka\s+browser|browser\s+session|buka\s+halaman\s+web)\b",
+        re.IGNORECASE,
+    )
+
+    MEMORY_PATTERNS = re.compile(
+        r"\b(ingat\s+(?:baik-?baik|preferensi|bahwa|ya)|tolong\s+ingat|"
+        r"(?:simpan|perbarui|ubah|hapus|tampilkan|daftar|cek)\s+(?:di\s+|ke\s+|catatan\s+|pengingat\s+(?:di\s+)?)?memori|"
+        r"catatan\s+memori|kode\s+panggilan|preferensi\s+saya|favorit\s+saya|"
+        r"remember\s+(?:my|that)|save\s+to\s+memory|update\s+memory|forget\s+memory)\b",
         re.IGNORECASE,
     )
 
@@ -237,7 +249,7 @@ class ChatToolPolicy:
     )
 
     MACRO_PATTERNS = re.compile(
-        r"\b(makro|macro|fundamental|berita|news|fomc|cpi|nfp|fed|fedwatch|kalender|calendar|dxy|dollar|dolar|greenback|vix|yield|treasury|suku\s*bunga|interest\s*rate|cot|sesi|session|eia|inventory|cadangan\s*minyak|dot\s*plot|sep|rate\s*cut|rate\s*hike|inflasi|inflation|pce|gdp|ppi|pengangguran|unemployment|payroll|hawkish|dovish|press\s*conference|konferensi\s*pers|bank\s*sentral|central\s*bank|kebijakan\s*moneter|monetary\s*policy|statement|minutes|notulen|redline|diff|market|pasar|kondisi\s*pasar|situasi\s*pasar|keadaan\s*pasar|event|events|agenda|volatil\w*|powell|lagarde|ueda|bailey|bi_rate|bank\s*indonesia|idr|usdidr|rupiah|jisdor|bps|earnings|laba\s*perusahaan|corporate\s*earnings|eps)\b|\b(kenapa|mengapa|alasan|penyebab)\b.*\b(naik|turun|rally|drop|lonjak|anjlok|menguat|melemah)\b",
+        r"\b(makro|macro|fundamental|berita|news|fomc|cpi|nfp|fed|fedwatch|kalender|calendar|dxy|dollar|dolar|greenback|vix|yield|treasury|suku\s*bunga|interest\s*rate|cot|sesi\s+(?:asia|tokyo|london|ny|new\s*york|eropa|amerika|pasar|market|trading|overlap)|market\s*session|eia|inventory|cadangan\s*minyak|dot\s*plot|sep|rate\s*cut|rate\s*hike|inflasi|inflation|pce|gdp|ppi|pmi|pengangguran|unemployment|payroll|hawkish|dovish|press\s*conference|konferensi\s*pers|bank\s*sentral|central\s*bank|kebijakan\s*moneter|monetary\s*policy|statement|minutes|notulen|redline|diff|market|pasar|kondisi\s*pasar|situasi\s*pasar|keadaan\s*pasar|event|events|agenda|volatil\w*|powell|lagarde|ueda|bailey|bi_rate|bank\s*indonesia|idr|usdidr|rupiah|jisdor|bps|earnings|laba\s*perusahaan|corporate\s*earnings|eps|polymarket|prediction\s*market)\b|\b(kenapa|mengapa|alasan|penyebab)\b.*\b(naik|turun|rally|drop|lonjak|anjlok|menguat|melemah)\b",
         re.IGNORECASE,
     )
 
@@ -262,7 +274,8 @@ class ChatToolPolicy:
     )
 
     INTEL_PATTERNS = re.compile(
-        r"\b(ingat(?:kan)?\s+bahwa|catat\s+bahwa|simpan\s+(?:info|intel|informasi|catatan)|intelijen\s+pasar|market\s+intel)\b",
+        r"\b(ingat(?:kan)?\s+bahwa|catat\s+bahwa|simpan\s+(?:info|intel|informasi|catatan)|intelijen\s+pasar|market\s+intel(?:ligence)?|"
+        r"(?:arsipkan|nonaktifkan|daftar|lihat)\s+(?:catatan\s+)?(?:market\s+)?intel(?:ijen|ligence)?)\b",
         re.IGNORECASE,
     )
 

@@ -10,7 +10,11 @@ import json
 from typing import Any
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
+from monika.application.analysis.tools.handlers.market_data_handlers.base import (
+    _get_session_and_symbol,
+    candidate_symbol_aliases,
+    logger,
+)
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
 
@@ -44,13 +48,23 @@ async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
             )
 
             calc = TechnicalIndicatorCalculator(session, settings)
-            snapshot = await calc.get_snapshot(symbol, timeframe)
+            matched_sym = symbol
+            snapshot = None
+            for cand in candidate_symbol_aliases(symbol, args.get("symbol")):
+                snapshot = await calc.get_snapshot(cand, timeframe)
+                if snapshot:
+                    matched_sym = cand
+                    break
             if not snapshot:
-                try:
-                    await calc.compute_and_save(symbol, timeframe)
-                    snapshot = await calc.get_snapshot(symbol, timeframe)
-                except Exception as comp_err:
-                    logger.debug(f"[{symbol}] On-the-fly indicator computation failed: {comp_err}")
+                for cand in candidate_symbol_aliases(symbol, args.get("symbol")):
+                    try:
+                        await calc.compute_and_save(cand, timeframe)
+                        snapshot = await calc.get_snapshot(cand, timeframe)
+                        if snapshot:
+                            matched_sym = cand
+                            break
+                    except Exception as comp_err:
+                        logger.debug(f"[{cand}] On-the-fly indicator computation failed: {comp_err}")
 
             rsi_divergence = None
             macd_divergence = None
@@ -58,7 +72,7 @@ async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
                 from monika.domain.indicators.classic import compute_macd, compute_rsi
                 from monika.domain.indicators.technical import detect_macd_divergence, detect_rsi_divergence
 
-                df = await calc._load_ohlcv(symbol, timeframe)
+                df = await calc._load_ohlcv(matched_sym, timeframe)
                 if df is not None and len(df) >= 20:
                     import pandas as pd
 
@@ -70,12 +84,12 @@ async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
                     m_line, _, m_hist = compute_macd(close_s)
                     macd_divergence = detect_macd_divergence(high_s, low_s, close_s, macd_line=m_line, macd_hist=m_hist)
             except Exception as div_err:
-                logger.debug(f"[{symbol}] Divergence calculation notice: {div_err}")
+                logger.debug(f"[{matched_sym}] Divergence calculation notice: {div_err}")
 
             final_snapshot = (
                 _compact_indicator_snapshot(snapshot) if (compact and isinstance(snapshot, dict)) else (snapshot or {})
             )
-            res = {"symbol": symbol, "timeframe": timeframe, "indicators": final_snapshot}
+            res = {"symbol": matched_sym, "timeframe": timeframe, "indicators": final_snapshot}
             if rsi_divergence:
                 res["rsi_divergence"] = rsi_divergence
             if macd_divergence:
@@ -218,14 +232,21 @@ async def handle_get_price_momentum(args: dict, **ctx) -> dict:
             ),
         }
 
-    rows = await store.list_ohlcv_bars(
-        symbol=symbol,
-        timeframe=timeframe,
-        until=clock.now(),
-        ascending=False,
-        limit=lookback_bars + 1,
-        tx=session,
-    )
+    rows = []
+    matched_sym = symbol
+    for cand in candidate_symbol_aliases(symbol, args.get("symbol")):
+        rows = await store.list_ohlcv_bars(
+            symbol=cand,
+            timeframe=timeframe,
+            until=clock.now(),
+            ascending=False,
+            limit=lookback_bars + 1,
+            tx=session,
+        )
+        if len(rows) >= 2:
+            matched_sym = cand
+            break
+    symbol = matched_sym
 
     if len(rows) < 2:
         return {

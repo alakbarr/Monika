@@ -550,6 +550,23 @@ async def fetch_current_risk_state(session: Any | None = None, settings: dict | 
                 async with asyncio.timeout(2.0):
                     acc = await client.get_account_info()
                 if isinstance(acc, dict):
+                    # In explicit paper trading mode (or when account carries live broker metadata),
+                    # never leak a live MT5 terminal's equity into paper-mode risk state.
+                    paper_explicit = isinstance(settings, dict) and (
+                        bool((settings.get("paper_trading") or {}).get("enabled"))
+                        or bool((settings.get("trading") or {}).get("paper_trading"))
+                    )
+                    is_non_paper_broker_acc = (acc.get("is_paper") is False) or (
+                        not acc.get("is_paper")
+                        and any(k in acc for k in ("server", "login", "trade_mode", "company", "broker"))
+                    )
+                    if (
+                        is_paper
+                        and (paper_explicit or is_non_paper_broker_acc)
+                        and not bool(acc.get("is_paper", False))
+                    ):
+                        acc = None
+                if isinstance(acc, dict):
                     raw_eq = acc.get("normalized_equity") if acc.get("is_cent_account") else acc.get("equity")
                     if raw_eq is not None:
                         val = float(raw_eq)

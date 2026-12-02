@@ -41,9 +41,9 @@ _REDACTED_MARKER_RE = re.compile(r"\*\*\*\[REDACTED\]\*\*\*|\[REDACTED(?:_[A-Z0-
 
 # Common API key and credential patterns
 SECRET_PATTERNS = [
-    re.compile(r"sk-ant-[a-zA-Z0-9_\-]{20,}"),  # Anthropic
-    re.compile(r"sk-[a-f0-9]{32}"),  # DeepSeek 32-hex
-    re.compile(r"sk-[a-zA-Z0-9_\-]{20,}"),  # OpenAI
+    re.compile(r"(?<![A-Za-z0-9_])sk-ant-[a-zA-Z0-9_\-]{20,}"),  # Anthropic
+    re.compile(r"(?<![A-Za-z0-9_])sk-[a-f0-9]{32}"),  # DeepSeek 32-hex
+    re.compile(r"(?<![A-Za-z0-9_])sk-[a-zA-Z0-9_\-]{20,}"),  # OpenAI
     re.compile(r"oc_sk_[A-Za-z0-9_\-]{12,}"),  # OpenCode Console / Go / Zen
     re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+"),  # JWTs
     re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),  # Google Gemini

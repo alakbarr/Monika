@@ -8,12 +8,17 @@ Market quotes, price history, synthetic cross rates, spreads, and symbol specifi
 
 import asyncio
 import csv
+import math
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.market_data_handlers.base import _get_session_and_symbol, logger
+from monika.application.analysis.tools.handlers.market_data_handlers.base import (
+    _get_session_and_symbol,
+    candidate_symbol_aliases,
+    logger,
+)
 from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
@@ -376,22 +381,32 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
 
         if mt5_client and hasattr(mt5_client, "get_current_price"):
             try:
-                tick = await mt5_client.get_current_price(clean_sym)
+                tick = None
+                for cand in candidate_symbol_aliases(clean_sym):
+                    tick = await mt5_client.get_current_price(cand)
+                    if tick and tick.get("bid") is not None and tick.get("ask") is not None:
+                        break
                 if tick and tick.get("bid") is not None and tick.get("ask") is not None:
                     bid = float(tick["bid"])
                     ask = float(tick["ask"])
-                    diff = ask - bid
-                    eff_pip = 0.10 if clean_sym == "XAUUSD" else (1.0 if clean_sym == "BTCUSD" else pip_size)
-                    if eff_pip > 0:
-                        current_spread_pips = round(diff / eff_pip, 1)
+                    if not (math.isfinite(bid) and math.isfinite(ask) and bid > 0 and ask > 0 and ask >= bid):
+                        current_spread_pips = None
+                        last_price = None
+                        status = "invalid_quote"
+                        last_updated = clock.now().isoformat()
                     else:
-                        current_spread_pips = round(diff, 1)
-                    last_price = round((bid + ask) / 2, 5)
-                    last_updated = clock.now().isoformat()
-                    if current_spread_pips > typical_spread_pips * 3.5:
-                        status = "extreme"
-                    elif current_spread_pips > typical_spread_pips * 2.0:
-                        status = "elevated"
+                        diff = ask - bid
+                        eff_pip = 0.10 if clean_sym == "XAUUSD" else (1.0 if clean_sym == "BTCUSD" else pip_size)
+                        if eff_pip > 0:
+                            current_spread_pips = round(diff / eff_pip, 1)
+                        else:
+                            current_spread_pips = round(diff, 1)
+                        last_price = round((bid + ask) / 2, 5)
+                        last_updated = clock.now().isoformat()
+                        if current_spread_pips > typical_spread_pips * 3.5:
+                            status = "extreme"
+                        elif current_spread_pips > typical_spread_pips * 2.0:
+                            status = "elevated"
             except Exception as tick_err:
                 logger.debug(f"[{clean_sym}] Failed to fetch live tick spread: {tick_err}")
 
@@ -419,15 +434,32 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
     from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS
 
     clean_sym = symbol.strip().upper().replace("/", "")
+    candidates = candidate_symbol_aliases(clean_sym, args.get("symbol"))
     spec = DEFAULT_INSTRUMENTS.get(clean_sym)
-    pip_size = spec.pip_size if spec else (0.01 if "JPY" in clean_sym or "XAU" in clean_sym else 0.0001)
+    if spec is None:
+        for cand in candidates:
+            spec = DEFAULT_INSTRUMENTS.get(cand)
+            if spec is not None:
+                break
+    pip_size = (
+        spec.pip_size
+        if spec
+        else (0.01 if ("JPY" in clean_sym or "XAU" in clean_sym or clean_sym in ("DXY", "VIX")) else 0.0001)
+    )
 
-    # 1. Try fetching current live tick from MT5 if connected
+    # 1. Try fetching current live tick from MT5 if connected (with broker symbol alias fallback)
     tick = None
+    matched_sym = clean_sym
     try:
         client: Any = _runtime_port().get_broker_client(settings)
         if hasattr(client, "get_current_price"):
-            tick = await client.get_current_price(clean_sym)
+            for cand in candidates:
+                tick = await client.get_current_price(cand)
+                if tick and (
+                    tick.get("bid") is not None or tick.get("ask") is not None or tick.get("last") is not None
+                ):
+                    matched_sym = cand
+                    break
     except Exception as e:
         logger.debug(f"[{clean_sym}] MT5 get_current_price unavailable: {e}")
 
@@ -436,10 +468,75 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
         ask = float(tick["ask"]) if tick.get("ask") is not None else None
         last = float(tick["last"]) if tick.get("last") is not None else None
 
+        # Fail-Closed: Reject NaN/Inf or non-positive broker quote values immediately
+        raw_vals = [v for v in (bid, ask, last) if v is not None]
+        if any(not math.isfinite(v) or v <= 0 for v in raw_vals) or (bid is not None and ask is not None and ask < bid):
+            return {
+                "symbol": matched_sym,
+                "price": None,
+                "bid": None,
+                "ask": None,
+                "last_price": None,
+                "spread": None,
+                "spread_pips": None,
+                "pip_size": pip_size,
+                "timestamp": clock.now().isoformat(),
+                "source": "mt5",
+                "status": "invalid_quote",
+                "error": f"Invalid non-finite or non-positive market quote for {matched_sym} rejected (Fail-Closed).",
+            }
+
+        ts = tick.get("time")
+        ts_dt: datetime | None = None
+        if isinstance(ts, datetime):
+            ts_dt = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts
+        elif isinstance(ts, str) and ts.strip():
+            try:
+                parsed_ts = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+                ts_dt = parsed_ts.replace(tzinfo=timezone.utc) if parsed_ts.tzinfo is None else parsed_ts
+            except ValueError:
+                ts_dt = None
+
+        ts_str = ts_dt.isoformat() if ts_dt is not None else (str(ts) if ts else clock.now().isoformat())
+
+        # Fail-Closed: Reject explicitly stale quotes or stale live ticks when runtime trading settings active
+        max_stale_sec = float(
+            ((settings or {}).get("trading") or {}).get("risk", {}).get("max_quote_age_seconds", 300.0)
+        )
+        age_sec: float | None = None
+        if ts_dt is not None:
+            now_dt = clock.now()
+            now_utc = now_dt.replace(tzinfo=timezone.utc) if now_dt.tzinfo is None else now_dt
+            age_sec = (now_utc - ts_dt).total_seconds()
+        is_explicit_stale = bool(tick.get("is_stale"))
+        has_runtime_trading_cfg = isinstance(settings, dict) and bool(settings.get("trading"))
+        if is_explicit_stale or (
+            has_runtime_trading_cfg and age_sec is not None and max_stale_sec > 0 and age_sec > max_stale_sec
+        ):
+            return {
+                "symbol": matched_sym,
+                "price": None,
+                "bid": None,
+                "ask": None,
+                "last_price": None,
+                "spread": None,
+                "spread_pips": None,
+                "pip_size": pip_size,
+                "timestamp": ts_str,
+                "age_seconds": round(age_sec, 1) if age_sec is not None else None,
+                "is_stale": True,
+                "source": "mt5",
+                "status": "stale_quote",
+                "error": (
+                    f"Market quote for {matched_sym} is stale ({round(age_sec or 0.0, 1)}s old > "
+                    f"{int(max_stale_sec)}s limit); refusing to execute or quote stale price (Fail-Closed)."
+                ),
+            }
+
         if bid is not None and ask is not None:
             price = round((bid + ask) / 2, 5)
             spread = round(ask - bid, 5)
-            eff_pip = 0.10 if clean_sym == "XAUUSD" else (1.0 if clean_sym == "BTCUSD" else pip_size)
+            eff_pip = 0.10 if matched_sym == "XAUUSD" else (1.0 if matched_sym == "BTCUSD" else pip_size)
             spread_pips = round(spread / eff_pip, 1) if eff_pip > 0 else round(spread, 1)
         elif last is not None:
             price = last
@@ -450,15 +547,8 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
             spread = 0.0
             spread_pips = 0.0
 
-        ts = tick.get("time")
-        ts_str = (
-            ts.isoformat()
-            if ts is not None and hasattr(ts, "isoformat")
-            else (str(ts) if ts else clock.now().isoformat())
-        )
-
         return {
-            "symbol": clean_sym,
+            "symbol": matched_sym,
             "price": price,
             "bid": bid if bid is not None else price,
             "ask": ask if ask is not None else price,
@@ -471,18 +561,22 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
             "status": "success",
         }
 
-    # 2. Fallback to latest PriceOHLCV in DB
+    # 2. Fallback to latest PriceOHLCV in DB (with broker symbol alias fallback)
     latest_bar: Any = None
     if session:
         try:
             store = _market_store()
-            for tf in ["M15", "H1", "H4", "D1"]:
-                latest_bar = await store.get_latest_ohlcv_bar(
-                    symbol=clean_sym,
-                    timeframe=tf,
-                    until=clock.now(),
-                    tx=session,
-                )
+            for cand in candidates:
+                for tf in ["M15", "H1", "H4", "D1"]:
+                    latest_bar = await store.get_latest_ohlcv_bar(
+                        symbol=cand,
+                        timeframe=tf,
+                        until=clock.now(),
+                        tx=session,
+                    )
+                    if latest_bar:
+                        matched_sym = cand
+                        break
                 if latest_bar:
                     break
         except Exception as e:

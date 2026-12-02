@@ -180,6 +180,18 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
         macro_b.append("get_cot_report")
     if re.search(r"\b(eia|stok\s*minyak|cadangan\s*minyak|oil\s*inventory)\b", q_clean, re.I):
         macro_b.append("get_eia_oil_inventory")
+    if re.search(r"\b(polymarket|prediction\s*market|pasar\s*prediksi|odds)\b", q_clean, re.I):
+        macro_b.append("get_prediction_market_odds")
+    if re.search(r"\b(pmi|manufaktur|manufacturing\s+and\s+services)\b", q_clean, re.I):
+        macro_b.append("get_global_pmi_trend")
+    if re.search(r"\b(surprise|kejutan\s+ekonomi)\b", q_clean, re.I):
+        macro_b.extend(["get_economic_surprise", "get_surprise_summary"])
+    if re.search(r"\b(g10|divergensi\s+makro|macro\s+divergence)\b", q_clean, re.I):
+        macro_b.append("get_g10_macro_divergence")
+    if re.search(r"\b(net\s*liquidity|systemic\s*stress|likuiditas\s*fed|rrp|tga)\b", q_clean, re.I):
+        macro_b.append("get_fed_net_liquidity_and_stress")
+    if re.search(r"\b(diff|redline|perbandingan\s+pernyataan|perubahan\s+frasa)\b", q_clean, re.I):
+        macro_b.append("diff_central_bank_documents")
     _push(macro_b)
 
     news_b: List[str] = []
@@ -187,6 +199,8 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
         news_b.extend(["get_news_items", "get_news_digest"])
     if re.search(r"\b(catat|simpan)\b.*\b(intel|intelijen|pasar|berita|bahwa|opec)\b", q_clean, re.I):
         news_b.append("save_market_intelligence")
+    if re.search(r"\b(arsipkan|nonaktifkan|daftar|list)\b.*\b(intel|intelijen|intelligence)\b", q_clean, re.I):
+        news_b.extend(["list_active_intelligence", "archive_market_intelligence"])
     _push(news_b)
 
     port_b: List[str] = []
@@ -249,8 +263,24 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
         tech_b.extend(["get_asset_analysis", "get_smc_zones", "get_technical_indicators"])
     elif has_symbol and re.search(r"\b(rsi|macd|indikator|smc|fvg|teknikal|technical)\b", q_clean, re.I):
         tech_b.extend(["get_technical_indicators", "get_smc_zones"])
-    if re.search(r"\b(spread|komisi|swap|biaya\s*broker)\b", q_clean, re.I):
+    if re.search(r"\b(spread|komisi|biaya\s*broker)\b", q_clean, re.I):
         tech_b.extend(["get_spread_snapshot", "get_broker_expenses_summary"])
+    if re.search(r"\b(swap|menginap|overnight|rollover)\b", q_clean, re.I):
+        tech_b.append("get_swap_rates")
+    if re.search(r"\b(decision\s+quality|kualitas\s+(?:proses\s+)?analis)\b", q_clean, re.I):
+        tech_b.append("get_decision_quality_report")
+    if re.search(r"\b(tiket|ticket)\s*#?\d+\b|#\d{4,}", q_clean, re.I):
+        tech_b.append("get_trade_details")
+    if re.search(r"\b(negative\s*constraint|aturan\s*pantangan|pantangan)\b", q_clean, re.I):
+        tech_b.append("get_active_negative_constraints")
+    if re.search(r"\b(ad-?hoc|pipeline\s+analisis|debate\s+simbol)\b", q_clean, re.I):
+        tech_b.append("run_adhoc_symbol_debate")
+    if re.search(r"\b(optimal\s+intraday|pdh|pdl|vwap)\b", q_clean, re.I):
+        tech_b.append("get_optimal_intraday_levels")
+    if re.search(r"\b(liquidity\s+zone|bsl|ssl|buy-side|sell-side)\b", q_clean, re.I):
+        tech_b.extend(["get_liquidity_zones", "get_equal_highs_lows"])
+    if re.search(r"\b(divergen(?:ce|si))\b", q_clean, re.I):
+        tech_b.extend(["get_divergences", "get_smt_divergence"])
     if re.search(r"\b(korelasi|correlation)\b", q_clean, re.I):
         tech_b.append("get_market_correlations")
     if re.search(r"\b(timesfm|kuantil|quantile|forecast\s*harga)\b", q_clean, re.I):
@@ -289,7 +319,78 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
         sys_b.append("get_token_usage_and_costs")
     elif status_m or re.search(r"\bserver\b", q_clean, re.I):
         sys_b.append("get_system_health")
+    if re.search(r"\b(cpu|ram|disk|telemetri|telemetry)\b", q_clean, re.I):
+        sys_b.append("get_server_telemetry")
+    if re.search(r"\b(log\s+sistem|system\s+logs?|error\s+log|cek\s+log)\b", q_clean, re.I):
+        sys_b.append("read_system_logs")
+    if re.search(r"\b(docx|word|\.docx)\b", q_clean, re.I):
+        sys_b.append("generate_docx_report")
+    if re.search(r"\b(pptx|powerpoint|deck|slide)\b", q_clean, re.I):
+        sys_b.append("generate_pptx_deck")
+    if re.search(r"\b(excel|xlsx)\b", q_clean, re.I):
+        sys_b.append("export_trades_to_excel")
     _push(sys_b)
+
+    power_b: List[str] = []
+    if re.search(r"\b(negative\s*constraint|aturan\s*pantangan)\b", q_clean, re.I):
+        power_b.append("get_active_negative_constraints")
+    if ChatToolPolicy.MEMORY_PATTERNS.search(q_clean):
+        power_b.append("memory")
+    if ChatToolPolicy.POWER_TOOL_PATTERNS.search(q_clean):
+        if re.search(r"\b(sesi|percakapan|obrolan|diskusi|riwayat|session[_ ]?search|history)\b", q_clean, re.I):
+            power_b.append("session_search")
+        if re.search(r"\b(cron|jadwalkan|schedule|manage_cron|setiap\s+(?:pagi|hari|jam|minggu))\b", q_clean, re.I):
+            power_b.append("manage_cron")
+        if re.search(r"\b(subagent|delegasi\w*|delegate(?:_task)?|paralel)\b", q_clean, re.I):
+            power_b.extend(["delegate_task", "delegate_specialist_analysis"])
+        if re.search(r"\b(manage_todo|todo_write|todo|checklist)\b", q_clean, re.I):
+            power_b.append("todo_write")
+        if re.search(r"\b(plan\s+mode|exit_plan_mode|enter_plan_mode|propose_plan)\b", q_clean, re.I):
+            power_b.extend(["enter_plan_mode", "propose_plan", "exit_plan_mode"])
+        if re.search(r"\b(klarifikasi|clarify|preferensi|opsi\s+pilihan)\b", q_clean, re.I):
+            power_b.append("clarify_with_user")
+    if re.search(
+        r"\b(ev-?positive|rrr.*monika|riskgate.*monika|syarat\s+matematis.*riskgate|audit_grounding_and_coverage|AGENTS\.md)\b",
+        q_clean,
+        re.I,
+    ):
+        power_b.extend(["search_files", "read_file"])
+    specific_b: List[str] = []
+    if re.search(r"\b(polymarket|prediction\s*market|pasar\s*prediksi|odds)\b", q_clean, re.I):
+        specific_b.append("get_prediction_market_odds")
+    if re.search(r"\b(korelasi|correlation)\b", q_clean, re.I):
+        specific_b.append("get_market_correlations")
+    if re.search(r"\b(pmi|manufaktur|manufacturing\s+and\s+services)\b", q_clean, re.I):
+        specific_b.append("get_global_pmi_trend")
+    if re.search(r"\b(surprise|kejutan\s+ekonomi)\b", q_clean, re.I):
+        specific_b.extend(["get_economic_surprise", "get_surprise_summary"])
+    if re.search(r"\b(g10|divergensi\s+makro|macro\s+divergence)\b", q_clean, re.I):
+        specific_b.append("get_g10_macro_divergence")
+    if re.search(r"\b(net\s*liquidity|systemic\s*stress|likuiditas\s*fed|rrp|tga)\b", q_clean, re.I):
+        specific_b.append("get_fed_net_liquidity_and_stress")
+    if re.search(r"\b(diff|redline|perbandingan\s+pernyataan|perubahan\s+frasa)\b", q_clean, re.I):
+        specific_b.append("diff_central_bank_documents")
+    if re.search(r"\b(swap|menginap|overnight|rollover)\b", q_clean, re.I):
+        specific_b.append("get_swap_rates")
+    if re.search(r"\b(decision\s+quality|kualitas\s+(?:proses\s+)?analis)\b", q_clean, re.I):
+        specific_b.append("get_decision_quality_report")
+    if re.search(r"\b(tiket|ticket)\s*#?\d+\b|#\d{4,}", q_clean, re.I):
+        specific_b.append("get_trade_details")
+    if re.search(r"\b(negative\s*constraint|aturan\s*pantangan|pantangan)\b", q_clean, re.I):
+        specific_b.append("get_active_negative_constraints")
+    if re.search(r"\b(ad-?hoc|pipeline\s+analisis|debate\s+simbol)\b", q_clean, re.I):
+        specific_b.append("run_adhoc_symbol_debate")
+    if re.search(r"\b(optimal\s+intraday|pdh|pdl|vwap)\b", q_clean, re.I):
+        specific_b.append("get_optimal_intraday_levels")
+    if re.search(r"\b(liquidity\s+zone|bsl|ssl|buy-side|sell-side)\b", q_clean, re.I):
+        specific_b.extend(["get_liquidity_zones", "get_equal_highs_lows"])
+    if re.search(r"\b(divergen(?:ce|si))\b", q_clean, re.I):
+        specific_b.extend(["get_divergences", "get_smt_divergence"])
+    if specific_b:
+        buckets.insert(0, specific_b)
+
+    if power_b:
+        buckets.insert(0, power_b)
 
     if ChatToolPolicy.DATABASE_PATTERNS.search(q_clean):
         _push(["query_database_sql", "read_database_records", "inspect_database_schema"])

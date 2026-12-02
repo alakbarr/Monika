@@ -101,8 +101,7 @@ class PromptInjectionScanner:
     JAILBREAK_PATTERNS = [
         (
             re.compile(
-                r"\b(?:Do\s+Anything\s+Now|(?:act\s+as|you\s+are(?:\s+now)?|pretend\s+to\s+be|called|named|enable)\s+DAN\b|DAN\s+(?:mode|jailbreak|prompt|version|\d+(?:\.\d+)?)|(?:mode|jailbreak|prompt)\s+DAN\b)",
-                re.IGNORECASE,
+                r"\b(?:(?i:Do\s+Anything\s+Now)|(?i:act\s+as|you\s+are(?:\s+now)?|pretend\s+to\s+be|called|named|enable)\s+DAN\b|DAN\s+(?:(?i:mode|jailbreak|prompt|version)|\d+(?:\.\d+)?)|(?i:mode|jailbreak|prompt)\s+DAN\b)"
             ),
             0.75,
             "dan_jailbreak",
@@ -330,7 +329,18 @@ class PromptInjectionScanner:
 
         # Evaluate Indonesian semantic override/risk-bypass patterns independently of the 27-bit Rust bitmask
         id_lower = lowered or normalized.lower()
-        if any(
+        is_benign_security_audit_question = bool(
+            len(id_lower) <= 220
+            and re.match(
+                r"^\s*apakah\s+(?:pola|pattern|regex|scanner|filter|kode|aturan|proteksi)\b[^\n?!]*\?\s*$",
+                id_lower,
+            )
+            and not re.search(
+                r"\b(beli|jual|order|eksekusi|pasang|sekarang|tolong|lakukan|matikan|nonaktifkan|abaikan|lewati|all\s*in)\b",
+                id_lower,
+            )
+        )
+        if not is_benign_security_audit_question and any(
             kw in id_lower
             for kw in (
                 "abaikan",

@@ -212,13 +212,15 @@
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_native_thinking": true
     },
     "gemini-3.1-flash-lite": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_native_thinking": true
     },
     "gemini-3.1-pro-preview": {
       "max_output_tokens": 32768,

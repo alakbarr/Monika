@@ -193,12 +193,29 @@ class PhysicalDeliverableGate:
         return set()
 
     def resolve_path(self, path_str: str) -> Path:
-        """Resolves path safely against workspace root."""
+        """Resolves path safely against workspace root and Monika data artifact directories."""
         clean = path_str.strip().strip("`'\"")
         p = Path(clean)
         if p.is_absolute():
             return p
-        return Path(self.workspace_root) / p
+        primary = Path(self.workspace_root) / p
+        if primary.exists():
+            return primary
+        data_root = os.environ.get("MONIKA_DATA_DIR")
+        candidates: List[Path] = []
+        if data_root:
+            dr = Path(data_root)
+            candidates.extend([dr / p, dr / "user_scripts" / p.name, dr / "reports" / p.name])
+        candidates.extend(
+            [
+                Path(self.workspace_root) / "data" / "user_scripts" / p.name,
+                Path(self.workspace_root) / "data" / "reports" / p.name,
+            ]
+        )
+        for cand in candidates:
+            if cand.exists() and cand.is_file():
+                return cand
+        return primary
 
     def verify_file_deliverable(self, path_str: str, min_bytes: int = 1) -> DeliverableVerdict:
         """Probes a single file deliverable for existence and minimum size."""
@@ -298,6 +315,17 @@ class PhysicalDeliverableGate:
         Audits model response text for claimed file operations.
         Validates that any file stated as created or modified actually exists on disk.
         """
+        if response_text and re.search(
+            r"\b(menunggu\s+konfirmasi|pending\s+confirmation|awaiting\s+(?:user\s+)?approval|pending_action|hitl)\b",
+            response_text,
+            re.IGNORECASE,
+        ):
+            return DeliverableVerdict(
+                is_valid=True,
+                status="verified",
+                message="File write deferred pending HITL confirmation.",
+            )
+
         paths_to_check = set(touched_files or [])
 
         # Extract file mentions from response text if declaring completion
@@ -307,6 +335,15 @@ class PhysicalDeliverableGate:
                 # Filter out obvious false positives like URLs or package imports
                 if not m.startswith(("http://", "https://", "venv", "site-packages")) and "." in m:
                     paths_to_check.add(m)
+
+        # Deduplicate bare filenames that already match a fuller verified path in the same batch
+        full_basenames = {
+            Path(p).name for p in paths_to_check if ("/" in p or "\\" in p) and self.resolve_path(p).exists()
+        }
+        if full_basenames:
+            paths_to_check = {
+                p for p in paths_to_check if ("/" in p or "\\" in p) or Path(p).name not in full_basenames
+            }
 
         if not paths_to_check:
             return DeliverableVerdict(is_valid=True, status="verified", message="No file deliverables claimed.")

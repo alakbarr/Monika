@@ -18,11 +18,11 @@ from typing import Any, List, Tuple
 # Pre-compiled redaction patterns
 REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
     # Anthropic API Key
-    (re.compile(r"sk-ant-[a-zA-Z0-9_\-]{20,}"), "[REDACTED_ANTHROPIC_KEY]"),
+    (re.compile(r"(?<![A-Za-z0-9_])sk-ant-[a-zA-Z0-9_\-]{20,}"), "[REDACTED_ANTHROPIC_KEY]"),
     # DeepSeek API Key (32-hex character sk- format, prioritized before generic OpenAI)
-    (re.compile(r"sk-[a-f0-9]{32}"), "[REDACTED_DEEPSEEK_KEY]"),
+    (re.compile(r"(?<![A-Za-z0-9_])sk-[a-f0-9]{32}"), "[REDACTED_DEEPSEEK_KEY]"),
     # OpenAI API Key
-    (re.compile(r"sk-[a-zA-Z0-9_\-]{24,}"), "[REDACTED_OPENAI_KEY]"),
+    (re.compile(r"(?<![A-Za-z0-9_])sk-[a-zA-Z0-9_\-]{24,}"), "[REDACTED_OPENAI_KEY]"),
     # Google AI / Gemini API Key
     (re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "[REDACTED_GEMINI_KEY]"),
     # Groq API Key

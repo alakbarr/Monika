@@ -109,6 +109,7 @@ class GeminiRateLimiter:
     _waiters: ClassVar[dict[str, list[_QueueWaiter]]] = defaultdict(list)
     _waiter_seq: ClassVar[int] = 0
     _rr_cursors: ClassVar[dict[str, int]] = defaultdict(int)
+    _recent_error_mono: ClassVar[dict[tuple[str, str], float]] = {}
     _recent_zero_429s: ClassVar[dict[str, list[tuple[float, str, str]]]] = defaultdict(list)
     _last_shared_proj_warn: ClassVar[dict[str, float]] = {}
     _sent_quota_alerts: ClassVar[set[tuple[str, str, str]]] = set()
@@ -509,6 +510,7 @@ class GeminiRateLimiter:
             lease.released = True
             kt = (lease.canon_model, lease.key_id)
             cls._in_flight[kt] = max(0, cls._in_flight[kt] - 1)
+            cls._recent_error_mono.pop(kt, None)
             if actual_input_tokens > 0:
                 cls._tpm_leases[kt][lease.lease_id] = (lease.acquired_at_mono, int(actual_input_tokens))
             cls._schedule_state_save(immediate=False)
@@ -602,6 +604,8 @@ class GeminiRateLimiter:
             elif kind_val in ("tpm_exhausted", "rpm_exhausted", "server_overload", "stream_timeout", "network_error"):
                 cls._cooldowns_mono[kt] = max(cls._cooldowns_mono.get(kt, 0.0), now_mono + parsed.cooldown_seconds)
                 cls._cooldown_reasons[kt] = kind_val
+                if kind_val in ("tpm_exhausted", "rpm_exhausted"):
+                    cls._recent_error_mono[kt] = now_mono
                 if kind_val in ("tpm_exhausted", "rpm_exhausted") and parsed.quota_value and parsed.quota_value > 0:
                     q = get_model_quota(
                         lease.canon_model, tier="paid" if lease.is_paid else "free", key_id=lease.key_id
@@ -642,6 +646,7 @@ class GeminiRateLimiter:
             cls._model_qps_until.clear()
             cls._model_last_dispatch.clear()
             cls._recent_zero_429s.clear()
+            cls._recent_error_mono.clear()
             cls._rr_cursors.clear()
 
     @classmethod
@@ -659,6 +664,7 @@ class GeminiRateLimiter:
                 cls._model_last_dispatch,
                 cls._waiters,
                 cls._rr_cursors,
+                cls._recent_error_mono,
                 cls._recent_zero_429s,
                 cls._last_shared_proj_warn,
                 cls._sent_quota_alerts,

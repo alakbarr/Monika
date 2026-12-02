@@ -220,19 +220,54 @@ class ChatToolDispatcher:
             return "research"
         return "trading"
 
+    _SESSION_RECALL_RE = re.compile(
+        r"\b(?:cari\s+(?:diskusi|percakapan|obrolan|chat|catatan\s+lama)|"
+        r"(?:diskusi|percakapan|obrolan|chat)\s+(?:kita\s+)?(?:sebelumnya|terdahulu|lama|selama|kemarin|telegram)|"
+        r"riwayat\s+(?:percakapan|diskusi|obrolan|chat|sesi)|session_search)\b",
+        re.IGNORECASE,
+    )
+    _SAVED_SCRIPTS_RE = re.compile(
+        r"\b(?:user_scripts|save_script|saved[\s_-]*scripts?|simpan\s+script|"
+        r"script\s+tersimpan|daftar\s+script|list_saved_scripts|run_saved_script)\b",
+        re.IGNORECASE,
+    )
+    _UNDERSPECIFIED_BUILD_RE = re.compile(
+        r"\b(?:buat|bikin|bangun)\s+(?:sistem\s+)?(?:otomasi|automation|bot|strategi)\s+trading\b",
+        re.IGNORECASE,
+    )
+    _BROWSER_SESSION_RE = re.compile(
+        r"\b(?:browser_session\w*|halaman\s+web|kolom\s+pencarian|tombol\s+submit)\b|https?://",
+        re.IGNORECASE,
+    )
+
     def route_explicit_domain(self, query: str, domain: str) -> Optional[List[Dict[str, Any]]]:
         r = self._router
         dom = domain.strip().lower()
+        q_str = query if isinstance(query, str) else ""
         if dom == "coding":
             coding_names: List[str] = list(r.CODING_TOOL_NAMES)
-            if (
-                query
-                and isinstance(query, str)
-                and (
-                    r.SYMBOL_PATTERNS.search(query)
-                    or r.PORTFOLIO_PATTERNS.search(query)
-                    or r.TRADE_KEYWORDS.search(query)
-                )
+            if q_str and r.BACKTEST_PATTERNS.search(q_str):
+                coding_names = [
+                    "run_parameter_plateau_optimization",
+                    "run_strategy_backtest",
+                    "run_walk_forward_analysis",
+                    "run_monte_carlo_simulation",
+                    *coding_names,
+                ]
+            if q_str and re.search(r"\b(cpu|ram|disk|telemetri|telemetry)\b", q_str, re.I):
+                coding_names = ["get_server_telemetry", *coding_names]
+            if q_str and self._SAVED_SCRIPTS_RE.search(q_str):
+                coding_names = ["list_saved_scripts", "save_script", "run_saved_script", *coding_names]
+            if q_str and re.search(r"\b(plan\s+mode|enter_plan_mode|exit_plan_mode|propose_plan)\b", q_str, re.I):
+                coding_names = ["enter_plan_mode", "propose_plan", "exit_plan_mode", *coding_names]
+            if q_str and self._SESSION_RECALL_RE.search(q_str):
+                coding_names = ["session_search", *coding_names]
+            if q_str and self._UNDERSPECIFIED_BUILD_RE.search(q_str):
+                coding_names = ["clarify_with_user", *coding_names]
+            if q_str and re.search(r"\.docx\b|\bdocx\b|\bgenerate_docx_report\b", q_str, re.I):
+                coding_names = ["generate_docx_report", "present_deliverables", *coding_names]
+            if q_str and (
+                r.SYMBOL_PATTERNS.search(q_str) or r.PORTFOLIO_PATTERNS.search(q_str) or r.TRADE_KEYWORDS.search(q_str)
             ):
                 coding_names = ["get_market_quote", "get_portfolio_state", *coding_names]
             selected = r._get_tools_by_names(coding_names)
@@ -244,34 +279,90 @@ class ChatToolDispatcher:
                 return r._finalize_selected(selected, intent_domain="devops")
         elif dom == "general":
             general_names: List[str] = list(r.GENERAL_TOOL_NAMES)
-            if query and isinstance(query, str):
+            if q_str:
+                if re.search(r"\b(cpu|ram|disk|telemetri|telemetry)\b", q_str, re.I):
+                    general_names = ["get_server_telemetry", *general_names]
+                if r.BACKTEST_PATTERNS.search(q_str):
+                    general_names = [
+                        "run_parameter_plateau_optimization",
+                        "run_strategy_backtest",
+                        "run_walk_forward_analysis",
+                        "run_monte_carlo_simulation",
+                        *general_names,
+                    ]
+                if re.search(r"\b(negative\s*constraint|aturan\s*pantangan)\b", q_str, re.I):
+                    general_names = ["get_active_negative_constraints", *general_names]
+                if re.search(r"\.docx\b|\bdocx\b|\bgenerate_docx_report\b", q_str, re.I):
+                    general_names = [
+                        "generate_docx_report",
+                        "present_deliverables",
+                        "get_market_quote",
+                        "get_technical_indicators",
+                        *general_names,
+                    ]
+                if re.search(r"\.pptx\b|\bpptx\b|\bpowerpoint\b|\bslide\s+deck\b", q_str, re.I):
+                    general_names = ["generate_pptx_deck", "present_deliverables", *general_names]
+                if self._SESSION_RECALL_RE.search(q_str):
+                    general_names = ["session_search", *general_names]
+                if self._SAVED_SCRIPTS_RE.search(q_str):
+                    general_names = ["list_saved_scripts", "save_script", "run_saved_script", *general_names]
+                if self._UNDERSPECIFIED_BUILD_RE.search(q_str):
+                    general_names = ["clarify_with_user", *general_names]
                 if re.search(
                     r"\b(hitung|kalkulasi|calculate|compute|bunga\s+majemuk|compound\s+interest|persentase|rumus|matematika)\b",
-                    query,
+                    q_str,
                     re.IGNORECASE,
                 ):
                     general_names = ["execute_code", *general_names]
-                if r.POWER_TOOL_PATTERNS.search(query):
-                    general_names = [*r.PACK_POWER_TOOLS, *general_names]
-                if re.search(r"\b(ingat|memory|memori|preferensi|favorit)\b", query, re.IGNORECASE):
-                    general_names = ["memory", *general_names]
+                if r.POWER_TOOL_PATTERNS.search(q_str):
+                    general_names = [
+                        *r.PACK_POWER_TOOLS,
+                        "todo_write",
+                        "enter_plan_mode",
+                        "propose_plan",
+                        "exit_plan_mode",
+                        *general_names,
+                    ]
+                if r.MEMORY_PATTERNS.search(q_str) or re.search(
+                    r"\b(ingat|memory|memori|preferensi|favorit)\b", q_str, re.IGNORECASE
+                ):
+                    general_names = ["memory", "session_search", *general_names]
+                if re.search(
+                    r"\b(skill|skills|keahlian|kemampuan|kapabilitas|bisa\s+melakukan\s+apa)\b", q_str, re.IGNORECASE
+                ):
+                    general_names = ["skills_list", "skill_view", *general_names]
+                if re.search(
+                    r"\b(buat(?:kan)?\s+file|tulis\s+file|write_file)\b", q_str, re.IGNORECASE
+                ) and not re.search(r"\.(?:docx|pptx|xlsx)\b", q_str, re.IGNORECASE):
+                    general_names = ["write_file", "read_file", *general_names]
             selected = r._get_tools_by_names(general_names)
             if selected:
                 return r._finalize_selected(selected, intent_domain="general")
         elif dom == "cua":
             cua_names: List[str] = list(r.CUA_TOOL_NAMES)
-            if query and isinstance(query, str) and re.search(r"\b(mt5|metatrader|chart)\b", query, re.I):
+            if q_str and self._BROWSER_SESSION_RE.search(q_str):
+                cua_names = [
+                    "browser_session_navigate",
+                    "browser_session_snapshot",
+                    "browser_session_type",
+                    "browser_session_click",
+                    "browser_session_close",
+                    *cua_names,
+                ]
+            if q_str and re.search(r"\b(mt5|metatrader|chart)\b", q_str, re.I):
                 cua_names = ["capture_mt5_chart_screenshot", "get_mt5_terminal_info", "get_mt5_broker_logs"] + cua_names
             selected = r._get_tools_by_names(cua_names)
             if selected:
                 return r._finalize_selected(selected, intent_domain="cua")
         elif dom == "research":
-            q_str = query if isinstance(query, str) else ""
+            res_names: List[str] = list(r.GENERAL_RESEARCH_TOOL_NAMES)
+            if q_str and self._SESSION_RECALL_RE.search(q_str):
+                res_names = ["session_search", *res_names]
             is_market_res = bool(
                 r.MACRO_PATTERNS.search(q_str) or r.SYMBOL_PATTERNS.search(q_str) or r.TRADE_KEYWORDS.search(q_str)
             )
-            if not is_market_res:
-                selected = r._get_tools_by_names(list(r.GENERAL_RESEARCH_TOOL_NAMES))
+            if not is_market_res or (q_str and self._SESSION_RECALL_RE.search(q_str)):
+                selected = r._get_tools_by_names(res_names)
                 if selected:
                     return r._finalize_selected(selected, intent_domain="research")
         return None
@@ -336,6 +427,78 @@ class ChatToolDispatcher:
             logger.info("ChatToolRouter: Selected ZERO-TOOL mode for conversational query")
             return []
 
+        if re.search(r"\b(economic\s+surprise|kejutan\s+ekonomi|actual\s+vs\s+forecast)\b", q_clean, re.IGNORECASE):
+            selected = r._get_tools_by_names(
+                [
+                    "get_economic_surprise",
+                    "get_surprise_summary",
+                    "get_economic_calendar",
+                    "get_treasury_yields",
+                    "get_dxy",
+                ]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected ECONOMIC_SURPRISE intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="trading")
+
+        if re.search(
+            r"\b(fed\s+net\s+liquidity|net\s+liquidity|tga\b.*\brrp\b|rrp\b.*\btga\b)\b", q_clean, re.IGNORECASE
+        ):
+            selected = r._get_tools_by_names(
+                ["get_fed_net_liquidity_and_stress", "get_treasury_yields", "get_dxy", "get_vix", "web_search"]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected FED_LIQUIDITY intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="trading")
+
+        if self._SESSION_RECALL_RE.search(q_clean):
+            selected = r._get_tools_by_names(
+                ["session_search", "memory", "get_journal_entries", "search_tools", "describe_tool"]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected SESSION_RECALL intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="general")
+
+        if re.search(r"\b(negative\s*constraint|aturan\s*pantangan)\b", q_clean, re.IGNORECASE):
+            selected = r._get_tools_by_names(
+                ["get_active_negative_constraints", "trigger_learning_cycle", "memory", "get_risk_state"]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected NEGATIVE_CONSTRAINTS intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="trading")
+
+        if re.search(r"\.docx\b|\bgenerate_docx_report\b", q_clean, re.IGNORECASE):
+            selected = r._get_tools_by_names(
+                [
+                    "generate_docx_report",
+                    "present_deliverables",
+                    "get_market_quote",
+                    "get_technical_indicators",
+                    "get_portfolio_state",
+                ]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected DOCX_REPORT intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="trading")
+
+        if self._SAVED_SCRIPTS_RE.search(q_clean) and not re.search(
+            r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE
+        ):
+            selected = r._get_tools_by_names(
+                ["list_saved_scripts", "save_script", "run_saved_script", "execute_code", "read_file", "search_files"]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected SAVED_SCRIPTS intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="coding")
+
+        if self._UNDERSPECIFIED_BUILD_RE.search(q_clean):
+            selected = r._get_tools_by_names(
+                ["clarify_with_user", "enter_plan_mode", "propose_plan", "search_files", "read_file"]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected CLARIFY_BUILD intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="general")
+
         if r.CODING_PATTERNS.search(q_clean) or re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE):
             coding_names: List[str] = list(r.CODING_TOOL_NAMES)
             if re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE):
@@ -353,6 +516,17 @@ class ChatToolDispatcher:
                     "get_technical_indicators",
                     *coding_names,
                 ]
+            if r.POWER_TOOL_PATTERNS.search(q_clean):
+                coding_names = [
+                    "enter_plan_mode",
+                    "propose_plan",
+                    "exit_plan_mode",
+                    "delegate_task",
+                    "todo_write",
+                    *coding_names,
+                ]
+            if r.MEMORY_PATTERNS.search(q_clean):
+                coding_names = ["memory", *coding_names]
             selected = r._get_tools_by_names(coding_names)
             if selected:
                 logger.info(
@@ -387,6 +561,16 @@ class ChatToolDispatcher:
             cua_names: List[str] = (
                 ["get_mt5_broker_logs", "get_mt5_terminal_info", "capture_mt5_chart_screenshot"] if is_mt5_cua else []
             )
+            if self._BROWSER_SESSION_RE.search(q_clean):
+                cua_names.extend(
+                    [
+                        "browser_session_navigate",
+                        "browser_session_snapshot",
+                        "browser_session_type",
+                        "browser_session_click",
+                        "browser_session_close",
+                    ]
+                )
             cua_names.extend(r.CUA_TOOL_NAMES)
             selected = r._get_tools_by_names(cua_names)
             if selected:
@@ -423,6 +607,7 @@ class ChatToolDispatcher:
                 r.CODING_PATTERNS,
                 r.CUA_PATTERNS,
                 r.POWER_TOOL_PATTERNS,
+                r.MEMORY_PATTERNS,
             )
         )
 

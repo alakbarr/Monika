@@ -435,8 +435,12 @@ PROPOSE_ACTION = _tool(
             "type": "string",
             "description": "Explanation for why you are proposing this action.",
         },
+        "description": {
+            "type": "string",
+            "description": "Optional human-readable summary of the proposed action (alias for reason).",
+        },
     },
-    required=["action_type", "params", "reason"],
+    required=["action_type", "params"],
 )
 
 

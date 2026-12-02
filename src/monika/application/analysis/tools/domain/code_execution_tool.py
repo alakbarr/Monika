@@ -135,8 +135,17 @@ async def handle_execute_code(
 
 
 from pathlib import Path
+import os
 
-_SCRIPTS_DIR = Path("data/user_scripts")
+_DEFAULT_SCRIPTS_DIR = Path("data/user_scripts")
+_SCRIPTS_DIR = _DEFAULT_SCRIPTS_DIR
+
+
+def _get_scripts_dir() -> Path:
+    if _SCRIPTS_DIR != _DEFAULT_SCRIPTS_DIR:
+        return _SCRIPTS_DIR
+    data_root = os.environ.get("MONIKA_DATA_DIR")
+    return (Path(data_root) / "user_scripts") if data_root else _SCRIPTS_DIR
 
 
 class SaveScriptInput(BaseModel):
@@ -157,7 +166,7 @@ def _resolve_safe_script_path(raw_name: str) -> Path:
         clean_name += ".py"
     if Path(clean_name).name != clean_name:
         raise ValueError(f"Invalid script name '{raw_name}': must be a flat filename.")
-    scripts_root = _SCRIPTS_DIR.resolve()
+    scripts_root = _get_scripts_dir().resolve()
     resolved = (scripts_root / clean_name).resolve()
     if not resolved.is_relative_to(scripts_root):
         raise ValueError(f"Path traversal blocked: '{raw_name}' escapes scripts directory.")
@@ -180,7 +189,7 @@ async def handle_save_script(params: Any, context: Optional[Any] = None) -> Dict
         p_code = getattr(params, "code", "")
         p_desc = getattr(params, "description", None)
 
-    _SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+    _get_scripts_dir().mkdir(parents=True, exist_ok=True)
     try:
         file_path = _resolve_safe_script_path(str(p_name))
     except ValueError as err:
@@ -209,9 +218,10 @@ class ListSavedScriptsInput(BaseModel):
 )
 async def handle_list_saved_scripts(params: Any = None, context: Optional[Any] = None) -> Dict[str, Any]:
     """List all saved Python scripts stored in data/user_scripts/."""
-    _SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+    scripts_dir = _get_scripts_dir()
+    scripts_dir.mkdir(parents=True, exist_ok=True)
     scripts = []
-    for f in _SCRIPTS_DIR.glob("*.py"):
+    for f in scripts_dir.glob("*.py"):
         try:
             stat = f.stat()
             first_few = (await asyncio.to_thread(f.read_text, encoding="utf-8")).splitlines()[:3]

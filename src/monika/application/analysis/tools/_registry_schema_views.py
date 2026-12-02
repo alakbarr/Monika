@@ -25,6 +25,78 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("TradingAgent.Tools.UnifiedRegistry")
 
+_CANONICAL_DEF_INDEX: Optional[Dict[str, Dict[str, Any]]] = None
+
+
+def _get_canonical_definition_index() -> Dict[str, Dict[str, Any]]:
+    """Build a circular-import-safe index of tool schemas from pure definition submodules."""
+    global _CANONICAL_DEF_INDEX
+    if _CANONICAL_DEF_INDEX is not None:
+        return _CANONICAL_DEF_INDEX
+    from monika.application.analysis.tools.definitions import (
+        files as _def_files,
+        intelligence as _def_intelligence,
+        macro as _def_macro,
+        market as _def_market,
+        smc as _def_smc,
+        system as _def_system,
+        trading as _def_trading,
+    )
+
+    index: Dict[str, Dict[str, Any]] = {}
+    for mod in (_def_macro, _def_market, _def_smc, _def_trading, _def_intelligence, _def_system, _def_files):
+        for val in vars(mod).values():
+            if isinstance(val, dict) and isinstance(val.get("name"), str) and val["name"].strip():
+                tname = val["name"].strip()
+                existing = index.get(tname)
+                has_desc = bool(str(val.get("description") or "").strip())
+                if existing is None or (has_desc and not str(existing.get("description") or "").strip()):
+                    index[tname] = val
+    _CANONICAL_DEF_INDEX = index
+    return index
+
+
+def _enrich_description_and_schema(
+    canonical: str,
+    desc: str,
+    params_schema: Optional[Dict[str, Any]],
+    handler_obj: Any = None,
+) -> tuple[str, Dict[str, Any]]:
+    """Fill missing description or JSON schema from canonical pure definitions or handler docstrings."""
+    clean_desc = (desc or "").strip()
+    schema: Dict[str, Any] = dict(params_schema) if isinstance(params_schema, dict) else {}
+    has_props = isinstance(schema.get("properties"), dict) and bool(schema.get("properties"))
+
+    if not clean_desc or not has_props:
+        td = _get_canonical_definition_index().get(canonical)
+        if isinstance(td, dict):
+            if not clean_desc and isinstance(td.get("description"), str) and td["description"].strip():
+                clean_desc = td["description"].strip()
+            if not has_props:
+                td_schema = td.get("input_schema") or td.get("parameters")
+                if isinstance(td_schema, dict) and td_schema:
+                    schema = dict(td_schema)
+                    has_props = isinstance(schema.get("properties"), dict) and bool(schema.get("properties"))
+
+    if not clean_desc and handler_obj is not None:
+        mod_name = getattr(handler_obj, "__module__", None) or getattr(type(handler_obj), "__module__", None)
+        if isinstance(mod_name, str) and mod_name:
+            try:
+                import sys
+
+                mod = sys.modules.get(mod_name)
+                if mod is not None:
+                    fn = getattr(mod, f"handle_{canonical}", None) or getattr(mod, canonical, None)
+                    fn_doc = inspect.getdoc(fn) if fn is not None else None
+                    if fn_doc:
+                        clean_desc = fn_doc.splitlines()[0].strip()
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+
+    if not clean_desc:
+        clean_desc = f"Execute Monika tool '{canonical.replace('_', ' ')}'."
+    return clean_desc, schema
+
 
 def run_security_interceptors_impl(name: str, arguments: Dict[str, Any]) -> None:
     """
@@ -219,6 +291,12 @@ def register_tool_entry(
         description = (input_model.__doc__ or "").strip()
     if not description and hasattr(handler, "__doc__") and handler.__doc__:
         description = handler.__doc__.strip()
+    if not description or (
+        input_model is None and not (isinstance(parameters_schema, dict) and parameters_schema.get("properties"))
+    ):
+        description, enriched_schema = _enrich_description_and_schema(name, description, parameters_schema, handler)
+        if input_model is None and enriched_schema:
+            parameters_schema = enriched_schema
 
     entry = _ur.ToolEntry(
         name=name,
@@ -336,7 +414,8 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                     canonical,
                     reason="missing callable handler on default_tool_registry entry",
                 )
-            params_schema = getattr(def_tool, "parameters", {})
+            params_schema = getattr(def_tool, "parameters", {}) or {}
+            desc, params_schema = _enrich_description_and_schema(canonical, desc, params_schema, raw_handler)
             cat = getattr(def_tool, "category", None) or getattr(def_tool, "toolset", "TRADING")
             entry = _ur.ToolEntry(
                 name=canonical,

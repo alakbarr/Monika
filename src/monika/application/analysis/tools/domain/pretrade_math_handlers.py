@@ -23,9 +23,9 @@ class ExecutionToolHandlers:
 
     async def calculate_position_size(
         self,
-        symbol: str,
-        entry_price: float,
-        stop_loss: float,
+        symbol: str = "",
+        entry_price: float = 0.0,
+        stop_loss: float = 0.0,
         risk_pct: float = 1.0,
         session: Optional[Any] = None,
         **kwargs,
@@ -34,6 +34,35 @@ class ExecutionToolHandlers:
         Deterministic position sizing implementation.
         Computes exact lot size based on account balance and risk formula.
         """
+        import math
+
+        clean_sym = str(symbol or "").strip().upper().replace("/", "")
+        if not clean_sym:
+            return {
+                "status": "error",
+                "error": "CALCULATION_REJECTED: Required 'symbol' parameter is missing (Fail-Closed).",
+                "lots": 0.0,
+                "risk_amount": 0.0,
+                "units": 0,
+            }
+        if (
+            not math.isfinite(float(entry_price))
+            or float(entry_price) <= 0
+            or not math.isfinite(float(stop_loss))
+            or float(stop_loss) <= 0
+            or not math.isfinite(float(risk_pct))
+            or float(risk_pct) <= 0
+        ):
+            return {
+                "status": "error",
+                "error": (
+                    "CALCULATION_REJECTED: entry_price, stop_loss, and risk_pct must all be strictly "
+                    "positive finite numbers (Fail-Closed)."
+                ),
+                "lots": 0.0,
+                "risk_amount": 0.0,
+                "units": 0,
+            }
         from monika.application.bootstrap import resolve_shared_position_sizer
         from monika.domain.risk.position_sizing import calculate_lot_size
 
@@ -47,7 +76,7 @@ class ExecutionToolHandlers:
             kwargs["position_sizer"] = resolve_shared_position_sizer(settings=self.settings, mt5_client=mt5)
 
         return await calculate_lot_size(
-            symbol=symbol,
+            symbol=clean_sym,
             entry_price=entry_price,
             stop_loss=stop_loss,
             risk_pct=risk_pct,

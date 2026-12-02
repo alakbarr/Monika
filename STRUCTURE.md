@@ -97,6 +97,7 @@ Monika/
 │       │   │   ├── agent_loop.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── chat_compaction.py
+│       │   │   ├── chat_intent_fusion.py
 │       │   │   ├── chat_tool_dispatcher.py
 │       │   │   ├── chat_tool_domain_router.py
 │       │   │   ├── chat_tool_policy.py
@@ -2787,6 +2788,7 @@ Monika/
 │   │   │   │   │   ├── test_chat_tool_router_semantic.py
 │   │   │   │   │   ├── test_chat_tool_router_stress.py
 │   │   │   │   │   ├── test_progressive_tools.py
+│   │   │   │   │   ├── test_unified_intent_router_42_scenarios.py
 │   │   │   │   │   └── test_wave3c2b_router_full.py
 │   │   │   │   ├── error_classifier/
 │   │   │   │   │   └── test_core_and_error_taxonomy.py
@@ -2823,6 +2825,7 @@ Monika/
 │   │   │   │   │   ├── test_spill_and_warm_compaction.py
 │   │   │   │   │   ├── test_stage2_react_deadlock_prevention.py
 │   │   │   │   │   ├── test_stall_guard.py
+│   │   │   │   │   ├── test_stall_guard_and_final_synthesis.py
 │   │   │   │   │   ├── test_structured_context_engine.py
 │   │   │   │   │   ├── test_subagents_taskboard_plan_cron_skills.py
 │   │   │   │   │   ├── test_tool_batch_and_repair.py
@@ -3704,6 +3707,7 @@ Monika/
 │   │   │   │   ├── test_partial_fill_and_slippage.py
 │   │   │   │   ├── test_per_asset_stage.py
 │   │   │   │   ├── test_point_in_time_full_mode.py
+│   │   │   │   ├── test_postgres_savepoint_isolation.py
 │   │   │   │   ├── test_real_concurrency_locking.py
 │   │   │   │   ├── test_reflector_alpha.py
 │   │   │   │   ├── test_report_generator_daily_sharpe_sortino.py
@@ -4056,6 +4060,7 @@ Monika/
 │   │   ├── cognitive_chat_unified_architecture.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
+│   │   ├── decision_intent_routing_and_pg_savepoint.md
 │   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
 │   │   ├── gemini_decision_qps_burst_hardening.md
@@ -4182,4 +4187,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3709
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3714

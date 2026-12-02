@@ -178,14 +178,18 @@ class MarketDataService:
         c = container or get_container()
         mt5_client = c.get("mt5_client")
 
-        # 1. Try MT5
-        if mt5_client:
-            try:
-                rates = await mt5_client.get_rates(symbol=sym, timeframe=timeframe, count=count)
-                if rates and len(rates) > 0:
-                    return rates
-            except Exception as e:
-                logger.debug(f"[MarketDataService] MT5 fetch failed for {sym}: {e}")
+        # 1. Try MT5 (fail closed if broker client explicitly reports disconnected/offline)
+        broker_disconnected = False
+        if mt5_client is not None:
+            if getattr(mt5_client, "connected", True) is False:
+                broker_disconnected = True
+            else:
+                try:
+                    rates = await mt5_client.get_rates(symbol=sym, timeframe=timeframe, count=count)
+                    if rates and len(rates) > 0:
+                        return rates
+                except Exception as e:
+                    logger.debug(f"[MarketDataService] MT5 fetch failed for {sym}: {e}")
 
         # 2. Try Database Cache
         if session:
@@ -208,6 +212,13 @@ class MarketDataService:
                     ]
             except Exception as db_err:
                 logger.debug(f"[MarketDataService] DB fetch failed for {sym}: {db_err}")
+
+        # Fail-Closed: Never silently fall back to delayed external yfinance quotes when broker is explicitly offline
+        if broker_disconnected:
+            logger.warning(
+                f"[MarketDataService] Broker explicitly disconnected for {sym} and DB cache empty; failing closed (no yfinance fallback)."
+            )
+            return []
 
         # 3. Try yfinance fallback (runs in executor to avoid blocking event loop)
         try:
