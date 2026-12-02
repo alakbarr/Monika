@@ -883,10 +883,15 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
             res_live = await liq_live.fetch_and_store_liquidity(record_date=sim_now + timedelta(days=1))
             assert res_live["status"] == "available"
 
+            from monika.infrastructure.data_ingestion.sources._fred_client import FREDClientCoordinator
+            from monika.infrastructure.llm.rate_limiting import http_retry as _http_retry
+
+            mp.setattr(_http_retry.asyncio, "sleep", lambda _s: _ret(None))
+            FREDClientCoordinator.get_instance().configure(min_interval_seconds=0.0)
             sess_bad = _AsyncHttpSession(
                 {
                     "WALCL": [_AsyncHttpResp(200, {"observations": [{"value": "bad"}]})],
-                    "WTREGEN": [_AsyncHttpResp(500, {})],
+                    "WTREGEN": [_AsyncHttpResp(500, {}) for _ in range(4)],
                     "RRPONTSYD": [_AsyncHttpResp(200, {"observations": []})],
                 }
             )
@@ -895,6 +900,8 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
                 lambda: SimpleNamespace(get_public_session=lambda: _ret(sess_bad)),
             )
             assert (await liq_live.fetch_and_store_liquidity())["status"] == "unavailable"
+            _http_retry._CIRCUIT_BREAKER.clear()
+            _http_retry._CIRCUIT_BREAKER_FAILURES.clear()
 
             mp.setattr(
                 "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
@@ -921,10 +928,15 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
             )
             assert len(await ls.fetch_and_store_surveys(period="2026-10")) == 1
 
+            from monika.infrastructure.data_ingestion.sources._fred_client import FREDClientCoordinator
+            from monika.infrastructure.llm.rate_limiting import http_retry as _http_retry
+
+            mp.setattr(_http_retry.asyncio, "sleep", lambda _s: _ret(None))
+            FREDClientCoordinator.get_instance().configure(min_interval_seconds=0.0)
             sess_ls_err = _AsyncHttpSession(
                 {
                     "UMCSENT": [_AsyncHttpResp(500, exc=RuntimeError("um err"))],
-                    "MICH": [_AsyncHttpResp(500, {})],
+                    "MICH": [_AsyncHttpResp(500, {}) for _ in range(4)],
                 }
             )
             mp.setattr(
@@ -932,6 +944,8 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
                 lambda: SimpleNamespace(get_public_session=lambda: _ret(sess_ls_err)),
             )
             assert await ls.fetch_and_store_surveys(period="2026-09") == []
+            _http_retry._CIRCUIT_BREAKER.clear()
+            _http_retry._CIRCUIT_BREAKER_FAILURES.clear()
 
             mp.setattr(
                 "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
@@ -1105,11 +1119,18 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
 
         # Credit & money market
         with monkeypatch.context() as mp:
+            from monika.infrastructure.data_ingestion.sources._fred_client import FREDClientCoordinator
+            from monika.infrastructure.llm.rate_limiting import http_retry as _http_retry
+
+            mp.setattr(_http_retry.asyncio, "sleep", lambda _s: _ret(None))
             cm_sess = _AsyncHttpSession(
                 {
                     "BAMLH0A0HYM2": [
                         _AsyncHttpResp(200, {"observations": [{"value": "4.80"}]}),
                         _AsyncHttpResp(200, {"observations": [{"value": "bad"}]}),
+                        _AsyncHttpResp(500),
+                        _AsyncHttpResp(500),
+                        _AsyncHttpResp(500),
                         _AsyncHttpResp(500),
                         _AsyncHttpResp(200, {"observations": []}),
                     ],
@@ -1125,10 +1146,16 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
                 "get_instance",
                 lambda: SimpleNamespace(get_public_session=lambda: _ret(cm_sess)),
             )
+            FREDClientCoordinator.reset()
+            FREDClientCoordinator.get_instance().configure(min_interval_seconds=0.0)
             cm1 = await ms.fetch_and_store_credit_and_money_market(record_date=sim_now - timedelta(days=1))
             assert len(cm1) == 2 and cm1[0]["regime"] == "STRESS"
+            FREDClientCoordinator.reset()
+            FREDClientCoordinator.get_instance().configure(min_interval_seconds=0.0)
             assert await ms.fetch_and_store_credit_and_money_market() == []
             # HY 500 with sofr_override (221->231, 231->248), then empty observations on both (224->231, 239->248)
+            FREDClientCoordinator.reset()
+            FREDClientCoordinator.get_instance().configure(min_interval_seconds=0.0)
             assert (
                 len(
                     await ms.fetch_and_store_credit_and_money_market(
@@ -1137,7 +1164,11 @@ async def test_fed_liquidity_leading_survey_and_market_stress_full_coverage(
                 )
                 == 1
             )
+            FREDClientCoordinator.reset()
+            FREDClientCoordinator.get_instance().configure(min_interval_seconds=0.0)
             assert await ms.fetch_and_store_credit_and_money_market() == []
+            _http_retry._CIRCUIT_BREAKER.clear()
+            _http_retry._CIRCUIT_BREAKER_FAILURES.clear()
 
             mp.setattr(
                 market_stress_auction_fetcher.HttpClientFactory,

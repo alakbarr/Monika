@@ -836,14 +836,19 @@ async def test_vix_mt5_and_vix_yfinance_full_coverage(db_session, monkeypatch: p
         assert await vix_nokey._fetch_fred() is None
         mp.setattr(vix_yfinance, "fetch_with_retry", lambda *a, **kw: _ret(None))
         assert await vix._fetch_fred() is None
+        from monika.infrastructure.data_ingestion.sources._fred_client import FREDClientCoordinator
+
+        FREDClientCoordinator.reset()
         mp.setattr(
             vix_yfinance,
             "fetch_with_retry",
             lambda *a, **kw: _ret({"observations": [{"date": "2026-11-18", "value": "bad"}]}),
         )
         assert await vix._fetch_fred() is None
+        FREDClientCoordinator.reset()
         mp.setattr(vix_yfinance, "fetch_with_retry", lambda *a, **kw: _ret(fred_json))
         assert await vix._fetch_fred() is not None
+        FREDClientCoordinator.reset()
         mp.setattr(vix_yfinance, "fetch_with_retry", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("fred err")))
         assert await vix._fetch_fred() is None
 
