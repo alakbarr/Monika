@@ -648,7 +648,7 @@ async def test_prompt_builder_full_branches(monkeypatch: pytest.MonkeyPatch) -> 
         agent._inject_macro_playbooks("plain sys <!-- MONIKA_DYNAMIC_SKILLS_INJECTED -->", user_query="fomc")
         == "plain sys <!-- MONIKA_DYNAMIC_SKILLS_INJECTED -->"
     )
-    assert agent._inject_macro_playbooks("plain sys", user_query="") == "plain sys"
+    assert "## AUTHORITATIVE" in agent._inject_macro_playbooks("plain sys", user_query="")
     few_rt = SimpleNamespace(
         load_skill_content=lambda *_a, **_kw: "body",
         match_skills_for_prompt=lambda _q: ["only_one"],

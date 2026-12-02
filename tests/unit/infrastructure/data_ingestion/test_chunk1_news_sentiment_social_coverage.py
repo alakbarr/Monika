@@ -1161,6 +1161,9 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
             assert "error" in corrupt_res
 
         # 3. MyFxBookSentimentFetcher
+        monkeypatch.delenv("MYFXBOOK_EMAIL", raising=False)
+        monkeypatch.delenv("MYFXBOOK_PASSWORD", raising=False)
+        myfxbook_sentiment.MyFxBookSentimentFetcher.reset_api_session()
         assert myfxbook_sentiment._is_cache_fresh("", now_utc) is False
         assert myfxbook_sentiment._is_cache_fresh("bad", now_utc) is False
         assert myfxbook_sentiment._is_cache_fresh("2026-11-20T11:00:00", now_utc) is True
