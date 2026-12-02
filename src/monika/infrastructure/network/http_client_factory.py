@@ -34,6 +34,7 @@ from monika.core.container import (
     clear_container_singleton,
     resolve_container_singleton,
 )
+from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 from monika.core.security.ssrf_guard import (
     SSRFPinningResolver,
     SSRFViolationError,
@@ -47,6 +48,8 @@ from monika.infrastructure.network._conditional_http import ConditionalHeaderCac
 logger = logging.getLogger("TradingAgent.Infrastructure.Network")
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_PERMANENT_REDIRECT_STATUSES = frozenset({301, 308})
+_REDIRECT_EVICT_STATUSES = frozenset({400, 404, 410})
 _DEFAULT_MAX_PUBLIC_BYTES = 2 * 1024 * 1024
 _ORIGINAL_ASYNC_VALIDATE_REQUEST_URL = async_validate_request_url
 
@@ -111,6 +114,10 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
         self._local_session: Optional[aiohttp.ClientSession] = None
         self._local_connector: Optional[aiohttp.TCPConnector] = None
         self._conditional_cache = ConditionalHeaderCache(maxsize=256, ttl_seconds=86400.0)
+        self._permanent_redirects: BoundedLRUCache[str, str] = BoundedLRUCache(
+            maxsize=256,
+            default_ttl_seconds=3600.0,
+        )
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._async_lock: Optional[asyncio.Lock] = None
@@ -304,65 +311,105 @@ class HttpClientFactory(metaclass=ContainerSingletonMeta):
         Returns: (status_code, content_type, body_bytes)
         """
         session = await self.get_public_session()
-        current_url = await self._validate_public_hop(url, allowed_ports=allowed_ports)
-        cache_key_url = current_url
-        req_headers = dict(headers or {})
+        initial_url = await self._validate_public_hop(url, allowed_ports=allowed_ports)
+        base_headers = {
+            k: v for k, v in (headers or {}).items() if k.lower() not in ("if-none-match", "if-modified-since")
+        }
+        caller_cond_headers = {
+            k: v for k, v in (headers or {}).items() if k.lower() in ("if-none-match", "if-modified-since")
+        }
+
+        current_url = initial_url
+        used_cached_redirect = False
         if use_conditional_cache:
-            self._conditional_cache.apply_headers(cache_key_url, req_headers)
+            cached_target = self._permanent_redirects.get(initial_url)
+            if cached_target is not None:
+                current_url = await self._validate_public_hop(cached_target, allowed_ports=allowed_ports)
+                used_cached_redirect = True
+
         effective_cap = max(1, int(max_bytes))
 
         async with asyncio.timeout(timeout_seconds):
-            for hop in range(max_redirects + 1):
-                hop_headers = (
-                    req_headers
-                    if hop == 0
-                    else {
-                        k: v for k, v in req_headers.items() if k.lower() not in ("if-none-match", "if-modified-since")
-                    }
-                )
-                req_timeout = aiohttp.ClientTimeout(total=timeout_seconds, connect=min(10.0, timeout_seconds))
-                async with session.get(
-                    current_url,
-                    headers=hop_headers,
-                    allow_redirects=False,
-                    timeout=req_timeout,
-                ) as resp:
-                    if resp.status in _REDIRECT_STATUSES:
-                        location = resp.headers.get("Location") or resp.headers.get("location")
-                        if not location:
-                            return resp.status, str(resp.headers.get("Content-Type", "")), b""
-                        next_url = urllib.parse.urljoin(current_url, location.strip())
-                        current_url = await self._validate_public_hop(next_url, allowed_ports=allowed_ports)
-                        continue
+            while True:
+                all_permanent_redirects = True
+                followed_redirect = False
+                restart_from_initial = False
+                for hop in range(max_redirects + 1):
+                    hop_headers = dict(base_headers)
+                    if hop == 0 and caller_cond_headers and not used_cached_redirect:
+                        hop_headers.update(caller_cond_headers)
+                    if use_conditional_cache:
+                        self._conditional_cache.apply_headers(current_url, hop_headers)
 
-                    if resp.status == 304:
-                        if use_conditional_cache:
-                            self._conditional_cache.store_from_response(cache_key_url, resp.headers)
-                        return 304, "", b""
+                    req_timeout = aiohttp.ClientTimeout(total=timeout_seconds, connect=min(10.0, timeout_seconds))
+                    try:
+                        async with session.get(
+                            current_url,
+                            headers=hop_headers,
+                            allow_redirects=False,
+                            timeout=req_timeout,
+                        ) as resp:
+                            if resp.status in _REDIRECT_STATUSES:
+                                location = resp.headers.get("Location") or resp.headers.get("location")
+                                if not location:
+                                    return resp.status, str(resp.headers.get("Content-Type", "")), b""
+                                if resp.status not in _PERMANENT_REDIRECT_STATUSES:
+                                    all_permanent_redirects = False
+                                next_url = urllib.parse.urljoin(current_url, location.strip())
+                                current_url = await self._validate_public_hop(next_url, allowed_ports=allowed_ports)
+                                followed_redirect = True
+                                continue
 
-                    content_len_hdr = resp.headers.get("Content-Length")
-                    if content_len_hdr is not None:
-                        try:
-                            if int(content_len_hdr) > effective_cap:
-                                raise ValueError(
-                                    f"Response Content-Length {content_len_hdr} exceeds cap {effective_cap} bytes"
-                                )
-                        except ValueError as exc:
-                            if "exceeds cap" in str(exc):
-                                raise
+                            if resp.status == 304:
+                                if use_conditional_cache:
+                                    if followed_redirect and all_permanent_redirects:
+                                        self._permanent_redirects.put(initial_url, current_url)
+                                    self._conditional_cache.store_from_response(current_url, resp.headers)
+                                return 304, "", b""
 
-                    buf = bytearray()
-                    async for chunk in resp.content.iter_chunked(65536):
-                        buf.extend(chunk)
-                        if len(buf) > effective_cap:
-                            raise ValueError(f"Response body exceeded maximum allowed cap of {effective_cap} bytes")
+                            if used_cached_redirect and (resp.status in _REDIRECT_EVICT_STATUSES or resp.status >= 500):
+                                self._permanent_redirects.invalidate(initial_url)
+                                current_url = initial_url
+                                used_cached_redirect = False
+                                restart_from_initial = True
+                                break
 
-                    if use_conditional_cache and 200 <= resp.status < 300:
-                        self._conditional_cache.store_from_response(cache_key_url, resp.headers)
-                    content_type = str(resp.headers.get("Content-Type", ""))
-                    return resp.status, content_type, bytes(buf)
+                            content_len_hdr = resp.headers.get("Content-Length")
+                            if content_len_hdr is not None:
+                                try:
+                                    if int(content_len_hdr) > effective_cap:
+                                        raise ValueError(
+                                            f"Response Content-Length {content_len_hdr} exceeds cap {effective_cap} bytes"
+                                        )
+                                except ValueError as exc:
+                                    if "exceeds cap" in str(exc):
+                                        raise
 
-        raise SSRFViolationError(f"Exceeded maximum redirects ({max_redirects}) fetching public URL")
+                            buf = bytearray()
+                            async for chunk in resp.content.iter_chunked(65536):
+                                buf.extend(chunk)
+                                if len(buf) > effective_cap:
+                                    raise ValueError(
+                                        f"Response body exceeded maximum allowed cap of {effective_cap} bytes"
+                                    )
+
+                            if use_conditional_cache and 200 <= resp.status < 300:
+                                if followed_redirect and all_permanent_redirects:
+                                    self._permanent_redirects.put(initial_url, current_url)
+                                self._conditional_cache.store_from_response(current_url, resp.headers)
+                            content_type = str(resp.headers.get("Content-Type", ""))
+                            return resp.status, content_type, bytes(buf)
+                    except aiohttp.ClientError:
+                        if used_cached_redirect:
+                            self._permanent_redirects.invalidate(initial_url)
+                            current_url = initial_url
+                            used_cached_redirect = False
+                            restart_from_initial = True
+                            break
+                        raise
+
+                if not restart_from_initial:
+                    raise SSRFViolationError(f"Exceeded maximum redirects ({max_redirects}) fetching public URL")
 
     async def close_all(self) -> None:
         """Gracefully closes all open sessions and underlying pooled connectors."""

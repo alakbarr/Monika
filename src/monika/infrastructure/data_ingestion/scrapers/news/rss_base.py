@@ -26,6 +26,17 @@ logger = logging.getLogger("TradingAgent.RssNewsScraper")
 
 _DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 _FALLBACK_UA = "curl/7.88.1"
+_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def _extract_error_snippet(body: bytes, max_len: int = 120) -> str:
+    """Extract a concise, printable, single-line diagnostic snippet from an HTTP error body."""
+    if not body:
+        return ""
+    text = body[:512].decode("utf-8", errors="replace")
+    text = re.sub(r"<[^>]+>", " ", text)
+    cleaned = "".join(ch for ch in " ".join(text.split()) if ch.isprintable())
+    return cleaned[:max_len]
 
 
 class _TimeoutHandler(urllib.request.BaseHandler):
@@ -109,9 +120,11 @@ class RssBaseScraper:
         headless: bool = True,
         timeout: float = 15.0,
         user_agent: Optional[str] = None,
+        fallback_urls: Sequence[str] = (),
     ):
         self.source_name = source_name
         self.feed_url = feed_url
+        self.fallback_urls: tuple[str, ...] = tuple(fallback_urls)
         self.timeout = timeout
         self.primary_ua = user_agent or _DEFAULT_UA
         self.fallback_ua = _DEFAULT_UA if self.primary_ua == _FALLBACK_UA else _FALLBACK_UA
@@ -194,20 +207,17 @@ class RssBaseScraper:
         candidates = self.extract_xml_candidates(body, limit=limit)
         return self.build_news_items(candidates, skip_urls=skip_urls)
 
-    async def afetch_news(
+    async def _afetch_single_url(
         self,
-        limit: int = 30,
-        fetch_full_text: bool = False,
-        feed_url: Optional[str] = None,
+        factory: HttpClientFactory,
+        target_url: str,
         *,
-        url_dedup_fn: Optional[Callable[[Sequence[str]], Awaitable[AbstractSet[str]]]] = None,
+        limit: int,
+        url_dedup_fn: Optional[Callable[[Sequence[str]], Awaitable[AbstractSet[str]]]],
     ) -> List[ScrapedNews]:
-        """Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml."""
-        target_url = feed_url or self.feed_url
         if not target_url.startswith(("http://", "https://")):
             raise ScraperFetchError(f"Invalid RSS feed URL scheme: {target_url}")
 
-        factory = HttpClientFactory.get_instance()
         try:
             status, _, body = await factory.fetch_public_url(
                 target_url,
@@ -223,6 +233,15 @@ class RssBaseScraper:
                     timeout_seconds=self.timeout,
                     use_conditional_cache=True,
                 )
+            elif status in _TRANSIENT_HTTP_STATUSES:
+                logger.info(f"RSS {self.source_name} got HTTP {status}, retrying once after brief backoff...")
+                await asyncio.sleep(0.25)
+                status, _, body = await factory.fetch_public_url(
+                    target_url,
+                    headers={"User-Agent": self.primary_ua, "Accept": "*/*"},
+                    timeout_seconds=self.timeout,
+                    use_conditional_cache=True,
+                )
         except SSRFViolationError as exc:
             raise ScraperFetchError(f"RSS {self.source_name} blocked by SSRF guard: {exc}") from exc
         except ScraperFetchError:
@@ -235,7 +254,9 @@ class RssBaseScraper:
             return []
 
         if status >= 400:
-            raise ScraperFetchError(f"RSS {self.source_name} returned HTTP {status}")
+            snippet = _extract_error_snippet(body)
+            detail = f" ({snippet})" if snippet else ""
+            raise ScraperFetchError(f"RSS {self.source_name} returned HTTP {status}{detail}")
 
         candidates = await asyncio.to_thread(self.extract_xml_candidates, body, limit=limit)
         if not candidates:
@@ -244,30 +265,59 @@ class RssBaseScraper:
         skip_urls = await url_dedup_fn([c[0] for c in candidates]) if url_dedup_fn is not None else None
         return await asyncio.to_thread(self.build_news_items, candidates, skip_urls=skip_urls)
 
-    def fetch_news(
+    async def afetch_news(
         self,
         limit: int = 30,
         fetch_full_text: bool = False,
         feed_url: Optional[str] = None,
+        *,
+        url_dedup_fn: Optional[Callable[[Sequence[str]], Awaitable[AbstractSet[str]]]] = None,
     ) -> List[ScrapedNews]:
-        """Fetch news dari RSS feed secara sinkron dengan validasi SSRF."""
-        target_url = feed_url or self.feed_url
+        """Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml."""
+        primary_url = feed_url or self.feed_url
+        fallbacks = () if feed_url else self.fallback_urls
+        factory = HttpClientFactory.get_instance()
+        try:
+            return await self._afetch_single_url(
+                factory,
+                primary_url,
+                limit=limit,
+                url_dedup_fn=url_dedup_fn,
+            )
+        except ScraperFetchError as primary_exc:
+            if not fallbacks:
+                raise
+            logger.warning(f"RSS {self.source_name} primary source failed ({primary_exc}), trying fallback URL...")
+            last_exc = primary_exc
+            for fb_url in fallbacks:
+                try:
+                    return await self._afetch_single_url(
+                        factory,
+                        fb_url,
+                        limit=limit,
+                        url_dedup_fn=url_dedup_fn,
+                    )
+                except ScraperFetchError as fb_exc:
+                    last_exc = fb_exc
+            raise last_exc
+
+    def _fetch_news_single(self, target_url: str, limit: int) -> tuple[bool, List[ScrapedNews]]:
         news_list: List[ScrapedNews] = []
         if not target_url.startswith(("http://", "https://")):
             logger.error(f"Invalid RSS feed URL scheme: {target_url}")
-            return news_list
+            return False, news_list
 
         try:
             validated_url = validate_request_url(target_url)
         except SSRFViolationError as exc:
             logger.error(f"RSS {self.source_name} blocked by SSRF policy: {exc}")
-            return news_list
+            return False, news_list
 
         try:
             import feedparser
         except ImportError:
             logger.error("feedparser is not installed. Run: pip install feedparser")
-            return news_list
+            return False, news_list
 
         try:
             logger.info(f"Fetching RSS feed from {self.source_name}...")
@@ -290,7 +340,7 @@ class RssBaseScraper:
 
             if isinstance(status, int) and status >= 400:
                 logger.warning(f"RSS {self.source_name} returned HTTP {status}")
-                return news_list
+                return False, news_list
 
             bozo_exc = getattr(feed, "bozo_exception", None)
             if getattr(feed, "bozo", 0) == 1 and bozo_exc is not None:
@@ -342,9 +392,27 @@ class RssBaseScraper:
 
         except Exception as e:
             logger.error(f"Error parsing RSS feed {self.source_name}: {e}")
-            return news_list
+            return False, news_list
 
-        return news_list
+        return True, news_list
+
+    def fetch_news(
+        self,
+        limit: int = 30,
+        fetch_full_text: bool = False,
+        feed_url: Optional[str] = None,
+    ) -> List[ScrapedNews]:
+        """Fetch news dari RSS feed secara sinkron dengan validasi SSRF."""
+        primary_url = feed_url or self.feed_url
+        fallbacks = () if feed_url else self.fallback_urls
+        ok, items = self._fetch_news_single(primary_url, limit)
+        if ok or not fallbacks:
+            return items
+        for fb_url in fallbacks:
+            fb_ok, fb_items = self._fetch_news_single(fb_url, limit)
+            if fb_ok:
+                return fb_items
+        return []
 
     def close(self):
         """No-op: RSS scraper tidak membuka resource yang perlu di-close."""

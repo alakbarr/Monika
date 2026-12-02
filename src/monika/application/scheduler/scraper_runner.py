@@ -613,7 +613,7 @@ class ScraperRunner:
                             seen_urls.add(key_url)
                         collected_news.append(item)
                     logger.info(f"RSS {name}: {len(news_items or ())} items fetched")
-                    if news_items and rss_name in self._consecutive_failures:
+                    if rss_name in self._consecutive_failures:
                         del self._consecutive_failures[rss_name]
                 except asyncio.CancelledError:
                     raise
@@ -625,7 +625,8 @@ class ScraperRunner:
                     self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
                     count = self._consecutive_failures[rss_name]
                     err_msg = str(e) if str(e) else type(e).__name__
-                    logger.error(f"RSS {name} failed (consecutive: {count}): {err_msg}")
+                    log_fn = logger.error if count >= self.failure_alert_threshold else logger.warning
+                    log_fn(f"RSS {name} failed (consecutive: {count}): {err_msg}")
                     if count == self.failure_alert_threshold:
                         try:
                             from monika.application.bootstrap import resolve_port

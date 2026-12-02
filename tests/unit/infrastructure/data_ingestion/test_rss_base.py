@@ -195,3 +195,111 @@ class TestRssBaseScraper:
         ):
             with pytest.raises(ScraperFetchError, match="SSRF"):
                 await scraper.afetch_news(limit=5)
+
+    @pytest.mark.asyncio
+    async def test_afetch_news_transient_retry_and_fallback_recovery(self):
+        rss_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
+            b"<item><title>Fallback Story</title><link>https://example.com/fb</link>"
+            b"<pubDate>2026-12-02T00:00:00Z</pubDate><description>Recovered</description></item>"
+            b"</channel></rss>"
+        )
+        scraper = RssBaseScraper(
+            "MW",
+            "https://primary.example/rss",
+            fallback_urls=("https://fallback.example/rss",),
+        )
+
+        # 1. Transient 502 recovers on retry
+        mock_factory = MagicMock()
+        mock_factory.fetch_public_url = AsyncMock(
+            side_effect=[
+                (502, "text/plain", b"Bad Gateway"),
+                (200, "application/xml", rss_xml),
+            ]
+        )
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ),
+            patch("monika.infrastructure.data_ingestion.scrapers.news.rss_base.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            items = await scraper.afetch_news(limit=5)
+        assert len(items) == 1
+        assert items[0].title == "Fallback Story"
+
+        # 2. Primary 400 falls back to fallback_urls and succeeds
+        mock_factory.fetch_public_url = AsyncMock(
+            side_effect=[
+                (400, "text/html", b"<html>Error: host not found</html>"),
+                (200, "application/xml", rss_xml),
+            ]
+        )
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ):
+            items = await scraper.afetch_news(limit=5)
+        assert len(items) == 1
+        assert mock_factory.fetch_public_url.await_args_list[1].args[0] == "https://fallback.example/rss"
+
+        # 3. Primary and fallback both fail -> raises last error, and single-URL 400 includes sanitized snippet
+        mock_factory.fetch_public_url = AsyncMock(
+            side_effect=[
+                (400, "text/html", b"<html>Error: host not found</html>"),
+                (404, "text/plain", b""),
+            ]
+        )
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ):
+            with pytest.raises(ScraperFetchError, match="HTTP 404"):
+                await scraper.afetch_news(limit=5)
+
+        single = RssBaseScraper("MW", "https://primary.example/rss")
+        mock_factory.fetch_public_url = AsyncMock(
+            return_value=(400, "text/html", b"<html>Error: host not found</html>")
+        )
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ):
+            with pytest.raises(ScraperFetchError, match=r"HTTP 400 \(Error: host not found\)"):
+                await single.afetch_news(limit=5)
+
+    def test_fetch_news_sync_fallback_urls(self):
+        mock_feedparser = MagicMock()
+        bad_feed = MagicMock(status=400, entries=[])
+        ok_feed = MagicMock(
+            status=200,
+            bozo=0,
+            entries=[
+                {
+                    "link": "https://example.com/sync-fb",
+                    "title": "Sync Fallback",
+                    "pubDate": "2026-12-02",
+                    "summary": "Ok",
+                }
+            ],
+        )
+        scraper = RssBaseScraper(
+            "MW",
+            "https://primary.example/rss",
+            fallback_urls=("https://fallback.example/rss",),
+        )
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.validate_request_url",
+                side_effect=lambda u: u,
+            ),
+            patch.dict("sys.modules", {"feedparser": mock_feedparser}),
+        ):
+            mock_feedparser.parse.side_effect = [bad_feed, ok_feed]
+            items = scraper.fetch_news(limit=5)
+            assert len(items) == 1
+            assert items[0].title == "Sync Fallback"
+
+            mock_feedparser.parse.side_effect = [bad_feed, bad_feed]
+            assert scraper.fetch_news(limit=5) == []

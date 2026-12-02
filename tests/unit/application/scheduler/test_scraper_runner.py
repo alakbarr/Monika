@@ -1208,3 +1208,43 @@ class TestScraperRunner:
         save_mock.assert_awaited_once()
         assert len(save_mock.await_args.args[1]) == 1
         assert any("RSS batch exceeded 90s budget" in r.message for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_run_rss_resets_consecutive_failures_on_empty_success_and_warns_below_threshold(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        """Successful 304/empty RSS fetch clears consecutive failure count and respects warning threshold."""
+        import logging
+
+        runner = ScraperRunner({"scraping": {"sources": {}, "consecutive_failure_alert": 3}})
+        runner._running = True
+
+        responses: list[object] = [RuntimeError("HTTP 400"), []]
+
+        class _FlakyThen304RSS:
+            async def afetch_news(self, limit: int = 15):
+                nxt = responses.pop(0)
+                if isinstance(nxt, Exception):
+                    raise nxt
+                return nxt
+
+            def close(self):
+                pass
+
+        get_container().register(
+            "scheduler_ingestion_port",
+            _StubIngestionPort(rss_factories=[("mw", _FlakyThen304RSS)], news_scrapers={}),
+        )
+
+        with caplog.at_level(logging.WARNING, logger="TradingAgent.ScraperRunner"):
+            await runner._run_rss_scrapers()
+            assert runner._consecutive_failures.get("rss_mw") == 1
+            assert any(
+                r.levelno == logging.WARNING and "RSS mw failed (consecutive: 1)" in r.message for r in caplog.records
+            )
+            assert not any(
+                r.levelno == logging.ERROR and "RSS mw failed (consecutive: 1)" in r.message for r in caplog.records
+            )
+
+            await runner._run_rss_scrapers()
+            assert "rss_mw" not in runner._consecutive_failures
