@@ -363,10 +363,12 @@ class TestTwitterWatchScraper:
         r_css = MagicMock(
             request=MagicMock(url="https://abs.twimg.com/app.css", resource_type="stylesheet"),
             abort=AsyncMock(),
+            continue_=AsyncMock(),
         )
         r_tel = MagicMock(
             request=MagicMock(url="https://analytics.doubleclick.net/track", resource_type="xhr"),
             abort=AsyncMock(),
+            continue_=AsyncMock(),
         )
         with patch(
             "monika.infrastructure.browser.playwright_controller.async_validate_request_url",
@@ -374,7 +376,8 @@ class TestTwitterWatchScraper:
         ):
             asyncio.run(captured_routes[0](r_css))
             asyncio.run(captured_routes[0](r_tel))
-        r_css.abort.assert_awaited_once_with("blockedbyclient")
+        r_css.abort.assert_not_awaited()
+        r_css.continue_.assert_awaited_once()
         r_tel.abort.assert_awaited_once_with("blockedbyclient")
 
     def test_mask_session_filename_and_masked_logs(self, tmp_path, caplog):

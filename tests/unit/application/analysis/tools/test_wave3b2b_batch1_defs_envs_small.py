@@ -434,6 +434,7 @@ async def test_composite_tools_full():
         "get_crypto_context",
         results={
             "funding_rate": {"error": "e"},
+            "stablecoin_liquidity": {"error": "e"},
             "fear_greed": {"error": "e"},
             "price_history": {"error": "e"},
             "technical_indicators": {"error": "e"},

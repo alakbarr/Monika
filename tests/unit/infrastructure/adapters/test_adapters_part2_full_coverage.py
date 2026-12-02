@@ -336,6 +336,7 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         "fed_liquidity_h41",
         "market_stress_auction",
         "macro_trigger_router",
+        "stablecoin_liquidity",
     ):
         assert sched.create_macro_fetcher(src, tx, settings={"data_sources": {"fred": {"api_key": "k"}}}) is not None
     with pytest.raises(ValueError, match="Unsupported macro fetcher"):
@@ -367,6 +368,10 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         patch(
             "monika.infrastructure.data_ingestion.scrapers.social.twitter_watch.TwitterWatchScraper", return_value="tw"
         ),
+        patch(
+            "monika.infrastructure.data_ingestion.scrapers.social.telegram_osint.TelegramOsintScraper",
+            return_value="tg",
+        ),
         patch("monika.infrastructure.sandboxes.win32_job.kill_process_tree") as mock_kill,
     ):
         assert sched.create_calendar_scraper("investing", lazy_browser=True, profile_name="p") == "inv"
@@ -387,8 +392,9 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         assert sched.create_news_scraper("kitco") == "kt"
         assert sched.create_news_scraper("fedwatch") == "fw"
         assert sched.create_news_scraper("twitter") == "tw"
+        assert sched.create_news_scraper("telegram_osint", channels=["clashreport"]) == "tg"
         rss_list = sched.list_rss_scraper_factories({"rss_fed": {"enabled": False}})
-        assert len(rss_list) == 15
+        assert len(rss_list) == 22
         sched.kill_scraper_process_tree(123)
         mock_kill.assert_called_once_with(123)
 
@@ -434,6 +440,7 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         "bond_yields",
         "vix",
         "dxy",
+        "stablecoin_liquidity",
     ):
         assert tmr.create_data_fetcher(src, tx=tx, config={"a": 1}) is not None
     with pytest.raises(ValueError, match="Unsupported tool market data fetcher"):

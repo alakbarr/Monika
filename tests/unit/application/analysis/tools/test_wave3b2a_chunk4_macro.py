@@ -32,6 +32,7 @@ async def test_macro_data_and_facade(monkeypatch: pytest.MonkeyPatch) -> None:
         ("handle_get_bond_yield_spreads", macro_data.GetBondYieldSpreadsHandler()),
         ("handle_get_fedwatch_probabilities", macro_data.GetFedWatchProbabilitiesHandler()),
         ("handle_get_funding_rate", macro_data.GetFundingRateHandler()),
+        ("handle_get_stablecoin_liquidity", macro_data.GetStablecoinLiquidityHandler()),
         ("handle_get_eia_oil_inventory", macro_data.GetEiaOilInventoryHandler()),
         ("handle_get_treasury_yields", macro_data.GetTreasuryYieldsHandler()),
         ("handle_get_interest_rates", macro_data.GetInterestRatesHandler()),
@@ -57,7 +58,7 @@ async def test_macro_data_and_facade(monkeypatch: pytest.MonkeyPatch) -> None:
         res = await h.execute({}, None)
         assert res["handler"] == fn_name
 
-    assert len(called) == 22
+    assert len(called) == 23
 
     # Test macro_tools facade attribute forwarding
     orig_val = macro_tools.logger

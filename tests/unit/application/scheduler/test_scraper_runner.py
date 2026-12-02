@@ -97,7 +97,7 @@ class _StubIngestionPort:
     async def afetch_forexfactory_direct(self, *, max_cache_age=None, ignore_cache=False):
         return self.fetch_forexfactory_direct(max_cache_age=max_cache_age, ignore_cache=ignore_cache)
 
-    def create_news_scraper(self, source, *, headless=True, list_url=None):
+    def create_news_scraper(self, source, *, headless=True, list_url=None, channels=None):
         self.created_news.append(source)
         entry = self.news_scrapers.get(source)
         return entry() if callable(entry) else (entry or _StubScraper())
@@ -260,6 +260,14 @@ class TestScraperRunner:
             "rss_reuters": {"enabled": False},
             "rss_cnbc": {"enabled": False},
             "rss_ft": {"enabled": False},
+            "rss_financialjuice": {"enabled": False},
+            "rss_oil_energy": {"enabled": False},
+            "rss_bis": {"enabled": False},
+            "rss_zerohedge": {"enabled": False},
+            "rss_aljazeera": {"enabled": False},
+            "rss_actionforex": {"enabled": False},
+            "rss_theblock": {"enabled": False},
+            "telegram_osint": {"enabled": False},
             "investing_calendar": {"enabled": False},
             "tradingview": {"enabled": False},
             "kitco": {"enabled": False},
@@ -906,7 +914,7 @@ class TestScraperRunner:
             def fetch_forexfactory_direct(self, *, max_cache_age=None, ignore_cache=False):
                 return list(self.ff_direct)
 
-            def create_news_scraper(self, source, *, headless=True, list_url=None):
+            def create_news_scraper(self, source, *, headless=True, list_url=None, channels=None):
                 return _StubScraper()
 
             def list_rss_scraper_factories(self, enabled_sources):
