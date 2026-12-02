@@ -11,12 +11,16 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from typing import Any, Optional
 import weakref
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc
+from monika.core.primitives.currency_tags import CURRENCY_PATTERNS
 from monika.domain.market.news_impact_keywords import (
+    GEOPOLITICAL_HOTSPOT_ENTITIES,
+    GEOPOLITICAL_LEADERS,
     HIGH_IMPACT_KEYWORDS,
     SHOCK_KEYWORDS,
 )
@@ -56,6 +60,80 @@ def invalidate_global_macro_context_cache() -> None:
     _macro_context_cache_time = None
     _last_known_brief_id = None
     _last_known_breaking_id = None
+
+
+_URGENT_RE = re.compile(
+    r"\b(?:breaking|flash|urgent|alert|bulletin|just in|emergency|war|sanctions?|crisis|crises|"
+    r"attack(?:ed|s|ing)?|explosion|embargo|escalation|coup|default|bailout|ultimatum|"
+    r"threaten(?:s|ed|ing)?|retaliat\w*)\b",
+    re.IGNORECASE,
+)
+_DIPLOMACY_RE = re.compile(r"\b(?:trilateral|bilateral|summit|diplomatic|accord)\b", re.IGNORECASE)
+_JAPAN_RE = re.compile(r"\bjapan\b", re.IGNORECASE)
+_JAPAN_FX_RE = re.compile(r"\b(?:forex|fx|currency|intervention)\b", re.IGNORECASE)
+
+
+def _compile_keyword_union(keywords: tuple[str, ...] | list[str] | set[str] | frozenset[str]) -> re.Pattern[str]:
+    ordered = sorted({kw.strip() for kw in keywords if kw and kw.strip()}, key=len, reverse=True)
+    return re.compile(r"\b(?:" + "|".join(re.escape(kw) for kw in ordered) + r")\b", re.IGNORECASE)
+
+
+_LEADERS_RE = _compile_keyword_union(GEOPOLITICAL_LEADERS)
+_HOTSPOTS_RE = _compile_keyword_union(GEOPOLITICAL_HOTSPOT_ENTITIES)
+_HIGH_IMPACT_RE = _compile_keyword_union(list(HIGH_IMPACT_KEYWORDS) + list(SHOCK_KEYWORDS))
+_GENERIC_MACRO_TERMS = (
+    "stock market",
+    "wall street",
+    "bond yield",
+    "crude oil",
+    "commodities",
+    "risk appetite",
+    "safe haven",
+    "market selloff",
+    "rally",
+    "volatility",
+    "crypto",
+    "bitcoin",
+    "recession",
+    "tariff",
+    "tariffs",
+    "inflation",
+    "cpi",
+    "pce",
+    "gdp",
+    "nfp",
+    "employment",
+    "unemployment",
+    "fomc",
+    "fed",
+    "ecb",
+    "boe",
+    "boj",
+    "pboc",
+    "snb",
+    "rba",
+    "rbnz",
+    "opec",
+    "treasury",
+    "equities",
+    "gold",
+    "dollar",
+    "euro",
+    "yen",
+    "pound",
+    "oil",
+    "dow",
+    "s&p",
+    "dxy",
+    "vix",
+    "rate hike",
+    "rate cut",
+    "stimulus",
+    "debt ceiling",
+    "central bank",
+    "interest rate",
+)
+_GENERIC_MACRO_RE = _compile_keyword_union(_GENERIC_MACRO_TERMS)
 
 
 class MacroContextComponent(_NewsDigestBase):
@@ -389,107 +467,33 @@ class MacroContextComponent(_NewsDigestBase):
         return priors
 
     def _is_potentially_relevant(self, title: Optional[str], summary: Optional[str]) -> bool:
-        text = f"{title or ''} {summary or ''}".lower()
+        text = f"{title or ''} {summary or ''}".strip()
+        if not text:
+            return False
 
         # 1. Urgent/breaking headlines always relevant (H-3)
-        URGENT_TAGS = [
-            "breaking",
-            "flash",
-            "urgent",
-            "alert",
-            "bulletin",
-            "just in",
-            "emergency",
-            "war",
-            "sanction",
-            "crisis",
-            "attack",
-            "explosion",
-            "embargo",
-            "escalation",
-            "coup",
-            "default",
-            "bailout",
-            "ultimatum",
-            "threaten",
-            "retaliat",
-        ]
-        if any(tag in text for tag in URGENT_TAGS):
+        if _URGENT_RE.search(text):
             return True
 
-        from monika.domain.market.news_impact_keywords import GEOPOLITICAL_HOTSPOT_ENTITIES, GEOPOLITICAL_LEADERS
-
         # 1.1 Geopolitical Hotspot + Leader combination (e.g. Trump + Iran, Putin + Xi)
-        has_leader = any(leader in text for leader in GEOPOLITICAL_LEADERS)
-        has_hotspot = any(spot in text for spot in GEOPOLITICAL_HOTSPOT_ENTITIES)
-        if has_leader and has_hotspot:
+        if _LEADERS_RE.search(text) and _HOTSPOTS_RE.search(text):
             return True
 
         # 1.2 High-level diplomatic summits, accords, and strategic talks
-        if any(w in text for w in ("trilateral", "bilateral", "summit", "diplomatic", "accord")):
+        if _DIPLOMACY_RE.search(text):
             return True
 
-        from monika.core.primitives.currency_tags import CURRENCY_KEYWORDS
+        # 1.3 Japan FX / intervention watch without false-matching non-macro Japan articles
+        if _JAPAN_RE.search(text) and _JAPAN_FX_RE.search(text):
+            return True
 
-        for keywords in CURRENCY_KEYWORDS.values():
-            if any(kw in text for kw in keywords):
+        for patterns in CURRENCY_PATTERNS.values():
+            if any(p.search(text) for p in patterns):
                 return True
-        if any(kw in text for kw in HIGH_IMPACT_KEYWORDS) or any(kw in text for kw in SHOCK_KEYWORDS):
+        if _HIGH_IMPACT_RE.search(text):
             return True
 
-        GENERIC_MACRO_TERMS = [
-            "stock market",
-            "wall street",
-            "bond yield",
-            "crude oil",
-            "commodities",
-            "risk appetite",
-            "safe haven",
-            "market selloff",
-            "rally",
-            "volatility",
-            "crypto",
-            "bitcoin",
-            "recession",
-            "tariff",
-            "inflation",
-            "cpi",
-            "pce",
-            "gdp",
-            "nfp",
-            "employment",
-            "unemployment",
-            "fomc",
-            "fed",
-            "ecb",
-            "boe",
-            "boj",
-            "pboc",
-            "snb",
-            "rba",
-            "rbnz",
-            "opec",
-            "treasury",
-            "equities",
-            "gold",
-            "dollar",
-            "euro",
-            "yen",
-            "pound",
-            "oil",
-            "nasdaq",
-            "dow",
-            "s&p",
-            "dxy",
-            "vix",
-            "rate hike",
-            "rate cut",
-            "stimulus",
-            "debt ceiling",
-            "central bank",
-            "interest rate",
-        ]
-        return any(kw in text for kw in GENERIC_MACRO_TERMS)
+        return bool(_GENERIC_MACRO_RE.search(text))
 
     async def _get_recent_classified_titles(self, session: Any, hours: int = 12) -> list[str]:
         macro_port = get_macro_data_port(session)

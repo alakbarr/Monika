@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence, Set as AbstractSet
-from datetime import timezone
+from datetime import datetime, timezone
 import logging
 import re
 from typing import List, Optional
@@ -27,6 +27,18 @@ logger = logging.getLogger("TradingAgent.RssNewsScraper")
 _DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 _FALLBACK_UA = "curl/7.88.1"
 _TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_TZINFOS: dict[str, int] = {
+    "UTC": 0,
+    "GMT": 0,
+    "EST": -18000,
+    "EDT": -14400,
+    "CST": -21600,
+    "CDT": -18000,
+    "MST": -25200,
+    "MDT": -21600,
+    "PST": -28800,
+    "PDT": -25200,
+}
 
 
 def _extract_error_snippet(body: bytes, max_len: int = 120) -> str:
@@ -54,18 +66,28 @@ class _TimeoutHandler(urllib.request.BaseHandler):
         return req
 
 
+def _parse_published_dt(raw_published: str) -> Optional[datetime]:
+    """Parse an RSS/Atom timestamp string into a UTC-aware datetime, honoring US/GMT abbreviations."""
+    if not raw_published:
+        return None
+    try:
+        parsed_dt = dateutil_parser.parse(str(raw_published), tzinfos=_TZINFOS)
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
+        return parsed_dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
 def _normalize_published_ts(raw_published: str) -> str:
     if not raw_published:
         return ""
-    try:
-        parsed_dt = dateutil_parser.parse(str(raw_published))
-        if parsed_dt.tzinfo is None:
-            parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
-        if ":" in str(raw_published):
-            return parsed_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    parsed_dt = _parse_published_dt(str(raw_published))
+    if parsed_dt is None:
         return str(raw_published)
-    except Exception:
-        return str(raw_published)
+    if ":" in str(raw_published):
+        return parsed_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return str(raw_published)
 
 
 def _strip_html(raw_text: str) -> str:
@@ -111,7 +133,7 @@ def _find_child_text(parent: object, names: tuple[str, ...]) -> str:
 
 
 class RssBaseScraper:
-    """RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, and async pooled fetching."""
+    """RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, multi-feed support, and staleness tracking."""
 
     def __init__(
         self,
@@ -121,13 +143,30 @@ class RssBaseScraper:
         timeout: float = 15.0,
         user_agent: Optional[str] = None,
         fallback_urls: Sequence[str] = (),
+        extra_feed_urls: Sequence[str] = (),
+        stale_threshold_days: int = 14,
     ):
         self.source_name = source_name
         self.feed_url = feed_url
         self.fallback_urls: tuple[str, ...] = tuple(fallback_urls)
+        self.extra_feed_urls: tuple[str, ...] = tuple(extra_feed_urls)
+        self.stale_threshold_days = max(1, int(stale_threshold_days))
         self.timeout = timeout
         self.primary_ua = user_agent or _DEFAULT_UA
         self.fallback_ua = _DEFAULT_UA if self.primary_ua == _FALLBACK_UA else _FALLBACK_UA
+        self.last_newest_item_at: Optional[datetime] = None
+        self.is_stale_feed: bool = False
+
+    def _record_feed_freshness(self, raw_timestamps: Iterable[str]) -> None:
+        newest = self.last_newest_item_at
+        for raw_ts in raw_timestamps:
+            dt = _parse_published_dt(raw_ts)
+            if dt is not None and (newest is None or dt > newest):
+                newest = dt
+        if newest is not None:
+            self.last_newest_item_at = newest
+            age_seconds = (datetime.now(timezone.utc) - newest).total_seconds()
+            self.is_stale_feed = age_seconds > float(self.stale_threshold_days) * 86400.0
 
     def _sanitize_text(self, value: str) -> str:
         if not value:
@@ -205,6 +244,7 @@ class RssBaseScraper:
     ) -> List[ScrapedNews]:
         """Parse RSS 2.0 or Atom XML bytes strictly with entity resolution and network disabled."""
         candidates = self.extract_xml_candidates(body, limit=limit)
+        self._record_feed_freshness(c[2] for c in candidates if c[2])
         return self.build_news_items(candidates, skip_urls=skip_urls)
 
     async def _afetch_single_url(
@@ -262,6 +302,7 @@ class RssBaseScraper:
         if not candidates:
             return []
 
+        self._record_feed_freshness(c[2] for c in candidates if c[2])
         skip_urls = await url_dedup_fn([c[0] for c in candidates]) if url_dedup_fn is not None else None
         return await asyncio.to_thread(self.build_news_items, candidates, skip_urls=skip_urls)
 
@@ -273,33 +314,62 @@ class RssBaseScraper:
         *,
         url_dedup_fn: Optional[Callable[[Sequence[str]], Awaitable[AbstractSet[str]]]] = None,
     ) -> List[ScrapedNews]:
-        """Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml."""
-        primary_url = feed_url or self.feed_url
-        fallbacks = () if feed_url else self.fallback_urls
+        """Fetch RSS/Atom feed(s) asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml."""
+        self.last_newest_item_at = None
+        self.is_stale_feed = False
+        urls = [feed_url] if feed_url else [self.feed_url, *self.extra_feed_urls]
         factory = HttpClientFactory.get_instance()
-        try:
-            return await self._afetch_single_url(
-                factory,
-                primary_url,
-                limit=limit,
-                url_dedup_fn=url_dedup_fn,
-            )
-        except ScraperFetchError as primary_exc:
-            if not fallbacks:
-                raise
-            logger.warning(f"RSS {self.source_name} primary source failed ({primary_exc}), trying fallback URL...")
-            last_exc = primary_exc
-            for fb_url in fallbacks:
-                try:
-                    return await self._afetch_single_url(
-                        factory,
-                        fb_url,
-                        limit=limit,
-                        url_dedup_fn=url_dedup_fn,
-                    )
-                except ScraperFetchError as fb_exc:
-                    last_exc = fb_exc
-            raise last_exc
+
+        if len(urls) == 1:
+            fallbacks = () if feed_url else self.fallback_urls
+            try:
+                return await self._afetch_single_url(
+                    factory,
+                    urls[0],
+                    limit=limit,
+                    url_dedup_fn=url_dedup_fn,
+                )
+            except ScraperFetchError as primary_exc:
+                if not fallbacks:
+                    raise
+                logger.warning(f"RSS {self.source_name} primary source failed ({primary_exc}), trying fallback URL...")
+                last_exc = primary_exc
+                for fb_url in fallbacks:
+                    try:
+                        return await self._afetch_single_url(
+                            factory,
+                            fb_url,
+                            limit=limit,
+                            url_dedup_fn=url_dedup_fn,
+                        )
+                    except ScraperFetchError as fb_exc:
+                        last_exc = fb_exc
+                raise last_exc
+
+        per_feed_limit = max(5, limit // len(urls))
+        all_news: List[ScrapedNews] = []
+        seen_urls: set[str] = set()
+        succeeded_any = False
+        last_exc_multi: Optional[ScraperFetchError] = None
+        for target_url in urls:
+            try:
+                items = await self._afetch_single_url(
+                    factory,
+                    target_url,
+                    limit=per_feed_limit,
+                    url_dedup_fn=url_dedup_fn,
+                )
+                succeeded_any = True
+                for item in items:
+                    if item.url not in seen_urls:
+                        seen_urls.add(item.url)
+                        all_news.append(item)
+            except ScraperFetchError as exc:
+                last_exc_multi = exc
+                logger.warning(f"RSS {self.source_name} sub-feed {target_url} failed: {exc}")
+        if not succeeded_any and last_exc_multi is not None:
+            raise last_exc_multi
+        return all_news[:limit]
 
     def _fetch_news_single(self, target_url: str, limit: int) -> tuple[bool, List[ScrapedNews]]:
         news_list: List[ScrapedNews] = []
@@ -356,6 +426,7 @@ class RssBaseScraper:
                     logger.warning(f"RSS {self.source_name} feed parser bozo exception: {bozo_exc}")
 
             seen_urls: set[str] = set()
+            raw_timestamps: list[str] = []
             for entry in feed.entries:
                 if len(news_list) >= limit:
                     break
@@ -369,6 +440,8 @@ class RssBaseScraper:
                 raw_published = entry.get(
                     "published", entry.get("pubDate", entry.get("updated", entry.get("date", "")))
                 )
+                if raw_published:
+                    raw_timestamps.append(str(raw_published))
                 summary = ""
                 for field in ("summary", "description", "content"):
                     val = entry.get(field, "")
@@ -389,6 +462,8 @@ class RssBaseScraper:
                         summary=clean_summary,
                     )
                 )
+            if raw_timestamps:
+                self._record_feed_freshness(raw_timestamps)
 
         except Exception as e:
             logger.error(f"Error parsing RSS feed {self.source_name}: {e}")
@@ -403,16 +478,32 @@ class RssBaseScraper:
         feed_url: Optional[str] = None,
     ) -> List[ScrapedNews]:
         """Fetch news dari RSS feed secara sinkron dengan validasi SSRF."""
-        primary_url = feed_url or self.feed_url
-        fallbacks = () if feed_url else self.fallback_urls
-        ok, items = self._fetch_news_single(primary_url, limit)
-        if ok or not fallbacks:
-            return items
-        for fb_url in fallbacks:
-            fb_ok, fb_items = self._fetch_news_single(fb_url, limit)
-            if fb_ok:
-                return fb_items
-        return []
+        self.last_newest_item_at = None
+        self.is_stale_feed = False
+        urls = [feed_url] if feed_url else [self.feed_url, *self.extra_feed_urls]
+        if len(urls) == 1:
+            fallbacks = () if feed_url else self.fallback_urls
+            ok, items = self._fetch_news_single(urls[0], limit)
+            if ok or not fallbacks:
+                return items
+            for fb_url in fallbacks:
+                fb_ok, fb_items = self._fetch_news_single(fb_url, limit)
+                if fb_ok:
+                    return fb_items
+            return []
+
+        per_feed_limit = max(5, limit // len(urls))
+        all_news: List[ScrapedNews] = []
+        seen_urls: set[str] = set()
+        for target_url in urls:
+            ok, items = self._fetch_news_single(target_url, per_feed_limit)
+            if not ok:
+                continue
+            for item in items:
+                if item.url not in seen_urls:
+                    seen_urls.add(item.url)
+                    all_news.append(item)
+        return all_news[:limit]
 
     def close(self):
         """No-op: RSS scraper tidak membuka resource yang perlu di-close."""

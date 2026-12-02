@@ -9,6 +9,7 @@ class MarketwatchRssScraper(RssBaseScraper):
     def __init__(self):
         super().__init__(
             source_name="marketwatch_pulse",
-            feed_url="https://feeds.content.dowjones.io/public/rss/mw_marketpulse",
-            fallback_urls=("https://feeds.marketwatch.com/marketwatch/marketpulse/",),
+            feed_url="https://feeds.content.dowjones.io/public/rss/mw_topstories",
+            extra_feed_urls=("https://feeds.content.dowjones.io/public/rss/mw_bulletins",),
+            fallback_urls=("https://feeds.marketwatch.com/marketwatch/topstories/",),
         )

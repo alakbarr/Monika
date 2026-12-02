@@ -68,6 +68,7 @@ DEFAULT_SCRAPER_TIMEOUTS: dict[str, float] = {
     "tradingview": 30.0,
     "kitco": 30.0,
     "twitter": 90.0,
+    "telegram_osint": 30.0,
 }
 
 
@@ -95,8 +96,9 @@ class ScraperRunner:
                 resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).configure_browser_runtime(scraping_cfg)
             except Exception as exc:
                 logger.debug(f"[ScraperRunner] Browser runtime config note: {exc}")
-        # Track consecutive failures per scraper name
+        # Track consecutive failures and stale feeds per scraper name
         self._consecutive_failures: dict[str, int] = {}
+        self._consecutive_stale: dict[str, int] = {}
         import threading
 
         self._scrapers_lock = threading.Lock()
@@ -161,6 +163,12 @@ class ScraperRunner:
 
         # Jalankan scraper news RSS (lebih ringan, tidak buka browser per artikel)
         results["rss"] = await self._run_rss_scrapers()
+
+        # Telegram OSINT breaking news (pure HTTP 24/7, no weekend skip)
+        if not self._running:
+            return results
+        if self.enabled_sources.get("telegram_osint", {}).get("enabled", False):
+            results["telegram_osint"] = await self._run_single("telegram_osint", self._fetch_telegram_osint)
 
         # Stagger sebelum browser scrapers
         if not self._running:
@@ -462,9 +470,9 @@ class ScraperRunner:
     async def _fetch_tradingview(self) -> dict:
         scraper: Any = _ingestion_port().create_news_scraper("tradingview", headless=True)
         awaitable = (
-            scraper.afetch_news(limit=15, raise_on_error=True)
+            scraper.afetch_news(limit=25, raise_on_error=True)
             if _has_callable_async_attr(scraper, "afetch_news")
-            else self._run_in_executor(lambda: scraper.fetch_news(limit=15, raise_on_error=True))
+            else self._run_in_executor(lambda: scraper.fetch_news(limit=25, raise_on_error=True))
         )
         news_items = await self._execute_registered_scraper(scraper, awaitable)
         async with get_session() as session:
@@ -552,6 +560,10 @@ class ScraperRunner:
         async with get_session() as session:
             n = await batch_save_tweets(session, tweets)
         if n == 0 and not tweets:
+            if fetch_meta.get("status") == "dom_parse_failed":
+                raise RuntimeError(
+                    "Twitter watch scraper rendered DOM articles but parsed 0 tweets (possible X DOM change)"
+                )
             if fetch_meta.get("had_rendered_articles"):
                 logger.info("Twitter watch scraper rendered timeline articles; 0 new tweets within 360m window.")
                 return {"saved": 0, "status": "no_new_tweets"}
@@ -565,6 +577,28 @@ class ScraperRunner:
                 return {"saved": 0, "status": "deferred_low_ram"}
         return {"saved": n}
 
+    async def _fetch_telegram_osint(self) -> dict:
+        channels = self.enabled_sources.get("telegram_osint", {}).get("channels")
+        kwargs: dict[str, Any] = {"channels": channels} if channels is not None else {}
+        scraper: Any = _ingestion_port().create_news_scraper("telegram_osint", **kwargs)
+        awaitable = (
+            scraper.afetch_news(limit=30, raise_on_error=True)
+            if _has_callable_async_attr(scraper, "afetch_news")
+            else self._run_in_executor(lambda: scraper.fetch_news(limit=30, raise_on_error=True))
+        )
+        news_items = await self._execute_registered_scraper(scraper, awaitable)
+        async with get_session() as session:
+            n = await batch_save_news(session, news_items)
+        return {"saved": n}
+
+    async def _send_rss_warning(self, message: str) -> None:
+        try:
+            from monika.application.bootstrap import resolve_port
+
+            await resolve_port("notification_port", NotificationPort).send_warning(message)
+        except Exception as notify_err:
+            logger.debug(f"RSS failure alert note: {notify_err}")
+
     # ------------------------------------------------------------------
     # RSS scrapers (dikelompokkan — dilacak sebagai satu unit "rss")
     # ------------------------------------------------------------------
@@ -572,7 +606,7 @@ class ScraperRunner:
     async def _run_rss_scrapers(self) -> dict:
         rss_factories = _ingestion_port().list_rss_scraper_factories(self.enabled_sources)
 
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(6)
         db_lock = asyncio.Lock()
         collected_news: list[Any] = []
         seen_urls: set[str] = set()
@@ -613,6 +647,17 @@ class ScraperRunner:
                             seen_urls.add(key_url)
                         collected_news.append(item)
                     logger.info(f"RSS {name}: {len(news_items or ())} items fetched")
+                    if getattr(scraper, "is_stale_feed", False):
+                        stale_count = self._consecutive_stale.get(rss_name, 0) + 1
+                        self._consecutive_stale[rss_name] = stale_count
+                        logger.warning(f"RSS {name} returned stale feed (consecutive: {stale_count})")
+                        if stale_count == self.failure_alert_threshold:
+                            await self._send_rss_warning(
+                                f"[PERINGATAN] <b>RSS Stale Feed Alert</b>\n"
+                                f"RSS <code>{name}</code> has been stale for {stale_count} consecutive cycles."
+                            )
+                    else:
+                        self._consecutive_stale.pop(rss_name, None)
                     if rss_name in self._consecutive_failures:
                         del self._consecutive_failures[rss_name]
                 except asyncio.CancelledError:
@@ -628,16 +673,11 @@ class ScraperRunner:
                     log_fn = logger.error if count >= self.failure_alert_threshold else logger.warning
                     log_fn(f"RSS {name} failed (consecutive: {count}): {err_msg}")
                     if count == self.failure_alert_threshold:
-                        try:
-                            from monika.application.bootstrap import resolve_port
-
-                            await resolve_port("notification_port", NotificationPort).send_warning(
-                                f"[PERINGATAN] <b>RSS Scraper Alert</b>\n"
-                                f"RSS <code>{name}</code> failed {count} times consecutively.\n"
-                                f"Error: {err_msg[:200]}"
-                            )
-                        except Exception as notify_err:
-                            logger.debug(f"RSS failure alert note: {notify_err}")
+                        await self._send_rss_warning(
+                            f"[PERINGATAN] <b>RSS Scraper Alert</b>\n"
+                            f"RSS <code>{name}</code> failed {count} times consecutively.\n"
+                            f"Error: {err_msg[:200]}"
+                        )
                 finally:
                     self._unregister_scraper(scraper)
                     if hasattr(scraper, "close"):

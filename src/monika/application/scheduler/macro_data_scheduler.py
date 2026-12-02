@@ -407,9 +407,32 @@ class MacroDataScheduler:
                     logger.warning(f"MacroDataScheduler: Prediction market fetch failed: {err_msg}")
                     results["prediction_market"] = {"error": err_msg}
 
+                # 17. DefiLlama Global Stablecoin Liquidity Flows (6h TTL)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            sc_fetcher: Any = ingestion.create_macro_fetcher(
+                                "stablecoin_liquidity", session, settings=self.settings
+                            )
+                            should_fetch_sc = True
+                            if hasattr(sc_fetcher, "is_stale"):
+                                should_fetch_sc = bool(await sc_fetcher.is_stale(max_age_hours=6.0))
+                            if should_fetch_sc:
+                                sc_res = await sc_fetcher.fetch()
+                                results["stablecoin_liquidity"] = sc_res
+                                logger.info(
+                                    f"MacroDataScheduler: Stablecoin liquidity refreshed: {sc_res.get('liquidity_regime', 'ok')}"
+                                )
+                            else:
+                                results["stablecoin_liquidity"] = {"status": "cached_fresh_6h"}
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Stablecoin liquidity fetch failed: {err_msg}")
+                    results["stablecoin_liquidity"] = {"error": err_msg}
+
             self._last_refresh_time = datetime.now(timezone.utc)
             self._last_results = results
-            logger.info("MacroDataScheduler: Ingestion cycle completed for all 14 sources.")
+            logger.info("MacroDataScheduler: Ingestion cycle completed for all sources.")
             return results
 
     async def start(self) -> None:

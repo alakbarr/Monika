@@ -50,6 +50,7 @@ DATA_READ_TOOLS: Set[str] = {
     "get_news_digest",
     "get_retail_sentiment",
     "get_funding_rate",
+    "get_stablecoin_liquidity",
     "get_fear_greed_index",
     "get_forex_sentiment",
     "get_fxssi_sentiment",
@@ -126,6 +127,7 @@ TOOL_CATEGORIES: Dict[str, List[str]] = {
     "sentiment": [
         "get_retail_sentiment",
         "get_funding_rate",
+        "get_stablecoin_liquidity",
         "get_fear_greed_index",
         "get_forex_sentiment",
         "get_fxssi_sentiment",

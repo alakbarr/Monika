@@ -143,6 +143,13 @@ def get_rss_map():
     from monika.infrastructure.data_ingestion.scrapers.news.rss_reuters import ReutersRssScraper
     from monika.infrastructure.data_ingestion.scrapers.news.rss_cnbc import CnbcRssScraper
     from monika.infrastructure.data_ingestion.scrapers.news.rss_ft import FinancialTimesRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_financialjuice import FinancialJuiceRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_oil_energy import OilEnergyRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_bis import BisRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_zerohedge import ZeroHedgeRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_aljazeera import AlJazeeraRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_actionforex import ActionForexRssScraper
+    from monika.infrastructure.data_ingestion.scrapers.news.rss_theblock import TheBlockRssScraper
 
     return {
         "fed": ("Federal Reserve RSS", FedRssScraper),
@@ -150,6 +157,7 @@ def get_rss_map():
         "boe": ("BOE RSS", BoeRssScraper),
         "boj": ("BOJ RSS", BojRssScraper),
         "rba": ("RBA RSS", RbaRssScraper),
+        "bis": ("BIS Official RSS", BisRssScraper),
         "bloomberg": ("Bloomberg RSS", BloombergRssScraper),
         "wsj": ("WSJ RSS", WsjRssScraper),
         "marketwatch": ("MarketWatch RSS", MarketwatchRssScraper),
@@ -161,6 +169,12 @@ def get_rss_map():
         "reuters": ("Reuters RSS", ReutersRssScraper),
         "cnbc": ("CNBC RSS", CnbcRssScraper),
         "ft": ("Financial Times RSS", FinancialTimesRssScraper),
+        "financialjuice": ("FinancialJuice RSS", FinancialJuiceRssScraper),
+        "oil_energy": ("Oil & Energy RSS", OilEnergyRssScraper),
+        "zerohedge": ("ZeroHedge RSS", ZeroHedgeRssScraper),
+        "aljazeera": ("Al Jazeera RSS", AlJazeeraRssScraper),
+        "actionforex": ("ActionForex RSS", ActionForexRssScraper),
+        "theblock": ("The Block Crypto RSS", TheBlockRssScraper),
     }
 
 
@@ -195,7 +209,7 @@ def main():
     rss_map = get_rss_map()
     all_choices = ["all", "kitco", "tradingview", "rss"] + list(rss_map.keys())
 
-    parser = argparse.ArgumentParser(description="Pemeriksaan Scraper Berita (Kitco, TradingView, dan 16 RSS Feeds)")
+    parser = argparse.ArgumentParser(description="Pemeriksaan Scraper Berita (Kitco, TradingView, dan 23 RSS Feeds)")
     parser.add_argument(
         "--source", choices=all_choices, default="all", help="Pilih sumber berita yang ingin diuji (default: all)"
     )
@@ -224,7 +238,7 @@ def main():
         results.append(check_tradingview(headless=headless_mode, limit=args.limit, pause=args.pause))
 
     if args.source in ["all", "rss"]:
-        logger.info("\n--- MEMULAI PENGUJIAN 16 RSS FEEDS ---")
+        logger.info("\n--- MEMULAI PENGUJIAN %s RSS FEEDS ---", len(rss_map))
         for k, (disp_name, cls) in rss_map.items():
             results.append(check_single_rss(k, disp_name, cls, limit=args.limit))
     elif args.source in rss_map:

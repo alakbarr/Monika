@@ -16,4 +16,5 @@ class EcbRssScraper(RssBaseScraper):
         super().__init__(
             source_name="ecb_official",
             feed_url="https://www.ecb.europa.eu/rss/press.html",
+            stale_threshold_days=45,
         )

@@ -10,7 +10,7 @@ from typing import Any
 
 logger = logging.getLogger("TradingAgent.ScraperLoop")
 
-_NEWS_RESULT_KEYS = ("rss", "tradingview", "kitco", "twitter")
+_NEWS_RESULT_KEYS = ("rss", "telegram_osint", "tradingview", "kitco", "twitter")
 
 
 async def run_scraper_loop(agent: Any) -> None:

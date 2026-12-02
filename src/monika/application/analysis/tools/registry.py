@@ -441,6 +441,7 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
                 "get_cot_report",
                 "get_forex_sentiment",
                 "get_funding_rate",
+                "get_stablecoin_liquidity",
                 "get_dxy",
                 "get_vix",
                 "get_treasury_yields",

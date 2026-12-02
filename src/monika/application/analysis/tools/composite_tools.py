@@ -37,6 +37,7 @@ COMPOSITE_BUNDLE_SUBTOOLS_MAP: dict[str, tuple[str, ...]] = {
     ),
     "get_crypto_context": (
         "get_funding_rate",
+        "get_stablecoin_liquidity",
         "get_fear_greed_index",
         "get_price_history",
         "get_technical_indicators",
@@ -263,6 +264,7 @@ async def execute_crypto_context(executor, symbols: Optional[List[str]] = None, 
     target_sym = syms[0] if syms else "BTCUSD"
     tasks = {
         "funding_rate": executor.execute("get_funding_rate", {}),
+        "stablecoin_liquidity": executor.execute("get_stablecoin_liquidity", {}),
         "fear_greed": executor.execute("get_fear_greed_index", {}),
         "price_history": executor.execute(
             "get_price_history", {"symbol": target_sym, "timeframe": "H4", "count": 20, "limit": 20}
@@ -388,6 +390,7 @@ async def execute_institutional_data(executor, symbol: str, cot_code: Optional[s
     if symbol == "BTCUSD":
         tasks["fear_greed"] = executor.execute("get_fear_greed_index", {})
         tasks["funding_rate"] = executor.execute("get_funding_rate", {})
+        tasks["stablecoin_liquidity"] = executor.execute("get_stablecoin_liquidity", {})
     elif symbol in ("EURUSD", "GBPUSD", "AUDUSD", "USDJPY"):
         tasks["retail_sentiment"] = executor.execute("get_retail_sentiment", {"symbol": symbol})
 

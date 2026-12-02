@@ -217,6 +217,7 @@ async def verify_scraper_runner() -> Dict[str, Any]:
         "scraping": {
             "sources": {
                 "rss_bloomberg": {"enabled": True},
+                "telegram_osint": {"enabled": True},
                 "investing_calendar": {"enabled": True},
                 "tradingview": {"enabled": True},
                 "kitco": {"enabled": True},

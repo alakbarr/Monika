@@ -5068,7 +5068,7 @@
     - `create_calendar_scraper(source: str) -> object` - *Instantiate an economic calendar scraper ('investing', 'forexfactory', 'finnhub').*
     - `fetch_forexfactory_direct() -> list[object]` - *Fetch economic calendar events directly from the fast HTTP ForexFactory feed.*
     - `async afetch_forexfactory_direct() -> list[object]` - *Async HTTP fetch of economic calendar events directly from the ForexFactory feed.*
-    - `create_news_scraper(source: str) -> object` - *Instantiate a browser/API scraper ('tradingview', 'kitco', 'fedwatch', 'twitter').*
+    - `create_news_scraper(source: str) -> object` - *Instantiate a browser/API/OSINT scraper ('tradingview', 'kitco', 'fedwatch', 'twitter', 'telegram_osint').*
     - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]` - *Return `(name, scraper_class)` pairs for enabled RSS news feeds.*
     - `kill_scraper_process_tree(pid: int) -> None` - *Forcibly terminate a lingering browser scraper process tree by PID.*
 
@@ -9570,6 +9570,7 @@
     - `async get_vix(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_dxy(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_funding_rate(session: Optional[Any]) -> Dict[str, Any]`
+    - `async get_stablecoin_liquidity(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_fedwatch_probabilities(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_treasury_yields(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_interest_rates(session: Optional[Any]) -> Dict[str, Any]`
@@ -10006,6 +10007,8 @@
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetFundingRateHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class GetStablecoinLiquidityHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetEiaOilInventoryHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetTreasuryYieldsHandler(ToolHandler)`
@@ -10316,6 +10319,7 @@
   - `async handle_get_cot_report(args: dict) -> dict`
   - `async handle_get_vix(args: dict) -> dict`
   - `async handle_get_funding_rate(args: dict) -> dict`
+  - `async handle_get_stablecoin_liquidity(args: dict) -> dict`: Return global stablecoin circulating supply and 7-day flow regime from SystemConfig or DefiLlama.
   - `async handle_get_fear_greed_index(args: dict) -> dict`
   - `async handle_get_eia_oil_inventory(args: dict) -> dict`
   - `async handle_get_dxy(args: dict) -> dict`
@@ -14867,12 +14871,12 @@
 #### `rss_base.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py)
 - **Classes**:
-  - `class RssBaseScraper`: RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, and async pooled fetching.
+  - `class RssBaseScraper`: RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, multi-feed support, and staleness tracking.
     - `__init__(source_name: str, feed_url: str, headless: bool, ...)`
     - `extract_xml_candidates(body: bytes, limit: int) -> list[tuple[str, str, str, str]]` - *Extract unique `(url, title, raw_ts, summary_raw)` entries via hardened XXE-safe XML parser.*
     - `build_news_items(candidates: Sequence[tuple[str, str, str, str]]) -> List[ScrapedNews]` - *Convert extracted RSS entries to `ScrapedNews`, discarding known URLs before HTML/NLP scanning.*
     - `parse_xml_bytes(body: bytes, limit: int) -> List[ScrapedNews]` - *Parse RSS 2.0 or Atom XML bytes strictly with entity resolution and network disabled.*
-    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml.*
+    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch RSS/Atom feed(s) asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml.*
     - `fetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch news dari RSS feed secara sinkron dengan validasi SSRF.*
     - `close()` - *No-op: RSS scraper tidak membuka resource yang perlu di-close.*
 
@@ -14959,8 +14963,6 @@
 - **Classes**:
   - `class RbaRssScraper(RssBaseScraper)`
     - `__init__()`
-    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]`
-    - `fetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]`
 
 #### `rss_reuters.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_reuters.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_reuters.py)
@@ -15034,6 +15036,19 @@
 
 #### `__init__.py` - *Data Sources Package — Structured Market & Macro Data Ingestion.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/__init__.py`](src/monika/infrastructure/data_ingestion/sources/__init__.py)
+
+#### `_fred_client.py` - *Unified FRED API coordinator with pacing, shared TTL cache, singleflight, and retry hooks.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/sources/_fred_client.py`](src/monika/infrastructure/data_ingestion/sources/_fred_client.py)
+- **Classes**:
+  - `class FREDClientCoordinator`: Process-wide FRED HTTP coordinator preventing burst 500s and cross-fetcher duplication.
+    - `__init__() -> None`
+    - `get_instance() -> FREDClientCoordinator`
+    - `reset() -> None`
+    - `configure() -> None` - *Apply runtime tuning overrides from settings without clearing cached observations.*
+    - `ttl_for(series_id: str) -> float` - *Return release-cadence TTL with deterministic +-8% stagger to avoid synchronized expiry.*
+    - `async fetch_observations(series_id: str, api_key: str) -> Optional[list[dict[str, Any]]]` - *Fetch FRED observations through shared cache, singleflight coalescing, and paced retries.*
+- **Top-Level Functions**:
+  - `async fetch_fred_observations(series_id: str, api_key: str) -> Optional[list[dict[str, Any]]]`: Convenience wrapper delegating to the process-wide `FREDClientCoordinator`.
 
 #### `_yahoo_chart.py` - *Shared Yahoo Finance Chart v8 async and isolated-sync HTTP helpers.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/_yahoo_chart.py`](src/monika/infrastructure/data_ingestion/sources/_yahoo_chart.py)

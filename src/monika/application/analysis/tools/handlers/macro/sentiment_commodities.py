@@ -337,6 +337,35 @@ async def handle_get_funding_rate(args: dict, **ctx) -> dict:
     }
 
 
+async def handle_get_stablecoin_liquidity(args: dict, **ctx) -> dict:
+    """Return global stablecoin circulating supply and 7-day flow regime from SystemConfig or DefiLlama."""
+    session, _, _ = _get_macro_context(args, ctx)
+    if session:
+        cfg_val = await _market_store().get_system_config_value(key="stablecoin_liquidity_latest", tx=session)
+        if cfg_val:
+            try:
+                data = json.loads(cfg_val)
+                if isinstance(data, dict) and not data.get("error") and "total_supply_usd" in data:
+                    return data
+            except Exception as parse_err:
+                logger.debug(f"[Stablecoin] Parse error on cached config: {parse_err}")
+
+    try:
+        fetcher: Any = _runtime_port().create_data_fetcher("stablecoin_liquidity", tx=session)
+        live_data = await fetcher.fetch()
+        if isinstance(live_data, dict) and not live_data.get("error"):
+            return live_data
+        if isinstance(live_data, dict):
+            return live_data
+    except Exception as fetch_err:
+        logger.debug(f"[Stablecoin] Live DefiLlama on-demand fetch error: {fetch_err}")
+
+    return {
+        "status": "unavailable",
+        "message": "Global stablecoin liquidity data unavailable.",
+    }
+
+
 async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
     session, _, _ = _get_macro_context(args, ctx)
     market = str(args.get("market") or "crypto").lower()

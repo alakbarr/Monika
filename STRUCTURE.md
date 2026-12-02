@@ -1731,6 +1731,7 @@ Monika/
 │       │   │   │   └── models.py
 │       │   │   ├── sources/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _fred_client.py
 │       │   │   │   ├── _yahoo_chart.py
 │       │   │   │   ├── academic_search.py
 │       │   │   │   ├── bond_yields_fetcher.py
@@ -3625,6 +3626,7 @@ Monika/
 │   │   │   │   ├── test_circuit_breaker.py
 │   │   │   │   ├── test_cme_fedwatch.py
 │   │   │   │   ├── test_dxy_yfinance.py
+│   │   │   │   ├── test_fred_client.py
 │   │   │   │   ├── test_funding_rate_and_fedwatch_fixes.py
 │   │   │   │   ├── test_kitco_news.py
 │   │   │   │   ├── test_macro_council_infra.py
@@ -4170,4 +4172,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3697
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3699

@@ -235,6 +235,8 @@ class ScrapingSourceConfig(SubscriptableConfig):
     enabled: bool = True
     priority: str = "medium"
     method: str | None = None
+    list_url: str | None = None
+    channels: list[str] | None = None
 
 
 class ScrapingConfig(SubscriptableConfig):

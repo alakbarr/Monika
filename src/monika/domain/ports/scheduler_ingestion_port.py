@@ -61,8 +61,9 @@ class SchedulerIngestionPort(Protocol):
         *,
         headless: bool = True,
         list_url: Optional[str] = None,
+        channels: Optional[list[str] | tuple[str, ...]] = None,
     ) -> object:
-        """Instantiate a browser/API scraper ('tradingview', 'kitco', 'fedwatch', 'twitter')."""
+        """Instantiate a browser/API/OSINT scraper ('tradingview', 'kitco', 'fedwatch', 'twitter', 'telegram_osint')."""
         ...
 
     def list_rss_scraper_factories(

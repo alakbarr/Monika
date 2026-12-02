@@ -307,6 +307,17 @@ GET_FEAR_GREED = _tool(
 )
 
 
+GET_STABLECOIN_LIQUIDITY = _tool(
+    name="get_stablecoin_liquidity",
+    description=(
+        "Get global stablecoin circulating supply (USDT, USDC, DAI, FDUSD) and 24h/7d "
+        "expansion or contraction regime from DefiLlama. Leading liquidity flow gauge for BTCUSD and crypto."
+    ),
+    properties={},
+    required=[],
+)
+
+
 GET_ECONOMIC_SURPRISE = _tool(
     name="get_economic_surprise",
     description=(
@@ -589,6 +600,7 @@ __all__ = [
     "GET_VIX",
     "GET_EIA_OIL_INVENTORY",
     "GET_FEAR_GREED",
+    "GET_STABLECOIN_LIQUIDITY",
     "GET_ECONOMIC_SURPRISE",
     "GET_PRECOMPUTED_COT_SIGNALS",
     "GET_SURPRISE_SUMMARY",

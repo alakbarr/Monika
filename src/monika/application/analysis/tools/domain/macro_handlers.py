@@ -277,6 +277,11 @@ class MacroToolHandlers:
 
         return await handle_get_funding_rate(kwargs, session=session, settings=self.settings)
 
+    async def get_stablecoin_liquidity(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
+        from monika.application.analysis.tools.handlers.macro_tools import handle_get_stablecoin_liquidity
+
+        return await handle_get_stablecoin_liquidity(kwargs, session=session, settings=self.settings)
+
     async def get_fedwatch_probabilities(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.macro_tools import handle_get_fedwatch_probabilities
 

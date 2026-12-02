@@ -29,6 +29,7 @@ class ScrapedNews:
     impact: Optional[str] = None
     sentiment: Optional[str] = None
     key_data_point: Optional[str] = None
+    currency_tags_hint: Optional[str] = None
 
 
 @dataclass

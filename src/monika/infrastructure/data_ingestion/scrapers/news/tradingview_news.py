@@ -217,6 +217,60 @@ class TradingViewNewsScraper:
             logger.debug(f"Failed to append TradingView news to jsonl: {e}")
 
     @staticmethod
+    def _map_related_symbols_to_tags(raw_symbols: Any) -> Optional[str]:
+        """Map TradingView relatedSymbols payload to canonical comma-separated currency/asset tags."""
+        if not isinstance(raw_symbols, list) or not raw_symbols:
+            return None
+        fiat_codes = {"USD", "EUR", "GBP", "JPY", "AUD", "CHF", "CAD", "NZD"}
+        tags: list[str] = []
+
+        def _add_tag(tag: str) -> None:
+            if tag not in tags:
+                tags.append(tag)
+
+        for sym_entry in raw_symbols:
+            sym_val = sym_entry.get("symbol", "") if isinstance(sym_entry, dict) else sym_entry
+            if not isinstance(sym_val, str) or not sym_val.strip():
+                continue
+            ticker = sym_val.strip().upper().split(":")[-1]
+            if any(tok in ticker for tok in ("XAU", "GOLD", "GC1!")):
+                _add_tag("XAU")
+            if any(tok in ticker for tok in ("USOIL", "UKOIL", "CL1!", "WTI", "BRENT", "XTI", "XBR")):
+                _add_tag("XTI")
+            if any(tok in ticker for tok in ("BTC", "ETH", "SOL", "CRYPTO")):
+                _add_tag("BTC")
+            if "DXY" in ticker:
+                _add_tag("USD")
+            if len(ticker) == 6 and ticker[:3] in fiat_codes and ticker[3:] in fiat_codes:
+                _add_tag(ticker[:3])
+                _add_tag(ticker[3:])
+        return ",".join(tags) if tags else None
+
+    @staticmethod
+    def _dedup_raw_items(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Deduplicate raw TradingView API item dicts by story URL/path and sort newest-first."""
+        seen: set[str] = set()
+        deduped: list[dict[str, Any]] = []
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            story_path = str(it.get("storyPath") or it.get("url") or "").strip()
+            full_url = (
+                story_path
+                if story_path.startswith("http")
+                else (f"https://www.tradingview.com{story_path}" if story_path else "")
+            )
+            key = full_url or str(it.get("id") or it.get("title") or it.get("headline") or "").strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            deduped.append(it)
+        deduped.sort(
+            key=lambda x: float(x["published"]) if isinstance(x.get("published"), (int, float)) else 0.0, reverse=True
+        )
+        return deduped
+
+    @staticmethod
     def _parse_api_items(payload: Any) -> list[dict[str, Any]]:
         raw_items = payload.get("items", []) if isinstance(payload, dict) else []
         if not isinstance(raw_items, list) or not raw_items:
@@ -256,16 +310,20 @@ class TradingViewNewsScraper:
             else:
                 summary = title
 
-            news_items.append(
-                {
-                    "headline": title,
-                    "url": full_url,
-                    "source": source,
-                    "timestamp": ts_str,
-                    "summary": summary,
-                    "scraped_at": now_iso,
-                }
-            )
+            currency_tags_hint = TradingViewNewsScraper._map_related_symbols_to_tags(it.get("relatedSymbols"))
+            item_dict: dict[str, Any] = {
+                "headline": title,
+                "url": full_url,
+                "source": source,
+                "timestamp": ts_str,
+                "summary": summary,
+                "scraped_at": now_iso,
+            }
+            if currency_tags_hint:
+                item_dict["currency_tags_hint"] = currency_tags_hint
+            if it.get("urgency") is not None:
+                item_dict["urgency"] = it.get("urgency")
+            news_items.append(item_dict)
         return news_items
 
     @staticmethod
@@ -277,14 +335,22 @@ class TradingViewNewsScraper:
                 source=str(it.get("source", "TradingView")),
                 timestamp=str(it.get("timestamp", "")),
                 summary=str(it.get("summary") or it.get("headline") or it.get("title") or ""),
+                currency_tags_hint=it.get("currency_tags_hint"),
             )
             for it in api_items[:limit]
         ]
 
-    _API_ENDPOINTS: tuple[str, ...] = (
-        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&client=screener&streaming=false",
+    _PRIMARY_API_ENDPOINTS: tuple[str, ...] = (
+        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&filter=market:forex&client=screener&streaming=false",
+        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&filter=symbol:OANDA:XAUUSD&client=screener&streaming=false",
+        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&filter=symbol:TVC:USOIL&client=screener&streaming=false",
+        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&filter=symbol:BINANCE:BTCUSDT&client=screener&streaming=false",
+    )
+    _FALLBACK_API_ENDPOINTS: tuple[str, ...] = (
+        "https://news-mediator.tradingview.com/news-flow/v2/news?filter=lang:en&filter=category:forex&client=screener&streaming=false",
         "https://news-headlines.tradingview.com/v2/headlines?client=web&lang=en",
     )
+    _API_ENDPOINTS: tuple[str, ...] = _PRIMARY_API_ENDPOINTS + _FALLBACK_API_ENDPOINTS
     _API_HEADERS: dict[str, str] = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -294,9 +360,9 @@ class TradingViewNewsScraper:
     }
 
     def _fetch_via_http_api(self) -> list[dict[str, Any]]:
-        """Fetching berita TradingView melalui isolated SSRF-safe HTTP pool."""
-        news_items: list[dict[str, Any]] = []
-        for url in self._API_ENDPOINTS:
+        """Fetching berita TradingView multi-asset melalui isolated SSRF-safe HTTP pool."""
+        collected_raw: list[dict[str, Any]] = []
+        for url in self._PRIMARY_API_ENDPOINTS:
             try:
                 status, _, body = fetch_public_url_sync(
                     url,
@@ -307,13 +373,35 @@ class TradingViewNewsScraper:
                 if status != 200 or len(body) > _MAX_API_BYTES:
                     continue
                 payload = fast_json.loads(body)
-                news_items = self._parse_api_items(payload)
-                if news_items:
-                    break
+                items = payload.get("items", []) if isinstance(payload, dict) else []
+                if isinstance(items, list) and items:
+                    collected_raw.extend(it for it in items if isinstance(it, dict))
             except Exception as ep_err:
                 logger.debug(f"TradingView news API endpoint {url} failed: {ep_err}")
                 continue
 
+        if not collected_raw:
+            for url in self._FALLBACK_API_ENDPOINTS:
+                try:
+                    status, _, body = fetch_public_url_sync(
+                        url,
+                        headers=self._API_HEADERS,
+                        max_bytes=_MAX_API_BYTES,
+                        timeout_seconds=10.0,
+                    )
+                    if status != 200 or len(body) > _MAX_API_BYTES:
+                        continue
+                    payload = fast_json.loads(body)
+                    items = payload.get("items", []) if isinstance(payload, dict) else []
+                    if isinstance(items, list) and items:
+                        collected_raw.extend(it for it in items if isinstance(it, dict))
+                        break
+                except Exception as ep_err:
+                    logger.debug(f"TradingView news fallback endpoint {url} failed: {ep_err}")
+                    continue
+
+        deduped_raw = self._dedup_raw_items(collected_raw)
+        news_items = self._parse_api_items({"items": deduped_raw}) if deduped_raw else []
         if news_items:
             self._save_to_jsonl(news_items)
             logger.info(f"Fetched {len(news_items)} news items from TradingView public HTTP API.")
@@ -321,10 +409,10 @@ class TradingViewNewsScraper:
         return news_items
 
     async def _afetch_via_http_api(self) -> list[dict[str, Any]]:
-        """Async TradingView public news API fetch with pooled HTTP and threaded parsing/sanitization."""
+        """Async TradingView public news API fetch across asset endpoints with dedup before scan."""
         factory = HttpClientFactory.get_instance()
-        news_items: list[dict[str, Any]] = []
-        for url in self._API_ENDPOINTS:
+
+        async def _pull(url: str) -> list[dict[str, Any]]:
             try:
                 status, _, body = await factory.fetch_public_url(
                     url,
@@ -333,15 +421,28 @@ class TradingViewNewsScraper:
                     timeout_seconds=10.0,
                 )
                 if status != 200 or len(body) > _MAX_API_BYTES:
-                    continue
+                    return []
                 payload = await asyncio.to_thread(fast_json.loads, body)
-                news_items = await asyncio.to_thread(self._parse_api_items, payload)
-                if news_items:
-                    break
+                items = payload.get("items", []) if isinstance(payload, dict) else []
+                return [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
             except Exception as ep_err:
                 logger.debug(f"TradingView async news API endpoint {url} failed: {ep_err}")
-                continue
+                return []
 
+        collected_raw: list[dict[str, Any]] = []
+        primary_batches = await asyncio.gather(*(_pull(url) for url in self._PRIMARY_API_ENDPOINTS))
+        for batch in primary_batches:
+            collected_raw.extend(batch)
+
+        if not collected_raw:
+            for url in self._FALLBACK_API_ENDPOINTS:
+                fallback_batch = await _pull(url)
+                if fallback_batch:
+                    collected_raw.extend(fallback_batch)
+                    break
+
+        deduped_raw = self._dedup_raw_items(collected_raw)
+        news_items = await asyncio.to_thread(self._parse_api_items, {"items": deduped_raw}) if deduped_raw else []
         if news_items:
             await asyncio.to_thread(self._save_to_jsonl, news_items)
             logger.info(f"Fetched {len(news_items)} news items from TradingView public HTTP API (async).")

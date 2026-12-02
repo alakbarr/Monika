@@ -56,6 +56,7 @@ from monika.application.analysis.tools.handlers.macro.sentiment_commodities impo
     handle_get_funding_rate,
     handle_get_macro_priced_in_score,
     handle_get_precomputed_cot_signals,
+    handle_get_stablecoin_liquidity,
     handle_get_vix,
     handle_get_weekly_macro_summary,
 )
@@ -92,6 +93,7 @@ __all__ = [
     "handle_get_cot_report",
     "handle_get_vix",
     "handle_get_funding_rate",
+    "handle_get_stablecoin_liquidity",
     "handle_get_fear_greed_index",
     "handle_get_eia_oil_inventory",
     "handle_get_dxy",

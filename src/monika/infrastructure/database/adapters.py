@@ -85,16 +85,33 @@ def _now_utc() -> datetime.datetime:
 # =============================================================================
 
 
+def _merge_currency_tags(text_tags: Optional[str], hint_tags: Optional[str]) -> str:
+    """Gabungkan tag mata uang hasil ekstraksi teks dan hint tanpa duplikasi."""
+    seen: list[str] = []
+    for raw in (text_tags, hint_tags):
+        if not raw:
+            continue
+        for token in raw.split(","):
+            cleaned = token.strip().upper()
+            if cleaned and cleaned not in seen:
+                seen.append(cleaned)
+    return ",".join(seen)
+
+
 def scraped_news_to_model(news: ScrapedNews) -> NewsItem:
     """Konversi dataclass ScrapedNews menjadi model ORM NewsItem."""
     text_for_tags = f"{news.title} {news.summary or ''}"
+    merged_tags = _merge_currency_tags(
+        extract_currency_tags(text_for_tags),
+        getattr(news, "currency_tags_hint", None),
+    )
     return NewsItem(
         source=news.source[:50] if news.source else "unknown",
         title=news.title[:500] if news.title else "No Title",
         summary=news.summary,
         url=news.url[:1000] if news.url else "",
         published_at=parse_timestamp(news.timestamp),
-        currency_tags=extract_currency_tags(text_for_tags),
+        currency_tags=merged_tags,
         fetched_at=_now_utc(),
         impact=getattr(news, "impact", None),
         sentiment=getattr(news, "sentiment", None),

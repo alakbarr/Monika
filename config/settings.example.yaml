@@ -453,7 +453,7 @@ scraping:
       priority: critical
     tradingview:
       enabled: true
-      priority: high
+      priority: low
     investing:
       enabled: true
       priority: medium
@@ -503,6 +503,34 @@ scraping:
     rss_ft:
       enabled: true
       priority: high
+    rss_financialjuice:
+      enabled: true
+      priority: high
+    rss_oil_energy:
+      enabled: true
+      priority: medium
+    rss_bis:
+      enabled: true
+      priority: medium
+    rss_zerohedge:
+      enabled: true
+      priority: medium
+    rss_aljazeera:
+      enabled: true
+      priority: high
+    rss_actionforex:
+      enabled: true
+      priority: medium
+    rss_theblock:
+      enabled: true
+      priority: medium
+    telegram_osint:
+      enabled: true
+      priority: high
+      channels:
+        - clashreport
+        - OSINTdefender
+        - WatcherGuru
 data_sources:
   fred:
     api_url: https://api.stlouisfed.org/fred/series/observations

@@ -285,6 +285,13 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                 res3 = await self.executor.execute("get_retail_sentiment", {"symbol": "BTCUSD"})
                 if "error" not in res3:
                     data["binance_sentiment"] = res3
+                res_sc = await self.executor.execute("get_stablecoin_liquidity", {})
+                if "error" not in res_sc:
+                    data["stablecoin_liquidity"] = res_sc
+            elif symbol in ("ETHUSD", "SOLUSD"):
+                res_sc = await self.executor.execute("get_stablecoin_liquidity", {})
+                if "error" not in res_sc:
+                    data["stablecoin_liquidity"] = res_sc
             elif symbol in ("XTIUSD", "XBRUSD"):
                 res = await self.executor.execute("get_fxssi_sentiment", {"symbol": symbol})
                 if "error" not in res:

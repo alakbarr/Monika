@@ -46,6 +46,7 @@ from monika.application.analysis.tools.handlers.macro.sentiment_commodities impo
     handle_get_funding_rate,
     handle_get_macro_priced_in_score,
     handle_get_precomputed_cot_signals,
+    handle_get_stablecoin_liquidity,
     handle_get_vix,
     handle_get_weekly_macro_summary,
 )
@@ -121,6 +122,14 @@ def register_macro_tools(registry: Optional[ToolRegistry] = None):
             description="Fetch perpetual futures funding rate for crypto assets (BTCUSD).",
             parameters={"type": "object", "properties": {"symbol": {"type": "string"}}},
             handler=handle_get_funding_rate,
+            toolset="macro",
+            requires_db=True,
+        ),
+        ToolDefinition(
+            name="get_stablecoin_liquidity",
+            description="Fetch global stablecoin supply & 7d capital inflow/outflow regime from DefiLlama.",
+            parameters={"type": "object", "properties": {}},
+            handler=handle_get_stablecoin_liquidity,
             toolset="macro",
             requires_db=True,
         ),

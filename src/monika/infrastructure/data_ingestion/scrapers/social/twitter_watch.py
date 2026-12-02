@@ -22,8 +22,8 @@ from monika.core.primitives import clock
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.serialization import fast_json
 from monika.infrastructure.browser.playwright_controller import (
+    DEFAULT_BLOCK_TYPES,
     BrowserMemoryDeferredError,
-    SCRAPER_BLOCK_TYPES,
     _guarded_context_route,
     get_playwright_browser_controller,
 )
@@ -39,7 +39,11 @@ logger = logging.getLogger("TradingAgent.TwitterScraper")
 
 _QUARANTINE_TTL_SECONDS = 6 * 3600
 _DEFAULT_QUARANTINE_TTL_HOURS = 6
-_STATUS_HREF_RE = re.compile(r'href="(/[^/]+/status/\d+)"')
+_TWITTER_EPOCH_MS = 1288834974657
+_SNOWFLAKE_MIN_ID = 10**15
+_STATUS_LINK_RE = re.compile(r'href="(/([A-Za-z0-9_]{1,30})/status/(\d+))"')
+_REPOST_KEYWORDS = ("reposted", "retweeted", "diposting ulang", "meretweet")
+_PINNED_KEYWORDS = ("pinned", "disematkan")
 
 
 def set_default_twitter_quarantine_ttl_hours(hours: int) -> None:
@@ -72,22 +76,40 @@ def _parse_iso_dt(iso_string: str) -> Optional[datetime]:
         return None
 
 
+def _snowflake_to_utc(status_id: int | str) -> Optional[datetime]:
+    """Decode a Twitter/X 64-bit Snowflake status ID into a UTC datetime."""
+    try:
+        sid = int(status_id)
+    except TypeError, ValueError:
+        return None
+    if sid < _SNOWFLAKE_MIN_ID:
+        return None
+    ts_ms = (sid >> 22) + _TWITTER_EPOCH_MS
+    try:
+        dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+        if 2010 <= dt.year <= 2090:
+            return dt
+    except OverflowError, OSError, ValueError:
+        return None
+    return None
+
+
 def _parse_twitter_article_html(
     html: str,
     *,
     cutoff_time: datetime,
     seen_urls: set[str],
 ) -> tuple[Optional[ScrapedTweet], bool]:
-    """Parse one rendered <article> HTML fragment cleanly via hardened lxml.html."""
+    """Parse one rendered <article> HTML fragment across legacy data-testid and Tailwind/Base-UI X DOMs."""
     if not html or not str(html).strip():
         return None, False
 
-    link_match = _STATUS_HREF_RE.search(html)
+    link_match = _STATUS_LINK_RE.search(html)
     if not link_match:
         return None, False
 
-    permalink = link_match.group(1)
-    full_url = permalink if permalink.startswith("http") else f"https://x.com{permalink}"
+    permalink, url_handle, status_id_str = link_match.group(1), link_match.group(2), link_match.group(3)
+    full_url = f"https://x.com{permalink}"
     if full_url in seen_urls:
         return None, False
 
@@ -97,18 +119,21 @@ def _parse_twitter_article_html(
     except lxml_etree.ParserError, ValueError:
         return None, False
 
+    tweet_time: Optional[datetime] = None
     time_els = doc.xpath("descendant-or-self::time[@datetime]")
-    if not time_els:
+    if time_els:
+        dt_str = str(time_els[0].get("datetime") or "").strip()
+        if dt_str:
+            tweet_time = _parse_iso_dt(dt_str)
+    if tweet_time is None:
+        tweet_time = _snowflake_to_utc(int(status_id_str))
+    if tweet_time is None:
         return None, False
-    dt_str = str(time_els[0].get("datetime") or "").strip()
-    if not dt_str:
-        return None, False
-    tweet_time = _parse_iso_dt(dt_str)
-    if tweet_time is None or tweet_time < cutoff_time:
+    if tweet_time < cutoff_time:
         return None, True
 
+    username = url_handle.lower()
     user_blocks = doc.xpath('descendant-or-self::div[@data-testid="User-Name"]')
-    username = "unknown"
     if user_blocks:
         for txt in user_blocks[0].itertext():
             s = txt.strip()
@@ -122,23 +147,46 @@ def _parse_twitter_article_html(
     if social_ctxs:
         ctx_raw = " ".join(" ".join(c.split()) for c in social_ctxs[0].itertext() if c.strip())
         ctx_lower = ctx_raw.lower()
-        if any(kw in ctx_lower for kw in ("reposted", "retweeted", "diposting ulang", "meretweet")):
+        if any(kw in ctx_lower for kw in _REPOST_KEYWORDS):
             is_retweet = True
             rt_context = ctx_raw
-        elif any(kw in ctx_lower for kw in ("pinned", "disematkan")):
+        elif any(kw in ctx_lower for kw in _PINNED_KEYWORDS):
             return None, False
+    elif len(doc) > 0 and not doc[0].xpath('descendant-or-self::*[@data-post-avatar="true"]'):
+        top_txt = " ".join(" ".join(c.split()) for c in doc[0].itertext() if c.strip())
+        top_lower = top_txt.lower()
+        if any(kw in top_lower for kw in _PINNED_KEYWORDS):
+            return None, False
+        if any(kw in top_lower for kw in _REPOST_KEYWORDS):
+            is_retweet = True
+            rt_context = top_txt[:120]
 
     text_divs = doc.xpath('descendant-or-self::div[@data-testid="tweetText"]')
-    raw_content = "\n".join(c.strip() for c in text_divs[0].itertext() if c.strip()) if text_divs else ""
+    raw_content = ""
+    if text_divs:
+        raw_content = "\n".join(c.strip() for c in text_divs[0].itertext() if c.strip())
+    else:
+        body_divs = doc.xpath(
+            'descendant-or-self::div[@dir="auto" and @lang] '
+            '| descendant-or-self::div[@dir="auto" and contains(@class, "whitespace-pre-wrap")]'
+        )
+        if body_divs:
+            raw_content = "\n".join(
+                s for node in body_divs[0].xpath(".//text()[not(ancestor::button)]") if (s := str(node).strip())
+            )
+
     content = ""
     if raw_content:
         content = PromptInjectionScanner.sanitize_or_block(raw_content, source="twitter_watch")
         content = content.replace("[", "(").replace("]", ")")
 
     media_urls: List[str] = []
-    for img in doc.xpath('descendant-or-self::div[@data-testid="tweetPhoto"]//img[@src]'):
+    for img in doc.xpath(
+        'descendant-or-self::div[@data-testid="tweetPhoto"]//img[@src] '
+        '| descendant-or-self::img[@src and contains(@src, "pbs.twimg.com/media/")]'
+    ):
         src_val = str(img.get("src") or "").strip()
-        if src_val:
+        if src_val and src_val not in media_urls:
             media_urls.append(src_val)
 
     if not content and not media_urls:
@@ -177,6 +225,8 @@ class TwitterWatchScraper:
         self.max_fetch_limit = 200
         self.seen_urls: set[str] = set()
         self.had_rendered_articles: bool = False
+        self.last_dom_articles_count: int = 0
+        self.last_old_articles_count: int = 0
         self.last_fetch_status: str = "init"
         self.is_closed: bool = False
         self.browser_pid: Optional[int] = None
@@ -320,6 +370,8 @@ class TwitterWatchScraper:
         """Fetch latest English timeline tweets via stealth Playwright with isolated cookies."""
         loop_deadline = time.monotonic() + 65.0
         self.had_rendered_articles = False
+        self.last_dom_articles_count = 0
+        self.last_old_articles_count = 0
         self.last_fetch_status = "init"
 
         if getattr(self, "is_closed", False):
@@ -345,7 +397,7 @@ class TwitterWatchScraper:
                     if hasattr(context, "route"):
 
                         async def _route_handler(route: Any) -> None:
-                            await _guarded_context_route(route, SCRAPER_BLOCK_TYPES, block_telemetry=True)
+                            await _guarded_context_route(route, DEFAULT_BLOCK_TYPES, block_telemetry=True)
 
                         await context.route("**/*", _route_handler)
 
@@ -419,6 +471,7 @@ class TwitterWatchScraper:
                             )
                             if isinstance(raw_list, list):
                                 article_htmls = [str(h) for h in raw_list if h]
+                                self.last_dom_articles_count += len(article_htmls)
                         for art_html in article_htmls:
                             if getattr(self, "is_closed", False) or time.monotonic() >= loop_deadline:
                                 break
@@ -429,6 +482,7 @@ class TwitterWatchScraper:
                                 seen_urls=self.seen_urls,
                             )
                             if is_old:
+                                self.last_old_articles_count += 1
                                 consecutive_old += 1
                                 continue
                             if tweet is not None:
@@ -444,6 +498,13 @@ class TwitterWatchScraper:
                             await page.evaluate(f"window.scrollBy(0, {random.randint(400, 700)})")
                         await asyncio.sleep(random.uniform(0.4, 0.9))
                         scrolls += 1
+
+                    if self.last_dom_articles_count > 0 and not collected_tweets and self.last_old_articles_count == 0:
+                        self.last_fetch_status = "dom_parse_failed"
+                        logger.warning(
+                            "TwitterWatchScraper rendered %d <article> nodes but parsed 0 tweets (possible X DOM change).",
+                            self.last_dom_articles_count,
+                        )
                 finally:
                     if hasattr(context, "clear_cookies"):
                         try:

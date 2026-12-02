@@ -111,6 +111,10 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             from monika.infrastructure.data_ingestion.sources import prediction_market as mod
 
             return mod.PredictionMarketClient(session=session)
+        if source_name == "stablecoin_liquidity":
+            from monika.infrastructure.data_ingestion.sources import stablecoin_liquidity as mod
+
+            return mod.DefiLlamaStablecoinFetcher(session)
         raise ValueError(f"Unsupported macro fetcher source: {source_name}")
 
     def create_calendar_scraper(
@@ -178,6 +182,7 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
         *,
         headless: bool = True,
         list_url: Optional[str] = None,
+        channels: Optional[list[str] | tuple[str, ...]] = None,
     ) -> object:
         if source == "tradingview":
             from monika.infrastructure.data_ingestion.scrapers.news import tradingview_news as mod
@@ -195,12 +200,19 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             from monika.infrastructure.data_ingestion.scrapers.social import twitter_watch as mod
 
             return mod.TwitterWatchScraper(headless=headless, list_url=list_url)
+        if source == "telegram_osint":
+            from monika.infrastructure.data_ingestion.scrapers.social import telegram_osint as mod
+
+            return mod.TelegramOsintScraper(channels=channels)
         raise ValueError(f"Unsupported news scraper source: {source}")
 
     def list_rss_scraper_factories(
         self,
         enabled_sources: Mapping[str, object],
     ) -> list[tuple[str, object]]:
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_actionforex import ActionForexRssScraper
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_aljazeera import AlJazeeraRssScraper
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_bis import BisRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_bloomberg import BloombergRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_boe import BoeRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_boj import BojRssScraper
@@ -209,14 +221,18 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
         from monika.infrastructure.data_ingestion.scrapers.news.rss_dow_jones import DowJonesRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_ecb import EcbRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_fed import FedRssScraper
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_financialjuice import FinancialJuiceRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_forexlive import ForexliveRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_ft import FinancialTimesRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_fxstreet import FxstreetRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_investing import InvestingRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_marketwatch import MarketwatchRssScraper
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_oil_energy import OilEnergyRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_rba import RbaRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_reuters import ReutersRssScraper
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_theblock import TheBlockRssScraper
         from monika.infrastructure.data_ingestion.scrapers.news.rss_wsj import WsjRssScraper
+        from monika.infrastructure.data_ingestion.scrapers.news.rss_zerohedge import ZeroHedgeRssScraper
 
         def _is_enabled(key: str) -> bool:
             entry = enabled_sources.get(key)
@@ -230,6 +246,7 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             ("boe_official", BoeRssScraper, _is_enabled("rss_boe")),
             ("boj_official", BojRssScraper, _is_enabled("rss_boj")),
             ("rba_official", RbaRssScraper, _is_enabled("rss_rba")),
+            ("bis_official", BisRssScraper, _is_enabled("rss_bis")),
             ("bloomberg", BloombergRssScraper, _is_enabled("rss_bloomberg")),
             ("wsj", WsjRssScraper, _is_enabled("rss_wsj")),
             ("marketwatch", MarketwatchRssScraper, _is_enabled("rss_marketwatch")),
@@ -241,6 +258,12 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             ("reuters", ReutersRssScraper, _is_enabled("rss_reuters")),
             ("cnbc", CnbcRssScraper, _is_enabled("rss_cnbc")),
             ("ft", FinancialTimesRssScraper, _is_enabled("rss_ft")),
+            ("financialjuice", FinancialJuiceRssScraper, _is_enabled("rss_financialjuice")),
+            ("oil_energy", OilEnergyRssScraper, _is_enabled("rss_oil_energy")),
+            ("zerohedge", ZeroHedgeRssScraper, _is_enabled("rss_zerohedge")),
+            ("aljazeera", AlJazeeraRssScraper, _is_enabled("rss_aljazeera")),
+            ("actionforex", ActionForexRssScraper, _is_enabled("rss_actionforex")),
+            ("theblock", TheBlockRssScraper, _is_enabled("rss_theblock")),
         ]
         return [(name, cls) for name, cls, enabled in catalog if enabled]
 

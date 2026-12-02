@@ -16,4 +16,5 @@ class BoeRssScraper(RssBaseScraper):
         super().__init__(
             source_name="boe_official",
             feed_url="https://www.bankofengland.co.uk/rss/news",
+            stale_threshold_days=45,
         )

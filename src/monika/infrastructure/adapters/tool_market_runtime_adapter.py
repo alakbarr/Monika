@@ -87,6 +87,10 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
             from monika.infrastructure.data_ingestion.sources import coinglass_funding as mod
 
             return mod.CoinglasFundingFetcher(session)
+        if source_name == "stablecoin_liquidity":
+            from monika.infrastructure.data_ingestion.sources import stablecoin_liquidity as mod
+
+            return mod.DefiLlamaStablecoinFetcher(session)
         if source_name == "fear_greed":
             from monika.infrastructure.data_ingestion.sources import fear_greed as mod
 

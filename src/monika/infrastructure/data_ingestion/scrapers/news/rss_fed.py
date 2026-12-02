@@ -17,4 +17,6 @@ class FedRssScraper(RssBaseScraper):
         super().__init__(
             source_name="federal_reserve_official",
             feed_url="https://www.federalreserve.gov/feeds/press_all.xml",
+            extra_feed_urls=("https://www.federalreserve.gov/feeds/speeches_and_testimony.xml",),
+            stale_threshold_days=45,
         )

@@ -133,6 +133,7 @@ class ProgressiveToolRegistry:
             "get_news_digest",
             "get_fear_greed_index",
             "get_funding_rate",
+            "get_stablecoin_liquidity",
             "get_retail_sentiment",
             "get_forex_sentiment",
             "get_fxssi_sentiment",
@@ -459,7 +460,7 @@ class ProgressiveToolRegistry:
         # Asset-specific tool routing
         additional_tools = []
         if sym in ("BTCUSD", "ETHUSD", "SOLUSD") or "crypto" in sym.lower():
-            additional_tools.extend(["get_funding_rate", "get_fear_greed_index"])
+            additional_tools.extend(["get_funding_rate", "get_fear_greed_index", "get_stablecoin_liquidity"])
         else:
             # Forex and Commodities
             additional_tools.extend(["get_bond_yield_spreads", "get_cot_report", "get_dxy"])

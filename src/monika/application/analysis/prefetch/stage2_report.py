@@ -185,6 +185,7 @@ async def _stage2_report__format_bundle_report(
     all_allowed = always_allowed + asset_specific_allowed + failed_tools_allowed
 
     eia_blocked = ", get_eia_oil_inventory" if "eia_oil_inventory" in data else ""
+    stablecoin_blocked = ", get_stablecoin_liquidity" if "stablecoin_liquidity" in data else ""
     lines.append(f"""
 # EFFICIENCY PROTOCOL — READ BEFORE CALLING ANY TOOL
 
@@ -195,7 +196,7 @@ DO NOT CALL — DATA ALREADY LOADED ABOVE:
   - get_fundamental_brief, get_market_session, get_dxy, get_vix
   - get_open_positions, get_risk_state, get_technical_indicators
   - get_atr, get_price_history, get_smc_zones, get_structure_breaks
-  - get_swing_points, get_fibonacci_levels{cot_msg}{f", get_fear_greed_index, get_funding_rate, get_retail_sentiment" if symbol == "BTCUSD" else ""}{f", get_retail_sentiment" if symbol in ("EURUSD", "GBPUSD", "AUDUSD", "USDJPY", "XAUUSD") else ""}{f", get_fxssi_sentiment" if symbol in ("XTIUSD", "XBRUSD") else ""}{eia_blocked}
+  - get_swing_points, get_fibonacci_levels{cot_msg}{f", get_fear_greed_index, get_funding_rate, get_retail_sentiment" if symbol == "BTCUSD" else ""}{stablecoin_blocked}{f", get_retail_sentiment" if symbol in ("EURUSD", "GBPUSD", "AUDUSD", "USDJPY", "XAUUSD") else ""}{f", get_fxssi_sentiment" if symbol in ("XTIUSD", "XBRUSD") else ""}{eia_blocked}
 
 Calling blocked tools wastes tokens on duplicate data and reduces analysis time budget.
 """)

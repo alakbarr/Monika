@@ -28,6 +28,7 @@ from monika.application.analysis.tools.handlers.macro_tools import (
     handle_get_interest_rates,
     handle_get_macro_cross_report_synthesis,
     handle_get_precomputed_cot_signals,
+    handle_get_stablecoin_liquidity,
     handle_get_surprise_summary,
     handle_get_treasury_auction_results,
     handle_get_treasury_yields,
@@ -67,6 +68,21 @@ class GetFundingRateHandler(ToolHandler):
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
         return await handle_get_funding_rate(args, session=session, executor=executor, **kwargs)
+
+
+@register_tool(
+    "get_stablecoin_liquidity",
+    aliases=["stablecoin_liquidity", "defillama_stablecoins"],
+    category="MACRO",
+    parallel_safe=True,
+)
+class GetStablecoinLiquidityHandler(ToolHandler):
+    name = "get_stablecoin_liquidity"
+    category = "MACRO"
+    parallel_safe = True
+
+    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs) -> Any:
+        return await handle_get_stablecoin_liquidity(args, session=session, executor=executor, **kwargs)
 
 
 @register_tool(
