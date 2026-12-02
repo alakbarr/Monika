@@ -199,10 +199,13 @@ class UnifiedAgentLoop:
 
         self.empty_response_guard = EmptyResponseGuard()
         self.guardrail_controller = guardrail_controller or ToolGuardrailController(settings=self.settings)
+        self._explicit_stall_warning = "stall_warning_threshold" in self.settings
+        self._default_stall_warning_threshold = int(self.settings.get("stall_warning_threshold", 10))
         self.stall_guard = StallGuard(
-            warning_threshold=int(self.settings.get("stall_warning_threshold", 10)),
+            warning_threshold=self._default_stall_warning_threshold,
             force_terminate_threshold=int(self.settings.get("stall_terminate_threshold", 15)),
         )
+        self._default_stall_guard_ref = self.stall_guard
         self.compactor: Any = resolve_port(
             "agent_runtime_ops_port", AgentRuntimeOpsPort
         ).create_context_compaction_engine(settings=self.settings, domain_profile=self.domain_profile)

@@ -1701,7 +1701,10 @@ Monika/
 │       │   │   │   ├── news/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── kitco_news.py
+│       │   │   │   │   ├── rss_actionforex.py
+│       │   │   │   │   ├── rss_aljazeera.py
 │       │   │   │   │   ├── rss_base.py
+│       │   │   │   │   ├── rss_bis.py
 │       │   │   │   │   ├── rss_bloomberg.py
 │       │   │   │   │   ├── rss_boe.py
 │       │   │   │   │   ├── rss_boj.py
@@ -1710,14 +1713,18 @@ Monika/
 │       │   │   │   │   ├── rss_dow_jones.py
 │       │   │   │   │   ├── rss_ecb.py
 │       │   │   │   │   ├── rss_fed.py
+│       │   │   │   │   ├── rss_financialjuice.py
 │       │   │   │   │   ├── rss_forexlive.py
 │       │   │   │   │   ├── rss_ft.py
 │       │   │   │   │   ├── rss_fxstreet.py
 │       │   │   │   │   ├── rss_investing.py
 │       │   │   │   │   ├── rss_marketwatch.py
+│       │   │   │   │   ├── rss_oil_energy.py
 │       │   │   │   │   ├── rss_rba.py
 │       │   │   │   │   ├── rss_reuters.py
+│       │   │   │   │   ├── rss_theblock.py
 │       │   │   │   │   ├── rss_wsj.py
+│       │   │   │   │   ├── rss_zerohedge.py
 │       │   │   │   │   └── tradingview_news.py
 │       │   │   │   ├── sentiment/
 │       │   │   │   │   ├── __init__.py
@@ -1726,6 +1733,7 @@ Monika/
 │       │   │   │   │   └── myfxbook_sentiment.py
 │       │   │   │   ├── social/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── telegram_osint.py
 │       │   │   │   │   └── twitter_watch.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   └── models.py
@@ -1753,6 +1761,7 @@ Monika/
 │       │   │   │   ├── market_stress_auction_fetcher.py
 │       │   │   │   ├── prediction_market.py
 │       │   │   │   ├── sovereign_yield_spreads.py
+│       │   │   │   ├── stablecoin_liquidity.py
 │       │   │   │   ├── validators.py
 │       │   │   │   ├── vix_mt5.py
 │       │   │   │   ├── vix_yfinance.py
@@ -3631,6 +3640,7 @@ Monika/
 │   │   │   │   ├── test_kitco_news.py
 │   │   │   │   ├── test_macro_council_infra.py
 │   │   │   │   ├── test_macro_fail_closed.py
+│   │   │   │   ├── test_news_ingestion_upgrade.py
 │   │   │   │   ├── test_prediction_market.py
 │   │   │   │   ├── test_rss_base.py
 │   │   │   │   ├── test_rss_bloomberg.py
@@ -4172,4 +4182,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3699
+**Total Tracked Directories**: 442 | **Total Tracked Files**: 3709

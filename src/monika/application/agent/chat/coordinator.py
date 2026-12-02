@@ -131,6 +131,7 @@ class ChatAgent(
         # Sticky Session Model Affinity (preserves KV cache across multi-turn dialogue)
         self._active_session_tier: Optional[str] = None
         self._active_session_model: Optional[str] = None
+        self._last_intent_decision: Optional[tuple[str, dict[str, Any]]] = None
 
     async def reset(self, session_id: Optional[Union[str, int]] = None, hard_delete: bool = True) -> int:
         """
@@ -157,6 +158,7 @@ class ChatAgent(
         self._hard_cancelled = False
         self._active_session_tier = None
         self._active_session_model = None
+        self._last_intent_decision = None
         self._domain_role_clients.clear()
 
     @staticmethod
@@ -461,6 +463,14 @@ class ChatAgent(
             preference = await self._resolve_tier_with_sticky(clean_message, preference)
         elif preference == "auto":
             preference = "tier_deep"
+
+        if (
+            domain_profile == "trading"
+            and preference != "deep_research"
+            and not clean_message.lstrip().startswith("/")
+            and len(clean_message.strip()) >= 15
+        ):
+            await self._ensure_intent_signals(clean_message)
 
         is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
             isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")

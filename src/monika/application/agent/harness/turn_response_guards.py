@@ -11,12 +11,14 @@ EmptyResponseGuard retry ladder escalation, and max_tokens length continuation.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from decimal import Decimal
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
+from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
 from monika.application.agent.harness.harness_state import LoopRunState
 from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
 from monika.application.agent.harness.repetition_guard import detect_text_repetition
@@ -475,6 +477,92 @@ class TurnResponseGuards:
                     f"steps={ctx.total_steps}/{ctx.max_total_steps}) without completing cleanly."
                 )
         return termination_reason, error_msg
+
+    @staticmethod
+    def maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool:
+        """Inject a final-turn synthesis reminder on penultimate turn for interactive non-mandatory chats."""
+        is_interactive = ctx.merged_guard_ctx.get("interactive_chat") is True
+        has_mandatory = harness.get_mandatory_tool_for_stage(ctx.stage_name) is not None
+        if not is_interactive or has_mandatory or ctx.turns != ctx.effective_max_turns - 1:
+            return False
+        ctx.active_surface.append_event(
+            event_type="user/message",
+            message={
+                "role": "user",
+                "content": (
+                    '<system-reminder type="turn-budget-final">'
+                    "Turn berikutnya adalah turn TERAKHIR sebelum batas max_turns tercapai. "
+                    "STOP memanggil tool baru yang tidak perlu. Langsung sintesis jawaban final yang akurat "
+                    "hanya berdasarkan hasil tool terverifikasi di atas (atau jelaskan data apa yang belum tersedia)."
+                    "</system-reminder>"
+                ),
+            },
+            surface_op="append",
+        )
+        return True
+
+    @staticmethod
+    async def try_interactive_final_synthesis(
+        harness: Any,
+        ctx: LoopRunState,
+        system_prompt: Any,
+        effective_timeout: float,
+        deadline: float,
+        loop_completed_cleanly: bool,
+        termination_reason: str,
+        error_msg: Optional[str],
+    ) -> Tuple[bool, str, int, int, int, int]:
+        """Run one tool-less synthesis turn when an interactive chat loop hits effective_max_turns."""
+        is_interactive = ctx.merged_guard_ctx.get("interactive_chat") is True
+        has_mandatory = harness.get_mandatory_tool_for_stage(ctx.stage_name) is not None
+        if (
+            loop_completed_cleanly
+            or error_msg is not None
+            or ctx.final_text
+            or not is_interactive
+            or has_mandatory
+            or ctx.turns < ctx.effective_max_turns
+        ):
+            return False, termination_reason, 0, 0, 0, 0
+
+        ctx.active_surface.append_event(
+            event_type="user/message",
+            message={
+                "role": "user",
+                "content": (
+                    "[SYSTEM FINAL SYNTHESIS]: Batas maksimum turn telah tercapai tanpa jawaban final. "
+                    "JANGAN mengarang angka, waktu, atau fakta apa pun. Sintesis jawaban ringkas "
+                    "dalam bahasa user HANYA berdasarkan hasil tool yang sudah ada di atas, atau nyatakan "
+                    "secara jujur data mana yang belum berhasil diambil / gagal karena error."
+                ),
+            },
+            surface_op="append",
+        )
+        synth_msgs = ctx.active_surface.derive_messages(include_system=False)
+        step_timeout = ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline)
+        try:
+            async with asyncio.timeout(step_timeout):
+                synth_resp = await harness._invoke_llm_step(synth_msgs, [], system_prompt)
+            _, synth_text, _, s_in, s_out, s_think, s_cache = harness._normalize_llm_response(synth_resp)
+        except Exception as synth_err:
+            logger.warning(f"[UnifiedAgentLoop] Interactive final synthesis failed: {synth_err}")
+            return False, termination_reason, 0, 0, 0, 0
+
+        clean_text = (synth_text or "").strip()
+        if not clean_text:
+            return False, termination_reason, s_in, s_out, s_think, s_cache
+
+        ctx.final_text = clean_text
+        ctx.active_surface.append_event(
+            event_type="assistant/message",
+            message={"role": "assistant", "content": clean_text},
+            surface_op="append",
+        )
+        ctx.active_surface.append_event(
+            event_type="turn/end",
+            metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "completed_via_final_synthesis"},
+        )
+        return True, "completed_via_final_synthesis", s_in, s_out, s_think, s_cache
 
 
 __all__ = ["PostResponseGuardVerdict", "TurnResponseGuards"]

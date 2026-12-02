@@ -411,32 +411,68 @@ build_position_guardian_questions = build_position_guard_questions
 
 def build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]:
     """
-    Routes Telegram chat messages to appropriate model tier or direct handler.
+    Routes interactive Telegram/chat messages to intent domain, model tier, and capability flags.
     """
     return {
         "intent": Choice(
-            instructions="What is the user's primary intent in this Telegram message?",
+            instructions="Classify the trader's primary intent in this message.",
             criteria={
-                "status_check": "User wants to know current system status, portfolio, or positions",
-                "trade_command": "User wants to execute, modify, or close a trade",
-                "analysis_request": "User wants analysis, market view, or chart review",
-                "config_change": "User wants to change settings, risk parameters, or mode",
-                "kill_switch": "User wants to stop/pause all trading or emergency shutdown",
-                "general_question": "General question about the market or agent capabilities",
-                "other": "Unrecognized or ambiguous intent",
+                "macro_outlook": "Overall market conditions, fundamental brief status/content, macro regime, central bank/Fed/NFP/CPI/DXY/VIX outlook",
+                "news_verification": "Checking specific breaking news, geopolitical events, news digest, or verifying if a news item is already in the news database",
+                "opportunity_analysis": "Asking for best trade opportunities, asset predictions, or technical/fundamental analysis of specific symbols (e.g. XAUUSD, EURUSD)",
+                "portfolio_pnl": "Checking running/open positions, account balance, PnL (today/week/month), win rate, or listing past/losing trades",
+                "loss_diagnostics": "Analyzing root causes of losing trades, why trades failed or were rejected, why bot did not open trades, or checking lessons/constraints",
+                "trade_action": "Executing/closing/modifying trades, calculating lot size/SL/TP, setting price alerts, checking pending triggers, or saving market intelligence",
+                "system_ops": "Checking bot health, server telemetry, API token usage/costs, logs, or schedules",
+                "raw_database_sql": "Explicitly requesting raw SQL queries, inspecting database table schemas, or auditing raw database tables",
+                "coding_workspace": "Software coding, codebase edits, Excel/Notion/Google Workspace/file operations, or desktop automation",
+                "general_chat": "Simple greeting, thanks, or general conceptual trading education requiring no live data",
             },
         ),
         "model_tier": Choice(
-            instructions="What level of LLM processing does this message require?",
+            instructions="What reasoning depth does this message require?",
             criteria={
-                "none": "Can be handled by direct code/database lookup without any LLM — e.g. status, portfolio balance, position list",
-                "light": "Simple response — standard chat model sufficient",
-                "medium": "Moderate complexity — needs precision for trade commands or config changes",
-                "heavy": "Complex analysis or research — needs deep thinking model",
+                "none": "Trivial greeting or direct 1-tool factual lookup (open positions, brief timestamp, balance)",
+                "light": "Simple status check, quick lookup, or single-fact question",
+                "medium": "Multi-tool synthesis, trade history summary, single-pair analysis, news verification, or alert/trade proposal",
+                "heavy": "Deep multi-factor analysis, root-cause post-mortem of losing trades, NFP/FOMC scenario forecasting, or multi-pair comparison",
             },
         ),
-        "is_urgent": Noul(instructions="Does this message convey urgency or time-sensitivity?"),
+        "is_urgent": Noul(instructions="Does this message convey urgency, panic, or time-sensitive execution?"),
         "requires_confirmation": Noul(
             instructions="Does this action require explicit confirmation before execution (e.g., trade execution, kill switch)?"
+        ),
+        "cap_fundamental_brief": Noul(
+            instructions="Needs the latest Stage 1 fundamental brief, macro regime, overall market overview, or currency bias?"
+        ),
+        "cap_news_intel": Noul(
+            instructions="Needs searching/reading recent news items, news digest, checking whether specific news is recorded, or saving market intelligence?"
+        ),
+        "cap_calendar_macro_data": Noul(
+            instructions="Needs economic calendar (NFP, CPI, FOMC), FedWatch probabilities, central bank expectations, DXY, Treasury yields, COT, or EIA oil data?"
+        ),
+        "cap_technical_opportunity": Noul(
+            instructions="Needs asset analysis, best trade opportunities/scans, price charts, SMC zones, technical indicators, or multi-pair comparison?"
+        ),
+        "cap_portfolio_trades": Noul(
+            instructions="Needs open/running positions, PnL summary (daily/weekly/monthly), trade history list, paper trading performance, or active triggers/pending orders?"
+        ),
+        "cap_diagnostics_memory": Noul(
+            instructions="Needs root-cause autopsy of losing trades, trade details, historical memories/reflections, negative constraints, rejection history, risk verdicts, or recent activity?"
+        ),
+        "cap_risk_sizing_action": Noul(
+            instructions="Needs risk state/drawdown limits, account info, lot/SL/TP sizing, closing/modifying trades, or setting a price alert?"
+        ),
+        "cap_sentiment_volatility": Noul(
+            instructions="Needs VIX, Fear & Greed index, retail/FXSSI sentiment, funding rates, or risk-on/risk-off gauge?"
+        ),
+        "cap_system_ops": Noul(
+            instructions="Needs system health, API token usage/costs, server telemetry, or system logs?"
+        ),
+        "cap_raw_sql_admin": Noul(
+            instructions="User EXPLICITLY requests executing raw SQL or inspecting database table schemas (NOT casually saying 'update' or 'database berita')?"
+        ),
+        "cap_quant_stats": Noul(
+            instructions="Needs win rate, profit factor, analytical breakdown per pair, signal performance, edge/calibration status, or strategy backtest?"
         ),
     }

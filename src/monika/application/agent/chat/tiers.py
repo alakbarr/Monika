@@ -148,16 +148,31 @@ class ExecutionTiersComponent(_ChatAgentBase):
         client: Any = None,
     ) -> List[Dict[str, Any]]:
         """Route turn tools via ChatToolRouter (`<= 16` default, adaptive `<= 8` for compact models)."""
+        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+
+        clean_message = strip_internal_routing_wrappers(str(message or ""))
+        cached_decision = getattr(self, "_last_intent_decision", None)
+        intent_signals = (
+            cached_decision[1]
+            if (
+                isinstance(cached_decision, tuple)
+                and len(cached_decision) == 2
+                and cached_decision[0] == clean_message
+                and isinstance(cached_decision[1], dict)
+            )
+            else None
+        )
         model_name = self._safe_client_str(client, "model_name", "model") if client is not None else None
         provider_name = self._safe_client_str(client, "provider_name", "provider") if client is not None else None
         router = getattr(self, "_tool_router", None)
         if router is not None:
             return list(
                 router.route_tools_for_query(
-                    message,
+                    clean_message,
                     domain=domain_profile,
                     model_name=model_name,
                     provider_name=provider_name,
+                    intent_signals=intent_signals,
                 )
             )
         raw_fb = list(fallback_tools or TIER_LITE_TOOLS)

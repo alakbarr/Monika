@@ -373,6 +373,11 @@ class TurnRunner:
             on_text_delta=on_text_delta,
             cancel_event=cancel_event,
         )
+        if not getattr(harness, "_explicit_stall_warning", True) and harness.stall_guard is getattr(
+            harness, "_default_stall_guard_ref", None
+        ):
+            base_warn = int(getattr(harness, "_default_stall_warning_threshold", harness.stall_guard.warning_threshold))
+            harness.stall_guard.warning_threshold = min(base_warn, max(3, ctx.effective_max_turns - 2))
         ctx.loop_executor = ToolDispatchCoordinator.resolve_loop_executor(
             harness, session, ctx.prefetch_tools, ctx.target_symbol_ctx
         )
@@ -675,13 +680,38 @@ class TurnRunner:
                     continue
 
                 batch_res = await ToolDispatchCoordinator.dispatch_tool_batch(harness, ctx, tool_calls, extracted_text)
-                if batch_res.action == "continue":
-                    continue
                 if batch_res.action == "break":
                     error_msg = batch_res.error_msg
                     termination_reason = batch_res.termination_reason
                     loop_completed_cleanly = batch_res.loop_completed_cleanly
                     break
+                TurnResponseGuards.maybe_inject_final_turn_wrapup(harness, ctx)
+                if batch_res.action == "continue":
+                    continue
+
+            (
+                synth_ok,
+                termination_reason,
+                fs_in,
+                fs_out,
+                fs_think,
+                fs_cache,
+            ) = await TurnResponseGuards.try_interactive_final_synthesis(
+                harness,
+                ctx,
+                system_prompt,
+                effective_timeout,
+                deadline,
+                loop_completed_cleanly,
+                termination_reason,
+                error_msg,
+            )
+            total_input_tokens += fs_in
+            total_output_tokens += fs_out
+            total_thinking_tokens += fs_think
+            total_cached_tokens += fs_cache
+            if synth_ok:
+                loop_completed_cleanly = True
 
             termination_reason, error_msg = TurnResponseGuards.finalize_unfinished_reason(
                 harness, ctx, loop_completed_cleanly, termination_reason, error_msg

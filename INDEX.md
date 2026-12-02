@@ -920,7 +920,7 @@
   - `build_news_classification_verify_questions() -> dict[str, Union[Choice, Noul]]`: Sub-100ms verification and calibration for classified news items.
   - `build_digest_consistency_questions() -> dict[str, Union[Noul, Score, Choice]]`: Gating questions for News Digest internal consistency.
   - `build_position_guard_questions(symbol: str, direction: str) -> dict[str, Union[Noul, Score]]`: Real-time position threat assessment questions for PositionGuardian.
-  - `build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]`: Routes Telegram chat messages to appropriate model tier or direct handler.
+  - `build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]`: Routes interactive Telegram/chat messages to intent domain, model tier, and capability flags.
 
 #### `_decision_builders_risk.py` - *Risk Gate, Confluence, Session Timing, and Execution Decision Model Question Builders.*
 - **Path**: [`src/monika/core/primitives/_decision_builders_risk.py`](src/monika/core/primitives/_decision_builders_risk.py)
@@ -6185,7 +6185,7 @@
     - `__init__(all_tools: List[Dict[str, Any]])`
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
     - `find_missing_referenced_tools() -> List[str]` - *Audit static tool name lists on this router and return any unmapped names.*
-    - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation and adaptive tool budget*
+    - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation, Decision-Model intent fusion,*
 
 #### `empty_response_guard.py` - *Empty Response Guard & Cost-Aware Retry Controller.*
 - **Path**: [`src/monika/application/agent/empty_response_guard.py`](src/monika/application/agent/empty_response_guard.py)
@@ -7086,6 +7086,8 @@
     - `evaluate_anti_slop_retry(harness: Any, active_surface: SessionSurface, final_text: str, ...) -> Tuple[bool, str, bool]` - *Run AntiSlopQualityGate once and either request a retry or sanitize the final text.*
     - `async handle_no_tool_calls_turn(harness: Any, active_surface: SessionSurface, active_tools: List[Dict[str, Any]], ...) -> Tuple[str, str, Optional[str], int, bool, int]` - *Audit completion via TurnStopAuditor, follow-up queue, and AntiSlopQualityGate.*
     - `finalize_unfinished_reason(harness: Any, ctx: LoopRunState, loop_completed_cleanly: bool, ...) -> Tuple[str, Optional[str]]`
+    - `maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool` - *Inject a final-turn synthesis reminder on penultimate turn for interactive non-mandatory chats.*
+    - `async try_interactive_final_synthesis(harness: Any, ctx: LoopRunState, system_prompt: Any, ...) -> Tuple[bool, str, int, int, int, int]` - *Run one tool-less synthesis turn when an interactive chat loop hits effective_max_turns.*
 
 #### `turn_runner.py` - *Turn Runner & Macro-Turn / Micro-Step Execution Lifecycle.*
 - **Path**: [`src/monika/application/agent/harness/turn_runner.py`](src/monika/application/agent/harness/turn_runner.py)
@@ -14868,6 +14870,18 @@
     - `async afetch_news(limit: int, raise_on_error: bool, http_factory: Optional[HttpClientFactory]) -> List[ScrapedNews]` - *Fetch Kitco commodities news asynchronously via SSRF-safe HttpClientFactory and lxml.*
     - `fetch_news(limit: int, raise_on_error: bool) -> List[ScrapedNews]` - *Synchronous wrapper around `afetch_news` using an isolated local HttpClientFactory.*
 
+#### `rss_actionforex.py` - *ActionForex real-time FX macro and technical commentary RSS scraper.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_actionforex.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_actionforex.py)
+- **Classes**:
+  - `class ActionForexRssScraper(RssBaseScraper)`
+    - `__init__()`
+
+#### `rss_aljazeera.py` - *Al Jazeera global and Middle East geopolitical news RSS scraper.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_aljazeera.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_aljazeera.py)
+- **Classes**:
+  - `class AlJazeeraRssScraper(RssBaseScraper)`
+    - `__init__()`
+
 #### `rss_base.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py)
 - **Classes**:
@@ -14879,6 +14893,12 @@
     - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch RSS/Atom feed(s) asynchronously via Zero-Trust HttpClientFactory pool, 304 cache, and lxml.*
     - `fetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch news dari RSS feed secara sinkron dengan validasi SSRF.*
     - `close()` - *No-op: RSS scraper tidak membuka resource yang perlu di-close.*
+
+#### `rss_bis.py` - *Bank for International Settlements (BIS) global central bank speeches RSS scraper.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_bis.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_bis.py)
+- **Classes**:
+  - `class BisRssScraper(RssBaseScraper)`
+    - `__init__()`
 
 #### `rss_bloomberg.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_bloomberg.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_bloomberg.py)
@@ -14928,6 +14948,12 @@
   - `class FedRssScraper(RssBaseScraper)`
     - `__init__()`
 
+#### `rss_financialjuice.py` - *Real-time macro/FX squawk RSS scraper via FinancialJuice public feed.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_financialjuice.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_financialjuice.py)
+- **Classes**:
+  - `class FinancialJuiceRssScraper(RssBaseScraper)`
+    - `__init__()`
+
 #### `rss_forexlive.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_forexlive.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_forexlive.py)
 - **Classes**:
@@ -14958,6 +14984,12 @@
   - `class MarketwatchRssScraper(RssBaseScraper)`
     - `__init__()`
 
+#### `rss_oil_energy.py` - *Crude oil, OPEC+, and global energy supply RSS scraper (OilPrice, EIA Today in Energy, Rigzone).*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_oil_energy.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_oil_energy.py)
+- **Classes**:
+  - `class OilEnergyRssScraper(RssBaseScraper)`
+    - `__init__()`
+
 #### `rss_rba.py` - *Reserve Bank of Australia official RSS feeds (Speeches & Monetary Policy Media Releases). Critical for AUDUSD.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_rba.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_rba.py)
 - **Classes**:
@@ -14970,10 +15002,22 @@
   - `class ReutersRssScraper(RssBaseScraper)`
     - `__init__()`
 
+#### `rss_theblock.py` - *The Block institutional crypto, ETF, and regulatory news RSS scraper.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_theblock.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_theblock.py)
+- **Classes**:
+  - `class TheBlockRssScraper(RssBaseScraper)`
+    - `__init__()`
+
 #### `rss_wsj.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_wsj.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_wsj.py)
 - **Classes**:
   - `class WsjRssScraper(RssBaseScraper)`
+    - `__init__()`
+
+#### `rss_zerohedge.py` - *ZeroHedge macro, rates, and geopolitical news RSS scraper.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_zerohedge.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_zerohedge.py)
+- **Classes**:
+  - `class ZeroHedgeRssScraper(RssBaseScraper)`
     - `__init__()`
 
 #### `tradingview_news.py`
@@ -15020,6 +15064,15 @@
 
 #### `__init__.py` - *Social media monitor scrapers subpackage.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/social/__init__.py)
+
+#### `telegram_osint.py`
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/telegram_osint.py`](src/monika/infrastructure/data_ingestion/scrapers/social/telegram_osint.py)
+- **Classes**:
+  - `class TelegramOsintScraper`: Pure-HTTP scraper for public Telegram OSINT channel web previews (t.me/s/{channel}).
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `close() -> None` - *Mark scraper as closed so pending fetches abort cleanly.*
+    - `async afetch_news() -> list[ScrapedNews]` - *Fetch breaking news posts asynchronously from configured public Telegram OSINT channels.*
+    - `fetch_news() -> list[ScrapedNews]` - *Synchronous wrapper around afetch_news for scripts and compatibility callers.*
 
 #### `twitter_watch.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py`](src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py)
@@ -15226,6 +15279,16 @@
     - `get_spreads_sync() -> Dict[str, Any]` - *Synchronous wrapper around get_spreads().*
     - `async get_spreads(session: Optional[Any]) -> Dict[str, Any]` - *Asynchronously calculates macro yield spreads across core FX pairs.*
 
+#### `stablecoin_liquidity.py` - *Fetcher Likuiditas Stablecoin Global dari DefiLlama Public API (gratis, tanpa API key).*
+- **Path**: [`src/monika/infrastructure/data_ingestion/sources/stablecoin_liquidity.py`](src/monika/infrastructure/data_ingestion/sources/stablecoin_liquidity.py)
+- **Classes**:
+  - `class DefiLlamaStablecoinFetcher`: Fetches global stablecoin supply metrics from DefiLlama and persists snapshot in SystemConfig.
+    - `__init__(session: Optional[AsyncSession]) -> None`
+    - `async is_stale() -> bool` - *Return True when cached stablecoin snapshot is missing or older than max_age_hours.*
+    - `async fetch() -> dict[str, Any]` - *Fetch stablecoin circulating supply from DefiLlama and store snapshot in SystemConfig.*
+- **Top-Level Functions**:
+  - `parse_defillama_stablecoins_payload(payload: Any) -> dict[str, Any]`: Parse DefiLlama /stablecoins payload into structured fail-closed liquidity metrics.
+
 #### `validators.py` - *Backward-compatible re-export facade delegating to `monika.domain.market.feed_validators`.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/validators.py`](src/monika/infrastructure/data_ingestion/sources/validators.py)
 
@@ -15379,6 +15442,8 @@
 #### `safe_ops.py` - *Safe database operation helpers that prevent PendingRollbackError cascades.*
 - **Path**: [`src/monika/infrastructure/database/safe_ops.py`](src/monika/infrastructure/database/safe_ops.py)
 - **Top-Level Functions**:
+  - `is_aborted_tx_error(exc: BaseException | str) -> bool`: Return True when an exception or message indicates an aborted PostgreSQL/SQLAlchemy transaction.
+  - `async isolated_savepoint(session: Any) -> AsyncIterator[None]`: Isolate a DB operation inside a SAVEPOINT when supported so SQL errors never abort the outer tx.
   - `session_in_sync_transaction(session: Optional[AsyncSession]) -> bool`: Return True if session exposes a synchronous in_transaction() returning True.
   - `async rollback_if_unowned_tx(session: Optional[AsyncSession]) -> None`: Roll back only an implicit read snapshot opened by this helper, never a caller tx.
   - `async safe_db_op(session: AsyncSession, operation: Callable) -> Any`: Execute a DB operation with automatic rollback/savepoint isolation on failure.

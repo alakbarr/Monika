@@ -212,9 +212,9 @@ class ChatToolPolicy:
             "search_tools",
             "describe_tool",
             "get_market_quote",
+            "get_system_health",
             "get_portfolio_state",
             "get_account_info",
-            "get_system_health",
             "web_search",
         ),
         "coding": ("search_tools", "load_tool_category", "describe_tool"),
@@ -293,7 +293,12 @@ class ChatToolPolicy:
     )
 
     DATABASE_PATTERNS = re.compile(
-        r"\b(database|db|tabel|table|schema|skema|kolom|record|records|baris|row|rows|query|select|insert|update|delete|mutasi|mutation|debate\s*transcripts?)\b",
+        r"\b(sql|postgres(?:ql)?|sqlite|tabel|table|tables|schema|skema|kolom|column|columns|"
+        r"baris\s+(?:tabel|data|db)|mutasi\s+(?:db|database|tabel)|debate\s*transcripts?)\b"
+        r"|\bquery\s+(?:database|db|sql)\b"
+        r"|\bdatabase\s+(?:sql|schema|table|tabel|passwords?)\b"
+        r"|\bselect\b[^\n]{0,60}\bfrom\b"
+        r"|\b(?:insert\s+into|delete\s+from|update\s+\w+\s+set)\b",
         re.IGNORECASE,
     )
 

@@ -203,6 +203,8 @@ class ChatToolDomainRouter:
 
         if r.DAILY_PLAYBOOK_PATTERNS.search(q_clean):
             daily_playbook_tools = [
+                "get_fundamental_brief",
+                "get_asset_analysis",
                 "get_economic_calendar",
                 "get_news_digest",
                 "get_news_items",
@@ -210,7 +212,6 @@ class ChatToolDomainRouter:
                 "get_retail_sentiment",
                 "get_cot_report",
                 "get_market_session",
-                "get_fundamental_brief",
                 "get_smc_zones",
                 "get_optimal_intraday_levels",
                 "get_daily_range_context",
@@ -219,7 +220,14 @@ class ChatToolDomainRouter:
                 "web_search",
             ]
             if r.SYMBOL_PATTERNS.search(q_clean):
-                daily_playbook_tools.extend(["get_chart", "get_technical_indicators", "get_asset_analysis"])
+                daily_playbook_tools = [
+                    "get_asset_analysis",
+                    "get_technical_indicators",
+                    "get_smc_zones",
+                    "get_fundamental_brief",
+                    "get_chart",
+                    *daily_playbook_tools,
+                ]
             selected = r._get_tools_by_names(daily_playbook_tools)
             logger.info(f"ChatToolRouter: Selected DAILY_PLAYBOOK intent ({len(selected)} tools)")
             return r._finalize_selected(selected)
@@ -265,7 +273,12 @@ class ChatToolDomainRouter:
     def route_trade_intent(self, q_clean: str) -> List[Dict[str, Any]]:
         r = self._router
         is_conditional = bool(r.CONDITIONAL_ANALYSIS_PATTERNS.search(q_clean))
-        trade_tool_names: List[str] = ["propose_action", "calculate_position_size", "get_risk_state"]
+        trade_tool_names: List[str] = [
+            "propose_action",
+            "get_open_positions",
+            "calculate_position_size",
+            "get_risk_state",
+        ]
         if re.search(r"\bmargin\b", q_clean, re.I):
             trade_tool_names.append("calculate_margin")
         if re.search(r"\b(alert|notifikasi|notif|ingat)\b", q_clean, re.I):
@@ -280,7 +293,6 @@ class ChatToolDomainRouter:
             )
         trade_tool_names.extend(
             [
-                "get_open_positions",
                 "get_pending_orders",
                 "get_spread_snapshot",
                 "get_price_history",
@@ -331,7 +343,16 @@ class ChatToolDomainRouter:
                 "Using bounded domain union."
             )
 
-        semantic_tool_names = r._semantic_vector_search(q_clean, top_k=8, min_score=0.10)
+        from monika.application.agent.chat_intent_fusion import (
+            TRADING_SEMANTIC_BLOCKLIST,
+            extract_interleaved_entity_anchors,
+        )
+
+        semantic_tool_names = [
+            t
+            for t in r._semantic_vector_search(q_clean, top_k=8, min_score=0.14)
+            if t not in TRADING_SEMANTIC_BLOCKLIST and not t.startswith(("terminal_", "mcp_"))
+        ]
         ordered_names: List[str] = []
         seen_names: set[str] = set()
 
@@ -341,11 +362,17 @@ class ChatToolDomainRouter:
                     seen_names.add(item)
                     ordered_names.append(item)
 
+        entity_anchors = extract_interleaved_entity_anchors(q_clean)
+        if entity_anchors:
+            _add_names(entity_anchors[:6])
+
         def _add_round1_anchors() -> None:
             if has_portfolio:
                 _add_names(["get_open_positions", "get_pnl_summary"])
             if has_macro:
-                _add_names(["get_fedwatch_probabilities", "get_interest_rates", "get_treasury_yields"])
+                _add_names(
+                    ["get_fedwatch_probabilities", "get_interest_rates", "get_treasury_yields", "get_fundamental_brief"]
+                )
             if has_tech:
                 _add_names(["get_chart", "get_smc_zones", "get_technical_indicators"])
             if has_sentiment:
@@ -359,6 +386,9 @@ class ChatToolDomainRouter:
 
         if domain_count >= 3:
             _add_round1_anchors()
+
+        if len(entity_anchors) > 6:
+            _add_names(entity_anchors[6:])
 
         if has_workspace:
             _add_names(
@@ -385,6 +415,11 @@ class ChatToolDomainRouter:
         )
         if domain_count < 3:
             _add_round1_anchors()
+        if semantic_tool_names:
+            for st in semantic_tool_names[:2]:
+                if len(ordered_names) >= 12:
+                    break
+                _add_names([st])
         self._append_round2_domain_tools(
             _add_names,
             has_macro=has_macro,

@@ -13,7 +13,7 @@ the user's query intent, backed by an automated fail-safe fallback bundle.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from monika.application.agent.chat_tool_dispatcher import ChatToolDispatcher
 from monika.application.agent.chat_tool_policy import ChatToolPolicy
@@ -146,17 +146,18 @@ class ChatToolRouter:
         max_tools: Optional[int] = None,
         is_admin: Optional[bool] = None,
         allow_developer_tools: Optional[bool] = None,
+        intent_signals: Optional[Mapping[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Hybrid Semantic Router with strict domain isolation and adaptive tool budget
-        (<=16 default; <=8 for small/local/Ollama/:free/flash-lite COMPACT models).
+        Hybrid Semantic Router with strict domain isolation, Decision-Model intent fusion,
+        and adaptive tool budget (<=16 default; <=8 for COMPACT models).
         """
         strip_dangerous_tools = (is_admin is False) or (allow_developer_tools is False)
         effective_domain = domain
         if strip_dangerous_tools and effective_domain in ("coding", "devops", "cua"):
             effective_domain = "trading"
 
-        selected = self._route_tools_core(query, domain=effective_domain)
+        selected = self._route_tools_core(query, domain=effective_domain, intent_signals=intent_signals)
         if not selected:
             return selected
 
@@ -193,17 +194,54 @@ class ChatToolRouter:
                 return self._finalize_selected(selected, intent_domain=eff_domain, max_tools=target_cap)
         return selected
 
-    def _route_tools_core(self, query: str, *, domain: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Execute ordered explicit-domain, intent-pattern, and bounded semantic routing."""
-        if domain:
-            explicit = self._dispatcher.route_explicit_domain(query, domain)
-            if explicit is not None:
-                return explicit
+    def _route_tools_core(
+        self,
+        query: str,
+        *,
+        domain: Optional[str] = None,
+        intent_signals: Optional[Mapping[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Execute ordered explicit-domain, intent-fusion, and bounded semantic routing."""
+        from monika.application.agent.chat_intent_fusion import (
+            fuse_intent_and_semantic_tools,
+            strip_internal_routing_wrappers,
+        )
 
         if not query or not isinstance(query, str) or not query.strip():
             return self.all_tools
 
-        q_clean = query.strip()
+        q_clean = strip_internal_routing_wrappers(query)
+        if not q_clean:
+            return self.all_tools
+
+        if domain:
+            explicit = self._dispatcher.route_explicit_domain(q_clean, domain)
+            if explicit is not None:
+                return explicit
+
+        if intent_signals and (domain in (None, "", "trading")):
+            intent_val = str(intent_signals.get("intent") or "").strip().lower()
+            is_slash_or_special = q_clean.startswith("/") or bool(
+                self.GREETING_PATTERNS.search(q_clean) and not self._dispatcher._has_functional_intent(q_clean)
+            )
+            is_non_trading_vertical = bool(
+                self.CODING_PATTERNS.search(q_clean)
+                or self.DEVOPS_PATTERNS.search(q_clean)
+                or self.CUA_PATTERNS.search(q_clean)
+                or self.SKILL_PATTERNS.search(q_clean)
+                or self.WORKSPACE_PATTERNS.search(q_clean)
+                or self.BACKTEST_PATTERNS.search(q_clean)
+                or self.SCRIPTING_PATTERNS.search(q_clean)
+                or intent_val in ("coding_workspace", "general_chat")
+            )
+            if not is_slash_or_special and not is_non_trading_vertical:
+                fused = fuse_intent_and_semantic_tools(self, q_clean, intent_signals=intent_signals)
+                if fused is not None:
+                    logger.info(
+                        f"ChatToolRouter: Intent-fused routing selected {len(fused)} tools (intent={intent_val})"
+                    )
+                    return fused
+
         special = self._dispatcher.route_special_intents(q_clean)
         if special is not None:
             return special

@@ -8,6 +8,7 @@ Dynamic system prompt assembly, query complexity classification, and playbook in
 
 from __future__ import annotations
 
+import inspect
 import re
 from typing import Any, Dict, List, Optional, Union
 
@@ -198,7 +199,9 @@ class PromptBuilderComponent(_ChatAgentBase):
                 scratch_symbol,
                 {"notes": f"SessionPlan goal={session_plan.get_plan().get('goal', 'N/A')}"},
             )
-            if plan_summary and len(plan_summary) > 20 and "[SESSION PLAN]" not in message:
+            plan_data = session_plan.get_plan()
+            has_active_plan = bool(str(plan_data.get("goal") or "").strip() or plan_data.get("tasks"))
+            if has_active_plan and plan_summary and len(plan_summary) > 20 and "[SESSION PLAN]" not in message:
                 return f"[SESSION PLAN]\n{plan_summary}\n---\n{message}"
         except Exception as plan_err:
             logger.debug(f"[ChatAgent] SessionPlan enrichment skipped: {plan_err}")
@@ -392,26 +395,17 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         # Decision Model Intent & Model Tier Routing
         try:
-            from monika.core.primitives.decision_primitives import build_telegram_intent_questions
-
-            decision_client = getattr(self, "_client_intent", None) or self._client_lite
-            if hasattr(decision_client, "classify_json"):
-                decision_res = await decision_client.classify_json(
-                    prompt="",
-                    state={"user_message": msg[:500]},
-                    decision_questions=build_telegram_intent_questions(),
-                    timeout=2.0,
-                )
-                if decision_res and isinstance(decision_res, dict):
-                    tier = decision_res.get("model_tier")
-                    choice_val = tier.get("choice") if isinstance(tier, dict) else tier
-                    tier_str = str(choice_val or "").lower()
-                    if tier_str in ("none", "light"):
-                        return "medium" if (has_multistep_or_analytical and requested_symbols) else "simple"
-                    elif tier_str == "medium":
-                        return "medium"
-                    elif tier_str == "heavy":
-                        return "complex"
+            decision_res = await self._invoke_decision_intent_classifier(msg)
+            if isinstance(decision_res, dict):
+                tier = decision_res.get("model_tier")
+                choice_val = tier.get("choice") if isinstance(tier, dict) else tier
+                tier_str = str(choice_val or "").lower()
+                if tier_str in ("none", "light"):
+                    return "medium" if (has_multistep_or_analytical and requested_symbols) else "simple"
+                elif tier_str == "medium":
+                    return "medium"
+                elif tier_str == "heavy":
+                    return "complex"
         except Exception as decision_intent_err:
             logger.debug(f"[ChatAgent] Decision Model intent routing fallback to heuristics: {decision_intent_err}")
 
@@ -437,6 +431,44 @@ class PromptBuilderComponent(_ChatAgentBase):
             return "medium"
 
         return "medium"
+
+    async def _invoke_decision_intent_classifier(self, msg: str) -> Optional[dict[str, Any]]:
+        """Invoke Decision Model intent classifier once and cache valid dict signals for turn tool routing."""
+        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+        from monika.core.primitives.decision_primitives import build_telegram_intent_questions
+
+        decision_client = getattr(self, "_client_intent", None) or getattr(self, "_client_lite", None)
+        classify_fn = getattr(decision_client, "classify_json", None)
+        if not callable(classify_fn):
+            return None
+        clean_key = strip_internal_routing_wrappers(str(msg or ""))
+        raw_res = classify_fn(
+            prompt="",
+            state={"user_message": clean_key[:600]},
+            decision_questions=build_telegram_intent_questions(),
+            timeout=4.0,
+        )
+        decision_res = await raw_res if inspect.isawaitable(raw_res) else raw_res
+        if isinstance(decision_res, dict) and decision_res:
+            self._last_intent_decision = (clean_key, decision_res)
+            return decision_res
+        return None
+
+    async def _ensure_intent_signals(self, msg: str) -> Optional[dict[str, Any]]:
+        """Return cached Decision Model intent signals for `msg`, invoking classifier at most once if absent."""
+        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+
+        clean_key = strip_internal_routing_wrappers(str(msg or ""))
+        if not clean_key:
+            return None
+        cached = getattr(self, "_last_intent_decision", None)
+        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == clean_key and isinstance(cached[1], dict):
+            return cached[1]
+        try:
+            return await self._invoke_decision_intent_classifier(clean_key)
+        except Exception as err:
+            logger.debug(f"[ChatAgent] Decision Model intent pre-fetch skipped: {err}")
+            return None
 
     def _prepare_cache_invariant_prompt(self, system_prompt: Any, message: str) -> tuple[str, str]:
         """Separate static prefix system prompt from volatile session data and append Block-4 self-check."""
