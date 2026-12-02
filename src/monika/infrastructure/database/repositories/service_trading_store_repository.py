@@ -72,13 +72,16 @@ class SqlAlchemyServiceTradingStoreRepository:
         if session is None or not hasattr(session, "execute"):
             return None
         try:
-            res = await session.execute(
-                select(AssetAnalysis)
-                .where(AssetAnalysis.symbol == symbol)
-                .order_by(AssetAnalysis.generated_at.desc())
-                .limit(1)
-            )
-            row = res.scalar_one_or_none()
+            from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+            async with isolated_savepoint(session):
+                res = await session.execute(
+                    select(AssetAnalysis)
+                    .where(AssetAnalysis.symbol == symbol)
+                    .order_by(AssetAnalysis.generated_at.desc())
+                    .limit(1)
+                )
+                row = res.scalar_one_or_none()
             return row if isinstance(row, AssetAnalysis) else None
         except Exception:
             return None
@@ -187,24 +190,27 @@ class SqlAlchemyServiceTradingStoreRepository:
         async with db_mod.get_session() as session:
             session.add(ActivityLog(category="trading", description=description, actor="telegram_admin"))
             try:
+                from monika.infrastructure.database.safe_ops import isolated_savepoint
+
                 analysis_id = int(analysis_id_str)
-                await session.execute(
-                    sql_update(AssetAnalysis)
-                    .where(AssetAnalysis.id == analysis_id)
-                    .values(execution_status="rejected", execution_notes=description)
-                )
-                await session.execute(
-                    sql_update(PaperTradeRecord)
-                    .where(PaperTradeRecord.analysis_id == analysis_id)
-                    .where(PaperTradeRecord.status == "open")
-                    .values(
-                        status="closed",
-                        closed_at=datetime.now(timezone.utc),
-                        exit_reason="rejected_by_admin",
-                        pnl_pct=0.0,
-                        pnl_pct_num=Decimal("0.0000"),
+                async with isolated_savepoint(session):
+                    await session.execute(
+                        sql_update(AssetAnalysis)
+                        .where(AssetAnalysis.id == analysis_id)
+                        .values(execution_status="rejected", execution_notes=description)
                     )
-                )
+                    await session.execute(
+                        sql_update(PaperTradeRecord)
+                        .where(PaperTradeRecord.analysis_id == analysis_id)
+                        .where(PaperTradeRecord.status == "open")
+                        .values(
+                            status="closed",
+                            closed_at=datetime.now(timezone.utc),
+                            exit_reason="rejected_by_admin",
+                            pnl_pct=0.0,
+                            pnl_pct_num=Decimal("0.0000"),
+                        )
+                    )
             except (ValueError, Exception) as exc:
                 logger.debug("Paper trade cleanup on reject (non-fatal): %s", exc)
             await session.commit()

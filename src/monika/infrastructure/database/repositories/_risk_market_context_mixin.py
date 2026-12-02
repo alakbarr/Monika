@@ -522,11 +522,14 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         window_minutes: int,
     ) -> Dict[str, Any]:
         window = timedelta(minutes=window_minutes)
+        from monika.infrastructure.database.safe_ops import isolated_savepoint
+
         latest_calendar_fetch: Optional[datetime] = None
         try:
-            latest_fetch_cfg = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
-            ).scalar_one_or_none()
+            async with isolated_savepoint(session):
+                latest_fetch_cfg = (
+                    await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
+                ).scalar_one_or_none()
             if latest_fetch_cfg and latest_fetch_cfg.value:
                 latest_calendar_fetch = _as_utc(datetime.fromisoformat(latest_fetch_cfg.value))
         except Exception as e:
@@ -570,51 +573,53 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         blacklisted_terms: List[str] = []
         blacklist_events: List[Dict[str, Any]] = []
         try:
-            blacklists = (
-                (
-                    await session.execute(
-                        select(UserPreference).where(
-                            UserPreference.is_active.is_(True),
-                            (UserPreference.category == "event_blacklist") | (UserPreference.key == "event_blacklist"),
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            for pref in blacklists:
-                try:
-                    data = json.loads(pref.value_json)
-                    if isinstance(data, list):
-                        blacklisted_terms.extend([str(x).upper() for x in data])
-                    elif isinstance(data, str):
-                        blacklisted_terms.append(data.upper())
-                except Exception:
-                    if pref.value_json:
-                        blacklisted_terms.append(str(pref.value_json).upper())
-
-            if blacklisted_terms and currencies:
-                rows = (
+            async with isolated_savepoint(session):
+                blacklists = (
                     (
                         await session.execute(
-                            select(EconomicCalendar)
-                            .where(EconomicCalendar.currency.in_(currencies))
-                            .where(EconomicCalendar.event_time >= now - window)
-                            .where(EconomicCalendar.event_time <= now + window)
+                            select(UserPreference).where(
+                                UserPreference.is_active.is_(True),
+                                (UserPreference.category == "event_blacklist")
+                                | (UserPreference.key == "event_blacklist"),
+                            )
                         )
                     )
                     .scalars()
                     .all()
                 )
-                for ev in rows:
-                    if ev.event_time is not None:
-                        blacklist_events.append(
-                            {
-                                "event_name": ev.event_name or "",
-                                "currency": ev.currency,
-                                "event_time": _as_utc(ev.event_time),
-                            }
+                for pref in blacklists:
+                    try:
+                        data = json.loads(pref.value_json)
+                        if isinstance(data, list):
+                            blacklisted_terms.extend([str(x).upper() for x in data])
+                        elif isinstance(data, str):
+                            blacklisted_terms.append(data.upper())
+                    except Exception:
+                        if pref.value_json:
+                            blacklisted_terms.append(str(pref.value_json).upper())
+
+                if blacklisted_terms and currencies:
+                    rows = (
+                        (
+                            await session.execute(
+                                select(EconomicCalendar)
+                                .where(EconomicCalendar.currency.in_(currencies))
+                                .where(EconomicCalendar.event_time >= now - window)
+                                .where(EconomicCalendar.event_time <= now + window)
+                            )
                         )
+                        .scalars()
+                        .all()
+                    )
+                    for ev in rows:
+                        if ev.event_time is not None:
+                            blacklist_events.append(
+                                {
+                                    "event_name": ev.event_name or "",
+                                    "currency": ev.currency,
+                                    "event_time": _as_utc(ev.event_time),
+                                }
+                            )
         except Exception as e:
             logger.debug(f"[RiskRepository] UserPreference blacklist check error: {e}")
 

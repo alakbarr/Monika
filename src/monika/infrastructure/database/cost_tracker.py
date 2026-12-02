@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.domain.ports.risk_ports import get_default_notifier
 from monika.infrastructure.database.models import SystemConfig
+from monika.infrastructure.database.safe_ops import isolated_savepoint
 
 logger = logging.getLogger("TradingAgent.CostTracker")
 
@@ -106,22 +107,23 @@ class CostTracker:
             try:
                 from monika.infrastructure.database.models import TokenUsageLog
 
-                cycle_records_cnt = (
-                    await session.execute(
-                        select(func.count(TokenUsageLog.id)).where(TokenUsageLog.cycle_id == str(cycle_id))
-                    )
-                ).scalar() or 0
-
-                if cycle_records_cnt > 0:
-                    db_cycle_cost = (
+                async with isolated_savepoint(session):
+                    cycle_records_cnt = (
                         await session.execute(
-                            select(func.sum(TokenUsageLog.cost_estimate)).where(
-                                TokenUsageLog.cycle_id == str(cycle_id),
-                                (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
-                            )
+                            select(func.count(TokenUsageLog.id)).where(TokenUsageLog.cycle_id == str(cycle_id))
                         )
-                    ).scalar()
-                    calculated_cost = round(float(db_cycle_cost or 0.0), 4)
+                    ).scalar() or 0
+
+                    if cycle_records_cnt > 0:
+                        db_cycle_cost = (
+                            await session.execute(
+                                select(func.sum(TokenUsageLog.cost_estimate)).where(
+                                    TokenUsageLog.cycle_id == str(cycle_id),
+                                    (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+                                )
+                            )
+                        ).scalar()
+                        calculated_cost = round(float(db_cycle_cost or 0.0), 4)
             except Exception as e:
                 logger.debug(f"Could not query TokenUsageLog for cycle {cycle_id}: {e}")
 
@@ -307,55 +309,59 @@ class CostTracker:
                 weekly_conds.append(bucket_filter)
                 daily_conds.append(bucket_filter)
 
-            db_mtd_res = await session.execute(
-                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*mtd_conds)
-            )
-            mtd_cost = _extract_scalar(db_mtd_res, 0.0)
-
-            db_weekly_res = await session.execute(
-                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*weekly_conds)
-            )
-            weekly_cost_usd = _extract_scalar(db_weekly_res, 0.0)
-
-            db_daily_res = await session.execute(
-                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*daily_conds)
-            )
-            daily_cost_usd = _extract_scalar(db_daily_res, 0.0)
-
-            # Agregasi token harian berbayar per provider (hanya saat cap opt-in > 0 dikonfigurasi)
-            daily_anthropic = 0
-            daily_gemini = 0
-            if limit_anthropic > 0 or limit_gemini > 0:
-                token_conds = [
-                    TokenUsageLog.timestamp >= day_start_dt,
-                    (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
-                ]
-                if bucket_filter is not None:
-                    token_conds.append(bucket_filter)
-                provider_token_res = await session.execute(
-                    select(func.lower(TokenUsageLog.provider), func.coalesce(func.sum(TokenUsageLog.total_tokens), 0))
-                    .where(*token_conds)
-                    .group_by(func.lower(TokenUsageLog.provider))
+            async with isolated_savepoint(session):
+                db_mtd_res = await session.execute(
+                    select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*mtd_conds)
                 )
-                provider_token_rows = provider_token_res.all() if hasattr(provider_token_res, "all") else []
-                token_map = {}
-                if isinstance(provider_token_rows, (list, tuple)):
-                    for row in provider_token_rows:
-                        if isinstance(row, (list, tuple, Row)) and len(row) >= 2 and isinstance(row[0], str):
-                            try:
-                                token_map[str(row[0])] = int(row[1])
-                            except ValueError, TypeError:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
-                daily_anthropic = token_map.get("anthropic", 0)
-                daily_gemini = token_map.get("gemini", 0)
+                mtd_cost = _extract_scalar(db_mtd_res, 0.0)
+
+                db_weekly_res = await session.execute(
+                    select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*weekly_conds)
+                )
+                weekly_cost_usd = _extract_scalar(db_weekly_res, 0.0)
+
+                db_daily_res = await session.execute(
+                    select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*daily_conds)
+                )
+                daily_cost_usd = _extract_scalar(db_daily_res, 0.0)
+
+                # Agregasi token harian berbayar per provider (hanya saat cap opt-in > 0 dikonfigurasi)
+                daily_anthropic = 0
+                daily_gemini = 0
+                if limit_anthropic > 0 or limit_gemini > 0:
+                    token_conds = [
+                        TokenUsageLog.timestamp >= day_start_dt,
+                        (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+                    ]
+                    if bucket_filter is not None:
+                        token_conds.append(bucket_filter)
+                    provider_token_res = await session.execute(
+                        select(
+                            func.lower(TokenUsageLog.provider), func.coalesce(func.sum(TokenUsageLog.total_tokens), 0)
+                        )
+                        .where(*token_conds)
+                        .group_by(func.lower(TokenUsageLog.provider))
+                    )
+                    provider_token_rows = provider_token_res.all() if hasattr(provider_token_res, "all") else []
+                    token_map = {}
+                    if isinstance(provider_token_rows, (list, tuple)):
+                        for row in provider_token_rows:
+                            if isinstance(row, (list, tuple, Row)) and len(row) >= 2 and isinstance(row[0], str):
+                                try:
+                                    token_map[str(row[0])] = int(row[1])
+                                except ValueError, TypeError:
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    daily_anthropic = token_map.get("anthropic", 0)
+                    daily_gemini = token_map.get("gemini", 0)
 
         except Exception as db_err:
             logger.warning(f"TokenUsageLog SSOT query failed, falling back to history JSON: {db_err}")
             if not isinstance(history, list):
                 try:
-                    cfg = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == "api_cost_tracking"))
-                    ).scalar_one_or_none()
+                    async with isolated_savepoint(session):
+                        cfg = (
+                            await session.execute(select(SystemConfig).where(SystemConfig.key == "api_cost_tracking"))
+                        ).scalar_one_or_none()
                     parsed = json.loads(cfg.value) if cfg and cfg.value else []
                     history = parsed if isinstance(parsed, list) else []
                 except Exception:
@@ -737,20 +743,21 @@ class CostTracker:
         try:
             from monika.infrastructure.database.models import TokenUsageLog
 
-            cost_7d_db = (
-                await session.execute(
-                    select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(
-                        TokenUsageLog.timestamp >= seven_days_ago
+            async with isolated_savepoint(session):
+                cost_7d_db = (
+                    await session.execute(
+                        select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(
+                            TokenUsageLog.timestamp >= seven_days_ago
+                        )
                     )
-                )
-            ).scalar_one()
-            cycles_7d_db = (
-                await session.execute(
-                    select(func.count(func.distinct(TokenUsageLog.cycle_id))).where(
-                        TokenUsageLog.timestamp >= seven_days_ago, TokenUsageLog.cycle_id.isnot(None)
+                ).scalar_one()
+                cycles_7d_db = (
+                    await session.execute(
+                        select(func.count(func.distinct(TokenUsageLog.cycle_id))).where(
+                            TokenUsageLog.timestamp >= seven_days_ago, TokenUsageLog.cycle_id.isnot(None)
+                        )
                     )
-                )
-            ).scalar_one()
+                ).scalar_one()
 
             total_7d = float(cost_7d_db or 0.0)
             cycles_cnt = int(cycles_7d_db or 0)

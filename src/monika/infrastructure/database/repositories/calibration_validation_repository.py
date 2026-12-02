@@ -44,12 +44,9 @@ logger = logging.getLogger("TradingAgent.CalibrationValidationRepository")
 
 def _savepoint(tx: Any) -> Any:
     """Use nested SAVEPOINT when supported so read failures never abort caller transactions."""
-    begin_nested = getattr(tx, "begin_nested", None)
-    if callable(begin_nested):
-        ctx = begin_nested()
-        if hasattr(ctx, "__aenter__"):
-            return ctx
-    return contextlib.nullcontext()
+    from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+    return isolated_savepoint(tx)
 
 
 class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort):
@@ -247,46 +244,48 @@ class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort):
     async def get_symbol_atr_pct(self, symbol: str, *, tx: object) -> float:
         session: Any = tx
         try:
-            atr_row = (
-                await session.execute(
-                    select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol == symbol)
-                    .where(TechnicalIndicator.timeframe == "H4")
-                    .where(TechnicalIndicator.indicator_name == "ATR_14")
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if atr_row and atr_row.value_json:
-                data = json.loads(atr_row.value_json)
-                atr_val = float(data.get("atr", data.get("value", 0)) if isinstance(data, dict) else float(data))
-                price_row = (
+            async with _savepoint(session):
+                atr_row = (
                     await session.execute(
-                        select(PriceOHLCV.close)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .order_by(PriceOHLCV.timestamp.desc())
+                        select(TechnicalIndicator)
+                        .where(TechnicalIndicator.symbol == symbol)
+                        .where(TechnicalIndicator.timeframe == "H4")
+                        .where(TechnicalIndicator.indicator_name == "ATR_14")
+                        .order_by(TechnicalIndicator.timestamp.desc())
                         .limit(1)
                     )
                 ).scalar_one_or_none()
-                if price_row and float(price_row) > 0:
-                    return (atr_val / float(price_row)) * 100.0
+                if atr_row and atr_row.value_json:
+                    data = json.loads(atr_row.value_json)
+                    atr_val = float(data.get("atr", data.get("value", 0)) if isinstance(data, dict) else float(data))
+                    price_row = (
+                        await session.execute(
+                            select(PriceOHLCV.close)
+                            .where(PriceOHLCV.symbol == symbol)
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if price_row and float(price_row) > 0:
+                        return (atr_val / float(price_row)) * 100.0
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
         try:
-            recent_bars = (
-                (
-                    await session.execute(
-                        select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == symbol)
-                        .where(PriceOHLCV.timeframe == "H4")
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(14)
+            async with _savepoint(session):
+                recent_bars = (
+                    (
+                        await session.execute(
+                            select(PriceOHLCV)
+                            .where(PriceOHLCV.symbol == symbol)
+                            .where(PriceOHLCV.timeframe == "H4")
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(14)
+                        )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
             if recent_bars and len(recent_bars) >= 5:
                 avg_range = sum(abs(float(b.high) - float(b.low)) for b in recent_bars) / len(recent_bars)
                 ref_close = float(recent_bars[0].close)

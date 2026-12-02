@@ -512,10 +512,13 @@ class _ToolTradeIntelQueryComponent:
         return list((await session.execute(query)).scalars().all())
 
     async def get_spilled_blob_payload(self, *, tx: object, blob_id: str) -> Optional[str]:
+        from monika.infrastructure.database.safe_ops import isolated_savepoint
+
         session: Any = tx
         stmt = select(ContextSpillBlob.payload_text).where(ContextSpillBlob.blob_id == blob_id)
-        res = await session.execute(stmt)
-        content = res.scalar_one_or_none()
+        async with isolated_savepoint(session):
+            res = await session.execute(stmt)
+            content = res.scalar_one_or_none()
         if content is None:
             return None
         return content if isinstance(content, str) else str(content)

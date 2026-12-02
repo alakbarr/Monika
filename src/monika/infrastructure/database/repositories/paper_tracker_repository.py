@@ -137,19 +137,24 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
             pos.sl = stop_loss
 
         try:
-            plans = (
-                (await session.execute(select(TradePlan).where(TradePlan.analysis_id == analysis_id))).scalars().all()
-            )
-            open_plans = [p for p in plans if p.status != "CLOSED"]
-            if open_plans:
-                for p in open_plans:
-                    p.status = "CLOSED"
-                await session.execute(
-                    update(TradePlanLeg)
-                    .where(TradePlanLeg.plan_id.in_([p.id for p in open_plans]))
-                    .where(TradePlanLeg.status.in_(["pending", "filled"]))
-                    .values(status="closed")
+            from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+            async with isolated_savepoint(session):
+                plans = (
+                    (await session.execute(select(TradePlan).where(TradePlan.analysis_id == analysis_id)))
+                    .scalars()
+                    .all()
                 )
+                open_plans = [p for p in plans if p.status != "CLOSED"]
+                if open_plans:
+                    for p in open_plans:
+                        p.status = "CLOSED"
+                    await session.execute(
+                        update(TradePlanLeg)
+                        .where(TradePlanLeg.plan_id.in_([p.id for p in open_plans]))
+                        .where(TradePlanLeg.status.in_(["pending", "filled"]))
+                        .values(status="closed")
+                    )
         except Exception as tp_err:
             logger.debug(f"[PAPER] TradePlan close sync non-fatal: {tp_err}")
 

@@ -425,7 +425,8 @@ class _ToolTradeIntelOpsComponent:
 
         query = query.limit(limit).offset(offset)
         try:
-            rows = (await session.execute(query)).scalars().all()
+            async with safe_ops_mod.isolated_savepoint(session):
+                rows = (await session.execute(query)).scalars().all()
             serialized = [self.serialize_table_row(row=r, columns=columns) for r in rows]
             return {
                 "status": "success",
@@ -449,9 +450,10 @@ class _ToolTradeIntelOpsComponent:
     ) -> dict[str, object]:
         session: Any = tx
         try:
-            res = await session.execute(text(sql))
-            columns = list(res.keys())
-            raw_rows = res.fetchall()
+            async with safe_ops_mod.isolated_savepoint(session):
+                res = await session.execute(text(sql))
+                columns = list(res.keys())
+                raw_rows = res.fetchall()
 
             rows: list[dict[str, object]] = []
             for row in raw_rows:

@@ -58,6 +58,9 @@ class TradingEventStore:
             ts_created=datetime.now(timezone.utc),
         )
         is_strict = strict if strict is not None else event_type.startswith(("risk.", "order.", "kill_switch"))
+        if not is_strict and getattr(session, "is_active", True) is False:
+            logger.warning(f"Event flush skipped for {event_type} (corr={correlation_id}): session is inactive/aborted")
+            return ""
         try:
             bn = session.begin_nested()
             if asyncio.iscoroutine(bn):
@@ -70,9 +73,17 @@ class TradingEventStore:
                 session.add(event)
                 await session.flush()
         except Exception as e:
-            logger.error(f"Event flush failed for {event_type} (corr={correlation_id}): {e}", exc_info=True)
             if is_strict:
+                logger.error(f"Event flush failed for {event_type} (corr={correlation_id}): {e}", exc_info=True)
                 raise
+            from monika.infrastructure.database.safe_ops import is_aborted_tx_error
+
+            if is_aborted_tx_error(e):
+                logger.warning(
+                    f"Event flush skipped for {event_type} (corr={correlation_id}): aborted transaction ({type(e).__name__})"
+                )
+            else:
+                logger.error(f"Event flush failed for {event_type} (corr={correlation_id}): {e}", exc_info=True)
             return ""
 
         logger.debug(

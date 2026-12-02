@@ -352,7 +352,6 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         {
             "read_file",
             "search_files",
-            "retrieve_spilled_context",
             "execute_analysis_code",
             "execute_code",
             "web_search",
@@ -364,6 +363,29 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
     )
 
     is_standalone_non_db = executor.session is None or (concurrency_safe and normalized_name in STANDALONE_NON_DB_TOOLS)
+
+    _ABORTED_TX_TERMS = (
+        "infailedsqltransactionerror",
+        "current transaction is aborted",
+        "pendingrollbackerror",
+        "rollback() fully before proceeding",
+    )
+
+    async def _safe_session_rollback() -> None:
+        if executor.session is None:
+            return
+        try:
+            if getattr(session_lock, "_owner_task", None) is _cur_task:
+                await executor.session.rollback()
+            else:
+                async with session_lock:
+                    setattr(session_lock, "_owner_task", _cur_task)
+                    try:
+                        await executor.session.rollback()
+                    finally:
+                        setattr(session_lock, "_owner_task", None)
+        except Exception as rb_err:
+            logger.debug(f"Session rollback non-fatal: {rb_err}")
 
     result = None
     max_db_attempts = 2
@@ -384,13 +406,24 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                         result = await handler(tool_input)
                     finally:
                         setattr(session_lock, "_owner_task", None)
+            if executor.session is not None:
+                err_payload = str(result.get("error", "")).lower() if isinstance(result, dict) else ""
+                is_aborted_payload = any(term in err_payload for term in _ABORTED_TX_TERMS)
+                is_inactive_sess = getattr(executor.session, "is_active", True) is False
+                if is_aborted_payload or is_inactive_sess:
+                    await _safe_session_rollback()
+                    if is_aborted_payload and db_attempt < max_db_attempts - 1:
+                        logger.warning(
+                            f"Aborted transaction detected in '{normalized_name}' result "
+                            f"(attempt {db_attempt + 1}/{max_db_attempts}). Rolled back and retrying..."
+                        )
+                        await asyncio.sleep(0.05)
+                        force_session_lock = True
+                        db_attempt += 1
+                        continue
             break
         except asyncio.CancelledError:
-            if executor.session is not None:
-                try:
-                    await executor.session.rollback()
-                except Exception as rb_err:
-                    logger.debug(f"Rollback on cancellation non-fatal: {rb_err}")
+            await _safe_session_rollback()
             raise
         except Exception as e:
             err_text = str(e).lower()
@@ -403,31 +436,22 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                 or "recursive use of cursors not allowed" in err_text
                 or "database is locked" in err_text
                 or "in 'prepared' state" in err_text
-                or "pendingrollbackerror" in err_text
-                or "rollback() fully before proceeding" in err_text
                 or "unknown protocol state" in err_text
+                or any(term in err_text for term in _ABORTED_TX_TERMS)
             )
             if is_concurrency_error and db_attempt < max_db_attempts - 1:
                 logger.warning(
                     f"Session contention on tool '{normalized_name}' (attempt {db_attempt + 1}/{max_db_attempts}): {e}. "
                     f"Rolling back and retrying in 50ms under serial session lock..."
                 )
-                if executor.session is not None:
-                    try:
-                        await executor.session.rollback()
-                    except Exception as rb_err:
-                        logger.debug(f"Rollback during retry non-fatal: {rb_err}")
+                await _safe_session_rollback()
 
                 await asyncio.sleep(0.05)
                 force_session_lock = True
                 db_attempt += 1
                 continue
 
-            if executor.session is not None:
-                try:
-                    await executor.session.rollback()
-                except Exception as rb_err:
-                    logger.debug(f"Rollback on failure non-fatal: {rb_err}")
+            await _safe_session_rollback()
 
             logger.error(f"Tool {normalized_name} failed with {type(e).__name__}: {str(e)[:300]}", exc_info=True)
             return {"error": str(e), "tool": normalized_name, "error_type": type(e).__name__}

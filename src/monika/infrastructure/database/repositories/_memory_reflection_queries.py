@@ -260,9 +260,11 @@ async def detect_pgvector(repo: Any) -> bool:
         if not repo.is_postgres_session():
             return False
         from sqlalchemy import text
+        from monika.infrastructure.database.safe_ops import isolated_savepoint
 
-        res = await repo._session.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'"))
-        return res.scalar() is not None
+        async with isolated_savepoint(repo._session):
+            res = await repo._session.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'"))
+            return res.scalar() is not None
     except Exception:
         return False
 
@@ -307,7 +309,10 @@ async def query_symbol_precedents(
                 .limit(limit)
             )
             try:
-                rows.extend((await repo._session.execute(reg_stmt)).scalars().all())
+                from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+                async with isolated_savepoint(repo._session):
+                    rows.extend((await repo._session.execute(reg_stmt)).scalars().all())
             except Exception:
                 import logging as _logging
 
@@ -391,7 +396,10 @@ async def query_search_sparse_and_dense(
                         bindparam("vec", value=vec_literal)
                     )
                 ).limit(limit * 2)
-                dense_rows = list((await repo._session.execute(pgv_stmt)).scalars().all())
+                from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+                async with isolated_savepoint(repo._session):
+                    dense_rows = list((await repo._session.execute(pgv_stmt)).scalars().all())
             except Exception:
                 dense_rows = []
         if not dense_rows:
@@ -444,7 +452,10 @@ async def query_symbol_precedents_candidates(
                 )
                 .limit(30)
             )
-            pgv_rows = list((await repo._session.execute(pgv_cand_stmt)).scalars().all())
+            from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+            async with isolated_savepoint(repo._session):
+                pgv_rows = list((await repo._session.execute(pgv_cand_stmt)).scalars().all())
         except Exception:
             pgv_rows = []
 

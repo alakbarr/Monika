@@ -10,10 +10,11 @@ DB operations with proper savepoint/rollback isolation on failure.
 """
 
 import asyncio
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 import inspect
 import logging
 import random
-from typing import Any, Callable, Coroutine, Dict, List, Optional, TypeVar
+from typing import Any, AsyncIterator, Callable, Coroutine, Dict, List, Optional, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
@@ -34,6 +35,33 @@ async def _safe_expunge_all(session: AsyncSession) -> None:
                 await res
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
+
+
+def is_aborted_tx_error(exc: BaseException | str) -> bool:
+    """Return True when an exception or message indicates an aborted PostgreSQL/SQLAlchemy transaction."""
+    msg = str(exc).lower()
+    return (
+        "infailedsqltransactionerror" in msg
+        or "current transaction is aborted" in msg
+        or "pendingrollbackerror" in msg
+        or "rollback() fully before proceeding" in msg
+    )
+
+
+@asynccontextmanager
+async def isolated_savepoint(session: Any) -> AsyncIterator[None]:
+    """Isolate a DB operation inside a SAVEPOINT when supported so SQL errors never abort the outer tx."""
+    begin_nested = getattr(session, "begin_nested", None)
+    if callable(begin_nested):
+        ctx = begin_nested()
+        if inspect.isawaitable(ctx):
+            ctx = await ctx
+        aenter = getattr(ctx, "__aenter__", None)
+        if isinstance(ctx, AbstractAsyncContextManager) and callable(aenter) and inspect.iscoroutinefunction(aenter):
+            async with ctx:
+                yield
+            return
+    yield
 
 
 def session_in_sync_transaction(session: Optional[AsyncSession]) -> bool:

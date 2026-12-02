@@ -13,6 +13,7 @@ dynamic module lookups (`db_mod`, `models_mod`, `session_db_wal_mod`,
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -150,8 +151,11 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         res = await session.execute(stmt)
         deleted_count = int(getattr(res, "rowcount", 0) or 0)
         try:
-            ledger_deleted = await _session_repo.purge_session_ledger_rows(session, session_id=user_id)
-            deleted_count += ledger_deleted
+            from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+            async with isolated_savepoint(session):
+                ledger_deleted = await _session_repo.purge_session_ledger_rows(session, session_id=user_id)
+                deleted_count += ledger_deleted
         except Exception as ledger_err:
             logger.debug("Session ledger purge skipped for %s: %s", user_id, ledger_err)
         await session.commit()
@@ -563,16 +567,24 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         tool_name: Optional[str] = None,
         metadata_json: Optional[str] = None,
     ) -> int:
-        return await _session_repo.append_session_message_row(
-            tx,
-            session_id=session_id,
-            user_id=user_id,
-            role=role,
-            content=content,
-            platform=platform,
-            tool_name=tool_name,
-            metadata_json=metadata_json,
-        )
+        try:
+            return await _session_repo.append_session_message_row(
+                tx,
+                session_id=session_id,
+                user_id=user_id,
+                role=role,
+                content=content,
+                platform=platform,
+                tool_name=tool_name,
+                metadata_json=metadata_json,
+            )
+        except Exception:
+            rollback_fn = getattr(tx, "rollback", None)
+            if callable(rollback_fn):
+                rb_res = rollback_fn()
+                if inspect.isawaitable(rb_res):
+                    await rb_res
+            raise
 
     async def record_session_tool_digest(
         self,
@@ -605,9 +617,12 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         limit: int,
         include_tool_digests: bool = True,
     ) -> list[SessionMessageRecord]:
-        return await _session_repo.list_session_message_rows(
-            tx, session_id=session_id, limit=limit, include_tool_digests=include_tool_digests
-        )
+        from monika.infrastructure.database.safe_ops import isolated_savepoint
+
+        async with isolated_savepoint(tx):
+            return await _session_repo.list_session_message_rows(
+                tx, session_id=session_id, limit=limit, include_tool_digests=include_tool_digests
+            )
 
     async def list_session_tool_digests(
         self,

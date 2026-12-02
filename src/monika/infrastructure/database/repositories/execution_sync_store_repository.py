@@ -263,17 +263,21 @@ class SqlAlchemyExecutionSyncStoreRepository(ExecutionSyncStorePort):
         session: Any = tx
         if session is None:
             return False
+        from monika.infrastructure.database.safe_ops import isolated_savepoint
+
         existing_pos = None
         try:
-            pos_res = await session.execute(select(Position).where(Position.mt5_ticket == broker_ticket))
-            existing_pos = pos_res.scalar_one_or_none() if hasattr(pos_res, "scalar_one_or_none") else None
+            async with isolated_savepoint(session):
+                pos_res = await session.execute(select(Position).where(Position.mt5_ticket == broker_ticket))
+                existing_pos = pos_res.scalar_one_or_none() if hasattr(pos_res, "scalar_one_or_none") else None
         except Exception:
             existing_pos = None
         if existing_pos is not None:
             return False
-        session.add(Position(**dict(fields)))
         try:
-            await session.flush()
+            async with isolated_savepoint(session):
+                session.add(Position(**dict(fields)))
+                await session.flush()
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
         return True

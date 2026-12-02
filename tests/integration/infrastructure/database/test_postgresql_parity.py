@@ -303,6 +303,18 @@ async def test_live_postgresql16_full_parity(monkeypatch: pytest.MonkeyPatch) ->
             await s1.commit()
             res = await s1.execute(text("SELECT value FROM system_config WHERE key = 'live_pg16_k'"))
             assert res.scalar_one() == "v1"
+            # Verify savepoint isolation prevents InFailedSQLTransactionError on shared PG16 session
+            from monika.infrastructure.database.repositories.tool_trade_intel_repository import (
+                SqlAlchemyToolTradeIntelRepository,
+            )
+
+            ti_repo = SqlAlchemyToolTradeIntelRepository()
+            bad_sql_res = await ti_repo.execute_readonly_sql(tx=s1, sql="SELECT * FROM definitely_missing_tbl")
+            assert "error" in bad_sql_res
+            ok_pg_res = await ti_repo.execute_readonly_sql(
+                tx=s1, sql="SELECT value FROM system_config WHERE key = 'live_pg16_k'"
+            )
+            assert ok_pg_res["rows"][0]["value"] == "v1"
         await run_post_cleanup_maintenance(engine=eng, force=True)
     finally:
         await eng.dispose()
