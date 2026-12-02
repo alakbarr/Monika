@@ -506,6 +506,12 @@ scraping:
 data_sources:
   fred:
     api_url: https://api.stlouisfed.org/fred/series/observations
+    max_concurrent: 2
+    min_request_interval_seconds: 0.55
+    max_retries: 4
+    base_delay_seconds: 1.0
+    request_timeout_seconds: 15
+    prefetch_timeout_seconds: 60.0
     series:
       treasury_2y: DGS2
       treasury_5y: DGS5

@@ -449,3 +449,174 @@ class TestHTTPRetry:
             )
             == "ok-text"
         )
+
+    @pytest.mark.asyncio
+    async def test_fetch_with_retry_hooks_error_detail_and_per_attempt_breaker(self, monkeypatch, caplog):
+        import json
+        import logging
+        import types
+        from typing import Any
+
+        async def _async_val(v: Any) -> Any:
+            return v
+
+        from monika.infrastructure.llm.rate_limiting import http_retry
+        from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+        domain = "fred-obs.example"
+        http_retry._CIRCUIT_BREAKER.pop(domain, None)
+        http_retry._CIRCUIT_BREAKER_FAILURES.pop(domain, None)
+        monkeypatch.setattr(http_retry.asyncio, "sleep", AsyncMock())
+
+        # format_api_error_summary & _brief_error_detail for FRED error_message + long detail truncation
+        assert (
+            http_retry.format_api_error_summary(500, json.dumps({"error_message": "Internal Server Error"}))
+            == "HTTP 500: Internal Server Error"
+        )
+        assert http_retry._brief_error_detail(500, "") == ""
+        assert http_retry._brief_error_detail(500, "   ") == ""
+        long_detail = http_retry._brief_error_detail(500, json.dumps({"error_message": "x" * 150}))
+        assert long_detail.endswith("...)") and len(long_detail) == 123
+
+        # Hooks + sanitized params + public pool 429/500/200 callbacks
+        events: list[tuple[str, Any]] = []
+        seq = [
+            (429, "application/json", json.dumps({"error_message": "Too many"}).encode()),
+            (500, "application/json", json.dumps({"error_message": "Internal Server Error"}).encode()),
+            (200, "application/json", json.dumps({"ok": 1}).encode()),
+        ]
+
+        async def _pub_seq(*_a, **_kw):
+            return seq.pop(0)
+
+        async def _before(att: int) -> None:
+            events.append(("attempt", att))
+
+        monkeypatch.setattr(HttpClientFactory, "get_instance", lambda: types.SimpleNamespace(fetch_public_url=_pub_seq))
+        with caplog.at_level(logging.WARNING, logger="TradingAgent.HTTPRetry"):
+            res = await fetch_with_retry(
+                f"https://{domain}/obs",
+                params={"series_id": "DGS10", "api_key": "SECRET_KEY_123"},
+                max_retries=4,
+                base_delay=0.1,
+                use_public_session=True,
+                before_attempt=_before,
+                on_retryable_status=lambda st, ra: events.append(("retryable", st, ra)),
+                on_success=lambda: events.append(("success",)),
+            )
+        assert res == {"ok": 1}
+        assert events == [
+            ("attempt", 0),
+            ("retryable", 429, None),
+            ("attempt", 1),
+            ("retryable", 500, None),
+            ("attempt", 2),
+            ("success",),
+        ]
+        assert "series_id=DGS10" in caplog.text
+        assert "SECRET_KEY_123" not in caplog.text
+        assert "(Internal Server Error)" in caplog.text
+        assert "(attempt 2/4)" in caplog.text
+
+        # Per-attempt breaker opens during retry loop + during before_attempt (with return_error_info True/False)
+        async def _open_during_attempt(att: int) -> None:
+            if att == 0:
+                http_retry._CIRCUIT_BREAKER[domain] = http_retry.time.time() + 30.0
+
+        res_open_before = await fetch_with_retry(
+            f"https://{domain}/obs",
+            use_public_session=True,
+            before_attempt=_open_during_attempt,
+            return_error_info=True,
+        )
+        assert isinstance(res_open_before, dict) and res_open_before["_status"] == 503
+        http_retry._CIRCUIT_BREAKER.pop(domain, None)
+
+        async def _trip_after_first(*_a, **_kw):
+            http_retry._CIRCUIT_BREAKER[domain] = http_retry.time.time() + 30.0
+            return (500, "text/plain", b"err")
+
+        monkeypatch.setattr(
+            HttpClientFactory, "get_instance", lambda: types.SimpleNamespace(fetch_public_url=_trip_after_first)
+        )
+        assert (
+            await fetch_with_retry(f"https://{domain}/obs", max_retries=2, base_delay=0.0, use_public_session=True)
+            is None
+        )
+        http_retry._CIRCUIT_BREAKER.pop(domain, None)
+
+        # Trusted session hooks (500->200) and non-string _read_resp_text edge
+        resp_500 = MagicMock(status=500, headers={}, text=AsyncMock(return_value=None))
+        resp_200 = MagicMock(status=200, headers={}, json=AsyncMock(return_value={"trusted": True}))
+        ctxs = []
+        for r in (resp_500, resp_200):
+            c = AsyncMock()
+            c.__aenter__.return_value = r
+            ctxs.append(c)
+        sess = MagicMock()
+        sess.request.side_effect = ctxs
+        trusted_events: list[str] = []
+        res_tr = await fetch_with_retry(
+            f"https://{domain}/t",
+            session=sess,
+            max_retries=2,
+            base_delay=0.0,
+            on_retryable_status=lambda st, _ra: trusted_events.append(f"r:{st}"),
+            on_success=lambda: trusted_events.append("ok"),
+        )
+        assert res_tr == {"trusted": True}
+        assert trusted_events == ["r:500", "ok"]
+
+        # Additional hook/method edges: POST with session (259), 304 on_success (404, 472), trusted 429 hook (478)
+        sess_post = MagicMock()
+        ctx_post = AsyncMock()
+        ctx_post.__aenter__.return_value = MagicMock(status=200, headers={}, json=AsyncMock(return_value={"post": 1}))
+        sess_post.request.return_value = ctx_post
+        assert await fetch_with_retry(
+            f"https://{domain}/p", method="POST", session=sess_post, use_circuit_breaker=False
+        ) == {"post": 1}
+
+        sess_304_429 = MagicMock()
+        c304 = AsyncMock()
+        c304.__aenter__.return_value = MagicMock(status=304, headers={})
+        c429 = AsyncMock()
+        c429.__aenter__.return_value = MagicMock(status=429, headers={}, text=AsyncMock(return_value="rl"))
+        sess_304_429.request.side_effect = [c304, c429]
+        extra_events: list[str] = []
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/e",
+                session=sess_304_429,
+                max_retries=1,
+                use_circuit_breaker=False,
+                on_success=lambda: extra_events.append("t304"),
+            )
+            is None
+        )
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/e",
+                session=sess_304_429,
+                max_retries=1,
+                use_circuit_breaker=False,
+                on_retryable_status=lambda st, _ra: extra_events.append(f"t:{st}"),
+            )
+            is None
+        )
+        monkeypatch.setattr(
+            HttpClientFactory,
+            "get_instance",
+            lambda: types.SimpleNamespace(fetch_public_url=lambda *_a, **_kw: _async_val((304, "", b""))),
+        )
+        assert (
+            await fetch_with_retry(
+                f"https://{domain}/e",
+                use_public_session=True,
+                use_circuit_breaker=False,
+                on_success=lambda: extra_events.append("p304"),
+            )
+            is None
+        )
+        assert extra_events == ["t304", "t:429", "p304"]
+        http_retry._CIRCUIT_BREAKER.pop(domain, None)
+        http_retry._CIRCUIT_BREAKER_FAILURES.pop(domain, None)

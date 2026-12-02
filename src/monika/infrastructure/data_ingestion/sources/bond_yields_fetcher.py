@@ -27,6 +27,10 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.infrastructure.data_ingestion.sources._fred_client import (
+    FRED_OBSERVATIONS_URL,
+    FREDClientCoordinator,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 from monika.infrastructure.database.models import BondYieldData
 
@@ -35,7 +39,7 @@ logger = logging.getLogger("TradingAgent.BondYields")
 ECB_AAA_YIELD_URL = "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y"
 ECB_AAA_2Y_URL = "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y"
 ECB_AAA_COMBINED_YIELD_URL = "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y+SR_2Y"
-FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_BASE_URL = FRED_OBSERVATIONS_URL
 
 # FRED Benchmark 10Y Series per Country
 FRED_BOND_SERIES = {
@@ -247,18 +251,15 @@ class BondYieldFetcher:
         Mengambil data benchmark yield 10-tahun internasional dari FRED API.
         Returns: >= 0 (jumlah baris baru disimpan jika sukses), -1 jika gagal.
         """
-        params = {
-            "series_id": series_id,
-            "api_key": self.fred_api_key,
-            "file_type": "json",
-            "sort_order": "desc",
-            "limit": str(limit),
-        }
-        data = await fetch_with_retry(FRED_BASE_URL, params=params, timeout=10, max_retries=2, base_delay=0.5)
-        if not data or not isinstance(data, dict):
+        observations = await FREDClientCoordinator.get_instance().fetch_observations(
+            series_id,
+            self.fred_api_key,
+            limit=limit,
+            api_url=FRED_BASE_URL,
+            fetch_fn=fetch_with_retry,
+        )
+        if observations is None:
             return -1
-
-        observations = data.get("observations", [])
 
         # Batch query existing dates in one query to avoid N roundtrips
         existing_res = await self.session.execute(

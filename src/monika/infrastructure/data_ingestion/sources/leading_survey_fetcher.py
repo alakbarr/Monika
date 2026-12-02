@@ -15,18 +15,20 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
+from monika.infrastructure.data_ingestion.sources._fred_client import (
+    FRED_OBSERVATIONS_URL,
+    FREDClientCoordinator,
+)
 from monika.infrastructure.database.models import EconomicReportDecomposition
 from monika.infrastructure.database.safe_ops import safe_commit, safe_upsert
 
 logger = logging.getLogger("TradingAgent.LeadingSurveyFetcher")
 
-FRED_API_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_API_BASE_URL = FRED_OBSERVATIONS_URL
 
 
 class LeadingSurveyFetcher:
@@ -75,45 +77,43 @@ class LeadingSurveyFetcher:
                         "unit": "percent",
                     },
                 ]
-                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
                 try:
                     from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
                     http_client = await HttpClientFactory.get_instance().get_public_session()
+                    coordinator = FREDClientCoordinator.get_instance()
                     for s_cfg in fred_surveys:
-                        url = f"{FRED_API_BASE_URL}?series_id={s_cfg['series_id']}&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
                         try:
-                            async with http_client.get(
-                                url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=8)
-                            ) as resp:
-                                if resp.status == 200:
-                                    data = await resp.json()
-                                    obs = data.get("observations", [])
-                                    if len(obs) >= 1 and obs[0].get("value"):
-                                        v_act = float(obs[0]["value"])
-                                        v_prev = (
-                                            float(obs[1]["value"]) if len(obs) >= 2 and obs[1].get("value") else None
-                                        )
-                                        mom = round(v_act - v_prev, 2) if v_prev is not None else None
-                                        items_to_store.append(
-                                            {
-                                                "report_type": s_cfg["report_type"],
-                                                "country": "US",
-                                                "currency": "USD",
-                                                "component_name": s_cfg["component_name"],
-                                                "category": s_cfg["category"],
-                                                "weight_pct": 100.0 if "Headline" in s_cfg["component_name"] else None,
-                                                "value_actual": v_act,
-                                                "value_forecast": None,
-                                                "value_previous": v_prev,
-                                                "mom_change": mom,
-                                                "yoy_change": None,
-                                                "contribution_bps": None,
-                                                "is_noise": False,
-                                                "unit": s_cfg["unit"],
-                                                "source": "FRED_Live",
-                                            }
-                                        )
+                            obs = await coordinator.fetch_observations(
+                                s_cfg["series_id"],
+                                api_key,
+                                limit=2,
+                                api_url=FRED_API_BASE_URL,
+                                session=http_client,
+                            )
+                            if obs and len(obs) >= 1 and obs[0].get("value"):
+                                v_act = float(obs[0]["value"])
+                                v_prev = float(obs[1]["value"]) if len(obs) >= 2 and obs[1].get("value") else None
+                                mom = round(v_act - v_prev, 2) if v_prev is not None else None
+                                items_to_store.append(
+                                    {
+                                        "report_type": s_cfg["report_type"],
+                                        "country": "US",
+                                        "currency": "USD",
+                                        "component_name": s_cfg["component_name"],
+                                        "category": s_cfg["category"],
+                                        "weight_pct": 100.0 if "Headline" in s_cfg["component_name"] else None,
+                                        "value_actual": v_act,
+                                        "value_forecast": None,
+                                        "value_previous": v_prev,
+                                        "mom_change": mom,
+                                        "yoy_change": None,
+                                        "contribution_bps": None,
+                                        "is_noise": False,
+                                        "unit": s_cfg["unit"],
+                                        "source": "FRED_Live",
+                                    }
+                                )
                         except Exception as req_err:
                             logger.debug(f"Failed to fetch FRED survey {s_cfg['series_id']}: {req_err}")
                 except Exception as net_err:

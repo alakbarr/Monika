@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
+from monika.infrastructure.data_ingestion.sources._fred_client import FREDClientCoordinator
 from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
 from monika.infrastructure.database.models import MacroLiquidityCreditMetric
 from monika.infrastructure.database.safe_ops import safe_commit, safe_upsert
@@ -251,31 +252,33 @@ class MarketStressAuctionFetcher:
         # Live FRED Ingestion for Credit Risk & Overnight Funding (30d daily history)
         if (hy_oas is None or sofr is None) and api_key:
             try:
-                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
                 http_client = await HttpClientFactory.get_instance().get_public_session()
+                coordinator = FREDClientCoordinator.get_instance()
                 if hy_oas is None:
-                    url_hy = f"https://api.stlouisfed.org/fred/series/observations?series_id=BAMLH0A0HYM2&api_key={api_key}&file_type=json&sort_order=desc&limit=30"
-                    async with http_client.get(
-                        url_hy, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
-                    ) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            hy_series = _parse_fred_series(data.get("observations", []), scale=100.0, digits=1)
-                            if hy_series:
-                                hy_oas = hy_series[0][1]
-                                logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps ({len(hy_series)} obs)")
+                    obs_hy = await coordinator.fetch_observations(
+                        "BAMLH0A0HYM2",
+                        api_key,
+                        limit=30,
+                        session=http_client,
+                    )
+                    if obs_hy is not None:
+                        hy_series = _parse_fred_series(obs_hy, scale=100.0, digits=1)
+                        if hy_series:
+                            hy_oas = hy_series[0][1]
+                            logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps ({len(hy_series)} obs)")
 
                 if sofr is None:
-                    url_sofr = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={api_key}&file_type=json&sort_order=desc&limit=30"
-                    async with http_client.get(
-                        url_sofr, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
-                    ) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            sofr_series = _parse_fred_series(data.get("observations", []), scale=1.0, digits=2)
-                            if sofr_series:
-                                sofr = sofr_series[0][1]
-                                logger.info(f"Live FRED SOFR fetched: {sofr}% ({len(sofr_series)} obs)")
+                    obs_sofr = await coordinator.fetch_observations(
+                        "SOFR",
+                        api_key,
+                        limit=30,
+                        session=http_client,
+                    )
+                    if obs_sofr is not None:
+                        sofr_series = _parse_fred_series(obs_sofr, scale=1.0, digits=2)
+                        if sofr_series:
+                            sofr = sofr_series[0][1]
+                            logger.info(f"Live FRED SOFR fetched: {sofr}% ({len(sofr_series)} obs)")
             except Exception as e:
                 logger.warning(f"FRED live credit fetch failed: {e}")
 

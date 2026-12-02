@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+import inspect
 import logging
 import os
 import random
@@ -71,6 +73,8 @@ def format_api_error_summary(status: int, body: str = "", url: str = "") -> str:
 
             if "detail" in data:
                 return f"HTTP {status}: {str(data['detail']).strip()}"
+            if "error_message" in data:
+                return f"HTTP {status}: {str(data['error_message']).strip()}"
             if "message" in data:
                 return f"HTTP {status}: {str(data['message']).strip()}"
     except Exception:
@@ -179,6 +183,49 @@ def _decode_public_body(raw_body: bytes, response_type: str) -> Any:
         return text_body
 
 
+def _brief_error_detail(status: int, body: str) -> str:
+    """Return concise parenthetical detail extracted from a 5xx response body."""
+    if not body:
+        return ""
+    summary = format_api_error_summary(status, body)
+    prefix = f"HTTP {status}: "
+    detail = summary[len(prefix) :] if summary.startswith(prefix) else ""
+    if not detail:
+        return ""
+    if len(detail) > 120:
+        detail = detail[:117] + "..."
+    return f" ({detail})"
+
+
+async def _read_resp_text(resp: Any) -> str:
+    """Safely read response text from aiohttp or minimal duck-typed responses."""
+    text_fn = getattr(resp, "text", None)
+    if callable(text_fn):
+        maybe_coro = text_fn()
+        if inspect.isawaitable(maybe_coro):
+            val = await maybe_coro
+            return str(val) if val is not None else ""
+    return ""
+
+
+def _circuit_breaker_open_response(
+    use_circuit_breaker: bool,
+    domain: str,
+    safe_url: str,
+    return_error_info: bool,
+) -> tuple[bool, Any]:
+    """Return `(True, payload)` when domain circuit breaker is open, else `(False, None)`."""
+    if use_circuit_breaker and domain in _CIRCUIT_BREAKER and time.time() < _CIRCUIT_BREAKER[domain]:
+        logger.warning(f"Circuit breaker OPEN for {domain}, skipping {safe_url}")
+        payload = (
+            _format_error_payload(status=503, body="Circuit breaker OPEN", safe_url=safe_url)
+            if return_error_info
+            else None
+        )
+        return True, payload
+    return False, None
+
+
 def _clear_circuit_breaker(domain: str) -> None:
     _CIRCUIT_BREAKER_FAILURES[domain] = 0
     _CIRCUIT_BREAKER.pop(domain, None)
@@ -206,6 +253,17 @@ def _scrub_error_message(exc: Exception) -> str:
     return re.sub(r"sk-[a-zA-Z0-9_\-]+", "sk-***", err_msg)
 
 
+def _should_use_get(session: Any, method: str) -> bool:
+    """Use `session.get` for minimal/mocked sessions that define/patch `.get` without `.request`."""
+    if method.upper() != "GET":
+        return False
+    req_fn = getattr(session, "request", None)
+    if not callable(req_fn):
+        return True
+    inst_dict = getattr(session, "__dict__", {})
+    return "get" in inst_dict and "request" not in inst_dict
+
+
 @asynccontextmanager
 async def _http_request_context(
     session: Optional[aiohttp.ClientSession],
@@ -218,8 +276,15 @@ async def _http_request_context(
     if session is not None:
         call_kwargs = dict(req_kwargs)
         call_kwargs["timeout"] = timeout_obj
-        async with session.request(method, url, **call_kwargs) as resp:
-            yield resp
+        if _should_use_get(session, method):
+            get_url = _append_query_params(url, call_kwargs.pop("params", None))
+            get_fn = getattr(session, "get")
+            async with get_fn(get_url, **call_kwargs) as resp:
+                yield resp
+        else:
+            req_fn = getattr(session, "request")
+            async with req_fn(method, url, **call_kwargs) as resp:
+                yield resp
     elif aiohttp.ClientSession is _ORIGINAL_AIOHTTP_CLIENT_SESSION:
         pooled_session = await HttpClientFactory.get_instance().get_session()
         call_kwargs = dict(req_kwargs)
@@ -251,6 +316,9 @@ async def fetch_with_retry(
     error_log_level: int = logging.ERROR,
     use_public_session: bool = True,
     max_bytes: int = _DEFAULT_MAX_PUBLIC_BYTES,
+    before_attempt: Optional[Callable[[int], Awaitable[None]]] = None,
+    on_retryable_status: Optional[Callable[[int, Optional[float]], None]] = None,
+    on_success: Optional[Callable[[], None]] = None,
     **kwargs,
 ) -> Any:
     """
@@ -268,7 +336,7 @@ async def fetch_with_retry(
     timeout_obj = aiohttp.ClientTimeout(total=effective_timeout, connect=conn_timeout, sock_connect=conn_timeout)
     effective_ssl = ssl if ssl is not None else kwargs.get("ssl", _DEFAULT_SSL_CONTEXT)
     domain = url.split("/")[2] if "//" in url else url
-    safe_url = _sanitize_url(url)
+    safe_url = _sanitize_url(_append_query_params(url, params)) if params else _sanitize_url(url)
 
     req_headers = dict(headers) if headers else {}
     if "User-Agent" not in req_headers:
@@ -285,11 +353,9 @@ async def fetch_with_retry(
         or os.environ.get("ALL_PROXY")
     )
 
-    if use_circuit_breaker and domain in _CIRCUIT_BREAKER and time.time() < _CIRCUIT_BREAKER[domain]:
-        logger.warning(f"Circuit breaker OPEN for {domain}, skipping {safe_url}")
-        if return_error_info:
-            return _format_error_payload(status=503, body="Circuit breaker OPEN", safe_url=safe_url)
-        return None
+    cb_open, cb_res = _circuit_breaker_open_response(use_circuit_breaker, domain, safe_url, return_error_info)
+    if cb_open:
+        return cb_res
 
     use_public_pool = (
         use_public_session
@@ -313,6 +379,15 @@ async def fetch_with_retry(
     attempts_total = max(1, int(max_retries))
 
     for attempt in range(attempts_total):
+        if attempt > 0:
+            cb_open, cb_res = _circuit_breaker_open_response(use_circuit_breaker, domain, safe_url, return_error_info)
+            if cb_open:
+                return cb_res
+        if before_attempt is not None:
+            await before_attempt(attempt)
+            cb_open, cb_res = _circuit_breaker_open_response(use_circuit_breaker, domain, safe_url, return_error_info)
+            if cb_open:
+                return cb_res
         try:
             if use_public_pool:
                 status, _, raw_body = await HttpClientFactory.get_instance().fetch_public_url(
@@ -325,9 +400,13 @@ async def fetch_with_retry(
                 if status == 304:
                     if use_circuit_breaker:
                         _clear_circuit_breaker(domain)
+                    if on_success is not None:
+                        on_success()
                     return None
                 if status == 429:
                     body_429 = raw_body.decode("utf-8", errors="replace")
+                    if on_retryable_status is not None:
+                        on_retryable_status(429, None)
                     if raise_on_429:
                         if use_circuit_breaker:
                             _CIRCUIT_BREAKER[domain] = time.time() + 60.0
@@ -346,12 +425,21 @@ async def fetch_with_retry(
                     last_status = status
                     last_body = raw_body.decode("utf-8", errors="replace")
                     last_retry_after = None
+                    if on_retryable_status is not None:
+                        on_retryable_status(status, None)
+                    detail = _brief_error_detail(status, last_body)
                     if attempt < attempts_total - 1:
                         wait = _jittered_delay(base_delay, attempt)
-                        logger.warning(f"Server error {status} on {safe_url}, retry in {wait:.1f}s")
+                        logger.warning(
+                            f"Server error {status}{detail} on {safe_url} "
+                            f"(attempt {attempt + 1}/{attempts_total}), retry in {wait:.1f}s"
+                        )
                         await asyncio.sleep(wait)
                     else:
-                        logger.warning(f"Server error {status} on {safe_url} (attempts exhausted)")
+                        logger.warning(
+                            f"Server error {status}{detail} on {safe_url} "
+                            f"(attempt {attempt + 1}/{attempts_total}, attempts exhausted)"
+                        )
                     continue
                 if status != 200:
                     err_body = raw_body.decode("utf-8", errors="replace")
@@ -362,10 +450,14 @@ async def fetch_with_retry(
                     return None
                 if use_circuit_breaker:
                     _clear_circuit_breaker(domain)
+                if on_success is not None:
+                    on_success()
                 return _decode_public_body(raw_body, response_type)
 
             async with _http_request_context(session, timeout_obj, method, url, req_kwargs) as resp:
-                raw_ra = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
+                raw_headers = getattr(resp, "headers", None)
+                resp_headers = raw_headers if isinstance(raw_headers, Mapping) else {}
+                raw_ra = resp_headers.get("Retry-After") or resp_headers.get("retry-after")
                 parsed_retry_after = None
                 if raw_ra:
                     try:
@@ -376,10 +468,14 @@ async def fetch_with_retry(
                 if resp.status == 304:
                     if use_circuit_breaker:
                         _clear_circuit_breaker(domain)
+                    if on_success is not None:
+                        on_success()
                     return None
 
                 if resp.status == 429:
-                    body = await resp.text()
+                    body = await _read_resp_text(resp)
+                    if on_retryable_status is not None:
+                        on_retryable_status(429, parsed_retry_after)
                     if raise_on_429:
                         if use_circuit_breaker:
                             _CIRCUIT_BREAKER[domain] = time.time() + 60.0
@@ -401,25 +497,31 @@ async def fetch_with_retry(
 
                 if resp.status in _RETRYABLE_SERVER_STATUSES:
                     last_status = resp.status
-                    try:
-                        last_body = await resp.text()
-                    except TypeError:
-                        last_body = ""
+                    last_body = await _read_resp_text(resp)
                     last_retry_after = parsed_retry_after
+                    if on_retryable_status is not None:
+                        on_retryable_status(resp.status, parsed_retry_after)
+                    detail = _brief_error_detail(resp.status, last_body)
                     if attempt < attempts_total - 1:
                         wait = (
                             (_jitter_retry_after(parsed_retry_after) + 1.0)
                             if parsed_retry_after is not None
                             else _jittered_delay(base_delay, attempt)
                         )
-                        logger.warning(f"Server error {resp.status} on {safe_url}, retry in {wait:.1f}s")
+                        logger.warning(
+                            f"Server error {resp.status}{detail} on {safe_url} "
+                            f"(attempt {attempt + 1}/{attempts_total}), retry in {wait:.1f}s"
+                        )
                         await asyncio.sleep(wait)
                     else:
-                        logger.warning(f"Server error {resp.status} on {safe_url} (attempts exhausted)")
+                        logger.warning(
+                            f"Server error {resp.status}{detail} on {safe_url} "
+                            f"(attempt {attempt + 1}/{attempts_total}, attempts exhausted)"
+                        )
                     continue
 
                 if resp.status != 200:
-                    body = await resp.text()
+                    body = await _read_resp_text(resp)
                     err_summary = format_api_error_summary(resp.status, body, safe_url)
                     logger.log(error_log_level, f"{err_summary} [url: {safe_url}]")
                     if return_error_info:
@@ -433,13 +535,15 @@ async def fetch_with_retry(
 
                 if use_circuit_breaker:
                     _clear_circuit_breaker(domain)
+                if on_success is not None:
+                    on_success()
 
                 if response_type == "text":
-                    return await resp.text()
+                    return await _read_resp_text(resp)
                 try:
                     return await resp.json()
                 except Exception:
-                    return await resp.text()
+                    return await _read_resp_text(resp)
 
         except (SSRFViolationError, ValueError) as guard_err:
             logger.log(error_log_level, f"Blocked or oversized response on {safe_url}: {guard_err}")

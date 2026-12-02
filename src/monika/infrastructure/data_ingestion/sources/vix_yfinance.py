@@ -27,6 +27,10 @@ import yfinance as yf
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.infrastructure.data_ingestion.sources._fred_client import (
+    FRED_OBSERVATIONS_URL,
+    FREDClientCoordinator,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 from monika.infrastructure.database.models import VIXData
 
@@ -66,7 +70,7 @@ def _extract_float(val: object) -> Optional[float]:
 
 
 YAHOO_VIX_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX"
-FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_BASE_URL = FRED_OBSERVATIONS_URL
 
 
 class VIXFetcher:
@@ -232,24 +236,16 @@ class VIXFetcher:
             return None
         limit_map = {"1d": 5, "5d": 10, "10d": 20, "15d": 30, "1mo": 45, "5y": 1500}
         limit = limit_map.get(period, 30)
-        params = {
-            "series_id": "VIXCLS",
-            "api_key": self.fred_api_key,
-            "file_type": "json",
-            "sort_order": "desc",
-            "limit": limit,
-        }
         try:
-            res = await fetch_with_retry(
-                FRED_BASE_URL,
-                params=params,
-                timeout=8,
-                max_retries=2,
-                response_type="json",
+            observations = await FREDClientCoordinator.get_instance().fetch_observations(
+                "VIXCLS",
+                self.fred_api_key,
+                limit=limit,
+                api_url=FRED_BASE_URL,
+                fetch_fn=fetch_with_retry,
             )
-            if not res or not isinstance(res, dict):
+            if observations is None:
                 return None
-            observations = res.get("observations", [])
             records = []
             for obs in observations:
                 val = obs.get("value")

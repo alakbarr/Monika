@@ -14,18 +14,20 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
+from monika.infrastructure.data_ingestion.sources._fred_client import (
+    FRED_OBSERVATIONS_URL,
+    FREDClientCoordinator,
+)
 from monika.infrastructure.database.models import EconomicReportDecomposition
 from monika.infrastructure.database.safe_ops import safe_commit, safe_upsert
 
 logger = logging.getLogger("TradingAgent.GenericGovStatsFetcher")
 
-FRED_API_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_API_BASE_URL = FRED_OBSERVATIONS_URL
 
 # Sub-component mapping for comprehensive institutional decomposition
 REPORT_COMPONENT_MAP: Dict[str, List[Dict[str, Any]]] = {
@@ -300,27 +302,27 @@ class GenericGovStatsFetcher:
         try:
             from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
             http_client = await HttpClientFactory.get_instance().get_public_session()
+            coordinator = FREDClientCoordinator.get_instance()
             for s_id in key_series:
                 if not s_id or s_id in ("REVISION_NET", "PCE_SUPERCORE"):
                     continue
-                url = f"{FRED_API_BASE_URL}?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=3"
                 try:
-                    async with http_client.get(
-                        url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=8)
-                    ) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            obs = data.get("observations", [])
-                            if len(obs) >= 2:
-                                v0 = float(obs[0]["value"])
-                                v1 = float(obs[1]["value"])
-                                results[s_id] = {
-                                    "latest_val": v0,
-                                    "prev_val": v1,
-                                    "latest_date": obs[0]["date"],
-                                }
+                    obs = await coordinator.fetch_observations(
+                        s_id,
+                        api_key,
+                        limit=3,
+                        api_url=FRED_API_BASE_URL,
+                        session=http_client,
+                    )
+                    if obs and len(obs) >= 2:
+                        v0 = float(obs[0]["value"])
+                        v1 = float(obs[1]["value"])
+                        results[s_id] = {
+                            "latest_val": v0,
+                            "prev_val": v1,
+                            "latest_date": obs[0]["date"],
+                        }
                 except Exception as req_err:
                     logger.debug(f"FRED decomposition fetch note for {s_id}: {req_err}")
         except Exception as e:

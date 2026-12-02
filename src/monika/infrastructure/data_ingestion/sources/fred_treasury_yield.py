@@ -23,13 +23,22 @@ import asyncio
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import aiohttp
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.infrastructure.data_ingestion.sources._fred_client import (
+    FRED_DEFAULT_BASE_DELAY_SECONDS,
+    FRED_DEFAULT_MAX_CONCURRENT,
+    FRED_DEFAULT_MAX_RETRIES,
+    FRED_DEFAULT_MIN_INTERVAL_SECONDS,
+    FRED_DEFAULT_TIMEOUT_SECONDS,
+    FRED_OBSERVATIONS_URL,
+    FREDClientCoordinator,
+)
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 from monika.infrastructure.database.models import (
     InterestRate,
@@ -39,7 +48,7 @@ from monika.infrastructure.database.models import (
 
 logger = logging.getLogger("TradingAgent.FRED")
 
-FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_BASE_URL = FRED_OBSERVATIONS_URL
 
 # Pemetaan FRED series ID ke tipe/label tenor (hanya yield obligasi sejati)
 TENOR_SERIES = {
@@ -112,9 +121,20 @@ class FREDDataFetcher:
         self.api_key = api_key if api_key is not None else os.getenv("FRED_API_KEY", "")
         self.api_url = config.get("api_url", FRED_BASE_URL)
         self.series_map: dict[str, str] = config.get("series", {})  # {label: series_id}
-        self.timeout = aiohttp.ClientTimeout(total=12, connect=6, sock_connect=6)
+        self.max_retries: int = max(1, int(config.get("max_retries", FRED_DEFAULT_MAX_RETRIES)))
+        self.base_delay: float = max(0.0, float(config.get("base_delay_seconds", FRED_DEFAULT_BASE_DELAY_SECONDS)))
+        self.request_timeout: int = max(1, int(config.get("request_timeout_seconds", FRED_DEFAULT_TIMEOUT_SECONDS)))
+        self.prefetch_timeout: float = max(1.0, float(config.get("prefetch_timeout_seconds", 60.0)))
+        self.max_concurrent: int = max(1, int(config.get("max_concurrent", FRED_DEFAULT_MAX_CONCURRENT)))
+        self.min_request_interval: float = max(
+            0.0, float(config.get("min_request_interval_seconds", FRED_DEFAULT_MIN_INTERVAL_SECONDS))
+        )
+        self.timeout = aiohttp.ClientTimeout(total=self.request_timeout, connect=6, sock_connect=6)
         self._active_http_session: Optional[aiohttp.ClientSession] = None
         self._obs_cache: BoundedLRUCache[str, list[dict]] = BoundedLRUCache(maxsize=200, default_ttl_seconds=3600.0)
+        self._run_attempted: dict[str, list[dict[str, Any]]] = {}
+        self._run_failed_series: set[str] = set()
+        self._prefetch_timed_out: bool = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -134,21 +154,25 @@ class FREDDataFetcher:
         treasury_saved = 0
         rate_saved = 0
         macro_saved = 0
+        self._run_attempted = {}
+        self._run_failed_series = set()
+        self._prefetch_timed_out = False
 
         from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
+        coordinator = FREDClientCoordinator.get_instance()
+        coordinator.configure(
+            max_concurrent=self.max_concurrent,
+            min_interval_seconds=self.min_request_interval,
+        )
+
         http_client = await HttpClientFactory.get_instance().get_public_session()
         self._active_http_session = http_client
+        active_series = {lbl: s_id for lbl, s_id in self.series_map.items() if s_id not in DISCONTINUED_SERIES}
         try:
-            active_series = {
-                lbl: s_id for lbl, s_id in self.series_map.items() if s_id not in ("BOERUKM", "IRSTCB01JPM156N")
-            }
-
-            sem = asyncio.Semaphore(6)
 
             async def _preload(s_id: str, lim: int) -> tuple[str, list[dict]]:
-                async with sem:
-                    return s_id, await self._call_fred(s_id, limit=lim)
+                return s_id, await self._call_fred(s_id, limit=lim)
 
             tasks = [
                 _preload(
@@ -158,10 +182,14 @@ class FREDDataFetcher:
                 for lbl, s_id in active_series.items()
             ]
             try:
-                async with asyncio.timeout(25.0):
+                async with asyncio.timeout(self.prefetch_timeout):
                     results = await asyncio.gather(*tasks, return_exceptions=True)
             except TimeoutError, asyncio.TimeoutError:
-                logger.warning("FRED prefetch timed out (25s budget); proceeding with available series.")
+                self._prefetch_timed_out = True
+                logger.warning(
+                    f"FRED prefetch timed out ({self.prefetch_timeout:.0f}s budget); "
+                    "proceeding with completed series only."
+                )
                 results = []
 
             for res in results:
@@ -209,24 +237,37 @@ class FREDDataFetcher:
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
         finally:
+            failed_series = sorted(self._run_failed_series)
             self._active_http_session = None
+            self._run_attempted = {}
+            self._run_failed_series = set()
+            self._prefetch_timed_out = False
+
+        if failed_series:
+            logger.warning(
+                f"FRED partial/full degradation: {len(failed_series)}/{len(active_series)} series failed: {failed_series}"
+            )
 
         logger.info(
             f"FRED fetch complete. Treasury: {treasury_saved} new, Interest rates: {rate_saved} new, Macro metrics: {macro_saved} new."
         )
-        try:
-            from monika.infrastructure.data_ingestion.sources.circuit_breaker import record_feed_heartbeat
+        total_saved = treasury_saved + rate_saved + macro_saved
+        all_failed = bool(active_series) and total_saved == 0 and len(failed_series) >= len(active_series)
+        if not all_failed:
+            try:
+                from monika.infrastructure.data_ingestion.sources.circuit_breaker import record_feed_heartbeat
 
-            record_feed_heartbeat(
-                "fred",
-                metadata={
-                    "treasury_saved": treasury_saved,
-                    "rate_saved": rate_saved,
-                    "macro_saved": macro_saved,
-                },
-            )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+                record_feed_heartbeat(
+                    "fred",
+                    metadata={
+                        "treasury_saved": treasury_saved,
+                        "rate_saved": rate_saved,
+                        "macro_saved": macro_saved,
+                        "failed_series_count": len(failed_series),
+                    },
+                )
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
         return {"treasury": treasury_saved, "interest_rates": rate_saved, "macro_metrics": macro_saved}
 
     # ------------------------------------------------------------------
@@ -236,40 +277,39 @@ class FREDDataFetcher:
     async def _fetch_treasury_series(self, series_id: str, tenor: str) -> int:
         """Mengambil data terbaru untuk satu series treasury. Mengembalikan jumlah baris yang disimpan."""
         observations = await self._call_fred(series_id, limit=45)
+        parsed_entries: list[tuple[datetime, float]] = []
+        for obs in observations:
+            date = self._parse_date(obs.get("date", ""))
+            if not date:
+                continue
+            value_str = obs.get("value", ".")
+            if not value_str or value_str in (".", "ND", "nd"):
+                continue  # FRED menggunakan '.' atau 'ND' untuk data yang kosong
+            try:
+                yield_pct = float(value_str)
+            except ValueError, TypeError:
+                logger.debug(f"Skipping non-numeric FRED treasury yield value: {value_str}")
+                continue
+            parsed_entries.append((date, yield_pct))
+
         saved = 0
+        if parsed_entries:
+            candidate_dates = [dt for dt, _ in parsed_entries]
+            existing_res = await self.session.execute(
+                select(TreasuryYield.date)
+                .where(TreasuryYield.tenor == tenor)
+                .where(TreasuryYield.date.in_(candidate_dates))
+            )
+            existing_days = {dt.date() for dt in existing_res.scalars().all() if dt is not None}
 
-        with self.session.no_autoflush:
-            for obs in observations:
-                date = self._parse_date(obs.get("date", ""))
-                if not date:
-                    continue
-                value_str = obs.get("value", ".")
-                if not value_str or value_str in (".", "ND", "nd"):
-                    continue  # FRED menggunakan '.' atau 'ND' untuk data yang kosong
-
-                try:
-                    yield_pct = float(value_str)
-                except ValueError, TypeError:
-                    logger.debug(f"Skipping non-numeric FRED treasury yield value: {value_str}")
-                    continue
-
-                # Lewati jika sudah ada (duplikat)
-                exists = await self.session.execute(
-                    select(TreasuryYield.id)
-                    .where(TreasuryYield.tenor == tenor)
-                    .where(TreasuryYield.date == date)
-                    .limit(1)
-                )
-                if exists.scalar_one_or_none() is not None:
-                    continue
-
-                record = TreasuryYield(
-                    tenor=tenor,
-                    yield_percent=yield_pct,
-                    date=date,
-                )
-                self.session.add(record)
-                saved += 1
+            with self.session.no_autoflush:
+                for date, yield_pct in parsed_entries:
+                    obs_day = date.date()
+                    if obs_day in existing_days:
+                        continue
+                    existing_days.add(obs_day)
+                    self.session.add(TreasuryYield(tenor=tenor, yield_percent=yield_pct, date=date))
+                    saved += 1
 
         if saved:
             await self.session.commit()
@@ -334,48 +374,53 @@ class FREDDataFetcher:
         """Mengambil data makro/likuiditas dan menyimpannya ke MacroLiquidityCreditMetric."""
         obs_limit = 12 if series_id == "WALCL" else 45
         observations = await self._call_fred(series_id, limit=obs_limit)
-        saved = 0
         metric_type = spec["metric_type"]
         country = spec.get("country", "US")
         unit = spec.get("unit", "USD_BILLIONS")
 
-        with self.session.no_autoflush:
-            for obs in observations:
-                date_val = self._parse_date(obs.get("date", ""))
-                if not date_val:
-                    continue
-                value_str = obs.get("value", ".")
-                if not value_str or value_str in (".", "ND", "nd"):
-                    continue
+        parsed_entries: list[tuple[datetime, float]] = []
+        for obs in observations:
+            date_val = self._parse_date(obs.get("date", ""))
+            if not date_val:
+                continue
+            value_str = obs.get("value", ".")
+            if not value_str or value_str in (".", "ND", "nd"):
+                continue
+            try:
+                val = float(value_str)
+            except ValueError, TypeError:
+                logger.debug(f"Skipping non-numeric FRED macro value for {metric_type}: {value_str}")
+                continue
+            parsed_entries.append((datetime(date_val.year, date_val.month, date_val.day, tzinfo=timezone.utc), val))
 
-                try:
-                    val = float(value_str)
-                except ValueError, TypeError:
-                    logger.debug(f"Skipping non-numeric FRED macro value for {metric_type}: {value_str}")
-                    continue
+        saved = 0
+        if parsed_entries:
+            candidate_dates = [dt for dt, _ in parsed_entries]
+            existing_res = await self.session.execute(
+                select(MacroLiquidityCreditMetric.record_date).where(
+                    MacroLiquidityCreditMetric.metric_type == metric_type,
+                    MacroLiquidityCreditMetric.country == country,
+                    MacroLiquidityCreditMetric.record_date.in_(candidate_dates),
+                )
+            )
+            existing_days = {dt.date() for dt in existing_res.scalars().all() if dt is not None}
 
-                record_dt = datetime(date_val.year, date_val.month, date_val.day, tzinfo=timezone.utc)
-                exists = await self.session.execute(
-                    select(MacroLiquidityCreditMetric.id)
-                    .where(
-                        MacroLiquidityCreditMetric.metric_type == metric_type,
-                        MacroLiquidityCreditMetric.country == country,
-                        MacroLiquidityCreditMetric.record_date == record_dt,
+            with self.session.no_autoflush:
+                for record_dt, val in parsed_entries:
+                    obs_day = record_dt.date()
+                    if obs_day in existing_days:
+                        continue
+                    existing_days.add(obs_day)
+                    self.session.add(
+                        MacroLiquidityCreditMetric(
+                            metric_type=metric_type,
+                            country=country,
+                            record_date=record_dt,
+                            value=val,
+                            unit=unit,
+                        )
                     )
-                    .limit(1)
-                )
-                if exists.scalar_one_or_none() is not None:
-                    continue
-
-                record = MacroLiquidityCreditMetric(
-                    metric_type=metric_type,
-                    country=country,
-                    record_date=record_dt,
-                    value=val,
-                    unit=unit,
-                )
-                self.session.add(record)
-                saved += 1
+                    saved += 1
 
         if saved:
             await self.session.commit()
@@ -395,36 +440,41 @@ class FREDDataFetcher:
         limit: int = 10,
     ) -> list[dict]:
         """Memanggil endpoint observasi FRED. Mengembalikan daftar dictionary observasi."""
+        if series_id in self._run_attempted:
+            return self._run_attempted[series_id]
+
         cached_obs = self._obs_cache.get(series_id)
         if cached_obs is not None:
+            self._run_attempted[series_id] = cached_obs
             return cached_obs
 
-        params = {
-            "series_id": series_id,
-            "api_key": self.api_key,
-            "file_type": "json",
-            "sort_order": "desc",
-            "limit": str(limit),
-        }
-
-        data = await fetch_with_retry(
-            self.api_url,
-            params=params,
-            timeout=10,
-            max_retries=2,
-            base_delay=0.5,
-            session=self._active_http_session,
-        )
-        if not data or not isinstance(data, dict):
-            logger.error(f"FRED API fetch failed for {series_id}")
+        if self._prefetch_timed_out:
+            self._run_failed_series.add(series_id)
+            self._run_attempted[series_id] = []
             return []
 
-        observations = data.get("observations", [])
-        if isinstance(observations, list):
-            if observations:
-                self._obs_cache.put(series_id, observations)
-            return observations
-        return []
+        observations = await FREDClientCoordinator.get_instance().fetch_observations(
+            series_id,
+            self.api_key,
+            limit=limit,
+            api_url=self.api_url,
+            session=self._active_http_session,
+            fetch_fn=fetch_with_retry,
+            max_retries=self.max_retries,
+            base_delay=self.base_delay,
+            timeout=self.request_timeout,
+        )
+        if observations is None:
+            logger.error(f"FRED API fetch failed for {series_id}")
+            self._run_failed_series.add(series_id)
+            self._run_attempted[series_id] = []
+            return []
+
+        if observations:
+            self._obs_cache.put(series_id, observations)
+            self._run_failed_series.discard(series_id)
+        self._run_attempted[series_id] = observations
+        return observations
 
     # ------------------------------------------------------------------
     # Utility

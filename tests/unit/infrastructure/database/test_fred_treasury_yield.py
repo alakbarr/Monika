@@ -1,3 +1,4 @@
+import asyncio
 from tests.conftest import create_mock_async_session
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
@@ -193,3 +194,94 @@ class TestFREDDataFetcher:
         assert res["treasury"] == 1
         fetcher._fetch_treasury_series.assert_awaited_once_with("DGS2", "2Y")
         fetcher._fetch_interest_rate.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fetch_all_prevents_double_hammer_and_fails_closed_heartbeat(self):
+        """Verify failed preload series is not double-hammered and total failure skips healthy heartbeat."""
+        mock_session = create_mock_async_session()
+        config = {
+            "series": {
+                "treasury_10y": "DGS10",
+                "fed_funds_rate": "FEDFUNDS",
+                "fed_total_assets": "WALCL",
+            },
+            "min_request_interval_seconds": 0.0,
+        }
+        fetcher = FREDDataFetcher(mock_session, config, api_key="test")
+        calls: list[str] = []
+
+        async def _always_fail(_url: str, *, params: dict | None = None, **_kw):
+            calls.append(str((params or {}).get("series_id", "")))
+            return None
+
+        with (
+            patch(
+                "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
+                return_value=MagicMock(get_public_session=AsyncMock(return_value=object())),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.fred_treasury_yield.fetch_with_retry",
+                side_effect=_always_fail,
+            ),
+            patch("monika.infrastructure.data_ingestion.sources.circuit_breaker.record_feed_heartbeat") as mock_hb,
+        ):
+            res = await fetcher.fetch_all()
+
+        assert res == {"treasury": 0, "interest_rates": 0, "macro_metrics": 0}
+        assert sorted(calls) == ["DGS10", "FEDFUNDS", "WALCL"]
+        mock_hb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fetch_all_prefetch_timeout_skips_serial_rehammer(self):
+        """Verify prefetch timeout prevents unbounded serial re-fetching of uncompleted series."""
+        mock_session = create_mock_async_session()
+        config = {
+            "series": {"treasury_10y": "DGS10"},
+            "prefetch_timeout_seconds": 1.0,
+            "min_request_interval_seconds": 0.0,
+        }
+        fetcher = FREDDataFetcher(mock_session, config, api_key="test")
+
+        async def _timeout_gather(*coros, **_kw):
+            for c in coros:
+                c.close()
+            raise asyncio.TimeoutError("budget exceeded")
+
+        with (
+            patch(
+                "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
+                return_value=MagicMock(get_public_session=AsyncMock(return_value=object())),
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.fred_treasury_yield.asyncio.gather",
+                side_effect=_timeout_gather,
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.sources.fred_treasury_yield.fetch_with_retry",
+                side_effect=AssertionError("must not serially re-fetch after prefetch timeout"),
+            ),
+        ):
+            res = await fetcher.fetch_all()
+
+        assert res == {"treasury": 0, "interest_rates": 0, "macro_metrics": 0}
+
+    @pytest.mark.asyncio
+    async def test_batch_dedup_skips_in_batch_and_existing_db_dates(self):
+        """Verify _fetch_treasury_series and _fetch_macro_metric deduplicate in-batch and existing DB rows."""
+        mock_session = create_mock_async_session()
+        mock_session.add = MagicMock()
+        existing_dt = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [existing_dt]
+        mock_session.execute = AsyncMock(return_value=mock_result)
+
+        fetcher = FREDDataFetcher(mock_session, {}, api_key="test")
+        fetcher._call_fred = AsyncMock(
+            return_value=[
+                {"date": "2026-12-01", "value": "4.10"},
+                {"date": "2026-12-02", "value": "4.20"},
+                {"date": "2026-12-02", "value": "4.20"},
+            ]
+        )
+        assert await fetcher._fetch_treasury_series("DGS10", "10Y") == 1
+        assert await fetcher._fetch_macro_metric("WALCL", {"metric_type": "FED_TOTAL_ASSETS"}) == 1

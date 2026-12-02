@@ -15,12 +15,11 @@ import os
 from datetime import UTC, datetime
 from typing import Any, Dict, Optional
 
-import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
+from monika.infrastructure.data_ingestion.sources._fred_client import FREDClientCoordinator
 from monika.infrastructure.database.models import MacroLiquidityCreditMetric
 from monika.infrastructure.database.safe_ops import safe_commit, safe_upsert
 
@@ -79,35 +78,35 @@ class FedLiquidityH41Fetcher:
             try:
                 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
-                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
                 http_client = await HttpClientFactory.get_instance().get_public_session()
                 series_map = {
                     "WALCL": FRED_SERIES_WALCL,
                     "TGA": FRED_SERIES_TGA,
                     "RRP": FRED_SERIES_RRP,
                 }
+                coordinator = FREDClientCoordinator.get_instance()
                 fetched_vals: dict[str, float] = {}
                 fetched_series: dict[str, list[tuple[str, float]]] = {}
                 for key, s_id in series_map.items():
-                    url = f"https://api.stlouisfed.org/fred/series/observations?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=12"
-                    async with http_client.get(
-                        url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
-                    ) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            obs = data.get("observations", [])
-                            parsed_pts: list[tuple[str, float]] = []
-                            for row in obs:
-                                raw_v = row.get("value")
-                                raw_d = str(row.get("date") or "").strip()
-                                if raw_v:
-                                    try:
-                                        parsed_pts.append((raw_d, float(raw_v)))
-                                    except ValueError, TypeError:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
-                            if parsed_pts:
-                                fetched_vals[key] = parsed_pts[0][1]
-                                fetched_series[key] = parsed_pts
+                    obs = await coordinator.fetch_observations(
+                        s_id,
+                        api_key,
+                        limit=12,
+                        session=http_client,
+                    )
+                    if obs:
+                        parsed_pts: list[tuple[str, float]] = []
+                        for row in obs:
+                            raw_v = row.get("value")
+                            raw_d = str(row.get("date") or "").strip()
+                            if raw_v:
+                                try:
+                                    parsed_pts.append((raw_d, float(raw_v)))
+                                except ValueError, TypeError:
+                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                        if parsed_pts:
+                            fetched_vals[key] = parsed_pts[0][1]
+                            fetched_series[key] = parsed_pts
 
                 if walcl is None and "WALCL" in fetched_vals:
                     walcl = round(fetched_vals["WALCL"] / 1000.0, 2)  # Millions to Billions
