@@ -429,6 +429,7 @@
   - `class CycleBudgetConfig(SubscriptableConfig)`
   - `class CostBucketConfig(SubscriptableConfig)`
   - `class CostTrackingConfig(SubscriptableConfig)`
+  - `class CustomModelSpec(SubscriptableConfig)`: Strongly-typed specification for an entry in llm.model_catalog.
   - `class LLMConfig(SubscriptableConfig)`
   - `class SchedulerConfig(SubscriptableConfig)`
   - `class IBKRConfig(SubscriptableConfig)`: Interactive Brokers TWS / IB Gateway configuration (paper port 7497 default, live blocked by default).
@@ -5337,6 +5338,8 @@
     - `async create_webhook_trade_trigger() -> Optional[int]`
     - `async list_conversation_sessions() -> list[dict[str, object]]`
     - `async list_session_messages() -> list[dict[str, object]]`
+    - `async rename_conversation_session() -> bool`
+    - `async delete_conversation_session() -> dict[str, object]`
     - `async list_tui_active_sessions() -> list[dict[str, object]]`
     - `async get_topic_binding_session_id(chat_id: int, topic_id: int) -> Optional[str]`
     - `async create_or_update_topic_binding(chat_id: int, topic_id: int, topic_name: str, ...) -> str`
@@ -6452,6 +6455,7 @@
     - `pop_pending_charts() -> list[Any]` - *Ambil dan bersihkan chart PNG buffer yang tertunda dikirim.*
     - `pop_pending_files() -> list[tuple[str, Any]]` - *Ambil dan bersihkan file/dokumen yang tertunda dikirim ke user.*
     - `async handle(user_message: Union[str, Any], context: Optional[Any], typing_callback: Optional[Any], ...) -> tuple[str, Optional[PendingAction]]` - *Memproses pesan dari user dengan dukungan active turn interruption, topic isolation, dan token streaming.*
+    - `reload_llm_settings(new_settings: dict[str, Any]) -> None` - *Hot-reload chat tier LLM clients after a live model/task-role configuration update.*
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
   - `get_client_for_task(task_role: str, settings: Optional[dict[str, Any]]) -> Any`: Resolve an LLM task-role client via AgentChatRuntimePort.
@@ -13434,12 +13438,14 @@
 - **Top-Level Functions**:
   - `latch_disk_kill_flag(reason: str, actor: str) -> tuple[bool, bool]`: Step 1 (<5ms): Arm in-memory ESTOP and atomically write+fsync ``data/kill_switch.flag``.
 
-#### `session_history_service.py` - *Application facade for conversation session history (single-SQL ROW_NUMBER, zero N+1).*
+#### `session_history_service.py` - *Application facade for unified canonical AgentSession + legacy conversation history.*
 - **Path**: [`src/monika/application/services/session_history_service.py`](src/monika/application/services/session_history_service.py)
 - **Classes**:
   - `class SessionHistoryService`: Unified session browser and transcript service across Dashboard, CLI, TUI, and Telegram.
-    - `async list_sessions() -> List[Dict[str, Any]]` - *Return recent conversation sessions with latest message in ONE SQL query.*
+    - `async list_sessions() -> List[Dict[str, Any]]` - *Return recent canonical & legacy conversation sessions with preview, title, and channel.*
     - `async get_session_messages() -> List[Dict[str, Any]]`
+    - `async rename_session() -> bool`
+    - `async delete_session() -> Dict[str, Any]`
     - `async list_tui_active_sessions() -> List[Dict[str, Any]]`
 
 #### `system_status_service.py` - *System Status Application Service.*
@@ -16765,6 +16771,8 @@
     - `async create_webhook_trade_trigger() -> Optional[int]`
     - `async list_conversation_sessions() -> list[dict[str, object]]`
     - `async list_session_messages() -> list[dict[str, object]]`
+    - `async rename_conversation_session() -> bool`
+    - `async delete_conversation_session() -> dict[str, object]`
     - `async list_tui_active_sessions() -> list[dict[str, object]]`
     - `async get_topic_binding_session_id(chat_id: int, topic_id: int) -> Optional[str]`
     - `async create_or_update_topic_binding(chat_id: int, topic_id: int, topic_name: str, ...) -> str`
@@ -19689,6 +19697,8 @@
 #### `agent_chat.py` - *Agent Chat WebSocket Endpoint (/ws/agent-chat).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/agent_chat.py`](src/monika/interfaces/dashboard/routes/ws/agent_chat.py)
 - **Top-Level Functions**:
+  - `extract_tier_models(cfg: dict[str, Any]) -> dict[str, str]`: Extract live 4-tier chat + deep_research primary models from settings.
+  - `refresh_active_chat_agents_settings(new_settings: dict[str, Any]) -> int`: Hot-refresh LLM tier clients on all active WebSocket ChatAgent instances.
   - `async websocket_agent_chat(websocket: WebSocket, container: ServiceContainer) -> None`: Bidirectional streaming chat with Trading Agent for dashboard.
 
 #### `agent_chat_turn.py` - *Agent Chat WebSocket Turn Execution Helper.*
@@ -19710,8 +19720,10 @@
   - `async resolve_ws_pre_accept_auth(websocket: WebSocket) -> tuple[bool, Optional[Role], Optional[str], bool]`: Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately.
   - `authorize_ws_chat_session(requested_sid: Optional[str], role: Optional[Role], principal_uid: Optional[str]) -> tuple[bool, str, str]`: Validate and authorize WebSocket agent-chat session_id (anti-IDOR) via session_keys.
   - `async create_ws_ticket(request: Request) -> dict[str, Any]`: Generate an ephemeral, single-use ticket for secure WebSocket connection.
-  - `async list_sessions(request: Request, source: Optional[str], limit: int) -> list[dict[str, Any]]`: List conversation sessions with message counts, activity times, and preview.
+  - `async list_sessions(request: Request, source: Optional[str], channel: Optional[str], ...) -> list[dict[str, Any]]`: List conversation sessions with message counts, activity times, title, and preview.
   - `async get_session_messages(session_id: str, request: Request, limit: int) -> list[dict[str, Any]]`: Retrieve conversation transcript for a given session.
+  - `async rename_session(session_id: str, payload: SessionRenameRequest, request: Request) -> Any`: Rename a conversation session (enforces session ownership unless Admin).
+  - `async delete_session(session_id: str, request: Request) -> Any`: Delete a conversation session from canonical AgentSession and legacy TelegramConversation tables.
 
 #### `live_feed.py` - *Live Feed WebSocket Endpoint (/ws/live-feed).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/live_feed.py`](src/monika/interfaces/dashboard/routes/ws/live_feed.py)
@@ -19779,6 +19791,12 @@
   - `class HarnessTreeResponse(BaseSchema)`
   - `class HarnessLibraryResponse(BaseSchema)`
   - `class HarnessCycleResponse(BaseSchema)`
+  - `class ModelCatalogEntryItem(BaseSchema)`
+  - `class ModelCatalogResponse(BaseSchema)`
+  - `class CustomModelCreateRequest(BaseSchema)`
+  - `class ModelCatalogMutationResponse(BaseSchema)`
+  - `class TaskRolePatchRequest(BaseSchema)`
+  - `class TaskRoleUpdateResponse(BaseSchema)`
 
 #### `market.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/market.py`](src/monika/interfaces/dashboard/schemas/market.py)
@@ -19884,6 +19902,8 @@
   - `class BriefRefreshResponse(BaseSchema)`
   - `class WsTicketResponse(BaseSchema)`
   - `class ConversationSessionItem(BaseSchema)`
+  - `class SessionRenameRequest(BaseSchema)`
+  - `class SessionMutationResponse(BaseSchema)`
   - `class ConversationMessageItem(BaseSchema)`
   - `class UploadRefResponse(BaseSchema)`
   - `class McpToolsResponse(BaseSchema)`

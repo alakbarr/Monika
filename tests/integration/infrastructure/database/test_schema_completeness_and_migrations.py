@@ -68,8 +68,8 @@ def test_alembic_migration_chain_continuity():
 
     # Trace linear chain from consolidated root to latest head
     root_rev = "0001_initial_schema"
-    head_rev = "0003_position_exit_columns"
-    assert len(nodes) == 3, f"Expected 3 migrations (0001 -> 0002 -> 0003), found {len(nodes)}: {nodes}"
+    head_rev = "0004_agent_rooms_memories_skills"
+    assert len(nodes) == 4, f"Expected 4 migrations (0001 -> 0002 -> 0003 -> 0004), found {len(nodes)}: {nodes}"
     assert root_rev in nodes, f"Root revision {root_rev} not found"
     assert head_rev in nodes, f"Head revision {head_rev} not found"
     assert nodes[root_rev]["down"] is None, "Root down_revision must be None"
@@ -151,7 +151,7 @@ def test_schema_completeness_all_models(tmp_path):
             assert fk_errors == [], f"PRAGMA foreign_key_check failed: {fk_errors}"
 
             ver = raw_conn.execute("SELECT version_num FROM alembic_version").fetchone()
-            assert ver is not None and ver[0] == "0003_position_exit_columns"
+            assert ver is not None and ver[0] == "0004_agent_rooms_memories_skills"
 
             # Verify 64-bit ticket storage (> 2**32) and PARTIALLY_FILLED partial unique index enforcement
             raw_conn.execute(

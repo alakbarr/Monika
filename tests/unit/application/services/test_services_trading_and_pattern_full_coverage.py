@@ -183,7 +183,12 @@ class _FakeOpStore2D:
         return 1
 
     async def list_conversation_sessions(
-        self, *, source: Optional[str] = None, limit: int = 50, tx_opener: Optional[object] = None
+        self,
+        *,
+        source: Optional[str] = None,
+        search: Optional[str] = None,
+        limit: int = 50,
+        tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]:
         return []
 
@@ -191,6 +196,16 @@ class _FakeOpStore2D:
         self, *, session_id: str, limit: int = 100, tx_opener: Optional[object] = None
     ) -> list[dict[str, object]]:
         return []
+
+    async def rename_conversation_session(
+        self, *, session_id: str, title: str, tx_opener: Optional[object] = None
+    ) -> bool:
+        return False
+
+    async def delete_conversation_session(
+        self, *, session_id: str, tx_opener: Optional[object] = None
+    ) -> dict[str, object]:
+        return {"existed": False, "deleted_messages": 0}
 
     async def list_tui_active_sessions(
         self, *, limit: int = 5, tx_opener: Optional[object] = None

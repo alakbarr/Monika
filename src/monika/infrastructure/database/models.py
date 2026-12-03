@@ -20,8 +20,11 @@ from monika.domain.entities.order_status import (
 )
 from monika.infrastructure.database.domain_models import (
     ActivityLog,
+    AgentGroupMessage,
+    AgentMemory,
     AgentSession,
     AgentSessionMessage,
+    AgentTaskReport,
     AssetAnalysis,
     BacktestRun,
     BacktestTrade,
@@ -81,6 +84,7 @@ from monika.infrastructure.database.domain_models import (
     ScheduledJob,
     SessionStreamIndex,
     SessionToolRecord,
+    SkillConsumerBinding,
     SRZone,
     StructureBreak,
     SwingPoint,
@@ -109,6 +113,7 @@ from monika.infrastructure.database.domain_models import (
     _utcnow,
 )
 import monika.infrastructure.database.domain_models as _dm_pkg
+import monika.infrastructure.database.domain_models.agents as _agents_mod
 import monika.infrastructure.database.domain_models.analysis as _analysis_mod
 import monika.infrastructure.database.domain_models.base as _base_mod
 import monika.infrastructure.database.domain_models.benchmark as _benchmark_mod
@@ -215,6 +220,11 @@ __all__ = [
     # Benchmark
     "BenchmarkRun",
     "BenchmarkResult",
+    # Agents
+    "AgentGroupMessage",
+    "AgentTaskReport",
+    "AgentMemory",
+    "SkillConsumerBinding",
     # Numeric Sync
     "NUMERIC_MIRROR_REGISTRY",
     "to_safe_decimal",

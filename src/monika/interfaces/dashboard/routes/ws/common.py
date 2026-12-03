@@ -12,6 +12,7 @@ import uuid
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Query, Request, WebSocket
+from fastapi.responses import JSONResponse
 
 from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, get_ws_ticket_manager
 from monika.core.streaming.session_keys import assert_session_owner
@@ -20,6 +21,8 @@ from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
 from monika.interfaces.dashboard.schemas import (
     ConversationMessageItem,
     ConversationSessionItem,
+    SessionMutationResponse,
+    SessionRenameRequest,
     WsTicketResponse,
 )
 
@@ -228,17 +231,29 @@ async def create_ws_ticket(request: Request) -> dict[str, Any]:
     }
 
 
+def _extract_request_principal(request: Request) -> tuple[Role, str]:
+    role_val = getattr(request.state, "role", Role.VIEWER)
+    role = role_val if isinstance(role_val, Role) else Role.VIEWER
+    raw_uid = getattr(request.state, "user_id", None) or request.headers.get("X-User-Id") or f"dash_{role.value}"
+    user_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or f"dash_{role.value}"
+    return role, user_id
+
+
 @router.get("/api/v1/sessions", response_model=List[ConversationSessionItem], tags=["Sessions"])
 @require_role(Role.VIEWER)
 async def list_sessions(
     request: Request,
-    source: Optional[str] = Query(default=None, description="'telegram' or 'dashboard'"),
+    source: Optional[str] = Query(default=None, description="'telegram', 'dashboard', 'web', or 'cli'"),
+    channel: Optional[str] = Query(
+        default=None, description="Alias for source ('web', 'dashboard', 'telegram', 'cli')"
+    ),
+    search: Optional[str] = Query(default=None, description="Case-insensitive filter on session id, title, or preview"),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
-    """List conversation sessions with message counts, activity times, and preview."""
+    """List conversation sessions with message counts, activity times, title, and preview."""
     from monika.application.services.session_history_service import SessionHistoryService
 
-    return await SessionHistoryService.list_sessions(source=source, limit=limit)
+    return await SessionHistoryService.list_sessions(source=source, channel=channel, search=search, limit=limit)
 
 
 @router.get("/api/v1/sessions/{session_id}/messages", response_model=List[ConversationMessageItem], tags=["Sessions"])
@@ -252,3 +267,66 @@ async def get_session_messages(
     from monika.application.services.session_history_service import SessionHistoryService
 
     return await SessionHistoryService.get_session_messages(session_id=session_id, limit=limit)
+
+
+@router.patch("/api/v1/sessions/{session_id}", response_model=SessionMutationResponse, tags=["Sessions"])
+@require_role(Role.OPERATOR)
+async def rename_session(
+    session_id: str,
+    payload: SessionRenameRequest,
+    request: Request,
+) -> Any:
+    """Rename a conversation session (enforces session ownership unless Admin)."""
+    from monika.application.services.session_history_service import SessionHistoryService
+
+    role, principal_uid = _extract_request_principal(request)
+    ok_sid, clean_sid, sid_err = authorize_ws_chat_session(session_id, role, principal_uid)
+    if not ok_sid:
+        return JSONResponse(status_code=403, content={"status": "forbidden", "message": sid_err})
+
+    clean_title = payload.title.strip()
+    if not clean_title:
+        return JSONResponse(
+            status_code=422, content={"status": "validation_error", "message": "Title cannot be empty."}
+        )
+
+    updated = await SessionHistoryService.rename_session(session_id=clean_sid, title=clean_title)
+    if not updated:
+        return JSONResponse(
+            status_code=404,
+            content={"status": "not_found", "message": f"Session '{clean_sid}' not found."},
+        )
+    return SessionMutationResponse(
+        status="success",
+        session_id=clean_sid,
+        title=clean_title,
+        message="Session renamed.",
+    )
+
+
+@router.delete("/api/v1/sessions/{session_id}", response_model=SessionMutationResponse, tags=["Sessions"])
+@require_role(Role.OPERATOR)
+async def delete_session(
+    session_id: str,
+    request: Request,
+) -> Any:
+    """Delete a conversation session from canonical AgentSession and legacy TelegramConversation tables."""
+    from monika.application.services.session_history_service import SessionHistoryService
+
+    role, principal_uid = _extract_request_principal(request)
+    ok_sid, clean_sid, sid_err = authorize_ws_chat_session(session_id, role, principal_uid)
+    if not ok_sid:
+        return JSONResponse(status_code=403, content={"status": "forbidden", "message": sid_err})
+
+    outcome = await SessionHistoryService.delete_session(session_id=clean_sid)
+    if not outcome.get("existed"):
+        return JSONResponse(
+            status_code=404,
+            content={"status": "not_found", "message": f"Session '{clean_sid}' not found."},
+        )
+    return SessionMutationResponse(
+        status="success",
+        session_id=clean_sid,
+        deleted_messages=int(outcome.get("deleted_messages") or 0),
+        message="Session deleted.",
+    )

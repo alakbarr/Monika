@@ -9,6 +9,11 @@ Provides pure abstract domain protocols for persistence, Unit of Work, and
 external boundaries, upholding the Dependency Inversion Principle.
 """
 
+from monika.domain.ports.agent_workspace_ports import (
+    AgentMemoryStorePort,
+    AgentRoomStorePort,
+    SkillBindingStorePort,
+)
 from monika.domain.ports.auth_mcp_port import (
     AlphaCatalogPort,
     AuthAndMcpPort,
@@ -266,6 +271,9 @@ __all__ = [
     "extract_flood_wait",
     # 8 Canonical Domain Ports & Typed DTOs (PR R3.1)
     "AlphaCatalogPort",
+    "AgentMemoryStorePort",
+    "AgentRoomStorePort",
+    "SkillBindingStorePort",
     "AuditChainIntegrity",
     "AuthAndMcpPort",
     "AuthProviderStatus",

@@ -206,11 +206,25 @@ class WsTicketResponse(BaseSchema):
 class ConversationSessionItem(BaseSchema):
     session_id: str
     source: str
+    channel: Optional[str] = None
+    title: Optional[str] = None
     message_count: int = 0
     last_active: Optional[str] = None
     first_active: Optional[str] = None
     last_message: str = ""
     last_role: Optional[str] = None
+
+
+class SessionRenameRequest(BaseSchema):
+    title: str = Field(..., min_length=1, max_length=120)
+
+
+class SessionMutationResponse(BaseSchema):
+    status: str = "success"
+    session_id: str
+    title: Optional[str] = None
+    deleted_messages: int = 0
+    message: str = ""
 
 
 class ConversationMessageItem(BaseSchema):

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import copy
 import logging
 from typing import Any, Optional
 
@@ -39,6 +40,58 @@ from monika.interfaces.dashboard.routes.ws.common import (
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
+
+_active_chat_agents: set[Any] = set()
+
+
+def extract_tier_models(cfg: dict[str, Any]) -> dict[str, str]:
+    """Extract live 4-tier chat + deep_research primary models from settings."""
+    llm_cfg = cfg.get("llm", {}) if isinstance(cfg, dict) else {}
+    task_roles = (llm_cfg.get("task_roles") or llm_cfg.get("roles") or {}) if isinstance(llm_cfg, dict) else {}
+    fast_model = str(
+        (task_roles.get("chat_fast") or {}).get("primary")
+        or (task_roles.get("chat_interactive_fast") or {}).get("primary")
+        or (task_roles.get("chat_telegram") or {}).get("primary")
+        or "gemini-3.5-flash-lite"
+    )
+    medium_model = str(
+        (task_roles.get("chat_medium") or {}).get("primary")
+        or (task_roles.get("chat_interactive_balanced") or {}).get("primary")
+        or (task_roles.get("chat_telegram_medium") or {}).get("primary")
+        or "glm-5.3-flash"
+    )
+    deep_model = str(
+        (task_roles.get("chat_deep") or {}).get("primary")
+        or (task_roles.get("chat_interactive_reasoning") or {}).get("primary")
+        or (task_roles.get("chat_telegram_complex") or {}).get("primary")
+        or "deepseek-v4.1-flash-1017"
+    )
+    research_model = str(
+        (task_roles.get("deep_research") or {}).get("primary")
+        or (task_roles.get("chat_interactive_pro") or {}).get("primary")
+        or "gemini-4-argon"
+    )
+    return {
+        "fast": fast_model,
+        "medium": medium_model,
+        "deep": deep_model,
+        "complex": deep_model,
+        "deep_research": research_model,
+    }
+
+
+def refresh_active_chat_agents_settings(new_settings: dict[str, Any]) -> int:
+    """Hot-refresh LLM tier clients on all active WebSocket ChatAgent instances."""
+    refreshed = 0
+    for agent in list(_active_chat_agents):
+        reload_fn = getattr(agent, "reload_llm_settings", None)
+        if callable(reload_fn):
+            try:
+                reload_fn(copy.deepcopy(new_settings))
+                refreshed += 1
+            except Exception as exc:
+                logger.warning(f"[AgentChat WS] Failed refreshing active ChatAgent settings: {exc}")
+    return refreshed
 
 
 @router.websocket("/ws/agent-chat")
@@ -132,34 +185,10 @@ async def websocket_agent_chat(
     except Exception as _cfg_err:
         logger.debug(f"[AgentChat WS] Failed to load settings: {_cfg_err}")
 
-    _task_roles = loaded_cfg.get("llm", {}).get("task_roles") or loaded_cfg.get("llm", {}).get("roles", {})
-    _fast_model = (
-        _task_roles.get("chat_fast", {}).get("primary")
-        or _task_roles.get("chat_interactive_fast", {}).get("primary")
-        or _task_roles.get("chat_telegram", {}).get("primary", "gemini-3.5-flash-lite")
-    )
-    _medium_model = (
-        _task_roles.get("chat_medium", {}).get("primary")
-        or _task_roles.get("chat_interactive_balanced", {}).get("primary")
-        or _task_roles.get("chat_telegram_medium", {}).get("primary", "glm-5.3-flash")
-    )
-    _deep_model = (
-        _task_roles.get("chat_deep", {}).get("primary")
-        or _task_roles.get("chat_interactive_reasoning", {}).get("primary")
-        or _task_roles.get("chat_telegram_complex", {}).get("primary", "deepseek-v4.1-flash-1017")
-    )
-    _research_model = _task_roles.get("deep_research", {}).get("primary") or _task_roles.get(
-        "chat_interactive_pro", {}
-    ).get("primary", "gemini-4-argon")
-    tier_models = {
-        "fast": _fast_model,
-        "medium": _medium_model,
-        "deep": _deep_model,
-        "complex": _deep_model,
-        "deep_research": _research_model,
-    }
+    tier_models = extract_tier_models(loaded_cfg)
 
     turn_task: Optional[asyncio.Task[Any]] = None
+    active_agent: Optional[Any] = None
     _active_websockets.add(websocket)
 
     try:
@@ -196,6 +225,8 @@ async def websocket_agent_chat(
         from monika.application.agent.chat_agent import ChatAgent
 
         agent = ChatAgent(settings=settings, user_id=session_id, is_admin=(role == Role.ADMIN), interface="interactive")
+        active_agent = agent
+        _active_chat_agents.add(agent)
         tools_used: list[str] = []
 
         async def tool_event_hook(event_type: str, data: dict[str, Any]) -> None:
@@ -385,6 +416,7 @@ async def websocket_agent_chat(
         logger.debug(f"[AgentChat WS] Session error: {e}")
     finally:
         _active_websockets.discard(websocket)
+        _active_chat_agents.discard(active_agent)
         if turn_task and not turn_task.done():
             turn_task.cancel()
             try:

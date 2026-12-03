@@ -28,6 +28,12 @@ from monika.infrastructure.database.models import (
     UserMarketIntel,
 )
 from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
+from monika.infrastructure.database.repositories._session_history_queries import (
+    delete_conversation_session_in_tx,
+    list_conversation_sessions_in_tx,
+    list_session_messages_in_tx,
+    rename_conversation_session_in_tx,
+)
 from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonceStore
 
 logger = logging.getLogger("Monika.Infrastructure.ServiceOperatorStoreRepository")
@@ -427,66 +433,12 @@ class SqlAlchemyServiceOperatorStoreRepository:
         self,
         *,
         source: Optional[str] = None,
+        search: Optional[str] = None,
         limit: int = 50,
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
-            ranked = select(
-                TelegramConversation.telegram_user_id.label("uid"),
-                TelegramConversation.message.label("latest_message"),
-                TelegramConversation.role.label("latest_role"),
-                TelegramConversation.timestamp.label("ts"),
-                func.row_number()
-                .over(
-                    partition_by=TelegramConversation.telegram_user_id,
-                    order_by=[TelegramConversation.timestamp.desc(), TelegramConversation.id.desc()],
-                )
-                .label("rn"),
-                func.count(TelegramConversation.id)
-                .over(partition_by=TelegramConversation.telegram_user_id)
-                .label("message_count"),
-                func.max(TelegramConversation.timestamp)
-                .over(partition_by=TelegramConversation.telegram_user_id)
-                .label("last_active"),
-                func.min(TelegramConversation.timestamp)
-                .over(partition_by=TelegramConversation.telegram_user_id)
-                .label("first_active"),
-            )
-            if source == "dashboard":
-                ranked = ranked.where(TelegramConversation.telegram_user_id.like("dash%"))
-            elif source == "cli":
-                ranked = ranked.where(TelegramConversation.telegram_user_id.like("cli%"))
-            elif source == "telegram":
-                ranked = ranked.where(
-                    ~TelegramConversation.telegram_user_id.like("dash%"),
-                    ~TelegramConversation.telegram_user_id.like("cli%"),
-                )
-            ranked_sub = ranked.subquery()
-            stmt = (
-                select(
-                    ranked_sub.c.uid,
-                    ranked_sub.c.latest_message,
-                    ranked_sub.c.latest_role,
-                    ranked_sub.c.message_count,
-                    ranked_sub.c.last_active,
-                    ranked_sub.c.first_active,
-                )
-                .where(ranked_sub.c.rn == 1)
-                .order_by(desc(ranked_sub.c.last_active))
-                .limit(limit)
-            )
-            rows = (await session.execute(stmt)).all()
-            return [
-                {
-                    "uid": str(row.uid),
-                    "message_count": int(row.message_count or 0),
-                    "last_active": row.last_active.isoformat() if row.last_active else None,
-                    "first_active": row.first_active.isoformat() if row.first_active else None,
-                    "latest_message": str(row.latest_message or ""),
-                    "latest_role": row.latest_role or "assistant",
-                }
-                for row in rows
-            ]
+            return await list_conversation_sessions_in_tx(session, source=source, search=search, limit=limit)
 
     async def list_session_messages(
         self,
@@ -496,23 +448,26 @@ class SqlAlchemyServiceOperatorStoreRepository:
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
-            stmt = (
-                select(TelegramConversation)
-                .where(TelegramConversation.telegram_user_id == session_id)
-                .order_by(TelegramConversation.timestamp.asc())
-                .limit(limit)
-            )
-            msgs = (await session.execute(stmt)).scalars().all()
-            return [
-                {
-                    "id": m.id,
-                    "session_id": m.telegram_user_id,
-                    "role": m.role,
-                    "message": m.message,
-                    "timestamp": m.timestamp.isoformat() if m.timestamp else None,
-                }
-                for m in msgs
-            ]
+            return await list_session_messages_in_tx(session, session_id=session_id, limit=limit)
+
+    async def rename_conversation_session(
+        self,
+        *,
+        session_id: str,
+        title: str,
+        tx_opener: Optional[object] = None,
+    ) -> bool:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            return await rename_conversation_session_in_tx(session, session_id=session_id, title=title)
+
+    async def delete_conversation_session(
+        self,
+        *,
+        session_id: str,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            return await delete_conversation_session_in_tx(session, session_id=session_id)
 
     async def list_tui_active_sessions(
         self,

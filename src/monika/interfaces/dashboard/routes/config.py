@@ -277,6 +277,14 @@ async def update_config_settings(
             content={"status": "validation_error", "message": "Configuration validation failed", "error_id": err_id},
         )
 
+    from monika.interfaces.dashboard.routes.ws.agent_chat import (
+        extract_tier_models,
+        refresh_active_chat_agents_settings,
+    )
+
+    merged_after = res.get("merged_settings")
+    if isinstance(merged_after, dict):
+        refresh_active_chat_agents_settings(merged_after)
     await broadcast_live_event(
         "config_updated",
         {
@@ -284,6 +292,7 @@ async def update_config_settings(
             "reason": payload.reason,
             "reloaded": res["reloaded"],
             "paper_trading_enabled": res["paper_trading_enabled"],
+            "tier_models": extract_tier_models(merged_after) if isinstance(merged_after, dict) else {},
         },
     )
     return {

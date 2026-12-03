@@ -296,6 +296,25 @@ class CostTrackingConfig(SubscriptableConfig):
     general: CostBucketConfig | None = None
 
 
+class CustomModelSpec(SubscriptableConfig):
+    """Strongly-typed specification for an entry in llm.model_catalog."""
+
+    provider: str = Field(default="openai", min_length=1, max_length=64)
+    model_name: str | None = Field(default=None, max_length=256)
+    context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
+    max_output_tokens: int | None = Field(default=None, ge=256, le=1_000_000)
+    supports_tool_calling: bool = True
+    supports_caching: bool = False
+    supports_vision: bool = False
+    cost_tier: str | None = Field(default=None, max_length=32)
+    default_thinking: str | None = Field(default=None, max_length=32)
+    deprecated: bool = False
+    base_url: str | None = Field(default=None, max_length=512)
+    api_key_env: str | None = Field(default=None, max_length=128)
+    rate_limits: dict[str, Any] | None = None
+    custom: bool = False
+
+
 class LLMConfig(SubscriptableConfig):
     default_model: str | None = None
     default_provider: str | None = None
@@ -304,7 +323,7 @@ class LLMConfig(SubscriptableConfig):
     daily_token_budget: int | None = Field(default=None, ge=0)
     task_roles: dict[str, TaskRoleConfig] | None = None
     providers: dict[str, Any] | None = None
-    model_catalog: dict[str, Any] | None = None
+    model_catalog: dict[str, CustomModelSpec] | None = None
     credential_pool: dict[str, Any] | None = None
     per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=900.0)
     chat_sticky_model: bool | None = Field(

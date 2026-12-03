@@ -547,6 +547,7 @@ export interface ConversationMessageItem {
 }
 
 export interface ConversationSessionItem {
+  channel?: string | null;
   first_active?: string | null;
   last_active?: string | null;
   last_message?: string;
@@ -554,6 +555,7 @@ export interface ConversationSessionItem {
   message_count?: number;
   session_id: string;
   source: string;
+  title?: string | null;
 }
 
 export interface CorrelationMatrixResponse {
@@ -589,6 +591,23 @@ export interface CrystallizedSkillItem {
 export interface CrystallizedSkillsResponse {
   skills?: CrystallizedSkillItem[];
   total?: number;
+}
+
+export interface CustomModelCreateRequest {
+  api_key_env?: string | null;
+  base_url?: string | null;
+  context_window?: number | null;
+  cost_tier?: string | null;
+  default_thinking?: string | null;
+  deprecated?: boolean;
+  max_output_tokens?: number | null;
+  model_id: string;
+  model_name?: string | null;
+  provider: string;
+  rate_limits?: Record<string, unknown> | null;
+  supports_caching?: boolean;
+  supports_tool_calling?: boolean;
+  supports_vision?: boolean;
 }
 
 export interface CycleLineageResponse {
@@ -1049,6 +1068,38 @@ export interface MemorySearchResponse {
   total_matches?: number;
 }
 
+export interface ModelCatalogEntryItem {
+  api_key_env?: string | null;
+  base_url?: string | null;
+  context_window?: number | null;
+  cost_tier?: string | null;
+  custom?: boolean;
+  default_thinking?: string | null;
+  deprecated?: boolean;
+  in_use_by?: string[];
+  max_output_tokens?: number | null;
+  model_id: string;
+  model_name?: string | null;
+  provider?: string;
+  supports_caching?: boolean;
+  supports_tool_calling?: boolean;
+  supports_vision?: boolean;
+}
+
+export interface ModelCatalogMutationResponse {
+  message?: string;
+  model_id: string;
+  reloaded?: boolean;
+  status?: string;
+}
+
+export interface ModelCatalogResponse {
+  count?: number;
+  models?: ModelCatalogEntryItem[];
+  providers?: string[];
+  status?: string;
+}
+
 export interface ModifyPositionRequest {
   comment?: string | null;
   sl?: number | null;
@@ -1413,6 +1464,18 @@ export interface SentimentCompositeResponse {
   timestamp: string;
 }
 
+export interface SessionMutationResponse {
+  deleted_messages?: number;
+  message?: string;
+  session_id: string;
+  status?: string;
+  title?: string | null;
+}
+
+export interface SessionRenameRequest {
+  title: string;
+}
+
 export interface SetupSubmitResponse {
   closed_trades?: number | null;
   db?: string | null;
@@ -1574,6 +1637,32 @@ export interface SystemLogsResponse {
   lines?: SystemLogLineItem[];
   min_level?: string | null;
   total_lines?: number;
+}
+
+export interface TaskRolePatchRequest {
+  fallback_1?: string | null;
+  fallback_2?: string | null;
+  fallback_3?: string | null;
+  fallbacks?: string[] | null;
+  max_cost_per_call?: number | null;
+  max_tokens?: number | null;
+  per_model_timeout_seconds?: number | null;
+  primary?: string | null;
+  provider?: string | Record<string, unknown> | null;
+  reason?: string | null;
+  temperature?: number | null;
+  thinking?: unknown | null;
+  thinking_budget?: number | null;
+}
+
+export interface TaskRoleUpdateResponse {
+  config?: Record<string, unknown>;
+  message?: string;
+  reloaded?: boolean;
+  resolved_from?: string | null;
+  role: string;
+  status?: string;
+  tier_models?: Record<string, string>;
 }
 
 export interface TechnicalIndicatorsResponse {
@@ -1979,6 +2068,19 @@ export interface ApiOperations {
   'GET /api/v1/calendar/upcoming': {
     response: CalendarEventItem[];
   };
+  'GET /api/v1/config/models': {
+    response: ModelCatalogResponse;
+  };
+  'POST /api/v1/config/models': {
+    request: CustomModelCreateRequest;
+    response: ModelCatalogMutationResponse;
+  };
+  'DELETE /api/v1/config/models/{model_id}': {
+    params: {
+      model_id: string;
+    };
+    response: ModelCatalogMutationResponse;
+  };
   'GET /api/v1/config/plugins/schemas': {
     response: Record<string, unknown>;
   };
@@ -2008,6 +2110,13 @@ export interface ApiOperations {
   'POST /api/v1/config/strategy-toggle': {
     request: StrategyToggleRequest;
     response: StrategyToggleResponse;
+  };
+  'PATCH /api/v1/config/task-roles/{role}': {
+    params: {
+      role: string;
+    };
+    request: TaskRolePatchRequest;
+    response: TaskRoleUpdateResponse;
   };
   'GET /api/v1/debate-outcomes': {
     query?: {
@@ -2331,10 +2440,25 @@ export interface ApiOperations {
   };
   'GET /api/v1/sessions': {
     query?: {
+      channel?: string | null;
       limit?: number;
+      search?: string | null;
       source?: string | null;
     };
     response: ConversationSessionItem[];
+  };
+  'DELETE /api/v1/sessions/{session_id}': {
+    params: {
+      session_id: string;
+    };
+    response: SessionMutationResponse;
+  };
+  'PATCH /api/v1/sessions/{session_id}': {
+    params: {
+      session_id: string;
+    };
+    request: SessionRenameRequest;
+    response: SessionMutationResponse;
   };
   'GET /api/v1/sessions/{session_id}/messages': {
     params: {
@@ -2696,6 +2820,18 @@ export interface ApiEndpoints {
     summary: 'Get Upcoming High Impact Events';
     response: CalendarEventItem[];
   };
+  'GET /api/v1/config/models': {
+    summary: 'List Model Catalog';
+    response: ModelCatalogResponse;
+  };
+  'POST /api/v1/config/models': {
+    summary: 'Upsert Custom Model';
+    response: ModelCatalogMutationResponse;
+  };
+  'DELETE /api/v1/config/models/{model_id}': {
+    summary: 'Delete Custom Model';
+    response: ModelCatalogMutationResponse;
+  };
   'GET /api/v1/config/plugins/schemas': {
     summary: 'Get All Plugin Config Schemas';
     response: Record<string, unknown>;
@@ -2727,6 +2863,10 @@ export interface ApiEndpoints {
   'POST /api/v1/config/strategy-toggle': {
     summary: 'Toggle Strategy State';
     response: StrategyToggleResponse;
+  };
+  'PATCH /api/v1/config/task-roles/{role}': {
+    summary: 'Patch Task Role Config';
+    response: TaskRoleUpdateResponse;
   };
   'GET /api/v1/debate-outcomes': {
     summary: 'Get Debate Outcomes';
@@ -2991,6 +3131,14 @@ export interface ApiEndpoints {
   'GET /api/v1/sessions': {
     summary: 'List Sessions';
     response: ConversationSessionItem[];
+  };
+  'DELETE /api/v1/sessions/{session_id}': {
+    summary: 'Delete Session';
+    response: SessionMutationResponse;
+  };
+  'PATCH /api/v1/sessions/{session_id}': {
+    summary: 'Rename Session';
+    response: SessionMutationResponse;
   };
   'GET /api/v1/sessions/{session_id}/messages': {
     summary: 'Get Session Messages';

@@ -246,3 +246,78 @@ class HarnessCycleResponse(BaseSchema):
     was_modified: bool = False
     experience_recorded: bool = False
     summary: Optional[Any] = None
+
+
+class ModelCatalogEntryItem(BaseSchema):
+    model_id: str
+    provider: str = "openai"
+    model_name: Optional[str] = None
+    context_window: Optional[int] = None
+    max_output_tokens: Optional[int] = None
+    supports_tool_calling: bool = True
+    supports_caching: bool = False
+    supports_vision: bool = False
+    cost_tier: Optional[str] = None
+    default_thinking: Optional[str] = None
+    deprecated: bool = False
+    base_url: Optional[str] = None
+    api_key_env: Optional[str] = None
+    custom: bool = False
+    in_use_by: List[str] = Field(default_factory=list)
+
+
+class ModelCatalogResponse(BaseSchema):
+    status: str = "success"
+    count: int = 0
+    providers: List[str] = Field(default_factory=list)
+    models: List[ModelCatalogEntryItem] = Field(default_factory=list)
+
+
+class CustomModelCreateRequest(BaseSchema):
+    model_id: str = Field(..., min_length=1, max_length=160)
+    provider: str = Field(..., min_length=1, max_length=64)
+    model_name: Optional[str] = Field(default=None, max_length=256)
+    context_window: Optional[int] = Field(default=128000, ge=1024, le=10_000_000)
+    max_output_tokens: Optional[int] = Field(default=None, ge=256, le=1_000_000)
+    supports_tool_calling: bool = True
+    supports_caching: bool = False
+    supports_vision: bool = False
+    cost_tier: Optional[str] = Field(default="standard", max_length=32)
+    default_thinking: Optional[str] = Field(default=None, max_length=32)
+    deprecated: bool = False
+    base_url: Optional[str] = Field(default=None, max_length=512)
+    api_key_env: Optional[str] = Field(default=None, max_length=128)
+    rate_limits: Optional[Dict[str, Any]] = None
+
+
+class ModelCatalogMutationResponse(BaseSchema):
+    status: str = "success"
+    model_id: str
+    message: str = ""
+    reloaded: bool = False
+
+
+class TaskRolePatchRequest(BaseSchema):
+    primary: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    provider: Optional[Union[str, Dict[str, Any]]] = None
+    fallback_1: Optional[str] = None
+    fallback_2: Optional[str] = None
+    fallback_3: Optional[str] = None
+    fallbacks: Optional[List[str]] = None
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: Optional[int] = Field(default=None, ge=256, le=131072)
+    thinking: Optional[Any] = None
+    thinking_budget: Optional[int] = Field(default=None, ge=0)
+    max_cost_per_call: Optional[float] = Field(default=None, ge=0.0)
+    per_model_timeout_seconds: Optional[float] = Field(default=None, ge=1.0)
+    reason: Optional[str] = Field(default="Task role updated via Dashboard", max_length=255)
+
+
+class TaskRoleUpdateResponse(BaseSchema):
+    status: str = "success"
+    role: str
+    resolved_from: Optional[str] = None
+    config: Dict[str, Any] = Field(default_factory=dict)
+    tier_models: Dict[str, str] = Field(default_factory=dict)
+    reloaded: bool = False
+    message: str = ""

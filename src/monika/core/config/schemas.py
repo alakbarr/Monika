@@ -71,6 +71,7 @@ from monika.core.config._schemas_trading import (
     RiskConfig as RiskConfig,
     PaperTradingConfig as PaperTradingConfig,
     TaskRoleConfig as TaskRoleConfig,
+    CustomModelSpec as CustomModelSpec,
     SmallRolesAnchorConfig as SmallRolesAnchorConfig,
     CacheWarmingConfig as CacheWarmingConfig,
     CycleBudgetConfig as CycleBudgetConfig,

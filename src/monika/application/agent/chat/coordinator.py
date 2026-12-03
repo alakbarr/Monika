@@ -704,3 +704,15 @@ class ChatAgent(
             get_session_fn=get_session,
             tool_executor_cls=ToolExecutor,
         )
+
+    def reload_llm_settings(self, new_settings: dict[str, Any]) -> None:
+        """Hot-reload chat tier LLM clients after a live model/task-role configuration update."""
+        self.settings = new_settings
+        self._client_lite = get_client_for_task("chat_fast", new_settings)
+        self._client_medium = get_client_for_task("chat_medium", new_settings)
+        self._client_deep = get_client_for_task("chat_deep", new_settings)
+        self._client_research = get_client_for_task("deep_research", new_settings)
+        self._client_intent = get_client_for_task("decision_chat_intent", new_settings)
+        self._domain_role_clients.clear()
+        self._active_session_tier = None
+        self._active_session_model = None

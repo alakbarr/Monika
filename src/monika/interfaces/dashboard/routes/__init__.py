@@ -27,6 +27,7 @@ from monika.interfaces.dashboard.routes.common import (
     set_dashboard_dependencies,
 )
 from monika.interfaces.dashboard.routes.config import config_router
+from monika.interfaces.dashboard.routes.config_models import config_models_router
 from monika.interfaces.dashboard.routes.intelligence import intelligence_router
 from monika.interfaces.dashboard.routes.mcp_server import mcp_router
 from monika.interfaces.dashboard.routes.memory import memory_router
@@ -46,6 +47,7 @@ all_routers = [
     system_router,
     tokens_router,
     config_router,
+    config_models_router,
     trading_router,
     trace_search_router,
     observability_router,
@@ -63,6 +65,7 @@ __all__ = [
     "system_router",
     "tokens_router",
     "config_router",
+    "config_models_router",
     "trading_router",
     "observability_router",
     "websocket_router",

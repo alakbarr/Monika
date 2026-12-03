@@ -10,6 +10,12 @@ Re-exports models partitioned by functional domain:
 - system: Events, tokens, system config, sessions, scheduler
 """
 
+from monika.infrastructure.database.domain_models.agents import (
+    AgentGroupMessage,
+    AgentMemory,
+    AgentTaskReport,
+    SkillConsumerBinding,
+)
 from monika.infrastructure.database.domain_models.analysis import (
     AssetAnalysis,
     ConfluenceFactorOutcome,
@@ -216,6 +222,11 @@ __all__ = [
     # Benchmark
     "BenchmarkRun",
     "BenchmarkResult",
+    # Agents (Workspace 1 Rooms, Memories & Skill Consumers)
+    "AgentGroupMessage",
+    "AgentTaskReport",
+    "AgentMemory",
+    "SkillConsumerBinding",
     # Numeric Sync
     "NUMERIC_MIRROR_REGISTRY",
     "to_safe_decimal",

@@ -140,6 +140,7 @@ class ServiceOperatorStorePort(Protocol):
         self,
         *,
         source: Optional[str] = None,
+        search: Optional[str] = None,
         limit: int = 50,
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]: ...
@@ -151,6 +152,21 @@ class ServiceOperatorStorePort(Protocol):
         limit: int = 100,
         tx_opener: Optional[object] = None,
     ) -> list[dict[str, object]]: ...
+
+    async def rename_conversation_session(
+        self,
+        *,
+        session_id: str,
+        title: str,
+        tx_opener: Optional[object] = None,
+    ) -> bool: ...
+
+    async def delete_conversation_session(
+        self,
+        *,
+        session_id: str,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]: ...
 
     async def list_tui_active_sessions(
         self,
