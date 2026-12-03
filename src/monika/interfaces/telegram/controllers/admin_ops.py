@@ -15,7 +15,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import render_unicode_table, sanitize_telegram_html
-from monika.interfaces.telegram.controllers.common import authorized_admin_only
+from monika.interfaces.telegram.controllers.common import authorized_admin_only, resolve_telegram_chat_scope
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
     from monika.application.analysis.memory.sharegpt_exporter import ShareGptExporter
     from monika.application.services.telegram_command_service import TelegramCommandService
 
-    user_id = str(update.effective_user.id)
+    _topic_session, db_session_key, _user_id, _chat_id, _is_adm = await resolve_telegram_chat_scope(bot, update)
     limit = 50
     if ctx.args:
         try:
@@ -143,7 +143,7 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
         except ValueError:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    msgs = await TelegramCommandService.export_user_chat(user_id, limit)
+    msgs = await TelegramCommandService.export_user_chat(db_session_key, limit)
     if not msgs:
         await update.message.reply_text("No conversation history available to export.")
         return
@@ -151,7 +151,7 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
     sharegpt_data = ShareGptExporter.to_sharegpt_format(msgs)
     json_bytes = json.dumps(sharegpt_data, indent=2, ensure_ascii=False).encode("utf-8")
     doc = io.BytesIO(json_bytes)
-    doc.name = f"chat_export_{user_id}.json"
+    doc.name = f"chat_export_{db_session_key.replace(':', '_')}.json"
     await update.message.reply_document(
         document=doc,
         caption=f"<b>ShareGPT Trajectory Export</b> ({len(sharegpt_data)} turns)",
@@ -168,8 +168,8 @@ async def cmd_undo(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
 
     from monika.application.services.telegram_command_service import TelegramCommandService
 
-    user_id = str(update.effective_user.id)
-    deleted_turns = await TelegramCommandService.undo_user_chat(user_id)
+    _topic_session, db_session_key, _user_id, _chat_id, _is_adm = await resolve_telegram_chat_scope(bot, update)
+    deleted_turns = await TelegramCommandService.undo_user_chat(db_session_key)
     if deleted_turns <= 0:
         await update.message.reply_text("No previous messages available to undo.")
         return
@@ -189,26 +189,32 @@ async def cmd_reset(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
 
-    user_id = str(update.effective_user.id)
-    chat_id = update.effective_chat.id if update.effective_chat else int(user_id)
-    thread_id = getattr(update.message, "message_thread_id", None)
-
-    if isinstance(thread_id, int) and hasattr(bot, "topic_manager") and bot.topic_manager:
-        session_id = await bot.topic_manager.get_session_for_topic(chat_id, thread_id)
-        agent_key = session_id or f"tg_topic_{chat_id}_{thread_id}"
-    else:
-        agent_key = user_id
-
+    topic_session, db_session_key, user_id, _chat_id, is_admin_user = await resolve_telegram_chat_scope(bot, update)
+    is_topic = topic_session is not None or db_session_key.startswith("tg_topic_")
+    agents = getattr(bot, "_chat_agents", None)
     deleted_count = 0
-    if hasattr(bot, "_chat_agents") and agent_key in bot._chat_agents:
-        agent = bot._chat_agents[agent_key]
-        deleted_count = await agent.reset(agent_key)
-        del bot._chat_agents[agent_key]
+    matched_keys: list[Any] = []
+    if isinstance(agents, dict):
+        if is_topic:
+            matched_keys = [
+                k
+                for k in list(agents.keys())
+                if k == db_session_key or (isinstance(k, str) and k.startswith(f"{db_session_key}:"))
+            ]
+        else:
+            matched_keys = [k for k in list(agents.keys()) if k in (db_session_key, user_id, str(user_id))]
+
+    if matched_keys and isinstance(agents, dict):
+        for key in matched_keys:
+            agent = agents[key]
+            res_count = await agent.reset(db_session_key)
+            deleted_count = max(deleted_count, int(res_count or 0))
+            del agents[key]
     else:
         from monika.interfaces.telegram.chat_agent import ChatAgent
 
-        temp_agent = ChatAgent(bot.settings, agent_key)
-        deleted_count = await temp_agent.reset(agent_key)
+        temp_agent = ChatAgent(bot.settings, db_session_key, is_admin=is_admin_user)
+        deleted_count = await temp_agent.reset(db_session_key)
 
     await update.message.reply_text(
         "<b>● CONVERSATION SESSION RESET</b>\n"

@@ -51,6 +51,8 @@ SLASH_COMMANDS: List[Tuple[str, str, List[str]]] = [
     ("/cron", "View and manage autonomous background cron jobs", ["list", "add", "remove"]),
     ("/export", "Export conversation transcript to Markdown or JSON", []),
     ("/clear", "Clear terminal screen while keeping conversation context", []),
+    ("/reset", "Reset conversation history and in-memory session state", []),
+    ("/new", "Alias for /reset (clear conversation history and start fresh)", []),
     ("/history", "View recent conversation session list", []),
     ("/exit", "Terminate interactive desk session and disconnect", []),
     ("/quit", "Alias for /exit", []),

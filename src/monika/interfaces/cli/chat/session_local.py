@@ -66,7 +66,10 @@ async def execute_local_turn(session: Any, text: str, model: str, t0: float) -> 
                 "session_id" in sig.parameters
                 or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
             ):
-                handle_kwargs["session_id"] = f"cli:{getattr(session.local_agent, 'user_id', 'local')}"
+                raw_sid = getattr(session, "session_id", None) or getattr(
+                    session.local_agent, "user_id", "cli:repl_user"
+                )
+                handle_kwargs["session_id"] = str(raw_sid)
             reply_text, pending = await session.local_agent.handle(text, **handle_kwargs)
         else:
             reply_text, pending = await session.local_agent.handle(text)

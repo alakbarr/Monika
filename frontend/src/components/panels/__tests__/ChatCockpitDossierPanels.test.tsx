@@ -230,6 +230,7 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
         data: JSON.stringify({
           type: 'connection_established',
           seq: 1,
+          session_id: 'dash:operator:11223344',
           tier_models: {
             fast: 'gemini-flash',
             medium: 'gemini-med',
@@ -241,6 +242,7 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
       // Empty history shows starter prompt grid
       ws.onmessage?.({ data: JSON.stringify({ type: 'history', seq: 2, messages: [] }) });
     });
+    expect(screen.getByText(/SESSION: dash:operator:11223344/)).toBeInTheDocument();
 
     fireEvent.change(tierSelect, { target: { value: 'fast' } });
     expect(screen.getByText('ACTIVE: gemini-flash')).toBeInTheDocument();
@@ -379,9 +381,23 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
     fireEvent.click(screen.getByRole('button', { name: /EXPAND ORDER LADDER/i }));
     fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button')[0]);
 
-    // Clear transcript
+    // Clear transcript disabled for viewer, enabled for operator/admin; New Session starts fresh socket
+    act(() => {
+      useDashboardStore.setState({ userRole: 'viewer' });
+    });
+    expect(screen.getByRole('button', { name: 'CLEAR' })).toBeDisabled();
+    act(() => {
+      useDashboardStore.setState({ userRole: 'operator' });
+    });
     fireEvent.click(screen.getByRole('button', { name: 'CLEAR' }));
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'reset_session' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'NEW SESSION' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockAgentWs.instances).toHaveLength(2);
+    window.sessionStorage.clear();
   });
 
   it('covers CockpitBar, CockpitTelemetryRibbon, and useCockpitEquity all equity fallback & scrub paths', async () => {

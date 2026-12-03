@@ -9,7 +9,7 @@ import os
 import time
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 
 def save_local_agent_artifacts(local_agent: Any, renderer: Any) -> None:
@@ -138,3 +138,28 @@ async def submit_approval_decision(session: Any, payload: Dict[str, Any], is_ws_
             session.renderer.render_notice(f"Error executing approval decision: {e}", level="error")
 
     session.pending_action_id = None
+
+
+async def reset_ws_chat_session(
+    ws: Any,
+    *,
+    timeout_s: float = 5.0,
+) -> Tuple[bool, int, str]:
+    """Send reset_session over WebSocket and await session_reset or error frame."""
+    try:
+        await ws.send_json({"type": "reset_session"})
+        deadline = time.monotonic() + timeout_s
+        while True:
+            remaining = max(0.05, deadline - time.monotonic())
+            msg = await asyncio.wait_for(ws.receive_json(), timeout=remaining)
+            if not isinstance(msg, dict):
+                continue
+            msg_type = str(msg.get("type") or "").lower()
+            if msg_type in ("heartbeat", "ping", "pong", "connection_established"):
+                continue
+            if msg_type == "session_reset":
+                return True, int(msg.get("deleted_messages", 0) or 0), ""
+            if msg_type == "error":
+                return False, 0, str(msg.get("message") or "WebSocket reset failed")
+    except Exception as err:
+        return False, 0, str(err)

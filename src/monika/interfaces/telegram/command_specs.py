@@ -282,9 +282,10 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "reset",
         "_cmd_reset",
-        "[Reset] Bersihkan riwayat chat dan reset memori sesi obrolan: /reset",
+        "[Reset] Bersihkan riwayat chat dan reset memori sesi obrolan: /reset (alias: /new)",
         command_type=CommandType.ADMIN,
         aliases=("clear_session", "new"),
+        menu_description="Reset / mulai ulang sesi obrolan",
     ),
     CommandSpec(
         "backup",

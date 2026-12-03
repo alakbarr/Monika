@@ -10438,6 +10438,23 @@
 #### `__init__.py` - *Trade intelligence and history tool handler subpackage.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/__init__.py`](src/monika/application/analysis/tools/handlers/trade_intel/__init__.py)
 
+#### `_performance_helpers.py` - *Formatting and deal-aggregation helpers shared by trade_intel performance handlers.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/_performance_helpers.py`](src/monika/application/analysis/tools/handlers/trade_intel/_performance_helpers.py)
+- **Classes**:
+  - `class HasDealHistoryClient(Protocol)`
+    - `async get_deal_history() -> Sequence[Any]`
+  - `class HasRawMt5Deals(Protocol)`
+    - `history_deals_get() -> Sequence[Any]`
+- **Top-Level Functions**:
+  - `format_paper_history_row(row: Any, paper_pos_by_aid: dict[int, Any]) -> dict[str, Any]`: Serialize a PaperTradeRecord row enriched with linked paper Position dollar PnL.
+  - `format_live_history_row(pos: Any, outcomes_by_pid: dict[int, Any]) -> dict[str, Any]`: Serialize a live Position row enriched with linked TradeOutcome exit metrics.
+  - `aggregate_broker_expenses_deals(deals: Sequence[Any], symbol_filter: str) -> tuple[float, float, float, float, int, dict[str, dict[str, Any]]]`: Aggregate deal commission, swap, fee, and profit per symbol.
+  - `format_trade_details_dict() -> dict[str, Any]`: Build normalized JSON response payload for `get_trade_details`.
+  - `format_pnl_period_entry() -> dict[str, dict[str, Any]]`: Build verified/unreconciled summary stats for one reporting period.
+  - `build_broker_unavailable_expenses_payload(days: int, symbol_filter: str) -> dict[str, Any]`: Build deterministic fail-closed expenses summary when broker terminal is offline.
+  - `build_paper_isolated_expenses_payload(days: int, symbol_filter: str) -> dict[str, Any]`: Build deterministic paper-mode expenses payload isolating live broker commissions.
+  - `build_expenses_success_payload() -> dict[str, Any]`: Build aggregated broker expenses summary response payload.
+
 #### `base.py` - *Base typing and session helpers for Trade Intel handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/base.py`](src/monika/application/analysis/tools/handlers/trade_intel/base.py)
 
@@ -11710,6 +11727,14 @@
   - `async cleanup_orphaned_paper_trades_on_kill() -> tuple[int, bool]`: Close any remaining orphaned PaperTradeRecord rows best-effort during kill switch.
   - `async sync_kill_switch_db_audit() -> None`: Persist kill switch completion audit log and lockout SystemConfig flags.
 
+#### `_emergency_paper_close.py` - *Pure paper-position closure accounting and UTC holding-hours helpers for EmergencyManager.*
+- **Path**: [`src/monika/application/execution/service/_emergency_paper_close.py`](src/monika/application/execution/service/_emergency_paper_close.py)
+- **Top-Level Functions**:
+  - `apply_paper_close_accounting() -> tuple[bool, Optional[float]]`: Compute partial vs full close state transitions on a paper Position and return `(is_partial, partial_pnl_usd)`.
+  - `compute_paper_record_close_metrics() -> Optional[float]`: Populate exit fields and risk-anchored PnL on a PaperTradeRecord and return computed USD PnL.
+  - `utc_hours_between(later: Optional[datetime], earlier: Optional[datetime]) -> float`: Compute non-negative elapsed hours between two optional datetimes safely.
+  - `async apply_live_ticket_close_accounting() -> bool`: Update partial or full live Position fields with deal-history PnL/exit fallback; return True if partial.
+
 #### `_position_breakeven_reconciler.py` - *Immediate breakeven protection and crash-recovery in-flight order reconciliation helpers.*
 - **Path**: [`src/monika/application/execution/service/_position_breakeven_reconciler.py`](src/monika/application/execution/service/_position_breakeven_reconciler.py)
 - **Top-Level Functions**:
@@ -12217,6 +12242,7 @@
     - `get_plan() -> Dict[str, Any]`
     - `summary_text() -> str`
     - `clear() -> None`
+    - `clear_session(session_id: Optional[str]) -> None` - *Remove any cached SessionPlan for `session_id` without instantiating one.*
 
 ### Folder: `src/monika/application/plugins` <a id="folder-srcmonikaapplicationplugins"></a>
 
@@ -14539,6 +14565,9 @@
 #### `__init__.py` - *MT5 broker package: modular connection, market data, and execution submodules.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/__init__.py`](src/monika/infrastructure/brokers/mt5/__init__.py)
 
+#### `_history_helpers.py` - *Pure MT5 deal/order dict normalizers and server-time offset conversion helpers.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_history_helpers.py`](src/monika/infrastructure/brokers/mt5/_history_helpers.py)
+
 #### `_market_data_ticks_dom.py` - *OHLCV batch sync, live quote, margin calculation, sub-second tick poller, and DOM helpers for MT5MarketDataComponent.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_market_data_ticks_dom.py`](src/monika/infrastructure/brokers/mt5/_market_data_ticks_dom.py)
 - **Top-Level Functions**:
@@ -15787,6 +15816,12 @@
   - `upgrade() -> None`
   - `downgrade() -> None`
 
+#### `0003_position_exit_columns.py` - *Add exit_price, exit_reason, and accounting_status columns to positions.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0003_position_exit_columns.py`](src/monika/infrastructure/database/migrations/versions/0003_position_exit_columns.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`
+  - `downgrade() -> None`
+
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
 #### `__init__.py` - *Monika Database Repositories.*
@@ -15801,6 +15836,7 @@
   - `async list_session_message_rows(session: Any) -> list[SessionMessageRecord]`: Return newest-first active messages for `session_id` from `agent_session_messages`.
   - `async list_session_tool_digest_rows(session: Any) -> list[SessionToolDigest]`: Return newest-first compact tool digests for `session_id`.
   - `async purge_session_ledger_rows(session: Any) -> int`: Delete session messages, tool digests, and parent session row for `session_id`.
+  - `legacy_telegram_keys(user_id: str) -> list[str]`: Return [user_id] plus raw DM user ID when `user_id` uses `dm:<uid>:<role>` scoping.
   - `async search_sessions_portable(session: Any) -> list[SessionSearchHit]`: Portable PostgreSQL 16 + SQLite cross-session search with BM25/recency rerank and legacy fallback.
 
 #### `_analysis_macro_queries.py` - *SMC, macro, fundamental brief, news, and position query helpers for SqlAlchemyAnalysisDataRepository.*
@@ -18914,6 +18950,7 @@
   - `format_pending_action_card(pending: Any) -> Dict[str, Any]`: Normalize PendingAction attributes into renderer card dictionary.
   - `async receive_filtered_approval_reply(ws: Any) -> Dict[str, Any]`: Receive WS frames until an approval reply/error/complete arrives (ignoring heartbeats).
   - `async submit_approval_decision(session: Any, payload: Dict[str, Any], is_ws_alive_fn: Any) -> None`: Submit HITL approval decision to daemon WebSocket or local ChatAgent.
+  - `async reset_ws_chat_session(ws: Any) -> Tuple[bool, int, str]`: Send reset_session over WebSocket and await session_reset or error frame.
 
 #### `session_local.py` - *Local ChatAgent Execution Helper for Monika Interactive CLI Session.*
 - **Path**: [`src/monika/interfaces/cli/chat/session_local.py`](src/monika/interfaces/cli/chat/session_local.py)
@@ -20148,6 +20185,8 @@
   - `async check_authorized_and_admin(bot: Any, update: Any) -> bool`: Enforce whitelist check (silent drop) BEFORE admin check (explicit deny).
   - `chunk_html_for_bot(bot: Any, html_text: str, max_len: int) -> list[str]`: Split Telegram HTML via bot._chunk_text while tolerating legacy 1-arg test doubles.
   - `authorized_admin_only(fn: Callable[..., Any]) -> Callable[..., Any]`: Decorator enforcing _is_authorized (silent drop) before _is_admin on Telegram handlers.
+  - `async resolve_telegram_chat_scope(bot: Any, update: Any) -> tuple[Optional[str], str, int, int, bool]`: Resolve (topic_session, db_session_key, user_id, chat_id, is_admin_user) for Telegram updates.
+  - `lookup_cached_chat_agent(bot: Any) -> Optional[Any]`: Look up an active cached ChatAgent matching a resolved Telegram scope.
 
 #### `lifecycle.py` - *Telegram Bot Application Builder, Polling Loop, and Network Recovery Lifecycle Controller.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/lifecycle.py`](src/monika/interfaces/telegram/controllers/lifecycle.py)

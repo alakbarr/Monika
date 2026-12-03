@@ -147,7 +147,7 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
     async def purge_conversation_messages(self, *, tx: object, user_id: str) -> int:
         session: Any = tx
         conv_cls = models_mod.TelegramConversation
-        stmt = delete(conv_cls).where(conv_cls.telegram_user_id == type_coerce(user_id, String))
+        stmt = delete(conv_cls).where(conv_cls.telegram_user_id.in_(_session_repo.legacy_telegram_keys(user_id)))
         res = await session.execute(stmt)
         deleted_count = int(getattr(res, "rowcount", 0) or 0)
         try:

@@ -146,6 +146,7 @@ class ChatReplSession:
             api_url=self.api_url,
             api_key=self.api_key,
             session_id=self.session_id,
+            reset_callback=self._handle_reset_session,
         )
 
         # Connection & Engine states
@@ -405,6 +406,45 @@ class ChatReplSession:
         from monika.interfaces.cli.chat.session_artifacts import submit_approval_decision
 
         await submit_approval_decision(self, payload, _is_ws_alive)
+
+    async def _handle_reset_session(self) -> None:
+        """Reset conversation history and in-memory state across WebSocket or local engine."""
+        from monika.interfaces.cli.chat.session_artifacts import reset_ws_chat_session
+
+        self.history.clear()
+        self.pending_action_id = None
+        self.renderer.console.clear()
+
+        if self.ws is not None and _is_ws_alive(self.ws):
+            ok, deleted, err_msg = await reset_ws_chat_session(self.ws)
+            if self.local_agent is not None and hasattr(self.local_agent, "reset_state"):
+                self.local_agent.reset_state()
+            if ok:
+                self.renderer.render_notice(
+                    f"Conversation session reset. {deleted} message(s) cleared from memory.",
+                    level="success",
+                )
+                return
+            if "forbidden" in err_msg.lower():
+                self.renderer.render_notice(err_msg, level="error")
+                return
+            logger.debug(f"[ChatReplSession] WS reset failed, falling back locally: {err_msg}")
+
+        try:
+            if self.local_agent is not None:
+                deleted = await self.local_agent.reset(self.session_id)
+            else:
+                from monika.application.agent.chat_agent import ChatAgent
+
+                agent = ChatAgent(settings=load_settings(), user_id=self.session_id, interface="cli")
+                deleted = await agent.reset(self.session_id)
+            self.renderer.render_notice(
+                f"Conversation session reset. {deleted} message(s) cleared from memory.",
+                level="success",
+            )
+        except Exception as err:
+            logger.debug(f"[ChatReplSession] Reset session failed: {err}")
+            self.renderer.render_notice("Conversation session reset (display cleared).", level="info")
 
     async def _teardown(self) -> None:
         """Cleanly close active sessions and network sockets."""

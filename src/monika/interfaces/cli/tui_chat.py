@@ -124,8 +124,8 @@ class ChatScreen(Screen):
         transcript = self.query_one("#transcript", RichLog)
         transcript.write(f"[bold {t.accent}]\\[ STATUS ][/] Monika Interactive Trading Desk Ready")
         transcript.write(
-            f"[dim {t.muted}]Instructions: Enter analytical inquiries or execution directives. Use [bold {t.text}]/allow[/] or [bold {t.text}]/deny[/] "
-            f"for HITL order authorization. Press [bold {t.text}]ESC[/] to return.[/]\n"
+            f"[dim {t.muted}]Instructions: Enter analytical inquiries or execution directives. Use [bold {t.text}]/allow[/], [bold {t.text}]/deny[/], "
+            f"or [bold {t.text}]/reset[/]. Press [bold {t.text}]ESC[/] to return.[/]\n"
         )
 
         # Attempt WS connection
@@ -213,6 +213,37 @@ class ChatScreen(Screen):
         transcript.clear()
         transcript.write("[dim]Transcript cleared.[/]\n")
 
+    async def _handle_reset_session(self) -> None:
+        """Reset conversation history and in-memory state via WS or local engine."""
+        from monika.interfaces.cli.chat.session_artifacts import reset_ws_chat_session
+
+        transcript = self.query_one("#transcript", RichLog)
+        transcript.clear()
+        self._pending_action_id = None
+
+        if (self._is_ws_healthy() or await self._ensure_ws()) and self._ws is not None:
+            ok, deleted, err_msg = await reset_ws_chat_session(self._ws)
+            if self._local_agent is not None and hasattr(self._local_agent, "reset_state"):
+                self._local_agent.reset_state()
+            if ok:
+                transcript.write(f"[dim green]\\[OK] Conversation session reset ({deleted} message(s) cleared).[/]\n")
+                return
+            if "forbidden" in err_msg.lower():
+                transcript.write(f"[bold red]\\[ERROR] {escape(err_msg)}[/]\n")
+                return
+            logger.debug(f"[TUI Chat] WS reset failed, falling back locally: {err_msg}")
+
+        try:
+            if self._local_agent is None:
+                from monika.application.agent.chat_agent import ChatAgent
+
+                self._local_agent = ChatAgent(settings=load_settings(), user_id=self.session_id, interface="cli")
+            deleted = await self._local_agent.reset(self.session_id)
+            transcript.write(f"[dim green]\\[OK] Conversation session reset ({deleted} message(s) cleared).[/]\n")
+        except Exception as err:
+            logger.debug(f"[TUI Chat] Local reset failed: {err}")
+            transcript.write("[dim]Transcript cleared.[/]\n")
+
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle user input in chat screen with crash-proof guard."""
         text = event.value.strip()
@@ -221,6 +252,10 @@ class ChatScreen(Screen):
             return
 
         transcript = self.query_one("#transcript", RichLog)
+        if text.lower() in ("/reset", "/new"):
+            await self._handle_reset_session()
+            return
+
         transcript.write(f"[bold green]You:[/] {escape(text)}")
 
         # Check for approval shortcuts

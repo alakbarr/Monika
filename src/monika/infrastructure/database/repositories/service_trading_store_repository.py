@@ -25,6 +25,7 @@ from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.cost_tracker import CostTracker
 from monika.infrastructure.database.models import (
     ActivityLog,
+    AgentSessionMessage,
     AssetAnalysis,
     DecisionReflection,
     EconomicCalendar,
@@ -40,6 +41,7 @@ from monika.infrastructure.database.models import (
     UserMarketIntel,
     VIXData,
 )
+from monika.infrastructure.database.repositories import _agent_chat_session_repo as _session_repo
 from monika.infrastructure.database.repositories.activity_log_repository import ActivityLogRepository
 from monika.infrastructure.database.repositories.position_repository import PositionRepository
 from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
@@ -258,12 +260,33 @@ class SqlAlchemyServiceTradingStoreRepository:
         return analysis
 
     async def export_user_chat(self, user_id: str, limit: int) -> list[dict[str, str]]:
+        sid = str(user_id or "default")[:64]
         async with db_mod.get_session() as session:
+            ledger_rows = (
+                (
+                    await session.execute(
+                        select(AgentSessionMessage)
+                        .where(
+                            AgentSessionMessage.session_id == sid,
+                            AgentSessionMessage.active == 1,
+                            AgentSessionMessage.role != "tool",
+                        )
+                        .order_by(AgentSessionMessage.id.desc())
+                        .limit(limit)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if ledger_rows:
+                return [{"role": str(r.role), "content": str(r.content)} for r in reversed(ledger_rows)]
+
+            legacy_keys = _session_repo.legacy_telegram_keys(user_id)
             rows = (
                 (
                     await session.execute(
                         select(TelegramConversation)
-                        .where(TelegramConversation.telegram_user_id == user_id)
+                        .where(TelegramConversation.telegram_user_id.in_(legacy_keys))
                         .order_by(TelegramConversation.timestamp.desc())
                         .limit(limit)
                     )
@@ -274,12 +297,36 @@ class SqlAlchemyServiceTradingStoreRepository:
         return [{"role": str(r.role), "content": str(r.message)} for r in reversed(rows)]
 
     async def delete_recent_user_chat_messages(self, user_id: str, *, limit: int = 2) -> int:
+        sid = str(user_id or "default")[:64]
         async with db_mod.get_session() as session:
+            ledger_recent = (
+                (
+                    await session.execute(
+                        select(AgentSessionMessage)
+                        .where(
+                            AgentSessionMessage.session_id == sid,
+                            AgentSessionMessage.active == 1,
+                            AgentSessionMessage.role != "tool",
+                        )
+                        .order_by(AgentSessionMessage.id.desc())
+                        .limit(limit)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if ledger_recent:
+                ids_to_del = [r.id for r in ledger_recent]
+                await session.execute(sql_delete(AgentSessionMessage).where(AgentSessionMessage.id.in_(ids_to_del)))
+                await session.commit()
+                return len(ids_to_del)
+
+            legacy_keys = _session_repo.legacy_telegram_keys(user_id)
             recent = (
                 (
                     await session.execute(
                         select(TelegramConversation)
-                        .where(TelegramConversation.telegram_user_id == user_id)
+                        .where(TelegramConversation.telegram_user_id.in_(legacy_keys))
                         .order_by(TelegramConversation.timestamp.desc())
                         .limit(limit)
                     )

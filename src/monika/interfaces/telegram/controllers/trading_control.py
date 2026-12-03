@@ -15,10 +15,23 @@ from telegram.ext import ContextTypes
 
 from monika.interfaces.telegram.controllers.common import (
     authorized_admin_only,
+    lookup_cached_chat_agent,
+    resolve_telegram_chat_scope,
     store_nonce,
 )
 
 logger = logging.getLogger(__name__)
+
+
+async def _resolve_session_agent(bot: Any, update: Update) -> Any:
+    topic_session, db_session_key, user_id, _chat_id, is_admin_user = await resolve_telegram_chat_scope(bot, update)
+    return lookup_cached_chat_agent(
+        bot,
+        topic_session=topic_session,
+        db_session_key=db_session_key,
+        user_id=user_id,
+        is_admin_user=is_admin_user,
+    )
 
 
 async def cmd_interrupt(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -26,16 +39,7 @@ async def cmd_interrupt(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         return
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
-    user_id = update.effective_user.id if update.effective_user else 0
-    chat_id = update.effective_chat.id if update.effective_chat else user_id
-    thread_id = getattr(update.message, "message_thread_id", None)
-    agent = None
-    if isinstance(thread_id, int) and hasattr(bot, "topic_manager") and bot.topic_manager:
-        topic_session = await bot.topic_manager.get_session_for_topic(chat_id, thread_id)
-        if topic_session:
-            agent = bot._chat_agents.get(topic_session)
-    if not agent:
-        agent = bot._chat_agents.get(user_id)
+    agent = await _resolve_session_agent(bot, update)
 
     if agent:
         redirect_msg = " ".join(ctx.args) if ctx.args else "Turn interrupted by user"
@@ -53,16 +57,7 @@ async def cmd_resume_proposals(bot: Any, update: Update, ctx: ContextTypes.DEFAU
         return
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
-    user_id = update.effective_user.id if update.effective_user else 0
-    chat_id = update.effective_chat.id if update.effective_chat else user_id
-    thread_id = getattr(update.message, "message_thread_id", None)
-    agent = None
-    if isinstance(thread_id, int) and hasattr(bot, "topic_manager") and bot.topic_manager:
-        topic_session = await bot.topic_manager.get_session_for_topic(chat_id, thread_id)
-        if topic_session:
-            agent = bot._chat_agents.get(topic_session)
-    if not agent:
-        agent = bot._chat_agents.get(user_id)
+    agent = await _resolve_session_agent(bot, update)
 
     if agent:
         res = agent.resume_proposals()

@@ -23,6 +23,28 @@ const newMessageId = (): string => {
   return `msg-${Date.now()}-${fallbackMessageSeq}`;
 };
 
+const SESSION_STORAGE_KEY = 'monika.agentChat.sessionId';
+
+const readStoredSessionId = (): string | null => {
+  try {
+    return window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredSessionId = (sid: string | null): void => {
+  try {
+    if (sid) {
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, sid);
+    } else {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore restricted storage
+  }
+};
+
 const DEFAULT_WELCOME: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
@@ -45,8 +67,11 @@ export function useAgentChatWs() {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [activeToolEvents, setActiveToolEvents] = useState<ChatToolEvent[]>([]);
   const [tierModels, setTierModels] = useState<Record<string, string>>({});
+  const [sessionId, setSessionId] = useState<string | null>(() => readStoredSessionId());
 
   const socketRef = useRef<WebSocket | null>(null);
+  const sessionIdRef = useRef<string | null>(sessionId);
+  const hydratedSessionRef = useRef<string | null>(null);
   const lastSeqRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const reconnectAttemptsRef = useRef<number>(0);
@@ -79,6 +104,7 @@ export function useAgentChatWs() {
     const host = location.host;
     const queryParts: string[] = [];
     if (lastSeqRef.current > 0) queryParts.push(`since_seq=${lastSeqRef.current}`);
+    if (sessionIdRef.current) queryParts.push(`session_id=${encodeURIComponent(sessionIdRef.current)}`);
     if (authParam) queryParts.push(authParam.replace(/^\?/, ''));
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
     const url = `${protocol}//${host}/ws/agent-chat${queryString}`;
@@ -122,6 +148,35 @@ export function useAgentChatWs() {
           case 'connection_established':
             if (data.tier_models && typeof data.tier_models === 'object') {
               setTierModels(data.tier_models);
+            }
+            if (typeof data.session_id === 'string' && data.session_id.trim()) {
+              const resolvedSid = data.session_id.trim();
+              const shouldHydrate =
+                sessionIdRef.current === resolvedSid && hydratedSessionRef.current !== resolvedSid;
+              sessionIdRef.current = resolvedSid;
+              hydratedSessionRef.current = resolvedSid;
+              setSessionId(resolvedSid);
+              writeStoredSessionId(resolvedSid);
+              if (shouldHydrate) {
+                api
+                  .sessionMessages(resolvedSid, 50)
+                  .then((rows) => {
+                    if (!isMountedRef.current || sessionIdRef.current !== resolvedSid) return;
+                    if (Array.isArray(rows) && rows.length > 0) {
+                      setMessages((prev) =>
+                        prev.length === 1 && prev[0].id === 'welcome'
+                          ? rows.map((r, idx) => ({
+                              id: `hist-${resolvedSid}-${idx}`,
+                              role: r.role === 'user' ? 'user' : 'assistant',
+                              text: r.message,
+                              timestamp: r.timestamp ?? new Date().toISOString(),
+                            }))
+                          : prev,
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }
             }
             break;
 
@@ -332,6 +387,12 @@ export function useAgentChatWs() {
       setWsConnected(false);
       setIsProcessing(false);
       reconnectAttemptsRef.current += 1;
+      if (ev.code === 1008 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        hydratedSessionRef.current = null;
+        setSessionId(null);
+        writeStoredSessionId(null);
+      }
       if (ev.code === 1008 && reconnectAttemptsRef.current >= 5) {
         return;
       }
@@ -424,9 +485,22 @@ export function useAgentChatWs() {
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send(JSON.stringify({ type: 'reset_session' }));
     }
-    setMessages([DEFAULT_WELCOME]);
-    setActiveToolEvents([]);
   }, []);
+
+  const startNewSession = useCallback(() => {
+    clearTimeout(reconnectTimerRef.current);
+    if (pingTimerRef.current) clearInterval(pingTimerRef.current);
+    reconnectAttemptsRef.current = 0;
+    lastSeqRef.current = 0;
+    sessionIdRef.current = null;
+    hydratedSessionRef.current = null;
+    setSessionId(null);
+    writeStoredSessionId(null);
+    setIsProcessing(false);
+    setActiveToolEvents([]);
+    setMessages([DEFAULT_WELCOME]);
+    void connect();
+  }, [connect]);
 
   return {
     messages,
@@ -434,9 +508,11 @@ export function useAgentChatWs() {
     isProcessing,
     activeToolEvents,
     tierModels,
+    sessionId,
     sendMessage,
     interrupt,
     respondApproval,
     clearMessages,
+    startNewSession,
   };
 }

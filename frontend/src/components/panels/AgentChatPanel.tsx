@@ -16,10 +16,12 @@ export const AgentChatPanel: React.FC = () => {
     isProcessing,
     activeToolEvents,
     tierModels,
+    sessionId,
     sendMessage,
     interrupt,
     respondApproval,
     clearMessages,
+    startNewSession,
   } = useAgentChatWs();
 
   const [inputText, setInputText] = useState<string>('');
@@ -105,13 +107,31 @@ export const AgentChatPanel: React.FC = () => {
             )}
           </div>
           <Badge variant={isOperatorOrAdmin ? 'active' : 'neutral'}>{(userRole || 'VIEWER').toUpperCase()}</Badge>
-          <button type="button" onClick={clearMessages} title="Clear console transcript" className="editorial-btn editorial-btn--ghost" style={{ padding: '4px 10px' }}>CLEAR</button>
+          <button
+            type="button"
+            onClick={startNewSession}
+            title="Start a new chat session (keeps previous history)"
+            className="editorial-btn editorial-btn--ghost"
+            style={{ padding: '4px 10px' }}
+          >
+            NEW SESSION
+          </button>
+          <button
+            type="button"
+            onClick={clearMessages}
+            disabled={!isOperatorOrAdmin || !wsConnected || isProcessing}
+            title={isOperatorOrAdmin ? 'Clear & reset active session history' : 'Requires Operator or Admin role to reset session'}
+            className="editorial-btn editorial-btn--ghost"
+            style={{ padding: '4px 10px' }}
+          >
+            CLEAR
+          </button>
         </div>
       </div>
 
       <div style={{ padding: '5px 16px', background: 'var(--color-paper)', borderBottom: '1px solid var(--color-rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', fontFamily: 'var(--font-precision)', color: 'var(--color-ink-muted)', letterSpacing: '0.08em', userSelect: 'none' }}>
         <span>PROTOCOL: WS/JSON-RPC · FULL DUPLEX</span>
-        <span>CHANNEL: AI-DISPATCH-MAIN · SESSION: {(userRole || 'VIEWER').toUpperCase()}</span>
+        <span>CHANNEL: AI-DISPATCH-MAIN · SESSION: {sessionId || (userRole || 'VIEWER').toUpperCase()}</span>
       </div>
 
       <div className="telegraph-viewport" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', padding: '18px' }}>

@@ -28,6 +28,7 @@ describe('useAgentChatWs', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     MockChatWebSocket.instances = [];
+    window.sessionStorage.clear();
     vi.stubGlobal('WebSocket', MockChatWebSocket as unknown as typeof WebSocket);
     clearStoredToken();
   });
@@ -36,6 +37,7 @@ describe('useAgentChatWs', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    window.sessionStorage.clear();
     clearStoredToken();
   });
 
@@ -364,5 +366,169 @@ describe('useAgentChatWs', () => {
         value: originalLocation,
       });
     }
+  });
+
+  it('persists session_id across reconnects, hydrates reload history, clears on 1008, and starts new session', async () => {
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'chat-tkt-sess', role: 'admin' } as never);
+    const sessionMsgsSpy = vi
+      .spyOn(api, 'sessionMessages')
+      .mockResolvedValueOnce([
+        { id: 1, session_id: 'dash:admin:1122aabb', role: 'user', message: 'cek XAUUSD', timestamp: '2026-12-03T10:00:00Z' },
+        { id: 2, session_id: 'dash:admin:1122aabb', role: 'assistant', message: 'XAUUSD bullish', timestamp: null },
+      ] as never);
+
+    // Storage failure fallback on initial read/write
+    const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('blocked');
+    });
+    const { result, unmount } = renderHook(() => useAgentChatWs());
+    getSpy.mockRestore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const ws0 = MockChatWebSocket.instances[0];
+    expect(ws0.url).not.toContain('session_id=');
+
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('quota');
+    });
+    act(() => {
+      ws0.onopen?.();
+      ws0.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: '   ' }) });
+      ws0.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:1122aabb' }) });
+    });
+    setSpy.mockRestore();
+    expect(result.current.sessionId).toBe('dash:admin:1122aabb');
+    expect(sessionMsgsSpy).not.toHaveBeenCalled();
+
+    // Reconnect keeps same session_id in query string
+    act(() => {
+      ws0.onclose?.({ code: 1006 });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(MockChatWebSocket.instances[1].url).toContain('session_id=dash%3Aadmin%3A1122aabb');
+    unmount();
+
+    // Fresh mount with persisted session_id hydrates history from REST
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:1122aabb');
+    const { result: reloaded, unmount: unmountReloaded } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsReload = MockChatWebSocket.instances[2];
+    expect(wsReload.url).toContain('session_id=dash%3Aadmin%3A1122aabb');
+    await act(async () => {
+      wsReload.onopen?.();
+      wsReload.onmessage?.({
+        data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:1122aabb' }),
+      });
+      await Promise.resolve();
+    });
+    expect(sessionMsgsSpy).toHaveBeenCalledWith('dash:admin:1122aabb', 50);
+    expect(reloaded.current.messages.map((m) => m.text)).toEqual(['cek XAUUSD', 'XAUUSD bullish']);
+
+    // startNewSession clears sessionStorage and connects without ?session_id=
+    act(() => {
+      reloaded.current.startNewSession();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(reloaded.current.sessionId).toBeNull();
+    expect(window.sessionStorage.getItem('monika.agentChat.sessionId')).toBeNull();
+    const wsNew = MockChatWebSocket.instances[3];
+    expect(wsNew.url).not.toContain('session_id=');
+    expect(reloaded.current.messages[0].id).toBe('welcome');
+
+    // Hydrate guard when user already dispatched a message before sessionMessages resolves + empty + rejected + unmounted
+    unmountReloaded();
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:guard');
+    let resolveLate!: (rows: unknown[]) => void;
+    sessionMsgsSpy.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveLate = res;
+        }) as never,
+    );
+    const { result: guarded, unmount: unmountGuarded } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsGuard = MockChatWebSocket.instances[4];
+    act(() => {
+      wsGuard.onopen?.();
+      wsGuard.onmessage?.({
+        data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:guard' }),
+      });
+      guarded.current.sendMessage('msg before hydrate');
+    });
+    await act(async () => {
+      resolveLate([{ id: 9, session_id: 'dash:admin:guard', role: 'user', message: 'old', timestamp: '2026-01-01' }]);
+      await Promise.resolve();
+    });
+    expect(guarded.current.messages.some((m) => m.text === 'msg before hydrate')).toBe(true);
+    expect(guarded.current.messages.some((m) => m.text === 'old')).toBe(false);
+
+    // 1008 clears stored session_id
+    act(() => {
+      wsGuard.onclose?.({ code: 1008 });
+    });
+    expect(guarded.current.sessionId).toBeNull();
+    expect(window.sessionStorage.getItem('monika.agentChat.sessionId')).toBeNull();
+    unmountGuarded();
+
+    // Empty rows + rejected sessionMessages + unmount before resolve
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:err');
+    sessionMsgsSpy.mockResolvedValueOnce([] as never);
+    const { unmount: uEmpty } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsEmpty = MockChatWebSocket.instances[5];
+    await act(async () => {
+      wsEmpty.onopen?.();
+      wsEmpty.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:err' }) });
+      await Promise.resolve();
+    });
+    uEmpty();
+
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:rej');
+    sessionMsgsSpy.mockRejectedValueOnce(new Error('network'));
+    const { unmount: uRej } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsRej = MockChatWebSocket.instances[6];
+    await act(async () => {
+      wsRej.onopen?.();
+      wsRej.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:rej' }) });
+      await Promise.resolve();
+    });
+    uRej();
+
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:late');
+    let resolveUnmounted!: (rows: unknown[]) => void;
+    sessionMsgsSpy.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveUnmounted = res;
+        }) as never,
+    );
+    const { unmount: uLate } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsLate = MockChatWebSocket.instances[7];
+    act(() => {
+      wsLate.onopen?.();
+      wsLate.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:late' }) });
+    });
+    uLate();
+    await act(async () => {
+      resolveUnmounted([]);
+      await Promise.resolve();
+    });
   });
 });

@@ -100,3 +100,10 @@ class SessionPlan:
             if self.session_id in self._store:
                 self._store.pop(self.session_id, None)
         logger.info(f"[SessionPlan] Cleared session plan: {self.session_id}")
+
+    @classmethod
+    def clear_session(cls, session_id: Optional[str]) -> None:
+        """Remove any cached SessionPlan for `session_id` without instantiating one."""
+        sid = session_id or "default"
+        with cls._lock:
+            cls._store.pop(sid, None)

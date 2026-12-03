@@ -180,3 +180,51 @@ def authorized_admin_only(fn: Callable[..., Any]) -> Callable[..., Any]:
         return await fn(bot, update, ctx)
 
     return _wrapper
+
+
+async def resolve_telegram_chat_scope(
+    bot: Any,
+    update: Any,
+    *,
+    create_topic_if_missing: bool = False,
+) -> tuple[Optional[str], str, int, int, bool]:
+    """Resolve (topic_session, db_session_key, user_id, chat_id, is_admin_user) for Telegram updates."""
+    eff_user = getattr(update, "effective_user", None)
+    eff_chat = getattr(update, "effective_chat", None)
+    msg = getattr(update, "message", None)
+    user_id = int(eff_user.id) if eff_user is not None else 0
+    chat_id = int(eff_chat.id) if eff_chat is not None else user_id
+    thread_id = getattr(msg, "message_thread_id", None) if msg is not None else None
+    is_admin_fn = getattr(bot, "_is_admin", None)
+    is_admin_user = bool(is_admin_fn(update)) if callable(is_admin_fn) else False
+    role_flag = 1 if is_admin_user else 0
+
+    topic_session: Optional[str] = None
+    topic_mgr = getattr(bot, "topic_manager", None)
+    if isinstance(thread_id, int) and topic_mgr is not None:
+        topic_session = await topic_mgr.get_session_for_topic(chat_id, thread_id)
+        if not topic_session and create_topic_if_missing:
+            topic_session = await topic_mgr.create_topic_session(chat_id, thread_id, topic_name=f"Topic-{thread_id}")
+        db_session_key = topic_session or f"tg_topic_{chat_id}_{thread_id}"
+    else:
+        db_session_key = f"dm:{user_id}:{role_flag}"
+    return topic_session, db_session_key, user_id, chat_id, is_admin_user
+
+
+def lookup_cached_chat_agent(
+    bot: Any,
+    *,
+    topic_session: Optional[str],
+    db_session_key: str,
+    user_id: int,
+    is_admin_user: bool,
+) -> Optional[Any]:
+    """Look up an active cached ChatAgent matching a resolved Telegram scope."""
+    agents = getattr(bot, "_chat_agents", None)
+    if not isinstance(agents, dict):
+        return None
+    role_flag = 1 if is_admin_user else 0
+    if topic_session is not None or db_session_key.startswith("tg_topic_"):
+        scope = topic_session or db_session_key
+        return agents.get(f"{scope}:{user_id}:{role_flag}") or agents.get(scope)
+    return agents.get(f"dm:{user_id}:{role_flag}") or agents.get(user_id) or agents.get(str(user_id))

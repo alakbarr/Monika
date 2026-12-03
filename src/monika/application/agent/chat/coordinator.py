@@ -197,6 +197,11 @@ class ChatAgent(
         self._active_session_model = None
         self._last_intent_decision = None
         self._domain_role_clients.clear()
+        self._turn_pending_actions.clear()
+        self._last_turn_extra_pendings.clear()
+        self._last_turn_context.clear()
+        self._active_turn_session_key = None
+        self._interrupt_message = None
 
     @staticmethod
     def resolve_domain_task_role(domain_or_intent: str, *, plan_mode: bool = False) -> str:

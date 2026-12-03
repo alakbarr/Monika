@@ -121,7 +121,8 @@ class WorkingScratchpad:
     def clear(cls, symbol: Optional[str] = None) -> None:
         """Clears scratchpad for a symbol or all symbols."""
         if symbol:
-            sym_clean = symbol.strip().upper().replace("/", "")
+            store_key, sym_clean = cls._resolve_key(symbol)
+            cls._global_store.pop(store_key, None)
             cls._global_store.pop(sym_clean, None)
         else:
             cls._global_store.clear()

@@ -23,7 +23,11 @@ from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.core.streaming.streaming_lease import keepalive_stream_lease
 from monika.interfaces.telegram.command_router import CommandRouter
-from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, track_task
+from monika.interfaces.telegram.controllers.common import (
+    chunk_html_for_bot,
+    resolve_telegram_chat_scope,
+    track_task,
+)
 from monika.interfaces.telegram.controllers.media_vision import (
     _extract_pdf_pages_sync,
     handle_document_message,
@@ -54,7 +58,7 @@ class MediaController:
                 return existing_scope
             agent_key: Any = f"{session_scope}:{user_id}:{1 if is_admin_user else 0}"
         else:
-            existing_dm = bot._chat_agents.get(user_id)
+            existing_dm = bot._chat_agents.get(user_id) or bot._chat_agents.get(str(user_id))
             if existing_dm is not None and (
                 hasattr(existing_dm, "_mock_children")
                 or bool(getattr(existing_dm, "is_admin", is_admin_user)) == bool(is_admin_user)
@@ -163,14 +167,10 @@ class MediaController:
         ]:
             del bot._chat_agents[uid]
 
+        session_id, _db_key, user_id, chat_id, is_admin_user = await resolve_telegram_chat_scope(
+            bot, update, create_topic_if_missing=True
+        )
         thread_id = getattr(update.message, "message_thread_id", None)
-        session_id = None
-        if isinstance(thread_id, int) and hasattr(bot, "topic_manager") and bot.topic_manager:
-            session_id = await bot.topic_manager.get_session_for_topic(chat_id, thread_id)
-            if not session_id:
-                session_id = await bot.topic_manager.create_topic_session(
-                    chat_id, thread_id, topic_name=f"Topic-{thread_id}"
-                )
 
         canonical_lease_key = build_session_key(
             SessionSource(
@@ -190,7 +190,6 @@ class MediaController:
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-        is_admin_user = bot._is_admin(update)
         agent = MediaController.get_isolated_chat_agent(
             bot, user_id=user_id, session_scope=session_id, is_admin_user=is_admin_user
         )

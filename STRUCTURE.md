@@ -417,6 +417,7 @@ Monika/
 │       │   │   │   │   │   └── technicals.py
 │       │   │   │   │   ├── trade_intel/
 │       │   │   │   │   │   ├── __init__.py
+│       │   │   │   │   │   ├── _performance_helpers.py
 │       │   │   │   │   │   ├── base.py
 │       │   │   │   │   │   ├── debate.py
 │       │   │   │   │   │   ├── operations.py
@@ -714,6 +715,7 @@ Monika/
 │       │   │   │   │   └── tranche_executor.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _emergency_kill_helpers.py
+│       │   │   │   ├── _emergency_paper_close.py
 │       │   │   │   ├── _position_breakeven_reconciler.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── emergency_manager.py
@@ -1647,6 +1649,7 @@ Monika/
 │       │   │   │   └── watchdog.py
 │       │   │   ├── mt5/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _history_helpers.py
 │       │   │   │   ├── _market_data_ticks_dom.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── broker_time.py
@@ -1787,6 +1790,7 @@ Monika/
 │       │   │   │   ├── versions/
 │       │   │   │   │   ├── 0001_initial_schema.py
 │       │   │   │   │   ├── 0002_scraper_perf_indexes.py
+│       │   │   │   │   ├── 0003_position_exit_columns.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -3379,6 +3383,7 @@ Monika/
 │   │   │   │   └── test_validation_full_coverage.py
 │   │   │   ├── test_bulkhead_isolation.py
 │   │   │   ├── test_data_integrity_app_remediation.py
+│   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
 │   │   │   ├── test_root_wiring_full_coverage.py
 │   │   │   ├── test_wave0_cold_start_and_caching.py
@@ -3573,6 +3578,7 @@ Monika/
 │   │   │       ├── test_multi_asset_sizing_evt_hardening.py
 │   │   │       ├── test_pillar1_5_parity_isolation_regressions.py
 │   │   │       ├── test_portfolio_correlation_gate.py
+│   │   │       ├── test_position_math_reconciliation_hypothesis.py
 │   │   │       ├── test_position_sizing.py
 │   │   │       ├── test_property_sizing_hypothesis.py
 │   │   │       ├── test_risk_gate.py
@@ -3718,6 +3724,7 @@ Monika/
 │   │   │   │   ├── test_partial_fill_and_slippage.py
 │   │   │   │   ├── test_per_asset_stage.py
 │   │   │   │   ├── test_point_in_time_full_mode.py
+│   │   │   │   ├── test_position_exit_columns_migration.py
 │   │   │   │   ├── test_postgres_savepoint_isolation.py
 │   │   │   │   ├── test_real_concurrency_locking.py
 │   │   │   │   ├── test_reflector_alpha.py
@@ -4077,6 +4084,7 @@ Monika/
 │   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
 │   │   ├── gemini_decision_qps_burst_hardening.md
+│   │   ├── hitl_lifecycle_mt5_read_and_pnl_integrity.md
 │   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── hybrid_profitability_architecture.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
@@ -4203,4 +4211,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3728
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3736

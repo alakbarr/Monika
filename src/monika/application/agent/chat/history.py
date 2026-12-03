@@ -130,10 +130,14 @@ class HistoryComponent(_ChatAgentBase):
         try:
             async with get_session() as session:
                 if hard_delete:
-                    deleted_count = await _get_chat_store().purge_conversation_messages(
+                    store = _get_chat_store()
+                    deleted_count = await store.purge_conversation_messages(
                         tx=session,
                         user_id=uid_str,
                     )
+                    if hasattr(store, "delete_pending_action"):
+                        for aid in list(getattr(self, "_pending_actions", {}).keys()):
+                            await store.delete_pending_action(tx=session, action_id=aid)
                     logger.info(f"[ChatAgent] Purged {deleted_count} messages for session '{uid_str}' from database.")
         except Exception as e:
             logger.error(f"[ChatAgent] Failed resetting session '{uid_str}' in database: {e}")
@@ -142,6 +146,13 @@ class HistoryComponent(_ChatAgentBase):
         frozen_cache = getattr(self, "_frozen_memory_snapshots", None)
         if isinstance(frozen_cache, dict):
             frozen_cache.clear()
+
+        from monika.application.analysis.memory.working_scratchpad import WorkingScratchpad
+        from monika.application.planning.session_plan import SessionPlan
+
+        SessionPlan.clear_session(uid_str)
+        scratch_symbol = uid_str.strip().upper().replace("/", "")[:20] or "SESSION"
+        WorkingScratchpad.clear(scratch_symbol)
 
         # Close/reset in SessionDbWal & SessionLifecycle if active
         try:

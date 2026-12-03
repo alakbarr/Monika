@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from rich import box
 from rich.markup import escape
@@ -118,12 +118,14 @@ class ChatCommandRouter:
         api_url: str = "http://127.0.0.1:8000",
         api_key: Optional[str] = None,
         session_id: str = "cli:repl_user",
+        reset_callback: Optional[Callable[[], Awaitable[None]]] = None,
     ):
         self.renderer = renderer
         self.prompt_manager = prompt_manager
         self.api_url = api_url.rstrip("/")
         self.api_key = api_key or os.getenv("DASHBOARD_API_KEY", "")
         self.session_id = session_id
+        self.reset_callback = reset_callback
 
     def _build_headers(self) -> Dict[str, str]:
         """Build authenticated HTTP headers for daemon API calls."""
@@ -292,7 +294,7 @@ class ChatCommandRouter:
             ("/cron", "[list|add|remove]", "View and manage autonomous background cron jobs"),
             ("/export", "[filepath?]", "Export conversation transcript to Markdown or JSON"),
             ("/clear", "None", "Clear terminal screen display"),
-            ("/reset", "None", "Reset conversation history and in-memory session memory"),
+            ("/reset, /new", "None", "Reset conversation history and in-memory session memory"),
             ("/exit, /quit", "None", "Terminate interactive session and disconnect"),
         ]
         for c, a, d in commands_info:
@@ -323,6 +325,10 @@ class ChatCommandRouter:
 
     async def _handle_reset_command(self) -> None:
         """Reset conversation history and in-memory state for current CLI session."""
+        if self.reset_callback is not None:
+            await self.reset_callback()
+            return
+
         from monika.core.config.settings import load_settings
         from monika.application.agent.chat_agent import ChatAgent
 

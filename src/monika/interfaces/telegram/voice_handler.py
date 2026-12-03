@@ -21,7 +21,11 @@ from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html, split_telegram_html
 from monika.interfaces.telegram.command_router import CommandRouter
-from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, track_task
+from monika.interfaces.telegram.controllers.common import (
+    chunk_html_for_bot,
+    resolve_telegram_chat_scope,
+    track_task,
+)
 from monika.interfaces.telegram.voice_transcribe import transcribe_audio_bytes
 
 logger = logging.getLogger("TradingAgent.VoiceHandler")
@@ -142,28 +146,18 @@ class VoiceHandler:
             agent = self.chat_agent
             session_id = None
             if self.bot:
-                thread_id = getattr(update.message, "message_thread_id", None)
-                chat_id = (
-                    update.effective_chat.id
-                    if update.effective_chat
-                    else (update.effective_user.id if update.effective_user else 0)
+                session_id, _db_key, user_id, _chat_id, is_admin_user = await resolve_telegram_chat_scope(
+                    self.bot, update, create_topic_if_missing=True
                 )
-                if isinstance(thread_id, int) and hasattr(self.bot, "topic_manager") and self.bot.topic_manager:
-                    session_id = await self.bot.topic_manager.get_session_for_topic(chat_id, thread_id)
-                    if not session_id:
-                        session_id = await self.bot.topic_manager.create_topic_session(
-                            chat_id, thread_id, topic_name=f"Topic-{thread_id}"
-                        )
-                    agent_key = session_id
-                else:
-                    agent_key = update.effective_user.id if update.effective_user else chat_id
-
                 if hasattr(self.bot, "_chat_agents"):
-                    if agent_key not in self.bot._chat_agents:
-                        from monika.interfaces.telegram.chat_agent import ChatAgent
+                    from monika.interfaces.telegram.controllers.media import MediaController
 
-                        self.bot._chat_agents[agent_key] = ChatAgent(self.bot.settings, agent_key)
-                    agent = self.bot._chat_agents[agent_key]
+                    agent = MediaController.get_isolated_chat_agent(
+                        self.bot,
+                        user_id=user_id,
+                        session_scope=session_id,
+                        is_admin_user=is_admin_user,
+                    )
                 elif hasattr(self.bot, "chat_agent"):
                     agent = self.bot.chat_agent
 

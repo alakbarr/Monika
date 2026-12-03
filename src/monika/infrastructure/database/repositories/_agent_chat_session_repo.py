@@ -211,15 +211,26 @@ async def purge_session_ledger_rows(session: Any, *, session_id: str) -> int:
     rec_cls = models_mod.SessionToolRecord
     sess_cls = models_mod.AgentSession
 
-    existing_id = (
+    existing_msg = (
         (await session.execute(select(msg_cls.id).where(msg_cls.session_id == sid).limit(1))).scalars().first()
     )
-    if not isinstance(existing_id, int):
+    existing_sess = (await session.execute(select(sess_cls.id).where(sess_cls.id == sid).limit(1))).scalars().first()
+    if not isinstance(existing_msg, int) and not isinstance(existing_sess, str):
         return 0
     res_msg = await session.execute(delete(msg_cls).where(msg_cls.session_id == sid))
     await session.execute(delete(rec_cls).where(rec_cls.session_id == sid))
     await session.execute(delete(sess_cls).where(sess_cls.id == sid))
     return int(getattr(res_msg, "rowcount", 0) or 0)
+
+
+def legacy_telegram_keys(user_id: str) -> list[str]:
+    """Return [user_id] plus raw DM user ID when `user_id` uses `dm:<uid>:<role>` scoping."""
+    keys = [user_id]
+    if user_id.startswith("dm:"):
+        raw_uid = user_id.split(":")[1]
+        if raw_uid:
+            keys.append(raw_uid)
+    return keys
 
 
 def _tokenize_search_query(query: str) -> list[str]:

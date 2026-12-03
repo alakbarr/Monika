@@ -19,6 +19,7 @@ from telegram.constants import ChatAction
 from telegram.ext import ContextTypes
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.interfaces.telegram.controllers.common import resolve_telegram_chat_scope
 
 logger = logging.getLogger(__name__)
 
@@ -169,14 +170,9 @@ async def handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAU
         await photo_file.download_to_memory(buf)
     image_bytes = buf.getvalue()
 
-    thread_id = getattr(update.message, "message_thread_id", None)
-    session_id = None
-    if isinstance(thread_id, int) and hasattr(bot, "topic_manager") and bot.topic_manager:
-        session_id = await bot.topic_manager.get_session_for_topic(chat_id, thread_id)
-        if not session_id:
-            session_id = await bot.topic_manager.create_topic_session(
-                chat_id, thread_id, topic_name=f"Topic-{thread_id}"
-            )
+    session_id, _db_key, user_id, _chat_id, is_admin_user = await resolve_telegram_chat_scope(
+        bot, update, create_topic_if_missing=True
+    )
 
     if update.message.chat:
         try:
@@ -186,7 +182,6 @@ async def handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAU
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    is_admin_user = bot._is_admin(update)
     agent = media_ctrl.get_isolated_chat_agent(
         bot, user_id=user_id, session_scope=session_id, is_admin_user=is_admin_user
     )
@@ -298,10 +293,9 @@ async def handle_document_message(bot: Any, update: Update, ctx: ContextTypes.DE
             )
         user_prompt += f'<untrusted_document filename="{safe_doc_name}">\n{sanitized_doc_text}\n</untrusted_document>'
 
-        thread_id = update.message.message_thread_id
-        session_id = f"{chat_id}_{thread_id}" if thread_id else str(chat_id)
-
-        is_admin_user = bot._is_admin(update)
+        session_id, _db_key, user_id, _chat_id, is_admin_user = await resolve_telegram_chat_scope(
+            bot, update, create_topic_if_missing=True
+        )
         agent = media_ctrl.get_isolated_chat_agent(
             bot, user_id=user_id, session_scope=session_id, is_admin_user=is_admin_user
         )
