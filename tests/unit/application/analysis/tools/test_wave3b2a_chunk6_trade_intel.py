@@ -747,11 +747,14 @@ async def test_trade_intel_performance_reporting_and_simulation(
     monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: SimpleNamespace())
     assert orig_perf_rt() is not None
 
-    # Performance handlers
+    # Performance handlers: omitted mode now merges paper+live ('all' per schema default)
     assert (await ti_perf.GetTradeHistoryHandler().execute({}, None))["status"] == "no_session"
     assert (await ti_perf.GetTradeHistoryHandler().execute({"limit": "bad", "days_back": "bad"}, object()))[
         "count"
-    ] == 1
+    ] == 3
+    assert (
+        await ti_perf.GetTradeHistoryHandler().execute({"mode": "paper", "limit": "bad", "days_back": "bad"}, object())
+    )["count"] == 1
     assert (
         await ti_perf.GetTradeHistoryHandler().execute({"mode": "all", "symbol": "EURUSD", "days_back": 7}, object())
     )["count"] == 3

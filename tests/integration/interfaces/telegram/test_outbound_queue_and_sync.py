@@ -266,9 +266,15 @@ async def test_telegram_idle_polling_recovery_observation(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_action_close_batch_contract_synchronization(db_session):
+async def test_action_close_batch_contract_synchronization(db_session, monkeypatch):
     """Verify POST /api/actions/close-batch aligns contract with frontend expectations."""
     import httpx
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    import monika.infrastructure.database.db as database_db
+
+    factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
     env = {"DASHBOARD_API_KEYS": "admin:test_adm_key"}
     transport = httpx.ASGITransport(app=app)
