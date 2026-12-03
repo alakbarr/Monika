@@ -101,7 +101,8 @@ class MediaController:
                         f"Failed to send HTML reply chunk for user {user_id}, falling back to plain text: {e}"
                     )
                     plain_chunk = html.unescape(re.sub(r"<[^>]+>", "", formatted_chunk))
-                    await message.reply_text(plain_chunk)
+                    for p_slice in [plain_chunk[i : i + 4000] for i in range(0, len(plain_chunk), 4000)] or [""]:
+                        await message.reply_text(p_slice)
 
     @staticmethod
     async def send_agent_outputs(bot: Any, update: Any, agent: Any, reply: str, pending: Any, user_id: int) -> None:

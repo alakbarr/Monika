@@ -24,7 +24,7 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
     """Manages disk-based spillover for large analytical tool execution outputs."""
 
     _singleton_key = "singleton:tool_result_storage"
-    DEFAULT_SPILL_THRESHOLD_BYTES = 16 * 1024  # 16 KB
+    DEFAULT_SPILL_THRESHOLD_BYTES = 24 * 1024  # 24 KB
     DEFAULT_STORAGE_DIR = Path("data/tool_results")
 
     def __init__(self, storage_dir: Optional[Path] = None, threshold_bytes: int = DEFAULT_SPILL_THRESHOLD_BYTES):
@@ -49,6 +49,11 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
         and returns (summary_payload, True). Otherwise returns (raw_result, False).
         """
         try:
+            if isinstance(raw_result, dict) and (
+                raw_result.get("_spill_status") == "truncated" or raw_result.get("status") == "spilled_to_disk"
+            ):
+                return raw_result, False
+
             if isinstance(raw_result, (dict, list)):
                 content_str = json.dumps(raw_result, ensure_ascii=False, default=str)
             else:
@@ -64,6 +69,27 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
             if len(content_bytes) <= threshold:
                 return raw_result, False
 
+            total_items: Optional[int] = None
+            if isinstance(raw_result, list):
+                total_items = len(raw_result)
+            elif isinstance(raw_result, dict):
+                for list_key in (
+                    "trades",
+                    "analyses",
+                    "signals",
+                    "zones",
+                    "logs",
+                    "order_blocks",
+                    "fvg_zones",
+                    "candles",
+                    "items",
+                    "rows",
+                    "records",
+                ):
+                    if isinstance(raw_result.get(list_key), list):
+                        total_items = len(raw_result[list_key])
+                        break
+
             digest = hashlib.sha256(content_bytes).hexdigest()[:16]
             file_name = f"{tool_name}_{digest}.json"
             file_path = self.storage_dir / file_name
@@ -72,14 +98,24 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
                 f.write(content_str)
 
             preview = content_str[:1200]
-            summary_payload = {
+            file_pos = str(file_path.as_posix())
+            omitted_items = max(0, total_items - 3) if isinstance(total_items, int) else None
+            summary_payload: Dict[str, Any] = {
                 "status": "spilled_to_disk",
-                "notice": (
-                    f"Full result for '{tool_name}' was large ({len(content_bytes):,} bytes) and stored to disk. "
-                    f"Use specific parameters or slice ranges if detailed subset is required."
-                ),
-                "file_path": str(file_path.as_posix()),
+                "_spill_status": "truncated",
+                "tool_name": tool_name,
+                "blob_id": file_pos,
+                "file_path": file_pos,
+                "full_output_file": file_pos,
                 "bytes": len(content_bytes),
+                "total_characters": len(content_str),
+                "total_items": total_items,
+                "omitted_items": omitted_items,
+                "notice": (
+                    f"Full result for '{tool_name}' ({len(content_bytes):,} bytes) was stored to disk. "
+                    f'Call retrieve_spilled_context(blob_id="{file_pos}", offset=0, max_chars=8000) '
+                    f'or read_file(path="{file_pos}") to inspect all entries.'
+                ),
                 "preview": preview,
             }
             logger.info(f"[ToolResultStorage] Spilled {len(content_bytes):,} bytes for '{tool_name}' -> {file_path}")

@@ -5,9 +5,11 @@ Outbound Queue, Rate-Limited Delivery, Offline Buffer, and Fallback Consent Cont
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,7 +18,7 @@ from typing import Any, Optional
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
-from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html, split_telegram_html
 from monika.interfaces.telegram.controllers.common import _BoundedTTLDict, track_task
 
 logger = logging.getLogger(__name__)
@@ -269,7 +271,15 @@ class OutboundDeliveryController:
 
         is_html = parse_mode == ParseMode.HTML
         prepared_text = sanitize_telegram_html(text) if is_html else text
-        chunks = bot._chunk_text(prepared_text, max_len=4000, sanitize_format=False, is_html=is_html)
+        raw_chunks = bot._chunk_text(prepared_text, max_len=4000, sanitize_format=False, is_html=is_html)
+        chunks: list[str] = []
+        for c in raw_chunks:
+            if len(c) > 4096 and is_html:
+                chunks.extend(split_telegram_html(c, max_len=4096))
+            elif len(c) > 4096:
+                chunks.extend([c[i : i + 4000] for i in range(0, len(c), 4000)])
+            else:
+                chunks.append(c)
 
         for chunk in chunks:
             if not bot._is_running:
@@ -311,6 +321,23 @@ class OutboundDeliveryController:
                             **extra_kwargs,
                         )
                 except Exception as e:
+                    err_low = str(e).lower()
+                    if is_html and (
+                        "can't parse entities" in err_low or "parsing entity" in err_low or "too long" in err_low
+                    ):
+                        try:
+                            plain_fb = html.unescape(re.sub(r"<[^>]+>", "", formatted_chunk))
+                            for p_slice in [plain_fb[i : i + 4000] for i in range(0, len(plain_fb), 4000)] or [""]:
+                                async with asyncio.timeout(25.0):
+                                    await bot._app.bot.send_message(
+                                        chat_id=target_chat_id,
+                                        text=p_slice,
+                                        parse_mode=None,
+                                        **extra_kwargs,
+                                    )
+                            continue
+                        except Exception as fb_err:
+                            logger.warning(f"Direct plain-text fallback failed: {fb_err}")
                     logger.warning(f"Direct send notification failed: {e}")
                     if critical_alert:
                         await self.save_to_offline_buffer_async(

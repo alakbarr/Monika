@@ -215,7 +215,7 @@ def run_emergency_compact(
             seen.add(f)
             unique_facts.append(f)
 
-    facts_text = "\n".join(f"  • {f}" for f in unique_facts[:25])
+    facts_text = "\n".join(f"  • {f}" for f in unique_facts[:35])
     bridge_msg = {
         "role": "user",
         "content": (
@@ -227,7 +227,27 @@ def run_emergency_compact(
         ),
     }
 
-    result = first_msg + [bridge_msg] + tail_msgs
+    preserved_latest_user: List[Dict[str, Any]] = []
+    tail_has_user = any(
+        isinstance(m, dict)
+        and m.get("role") == "user"
+        and isinstance(m.get("content"), str)
+        and "<compacted-summary>" not in str(m.get("content"))
+        for m in tail_msgs
+    )
+    if not tail_has_user:
+        for m in reversed(trimmed_msgs):
+            if (
+                isinstance(m, dict)
+                and m.get("role") == "user"
+                and isinstance(m.get("content"), str)
+                and m.get("content", "").strip()
+                and "<compacted-summary>" not in m.get("content", "")
+            ):
+                preserved_latest_user = [{"role": "user", "content": str(m["content"])[:2000]}]
+                break
+
+    result = first_msg + [bridge_msg] + preserved_latest_user + tail_msgs
     logger.info(
         f"Emergency compaction: {len(messages)} -> {len(result)} messages "
         f"({len(unique_facts)} facts preserved, {len(trimmed_msgs)} turns compacted)"

@@ -118,6 +118,8 @@ class ChatAgent(
         # 3-Tier Interruption State (steer, redirect, hard_cancel)
         self._active_task: Optional[asyncio.Task] = None
         self._interrupt_message: Optional[str] = None
+        self._last_turn_context: dict[str, dict[str, Any]] = {}
+        self._active_turn_session_key: Optional[str] = None
         self._steer_queue: list[str] = []
         self._hard_cancelled: bool = False
 
@@ -442,6 +444,8 @@ class ChatAgent(
             if (explicit_preference == "deep_research" or re.match(r"^\s*/research\b", user_message, re.IGNORECASE))
             else None
         )
+        ctx_key = str(session_id or self.user_id)
+        self._active_turn_session_key = ctx_key
         domain_profile, domain_task_role = self._resolve_domain_intent(
             clean_message,
             explicit_domain=explicit_domain,
@@ -623,6 +627,23 @@ class ChatAgent(
 
                     _logging.getLogger("monika.suppressed").debug("suppressed")
 
+        if isinstance(response, dict):
+            ev_tools = [
+                str(ev.get("tool"))
+                for ev in (response.get("tool_evidence") or [])
+                if isinstance(ev, dict) and ev.get("tool")
+            ]
+            last_map = getattr(self, "_last_turn_context", None)
+            if not isinstance(last_map, dict):
+                last_map = {}
+                self._last_turn_context = last_map
+            prev_entry = last_map.get(ctx_key) or {}
+            last_map[ctx_key] = {
+                "domain_profile": domain_profile,
+                "preference": preference,
+                "prior_tools": ev_tools or list(prev_entry.get("prior_tools") or ()),
+                "query": clean_message[:200],
+            }
         if isinstance(response, dict) and response.get("tool_evidence"):
             await self._save_tool_digests(session_id, list(response["tool_evidence"]))
 

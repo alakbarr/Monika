@@ -123,8 +123,9 @@ class TelegramChatAgent(CoreChatAgent):
 
         reply, pending = internal_task.result()
         streamed_res = stream_task.result()
-        self._last_turn_streamed = True
-        self.was_last_turn_streamed = True
+        has_visible_stream = bool(streamed_res and streamed_res.strip())
+        self._last_turn_streamed = has_visible_stream
+        self.was_last_turn_streamed = has_visible_stream
         if (
             streamed_res
             and reply
@@ -141,8 +142,10 @@ class TelegramChatAgent(CoreChatAgent):
         response_generator: Any,
     ) -> str:
         """Stream LLM tokens via OmnichannelStreamer with adaptive throttle, 3-strikes 429 flood control, and splitting."""
+        import html as _html
+
         from monika.core.streaming.omnichannel_streamer import OmnichannelStreamer
-        from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
+        from monika.core.streaming.markup_sanitizer import sanitize_telegram_html, split_telegram_html
 
         initial_msg: Optional[Any] = None
         if hasattr(update, "message") and update.message:
@@ -158,16 +161,35 @@ class TelegramChatAgent(CoreChatAgent):
 
         async def _send_next_bubble(txt: str) -> Any:
             display = sanitize_telegram_html(txt)
-            if hasattr(update, "message") and update.message:
-                return await update.message.reply_text(display, parse_mode="HTML")
-            elif hasattr(update, "reply_text"):
-                return await update.reply_text(display, parse_mode="HTML")
-            return None
+            parts = split_telegram_html(display, max_len=4096) if len(display) > 4096 else [display]
+            last_msg = None
+            target = update.message if (hasattr(update, "message") and update.message) else update
+            if not hasattr(target, "reply_text"):
+                return None
+            for part in parts:
+                try:
+                    last_msg = await target.reply_text(part, parse_mode="HTML")
+                except BadRequest as br_err:
+                    err_l = str(br_err).lower()
+                    if "can't parse entities" in err_l or "parsing entity" in err_l or "too long" in err_l:
+                        plain_p = _html.unescape(re.sub(r"<[^>]+>", "", part))[:4096]
+                        last_msg = await target.reply_text(plain_p)
+                    else:
+                        raise
+            return last_msg
 
         async def _edit_bubble(msg: Any, txt: str) -> None:
             display = sanitize_telegram_html(txt)
-            if len(display) <= 4096:
-                await msg.edit_text(display, parse_mode="HTML")
+            head_part = split_telegram_html(display, max_len=4096)[0] if len(display) > 4096 else display
+            try:
+                await msg.edit_text(head_part, parse_mode="HTML")
+            except BadRequest as br_err:
+                err_l = str(br_err).lower()
+                if "can't parse entities" in err_l or "parsing entity" in err_l:
+                    plain_h = _html.unescape(re.sub(r"<[^>]+>", "", head_part))[:4096]
+                    await msg.edit_text(plain_h)
+                else:
+                    raise
 
         streamer = OmnichannelStreamer(
             send_message_fn=_send_next_bubble,

@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Any, AsyncContextManager, AsyncIterator, Mapping, Optional, Sequence
 
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, or_, select, text
 from sqlalchemy.orm import Mapper
 
 from monika.domain.entities.order_status import OrderStatus
@@ -28,6 +29,8 @@ from monika.infrastructure.database.models import (
     UserMarketIntel,
     UserPreference,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class _ToolTradeIntelOpsComponent:
@@ -204,6 +207,7 @@ class _ToolTradeIntelOpsComponent:
         stmt = select(Order).where(
             Order.status.in_([OrderStatus.PENDING_SUBMIT, OrderStatus.SUBMITTED]),
             Order.created_at <= cutoff,
+            or_(Order.is_paper.is_(True), Order.is_paper.is_(None)),
         )
         pending_orders = (await session.execute(stmt)).scalars().all()
         canceled_ids: list[object] = []
@@ -219,9 +223,12 @@ class _ToolTradeIntelOpsComponent:
         tx: object,
         filter_type: str,
         closed_at: datetime,
+        is_paper: Optional[bool] = None,
     ) -> int:
         session: Any = tx
         stmt = select(Position).where(Position.status == "open")
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
         positions = (await session.execute(stmt)).scalars().all()
         closed_count = 0
         for pos in positions:
@@ -345,6 +352,17 @@ class _ToolTradeIntelOpsComponent:
             "tables": summary,
         }
 
+    async def _try_recover_aborted_tx(self, session: Any, attempt: int, err: Exception) -> bool:
+        """Roll back once on an aborted PostgreSQL transaction so caller can retry cleanly."""
+        if attempt != 0 or not safe_ops_mod.is_aborted_tx_error(err):
+            return False
+        try:
+            await session.rollback()
+        except Exception as rb_err:
+            logger.debug("Ignoring rollback error after aborted TX retry failure: %s", rb_err)
+            return False
+        return True
+
     async def read_table_records(
         self,
         *,
@@ -424,23 +442,28 @@ class _ToolTradeIntelOpsComponent:
             query = query.order_by(pk_col.desc())
 
         query = query.limit(limit).offset(offset)
-        try:
-            async with safe_ops_mod.isolated_savepoint(session):
-                rows = (await session.execute(query)).scalars().all()
-            serialized = [self.serialize_table_row(row=r, columns=columns) for r in rows]
-            return {
-                "status": "success",
-                "table": table_name,
-                "count": len(serialized),
-                "limit": limit,
-                "offset": offset,
-                "records": serialized,
-            }
-        except Exception as err:
-            return {
-                "status": "error",
-                "error": f"Gagal membaca data dari tabel '{table_name}': {str(err)}",
-            }
+        attempt = 0
+        while True:
+            try:
+                async with safe_ops_mod.isolated_savepoint(session):
+                    rows = (await session.execute(query)).scalars().all()
+                serialized = [self.serialize_table_row(row=r, columns=columns) for r in rows]
+                return {
+                    "status": "success",
+                    "table": table_name,
+                    "count": len(serialized),
+                    "limit": limit,
+                    "offset": offset,
+                    "records": serialized,
+                }
+            except Exception as err:
+                if await self._try_recover_aborted_tx(session, attempt, err):
+                    attempt += 1
+                    continue
+                return {
+                    "status": "error",
+                    "error": f"Gagal membaca data dari tabel '{table_name}': {str(err)}",
+                }
 
     async def execute_readonly_sql(
         self,
@@ -449,40 +472,45 @@ class _ToolTradeIntelOpsComponent:
         sql: str,
     ) -> dict[str, object]:
         session: Any = tx
-        try:
-            async with safe_ops_mod.isolated_savepoint(session):
-                res = await session.execute(text(sql))
-                columns = list(res.keys())
-                raw_rows = res.fetchall()
+        attempt = 0
+        while True:
+            try:
+                async with safe_ops_mod.isolated_savepoint(session):
+                    res = await session.execute(text(sql))
+                    columns = list(res.keys())
+                    raw_rows = res.fetchall()
 
-            rows: list[dict[str, object]] = []
-            for row in raw_rows:
-                row_dict: dict[str, object] = {}
-                for col_idx, col_name in enumerate(columns):
-                    val = row[col_idx]
-                    if isinstance(val, (datetime, date)):
-                        val = val.isoformat()
-                    elif hasattr(val, "__str__") and not isinstance(val, (int, float, bool, type(None))):
-                        val = str(val)
-                    lower_col = col_name.lower()
-                    if any(secret_kw in lower_col for secret_kw in ("password", "secret", "private_key", "token")):
-                        val = "********"
-                    row_dict[col_name] = val
-                rows.append(row_dict)
+                rows: list[dict[str, object]] = []
+                for row in raw_rows:
+                    row_dict: dict[str, object] = {}
+                    for col_idx, col_name in enumerate(columns):
+                        val = row[col_idx]
+                        if isinstance(val, (datetime, date)):
+                            val = val.isoformat()
+                        elif hasattr(val, "__str__") and not isinstance(val, (int, float, bool, type(None))):
+                            val = str(val)
+                        lower_col = col_name.lower()
+                        if any(secret_kw in lower_col for secret_kw in ("password", "secret", "private_key", "token")):
+                            val = "********"
+                        row_dict[col_name] = val
+                    rows.append(row_dict)
 
-            return {
-                "status": "success",
-                "sql_executed": sql,
-                "row_count": len(rows),
-                "columns": columns,
-                "rows": rows,
-            }
-        except Exception as err:
-            return {
-                "status": "error",
-                "error": f"SQL execution error: {str(err)}",
-                "sql": sql,
-            }
+                return {
+                    "status": "success",
+                    "sql_executed": sql,
+                    "row_count": len(rows),
+                    "columns": columns,
+                    "rows": rows,
+                }
+            except Exception as err:
+                if await self._try_recover_aborted_tx(session, attempt, err):
+                    attempt += 1
+                    continue
+                return {
+                    "status": "error",
+                    "error": f"SQL execution error: {str(err)}",
+                    "sql": sql,
+                }
 
     async def create_database_backup(
         self,

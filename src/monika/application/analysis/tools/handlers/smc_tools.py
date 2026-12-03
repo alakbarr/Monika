@@ -51,7 +51,7 @@ async def handle_get_order_blocks(args: dict, **ctx) -> dict:
 
     timeframe = args.get("timeframe", "H4")
     days = int(args.get("days", args.get("lookback_days", 14)))
-    limit = int(args.get("limit", 10))
+    limit = min(200, max(1, int(args.get("limit") or 10)))
 
     cutoff = None
     if days > 0:
@@ -61,19 +61,25 @@ async def handle_get_order_blocks(args: dict, **ctx) -> dict:
 
         cutoff = clock.now() - timedelta(days=days)
 
-    rows: Any = await _market_store().list_order_blocks(
-        symbol=symbol,
-        timeframe=timeframe,
-        since=cutoff,
-        unmitigated_only=True,
-        limit=limit,
-        tx=session,
+    raw_rows: list[Any] = list(
+        await _market_store().list_order_blocks(
+            symbol=symbol,
+            timeframe=timeframe,
+            since=cutoff,
+            unmitigated_only=True,
+            limit=limit + 1,
+            tx=session,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
     return {
         "symbol": symbol,
         "timeframe": timeframe,
         "lookback_days": days,
         "count": len(rows),
+        "limit": limit,
+        "truncated": truncated,
         "order_blocks": [
             {
                 "price_high": r.price_high,
@@ -95,19 +101,26 @@ async def handle_get_fvg_zones(args: dict, **ctx) -> dict:
 
     timeframe = args.get("timeframe", "H4")
     include_filled = args.get("filled", False)
+    limit = min(200, max(1, int(args.get("limit") or 30)))
 
-    rows: Any = await _market_store().list_fvg_zones(
-        symbol=symbol,
-        timeframe=timeframe,
-        unfilled_only=not include_filled,
-        order_desc=True,
-        limit=30,
-        tx=session,
+    raw_rows: list[Any] = list(
+        await _market_store().list_fvg_zones(
+            symbol=symbol,
+            timeframe=timeframe,
+            unfilled_only=not include_filled,
+            order_desc=True,
+            limit=limit + 1,
+            tx=session,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
     return {
         "symbol": symbol,
         "timeframe": timeframe,
         "count": len(rows),
+        "limit": limit,
+        "truncated": truncated,
         "fvg_zones": [
             {
                 "gap_high": r.gap_high,
@@ -132,17 +145,24 @@ async def handle_get_liquidity_zones(args: dict, **ctx) -> dict:
         return {"status": "unavailable", "message": "Database session required for get_liquidity_zones"}
 
     timeframe = args.get("timeframe", "H4")
-    rows: Any = await _market_store().list_liquidity_zones(
-        symbol=symbol,
-        timeframe=timeframe,
-        limit=20,
-        tx=session,
+    limit = min(200, max(1, int(args.get("limit") or 20)))
+    raw_rows: list[Any] = list(
+        await _market_store().list_liquidity_zones(
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit + 1,
+            tx=session,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
 
     return {
         "symbol": symbol,
         "timeframe": timeframe,
         "count": len(rows),
+        "limit": limit,
+        "truncated": truncated,
         "zones": [
             {
                 "zone_high": r.zone_high,

@@ -62,8 +62,8 @@ class PairedOrderComponent(_ExecutionServiceBase):
             return {"success": False, "reason": f"ESTOP active: {estop_err}"}
 
         # Phase 1: Size with notional-weighted lots for proper spread hedge
-        # Step 1: Size primary leg at full risk (the "anchor" leg)
-        equity = account_equity if account_equity is not None else await self._get_equity()
+        # Step 1: Size primary leg at full risk (the "anchor" leg; skip live broker equity in dry_run)
+        equity = account_equity if account_equity is not None else (None if self.dry_run else await self._get_equity())
         if equity is None or not math.isfinite(float(equity)) or float(equity) <= 0:
             if not self.dry_run:
                 logger.error("Paired execution aborted: broker account equity unavailable in live mode")
@@ -121,6 +121,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 p_tp,
                 equity,
                 risk_percent_override=spread_risk,
+                is_paper=bool(self.dry_run),
             )
 
             if not sizing_primary.is_valid:
@@ -187,6 +188,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 h_tp,
                 equity,
                 risk_percent_override=spread_risk,
+                is_paper=bool(self.dry_run),
             )
 
             if not sizing_hedge.is_valid:
@@ -211,6 +213,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 account_equity=equity,
                 analysis=primary,
                 pair_group_id=pair_group_id,
+                is_paper=bool(self.dry_run),
             )
             if not verdict_primary.approved:
                 return {
@@ -226,6 +229,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 account_equity=equity,
                 analysis=hedge,
                 pair_group_id=pair_group_id,
+                is_paper=bool(self.dry_run),
             )
             if not verdict_hedge.approved:
                 return {"success": False, "reason": f"Hedge leg risk gate rejected: {verdict_hedge.rejection_reasons}"}
@@ -501,6 +505,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                         order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
                         await order_store.mark_position_orphan_by_ticket(
                             int(result_primary["ticket"]),
+                            is_paper=bool(self.dry_run),
                             tx=session,
                         )
                     except Exception as save_orphan_err:

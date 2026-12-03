@@ -211,8 +211,10 @@ class ExecutionOrderStorePort(Protocol):
         """Return `(total, closed, wins)` counts for paper incubation verification."""
         ...
 
-    async def has_position_for_analysis(self, analysis_id: int, *, tx: Optional[object] = None) -> bool:
-        """Return True if a Position already exists for `analysis_id`."""
+    async def has_position_for_analysis(
+        self, analysis_id: int, *, is_paper: Optional[bool] = None, tx: Optional[object] = None
+    ) -> bool:
+        """Return True if a Position already exists for `analysis_id` under optional `is_paper` mode."""
         ...
 
     async def find_high_impact_events(
@@ -261,7 +263,9 @@ class ExecutionOrderStorePort(Protocol):
         """Return `(open_positions_or_paper_count, pending_orders_count)` under active mode."""
         ...
 
-    async def mark_position_orphan_by_ticket(self, broker_ticket: int, *, tx: Optional[object] = None) -> bool:
+    async def mark_position_orphan_by_ticket(
+        self, broker_ticket: int, *, is_paper: Optional[bool] = None, tx: Optional[object] = None
+    ) -> bool:
         """Mark a persisted Position matching `broker_ticket` as `orphan_pending_close`."""
         ...
 

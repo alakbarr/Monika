@@ -18,6 +18,7 @@ Guarantees zero-slop professional English and strict factual parity:
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -104,23 +105,23 @@ def _build_macro_section(sym: str, brief: Optional[Any]) -> str:
     if brief:
         brief_id = getattr(brief, "id", None)
         id_str = f" #{brief_id}" if brief_id else ""
-        regime = getattr(brief, "macro_regime", "") or "Mixed / Data Dependent"
-        sentiment = (getattr(brief, "risk_sentiment", "") or "Neutral").upper()
+        regime = html.escape(str(getattr(brief, "macro_regime", "") or "Mixed / Data Dependent"), quote=False)
+        sentiment = html.escape(str((getattr(brief, "risk_sentiment", "") or "Neutral").upper()), quote=False)
         macro_lines.append(f"• <b>Sentiment & Regime{id_str}:</b> {sentiment} (<code>{regime}</code>)")
 
         bias = getattr(brief, "currency_bias", {}) or {}
         if len(sym) >= 6:
-            base_cur = sym[:3].upper()
-            quote_cur = sym[3:6].upper()
-            base_bias = str(bias.get(base_cur, "neutral")).capitalize()
-            quote_bias = str(bias.get(quote_cur, "neutral")).capitalize()
+            base_cur = html.escape(sym[:3].upper(), quote=False)
+            quote_cur = html.escape(sym[3:6].upper(), quote=False)
+            base_bias = html.escape(str(bias.get(base_cur, "neutral")).capitalize(), quote=False)
+            quote_bias = html.escape(str(bias.get(quote_cur, "neutral")).capitalize(), quote=False)
             macro_lines.append(f"• <b>Currency Bias:</b> {base_cur} [{base_bias}] vs {quote_cur} [{quote_bias}]")
         elif bias:
-            sym_bias = str(bias.get(sym.upper(), "neutral")).capitalize()
-            macro_lines.append(f"• <b>Asset Bias:</b> {sym} [{sym_bias}]")
+            sym_bias = html.escape(str(bias.get(sym.upper(), "neutral")).capitalize(), quote=False)
+            macro_lines.append(f"• <b>Asset Bias:</b> {html.escape(sym, quote=False)} [{sym_bias}]")
 
         narrative = getattr(brief, "macro_narrative", "") or ""
-        cleaned_narrative = _clean_macro_narrative(narrative)
+        cleaned_narrative = html.escape(_clean_macro_narrative(narrative), quote=False)
         macro_lines.append(f"• <b>Macro Narrative:</b> {cleaned_narrative}")
     else:
         macro_lines.append("• <b>Macro:</b> Standalone mode (no active fundamental brief dependency).")
@@ -130,7 +131,7 @@ def _build_macro_section(sym: str, brief: Optional[Any]) -> str:
 
 def _build_reasoning_section(ana: Any) -> str:
     strategy_id = getattr(ana, "source_strategy_id", None)
-    dec_source = getattr(ana, "decision_source", None) or "system"
+    dec_source = str(getattr(ana, "decision_source", None) or "system")
     clean_rationale = (getattr(ana, "rationale", "") or "").strip()
 
     is_llm = not strategy_id or dec_source in (
@@ -147,7 +148,7 @@ def _build_reasoning_section(ana: Any) -> str:
         if debate_verdict or debate_dissent:
             d_parts = []
             if debate_verdict:
-                d_parts.append(f"• <b>Debate Consensus:</b> {debate_verdict}")
+                d_parts.append(f"• <b>Debate Consensus:</b> {html.escape(str(debate_verdict), quote=False)}")
             if debate_dissent:
                 clean_dissent = str(debate_dissent)
                 if isinstance(debate_dissent, str) and debate_dissent.strip().startswith("{"):
@@ -157,15 +158,15 @@ def _build_reasoning_section(ana: Any) -> str:
                             clean_dissent = str(d_dict["bear_dissent"])
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
-                d_parts.append(f"• <b>Dissenting Argument:</b> {clean_dissent}")
+                d_parts.append(f"• <b>Dissenting Argument:</b> {html.escape(clean_dissent, quote=False)}")
             debate_block = "\n" + "\n".join(d_parts)
 
         inval_str = ""
         inval = getattr(ana, "invalidation", None)
         if inval:
-            inval_str = f"\n• <b>Invalidation Level:</b> <code>{inval}</code>"
+            inval_str = f"\n• <b>Invalidation Level:</b> <code>{html.escape(str(inval), quote=False)}</code>"
 
-        return f"<b>Rationale:</b>\n{clean_rationale}{debate_block}{inval_str}"
+        return f"<b>Rationale:</b>\n{html.escape(clean_rationale, quote=False)}{debate_block}{inval_str}"
     else:
         strat_family = "quant"
         strat_desc = ""
@@ -177,12 +178,12 @@ def _build_reasoning_section(ana: Any) -> str:
                 strat_family = getattr(strat_cls, "factor_family", "quant")
                 doc = (strat_cls.__doc__ or "").strip()
                 if doc:
-                    strat_desc = f" ({doc.splitlines()[0].strip()})"
+                    strat_desc = f" ({html.escape(doc.splitlines()[0].strip(), quote=False)})"
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
         parts = clean_rationale.split(" | [Arbitrator:")
-        primary_signal = parts[0].strip()
+        primary_signal = html.escape(parts[0].strip(), quote=False)
 
         conf_factors_str = ""
         conf_factors_json = getattr(ana, "confluence_factors_json", None)
@@ -190,22 +191,32 @@ def _build_reasoning_section(ana: Any) -> str:
             try:
                 factors = json.loads(conf_factors_json)
                 if isinstance(factors, list) and factors:
-                    conf_factors_str = f"\n• <b>Indicator Confluence:</b> {', '.join(str(f) for f in factors)}"
+                    escaped_factors = [html.escape(str(f), quote=False) for f in factors]
+                    conf_factors_str = f"\n• <b>Indicator Confluence:</b> {', '.join(escaped_factors)}"
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
         inval_str = ""
         inval = getattr(ana, "invalidation", None)
         if inval:
-            inval_str = f"\n• <b>Invalidation:</b> <code>{inval}</code>"
+            inval_str = f"\n• <b>Invalidation:</b> <code>{html.escape(str(inval), quote=False)}</code>"
 
+        esc_strat = html.escape(str(strategy_id), quote=False)
+        esc_fam = html.escape(str(strat_family), quote=False)
+        esc_src = html.escape(dec_source, quote=False)
+        council_note = (
+            "\n• <b>Quant vs Brief Layer:</b> Quant Macro Council evaluates technical/macro factor scores; Sentiment & Regime below shows the Fundamental Brief narrative."
+            if strategy_id == "macro_regime_council" or dec_source == "macro_regime_council"
+            else ""
+        )
         return (
             f"<b>Rationale:</b>\n"
-            f"• <b>Signal Trigger (<code>{strategy_id}</code>):</b> {primary_signal}\n"
-            f"• <b>Factor Family:</b> <code>{strat_family}</code>{strat_desc}\n"
-            f"• <b>Arbitration Source:</b> {dec_source}"
+            f"• <b>Signal Trigger (<code>{esc_strat}</code>):</b> {primary_signal}\n"
+            f"• <b>Factor Family:</b> <code>{esc_fam}</code>{strat_desc}\n"
+            f"• <b>Arbitration Source:</b> {esc_src}"
             f"{conf_factors_str}"
             f"{inval_str}"
+            f"{council_note}"
         )
 
 
@@ -268,13 +279,15 @@ def _format_proposal_card(
     macro_section = _build_macro_section(sym, brief)
     core_reasoning_section = _build_reasoning_section(ana)
 
-    banner_str = f"<i>Notice: {banner_notice}</i>\n\n" if banner_notice else ""
+    banner_str = f"<i>Notice: {html.escape(str(banner_notice), quote=False)}</i>\n\n" if banner_notice else ""
+    esc_sym = html.escape(str(sym), quote=False)
+    esc_dir = html.escape(str(direction), quote=False)
 
     return (
-        f"<b>[TRADE PROPOSAL] {sym} — {direction}</b>\n\n"
+        f"<b>[TRADE PROPOSAL] {esc_sym} — {esc_dir}</b>\n\n"
         f"{banner_str}"
         f"<b>Execution & Parameters:</b>\n"
-        f"• <b>Action:</b> {direction} (Confidence: {confidence:.0%})\n"
+        f"• <b>Action:</b> {esc_dir} (Confidence: {confidence:.0%})\n"
         f"• <b>Entry:</b> <code>{entry_display}</code>\n"
         f"• <b>Stop Loss:</b> <code>{sl_display}</code>\n"
         f"• <b>Take Profit:</b> <code>{tp_display}</code>{rr_str}\n\n"
@@ -359,16 +372,19 @@ def _format_execution_card(
         f"• <b>Spread Budget:</b> Spread verified within liquidity threshold"
     )
 
+    esc_sym = html.escape(str(sym), quote=False)
+    esc_dir = html.escape(str(direction), quote=False)
+    esc_ticket = html.escape(str(ticket), quote=False)
     broker_status = (
-        f"Simulated Paper Fill (Mock Ticket: <code>{ticket}</code>)"
+        f"Simulated Paper Fill (Mock Ticket: <code>{esc_ticket}</code>)"
         if is_paper
-        else f"Filled on MT5 (Ticket: <code>{ticket}</code>)"
+        else f"Filled on MT5 (Ticket: <code>{esc_ticket}</code>)"
     )
 
     return (
-        f"<b>[AUTO-EXECUTION] {sym} — {direction}</b>\n\n"
+        f"<b>[AUTO-EXECUTION] {esc_sym} — {esc_dir}</b>\n\n"
         f"<b>Execution & Parameters:</b>\n"
-        f"• <b>Action:</b> {direction} (Confidence: {confidence:.0%})\n"
+        f"• <b>Action:</b> {esc_dir} (Confidence: {confidence:.0%})\n"
         f"• <b>Broker Status:</b> {broker_status}\n"
         f"• <b>Volume:</b> {lots_str}\n"
         f"• <b>Entry:</b> <code>{entry_display}</code>\n"
@@ -379,7 +395,7 @@ def _format_execution_card(
         f"{macro_section}\n\n"
         f"<b>RiskGate Safeguards:</b>\n"
         f"{risk_summary}\n\n"
-        f"<i>Use <code>/close {ticket}</code> to terminate this position early.</i>"
+        f"<i>Use <code>/close {esc_ticket}</code> to terminate this position early.</i>"
     )
 
 

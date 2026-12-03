@@ -244,7 +244,7 @@ class ChatToolPolicy:
     )
 
     PORTFOLIO_PATTERNS = re.compile(
-        r"\b(posisi|position|saldo(?!\s+akhir)|balance|equity|pnl|profit|rugi|loss|minus|untung|margin|kinerja|performance|paper|history|riwayat|trigger|drawdown|korelasi|correlation|akun|kondisi\s*akun|rekap|floating|unrealized|modal|deposit|komisi|commission|swap|fee|biaya\s*broker|tick|tick\s*flow|delta\s*tick|export\s*tick|raw\s*tick)\b|(?:(?:minggu|hari)\s*ini.*(?:pnl|profit|rugi|transaksi|saldo|posisi|trade))|(?:(?:pnl|profit|rugi|transaksi|saldo|posisi|trade).*(?:minggu|hari)\s*ini)",
+        r"\b(posisi|position|saldo(?!\s+akhir)|balance|equity|pnl|profit|rugi|loss|minus|untung|margin|kinerja|performance|paper|history|riwayat|perdagangan|trigger|drawdown|korelasi|correlation|akun|kondisi\s*akun|rekap|floating|unrealized|modal|deposit|komisi|commission|swap|fee|biaya\s*broker|tick|tick\s*flow|delta\s*tick|export\s*tick|raw\s*tick)\b|(?:(?:minggu|hari)\s*ini.*(?:pnl|profit|rugi|transaksi|saldo|posisi|trade))|(?:(?:pnl|profit|rugi|transaksi|saldo|posisi|trade).*(?:minggu|hari)\s*ini)",
         re.IGNORECASE,
     )
 

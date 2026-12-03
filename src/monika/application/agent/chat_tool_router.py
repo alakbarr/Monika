@@ -13,7 +13,8 @@ the user's query intent, backed by an automated fail-safe fallback bundle.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Mapping, Optional
+import re
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from monika.application.agent.chat_tool_dispatcher import ChatToolDispatcher
 from monika.application.agent.chat_tool_policy import ChatToolPolicy
@@ -148,6 +149,7 @@ class ChatToolRouter:
         is_admin: Optional[bool] = None,
         allow_developer_tools: Optional[bool] = None,
         intent_signals: Optional[Mapping[str, Any]] = None,
+        prior_tools: Optional[Sequence[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Hybrid Semantic Router with strict domain isolation, Decision-Model intent fusion,
@@ -155,10 +157,51 @@ class ChatToolRouter:
         """
         strip_dangerous_tools = (is_admin is False) or (allow_developer_tools is False)
         effective_domain = domain
+        routed_from_restricted_dev = False
         if strip_dangerous_tools and effective_domain in ("coding", "devops", "cua"):
             effective_domain = "trading"
+            routed_from_restricted_dev = True
 
         selected = self._route_tools_core(query, domain=effective_domain, intent_signals=intent_signals)
+        if not selected and not (prior_tools and query):
+            return selected
+
+        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+
+        q_clean = strip_internal_routing_wrappers(str(query or ""))
+        if (
+            routed_from_restricted_dev
+            and q_clean
+            and re.search(
+                r"\b(?:read_file|search_files|prd|agents\.md|readme|dokumen|file|fungsi|kode|arsitektur|cara\s+kerja)\b",
+                q_clean,
+                re.IGNORECASE,
+            )
+        ):
+            ro_tools = self._get_tools_by_names(["read_file", "search_files"])
+            if ro_tools:
+                selected = [*ro_tools, *(selected or [])]
+
+        if (
+            prior_tools
+            and q_clean
+            and len(q_clean) <= 100
+            and re.search(
+                r"\b(?:lengkap|semua|semuanya|seluruh|hasilnya|detailnya|rinciannya|beserta|lanjut\w*|"
+                r"yang\s+tadi|sebelumnya|bagaimana|maksudku|coba|complete|full|all\s+of\s+them|show\s+all|details?|more)\b",
+                q_clean,
+                re.IGNORECASE,
+            )
+        ):
+            boosted = self._get_tools_by_names([str(t) for t in prior_tools if t])
+            if boosted:
+                eff_dom = effective_domain or self._infer_intent_domain(boosted, explicit_domain=domain)
+                selected = self._finalize_selected(
+                    [*boosted, *(selected or [])],
+                    intent_domain=eff_dom,
+                    max_tools=self.MAX_ROUTED_TOOLS,
+                )
+
         if not selected:
             return selected
 

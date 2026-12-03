@@ -67,10 +67,11 @@ async def handle_export_trades_to_excel(
     trade_rows = []
     if session:
         store = _store()
-        # 1. Closed Live Positions
+        # 1. Closed Live Positions (exclude paper rows to prevent duplicate rows)
         positions: list[Any] = await store.list_position_history(
             tx=session,
             status="closed",
+            is_paper=False,
             order_by_closed=True,
             limit=limit,
         )
@@ -204,7 +205,8 @@ async def handle_generate_docx_report(args: dict, session: Optional[Any] = None,
 
     trades = []
     if session:
-        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=200)
+        report_limit = max(1, min(int(args.get("limit", 1000) or 1000), 5000))
+        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=report_limit)
         for pt in papers:
             trades.append(
                 {
@@ -284,7 +286,8 @@ async def handle_generate_pptx_deck(args: dict, session: Optional[Any] = None, *
 
     trades = []
     if session:
-        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=200)
+        report_limit = max(1, min(int(args.get("limit", 1000) or 1000), 5000))
+        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=report_limit)
         for pt in papers:
             trades.append(
                 {
@@ -350,7 +353,8 @@ async def handle_generate_tearsheet_report(args: dict, session: Optional[Any] = 
 
     trades = []
     if session:
-        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=200)
+        report_limit = max(1, min(int(args.get("limit", 1000) or 1000), 5000))
+        papers: list[Any] = await _store().list_closed_paper_trades(tx=session, limit=report_limit)
         for pt in papers:
             trades.append(
                 {
@@ -578,7 +582,7 @@ async def handle_read_system_logs(
 ) -> dict:
     """Reads system runtime and activity logs for diagnosing system behavior and rejections."""
     effective_session = session or getattr(executor, "session", None)
-    limit = min(500, int(args.get("lines") or args.get("limit") or 50))
+    limit = min(2000, max(1, int(args.get("lines") or args.get("limit") or 50)))
     category = args.get("category")
     search = str(args.get("filter_query") or args.get("search") or "").strip()
     source = str(args.get("source") or "").lower().strip()
@@ -618,21 +622,29 @@ async def handle_read_system_logs(
                 "source": "file",
                 "file_path": str(log_file),
                 "count": len(logs),
+                "total_count": len(matched_lines),
+                "limit": limit,
+                "truncated": len(matched_lines) > len(logs),
                 "logs": logs,
             }
         except Exception as e:
             logger.warning(f"Error reading log file {log_file}: {e}")
 
     logs = []
+    db_truncated = False
     if effective_session and source != "file":
         categories = [str(category).lower().strip()] if category and category != "all" else None
         try:
-            rows: list[Any] = await _store().list_activity_logs(
-                tx=effective_session,
-                limit=limit,
-                categories=categories,
-                search=search or None,
+            raw_rows: list[Any] = list(
+                await _store().list_activity_logs(
+                    tx=effective_session,
+                    limit=limit + 1,
+                    categories=categories,
+                    search=search or None,
+                )
             )
+            db_truncated = len(raw_rows) > limit
+            rows = raw_rows[:limit]
             for r in rows:
                 logs.append(
                     {
@@ -646,6 +658,7 @@ async def handle_read_system_logs(
         except Exception as db_err:
             logger.debug(f"DB log query note: {db_err}")
 
+    file_total = 0
     if not logs and log_file:
         try:
             all_lines = (
@@ -658,14 +671,20 @@ async def handle_read_system_logs(
                 matched = [l.strip() for l in all_lines if pattern.search(l)]
             else:
                 matched = [l.strip() for l in all_lines]
+            file_total = len(matched)
             logs = [{"line": l} for l in matched[-limit:]]
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
+    total_count = file_total if file_total else len(logs)
+    truncated = (file_total > len(logs)) if file_total else db_truncated
     return {
         "status": "success",
         "source": "file" if not effective_session or source == "file" else "db_activity_log",
         "count": len(logs),
+        "total_count": total_count,
+        "limit": limit,
+        "truncated": truncated,
         "logs": logs,
     }
 

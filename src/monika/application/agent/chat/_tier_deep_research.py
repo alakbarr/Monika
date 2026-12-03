@@ -216,7 +216,17 @@ async def run_tier_deep_research(
 
     synth_client = agent._client_research or agent._client_deep
     if is_trading_research:
-        synth_tools = [PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE]
+        synth_tools = [
+            t
+            for t in (
+                PROPOSE_ACTION,
+                SAVE_MARKET_INTELLIGENCE,
+                all_mapped.get("retrieve_spilled_context"),
+                all_mapped.get("get_trade_history"),
+                all_mapped.get("get_open_positions"),
+            )
+            if t is not None
+        ]
     else:
         synth_tools = [
             all_mapped[n]
@@ -279,5 +289,6 @@ async def run_tier_deep_research(
         "input_tokens": total_in,
         "output_tokens": total_out,
         "tool_calls_made": total_tools,
+        "grounding_verified": bool(synth_response.get("grounding_verified", bool(reply_final and total_tools > 0))),
         "proposed_action": synth_response.get("proposed_action"),
     }

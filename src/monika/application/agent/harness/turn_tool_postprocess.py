@@ -243,32 +243,31 @@ def serialize_prune_and_build_entry(
                 {"status": "serialization_error", "error": f"Tool response serialization error: {fallback_err}"}
             )
 
-    tool_res_content = harness.compactor.micro_prune(tool_res_content, tool_name=c_name)
+    head_probe = tool_res_content[:600]
+    is_already_spilled = '"_spill_status": "truncated"' in head_probe or '"status": "spilled_to_disk"' in head_probe
+    if not is_already_spilled:
+        tool_res_content = harness.compactor.micro_prune(tool_res_content, tool_name=c_name)
 
-    general_max_chars = int(harness.settings.get("general_tool_max_chars", 2500))
-    if c_name in GENERAL_PRUNE_TOOLS and len(tool_res_content) > general_max_chars:
-        if isinstance(res_obj, (dict, list)):
-            tool_res_content = harness.general_tool_pruner.prune_json(
-                res_obj, max_chars=general_max_chars, tool_name=c_name
-            )
-        else:
-            tool_res_content = harness.general_tool_pruner.prune_text(
-                tool_res_content, max_chars=general_max_chars, tool_name=c_name
-            )
-    elif len(tool_res_content) > 16000:
-        if isinstance(res_obj, (dict, list)):
-            tool_res_content = harness.general_tool_pruner.prune_json(res_obj, max_chars=16000, tool_name=c_name)
-        else:
-            tool_res_content = harness.general_tool_pruner.prune_text(
-                tool_res_content, max_chars=16000, tool_name=c_name
-            )
-
-    if len(tool_res_content) > 8192:
-        from monika.application.agent.harness.context_compressor import prune_tool_result_content
-
-        tool_res_content = prune_tool_result_content(
-            tool_res_content, threshold_chars=8192, head_chars=4096, tail_chars=1024
-        )
+        structured_max_chars = int(harness.settings.get("structured_tool_max_chars", 24000))
+        general_max_chars = int(harness.settings.get("general_tool_max_chars", 2500))
+        if c_name in GENERAL_PRUNE_TOOLS and len(tool_res_content) > general_max_chars:
+            if isinstance(res_obj, (dict, list)):
+                tool_res_content = harness.general_tool_pruner.prune_json(
+                    res_obj, max_chars=general_max_chars, tool_name=c_name
+                )
+            else:
+                tool_res_content = harness.general_tool_pruner.prune_text(
+                    tool_res_content, max_chars=general_max_chars, tool_name=c_name
+                )
+        elif len(tool_res_content) > structured_max_chars:
+            if isinstance(res_obj, (dict, list)):
+                tool_res_content = harness.general_tool_pruner.prune_json(
+                    res_obj, max_chars=structured_max_chars, tool_name=c_name
+                )
+            else:
+                tool_res_content = harness.general_tool_pruner.prune_text(
+                    tool_res_content, max_chars=structured_max_chars, tool_name=c_name
+                )
 
     dedup_notice = harness.data_dedup.check_and_record(c_name, c_input, tool_res_content)
     if dedup_notice:

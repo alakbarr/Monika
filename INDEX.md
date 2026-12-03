@@ -464,6 +464,8 @@
   - `get_analysis_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Merge legacy `claude` section (base) with canonical `analysis` section (override).
   - `get_edge_strategy_config(settings: Mapping[str, Any] | None, strategy_id: str) -> dict[str, Any]`: Resolve per-strategy config merging legacy `edge_strategy.<id>` under canonical `edge_strategy.strategies.<id>`.
   - `get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized `security` config with fail-closed defaults.
+  - `is_explicit_paper_mode(settings: Mapping[str, Any] | None) -> bool`: Return True only when settings explicitly specify paper_trading enabled state.
+  - `is_live_broker_account_payload(account_info: object) -> bool`: Return True when an account dict carries live broker metadata without paper markers.
 
 #### `antigravity_spec.py` - *Canonical Antigravity multi-profile configuration specs, parsers, and ToS policy validators.*
 - **Path**: [`src/monika/core/config/antigravity_spec.py`](src/monika/core/config/antigravity_spec.py)
@@ -4324,7 +4326,7 @@
     - `async get_analysis_by_id(analysis_id: int) -> Optional[object]` - *Fetch an AssetAnalysis record by primary key.*
     - `async get_brief_summary(brief_id: int) -> Optional[BriefTimestampSummary]` - *Fetch a FundamentalBrief creation timestamp by primary key.*
     - `async get_paper_trade_counts() -> PaperTradeCounts` - *Return `(total, closed, wins)` counts for paper incubation verification.*
-    - `async has_position_for_analysis(analysis_id: int) -> bool` - *Return True if a Position already exists for `analysis_id`.*
+    - `async has_position_for_analysis(analysis_id: int) -> bool` - *Return True if a Position already exists for `analysis_id` under optional `is_paper` mode.*
     - `async find_high_impact_events(currencies: Sequence[str]) -> list[CalendarEventSummary]` - *List high-impact economic calendar events matching currencies within the time window.*
     - `async get_latest_vix_close() -> Optional[float]` - *Return the most recent persisted VIX close value.*
     - `async list_open_strategy_symbols(strategy_id: str) -> list[str]` - *Return symbols with open trades/positions belonging to `strategy_id`.*
@@ -5550,13 +5552,14 @@
     - `async create_behavioral_quarantine_preference() -> None` - *Persist a behavioral quarantine preference record and safely commit.*
     - `async log_activity() -> None` - *Record an activity log entry inside `tx`.*
     - `async list_activity_logs() -> list[object]` - *List recent activity log records with optional category and substring filters.*
-    - `async list_open_positions() -> list[object]` - *Return open positions optionally filtered by broker ticket and/or symbol.*
+    - `async list_open_positions() -> list[object]` - *Return open positions optionally filtered by broker ticket, symbol, and paper flag.*
+    - `async list_pending_paper_orders() -> list[dict[str, object]]` - *Return pending paper orders and triggers persisted in the store.*
     - `async list_open_paper_trades() -> list[object]` - *Return all currently open paper trade records.*
     - `async get_latest_price_close() -> Optional[float]` - *Return the latest stored OHLCV close price for `symbol`, if any.*
     - `async get_closed_paper_pnl_pct_sum() -> Optional[float]` - *Return cumulative PnL percentage across all closed paper trades.*
     - `async list_order_slippage_samples() -> list[float]` - *Return non-null order slippage samples (in pips) for `symbol` since `cutoff`.*
     - `async cancel_stale_paper_orders() -> list[object]` - *Mark pending paper orders created on or before `cutoff` as cancelled.*
-    - `async close_open_positions_batch() -> int` - *Close open paper positions matching `filter_type` ('profit', 'loss', 'all', 'any').*
+    - `async close_open_positions_batch() -> int` - *Close open positions matching `filter_type` ('profit', 'loss', 'all', 'any') and optional `is_paper`.*
     - `async list_paper_trade_history() -> list[object]` - *List paper trade history ordered by `opened_at` descending.*
     - `async list_position_history() -> list[object]` - *List position history with flexible status, paper flag, symbol, and time filters.*
     - `async list_closed_paper_trades() -> list[object]` - *List closed paper trade records ordered by `closed_at` descending when limited.*
@@ -6518,6 +6521,7 @@
     - `cap_dynamic_tools_for_capacity(llm_client: Any, settings: Optional[Dict[str, Any]], candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]`
     - `promote_dynamic_tools_with_lru(llm_client: Any, settings: Optional[Dict[str, Any]], active_tools: List[Dict[str, Any]], ...) -> List[Dict[str, Any]]`
     - `prune_tools_for_recovery(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Keep mandatory and core read tools when EmptyResponseGuard requests recovery pruning.*
+    - `async maybe_proactively_compact_surface(harness: Any, ctx: Any, system_prompt: Any) -> List[Dict[str, Any]]` - *Proactively compact SessionSurface before context overflow when compactor triggers.*
     - `capture_client_thinking_state(client: Any) -> Dict[str, Any]` - *Snapshot mutable thinking attributes on client so run_loop restores them on exit.*
     - `restore_client_thinking_state(client: Any, snapshot: Dict[str, Any]) -> None` - *Restore thinking attributes saved at loop entry.*
     - `apply_turn_thinking_budget(harness: Any) -> Optional[int]` - *Compute and apply turn-phase adaptive thinking budget with answer-headroom clamping.*
@@ -6756,6 +6760,7 @@
     - `get_event(seq: int) -> SurfaceEvent | None`
     - `append_event(event_type: SurfaceEventType, message: dict[str, Any] | None, surface_op: str | dict[str, Any] | None, ...) -> SurfaceEvent`
     - `derive_messages(include_system: bool) -> list[dict[str, Any]]` - *Incrementally derive model-visible messages in O(new nodes) when content_generation hasn't changed.*
+    - `replace_non_system_messages(messages: list[dict[str, Any]]) -> None` - *Replace non-system surface nodes atomically with compacted history preserving node 0.*
   - `class SystemPromptProjection`: Manages system/message placement on SessionSurface preserving KV cache prefixes.
     - `__init__(surface: SessionSurface, starts_series: bool, in_history: bool) -> None`
     - `update_system_prompt(content: str | dict[str, Any], metadata: dict[str, Any] | None) -> SurfaceEvent`
@@ -17116,7 +17121,7 @@
   - `prune_indicator_output(text: str) -> str`: Filter noisy indicator series, preserving active signals and extremes.
   - `prune_news_output(text: str) -> str`: Truncate long news item bodies to 200 chars headline/summary.
   - `prune_traceback(text: str) -> str`: Extract only final decisive lines from stack trace.
-  - `micro_prune_output(tool_output: str, tool_name: str) -> str`: Apply deterministic micro-compaction to raw tool output and spill if oversized.
+  - `micro_prune_output(tool_output: str, tool_name: str) -> str`: Apply deterministic micro-compaction to raw tool output and persist full raw payload before pruning.
 
 #### `spill.py` - *Tool spill persistence, single-pass middle pruning, and tool-boundary helpers.*
 - **Path**: [`src/monika/infrastructure/llm/compaction/spill.py`](src/monika/infrastructure/llm/compaction/spill.py)

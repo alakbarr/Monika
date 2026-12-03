@@ -241,7 +241,7 @@ class _ToolSubmissionMacroTradeQueryComponent:
         tx: object,
     ) -> list[ToolLivePositionRecord]:
         session: Any = tx
-        stmt = select(Position)
+        stmt = select(Position).where(Position.is_paper.is_(False))
         if status is not None:
             stmt = stmt.where(Position.status == status)
         if symbol:

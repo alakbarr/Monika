@@ -305,7 +305,7 @@ class TelegramFormatter(_TelegramBotBase):
 
     @staticmethod
     def _chunk_text(text: str, max_len: int = 4000, sanitize_format: bool = False, is_html: bool = False) -> list[str]:
-        """Split text into Telegram-safe chunks while preserving formatting boundaries."""
+        """Split text into Telegram-safe chunks while preserving formatting boundaries and max_len headroom."""
         if not text:
             return []
         if sanitize_format:
@@ -313,26 +313,43 @@ class TelegramFormatter(_TelegramBotBase):
 
             text = _sanitize_telegram_format(text)
 
-        balance_fn = (lambda s: s) if is_html else TelegramFormatter._balance_markdown_chunk
-        if len(text) <= max_len:
-            return [balance_fn(text)]
+        from monika.core.streaming.sanitizer import balance_telegram_html
 
+        balance_fn = balance_telegram_html if is_html else TelegramFormatter._balance_markdown_chunk
+        if len(text) <= max_len:
+            balanced = balance_fn(text)
+            if len(balanced) <= max_len:
+                return [balanced]
+
+        # Reserve headroom so closing/reopening HTML tags never overflow max_len (4096 Telegram ceiling);
+        # plain/markdown splits honor exact max_len boundaries unless a closing tag would overflow.
+        effective_limit = (max(64, max_len - 96) if max_len > 128 else max(16, max_len - 16)) if is_html else max_len
         chunks = []
         remaining = text
         while remaining:
             if len(remaining) <= max_len:
-                chunks.append(balance_fn(remaining))
-                break
-            split_at = remaining.rfind("\n\n", 0, max_len)
-            if split_at != -1 and split_at >= max_len // 2:
+                last_balanced = balance_fn(remaining)
+                if len(last_balanced) <= max_len:
+                    chunks.append(last_balanced)
+                    break
+            cut_ceiling = min(len(remaining), effective_limit)
+            split_at = remaining.rfind("\n\n", 0, cut_ceiling)
+            if split_at != -1 and split_at >= cut_ceiling // 2:
                 split_len = split_at + 2
             else:
-                split_at = remaining.rfind("\n", 0, max_len)
-                if split_at != -1 and split_at >= max_len // 3:
+                split_at = remaining.rfind("\n", 0, cut_ceiling)
+                if split_at != -1 and split_at >= cut_ceiling // 3:
                     split_len = split_at + 1
                 else:
-                    split_at = remaining.rfind(" ", 0, max_len)
-                    split_len = split_at + 1 if (split_at != -1 and split_at >= max_len // 3) else max_len
+                    split_at = remaining.rfind(" ", 0, cut_ceiling)
+                    split_len = split_at + 1 if (split_at != -1 and split_at >= cut_ceiling // 3) else cut_ceiling
+
+            if is_html:
+                # Never sever inside an opening/closing HTML tag (<...>)
+                lt_idx = remaining.rfind("<", 0, split_len)
+                gt_idx = remaining.rfind(">", 0, split_len)
+                if lt_idx > gt_idx and lt_idx > 0:
+                    split_len = lt_idx
 
             chunk = remaining[:split_len].rstrip()
             next_remaining = remaining[split_len:].lstrip()
@@ -357,6 +374,11 @@ class TelegramFormatter(_TelegramBotBase):
                 if no_inline.count("_") % 2 == 1:
                     chunk += "_"
                     next_remaining = "_" + next_remaining
+                if len(chunk) > max_len:
+                    overflow = len(chunk) - max_len
+                    trimmed = max(16, split_len - overflow - 4)
+                    chunk = TelegramFormatter._balance_markdown_chunk(remaining[:trimmed].rstrip())
+                    next_remaining = remaining[trimmed:].lstrip()
             chunks.append(chunk)
             remaining = next_remaining
         return chunks

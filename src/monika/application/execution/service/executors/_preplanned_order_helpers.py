@@ -92,6 +92,7 @@ async def evaluate_gate_and_submit_preplanned(
         account_equity=account_equity,
         analysis=analysis_for_gate,
         pair_group_id=order_plan.get("pair_group_id"),
+        is_paper=bool(getattr(executor, "dry_run", True)),
     )
 
     if not verdict.approved:

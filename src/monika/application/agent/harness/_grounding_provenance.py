@@ -70,11 +70,18 @@ _SYMBOL_REVERSE_TERMS: Dict[str, Tuple[str, ...]] = {
     "NAS100": ("us100", "nas100", "ustec", "nasdaq"),
     "GER40": ("ger40", "de40", "de30", "dax"),
     "DE40": ("ger40", "de40", "de30", "dax"),
+    "JP225": ("jp225", "nikkei", "nikkei 225"),
+    "US30": ("us30", "dow", "dow jones"),
+    "UK100": ("uk100", "ftse", "ftse 100"),
     "USOIL": ("usoil", "xtiusd", "wti", "minyak", "crude oil"),
     "XTIUSD": ("usoil", "xtiusd", "wti", "minyak", "crude oil"),
     "UKOIL": ("ukoil", "xbrusd", "brent"),
     "XBRUSD": ("ukoil", "xbrusd", "brent"),
     "BTCUSD": ("btcusd", "btc/usd", "bitcoin"),
+    "ETHUSD": ("ethusd", "eth/usd", "ethereum"),
+    "SOLUSD": ("solusd", "sol/usd", "solana"),
+    "DXY": ("dxy", "dollar index", "indeks dolar", "usd index"),
+    "VIX": ("vix", "volatility index", "fear index"),
 }
 
 _NEGATED_SYMBOL_CLAUSE_RE = re.compile(
@@ -136,6 +143,13 @@ _FAIL_CLOSED_UNAVAIL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_NON_PRICE_ID_PREFIX_RE = re.compile(
+    r"(?:mock\s+ticket|ticket|order\s*(?:id|#)?|trade\s*(?:id|#)?|position\s*(?:id|#)?|"
+    r"analysis\s*(?:id|#)?|brief\s*(?:id|#)?|login|account\s*(?:id|#)?|server|id|nomor|no\.?)"
+    r"\s*[:=#-]?\s*#?\s*$",
+    re.IGNORECASE,
+)
+
 _IGNORED_PORTS: frozenset[int] = frozenset({3000, 5432, 6379, 8000, 8080, 8443})
 _PRICE_DICT_KEYS: Tuple[str, ...] = (
     "bid",
@@ -151,10 +165,20 @@ _PRICE_DICT_KEYS: Tuple[str, ...] = (
     "low",
     "entry",
     "entry_price",
+    "exit_price",
+    "fill_price",
+    "executed_price",
+    "avg_price",
     "sl",
     "tp",
+    "tp1",
+    "tp2",
     "stop_loss",
     "take_profit",
+    "stop_price",
+    "trigger_price",
+    "entry_zone_low",
+    "entry_zone_high",
     "zone_low",
     "zone_high",
     "low_price",
@@ -201,7 +225,7 @@ def _build_known_symbols(extra_symbols: Optional[Iterable[str]] = None) -> Set[s
     return known
 
 
-def _scan_text_for_symbols(text: str, known: Set[str]) -> List[str]:
+def _scan_text_for_symbols(text: str, known: Iterable[str]) -> List[str]:
     if not text:
         return []
     found: List[str] = []
@@ -281,7 +305,7 @@ def _collect_prices_from_payload(
             if isinstance(val, (dict, list)):
                 _collect_prices_from_payload(val, out_prices, symbols_seen, depth + 1, out_scalars=out_scalars)
     else:
-        for item in payload[:15]:
+        for item in payload[:200]:
             if isinstance(item, (dict, list)):
                 _collect_prices_from_payload(item, out_prices, symbols_seen, depth + 1, out_scalars=out_scalars)
             elif out_scalars is not None and isinstance(item, str):
@@ -296,7 +320,7 @@ def _extract_prior_verified_numbers(prior_messages: Optional[Sequence[Dict[str, 
     if not prior_messages:
         return []
     nums: List[float] = []
-    for msg in prior_messages[-12:]:
+    for msg in prior_messages[-24:]:
         role = str(msg.get("role", "")).lower()
         if role not in ("assistant", "tool"):
             continue
@@ -304,16 +328,16 @@ def _extract_prior_verified_numbers(prior_messages: Optional[Sequence[Dict[str, 
         text = content if isinstance(content, str) else ""
         if not text:
             continue
-        for m in _PRICE_TOKEN_RE.finditer(text[:3000]):
+        for m in _PRICE_TOKEN_RE.finditer(text[:8000]):
             val = float(m.group(1).replace(",", ""))
             if _is_valid_price(val):
                 nums.append(val)
-    return sorted(set(round(v, 5) for v in nums))[:80]
+    return sorted(set(round(v, 5) for v in nums))[:256]
 
 
 def _build_derived_price_references(verified_prices: Sequence[float]) -> List[float]:
     """Build mathematically derived ratios/products/diffs (e.g. Gold/Silver ratio, synthetic crosses, spreads)."""
-    uniq = sorted(set(round(p, 5) for p in verified_prices if p > 0))[:14]
+    uniq = sorted(set(round(p, 5) for p in verified_prices if p > 0))[:32]
     derived: List[float] = []
     for i, a in enumerate(uniq):
         for j, b in enumerate(uniq):
@@ -376,10 +400,41 @@ def extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, 
 
         for tid, raw_content in tool_payloads:
             parsed: Any = raw_content
+            tname, arg_sym = call_meta.get(tid, ("tool", ""))
             if isinstance(raw_content, str):
+                stripped_raw = re.sub(
+                    r"^<untrusted_(?:external_content|document)[^>]*>\s*|\s*</untrusted_(?:external_content|document)>$",
+                    "",
+                    raw_content.strip(),
+                ).strip()
                 try:
-                    parsed = json.loads(raw_content)
+                    parsed = json.loads(stripped_raw)
                 except ValueError:
+                    txt_scalars: List[float] = []
+                    for m in _PRICE_TOKEN_RE.finditer(stripped_raw[:8000]):
+                        v_txt = float(m.group(1).replace(",", ""))
+                        if _is_valid_price(v_txt):
+                            txt_scalars.append(v_txt)
+                    txt_syms = set(_scan_text_for_symbols(stripped_raw[:4000], _BASE_KNOWN_SYMBOLS))
+                    if arg_sym:
+                        txt_syms.add(arg_sym)
+                    if (
+                        txt_scalars
+                        or txt_syms
+                        or (
+                            tname in ("read_file", "search_files", "retrieve_spilled_context")
+                            and stripped_raw
+                            and not stripped_raw.startswith("[ERROR]")
+                        )
+                    ):
+                        evidence.append(
+                            {
+                                "tool": tname,
+                                "symbols": sorted(txt_syms),
+                                "prices": [],
+                                "scalars": sorted(set(round(s, 5) for s in txt_scalars))[:512],
+                            }
+                        )
                     continue
             if not isinstance(parsed, (dict, list)):
                 continue
@@ -391,13 +446,19 @@ def extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, 
             scalars: List[float] = []
             syms: Set[str] = set()
             _collect_prices_from_payload(parsed, prices, syms, out_scalars=scalars)
-            tname, arg_sym = call_meta.get(tid, ("tool", ""))
+            if isinstance(parsed, dict) and isinstance(parsed.get("preview"), str):
+                for m in _PRICE_TOKEN_RE.finditer(parsed["preview"][:8000]):
+                    v_prev = float(m.group(1).replace(",", ""))
+                    if _is_valid_price(v_prev):
+                        scalars.append(v_prev)
             if arg_sym:
                 syms.add(arg_sym)
-            is_non_error_success = isinstance(parsed, dict) and parsed.get("status") == "success"
+            is_non_error_success = isinstance(parsed, dict) and (
+                parsed.get("status") in ("success", "spilled_to_disk") or parsed.get("_spill_status") == "truncated"
+            )
             if prices or syms or scalars or is_non_error_success:
-                dedup_prices = sorted(set(round(p, 5) for p in prices))[:16]
-                dedup_scalars = sorted(set(round(s, 5) for s in scalars))[:64]
+                dedup_prices = sorted(set(round(p, 5) for p in prices))[:512]
+                dedup_scalars = sorted(set(round(s, 5) for s in scalars))[:512]
                 evidence.append(
                     {
                         "tool": tname,
@@ -430,7 +491,7 @@ def extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]:
             continue
         if re.match(r"^\s*(?:%|persen|percent|lots?|pips?|points?|bars?|candles?|ms|s|x\b)", suffix, re.IGNORECASE):
             continue
-        if _INDICATOR_CONTEXT_RE.search(prefix):
+        if _INDICATOR_CONTEXT_RE.search(prefix) or _NON_PRICE_ID_PREFIX_RE.search(prefix):
             continue
 
         val = float(raw_token.replace(",", ""))

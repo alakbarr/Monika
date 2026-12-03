@@ -462,7 +462,16 @@ class _ToolMarketMacroComponent:
 
     async def list_closed_positions_since(self, *, closed_since: datetime, tx: object) -> list[object]:
         session: Any = tx
-        stmt = select(Position).where(Position.closed_at >= closed_since).order_by(Position.closed_at.asc())
+        stmt = (
+            select(Position)
+            .where(
+                Position.status == "closed",
+                Position.is_paper.is_(False),
+                Position.closed_at.is_not(None),
+                Position.closed_at >= closed_since,
+            )
+            .order_by(Position.closed_at.asc())
+        )
         return list((await session.execute(stmt)).scalars().all())
 
     async def list_asset_analyses_since(self, *, generated_since: datetime, tx: object) -> list[object]:

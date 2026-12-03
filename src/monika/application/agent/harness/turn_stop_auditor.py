@@ -184,8 +184,14 @@ class TurnStopAuditor:
             re.IGNORECASE,
         ):
             return None, None
-        prior_msgs = user_msgs[:-1]
-        cfg_syms = (getattr(harness, "settings", None) or {}).get("trading", {}).get("symbols", [])
+        prior_msgs = [
+            m
+            for m in current_messages[:-1]
+            if isinstance(m, dict) and str(m.get("role", "")).lower() in ("user", "assistant", "tool")
+        ]
+        settings_dict = getattr(harness, "settings", None)
+        trading_cfg = settings_dict.get("trading") if isinstance(settings_dict, dict) else None
+        cfg_syms = trading_cfg.get("symbols", []) if isinstance(trading_cfg, dict) else []
         tool_evidence = extract_tool_evidence(current_messages)
         pre_calls = int(guard_ctx.get("pre_verified_tool_calls", 0) or 0)
         pre_evidence = guard_ctx.get("pre_verified_evidence")
@@ -207,6 +213,12 @@ class TurnStopAuditor:
 
         if not getattr(harness, "_grounding_verify_retried", False):
             return verdict.directive, None
+
+        if tool_calls_made > 0 and tool_evidence and verdict.reason.startswith("numeric_provenance_mismatch"):
+            logger.info(
+                f"[TurnStopAuditor] Allowing response with grounded tool_evidence after retry ({verdict.reason})."
+            )
+            return None, None
 
         if verdict.missing_symbols:
             sym_list = ", ".join(verdict.missing_symbols)

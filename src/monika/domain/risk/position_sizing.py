@@ -283,15 +283,18 @@ class PositionSizer:
         is_backtest_run = bool(kwargs.get("is_backtest", False)) or (as_of is not None)
         live_used_margin: float = 0.0
         account_info = kwargs.get("account_info")
-        if account_info is not None or self._mt5 is not None:
+        from monika.core.config.settings import is_explicit_paper_mode, is_live_broker_account_payload
+
+        skip_live_eq = is_paper and is_explicit_paper_mode(settings_dict)
+        mt5_client = self._mt5
+        info: Any = account_info if isinstance(account_info, dict) else None
+        if info is not None or (mt5_client is not None and not skip_live_eq):
             try:
-                if isinstance(account_info, dict):
-                    info = account_info
-                elif self._mt5 is not None:
+                if info is None and mt5_client is not None:
                     async with asyncio.timeout(5.0):
-                        info = await self._mt5.get_account_info()
-                else:
-                    info = None
+                        fetched = await mt5_client.get_account_info()
+                    if not (is_paper and is_live_broker_account_payload(fetched)):
+                        info = fetched
                 if info:
                     if info.get("is_cent_account"):
                         is_cent = True

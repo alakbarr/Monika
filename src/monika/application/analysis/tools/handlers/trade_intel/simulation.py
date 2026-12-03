@@ -50,8 +50,10 @@ async def handle_run_monte_carlo_simulation(
     effective_session = session or getattr(executor, "session", None)
     store = _store()
 
+    sample_limit = min(5000, max(50, int(args.get("limit") or 1000)))
+
     async def _run(s: Any) -> dict:
-        closed = await PortfolioService.get_closed_positions(s, limit=200, symbol=symbol)
+        closed = await PortfolioService.get_closed_positions(s, limit=sample_limit, symbol=symbol)
         returns = []
         for p in closed:
             if p.pnl is not None and initial_equity > 0:
@@ -60,13 +62,18 @@ async def handle_run_monte_carlo_simulation(
                 returns.append(float(p.pnl_pct) / 100.0)
 
         # Fallback to PaperTradeRecord if live closed positions are insufficient
+        paper_truncated = False
         if len(returns) < 5:
             try:
-                paper_trades: list[Any] = await store.list_closed_paper_trades(
-                    tx=s,
-                    symbol=symbol.upper() if symbol else None,
-                    limit=200,
+                paper_trades: list[Any] = list(
+                    await store.list_closed_paper_trades(
+                        tx=s,
+                        symbol=symbol.upper() if symbol else None,
+                        limit=sample_limit + 1,
+                    )
                 )
+                paper_truncated = len(paper_trades) > sample_limit
+                paper_trades = paper_trades[:sample_limit]
                 for pt in paper_trades:
                     if pt.pnl_pct is not None:
                         returns.append(float(pt.pnl_pct) / 100.0)
@@ -95,6 +102,8 @@ async def handle_run_monte_carlo_simulation(
         )
         res["sample_source"] = sample_source
         res["sample_trades_count"] = len(returns)
+        res["sample_limit"] = sample_limit
+        res["sample_truncated"] = bool(paper_truncated or len(closed) >= sample_limit)
         res["symbol_filter"] = symbol or "ALL"
         res["target_drawdown_pct"] = round(ruin_drawdown_pct * 100.0, 2)
         res["target_drawdown_probability_pct"] = res.get("ruin_probability_pct", 0.0)

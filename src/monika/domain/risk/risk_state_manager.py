@@ -522,7 +522,11 @@ async def build_current_scorecard(
 
 async def fetch_current_risk_state(session: Any | None = None, settings: dict | None = None) -> dict:
     """Return portfolio risk & drawdown status snapshot via RiskRepositoryPort."""
-    from monika.core.config.settings import get_paper_trading_config
+    from monika.core.config.settings import (
+        get_paper_trading_config,
+        is_explicit_paper_mode,
+        is_live_broker_account_payload,
+    )
     from monika.domain.ports import get_default_broker_client, get_default_risk_data_provider
 
     repo = get_default_risk_data_provider(settings=settings, session=session)
@@ -552,17 +556,9 @@ async def fetch_current_risk_state(session: Any | None = None, settings: dict | 
                 if isinstance(acc, dict):
                     # In explicit paper trading mode (or when account carries live broker metadata),
                     # never leak a live MT5 terminal's equity into paper-mode risk state.
-                    paper_explicit = isinstance(settings, dict) and (
-                        bool((settings.get("paper_trading") or {}).get("enabled"))
-                        or bool((settings.get("trading") or {}).get("paper_trading"))
-                    )
-                    is_non_paper_broker_acc = (acc.get("is_paper") is False) or (
-                        not acc.get("is_paper")
-                        and any(k in acc for k in ("server", "login", "trade_mode", "company", "broker"))
-                    )
                     if (
                         is_paper
-                        and (paper_explicit or is_non_paper_broker_acc)
+                        and (is_explicit_paper_mode(settings) or is_live_broker_account_payload(acc))
                         and not bool(acc.get("is_paper", False))
                     ):
                         acc = None

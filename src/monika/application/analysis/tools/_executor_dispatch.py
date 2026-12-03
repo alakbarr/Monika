@@ -78,7 +78,7 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         return await executor._tool_todo_write(tool_input)
 
     if normalized_name == "search_tools":
-        from monika.application.agent.chat_tool_policy import ChatToolPolicy
+        from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
         from monika.application.analysis.tools.tool_registry import default_registry
 
         query = tool_input.get("query", "") if isinstance(tool_input, dict) else str(tool_input)
@@ -86,25 +86,14 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         is_non_admin = getattr(executor, "is_admin", None) is False
         raw_matches = default_registry.search_tools(query, limit=max(limit * 3, 15) if is_non_admin else limit)
         if is_non_admin:
-            blocked = set(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | {
-                "query_database_sql",
-                "read_database_records",
-                "inspect_database_schema",
-                "backup_database",
-                "restart_mt5_service",
-                "update_config_parameter",
-                "manage_cron",
-                "skill_manage",
-                "create_skill",
-                "capture_terminal_screenshot",
-            }
+            blocked = get_non_admin_blocked_tools()
             matches = [m for m in raw_matches if str(m.get("name") or "") not in blocked][:limit]
         else:
             matches = raw_matches[:limit]
         return {"status": "success", "query": query, "matches": matches}
 
     if normalized_name == "describe_tool":
-        from monika.application.agent.chat_tool_policy import ChatToolPolicy
+        from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
         from monika.application.analysis.tools.tool_registry import default_registry
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
         from monika.core.security.tool_classification import normalize_tool_category
@@ -112,18 +101,7 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         name_to_desc = tool_input.get("tool_name", "") if isinstance(tool_input, dict) else str(tool_input)
         canonical = unified_tool_registry.resolve_name(name_to_desc)
         if getattr(executor, "is_admin", None) is False:
-            blocked = set(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | {
-                "query_database_sql",
-                "read_database_records",
-                "inspect_database_schema",
-                "backup_database",
-                "restart_mt5_service",
-                "update_config_parameter",
-                "manage_cron",
-                "skill_manage",
-                "create_skill",
-                "capture_terminal_screenshot",
-            }
+            blocked = get_non_admin_blocked_tools()
             if canonical in blocked or name_to_desc in blocked:
                 return {
                     "status": "blocked_by_rbac",
@@ -422,6 +400,16 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         "pendingrollbackerror",
         "rollback() fully before proceeding",
     )
+    _DB_ERROR_TERMS = _ABORTED_TX_TERMS + (
+        "sqlalchemy.exc.",
+        "asyncpg.exceptions.",
+        "psycopg",
+        "undefinedcolumn",
+        "undefinedtable",
+        "does not exist",
+        "syntax error at or near",
+        "sqlite3.operationalerror",
+    )
 
     async def _safe_session_rollback() -> None:
         if executor.session is None:
@@ -461,8 +449,9 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
             if executor.session is not None:
                 err_payload = str(result.get("error", "")).lower() if isinstance(result, dict) else ""
                 is_aborted_payload = any(term in err_payload for term in _ABORTED_TX_TERMS)
+                is_db_err_payload = bool(err_payload) and any(term in err_payload for term in _DB_ERROR_TERMS)
                 is_inactive_sess = getattr(executor.session, "is_active", True) is False
-                if is_aborted_payload or is_inactive_sess:
+                if is_aborted_payload or is_db_err_payload or is_inactive_sess:
                     await _safe_session_rollback()
                     if is_aborted_payload and db_attempt < max_db_attempts - 1:
                         logger.warning(
@@ -502,7 +491,6 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                 force_session_lock = True
                 db_attempt += 1
                 continue
-
             await _safe_session_rollback()
 
             logger.error(f"Tool {normalized_name} failed with {type(e).__name__}: {str(e)[:300]}", exc_info=True)

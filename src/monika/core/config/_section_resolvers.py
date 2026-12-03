@@ -67,3 +67,32 @@ def get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     if isinstance(sec, Mapping):
         return _merge_maps(defaults, sec)
     return defaults
+
+
+def is_explicit_paper_mode(settings: Mapping[str, Any] | None) -> bool:
+    """Return True only when settings explicitly specify paper_trading enabled state."""
+    if not isinstance(settings, Mapping):
+        return False
+    tr_cfg = settings.get("trading")
+    tr_pt = tr_cfg.get("paper_trading") if isinstance(tr_cfg, Mapping) else None
+    if isinstance(tr_pt, bool):
+        return tr_pt
+    if isinstance(tr_pt, Mapping) and "enabled" in tr_pt and tr_pt.get("enabled") is not None:
+        return bool(tr_pt.get("enabled"))
+    root_pt = settings.get("paper_trading")
+    if isinstance(root_pt, bool):
+        return root_pt
+    if isinstance(root_pt, Mapping) and "enabled" in root_pt and root_pt.get("enabled") is not None:
+        return bool(root_pt.get("enabled"))
+    return False
+
+
+def is_live_broker_account_payload(account_info: object) -> bool:
+    """Return True when an account dict carries live broker metadata without paper markers."""
+    if not isinstance(account_info, Mapping):
+        return False
+    if bool(account_info.get("is_paper", False)) or account_info.get("mode") == "paper_trading":
+        return False
+    if account_info.get("is_paper") is False:
+        return True
+    return any(k in account_info for k in ("server", "login", "trade_mode", "company", "broker"))

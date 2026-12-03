@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional, Tuple
@@ -129,7 +130,15 @@ async def run_preflight_entry_and_sizing(
                 tick = await self.broker_adapter.get_tick(symbol)
             else:
                 tick = await self.mt5.get_current_price(symbol)
-            if tick is None or float(tick.get("bid", 0.0) or 0.0) <= 0 or float(tick.get("ask", 0.0) or 0.0) <= 0:
+            raw_bid = float(tick.get("bid", 0.0) or 0.0) if tick is not None else 0.0
+            raw_ask = float(tick.get("ask", 0.0) or 0.0) if tick is not None else 0.0
+            if (
+                tick is None
+                or not (math.isfinite(raw_bid) and math.isfinite(raw_ask))
+                or raw_bid <= 0
+                or raw_ask <= 0
+                or raw_ask < raw_bid
+            ):
                 elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
                 return ExecutionResult(
                     symbol=symbol,
@@ -295,8 +304,8 @@ async def run_preflight_entry_and_sizing(
                     elapsed_ms=elapsed,
                 ), None
 
-    # Ambil live equity
-    if account_equity is None:
+    # Ambil live equity hanya jika bukan mode paper/dry_run
+    if account_equity is None and not self.dry_run:
         account_equity = await self._get_equity()
     if account_equity is None or account_equity <= 0:
         if not self.dry_run:

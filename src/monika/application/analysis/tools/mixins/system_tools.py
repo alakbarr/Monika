@@ -185,12 +185,19 @@ class SystemToolsComponent(_ToolExecutorBase):
         from monika.application.analytics.paper_tracker import PaperTracker
 
         days_back = int(inp["days_back"]) if inp.get("days_back") is not None else None
+        raw_sym = inp.get("symbol")
+        clean_sym = str(raw_sym).strip().upper().replace("/", "") if raw_sym else None
         tracker = PaperTracker(self.settings)
-        stats = await tracker.get_statistics(self.session, days_back=days_back)
+        if clean_sym:
+            stats = await tracker.get_statistics(self.session, days_back=days_back, symbol=clean_sym)
+        else:
+            stats = await tracker.get_statistics(self.session, days_back=days_back)
         equity_curve = await tracker.simulate_equity_curve(self.session)
         suspended = await tracker.get_suspended_symbols(self.session)
 
         return {
+            "mode": "paper",
+            "symbol_filter": clean_sym or "ALL",
             "period": f"Past {days_back} days" if days_back else "All-time",
             "total_trades": stats.get("total_trades", 0),
             "market_trades": stats.get("market_trades", 0),
@@ -224,7 +231,7 @@ class SystemToolsComponent(_ToolExecutorBase):
             symbol = symbol.upper().replace("/", "")
         status = inp.get("status", "closed")
         mode = inp.get("mode", "all")
-        limit = min(inp.get("limit", 10), 50)
+        limit = min(max(1, int(inp.get("limit", 10) or 10)), 200)
         days_back = inp.get("days_back")
         store = _get_tool_submission_store()
         status_filter = None if status == "all" else status
@@ -237,7 +244,7 @@ class SystemToolsComponent(_ToolExecutorBase):
                 symbol=symbol,
                 status=status_filter,
                 closed_since=cutoff,
-                limit=limit,
+                limit=limit + 1,
                 tx=self.session,
             )
             for r in paper_rows:
@@ -245,6 +252,7 @@ class SystemToolsComponent(_ToolExecutorBase):
                     {
                         "id": r.trade_id,
                         "type": "paper",
+                        "mode": "paper",
                         "symbol": r.symbol,
                         "direction": r.direction,
                         "entry_price": r.entry_price,
@@ -254,6 +262,7 @@ class SystemToolsComponent(_ToolExecutorBase):
                         "status": r.status,
                         "exit_reason": r.exit_reason,
                         "pnl_pct": r.pnl_pct,
+                        "pnl_usd": getattr(r, "pnl_usd", None),
                         "holding_hours": r.holding_hours,
                         "opened_at": r.opened_at.isoformat() if r.opened_at is not None else "",
                         "closed_at": r.closed_at.isoformat() if r.closed_at is not None else "",
@@ -267,7 +276,7 @@ class SystemToolsComponent(_ToolExecutorBase):
                 symbol=symbol,
                 status=status_filter,
                 opened_since=cutoff,
-                limit=limit,
+                limit=limit + 1,
                 tx=self.session,
             )
             for r in live_rows:
@@ -275,10 +284,13 @@ class SystemToolsComponent(_ToolExecutorBase):
                     {
                         "id": r.position_id,
                         "type": "live",
+                        "mode": "live",
                         "mt5_ticket": r.broker_ticket,
+                        "ticket": r.broker_ticket,
                         "symbol": r.symbol,
                         "direction": r.direction,
                         "volume": r.volume,
+                        "lot_size": r.volume,
                         "entry_price": r.entry_price,
                         "exit_price": r.exit_price,
                         "stop_loss": r.sl,
@@ -286,30 +298,43 @@ class SystemToolsComponent(_ToolExecutorBase):
                         "status": r.status,
                         "exit_reason": r.close_reason,
                         "pnl": r.pnl,
+                        "pnl_usd": r.pnl,
                         "opened_at": r.opened_at.isoformat() if r.opened_at is not None else "",
                         "closed_at": r.closed_at.isoformat() if r.closed_at is not None else "",
                     }
                 )
 
         trades.sort(key=lambda x: x.get("opened_at") or "", reverse=True)
+        truncated = len(trades) > limit
+        total_count = len(trades)
         trades = trades[:limit]
 
-        return {"count": len(trades), "trades": trades}
+        return {
+            "count": len(trades),
+            "total_count": total_count,
+            "limit": limit,
+            "truncated": truncated,
+            "trades": trades,
+        }
 
     async def _tool_get_active_triggers(self, inp: dict) -> dict:
         symbol = inp.get("symbol")
         if symbol:
             symbol = symbol.upper().replace("/", "")
         status = inp.get("status", "pending")
-        limit = min(inp.get("limit", 10), 50)
+        limit = min(max(1, int(inp.get("limit", 10) or 10)), 200)
         store = _get_tool_submission_store()
 
-        results = await store.list_trade_triggers_with_analysis(
-            symbol=symbol,
-            status=None if status == "all" else status,
-            limit=limit,
-            tx=self.session,
+        raw_results = list(
+            await store.list_trade_triggers_with_analysis(
+                symbol=symbol,
+                status=None if status == "all" else status,
+                limit=limit + 1,
+                tx=self.session,
+            )
         )
+        truncated = len(raw_results) > limit
+        results = raw_results[:limit]
 
         triggers = []
         for item in results:
@@ -353,7 +378,13 @@ class SystemToolsComponent(_ToolExecutorBase):
                 }
             )
 
-        return {"count": len(triggers), "triggers": triggers}
+        return {
+            "count": len(triggers),
+            "limit": limit,
+            "truncated": truncated,
+            "triggers": triggers,
+            "active_triggers": triggers,
+        }
 
     async def _tool_get_system_health(self, inp: dict) -> dict:
         store = _get_tool_submission_store()
@@ -377,6 +408,7 @@ class SystemToolsComponent(_ToolExecutorBase):
             "trading_paused": trading_paused,
             "mode": mode,
             "daily_pnl": risk.daily_pnl if risk else 0.0,
+            "daily_pnl_pct": getattr(risk, "daily_pnl_pct", 0.0) if risk else 0.0,
             "current_drawdown": risk.current_drawdown if risk else 0.0,
             "last_brief_time": last_brief.generated_at.isoformat()
             if last_brief and isinstance(last_brief.generated_at, datetime)

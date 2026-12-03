@@ -2872,6 +2872,8 @@ Monika/
 │   │   │   │   │   └── test_turn_lease_manager.py
 │   │   │   │   ├── turn_phase_machine/
 │   │   │   │   │   └── test_runtime_lifecycle.py
+│   │   │   │   ├── test_chat_audit_500_regressions_part1.py
+│   │   │   │   ├── test_chat_audit_500_regressions_part2.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   ├── test_phase1_grounding_and_streaming.py
 │   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
@@ -4050,7 +4052,8 @@ Monika/
 │   │   ├── FASE_7_AUDIT_REPORT.md
 │   │   ├── FASE_8_AUDIT_REPORT.md
 │   │   ├── FASE_9_AUDIT_REPORT.md
-│   │   └── MASTER_REMEDIATION_ROADMAP.md
+│   │   ├── MASTER_REMEDIATION_ROADMAP.md
+│   │   └── monika_chat_agent_500_audit_report.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── ai_llm_edge_and_intraday_intelligence.md
@@ -4114,8 +4117,11 @@ Monika/
 │   │   │   ├── 10_tui_modal_kill_dark.svg
 │   │   │   └── 10_tui_modal_kill_light.svg
 │   │   └── 10_terminal_ui_tui.svg
+│   ├── plans/
+│   │   └── monika_chat_agent_500_implementation_plan.md
 │   ├── quality/
-│   │   └── baseline.json
+│   │   ├── baseline.json
+│   │   └── monika_chat_agent_test_matrix_500.md
 │   ├── ux-audit/
 │   │   ├── evidence/
 │   │   │   ├── collect_evidence.py
@@ -4187,4 +4193,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 442 | **Total Tracked Files**: 3714
+**Total Tracked Directories**: 443 | **Total Tracked Files**: 3719

@@ -208,6 +208,13 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
         port_b.append("get_account_info")
     if re.search(r"\b(posisi|running|terbuka|open\s*position)\b", q_clean, re.I):
         port_b.append("get_open_positions")
+    if re.search(
+        r"\b(?:riwayat\s*(?:perdagangan|trading|trade|order|posisi|eksekusi)?|"
+        r"trade\s*history|histori\s*trading|hasil\s*(?:riwayat|perdagangan|trading))\b",
+        q_clean,
+        re.I,
+    ):
+        port_b.extend(["get_trade_history", "get_paper_trading_performance"])
     if re.search(r"\b(pnl|p&l|profit|untung|rugi|loss)\b", q_clean, re.I):
         port_b.append("get_pnl_summary")
         if re.search(

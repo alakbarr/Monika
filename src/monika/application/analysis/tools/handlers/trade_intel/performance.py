@@ -38,7 +38,7 @@ async def handle_get_trade_history(
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
     try:
-        limit = max(1, min(int(args.get("limit", 10)), 100))
+        limit = max(1, min(int(args.get("limit", 10)), 200))
     except ValueError, TypeError:
         limit = 10
 
@@ -47,7 +47,7 @@ async def handle_get_trade_history(
     days_back = args.get("days_back")
 
     if not effective_session:
-        return {"trades": [], "count": 0, "status": "no_session"}
+        return {"trades": [], "count": 0, "total_count": 0, "truncated": False, "status": "no_session"}
 
     clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
     opened_since: Optional[datetime] = None
@@ -58,64 +58,91 @@ async def handle_get_trade_history(
             logging.getLogger("monika.suppressed").debug("suppressed")
 
     store = _store()
-    rows: list[Any] = await store.list_paper_trade_history(
-        tx=effective_session,
-        status=str(status_filter) if status_filter else None,
-        symbol=clean_sym,
-        opened_since=opened_since,
-        limit=limit,
-    )
-    trades = [
-        {
-            "id": r.id,
-            "ticket": getattr(r, "mt5_ticket", f"PAPER-{r.id}"),
-            "symbol": r.symbol,
-            "direction": r.direction,
-            "entry_price": r.entry_price,
-            "stop_loss": r.stop_loss,
-            "take_profit": r.take_profit,
-            "lot_size": getattr(r, "lot_size", getattr(r, "volume", 0.01)),
-            "status": r.status,
-            "pnl_usd": getattr(r, "pnl_usd", None),
-            "pnl_pct": r.pnl_pct,
-            "opened_at": r.opened_at.isoformat() if r.opened_at else None,
-            "closed_at": r.closed_at.isoformat() if r.closed_at else None,
-            "mode": "paper",
-        }
-        for r in rows
-    ]
-
-    # Query live Position records if requested or if paper trades list is empty
+    fetch_limit = limit + 1
     mode = str(args.get("mode") or "").lower()
-    if mode in ("live", "all") or not trades:
-        pos_rows: list[Any] = await store.list_position_history(
+    trades: list[dict[str, Any]] = []
+    if mode != "live":
+        rows: list[Any] = await store.list_paper_trade_history(
             tx=effective_session,
             status=str(status_filter) if status_filter else None,
             symbol=clean_sym,
             opened_since=opened_since,
-            limit=limit,
+            limit=fetch_limit,
+        )
+        for r in rows:
+            vol = getattr(r, "lot_size", getattr(r, "requested_lot", getattr(r, "volume", 0.01)))
+            pnl_u = getattr(r, "pnl_usd", None)
+            trades.append(
+                {
+                    "id": r.id,
+                    "ticket": getattr(r, "mt5_ticket", f"PAPER-{r.id}"),
+                    "mt5_ticket": getattr(r, "mt5_ticket", None),
+                    "type": "paper",
+                    "mode": "paper",
+                    "symbol": r.symbol,
+                    "direction": r.direction,
+                    "entry_price": r.entry_price,
+                    "exit_price": getattr(r, "exit_price", None),
+                    "stop_loss": r.stop_loss,
+                    "take_profit": r.take_profit,
+                    "volume": vol,
+                    "lot_size": vol,
+                    "status": r.status,
+                    "exit_reason": getattr(r, "exit_reason", None),
+                    "pnl": pnl_u,
+                    "pnl_usd": pnl_u,
+                    "pnl_pct": r.pnl_pct,
+                    "holding_hours": getattr(r, "holding_hours", None),
+                    "opened_at": r.opened_at.isoformat() if r.opened_at else None,
+                    "closed_at": r.closed_at.isoformat() if r.closed_at else None,
+                }
+            )
+
+    # Query strictly non-paper Position records only for live/all (or empty default mode)
+    if mode in ("live", "all") or (not mode and not trades):
+        pos_rows: list[Any] = await store.list_position_history(
+            tx=effective_session,
+            status=str(status_filter) if status_filter else None,
+            is_paper=False,
+            symbol=clean_sym,
+            opened_since=opened_since,
+            limit=fetch_limit,
         )
         for p in pos_rows:
+            vol = getattr(p, "volume", 0.01)
+            pnl_u = getattr(p, "pnl", getattr(p, "unrealized_pnl", None))
             trades.append(
                 {
                     "id": p.id,
                     "ticket": getattr(p, "mt5_ticket", p.id),
+                    "mt5_ticket": getattr(p, "mt5_ticket", p.id),
+                    "type": "live",
+                    "mode": "live",
                     "symbol": p.symbol,
                     "direction": p.direction,
                     "entry_price": p.entry_price,
+                    "exit_price": getattr(p, "exit_price", None),
                     "stop_loss": getattr(p, "sl", getattr(p, "stop_loss", None)),
                     "take_profit": getattr(p, "tp", getattr(p, "take_profit", None)),
-                    "lot_size": getattr(p, "volume", 0.01),
+                    "volume": vol,
+                    "lot_size": vol,
                     "status": p.status,
-                    "pnl_usd": getattr(p, "pnl", getattr(p, "unrealized_pnl", None)),
+                    "exit_reason": getattr(p, "close_reason", getattr(p, "exit_reason", None)),
+                    "pnl": pnl_u,
+                    "pnl_usd": pnl_u,
                     "pnl_pct": getattr(p, "pnl_pct", None),
                     "opened_at": p.opened_at.isoformat() if p.opened_at else None,
                     "closed_at": p.closed_at.isoformat() if p.closed_at else None,
-                    "mode": "live",
                 }
             )
 
-    return {"count": len(trades), "trades": trades}
+    trades.sort(key=lambda x: str(x.get("opened_at") or ""), reverse=True)
+    truncated = len(trades) > limit
+    total_count = len(trades)
+    if truncated:
+        trades = trades[:limit]
+
+    return {"count": len(trades), "total_count": total_count, "truncated": truncated, "trades": trades}
 
 
 @register_tool("get_trade_history", aliases=["trade_history"], category="POSITION", parallel_safe=True)
@@ -154,7 +181,7 @@ async def handle_get_trade_details(
     if not record:
         record = await store.get_position_by_id_or_ticket(tx=effective_session, trade_id=tid)
         if record:
-            is_live = True
+            is_live = not bool(getattr(record, "is_paper", False))
 
     if not record:
         return {"status": "not_found", "trade_id": tid}
@@ -253,56 +280,55 @@ async def handle_get_paper_trading_performance(
     symbol = args.get("symbol")
     mode = str(args.get("mode", "paper")).lower()
 
-    if mode in ("live", "all"):
+    if mode == "live":
         since = clock.now() - timedelta(days=days_back) if days_back else None
         clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
         pos_records: list[Any] = await _store().list_position_history(
             tx=effective_session,
             status="closed",
-            is_paper=False if mode == "live" else None,
+            is_paper=False,
             symbol=clean_sym,
             closed_since=since,
         )
-        if pos_records or mode == "live":
-            wins = [p for p in pos_records if Decimal(str(p.pnl or 0)) > Decimal("0")]
-            losses = [p for p in pos_records if Decimal(str(p.pnl or 0)) <= Decimal("0")]
-            total_trades = len(pos_records)
-            win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
-            total_pnl_dec = sum((Decimal(str(p.pnl or 0)) for p in pos_records), Decimal("0"))
-            gross_win_dec = sum((Decimal(str(p.pnl or 0)) for p in wins), Decimal("0"))
-            gross_loss_dec = abs(sum((Decimal(str(p.pnl or 0)) for p in losses), Decimal("0")))
-            avg_win_dec = (gross_win_dec / Decimal(str(len(wins)))) if wins else Decimal("0")
-            avg_loss_dec = (gross_loss_dec / Decimal(str(len(losses)))) if losses else Decimal("0")
-            profit_factor_dec = (
-                (gross_win_dec / gross_loss_dec)
-                if gross_loss_dec > Decimal("0")
-                else (Decimal("99.0") if gross_win_dec > Decimal("0") else Decimal("0.0"))
-            )
+        wins = [p for p in pos_records if Decimal(str(p.pnl or 0)) > Decimal("0")]
+        losses = [p for p in pos_records if Decimal(str(p.pnl or 0)) <= Decimal("0")]
+        total_trades = len(pos_records)
+        win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
+        total_pnl_dec = sum((Decimal(str(p.pnl or 0)) for p in pos_records), Decimal("0"))
+        gross_win_dec = sum((Decimal(str(p.pnl or 0)) for p in wins), Decimal("0"))
+        gross_loss_dec = abs(sum((Decimal(str(p.pnl or 0)) for p in losses), Decimal("0")))
+        avg_win_dec = (gross_win_dec / Decimal(str(len(wins)))) if wins else Decimal("0")
+        avg_loss_dec = (gross_loss_dec / Decimal(str(len(losses)))) if losses else Decimal("0")
+        profit_factor_dec = (
+            (gross_win_dec / gross_loss_dec)
+            if gross_loss_dec > Decimal("0")
+            else (Decimal("99.0") if gross_win_dec > Decimal("0") else Decimal("0.0"))
+        )
 
-            return {
-                "mode": mode,
-                "total_trades": total_trades,
-                "wins": len(wins),
-                "losses": len(losses),
-                "win_rate_pct": round(win_rate, 2),
-                "total_pnl": float(round(total_pnl_dec, 2)),
-                "avg_win": float(round(avg_win_dec, 2)),
-                "avg_loss": float(round(avg_loss_dec, 2)),
-                "profit_factor": float(round(profit_factor_dec, 2)),
-                "recent_trades": [
-                    {
-                        "ticket": p.mt5_ticket,
-                        "symbol": p.symbol,
-                        "direction": p.direction,
-                        "volume": p.volume,
-                        "entry_price": p.entry_price,
-                        "pnl": p.pnl,
-                        "opened_at": p.opened_at.isoformat() if p.opened_at else None,
-                        "closed_at": p.closed_at.isoformat() if p.closed_at else None,
-                    }
-                    for p in pos_records[-10:]
-                ],
-            }
+        return {
+            "mode": mode,
+            "total_trades": total_trades,
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate_pct": round(win_rate, 2),
+            "total_pnl": float(round(total_pnl_dec, 2)),
+            "avg_win": float(round(avg_win_dec, 2)),
+            "avg_loss": float(round(avg_loss_dec, 2)),
+            "profit_factor": float(round(profit_factor_dec, 2)),
+            "recent_trades": [
+                {
+                    "ticket": p.mt5_ticket,
+                    "symbol": p.symbol,
+                    "direction": p.direction,
+                    "volume": p.volume,
+                    "entry_price": p.entry_price,
+                    "pnl": p.pnl,
+                    "opened_at": p.opened_at.isoformat() if p.opened_at else None,
+                    "closed_at": p.closed_at.isoformat() if p.closed_at else None,
+                }
+                for p in pos_records[-10:]
+            ],
+        }
 
     from monika.application.analytics.paper_tracker import PaperTracker
 
@@ -381,18 +407,22 @@ async def handle_query_signal_performance(
     outcome = str(args.get("outcome", "all")).lower().strip()
     symbol = (args.get("symbol") or "").upper().strip().replace("/", "")
     days_back = int(args.get("days_back", 30))
-    limit = min(100, int(args.get("limit", 20)))
+    limit = min(200, max(1, int(args.get("limit", 20))))
 
     cutoff = clock.now() - timedelta(days=days_back)
-    rows: list[Any] = await _store().list_signal_performance_pairs(
-        tx=effective_session,
-        cutoff=cutoff,
-        min_confidence=min_confidence,
-        max_confidence=max_confidence,
-        outcome=outcome,
-        symbol=symbol or None,
-        limit=limit,
+    raw_rows: list[Any] = list(
+        await _store().list_signal_performance_pairs(
+            tx=effective_session,
+            cutoff=cutoff,
+            min_confidence=min_confidence,
+            max_confidence=max_confidence,
+            outcome=outcome,
+            symbol=symbol or None,
+            limit=limit + 1,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
 
     results = []
     for ana, trade in rows:
@@ -426,6 +456,9 @@ async def handle_query_signal_performance(
             "days_back": days_back,
         },
         "count": len(results),
+        "limit": limit,
+        "truncated": truncated,
+        "total_count": len(results) if not truncated else len(raw_rows),
         "signals": results,
     }
 
@@ -534,8 +567,27 @@ async def handle_get_broker_expenses_summary(
     deal_count = 0
     by_symbol: dict = {}
 
+    settings = getattr(executor, "settings", {}) or {}
+    from monika.core.config.settings import is_explicit_paper_mode
+
+    if is_explicit_paper_mode(settings) and str(args.get("mode") or "").lower() != "live":
+        return {
+            "status": "success",
+            "mode": "paper_trading",
+            "period_days": days,
+            "symbol_filter": symbol_filter or "ALL",
+            "deals_analyzed": 0,
+            "total_commission": 0.0,
+            "total_swap": 0.0,
+            "total_fee": 0.0,
+            "gross_profit": 0.0,
+            "total_expenses": 0.0,
+            "by_symbol": {},
+            "note": "Paper trading mode active; live MT5 broker commissions and swaps are isolated.",
+        }
+
     try:
-        mt5_client: Any = _runtime().get_broker_client(getattr(executor, "settings", {}))
+        mt5_client: Any = _runtime().get_broker_client(settings)
         deals = []
         mt5_lib = getattr(mt5_client, "mt5", None)
         if mt5_lib is not None:

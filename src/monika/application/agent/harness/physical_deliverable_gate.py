@@ -332,8 +332,15 @@ class PhysicalDeliverableGate:
         if response_text:
             matches = self.FILE_MENTION_PATTERN.findall(response_text)
             for m in matches:
-                # Filter out obvious false positives like URLs or package imports
-                if not m.startswith(("http://", "https://", "venv", "site-packages")) and "." in m:
+                # Filter out obvious false positives like URLs, package dirs, or temporary spill artifacts
+                norm_m = m.replace("\\", "/")
+                if (
+                    not norm_m.startswith(("http://", "https://", "venv", "site-packages"))
+                    and "tool_results/" not in norm_m
+                    and "tool_spill/" not in norm_m
+                    and not norm_m.endswith(".tmp")
+                    and "." in m
+                ):
                     paths_to_check.add(m)
 
         # Deduplicate bare filenames that already match a fuller verified path in the same batch

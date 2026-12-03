@@ -419,7 +419,9 @@ async def run_preflight_eligibility_checks(
         )
 
     is_duplicate = (
-        await order_store.has_position_for_analysis(int(analysis.id), tx=session) if analysis.id is not None else False
+        await order_store.has_position_for_analysis(int(analysis.id), is_paper=eff_is_paper, tx=session)
+        if analysis.id is not None
+        else False
     )
 
     # Cache-Before-Commit pattern:

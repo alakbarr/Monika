@@ -228,7 +228,22 @@ class DynamicToolLoader:
                         active_tool_name_set.discard(cand_name)
                         evicted = True
                         break
-                if not evicted:
+                if not evicted and t_name == "retrieve_spilled_context":
+                    # Break LRU capacity deadlock for retrieve_spilled_context without evicting protected tools for normal calls
+                    for idx in range(len(active_tools) - 1, -1, -1):
+                        cand_name = cls.schema_tool_name(active_tools[idx])
+                        if (
+                            not cand_name
+                            or cand_name in seen_names
+                            or cand_name.startswith("submit_")
+                            or cand_name in ("retrieve_spilled_context", "load_tool_category")
+                        ):
+                            continue
+                        active_tools.pop(idx)
+                        active_tool_name_set.discard(cand_name)
+                        evicted = True
+                        break
+                if not evicted and t_name != "retrieve_spilled_context":
                     break
 
             active_tools.append(item)

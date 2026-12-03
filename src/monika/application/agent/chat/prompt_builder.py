@@ -180,6 +180,24 @@ class PromptBuilderComponent(_ChatAgentBase):
         )
         if has_trading_signal:
             return ("trading", default_role)
+
+        # Carry over previous turn's domain_profile for short anaphoric follow-ups without explicit domain switch
+        last_ctx_map = getattr(self, "_last_turn_context", None)
+        if (
+            isinstance(last_ctx_map, dict)
+            and len(text) <= 100
+            and re.search(
+                r"\b(?:lengkap|semua|semuanya|seluruh|hasilnya|detailnya|rinciannya|beserta|lanjut\w*|"
+                r"yang\s+tadi|sebelumnya|bagaimana\s+(?:hasil|dengan)|maksudku|coba\s+(?:cek|tampilkan|sajikan)|"
+                r"complete|full|all\s+of\s+them|show\s+all|details?|more)\b",
+                text_lower,
+            )
+        ):
+            ctx_key = str(getattr(self, "_active_turn_session_key", None) or getattr(self, "user_id", "") or "")
+            last_ctx = last_ctx_map.get(ctx_key)
+            if isinstance(last_ctx, dict) and last_ctx.get("domain_profile"):
+                prev_dom = str(last_ctx["domain_profile"])
+                return (prev_dom, default_role)
         return ("general", default_role)
 
     def _augment_with_session_plan(self, session_id: Optional[str], message: str) -> str:

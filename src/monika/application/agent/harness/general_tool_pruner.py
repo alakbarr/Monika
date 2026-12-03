@@ -104,8 +104,24 @@ class GeneralToolPruner:
                         return ultra_compact
 
             elif isinstance(parsed, dict):
+                if parsed.get("_spill_status") == "truncated" or parsed.get("status") == "spilled_to_disk":
+                    spill_envelope = dict(parsed)
+                    if isinstance(spill_envelope.get("preview"), str) and len(spill_envelope["preview"]) > 600:
+                        spill_envelope["preview"] = spill_envelope["preview"][:600] + "... [truncated]"
+                    compact_spill = json.dumps(spill_envelope, default=str)
+                    if len(compact_spill) <= max_chars:
+                        return compact_spill
                 keys = list(parsed.keys())
                 priority_keys = (
+                    "_spill_status",
+                    "status",
+                    "blob_id",
+                    "file_path",
+                    "full_output_file",
+                    "total_characters",
+                    "total_items",
+                    "omitted_items",
+                    "notice",
                     "symbol",
                     "timeframe",
                     "bid",
@@ -114,7 +130,6 @@ class GeneralToolPruner:
                     "last",
                     "close",
                     "timestamp",
-                    "status",
                     "error",
                     "equity",
                     "balance",
@@ -124,18 +139,26 @@ class GeneralToolPruner:
                 )
                 ordered_keys = [k for k in priority_keys if k in parsed] + [k for k in keys if k not in priority_keys]
                 compact_dict: Dict[str, Any] = {}
+                omitted_notes: List[str] = []
                 for k in ordered_keys:
                     v = parsed[k]
                     if isinstance(v, list) and len(v) > 4:
-                        compact_dict[k] = v[-3:]
+                        compact_dict[k] = [v[0], {"_omitted_items_count": len(v) - 3}, *v[-2:]]
+                        omitted_notes.append(f"{k}: showing 3 of {len(v)} items")
                     elif isinstance(v, dict):
                         compact_dict[k] = {
-                            sk: (sv[-3:] if isinstance(sv, list) and len(sv) > 4 else sv)
+                            sk: (
+                                [sv[0], {"_omitted_items_count": len(sv) - 3}, *sv[-2:]]
+                                if isinstance(sv, list) and len(sv) > 4
+                                else sv
+                            )
                             for sk, sv in v.items()
                             if sk not in ("series", "history")
                         }
                     else:
                         compact_dict[k] = v
+                if omitted_notes:
+                    compact_dict["_pruned_notice"] = "; ".join(omitted_notes)
                 compact_dict_str = json.dumps(compact_dict, default=str)
                 if len(compact_dict_str) <= max_chars:
                     return compact_dict_str
@@ -151,7 +174,10 @@ class GeneralToolPruner:
                         )
                     for k in ordered_keys[-2:]:
                         subset.setdefault(k, compact_dict[k])
-                    subset["_pruned_notice"] = f"Dictionary truncated: showing key subset of {len(keys)} total keys."
+                    subset["_pruned_notice"] = (
+                        f"Dictionary truncated: showing key subset of {len(keys)} total keys."
+                        + (f" ({'; '.join(omitted_notes)})" if omitted_notes else "")
+                    )
                     res_str = json.dumps(subset, indent=2, default=str)
                     if len(res_str) <= max_chars:
                         return res_str

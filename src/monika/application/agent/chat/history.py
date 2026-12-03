@@ -101,7 +101,7 @@ class HistoryComponent(_ChatAgentBase):
         sid = str(session_id) if session_id else str(self.user_id)
         try:
             async with get_session() as digest_tx:
-                for idx, ev in enumerate(tool_evidence[:8]):
+                for idx, ev in enumerate(tool_evidence[:16]):
                     if not isinstance(ev, dict):
                         continue
                     t_name = str(ev.get("tool") or ev.get("tool_name") or "").strip()
@@ -116,7 +116,7 @@ class HistoryComponent(_ChatAgentBase):
                         turn_ordinal=idx,
                         tool_name=t_name,
                         arguments_json=None,
-                        output_text=summary_txt[:800],
+                        output_text=summary_txt[:1600],
                         is_error=bool(ev.get("is_error", False)),
                         has_side_effects=False,
                     )
@@ -205,6 +205,7 @@ class HistoryComponent(_ChatAgentBase):
         # Akumulasi karakter dari pesan terbaru ke pesan lama
         selected_rows = []
         total_chars = 0
+        history_truncated = False
         for row in valid_rows:
             content = row.message or ""
             # Bersihkan footer model lama dari teks riwayat
@@ -214,6 +215,7 @@ class HistoryComponent(_ChatAgentBase):
             if not cleaned_content:
                 continue
             if total_chars + len(cleaned_content) > MAX_HISTORY_CHARS:
+                history_truncated = True
                 break
             selected_rows.append((row.role, cleaned_content))
             total_chars += len(cleaned_content)
@@ -222,6 +224,14 @@ class HistoryComponent(_ChatAgentBase):
         selected_rows = list(reversed(selected_rows))
 
         messages = [{"role": role, "content": content} for role, content in selected_rows]
+        if history_truncated and messages:
+            messages.insert(
+                0,
+                {
+                    "role": "user",
+                    "content": "[HISTORY TRUNCATED: Earlier turns exceeded session history budget and were omitted.]",
+                },
+            )
         from monika.application.agent.chat_compaction import ChatMicroCompactor
 
         compactor = ChatMicroCompactor(max_history_tokens=MAX_HISTORY_CHARS // 4, evict_older_turns=False)

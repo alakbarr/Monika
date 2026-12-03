@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.infrastructure.llm.compaction.spill import spill_tool_output
 from monika.infrastructure.llm.prompt_compressor import (
     estimate_tokens,
     lfsp_condense_indicators,
@@ -99,7 +100,7 @@ class ToolObservationCondenser:
             f"[ToolCondenser] Intercepted {tool_name} ({token_count} tokens > threshold {self.threshold_tokens}). Condensing..."
         )
 
-        # Step 1: Spill raw output to Postgres if session is available
+        # Step 1: Spill raw output to Postgres if session is available, or disk spill otherwise
         spill_pointer = ""
         if session is not None:
             try:
@@ -114,6 +115,15 @@ class ToolObservationCondenser:
                         spill_pointer = match.group(0)
             except Exception as e:
                 logger.debug(f"Failed to spill tool output to Postgres: {e}")
+        else:
+            try:
+                disk_receipt = spill_tool_output(raw_str, tool_name=tool_name, threshold_chars=24000)
+                if disk_receipt != raw_str:
+                    parsed_disk = json.loads(disk_receipt)
+                    if isinstance(parsed_disk, dict):
+                        spill_pointer = str(parsed_disk.get("blob_id") or parsed_disk.get("full_output_file") or "")
+            except Exception as e:
+                logger.debug(f"Disk spill fallback skipped for '{tool_name}': {e}")
 
         # Step 2: Apply Lossless Financial Structural Projection (LFSP)
         condensed_str = self._apply_lfsp(tool_name, raw_str, symbol=symbol, spill_pointer=spill_pointer)

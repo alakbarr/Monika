@@ -77,8 +77,18 @@ class ToolTradeIntelStorePort(Protocol):
         tx: object,
         broker_ticket: Optional[int] = None,
         symbol: Optional[str] = None,
+        is_paper: Optional[bool] = None,
     ) -> list[object]:
-        """Return open positions optionally filtered by broker ticket and/or symbol."""
+        """Return open positions optionally filtered by broker ticket, symbol, and paper flag."""
+        ...
+
+    async def list_pending_paper_orders(
+        self,
+        *,
+        tx: object,
+        symbol: Optional[str] = None,
+    ) -> list[dict[str, object]]:
+        """Return pending paper orders and triggers persisted in the store."""
         ...
 
     async def list_open_paper_trades(self, *, tx: object) -> list[object]:
@@ -118,8 +128,9 @@ class ToolTradeIntelStorePort(Protocol):
         tx: object,
         filter_type: str,
         closed_at: datetime,
+        is_paper: Optional[bool] = None,
     ) -> int:
-        """Close open paper positions matching `filter_type` ('profit', 'loss', 'all', 'any')."""
+        """Close open positions matching `filter_type` ('profit', 'loss', 'all', 'any') and optional `is_paper`."""
         ...
 
     async def list_paper_trade_history(
@@ -167,7 +178,13 @@ class ToolTradeIntelStorePort(Protocol):
         """Return a paper trade record by primary key ID."""
         ...
 
-    async def get_position_by_id_or_ticket(self, *, tx: object, trade_id: int) -> Optional[object]:
+    async def get_position_by_id_or_ticket(
+        self,
+        *,
+        tx: object,
+        trade_id: int,
+        is_paper: Optional[bool] = None,
+    ) -> Optional[object]:
         """Return a position matching primary key ID or broker ticket."""
         ...
 
@@ -212,6 +229,7 @@ class ToolTradeIntelStorePort(Protocol):
         tx: object,
         cutoff: datetime,
         symbol: Optional[str] = None,
+        is_paper: Optional[bool] = False,
     ) -> list[object]:
         """List closed position records with non-null `closed_at >= cutoff`."""
         ...

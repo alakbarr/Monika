@@ -99,7 +99,7 @@ async def handle_read_database_records(
     offset = max(int(args.get("offset") or 0), 0)
     selected_cols = args.get("columns") if isinstance(args.get("columns"), list) else None
 
-    return dict(
+    res = dict(
         await _store().read_table_records(
             tx=effective_session,
             table_name=table_name,
@@ -110,6 +110,10 @@ async def handle_read_database_records(
             columns=selected_cols,
         )
     )
+    rows = res.get("rows") or res.get("records") or []
+    res.setdefault("limit_applied", limit)
+    res.setdefault("truncated", isinstance(rows, list) and len(rows) >= limit)
+    return res
 
 
 async def handle_query_database_sql(
@@ -151,14 +155,20 @@ async def handle_query_database_sql(
 
     # 3. Enforce / inject LIMIT 50
     has_limit = re.search(r"\bLIMIT\s+(\d+)", sql, re.IGNORECASE)
+    limit_clamped = False
     if has_limit:
         lim = int(has_limit.group(1))
         if lim > 50:
             sql = re.sub(r"\bLIMIT\s+\d+", "LIMIT 50", sql, flags=re.IGNORECASE)
+            limit_clamped = True
     else:
         sql = f"{sql} LIMIT 50"
 
-    return dict(await _store().execute_readonly_sql(tx=effective_session, sql=sql))
+    res = dict(await _store().execute_readonly_sql(tx=effective_session, sql=sql))
+    rows = res.get("rows") or []
+    res.setdefault("limit_applied", 50)
+    res.setdefault("truncated", bool(limit_clamped or (isinstance(rows, list) and len(rows) >= 50)))
+    return res
 
 
 # =============================================================================

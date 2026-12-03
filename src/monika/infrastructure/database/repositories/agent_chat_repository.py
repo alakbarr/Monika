@@ -468,7 +468,11 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
     async def list_open_positions(self, *, tx: object) -> list[ChatOpenPositionSnapshot]:
         session: Any = tx
         pos_cls = models_mod.Position
-        rows = (await session.execute(select(pos_cls).where(pos_cls.status == "open"))).scalars().all()
+        rows = (
+            (await session.execute(select(pos_cls).where(pos_cls.status == "open", pos_cls.is_paper.is_(False))))
+            .scalars()
+            .all()
+        )
         return [
             ChatOpenPositionSnapshot(
                 symbol=str(p.symbol),

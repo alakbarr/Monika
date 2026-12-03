@@ -164,6 +164,7 @@ _STRICT_EIGHT_TOOL_TAG_RE = re.compile(
 )
 _GENERAL_ESSENTIAL_PREFIXES = (
     "load_tool_category",
+    "retrieve_spilled_context",
     "execute_analysis_code",
     "inspect_workspace",
     "read_file",
@@ -177,6 +178,7 @@ _GENERAL_ESSENTIAL_PREFIXES = (
     "fetch_url",
 )
 _TRADING_ESSENTIAL_PREFIXES = (
+    "retrieve_spilled_context",
     "submit_",
     "calculate_position_size",
     "validate_trade_risk",
@@ -255,6 +257,7 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "web_search",
         "load_tool_category",
         "search_tools",
+        "retrieve_spilled_context",
         "get_price_history",
         "get_technical_indicators",
         "get_smc_zones",
@@ -266,6 +269,7 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "search_tools",
         "load_tool_category",
         "describe_tool",
+        "retrieve_spilled_context",
         "get_system_health",
         "present_deliverables",
         "apply_file_patch",
@@ -280,6 +284,7 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "search_tools",
         "load_tool_category",
         "describe_tool",
+        "retrieve_spilled_context",
         "get_system_health",
         "present_deliverables",
         "get_market_quote",

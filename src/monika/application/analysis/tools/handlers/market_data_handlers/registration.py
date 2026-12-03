@@ -129,8 +129,14 @@ def register_market_data_tools_core(registry: Optional[ToolRegistry] = None):
         ),
         ToolDefinition(
             name="get_spread_snapshot",
-            description="Fetch current spread snapshot for a symbol.",
-            parameters={"type": "object", "properties": {"symbol": {"type": "string"}}},
+            description="Fetch current live spread and pip size for a symbol or across the asset universe.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string"},
+                    "symbols": {"type": "array", "items": {"type": "string"}},
+                },
+            },
             handler=handle_get_spread_snapshot,
             toolset="market_data",
             requires_db=True,
@@ -421,14 +427,6 @@ def register_market_data_tools(registry: Optional[ToolRegistry] = None):
                 },
             },
             handler=handle_get_chart,
-            toolset="market_data",
-            requires_db=True,
-        ),
-        ToolDefinition(
-            name="get_spread_snapshot",
-            description="Fetch current live spread and pip size for symbols across the asset universe.",
-            parameters={"type": "object", "properties": {"symbols": {"type": "array", "items": {"type": "string"}}}},
-            handler=handle_get_spread_snapshot,
             toolset="market_data",
             requires_db=True,
         ),

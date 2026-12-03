@@ -43,7 +43,22 @@ def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") ->
 
         _logging.getLogger("monika.suppressed").debug("suppressed")
 
-    # 1. Hapus emoji Unicode dan text emoticons secara mutlak
+    # 1. Lindungi blok kode fenced & inline backticks sebelum transformasi emoji/heading
+    code_blocks: list[str] = []
+    inline_codes: list[str] = []
+
+    def _mask_fenced(match: re.Match[str]) -> str:
+        code_blocks.append(match.group(0))
+        return f"@@MNK_CB_{len(code_blocks) - 1}@@"
+
+    def _mask_inline(match: re.Match[str]) -> str:
+        inline_codes.append(match.group(0))
+        return f"@@MNK_IC_{len(inline_codes) - 1}@@"
+
+    text = re.sub(r"```[\s\S]*?```", _mask_fenced, text)
+    text = re.sub(r"`[^`\n]+`", _mask_inline, text)
+
+    # 2. Hapus emoji Unicode dan text emoticons secara mutlak
     try:
         from monika.core.streaming.sanitizer import strip_emojis_and_emoticons
         from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
@@ -55,18 +70,24 @@ def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") ->
 
         _logging.getLogger("monika.suppressed").debug("suppressed")
 
-    # 2. Konversi heading markdown (#, ##, ###) menjadi *Judul* (Bold) hanya untuk Telegram
+    # 3. Konversi heading markdown (#, ##, ###) menjadi *Judul* (Bold) hanya untuk Telegram
     if interface == "telegram":
         text = re.sub(r"(?m)^#{1,6}\s*(.+?)\s*$", r"*\1*", text)
 
-    # 3. Bersihkan tag model yang mungkin dihalusinasikan oleh LLM di akhir teks
+    # 4. Bersihkan tag model yang mungkin dihalusinasikan oleh LLM di akhir teks
     text = re.sub(
         r"(?m)^\s*\[?_?(?:gemini|claude|deepseek|qwen|gpt|llama|groq|minimax|glm)[-\w\.:]*(?:\s*\|\s*\d+\s*in,\s*\d+\s*out)?_?\]?\s*$",
         "",
         text,
     )
 
-    # 3. Rapikan baris kosong berulang
+    # 5. Pulihkan kembali blok kode & inline backticks asli
+    for idx, block in enumerate(inline_codes):
+        text = text.replace(f"@@MNK_IC_{idx}@@", block)
+    for idx, block in enumerate(code_blocks):
+        text = text.replace(f"@@MNK_CB_{idx}@@", block)
+
+    # 6. Rapikan baris kosong berulang
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 

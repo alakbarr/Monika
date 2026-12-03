@@ -37,6 +37,7 @@ TIER_LITE_TOOL_NAMES: tuple[str, ...] = (
     "get_open_positions",
     "get_paper_trading_performance",
     "get_system_health",
+    "retrieve_spilled_context",
 )
 
 TIER_MEDIUM_TOOL_NAMES: tuple[str, ...] = (
@@ -164,6 +165,13 @@ class ExecutionTiersComponent(_ChatAgentBase):
         )
         model_name = self._safe_client_str(client, "model_name", "model") if client is not None else None
         provider_name = self._safe_client_str(client, "provider_name", "provider") if client is not None else None
+        prior_tools: Optional[list[str]] = None
+        last_ctx_map = getattr(self, "_last_turn_context", None)
+        if isinstance(last_ctx_map, dict):
+            ctx_key = str(getattr(self, "_active_turn_session_key", None) or getattr(self, "user_id", "") or "")
+            last_ctx = last_ctx_map.get(ctx_key)
+            if isinstance(last_ctx, dict) and last_ctx.get("prior_tools"):
+                prior_tools = list(last_ctx["prior_tools"])
         router = getattr(self, "_tool_router", None)
         if router is not None:
             return list(
@@ -174,6 +182,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
                     provider_name=provider_name,
                     is_admin=getattr(self, "is_admin", None),
                     intent_signals=intent_signals,
+                    prior_tools=prior_tools,
                 )
             )
         raw_fb = list(fallback_tools or TIER_LITE_TOOLS)
@@ -528,6 +537,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         task_role: Optional[str] = None,
         fallback_tools: Optional[List[Dict[str, Any]]] = None,
         max_tool_turns: int = 6,
+        session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Shared streaming adapter routing through UnifiedAgentLoop with progressive delta emission."""
         has_native_stream = client is not None and any(
@@ -598,8 +608,9 @@ class ExecutionTiersComponent(_ChatAgentBase):
                         *(history or []),
                         {"role": "user", "content": prepared_user},
                     ]
+                    effective_session = session if session is not None else getattr(tool_executor, "session", None)
                     res = await loop.run_loop(
-                        session=None,
+                        session=effective_session,
                         system_prompt=prepared_sys,
                         messages=messages,
                         tools=selected_tools,
@@ -635,6 +646,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             tool_executor=tool_executor,
             domain_profile=domain_profile,
             task_role=task_role,
+            session=session,
         )
         reply = resp.get("reply", "") if isinstance(resp, dict) else str(resp or "")
         if reply:
@@ -649,6 +661,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
+        session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Run tier_lite through UnifiedAgentLoop; yields streaming tokens."""
         resolved_role = task_role or "chat_telegram"
@@ -663,6 +676,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             task_role=resolved_role,
             fallback_tools=TIER_LITE_TOOLS,
             max_tool_turns=10,
+            session=session,
         ):
             yield chunk
 
@@ -675,6 +689,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
+        session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Run tier_medium through UnifiedAgentLoop; yields streaming tokens."""
         resolved_role = task_role or "chat_telegram_medium"
@@ -694,6 +709,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             task_role=resolved_role,
             fallback_tools=TIER_MEDIUM_TOOLS,
             max_tool_turns=16,
+            session=session,
         ):
             yield chunk
 
@@ -706,6 +722,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
+        session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Run tier_deep through UnifiedAgentLoop; yields streaming tokens."""
         resolved_role = task_role or "chat_telegram_complex"
@@ -730,20 +747,29 @@ class ExecutionTiersComponent(_ChatAgentBase):
             task_role=resolved_role,
             fallback_tools=TIER_DEEP_TOOLS,
             max_tool_turns=max_turns,
+            session=session,
         ):
             yield chunk
 
-    async def _run_with_gemini(self, system_prompt, history, message, tool_executor=None, stream: bool = False):
+    async def _run_with_gemini(
+        self, system_prompt, history, message, tool_executor=None, stream: bool = False, session: Optional[Any] = None
+    ):
         """Run tier_lite; yields tokens if stream=True."""
         if stream:
-            return self._run_tier_lite_stream(system_prompt, history, message, tool_executor=tool_executor)
-        return await self._run_tier_lite(system_prompt, history, message, tool_executor=tool_executor)
+            return self._run_tier_lite_stream(
+                system_prompt, history, message, tool_executor=tool_executor, session=session
+            )
+        return await self._run_tier_lite(system_prompt, history, message, tool_executor=tool_executor, session=session)
 
-    async def _run_with_claude(self, system_prompt, history, message, tool_executor=None, stream: bool = False):
+    async def _run_with_claude(
+        self, system_prompt, history, message, tool_executor=None, stream: bool = False, session: Optional[Any] = None
+    ):
         """Run tier_deep; yields tokens if stream=True."""
         if stream:
-            return self._run_tier_deep_stream(system_prompt, history, message, tool_executor=tool_executor)
-        return await self._run_tier_deep(system_prompt, history, message, tool_executor=tool_executor)
+            return self._run_tier_deep_stream(
+                system_prompt, history, message, tool_executor=tool_executor, session=session
+            )
+        return await self._run_tier_deep(system_prompt, history, message, tool_executor=tool_executor, session=session)
 
 
 ExecutionTiersMixin = ExecutionTiersComponent

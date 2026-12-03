@@ -246,13 +246,16 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
 
         return PaperTradeCounts(total=total, closed=closed, wins=wins)
 
-    async def has_position_for_analysis(self, analysis_id: int, *, tx: Optional[object] = None) -> bool:
+    async def has_position_for_analysis(
+        self, analysis_id: int, *, is_paper: Optional[bool] = None, tx: Optional[object] = None
+    ) -> bool:
         session: Any = tx
         if session is None:
             return False
-        existing = (
-            await session.execute(select(Position).where(Position.analysis_id == analysis_id).limit(1))
-        ).scalar_one_or_none()
+        stmt = select(Position).where(Position.analysis_id == analysis_id)
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
+        existing = (await session.execute(stmt.limit(1))).scalar_one_or_none()
         return existing is not None
 
     async def find_high_impact_events(
@@ -404,11 +407,16 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
         pending_cnt = (await session.execute(order_stmt)).scalar_one_or_none() or 0
         return (int(open_cnt), int(pending_cnt))
 
-    async def mark_position_orphan_by_ticket(self, broker_ticket: int, *, tx: Optional[object] = None) -> bool:
+    async def mark_position_orphan_by_ticket(
+        self, broker_ticket: int, *, is_paper: Optional[bool] = None, tx: Optional[object] = None
+    ) -> bool:
         session: Any = tx
         if session is None:
             return False
-        pos = (await session.execute(select(Position).where(Position.mt5_ticket == broker_ticket))).scalar_one_or_none()
+        stmt = select(Position).where(Position.mt5_ticket == broker_ticket)
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
+        pos = (await session.execute(stmt)).scalar_one_or_none()
         if pos is None:
             return False
         pos.status = "orphan_pending_close"

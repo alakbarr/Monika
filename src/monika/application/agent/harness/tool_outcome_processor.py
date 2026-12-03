@@ -126,6 +126,55 @@ class ToolOutcomeProcessor:
             logging.getLogger("monika.suppressed").debug("suppressed")
             return None
 
+    @staticmethod
+    def _auto_promote_spilled_reader(
+        *,
+        harness: Any,
+        active_surface: Any,
+        active_tools: List[Dict[str, Any]],
+        active_tool_name_set: Set[str],
+        dynamic_tool_schemas: Dict[str, Dict[str, Any]],
+        dynamic_promoted_lru: deque[str],
+        deferred_schema_events: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Promote retrieve_spilled_context dynamically whenever a spilled tool receipt enters context."""
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            entry = unified_tool_registry.get_tool("retrieve_spilled_context")
+            if entry is None:
+                return
+            schema = entry.get_anthropic_schema()
+            added = harness._promote_dynamic_tools_with_lru(
+                active_tools,
+                active_tool_name_set,
+                [schema],
+                dynamic_promoted_lru,
+            )
+            if not added and "retrieve_spilled_context" not in active_tool_name_set:
+                active_tools.append(schema)
+                active_tool_name_set.add("retrieve_spilled_context")
+                dynamic_promoted_lru.append("retrieve_spilled_context")
+                added = [schema]
+            if added:
+                dynamic_tool_schemas["retrieve_spilled_context"] = schema
+                schema_msg = {
+                    "role": "user",
+                    "content": (
+                        f'<loaded_tool_schemas category="spillover">\n{json.dumps(added)}\n</loaded_tool_schemas>'
+                    ),
+                }
+                if deferred_schema_events is not None:
+                    deferred_schema_events.append(schema_msg)
+                else:
+                    active_surface.append_event(
+                        event_type="user/message",
+                        message=schema_msg,
+                        surface_op="append",
+                    )
+        except Exception as exc:
+            logger.debug(f"Auto-promotion of retrieve_spilled_context skipped: {exc}")
+
     @classmethod
     def process_and_append_tool_outcomes(
         cls,
@@ -181,11 +230,37 @@ class ToolOutcomeProcessor:
                 turn_idx=turns,
                 tool_args=call_args_by_id.get(outcome.call_id),
             )
-            pruned_content = harness.general_tool_pruner.prune_by_tool_type(
-                outcome.name,
-                effective_content,
-                max_chars=max_tool_result_chars,
+            is_spilled_envelope = (
+                '"_spill_status": "truncated"' in str(effective_content)[:600]
+                or '"status": "spilled_to_disk"' in str(effective_content)[:600]
+                or "db://spill/" in str(effective_content)
             )
+            if is_spilled_envelope and len(str(effective_content)) <= max(max_tool_result_chars, 24000):
+                pruned_content = str(effective_content)
+            else:
+                pruned_content = harness.general_tool_pruner.prune_by_tool_type(
+                    outcome.name,
+                    effective_content,
+                    max_chars=max_tool_result_chars,
+                )
+            if (
+                not outcome.is_error
+                and (
+                    is_spilled_envelope
+                    or '"_spill_status": "truncated"' in pruned_content
+                    or '"status": "spilled_to_disk"' in pruned_content
+                )
+                and "retrieve_spilled_context" not in active_tool_name_set
+            ):
+                cls._auto_promote_spilled_reader(
+                    harness=harness,
+                    active_surface=active_surface,
+                    active_tools=active_tools,
+                    active_tool_name_set=active_tool_name_set,
+                    dynamic_tool_schemas=dynamic_tool_schemas,
+                    dynamic_promoted_lru=dynamic_promoted_lru,
+                    deferred_schema_events=deferred_schema_events,
+                )
             if outcome.name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:
                 exec_ref = getattr(harness, "tool_executor", None)
                 if exec_ref is not None and hasattr(exec_ref, "untrusted_content_ingested"):

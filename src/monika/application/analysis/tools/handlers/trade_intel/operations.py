@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -95,11 +96,16 @@ async def handle_get_active_triggers(
 
     symbol = args.get("symbol")
     clean_sym = symbol.strip().upper().replace("/", "") if symbol else None
-    rows: list[Any] = await _store().list_active_trade_triggers(
-        tx=effective_session,
-        symbol=clean_sym,
-        limit=20,
+    limit = min(200, max(1, int(args.get("limit") or 20)))
+    raw_rows: list[Any] = list(
+        await _store().list_active_trade_triggers(
+            tx=effective_session,
+            symbol=clean_sym,
+            limit=limit + 1,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
     triggers = []
     for trigger, analysis in rows:
         cond = {}
@@ -125,7 +131,13 @@ async def handle_get_active_triggers(
                 "condition": cond,
             }
         )
-    return {"count": len(triggers), "active_triggers": triggers}
+    return {
+        "count": len(triggers),
+        "limit": limit,
+        "truncated": truncated,
+        "active_triggers": triggers,
+        "triggers": triggers,
+    }
 
 
 @register_tool("get_active_triggers", aliases=["active_triggers"], category="EXECUTION", parallel_safe=True)
@@ -354,7 +366,7 @@ async def handle_get_asset_analysis(
     if not effective_session:
         return {"error": "Database session required for get_asset_analysis"}
 
-    limit = min(50, max(1, int(args.get("limit", 1))))
+    limit = min(200, max(1, int(args.get("limit", 1))))
     target_date = args.get("target_date") or args.get("date")
     hours_back = args.get("hours_back")
 
@@ -371,13 +383,17 @@ async def handle_get_asset_analysis(
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    rows: list[Any] = await _store().list_asset_analyses(
-        tx=effective_session,
-        symbol=symbol or None,
-        before_dt=before_dt,
-        since_dt=since_dt,
-        limit=limit,
+    raw_rows: list[Any] = list(
+        await _store().list_asset_analyses(
+            tx=effective_session,
+            symbol=symbol or None,
+            before_dt=before_dt,
+            since_dt=since_dt,
+            limit=limit + 1,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
 
     if not rows:
         return {
@@ -414,6 +430,8 @@ async def handle_get_asset_analysis(
     return {
         "symbol": symbol or "ALL",
         "count": len(rows),
+        "limit": limit,
+        "truncated": truncated,
         "analyses": [_fmt(r) for r in rows],
     }
 
@@ -589,6 +607,7 @@ async def handle_close_positions_batch(
                     tx=session,
                     filter_type=filter_type,
                     closed_at=closed_at,
+                    is_paper=True,
                 )
             else:
                 async with store.open_tx() as s:
@@ -596,6 +615,7 @@ async def handle_close_positions_batch(
                         tx=s,
                         filter_type=filter_type,
                         closed_at=closed_at,
+                        is_paper=True,
                     )
 
             return {
@@ -661,8 +681,15 @@ async def handle_get_recent_tick_flow(
         if not ticks:
             latest = await client.get_latest_tick(symbol)
             if latest:
-                bid = getattr(latest, "bid", 0.0)
-                ask = getattr(latest, "ask", 0.0)
+                bid_raw = getattr(latest, "bid", 0.0)
+                ask_raw = getattr(latest, "ask", 0.0)
+                try:
+                    bid = float(bid_raw)
+                    ask = float(ask_raw)
+                except TypeError, ValueError:
+                    return {"symbol": symbol, "error": "invalid_quote", "ticks_count": 0}
+                if not (math.isfinite(bid) and math.isfinite(ask)) or bid <= 0.0 or ask < bid:
+                    return {"symbol": symbol, "error": "invalid_quote", "ticks_count": 0}
                 return {
                     "symbol": symbol,
                     "ticks_count": 1,

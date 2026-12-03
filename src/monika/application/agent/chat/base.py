@@ -239,6 +239,7 @@ class _ChatAgentBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
+            session: Optional[Any] = None,
         ) -> AsyncGenerator[str, None]: ...
         def _run_tier_medium_stream(
             self,
@@ -249,6 +250,7 @@ class _ChatAgentBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
+            session: Optional[Any] = None,
         ) -> AsyncGenerator[str, None]: ...
         def _run_tier_deep_stream(
             self,
@@ -259,6 +261,7 @@ class _ChatAgentBase:
             *,
             domain_profile: str = "trading",
             task_role: Optional[str] = None,
+            session: Optional[Any] = None,
         ) -> AsyncGenerator[str, None]: ...
         async def _run_with_gemini(
             self,
@@ -267,6 +270,7 @@ class _ChatAgentBase:
             message: Any,
             tool_executor: Any = None,
             stream: bool = False,
+            session: Optional[Any] = None,
         ) -> Any: ...
         async def _run_with_claude(
             self,
@@ -275,6 +279,7 @@ class _ChatAgentBase:
             message: Any,
             tool_executor: Any = None,
             stream: bool = False,
+            session: Optional[Any] = None,
         ) -> Any: ...
         async def confirm_action(self, action_id: str) -> tuple[bool, str]: ...
         async def reject_action(self, action_id: str) -> str: ...

@@ -314,7 +314,7 @@ async def handle_plot_equity_curve(args: dict, **ctx) -> dict:
                 tx=session,
             )
             for p in positions:
-                pnl = float(getattr(p, "realized_pnl", getattr(p, "pnl_usd", 0.0)) or 0.0)
+                pnl = float(getattr(p, "realized_pnl", getattr(p, "pnl_usd", getattr(p, "pnl", 0.0))) or 0.0)
                 records.append(
                     {
                         "time": p.closed_at,

@@ -32,16 +32,24 @@ async def handle_get_swing_points(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "swing_points": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    rows: Any = await _market_store().list_swing_points(
-        symbol=symbol,
-        timeframe=timeframe,
-        until=as_of,
-        limit=10,
-        tx=session,
+    limit = min(200, max(1, int(args.get("limit") or 10)))
+    raw_rows: list[Any] = list(
+        await _market_store().list_swing_points(
+            symbol=symbol,
+            timeframe=timeframe,
+            until=as_of,
+            limit=limit + 1,
+            tx=session,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
     return {
         "symbol": symbol,
         "timeframe": timeframe,
+        "count": len(rows),
+        "limit": limit,
+        "truncated": truncated,
         "swing_points": [
             {
                 "type": r.type,
@@ -62,22 +70,31 @@ async def handle_get_structure_breaks(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "breaks": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    breaks: Any = []
+    limit = min(200, max(1, int(args.get("limit") or 5)))
+    breaks: list[Any] = []
     matched_sym = symbol
     for cand in candidate_symbol_aliases(symbol, args.get("symbol")):
-        breaks = await _market_store().list_structure_breaks(
-            symbol=cand,
-            timeframe=timeframe,
-            until=as_of,
-            limit=5,
-            tx=session,
+        found = list(
+            await _market_store().list_structure_breaks(
+                symbol=cand,
+                timeframe=timeframe,
+                until=as_of,
+                limit=limit + 1,
+                tx=session,
+            )
         )
-        if breaks:
+        if found:
+            breaks = found
             matched_sym = cand
             break
+    truncated = len(breaks) > limit
+    breaks = breaks[:limit]
     return {
         "symbol": matched_sym,
         "timeframe": timeframe,
+        "count": len(breaks),
+        "limit": limit,
+        "truncated": truncated,
         "breaks": [
             {
                 "type": b.type,
@@ -101,17 +118,25 @@ async def handle_get_sr_zones(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "zones": []}
 
     as_of = clock.get_simulated_now() or clock.now()
-    rows: Any = await _market_store().list_sr_zones(
-        symbol=symbol,
-        timeframe=timeframe,
-        as_of=as_of,
-        order_by="strength",
-        limit=10,
-        tx=session,
+    limit = min(200, max(1, int(args.get("limit") or 10)))
+    raw_rows: list[Any] = list(
+        await _market_store().list_sr_zones(
+            symbol=symbol,
+            timeframe=timeframe,
+            as_of=as_of,
+            order_by="strength",
+            limit=limit + 1,
+            tx=session,
+        )
     )
+    truncated = len(raw_rows) > limit
+    rows = raw_rows[:limit]
     return {
         "symbol": symbol,
         "timeframe": timeframe,
+        "count": len(rows),
+        "limit": limit,
+        "truncated": truncated,
         "zones": [
             {
                 "price_high": r.price_high,
@@ -135,31 +160,42 @@ async def handle_get_smc_zones(args: dict, **ctx) -> dict:
         return {"symbol": symbol, "timeframe": timeframe, "status": "no_session"}
 
     as_of = clock.get_simulated_now() or clock.now()
+    limit = min(200, max(1, int(args.get("limit") or 10)))
     store = _market_store()
-    sr_rows: Any = await store.list_sr_zones(
-        symbol=symbol,
-        timeframe=timeframe,
-        as_of=as_of,
-        limit=10,
-        tx=session,
+    sr_raw: list[Any] = list(
+        await store.list_sr_zones(
+            symbol=symbol,
+            timeframe=timeframe,
+            as_of=as_of,
+            limit=limit + 1,
+            tx=session,
+        )
     )
-    ob_rows: Any = await store.list_order_blocks(
-        symbol=symbol,
-        timeframe=timeframe,
-        as_of=as_of,
-        unmitigated_only=True,
-        limit=10,
-        tx=session,
+    ob_raw: list[Any] = list(
+        await store.list_order_blocks(
+            symbol=symbol,
+            timeframe=timeframe,
+            as_of=as_of,
+            unmitigated_only=True,
+            limit=limit + 1,
+            tx=session,
+        )
     )
-    fvg_rows: Any = await store.list_fvg_zones(
-        symbol=symbol,
-        timeframe=timeframe,
-        as_of=as_of,
-        unfilled_only=True,
-        order_desc=True,
-        limit=10,
-        tx=session,
+    fvg_raw: list[Any] = list(
+        await store.list_fvg_zones(
+            symbol=symbol,
+            timeframe=timeframe,
+            as_of=as_of,
+            unfilled_only=True,
+            order_desc=True,
+            limit=limit + 1,
+            tx=session,
+        )
     )
+    truncated = len(sr_raw) > limit or len(ob_raw) > limit or len(fvg_raw) > limit
+    sr_rows = sr_raw[:limit]
+    ob_rows = ob_raw[:limit]
+    fvg_rows = fvg_raw[:limit]
 
     formatted_fvgs = [
         {
@@ -192,6 +228,8 @@ async def handle_get_smc_zones(args: dict, **ctx) -> dict:
         "fair_value_gaps": formatted_fvgs,
         "total_order_blocks": len(ob_rows),
         "total_fvg_zones": len(fvg_rows),
+        "limit": limit,
+        "truncated": truncated,
     }
 
 

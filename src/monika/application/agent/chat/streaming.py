@@ -356,6 +356,17 @@ class StreamingComponent(_ChatAgentBase):
 
             res = await orig_exec(tool_name, tool_input)
 
+            if (
+                tool_name in ("memory", "user_memory", "curated_memory")
+                and isinstance(res, dict)
+                and res.get("status") == "success"
+            ):
+                action_val = str((tool_input or {}).get("action", "")).lower().strip()
+                if action_val != "list":
+                    frozen_cache = getattr(self, "_frozen_memory_snapshots", None)
+                    if isinstance(frozen_cache, dict):
+                        frozen_cache.clear()
+
             if tool_name == "get_market_quote" and isinstance(res, dict):
                 q_sym = str(res.get("symbol") or (tool_input or {}).get("symbol") or "").upper().replace("/", "")
                 stale_set = getattr(self, "_turn_stale_quote_symbols", None)

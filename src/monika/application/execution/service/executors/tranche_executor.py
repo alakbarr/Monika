@@ -107,6 +107,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
             stop_loss=sl_price,
             take_profit=tp_price,
             account_equity=account_equity,
+            is_paper=bool(self.dry_run),
         )
 
         if not sizing or not sizing.is_valid:
@@ -156,6 +157,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                 account_equity=account_equity,
                 analysis=analysis,
                 pair_group_id=tranche_group_id,
+                is_paper=bool(self.dry_run),
             )
             if not verdict.approved:
                 return {"success": False, "reason": f"Risk gate rejected: {verdict.rejection_reasons}"}
@@ -359,6 +361,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                         order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
                         await order_store.mark_position_orphan_by_ticket(
                             int(res_leg1["ticket"]),
+                            is_paper=bool(self.dry_run),
                             tx=session,
                         )
                         await order_store.commit_tx(tx=session)

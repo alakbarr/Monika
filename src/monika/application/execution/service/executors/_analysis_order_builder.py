@@ -344,6 +344,7 @@ async def process_broker_submission_outcome(
                     entry_price=float(fill_px) if fill_px is not None else None,
                     requested_lot=float(sizing.recommended_lots),
                     trailing_override_json=str(t_override_json) if t_override_json else None,
+                    entry_price_is_fill=(mt5_result.get("price") is not None),
                 )
             except Exception as e:
                 logger.debug(f"Paper trade open failed (non-fatal): {e}")

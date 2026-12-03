@@ -208,7 +208,19 @@ class TurnResponseGuards:
             harness._active_temperature = caller_temperature
 
         if extracted_text:
-            ctx.final_text = extracted_text
+            recent_tail = ctx.active_surface.derive_messages(include_system=False)[-2:]
+            prev_was_length_cont = (
+                length_truncated
+                and not tool_calls
+                and bool(ctx.final_text)
+                and any(
+                    isinstance(m, dict) and "truncated by max_tokens" in str(m.get("content", "")) for m in recent_tail
+                )
+            )
+            if prev_was_length_cont and not ctx.final_text.endswith(extracted_text):
+                ctx.final_text = f"{ctx.final_text.rstrip()}\n{extracted_text.lstrip()}"
+            else:
+                ctx.final_text = extracted_text
 
         if stop_reason in ("length", "max_tokens"):
             length_truncated = True
@@ -521,7 +533,7 @@ class TurnResponseGuards:
             or ctx.final_text
             or not is_interactive
             or has_mandatory
-            or ctx.turns < ctx.effective_max_turns
+            or (ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps)
         ):
             return False, termination_reason, 0, 0, 0, 0
 

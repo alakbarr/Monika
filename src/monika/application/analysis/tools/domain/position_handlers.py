@@ -3,10 +3,19 @@
 import logging
 from typing import Any, Dict, Optional
 
+from monika.core.config.settings import (
+    get_paper_trading_config,
+    is_explicit_paper_mode,
+    is_live_broker_account_payload,
+)
 from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
 from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.PositionHandlers")
+
+
+def _is_paper_client(client: Any) -> bool:
+    return bool(getattr(client, "is_paper", False) or getattr(client, "is_simulated", False))
 
 
 def _store() -> ToolTradeIntelStorePort:
@@ -28,10 +37,11 @@ class PositionToolHandlers:
         self.settings = settings or {}
 
     async def get_open_positions(self, session: Optional[Any] = None, **kwargs) -> Any:
-        positions = []
+        explicit_paper = is_explicit_paper_mode(self.settings)
+        positions: list[Any] = []
         try:
             client: Any = _runtime().get_broker_client(self.settings)
-            if client:
+            if client and (not explicit_paper or _is_paper_client(client)):
                 positions = await client.get_open_positions()
         except Exception as e:
             logger.debug(f"[PositionToolHandlers] MT5 get_open_positions error: {e}")
@@ -39,7 +49,9 @@ class PositionToolHandlers:
 
         if not positions and session:
             try:
-                db_pos: list[Any] = await _store().list_open_positions(tx=session)
+                db_pos: list[Any] = []
+                if not explicit_paper:
+                    db_pos = await _store().list_open_positions(tx=session, is_paper=False)
                 if db_pos:
                     positions = [
                         getattr(p, "to_dict")()
@@ -137,31 +149,42 @@ class PositionToolHandlers:
         return positions
 
     async def get_pending_orders(self, symbol: Optional[str] = None, session: Optional[Any] = None, **kwargs) -> Any:
-        orders = []
+        explicit_paper = is_explicit_paper_mode(self.settings)
+        orders: list[Any] = []
         try:
             client: Any = _runtime().get_broker_client(self.settings)
-            if client:
+            if client and (not explicit_paper or _is_paper_client(client)):
                 orders = await client.get_orders(symbol=symbol)
         except Exception as e:
             logger.debug(f"[PositionToolHandlers] MT5 get_pending_orders error: {e}")
             orders = []
+        if not orders and explicit_paper and session:
+            try:
+                orders = list(await _store().list_pending_paper_orders(tx=session, symbol=symbol))
+            except Exception as dbe:
+                logger.debug(f"[PositionToolHandlers] DB pending paper orders error: {dbe}")
         return orders
 
     async def get_account_info(self, session: Optional[Any] = None, **kwargs) -> Optional[Dict[str, Any]]:
+        pt_cfg = get_paper_trading_config(self.settings)
+        is_paper = bool(pt_cfg.get("enabled", True))
+        explicit_paper = is_explicit_paper_mode(self.settings)
         info = None
         try:
-            client: Any = _runtime().get_broker_client()
-            if client:
+            client: Any = _runtime().get_broker_client(self.settings)
+            if client and (not explicit_paper or _is_paper_client(client)):
                 info = await client.get_account_info()
         except Exception as e:
             logger.debug(f"[PositionToolHandlers] MT5 get_account_info notice: {e}")
+
+        if info and is_paper and is_live_broker_account_payload(info):
+            info = None
 
         if info and isinstance(info, dict) and (info.get("balance", 0) > 0 or info.get("equity", 0) > 0):
             return info
 
         # Fallback to paper trading account simulation if MT5 is offline/paper mode
-        paper_cfg = self.settings.get("paper_trading", {})
-        init_balance = float(paper_cfg.get("initial_balance", 10000.0))
+        init_balance = float(pt_cfg.get("initial_balance", 10000.0))
         cur_balance = init_balance
         cur_equity = init_balance
 
@@ -193,7 +216,7 @@ class PositionToolHandlers:
             "margin_level": 100.0,
             "margin_mode": "hedging",
             "allow_hedging": True,
-            "currency": paper_cfg.get("currency", "USD"),
+            "currency": pt_cfg.get("currency", "USD"),
             "status": "active_simulation",
         }
 

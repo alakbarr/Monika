@@ -466,11 +466,25 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
     if tick and (tick.get("bid") is not None or tick.get("ask") is not None or tick.get("last") is not None):
         bid = float(tick["bid"]) if tick.get("bid") is not None else None
         ask = float(tick["ask"]) if tick.get("ask") is not None else None
-        last = float(tick["last"]) if tick.get("last") is not None else None
+        raw_last = float(tick["last"]) if tick.get("last") is not None else None
+        last = None if (raw_last == 0.0 and (bid is not None or ask is not None)) else raw_last
 
-        # Fail-Closed: Reject NaN/Inf or non-positive broker quote values immediately
-        raw_vals = [v for v in (bid, ask, last) if v is not None]
-        if any(not math.isfinite(v) or v <= 0 for v in raw_vals) or (bid is not None and ask is not None and ask < bid):
+        # Fail-Closed: Reject NaN/Inf, negative prices, crossed book (ask < bid),
+        # or invalid/missing bid/ask (allow last == 0.0 on OTC Forex/CFD MT5 ticks).
+        raw_vals = [v for v in (bid, ask, raw_last) if v is not None]
+        has_ba = bid is not None or ask is not None
+        if (
+            any(not math.isfinite(v) or v < 0 for v in raw_vals)
+            or (
+                has_ba
+                and (
+                    (bid is not None and bid <= 0)
+                    or (ask is not None and ask <= 0)
+                    or (bid is not None and ask is not None and ask < bid)
+                )
+            )
+            or (not has_ba and (last is None or last <= 0))
+        ):
             return {
                 "symbol": matched_sym,
                 "price": None,

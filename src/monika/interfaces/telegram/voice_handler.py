@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import uuid
 from typing import Any, Optional
 
@@ -18,7 +19,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
+from monika.core.streaming.markup_sanitizer import sanitize_telegram_html, split_telegram_html
 from monika.interfaces.telegram.command_router import CommandRouter
 from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, track_task
 from monika.interfaces.telegram.voice_transcribe import transcribe_audio_bytes
@@ -186,13 +187,17 @@ class VoiceHandler:
                     chunks = (
                         chunk_html_for_bot(self.bot, formatted_reply)
                         if (self.bot and hasattr(self.bot, "_chunk_text"))
-                        else [formatted_reply]
+                        else split_telegram_html(formatted_reply, max_len=4000)
                     )
                     for formatted in chunks:
                         try:
                             await update.message.reply_text(formatted, parse_mode=ParseMode.HTML)
                         except Exception:
-                            await update.message.reply_text(reply)
+                            plain_chunk = html.unescape(re.sub(r"<[^>]+>", "", formatted))
+                            for p_slice in [plain_chunk[i : i + 4000] for i in range(0, len(plain_chunk), 4000)] or [
+                                ""
+                            ]:
+                                await update.message.reply_text(p_slice)
 
                 if hasattr(agent, "pop_pending_charts"):
                     for chart_buf in agent.pop_pending_charts():
@@ -205,7 +210,7 @@ class VoiceHandler:
                     keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
                     sent_msg = await update.message.reply_text(
                         sanitize_telegram_html(
-                            f"<b>● AI ACTION PROPOSAL</b>\n\n{pending.description}\n\n<i>Expires in 90 seconds.</i>"
+                            f"<b>● AI ACTION PROPOSAL</b>\n\n{html.escape(str(pending.description or ''))}\n\n<i>Expires in 90 seconds.</i>"
                         ),
                         parse_mode=ParseMode.HTML,
                         reply_markup=keyboard,

@@ -216,7 +216,9 @@ class PaperPositionBook:
             spread = 0.0
 
         if entry_type == "market" or stated_price is None:
-            if analysis.decision == "buy":
+            if bool(kwargs.get("entry_price_is_fill", False)):
+                actual_entry = current_price
+            elif analysis.decision == "buy":
                 actual_entry = current_price + spread / 2
             else:
                 actual_entry = current_price - spread / 2

@@ -361,8 +361,8 @@ class PreplannedOrderComponent(_ExecutionServiceBase):
                     elapsed_ms=elapsed,
                 )
 
-        # 2. Equity & Deterministic Sizing
-        if account_equity is None:
+        # 2. Equity & Deterministic Sizing (never query live broker equity in dry_run/paper mode)
+        if account_equity is None and not self.dry_run:
             account_equity = await self._get_equity()
         if account_equity is None or account_equity <= 0:
             if not self.dry_run:
@@ -388,7 +388,9 @@ class PreplannedOrderComponent(_ExecutionServiceBase):
                     timestamp=start,
                     elapsed_ms=elapsed,
                 )
-            account_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+            from monika.core.config.settings import get_paper_trading_config
+
+            account_equity = float(get_paper_trading_config(self.settings).get("initial_balance", 10000.0))
 
         pre_plan_strat = order_plan.get("source_strategy_id") if isinstance(order_plan, dict) else None
         pre_plan_dec_src = order_plan.get("decision_source") if isinstance(order_plan, dict) else None

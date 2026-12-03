@@ -562,6 +562,63 @@ class SessionSurface:
             out.append(copy.deepcopy(msg))
         return out
 
+    def replace_non_system_messages(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        event_type: SurfaceEventType = "compaction/summary",
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Replace non-system surface nodes atomically with compacted history preserving node 0."""
+        non_sys = [dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"]
+        replace_meta = dict(metadata) if metadata is not None else {}
+        if event_type not in SURFACE_EVENT_TYPES:
+            replace_meta.setdefault("compaction_kind", event_type)
+        if not self._nodes:
+            for idx, msg in enumerate(non_sys):
+                ev_type = self._map_role_to_event_type(msg.get("role"), fallback="user/message")
+                self.append_event(
+                    event_type=ev_type,
+                    message=msg,
+                    surface_op="append",
+                    metadata=replace_meta if idx == 0 else metadata,
+                )
+            return
+
+        node_0_ev = self._event_by_seq.get(self._nodes[0])
+        start_idx = (
+            1 if (node_0_ev is not None and node_0_ev.event_type in ("system/message", "developer/message")) else 0
+        )
+        if start_idx >= len(self._nodes):
+            return
+        if not non_sys:
+            return
+        start_seq = self._nodes[start_idx]
+        end_seq = self._nodes[-1]
+        head_event_type = self._map_role_to_event_type(non_sys[0].get("role"), fallback="user/message")
+        self.append_event(
+            event_type=head_event_type,
+            message=non_sys[0],
+            surface_op={"op": "replace", "start_seq": start_seq, "end_seq": end_seq},
+            metadata=replace_meta,
+        )
+        for msg in non_sys[1:]:
+            self.append_event(
+                event_type=self._map_role_to_event_type(msg.get("role"), fallback="user/message"),
+                message=msg,
+                surface_op="append",
+                metadata=metadata,
+            )
+
+    @staticmethod
+    def _map_role_to_event_type(role: Any, *, fallback: SurfaceEventType = "user/message") -> SurfaceEventType:
+        r = str(role or "").lower()
+        if r == "assistant":
+            return "assistant/message"
+        if r == "tool":
+            return "tool/result"
+        return fallback
+
 
 class SystemPromptProjection:
     """Manages system/message placement on SessionSurface preserving KV cache prefixes."""

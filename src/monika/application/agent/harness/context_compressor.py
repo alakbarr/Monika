@@ -409,11 +409,26 @@ class ContextCompressor:
 
         system_msgs = [m for m in current if m.get("role") in ("system", "developer")]
         non_sys = [m for m in current if m.get("role") not in ("system", "developer")]
-        while (
-            len(non_sys) > 3 and MediaTokenEstimator.estimate_messages_chars(system_msgs + non_sys) > max_context_chars
-        ):
+        latest_user_orig: Optional[dict] = None
+        for orig_m in reversed(messages):
+            if (
+                isinstance(orig_m, dict)
+                and orig_m.get("role") == "user"
+                and isinstance(orig_m.get("content"), str)
+                and "[OVERFLOW RECOVERY" not in orig_m.get("content", "")
+            ):
+                latest_user_orig = dict(orig_m, content=str(orig_m["content"])[:1500])
+                break
+        prev_chars = MediaTokenEstimator.estimate_messages_chars(system_msgs + non_sys)
+        max_halvings = len(non_sys) + 2
+        for _ in range(max_halvings):
+            if len(non_sys) <= 3 or prev_chars <= max_context_chars:
+                break
             mid = max(1, len(non_sys) // 2)
             snapped = min(max(1, self._snap_boundary(non_sys, mid)), len(non_sys) - 1)
+            if snapped == 1 and len(non_sys) > 2:
+                next_cut = self._snap_boundary(non_sys, min(len(non_sys) - 1, mid + 1))
+                snapped = next_cut if next_cut > 1 else min(2, len(non_sys) - 1)
             dropped = non_sys[:snapped]
             anchors = self._extract_deterministic_facts(dropped, domain_profile=resolved_profile)
             anchor_note = f" Preserved anchors: {'; '.join(anchors[:8])}" if anchors else ""
@@ -421,7 +436,17 @@ class ContextCompressor:
                 "role": "user",
                 "content": f"[OVERFLOW RECOVERY STAGE 4: Balanced halving compacted {len(dropped)} messages.{anchor_note}]",
             }
-            non_sys = [marker] + non_sys[snapped:]
+            candidate = [marker] + non_sys[snapped:]
+            new_chars = MediaTokenEstimator.estimate_messages_chars(system_msgs + candidate)
+            if len(candidate) >= len(non_sys) and new_chars >= prev_chars:
+                break
+            non_sys = candidate
+            prev_chars = new_chars
+        if latest_user_orig is not None and not any(
+            isinstance(m, dict) and m.get("role") == "user" and m.get("content") == latest_user_orig["content"]
+            for m in non_sys
+        ):
+            non_sys.append(latest_user_orig)
         return system_msgs + non_sys, 4
 
 

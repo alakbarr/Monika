@@ -11,6 +11,8 @@ from typing import Any, Optional, Sequence
 
 from sqlalchemy import and_, case, desc, func, or_, select
 
+from monika.domain.entities.order_status import OrderStatus
+
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
@@ -61,14 +63,59 @@ class _ToolTradeIntelQueryComponent:
         tx: object,
         broker_ticket: Optional[int] = None,
         symbol: Optional[str] = None,
+        is_paper: Optional[bool] = None,
     ) -> list[object]:
         session: Any = tx
         stmt = select(Position).where(Position.status == "open")
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
         if broker_ticket is not None:
             stmt = stmt.where(Position.mt5_ticket == broker_ticket)
         if symbol:
             stmt = stmt.where(Position.symbol == symbol)
         return list((await session.execute(stmt)).scalars().all())
+
+    async def list_pending_paper_orders(
+        self,
+        *,
+        tx: object,
+        symbol: Optional[str] = None,
+    ) -> list[dict[str, object]]:
+        session: Any = tx
+        active_statuses = (
+            OrderStatus.PENDING_SUBMIT,
+            OrderStatus.INTENT_COMMITTED,
+            OrderStatus.SUBMITTED,
+            OrderStatus.ACCEPTED,
+            OrderStatus.PARTIALLY_FILLED,
+        )
+        stmt = (
+            select(Order)
+            .where(
+                Order.status.in_(active_statuses),
+                or_(Order.is_paper.is_(True), Order.is_paper.is_(None)),
+            )
+            .order_by(Order.created_at.desc())
+        )
+        if symbol:
+            clean_sym = symbol.strip().upper().replace("/", "")
+            stmt = stmt.where(Order.symbol == clean_sym)
+        rows = (await session.execute(stmt)).scalars().all()
+        return [
+            {
+                "ticket": r.mt5_ticket or r.id,
+                "order_id": r.id,
+                "symbol": str(r.symbol),
+                "type": str(r.order_type or "").lower(),
+                "direction": str(r.direction or "").lower(),
+                "volume": float(r.requested_volume or 0.0),
+                "price_open": float(r.requested_price or 0.0),
+                "status": str(getattr(r.status, "value", r.status)),
+                "mode": "paper",
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
 
     async def list_open_paper_trades(self, *, tx: object) -> list[object]:
         session: Any = tx
@@ -188,9 +235,17 @@ class _ToolTradeIntelQueryComponent:
         stmt = select(PaperTradeRecord).where(PaperTradeRecord.id == trade_id)
         return (await session.execute(stmt)).scalar_one_or_none()
 
-    async def get_position_by_id_or_ticket(self, *, tx: object, trade_id: int) -> Optional[object]:
+    async def get_position_by_id_or_ticket(
+        self,
+        *,
+        tx: object,
+        trade_id: int,
+        is_paper: Optional[bool] = None,
+    ) -> Optional[object]:
         session: Any = tx
         stmt = select(Position).where((Position.id == trade_id) | (Position.mt5_ticket == trade_id))
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
         return (await session.execute(stmt)).scalar_one_or_none()
 
     async def aggregate_closed_position_pnl(
@@ -251,11 +306,14 @@ class _ToolTradeIntelQueryComponent:
         tx: object,
         cutoff: datetime,
         symbol: Optional[str] = None,
+        is_paper: Optional[bool] = False,
     ) -> list[object]:
         session: Any = tx
         stmt = select(Position).where(
             and_(Position.status == "closed", Position.closed_at.is_not(None), Position.closed_at >= cutoff)
         )
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
         if symbol:
             stmt = stmt.where(Position.symbol == symbol)
         return list((await session.execute(stmt)).scalars().all())

@@ -204,7 +204,11 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                 )
             # Re-check cache duplikat dan database karena mungkin ada yang mengeksekusi selama kita di Fase 1 (Validation)
             db_duplicate_pos = (
-                await order_store.has_position_for_analysis(int(analysis.id), tx=session) if analysis.id else False
+                await order_store.has_position_for_analysis(
+                    int(analysis.id), is_paper=bool(getattr(self, "dry_run", True)), tx=session
+                )
+                if analysis.id
+                else False
             )
 
             if is_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True))) or db_duplicate_pos:

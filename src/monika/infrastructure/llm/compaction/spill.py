@@ -50,6 +50,9 @@ def spill_tool_output(
     """Spill oversized tool outputs to disk, replacing with a preview and file reference (I6)."""
     if not tool_output or not isinstance(tool_output, str) or len(tool_output) <= threshold_chars:
         return tool_output or ""
+    head_probe = tool_output[:600]
+    if '"_spill_status": "truncated"' in head_probe or '"status": "spilled_to_disk"' in head_probe:
+        return tool_output
 
     resolved_spill_dir = spill_dir or str(get_data_dir() / "tool_spill")
     try:
@@ -84,9 +87,14 @@ def spill_tool_output(
 
         if is_json:
             preview_data: Any = {}
+            total_items: Optional[int] = None
+            omitted_items: Optional[int] = None
             if isinstance(parsed_json, dict):
                 for k, v in list(parsed_json.items())[:6]:
                     if isinstance(v, list):
+                        if total_items is None:
+                            total_items = len(v)
+                            omitted_items = max(0, len(v) - 3)
                         preview_data[k] = v[:3]
                     elif isinstance(v, dict):
                         preview_data[k] = {sk: sv for sk, sv in list(v.items())[:3]}
@@ -95,16 +103,23 @@ def spill_tool_output(
                     else:
                         preview_data[k] = v
             elif isinstance(parsed_json, list):
+                total_items = len(parsed_json)
+                omitted_items = max(0, len(parsed_json) - 3)
                 preview_data = parsed_json[:3]
             else:
                 preview_data = str(parsed_json)[:500]
 
             payload = {
                 "_spill_status": "truncated",
+                "status": "spilled_to_disk",
                 "tool_name": clean_name,
+                "blob_id": filepath,
+                "file_path": filepath,
                 "preview": preview_data,
                 "full_output_file": filepath,
                 "total_characters": len(tool_output),
+                "total_items": total_items,
+                "omitted_items": omitted_items,
                 "notice": (
                     f"Tool output exceeded {threshold_chars} characters and was spilled to disk. Full data: {filepath}. "
                     f"To inspect the complete content, use tool 'read_file(path=\"{filepath}\", offset=1, limit=200)' "

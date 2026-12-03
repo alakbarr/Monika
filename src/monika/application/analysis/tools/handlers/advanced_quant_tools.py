@@ -63,9 +63,12 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
             "error": "Missing or invalid 'positions' list. Each item should have symbol, direction, lots, entry, sl."
         }
 
+    from monika.core.config.settings import is_explicit_paper_mode, is_live_broker_account_payload
+
+    explicit_paper = is_explicit_paper_mode(settings)
     equity = 0.0
     margin_free = 0.0
-    if client:
+    if client and not explicit_paper:
         try:
             conn_call = client.ensure_connected()
             is_conn = (await conn_call) if inspect.isawaitable(conn_call) else bool(conn_call)
@@ -76,7 +79,7 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
             try:
                 acc_call = client.get_account_info()
                 acc = (await acc_call) if inspect.isawaitable(acc_call) else acc_call
-                if acc and isinstance(acc, dict):
+                if acc and isinstance(acc, dict) and not is_live_broker_account_payload(acc):
                     equity = float(acc.get("equity", 0.0))
                     margin_free = float(acc.get("margin_free", equity))
             except Exception:

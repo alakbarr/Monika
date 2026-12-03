@@ -178,6 +178,7 @@ class TurnRunner:
                         msgs_for_step = repair_message_history(
                             harness.compactor.emergency_compact(msgs_for_step, domain_profile=harness.domain_profile)
                         )
+                        active_surface.replace_non_system_messages(msgs_for_step, event_type="compaction/summary")
                         continue
                     if harness._is_transient_error(exc) and in_step_retries < MAX_IN_STEP_RETRIES:
                         in_step_retries += 1
@@ -483,7 +484,9 @@ class TurnRunner:
                     event_type="turn/start", metadata={"turn": ctx.turns, "stage": stage_name}
                 )
                 harness._drain_steering_directives(ctx.active_surface, steering_queue)
-                current_messages = ctx.active_surface.derive_messages(include_system=False)
+                current_messages = await ContextBudgetManager.maybe_proactively_compact_surface(
+                    harness, ctx, system_prompt
+                )
 
                 harness._apply_turn_thinking_budget(
                     turns=ctx.turns,
