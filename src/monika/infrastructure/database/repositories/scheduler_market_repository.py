@@ -517,6 +517,9 @@ class SqlAlchemySchedulerMarketRepository(SchedulerMarketStorePort):
                 sl=pos.sl,
                 tp=pos.tp,
                 current_price=getattr(pos, "current_price", None),
+                trailing_override_json=getattr(pos, "trailing_override_json", None),
+                source_strategy_id=getattr(pos, "source_strategy_id", None),
+                decision_source=getattr(pos, "decision_source", None),
             )
             for pos in positions
         ]

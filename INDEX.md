@@ -362,6 +362,7 @@
   - `class BenchmarkTierConfig(SubscriptableConfig)`
   - `class BenchmarkConfig(SubscriptableConfig)`
   - `class SecurityConfig(SubscriptableConfig)`
+  - `class HitlConfig(SubscriptableConfig)`
   - `class DatabaseBackupConfig(SubscriptableConfig)`
   - `class DatabaseConfig(SubscriptableConfig)`
   - `class TelegramConfig(SubscriptableConfig)`
@@ -625,6 +626,8 @@
     - `apply_profile(profile_name: str) -> Path` - *Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.*
 - **Top-Level Functions**:
   - `get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tuple[str, ...]`: Return active strategy IDs scoped for Paper Graduation under the current profile.
+  - `is_macro_regime_council_mode(settings: Mapping[str, Any] | None) -> bool`: Return True when `ai_engine` is configured as `macro_regime_council`.
+  - `is_classic_stage2_disabled(settings: Mapping[str, Any] | None) -> bool`: Return True when classic PerAssetStage LLM reanalysis is replaced or disabled.
 
 ### Folder: `src/monika/core/contracts` <a id="folder-srcmonikacorecontracts"></a>
 
@@ -1153,6 +1156,8 @@
   - `build_macro_council_exit_override(asset_class: str | None) -> dict[str, Any]`: Return canonical deterministic fixed-horizon exit contract for Macro-Regime Council.
   - `parse_trailing_override(raw: Any) -> dict[str, Any]`: Decode dict/JSON trailing override payload into a normalized dict.
   - `compute_r_ratchet_stop() -> tuple[float | None, str]`: Return a stricter ``(new_sl, reason)`` if an R-multiple BE or ratchet tier triggered.
+  - `is_exempt_news_sl_modification(trailing_override_raw: Any) -> bool`: Return True if breaking-news breakeven tightening must NOT modify this position's stop loss.
+  - `is_exempt_friday_management(trailing_override_raw: Any) -> bool`: Return True if Friday weekend-close / BE maintenance must leave this position untouched.
 
 ### Folder: `src/monika/core/security` <a id="folder-srcmonikacoresecurity"></a>
 
@@ -1455,6 +1460,7 @@
     - `async write(chunk: str, writer_fn: Callable[[str], Any] | None) -> None` - *Dispatches a chunk through writer_fn if lease is valid and active.*
 - **Top-Level Functions**:
   - `get_stream_lease_coordinator() -> StreamWriterLeaseCoordinator`: Returns the process-wide StreamWriterLeaseCoordinator singleton.
+  - `async keepalive_stream_lease(handle: StreamWriterLeaseHandle | None) -> AsyncIterator[None]`: Periodically refresh a stream writer lease while a long multi-tool turn executes.
 
 ### Folder: `src/monika/core/telemetry` <a id="folder-srcmonikacoretelemetry"></a>
 
@@ -4223,7 +4229,8 @@
     - `create_live_broker(client: object) -> BrokerPort` - *Instantiate the live terminal BrokerPort adapter wrapping `client`.*
     - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort` - *Instantiate a configured OrderRateThrottlerPort for execution throttling.*
     - `is_live_terminal_broker(adapter: object) -> bool` - *Return True when `adapter` is a live terminal broker adapter.*
-    - `async fetch_terminal_deal_history(client: object, broker_ticket: int) -> list[object]` - *Fetch raw terminal deal history records for `broker_ticket` using `client`.*
+    - `async fetch_terminal_deal_history(client: object, broker_ticket: Optional[int]) -> list[object]` - *Fetch terminal deal history records filtered by ticket, symbol, and/or date range.*
+    - `async fetch_terminal_order_history(client: object, broker_ticket: Optional[int]) -> list[object]` - *Fetch terminal historical orders filtered by ticket, symbol, and/or date range.*
     - `clock() -> BrokerClockPort` - *Broker clock offset resolution port.*
     - `health() -> BrokerHealthPort` - *Broker connectivity and watchdog health port.*
     - `idempotency() -> OrderIdempotencyPort` - *Order submission idempotency guard port.*
@@ -5220,6 +5227,7 @@
     - `async get_llm_quota_usage() -> dict[str, object]`
     - `async list_vix_history() -> list[dict[str, object]]`
     - `async get_latest_brief() -> Optional[dict[str, object]]`
+    - `async list_briefs() -> list[dict[str, object]]`
     - `async get_overview_db_snapshot() -> dict[str, object]`
     - `async list_recent_activity() -> list[dict[str, object]]`
     - `async list_edge_metrics_records() -> list[dict[str, object]]`
@@ -5567,6 +5575,9 @@
     - `async get_paper_trade_by_id() -> Optional[object]` - *Return a paper trade record by primary key ID.*
     - `async get_position_by_id_or_ticket() -> Optional[object]` - *Return a position matching primary key ID or broker ticket.*
     - `async aggregate_closed_position_pnl() -> tuple[float, int, int]` - *Return `(total_pnl, total_trades, win_trades)` for closed positions since `closed_since`.*
+    - `async count_unreconciled_closed_positions() -> int` - *Return count of closed positions missing verified PnL since `closed_since`.*
+    - `async list_trade_outcomes_by_position_ids() -> list[object]` - *Return TradeOutcome records matching any of `position_ids`.*
+    - `async list_paper_positions_by_analysis_ids() -> list[object]` - *Return paper Position records matching any of `analysis_ids`.*
     - `async list_forward_ohlcv_bars() -> list[object]` - *Return ascending OHLCV bars strictly after `after_ts` for decision quality evaluation.*
     - `async list_closed_trade_outcomes() -> list[object]` - *List closed trade outcome records on or after `cutoff`.*
     - `async list_closed_positions_since() -> list[object]` - *List closed position records with non-null `closed_at >= cutoff`.*
@@ -5810,6 +5821,9 @@
   - `quantize_volume_down(raw: float, step: float, min_vol: float, ...) -> float`: Quantize order volume strictly DOWN to broker step, clamp to max_vol, and fail closed
   - `quantize_price(price: float, tick_size: float, digits: int) -> float`: Snap a finite positive price to broker tick_size and decimal digits (fail closed).
   - `compute_risk_anchored_pnl_pct(direction: str, entry_price: float | None, exit_price: float | None, ...) -> float | None`: Compute realized account PnL% anchored strictly to entry-time stop distance and risk%.
+  - `map_mt5_deal_reason(reason_code: Any) -> str`: Map MT5 ENUM_DEAL_REASON numeric code to canonical PaperTradeRecord/Position exit reason string.
+  - `summarize_mt5_close_deals(deals: Any) -> tuple[float | None, float | None, Any]`: Extract `(total_profit_usd, exit_price, close_reason_code)` from MT5 deals safely.
+  - `compute_paper_position_pnl_usd() -> float | None`: Compute paper trade USD PnL deterministically via Decimal (fail closed -> None).
 
 #### `position_sizing.py` - *Position Sizing Engine — Perhitungan lot berbasis risiko persentase (fixed-fractional).*
 - **Path**: [`src/monika/domain/risk/position_sizing.py`](src/monika/domain/risk/position_sizing.py)
@@ -6397,6 +6411,7 @@
 - **Path**: [`src/monika/application/agent/chat/action_state.py`](src/monika/application/agent/chat/action_state.py)
 - **Classes**:
   - `class ActionStateComponent(_ChatAgentBase)`: Mixin managing pending action state, session approval gates, and confirmations.
+    - `async mark_pending_presented(action_id: str) -> Optional[PendingAction]` - *Stamp UI presentation time so confirmation countdown begins when buttons appear, then persist.*
     - `is_symbol_session_approved(symbol: str) -> bool` - *Periksa apakah simbol memiliki izin approval aktif pada level sesi.*
     - `add_session_approval(symbol: str) -> datetime` - *Berikan izin sesi berdurasi 4 jam untuk simbol tertentu.*
     - `async get_pending_action(action_id: str) -> Optional[PendingAction]` - *Fetch pending action from memory or restore from DB.*
@@ -6422,6 +6437,8 @@
 - **Classes**:
   - `class ChatAgent(ActionStateComponent, ActionExecutionComponent, PromptBuilderComponent, StreamingComponent, ExecutionTiersComponent, HistoryComponent)`: Mengelola sesi percakapan dengan AI untuk user Telegram tertentu.
     - `__init__(settings: dict, user_id: int | str, is_admin: bool, ...)`
+    - `consume_turn_pending_actions() -> list[PendingAction]` - *Pop and return all PendingActions accumulated during the current turn in FIFO order.*
+    - `pop_extra_pending_actions() -> list[PendingAction]` - *Pop any additional interactive PendingActions queued beyond the primary returned pending item.*
     - `async reset(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Hard-resets current chat session:*
     - `reset_state() -> None` - *Resets all in-memory operational state without dropping database history.*
     - `resolve_domain_task_role(domain_or_intent: str) -> str` - *Resolve a general/coding/research/CUA intent or hint to its canonical G9 task_role.*
@@ -6446,14 +6463,18 @@
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
 
-#### `pending_actions.py` - *PendingAction data structure for human-in-the-loop action proposals.*
+#### `pending_actions.py` - *PendingAction state container with presentation-anchored expiration lifecycle.*
 - **Path**: [`src/monika/application/agent/chat/pending_actions.py`](src/monika/application/agent/chat/pending_actions.py)
 - **Classes**:
-  - `class PendingAction`: Menyimpan usulan aksi yang menunggu konfirmasi user.
+  - `class PendingAction`: Aksi yang diusulkan oleh AI dan menunggu persetujuan admin sebelum dieksekusi.
     - `__init__(action_id: str, action_type: str, params: dict, ...)`
+    - `mark_presented() -> datetime` - *Start the interactive confirmation TTL window once buttons are shown to the operator.*
     - `is_expired() -> bool`
     - `to_dict() -> dict`
-    - `from_dict(d: dict) -> 'PendingAction'`
+    - `from_dict(data: dict) -> 'PendingAction'`
+- **Top-Level Functions**:
+  - `resolve_pending_ttl_seconds(pending: Any) -> int`: Safely extract positive integer confirmation TTL from a PendingAction or test stub.
+  - `async mark_and_collect_pending_actions(agent: Any, primary_pending: Any) -> list[tuple[Any, int]]`: Collect turn pending actions (primary + queued extras), start presentation TTLs, and return (item, ttl) pairs.
 
 #### `prompt_builder.py` - *Dynamic system prompt assembly, query complexity classification, and playbook injection.*
 - **Path**: [`src/monika/application/agent/chat/prompt_builder.py`](src/monika/application/agent/chat/prompt_builder.py)
@@ -7099,7 +7120,7 @@
     - `async handle_no_tool_calls_turn(harness: Any, active_surface: SessionSurface, active_tools: List[Dict[str, Any]], ...) -> Tuple[str, str, Optional[str], int, bool, int]` - *Audit completion via TurnStopAuditor, follow-up queue, and AntiSlopQualityGate.*
     - `finalize_unfinished_reason(harness: Any, ctx: LoopRunState, loop_completed_cleanly: bool, ...) -> Tuple[str, Optional[str]]`
     - `maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool` - *Inject a final-turn synthesis reminder on penultimate turn for interactive non-mandatory chats.*
-    - `async try_interactive_final_synthesis(harness: Any, ctx: LoopRunState, system_prompt: Any, ...) -> Tuple[bool, str, int, int, int, int]` - *Run one tool-less synthesis turn when an interactive chat loop hits effective_max_turns.*
+    - `async try_interactive_final_synthesis(harness: Any, ctx: LoopRunState, system_prompt: Any, ...) -> Tuple[bool, str, int, int, int, int]` - *Run one tool-less synthesis turn when an interactive loop hits max turns or yields for HITL approval.*
 
 #### `turn_runner.py` - *Turn Runner & Macro-Turn / Micro-Step Execution Lifecycle.*
 - **Path**: [`src/monika/application/agent/harness/turn_runner.py`](src/monika/application/agent/harness/turn_runner.py)
@@ -7589,7 +7610,8 @@
     - `__init__() -> None`
     - `async evaluate_candidate(grounding: Mapping[str, Any]) -> dict[str, Any]` - *Run the full 8-agent council for one grounded candidate; fail closed on any anomaly.*
     - `async run_cycle() -> dict[str, Any]` - *Scan symbols causally, rank Top-K within CAP8 budget, and run sub-cluster-aware Council deliberation.*
-    - `build_analysis_payload(approved_item: Mapping[str, Any]) -> dict[str, Any]` - *Build canonical AssetAnalysis kwargs & trailing override for ExecutionService dispatch.*
+    - `build_analysis_payload(approved_item: Mapping[str, Any]) -> dict[str, Any]` - *Build canonical AssetAnalysis kwargs, trailing override & 8-agent audit fields.*
+    - `build_rejected_analysis_payload(rejected_item: Mapping[str, Any]) -> dict[str, Any]` - *Build persisted `AssetAnalysis` kwargs & full audit fields for a rejected candidate.*
 
 ### Folder: `src/monika/application/analysis/debate` <a id="folder-srcmonikaapplicationanalysisdebate"></a>
 
@@ -9960,7 +9982,7 @@
   - `async handle_query_database_sql(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Execute a read-only SELECT SQL query with strict bounds and SQL injection/DDL protection. Admin only.
   - `async handle_backup_database(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Trigger an on-demand PostgreSQL database backup via pg_dump. Admin only.
 
-#### `execution_handlers.py` - *MT5 Execution, Headless Compilation, and Terminal Telemetry Handlers.*
+#### `execution_handlers.py` - *MT5 Execution, Headless Compilation, Log Inspection, and Deal/Order History Handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/execution_handlers.py`](src/monika/application/analysis/tools/handlers/execution_handlers.py)
 - **Classes**:
   - `class CompileMql5EaHandler(ToolHandler)`
@@ -9969,10 +9991,16 @@
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
   - `class GetMt5TerminalInfoHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class GetMt5DealHistoryHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class GetMt5OrderHistoryHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_compile_mql5_ea(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe.
-  - `async handle_get_mt5_broker_logs(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Read recent lines from the broker's daily text log file in the MetaTrader 5 data directory.
+  - `async handle_get_mt5_broker_logs(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Read and search daily logs from both MT5 Terminal Logs/ and MQL5/Logs/ directories.
   - `async handle_get_mt5_terminal_info(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Retrieve MetaTrader 5 terminal status, trade permissions (Green/Red button), and broker connection.
+  - `async handle_get_mt5_deal_history(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Query executed deal history directly from connected MT5 terminal or broker gateway.
+  - `async handle_get_mt5_order_history(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Query historical orders directly from connected MT5 terminal or broker gateway.
 
 #### `intelligence.py` - *Market intelligence tool handlers: user market intel persistence and query.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/intelligence.py`](src/monika/application/analysis/tools/handlers/intelligence.py)
@@ -13156,6 +13184,7 @@
     - `async get_antigravity_profiles_summary() -> Dict[str, Any]`
     - `async get_vix_history() -> List[Dict[str, Any]]`
     - `async get_latest_brief() -> Dict[str, Any]`
+    - `async get_brief_history() -> Dict[str, Any]`
     - `async get_overview() -> Dict[str, Any]`
     - `async get_paper_trading_stats() -> Dict[str, Any]`
     - `async get_activity() -> List[Dict[str, Any]]`
@@ -13875,7 +13904,8 @@
     - `create_live_broker(client: object) -> BrokerPort`
     - `create_rate_throttler(settings: Mapping[str, object]) -> OrderRateThrottlerPort`
     - `is_live_terminal_broker(adapter: object) -> bool`
-    - `async fetch_terminal_deal_history(client: object, broker_ticket: int) -> list[object]`
+    - `async fetch_terminal_deal_history(client: object, broker_ticket: Optional[int]) -> list[object]`
+    - `async fetch_terminal_order_history(client: object, broker_ticket: Optional[int]) -> list[object]`
     - `clock() -> BrokerClockPort`
     - `health() -> BrokerHealthPort`
     - `idempotency() -> OrderIdempotencyPort`
@@ -14251,6 +14281,8 @@
     - `async get_current_price(symbol: str) -> dict` - *Universal compatibility alias for get_tick.*
     - `async ensure_connected() -> bool` - *Universal compatibility check for broker connection.*
     - `async is_connected() -> bool` - *Universal check whether broker connection is active.*
+    - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]` - *Return executed broker deals filtered by ticket, symbol, and/or time range.*
+    - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]` - *Return historical broker orders filtered by ticket, symbol, and/or time range.*
 - **Top-Level Functions**:
   - `create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> Optional[BrokerAdapter]`: Canonical factory for instantiating BrokerAdapter based on execution configuration.
 
@@ -14379,6 +14411,8 @@
     - `async submit_order(order: Any) -> dict`
     - `async cancel_order(client_order_id: Any) -> bool`
     - `async get_orders(symbol: Optional[str]) -> List[dict]`
+    - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
+    - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
     - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
     - `async get_positions() -> List[dict]`
     - `async ensure_connected() -> bool`
@@ -14409,6 +14443,7 @@
     - `async get_positions() -> List[dict]`
     - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
     - `async get_account_info() -> dict`
+    - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
 
 #### `mt5_rpc_bridge.py` - *Dedicated authenticated MT5 RPC bridge replacing unauthenticated ``rpyc_classic``.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_rpc_bridge.py`](src/monika/infrastructure/brokers/mt5_rpc_bridge.py)
@@ -14452,6 +14487,7 @@
     - `async get_positions() -> List[dict]`
     - `async get_account_info() -> dict`
     - `async close_position(ticket: int, lots: Optional[float]) -> dict`
+    - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
     - `async close_all_positions(comment: str) -> dict`
 
 ### Folder: `src/monika/infrastructure/brokers/ea_bridge` <a id="folder-srcmonikainfrastructurebrokerseabridge"></a>
@@ -14581,8 +14617,8 @@
     - `async get_orders(symbol: Optional[str]) -> list[dict[str, Any]]` - *Ambil daftar semua order pending yang aktif di terminal MT5.*
     - `async cancel_order(ticket_or_id: Any) -> dict[str, Any]` - *Batalkan pending order di MT5 berdasarkan ticket.*
     - `async cancel_all_pending_orders(symbol: Optional[str]) -> dict[str, Any]` - *Batalkan semua pending/resting order di MT5 untuk menenangkan buku order (Cancel-Before-Flatten).*
-    - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Optional[datetime], ...) -> list[dict[str, Any]]` - *Ambil riwayat order dari MT5 berdasarkan ticket.*
-    - `async get_deal_history(ticket: Optional[int], position: Optional[int], symbol: Optional[str], ...) -> list[dict[str, Any]]` - *Ambil riwayat deal dari MT5 berdasarkan ticket posisi atau order.*
+    - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Optional[datetime], ...) -> list[dict[str, Any]]` - *Ambil riwayat order dari MT5 berdasarkan ticket, symbol, dan/atau rentang tanggal.*
+    - `async get_deal_history(ticket: Optional[int], position: Optional[int], symbol: Optional[str], ...) -> list[dict[str, Any]]` - *Ambil riwayat deal dari MT5 berdasarkan ticket posisi/order, symbol, atau rentang tanggal.*
     - `async close_all_positions(symbol: Optional[str], comment: str) -> dict[str, Any]` - *Tutup SEMUA posisi terbuka (dipakai oleh kill-switch) - Priority 0.*
     - `async emergency_close_all(comment: str) -> dict[str, Any]` - *Emergency liquidate all positions (Priority 0).*
     - `async kill_switch(comment: str) -> dict[str, Any]` - *Emergency kill-switch: liquidate all positions and disconnect (Priority 0).*
@@ -15691,8 +15727,7 @@
     - `take_profit(val: Optional[float])`
     - `side() -> str`
     - `exit_price() -> Optional[float]` - *Return actual close price when recorded; never silently substitute entry_price.*
-    - `exit_reason() -> str`
-    - `exit_reason(val: Any) -> None`
+    - `exit_reason() -> Optional[str]`
     - `pnl_pct() -> Optional[float]` - *Return realized percentage PnL when explicitly attached (no hardcoded FX 100k multiplier).*
     - `pnl_pct(val: Optional[float]) -> None`
   - `class TradeOutcome(Base)`: Link antara AssetAnalysis -> Position -> actual P&L outcome.
@@ -16609,6 +16644,7 @@
     - `async get_llm_quota_usage() -> dict[str, object]`
     - `async list_vix_history() -> list[dict[str, object]]`
     - `async get_latest_brief() -> Optional[dict[str, object]]`
+    - `async list_briefs() -> list[dict[str, object]]`
     - `async get_overview_db_snapshot() -> dict[str, object]`
     - `async list_recent_activity() -> list[dict[str, object]]`
     - `async list_edge_metrics_records() -> list[dict[str, object]]`
@@ -19496,6 +19532,8 @@
   - `async get_antigravity_profiles()`: Read-only status summary of isolated Antigravity ACP profiles.
   - `async get_vix(limit: int)`: Data historis VIX untuk chart sparkline.
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
+  - `async list_briefs(limit: int)`: Archive of recent Stage 1 Global Macro Fundamental Briefs.
+  - `async refresh_brief(request: Request)`: Manually trigger an Institutional Global Macro Brief refresh (Admin only).
   - `async get_auth_role(request: Request)`: Retrieve authenticated caller's current role and environment status.
   - `async create_local_admin_session(request: Request)`: Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.
   - `async shutdown_system(request: Request)`: Gracefully request system/daemon shutdown.
@@ -19802,6 +19840,8 @@
   - `class BriefStructuredPayload(BaseSchema)`
   - `class BriefItem(BaseSchema)`
   - `class BriefResponse(BaseSchema)`
+  - `class BriefHistoryResponse(BaseSchema)`
+  - `class BriefRefreshResponse(BaseSchema)`
   - `class WsTicketResponse(BaseSchema)`
   - `class ConversationSessionItem(BaseSchema)`
   - `class ConversationMessageItem(BaseSchema)`

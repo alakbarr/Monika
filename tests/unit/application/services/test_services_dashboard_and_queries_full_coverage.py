@@ -313,6 +313,10 @@ class _FakeDashboardQueryStore:
     async def get_latest_brief(self, *, tx_opener: Optional[object] = None) -> Optional[dict[str, object]]:
         return dict(self.latest_brief) if self.latest_brief else None
 
+    async def list_briefs(self, *, limit: int = 20, tx_opener: Optional[object] = None) -> list[dict[str, object]]:
+        _ = limit, tx_opener
+        return [dict(self.latest_brief)] if self.latest_brief else []
+
     async def get_overview_db_snapshot(self, *, tx_opener: Optional[object] = None) -> dict[str, object]:
         return dict(self.overview_snap)
 

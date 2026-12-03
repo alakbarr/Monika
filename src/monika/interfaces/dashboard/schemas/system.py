@@ -172,10 +172,28 @@ class BriefItem(BaseSchema):
     valid_until: Optional[str] = None
     content_markdown: str = ""
     structured: Optional[BriefStructuredPayload] = None
+    confidence: Optional[float] = None
+    risk_sentiment: Optional[str] = None
+    debate_bull_thesis: Optional[str] = None
+    debate_bear_thesis: Optional[str] = None
+    debate_winner: Optional[str] = None
 
 
 class BriefResponse(BaseSchema):
     brief: Optional[BriefItem] = None
+
+
+class BriefHistoryResponse(BaseSchema):
+    total: int = 0
+    items: List[BriefItem] = Field(default_factory=list)
+
+
+class BriefRefreshResponse(BaseSchema):
+    status: str
+    brief_id: Optional[int] = None
+    message: Optional[str] = None
+    skipped: bool = False
+    reason: Optional[str] = None
 
 
 class WsTicketResponse(BaseSchema):

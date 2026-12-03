@@ -11,6 +11,7 @@ import type {
   EdgeMetricsResponse,
   VixDataPoint,
   BriefItem,
+  BriefRefreshResponse,
   RiskStateResponse,
   DecisionDistributionSymbolStats,
   LLMQuotaResponse,
@@ -47,6 +48,8 @@ interface DashboardState {
   edgeMetrics: EdgeMetricsResponse | null;
   vixHistory: VixDataPoint[];
   brief: BriefItem | null;
+  briefHistory: BriefItem[];
+  briefRefreshing: boolean;
   riskState: RiskStateResponse | null;
   llmQuota: LLMQuotaResponse | null;
   antigravityProfiles: AntigravityProfilesResponse | null;
@@ -86,6 +89,8 @@ interface DashboardState {
   addActivity: (event: Record<string, unknown>) => void;
 
   loadChartConfigsFromServer: () => Promise<void>;
+  loadBriefHistory: (limit?: number) => Promise<void>;
+  refreshBrief: () => Promise<BriefRefreshResponse | null>;
   getEffectiveChartConfig: (symbol: string) => { config: ChartWorkspaceConfig; isSymbolOverride: boolean };
   saveChartWorkspaceConfig: (symbol: string, config: ChartWorkspaceConfig, scope: 'global' | 'symbol') => Promise<void>;
   applyChartPreset: (symbol: string, presetId: ChartPresetId, scope: 'global' | 'symbol') => Promise<void>;
@@ -106,6 +111,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   edgeMetrics: null,
   vixHistory: [],
   brief: null,
+  briefHistory: [],
+  briefRefreshing: false,
   riskState: null,
   llmQuota: null,
   antigravityProfiles: null,
@@ -208,6 +215,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       }));
 
       get().loadChartConfigsFromServer().catch(() => {});
+      get().loadBriefHistory(15).catch(() => {});
 
       Promise.allSettled([
         api.activity(50),
@@ -353,6 +361,40 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       set((state) => ({
         chartConfigs: { ...state.chartConfigs, loadedFromServer: false },
       }));
+    }
+  },
+
+  loadBriefHistory: async (limit = 20) => {
+    try {
+      const res = await api.briefHistory(limit);
+      if (res && Array.isArray(res.items)) {
+        set({ briefHistory: res.items });
+      }
+    } catch {
+      // Non-fatal archive fetch failure keeps existing brief history intact
+    }
+  },
+
+  refreshBrief: async () => {
+    set({ briefRefreshing: true });
+    try {
+      const res = await api.refreshBrief();
+      if (res && res.status === 'success') {
+        try {
+          const latest = await api.brief();
+          if (latest && 'brief' in latest) {
+            set({ brief: latest.brief ?? null });
+          }
+        } catch {
+          // Latest brief will sync on next poll if single fetch fails
+        }
+        await get().loadBriefHistory(20);
+      }
+      set({ briefRefreshing: false });
+      return res ?? null;
+    } catch {
+      set({ briefRefreshing: false });
+      return null;
     }
   },
 

@@ -281,12 +281,30 @@ export interface Body_upload_image_api_v1_uploads_post {
   session_id?: string;
 }
 
+export interface BriefHistoryResponse {
+  items?: BriefItem[];
+  total?: number;
+}
+
 export interface BriefItem {
+  confidence?: number | null;
   content_markdown?: string;
+  debate_bear_thesis?: string | null;
+  debate_bull_thesis?: string | null;
+  debate_winner?: string | null;
   generated_at?: string | null;
   id: number;
+  risk_sentiment?: string | null;
   structured?: BriefStructuredPayload | null;
   valid_until?: string | null;
+}
+
+export interface BriefRefreshResponse {
+  brief_id?: number | null;
+  message?: string | null;
+  reason?: string | null;
+  skipped?: boolean;
+  status: string;
 }
 
 export interface BriefResponse {
@@ -1940,6 +1958,15 @@ export interface ApiOperations {
   'GET /api/v1/brief': {
     response: BriefResponse;
   };
+  'POST /api/v1/brief/refresh': {
+    response: BriefRefreshResponse;
+  };
+  'GET /api/v1/briefs': {
+    query?: {
+      limit?: number;
+    };
+    response: BriefHistoryResponse;
+  };
   'GET /api/v1/calendar/events': {
     query?: {
       currency?: string | null;
@@ -2652,6 +2679,14 @@ export interface ApiEndpoints {
   'GET /api/v1/brief': {
     summary: 'Get Brief';
     response: BriefResponse;
+  };
+  'POST /api/v1/brief/refresh': {
+    summary: 'Refresh Brief';
+    response: BriefRefreshResponse;
+  };
+  'GET /api/v1/briefs': {
+    summary: 'List Briefs';
+    response: BriefHistoryResponse;
   };
   'GET /api/v1/calendar/events': {
     summary: 'Get Calendar Events';

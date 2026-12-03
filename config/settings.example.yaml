@@ -250,6 +250,10 @@ trading:
       - '15:00'
       - '20:00'
       - '03:30'
+    global_brief_times_local:
+      - '07:00'
+      - '15:00'
+      - '20:00'
     session_trigger_enabled: false
     daily_report_time_local: '08:00'
     weekly_report_weekday: 5
@@ -3812,6 +3816,12 @@ security:
     - 443
   denial_breaker_threshold: 5
   audit_logging: true
+
+# Human-in-the-Loop Confirmation TTLs (clock starts when UI renders approval buttons)
+hitl:
+  pending_action_ttl_seconds: 300
+  pending_trade_ttl_seconds: 120
+  max_unpresented_age_seconds: 1800
 
 # ==============================================================================
 # Agent Execution Harness & KV-Cache Stability

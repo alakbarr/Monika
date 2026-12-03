@@ -96,6 +96,8 @@ class TelegramFormatter(_TelegramBotBase):
             return f"[ GAGAL ] Error: {e}"
 
     async def _build_brief_text(self) -> str:
+        import json
+
         from monika.application.services.telegram_query_service import TelegramQueryService
 
         try:
@@ -104,7 +106,44 @@ class TelegramFormatter(_TelegramBotBase):
                 return "```\n[ NIHIL ] Belum ada fundamental brief yang dihasilkan.\n```"
             ts = brief.generated_at.strftime("%d %b %Y %H:%M UTC") if brief.generated_at else "?"
             content = brief.content_markdown or "(tidak ada konten)"
-            return f"```\nMONIKA DISPATCH // FUNDAMENTAL BRIEF\nWAKTU: {ts}\n" + "=" * 46 + f"\n{content}\n```"
+            conf = getattr(brief, "confidence", None)
+            sentiment = getattr(brief, "risk_sentiment", None)
+            raw_json = getattr(brief, "structured_json", None)
+            structured: dict[str, Any] = {}
+            if isinstance(raw_json, str) and raw_json.strip():
+                try:
+                    parsed = json.loads(raw_json)
+                    if isinstance(parsed, dict):
+                        structured = parsed
+                except Exception:
+                    structured = {}
+
+            meta_parts: list[str] = []
+            if sentiment:
+                meta_parts.append(f"SENTIMENT: {str(sentiment).upper()}")
+            if isinstance(conf, (int, float)):
+                pct = conf * 100 if conf <= 1.0 else conf
+                meta_parts.append(f"CONF: {pct:.0f}%")
+            pillars = structured.get("council_macro_pillars")
+            pillar_line = ""
+            if isinstance(pillars, dict) and pillars:
+                summary_bits = [
+                    f"{k}={v.get('macro_regime', 'NEUTRAL')}(TW={v.get('macro_tailwind_score', 0)}/RK={v.get('macro_risk_score', 0)})"
+                    for k, v in pillars.items()
+                    if isinstance(v, dict)
+                ]
+                if summary_bits:
+                    pillar_line = f"\nPILLARS: {' | '.join(summary_bits)}"
+            biases = structured.get("currency_bias")
+            bias_line = ""
+            if isinstance(biases, dict) and biases:
+                bias_bits = [f"{cur}:{str(val).upper()}" for cur, val in list(biases.items())[:8]]
+                bias_line = f"\nFX BIAS: {' | '.join(bias_bits)}"
+            meta_line = f"\n{' | '.join(meta_parts)}" if meta_parts else ""
+            return (
+                f"```\nMONIKA DISPATCH // FUNDAMENTAL BRIEF\nWAKTU: {ts}"
+                f"{meta_line}{pillar_line}{bias_line}\n" + "=" * 46 + f"\n{content}\n```"
+            )
         except Exception as e:
             return f"[ GAGAL ] Error: {e}"
 

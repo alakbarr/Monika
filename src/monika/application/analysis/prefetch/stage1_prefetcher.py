@@ -4,6 +4,11 @@ import logging
 from typing import Any, Dict, Union
 
 from monika.application.analysis.tools.tool_executor import ToolExecutor
+from monika.application.analysis.prefetch.council_macro_context import (
+    COUNCIL_PILLAR_REPRESENTATIVES,
+    build_council_macro_and_timesfm_context,
+)
+from monika.core.config.strategy_profiles import is_macro_regime_council_mode
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.runtime_ports import (
@@ -123,7 +128,12 @@ class Stage1DataBundler:
     ) -> dict[str, dict[str, Any]]:
         """Fetch 24h/5d price momentum across all 7 core Stage 1 assets with safe fallback."""
         matrix: dict[str, dict[str, Any]] = {}
-        for sym in self.CROSS_ASSET_MOMENTUM_SYMBOLS:
+        symbols = (
+            COUNCIL_PILLAR_REPRESENTATIVES
+            if is_macro_regime_council_mode(self.settings)
+            else self.CROSS_ASSET_MOMENTUM_SYMBOLS
+        )
+        for sym in symbols:
             if (
                 sym == "EURUSD"
                 and isinstance(existing_eurusd, dict)
@@ -289,6 +299,16 @@ class Stage1DataBundler:
         except Exception as cam_err:
             logger.debug(f"Cross-asset momentum matrix prefetch non-fatal error: {cam_err}")
             bundled_data["cross_asset_momentum"] = {}
+
+        if is_macro_regime_council_mode(self.settings):
+            try:
+                council_ctx = await build_council_macro_and_timesfm_context(self.session, self.settings)
+                if council_ctx.get("council_macro_pillars"):
+                    bundled_data["council_macro_pillars"] = council_ctx["council_macro_pillars"]
+                if council_ctx.get("timesfm_pillar_matrix"):
+                    bundled_data["timesfm_pillar_matrix"] = council_ctx["timesfm_pillar_matrix"]
+            except Exception as cm_err:
+                logger.debug(f"Council 5-pillar / TimesFM prefetch non-fatal error: {cm_err}")
 
         # CME FedWatch Repricing Correlation (Multi-Event Pre vs Post USD Economic Releases or 24h Shift)
         try:
@@ -710,6 +730,11 @@ class Stage1DataBundler:
                     "ANTI-STICKY RECONCILIATION: Reconcile static yield levels against active 24h/5d cross-asset price momentum. "
                     "Do NOT output a sticky one-way counter-trend bias if 24h & 5d momentum are moving in the opposite direction without a fresh <12h catalyst."
                 )
+
+        if isinstance(data.get("council_macro_pillars"), dict) and data["council_macro_pillars"]:
+            terminal["council_macro_pillars"] = data["council_macro_pillars"]
+        if isinstance(data.get("timesfm_pillar_matrix"), dict) and data["timesfm_pillar_matrix"]:
+            terminal["timesfm_pillar_matrix"] = data["timesfm_pillar_matrix"]
 
         return terminal
 

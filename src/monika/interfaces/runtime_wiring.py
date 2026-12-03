@@ -71,6 +71,7 @@ def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
             risk_gate=rg,
             risk_parameter_reloader=reloader,
             position_guardian=getattr(agent, "position_guardian", None),
+            macro_brief_scheduler=getattr(agent, "macro_brief_scheduler", None),
         )
         host = os.getenv("DASHBOARD_HOST", "127.0.0.1")
         port = int(os.getenv("DASHBOARD_PORT", 8000))

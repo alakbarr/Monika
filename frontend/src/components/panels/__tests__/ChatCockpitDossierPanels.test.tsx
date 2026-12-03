@@ -815,6 +815,27 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
       symbol: 'AUDUSD',
       decision: 'wait',
       confidence: 30,
+      stage2_tactical: {
+        confluence_score: 5,
+        priced_in_score: 2,
+        macro_council_scorecard: {
+          archetype_id: 'A1_TREND_PB_BUY',
+          asset_class: 'Indices',
+          judge_tier: 'HIGH',
+          judge_tier_mult: 1.0,
+          rr_ratio: 0.28,
+        },
+        specialist_biases: {
+          grounding: { macro_regime: 'RISK_ON', macro_tailwind_score: 3, macro_risk_score: 0 },
+          specialists: {
+            specialist_technical: { stance: 'bullish' },
+            specialist_sentiment: { bias: 'constructive' },
+            specialist_macro: { verdict: 'aligned' },
+            specialist_other: { summary: 'confirmed' },
+            specialist_empty: {},
+          },
+        },
+      },
       stage4_riskgate: { execution_status: 'blocked' },
       stage5_execution: { integrity_valid: false, position: null },
     } as never);
@@ -824,5 +845,49 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
       await Promise.resolve();
     });
     expect(screen.getByText(/No live broker position executed/i)).toBeInTheDocument();
+    expect(screen.getByText(/8-AGENT MACRO COUNCIL GROUNDING/i)).toBeInTheDocument();
+
+    // Also exercise empty/non-council specialist_biases early return + fallback scorecard defaults
+    dossierSpy.mockResolvedValueOnce({
+      analysis_id: 46,
+      symbol: 'EURJPY',
+      decision: 'buy',
+      confidence: 80,
+      stage2_tactical: {
+        macro_council_scorecard: {},
+        specialist_biases: { grounding: {} },
+      },
+    } as never);
+    rerender(<DecisionDossierModal isOpen={true} onClose={onClose} analysisId={46} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    dossierSpy.mockResolvedValueOnce({
+      analysis_id: 47,
+      symbol: 'EURJPY',
+      decision: 'wait',
+      confidence: 50,
+      stage2_tactical: { specialist_biases: { non_council: 'v' } },
+    } as never);
+    rerender(<DecisionDossierModal isOpen={true} onClose={onClose} analysisId={47} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    dossierSpy.mockResolvedValueOnce({
+      analysis_id: 48,
+      symbol: 'GBPJPY',
+      decision: 'buy',
+      confidence: 75,
+      stage2_tactical: { macro_council_scorecard: { archetype_id: 'A4_24H_SWEEP_BUY' }, specialist_biases: null },
+    } as never);
+    rerender(<DecisionDossierModal isOpen={true} onClose={onClose} analysisId={48} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
   });
 });

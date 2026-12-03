@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner
     from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
     from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
+    from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
     from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
     from monika.application.scheduler.news_watcher import NewsWatcher
@@ -88,6 +89,7 @@ class AgentLifecycleComponent:
     trailing_stop_manager: Optional[TrailingStopManager]
     position_supervisor: Optional[PositionSupervisor]
     digest_slice_scheduler: Optional[DigestSliceScheduler]
+    macro_brief_scheduler: Optional[MacroBriefScheduler]
     cycle_scheduler: Optional[GraphCycleScheduler]
     turn_lease_manager: Optional[Any]
     news_watcher: Optional[NewsWatcher]
@@ -416,6 +418,8 @@ class AgentLifecycleComponent:
             _launch_task("NewsWatcher", self.news_watcher.start, "news_watcher")
         if self.digest_slice_scheduler and hasattr(self.digest_slice_scheduler, "start"):
             _launch_task("DigestSliceScheduler", self.digest_slice_scheduler.start, "digest_slice_scheduler")
+        if self.macro_brief_scheduler and hasattr(self.macro_brief_scheduler, "start"):
+            _launch_task("MacroBriefScheduler", self.macro_brief_scheduler.start, "macro_brief_scheduler")
         if self.active_calendar_poller:
             _launch_task("ActiveCalendarPoller", self.active_calendar_poller.start, "active_calendar_poller")
         if self.post_release_analyzer and hasattr(self.post_release_analyzer, "start"):
@@ -591,6 +595,7 @@ class AgentLifecycleComponent:
             (self.cycle_scheduler, "CycleScheduler"),
             (self.news_watcher, "NewsWatcher"),
             (self.digest_slice_scheduler, "DigestSliceScheduler"),
+            (getattr(self, "macro_brief_scheduler", None), "MacroBriefScheduler"),
             (self.active_calendar_poller, "ActiveCalendarPoller"),
             (self.trigger_checker, "TriggerChecker"),
             (self.heartbeat_mgr, "HeartbeatManager"),

@@ -17,11 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
-from monika.interfaces.dashboard.routes.common import _start_time
+from monika.interfaces.dashboard.routes.common import _start_time, get_dashboard_dependency
 from monika.interfaces.dashboard.schemas import (
     ActionStatusResponse,
     AntigravityProfilesResponse,
     AuthRoleResponse,
+    BriefHistoryResponse,
+    BriefRefreshResponse,
     BriefResponse,
     HealthStatusResponse,
     LLMQuotaResponse,
@@ -172,6 +174,57 @@ async def get_brief():
     from monika.application.services.dashboard_query_service import DashboardQueryService
 
     return await DashboardQueryService.get_latest_brief()
+
+
+@router.get(
+    "/briefs",
+    response_model=BriefHistoryResponse,
+    tags=["Analysis"],
+    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+)
+async def list_briefs(limit: int = Query(default=20, ge=1, le=50)):
+    """Archive of recent Stage 1 Global Macro Fundamental Briefs."""
+    from monika.application.services.dashboard_query_service import DashboardQueryService
+
+    return await DashboardQueryService.get_brief_history(limit=limit)
+
+
+@router.post(
+    "/brief/refresh",
+    response_model=BriefRefreshResponse,
+    tags=["Analysis"],
+)
+@require_role(Role.ADMIN)
+async def refresh_brief(request: Request):
+    """Manually trigger an Institutional Global Macro Brief refresh (Admin only)."""
+    _ = request
+    scheduler = get_dashboard_dependency("macro_brief_scheduler")
+    if scheduler is None:
+        agent = get_dashboard_dependency("agent")
+        scheduler = getattr(agent, "macro_brief_scheduler", None) if agent is not None else None
+    if scheduler is None or not hasattr(scheduler, "run_once"):
+        raise HTTPException(status_code=503, detail="MacroBriefScheduler unavailable")
+    res = await scheduler.run_once(forced=True, trigger="dashboard_manual")
+    if not isinstance(res, dict):
+        return BriefRefreshResponse(status="failed", message="Invalid scheduler response")
+    if res.get("skipped"):
+        return BriefRefreshResponse(
+            status="skipped",
+            skipped=True,
+            reason=str(res.get("reason") or "skipped"),
+            message=f"Brief refresh skipped ({res.get('reason') or 'skipped'})",
+        )
+    if res.get("success"):
+        return BriefRefreshResponse(
+            status="success",
+            brief_id=res.get("brief_id"),
+            message="Global Macro Brief refreshed successfully.",
+        )
+    return BriefRefreshResponse(
+        status="failed",
+        brief_id=res.get("brief_id"),
+        message=str(res.get("error") or "Brief refresh failed"),
+    )
 
 
 @router.get(

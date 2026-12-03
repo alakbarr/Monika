@@ -15,6 +15,11 @@ from monika.application.analysis.prefetch.stage1_prefetcher import (
     Stage1DataBundler,
     prune_stage1_tools,
 )
+from monika.application.analysis.prefetch.council_macro_context import (
+    build_council_macro_and_timesfm_context,
+    format_council_macro_context_text,
+)
+from monika.core.config.strategy_profiles import is_macro_regime_council_mode
 from monika.application.analysis.tools.tools_definitions import (
     MACRO_ANALYSIS_TOOLS,
     MACRO_BUNDLED_TOOLS,
@@ -211,6 +216,14 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
     except Exception as e:
         logger.debug(f"Layered core memory fetch failed (non-fatal): {e}")
 
+    council_macro_ctx: Optional[dict[str, Any]] = None
+    if is_macro_regime_council_mode(self.settings):
+        try:
+            council_macro_ctx = await build_council_macro_and_timesfm_context(session, self.settings)
+            ctx_lines.append(format_council_macro_context_text(council_macro_ctx))
+        except Exception as cm_err:
+            logger.debug(f"Council 5-pillar / TimesFM context assembly skipped (non-fatal): {cm_err}")
+
     str_lines = [line for line in ctx_lines if isinstance(line, str)]
     if str_lines:
         extra_context = "\n".join(str_lines)
@@ -243,4 +256,5 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
         "prefetched_json": prefetched_json,
         "prefetch_satisfied_tools": prefetch_satisfied_tools,
         "bundled_raw_data": bundled_raw_data,
+        "council_macro_ctx": council_macro_ctx,
     }

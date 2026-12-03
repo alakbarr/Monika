@@ -521,6 +521,7 @@ class TradingScheduleConfig(SubscriptableConfig):
     warmup_timeout_seconds: int = Field(default=360, ge=1)
     timezone: str = "Asia/Jakarta"
     cycle_times_local: list[str] = Field(default_factory=list)
+    global_brief_times_local: list[str] = Field(default_factory=lambda: ["07:00", "15:00", "20:00"])
     session_trigger_enabled: bool = False
     daily_report_time_local: str = "08:00"
     weekly_report_weekday: int = Field(default=5, ge=0, le=6)

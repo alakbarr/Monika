@@ -145,10 +145,50 @@ def compute_r_ratchet_stop(
     return target_sl, label
 
 
+def _is_macro_council_id(raw: str | None) -> bool:
+    return str(raw or "").strip().lower() == "macro_regime_council"
+
+
+def is_exempt_news_sl_modification(
+    trailing_override_raw: Any,
+    *,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+) -> bool:
+    """Return True if breaking-news breakeven tightening must NOT modify this position's stop loss."""
+    if _is_macro_council_id(source_strategy_id) or _is_macro_council_id(decision_source):
+        return True
+    ov = parse_trailing_override(trailing_override_raw)
+    if bool(ov.get("exempt_news_close")):
+        return True
+    mode = str(ov.get("mode") or "").strip().lower()
+    return mode in (FIXED_HORIZON_MODE, "equity_sma5_d1")
+
+
+def is_exempt_friday_management(
+    trailing_override_raw: Any,
+    *,
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+) -> bool:
+    """Return True if Friday weekend-close / BE maintenance must leave this position untouched."""
+    if _is_macro_council_id(source_strategy_id) or _is_macro_council_id(decision_source):
+        return True
+    ov = parse_trailing_override(trailing_override_raw)
+    if bool(ov.get("exempt_friday_close")):
+        return True
+    mode = str(ov.get("mode") or "").strip().lower()
+    return mode == FIXED_HORIZON_MODE
+
+
 __all__ = [
     "AI_R_RATCHET_MODE",
     "AI_R_RATCHET_OVERRIDE",
+    "FIXED_HORIZON_MODE",
     "R_TRAILING_MODES",
+    "build_macro_council_exit_override",
     "compute_r_ratchet_stop",
+    "is_exempt_friday_management",
+    "is_exempt_news_sl_modification",
     "parse_trailing_override",
 ]

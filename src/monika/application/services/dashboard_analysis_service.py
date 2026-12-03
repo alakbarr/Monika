@@ -67,11 +67,15 @@ class DashboardAnalysisService:
         position_res: Any = bundle.get("position")
         paper_res: Any = bundle.get("paper")
 
-        from monika.core.risk.quant_scorecard import extract_confluence_factors
+        from monika.core.risk.quant_scorecard import (
+            extract_confluence_factors,
+            extract_macro_council_scorecard,
+        )
 
         entry_cond = _safe_json(analysis.entry_zone)
         reeval_trig = _safe_json(analysis.reevaluation_trigger)
         factors = extract_confluence_factors(analysis.confluence_factors_json)
+        macro_council_scorecard = extract_macro_council_scorecard(analysis)
         specialist_biases = _safe_json(analysis.specialist_biases_json) or {}
         brief_data = _safe_json(brief.structured_json) if brief else {}
 
@@ -134,6 +138,7 @@ class DashboardAnalysisService:
                 "reevaluation_trigger": reeval_trig,
                 "factors": factors if isinstance(factors, list) else [str(factors)],
                 "specialist_biases": specialist_biases if isinstance(specialist_biases, dict) else {},
+                "macro_council_scorecard": macro_council_scorecard,
                 "adr_at_analysis": analysis.adr_at_analysis,
                 "ssvp_cds_score": round(analysis.ssvp_cds_score_at_analysis, 3)
                 if analysis.ssvp_cds_score_at_analysis is not None

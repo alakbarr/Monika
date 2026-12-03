@@ -7,6 +7,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from monika.core.config.strategy_profiles import is_classic_stage2_disabled
 from monika.domain.ports.notification_port import NotificationPort
 
 logger = logging.getLogger("TradingAgent.TriggerChecker")
@@ -145,6 +146,12 @@ async def dispatch_fired_trigger_actions(
         if symbol and checker._per_asset:
             checker._spawn_background_reanalysis(symbol)
     elif symbol and checker._per_asset:
+        if is_classic_stage2_disabled(getattr(checker, "settings", None)):
+            logger.info(
+                f"[TriggerChecker] Trigger {trigger.id} fired for {symbol}; "
+                "classic Stage 2 reanalysis skipped under active profile/engine."
+            )
+            return
         per_asset = checker._per_asset
         logger.info(f"Trigger {trigger.id} fired -> triggering re-analysis for {symbol}")
         cycle_lock = getattr(checker._cycle_scheduler, "_cycle_lock", None) if checker._cycle_scheduler else None
@@ -494,6 +501,7 @@ async def handle_force_close(checker: Any, trigger: Any) -> bool:
                 pos.status = "closed"
                 pos.closed_at = now_utc
 
+        closed_papers_by_aid: dict[int, Any] = {}
         for pt in open_papers:
             if pt.analysis_id is not None and int(pt.analysis_id) in closed_paper_analysis_ids:
                 continue
@@ -524,7 +532,58 @@ async def handle_force_close(checker: Any, trigger: Any) -> bool:
             pt.closed_at = now_utc
             pt.exit_price = exit_px
             pt.exit_reason = "edge_max_hold"
+            if pt.analysis_id is not None:
+                closed_papers_by_aid[int(pt.analysis_id)] = pt
             logger.info(f"[TriggerChecker] Force-closed PaperTradeRecord #{pt.id} ({pt.symbol})")
+
+        from monika.core.config.settings import get_paper_trading_config
+        from monika.domain.risk.position_math import compute_paper_position_pnl_usd
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
+        init_bal = float(
+            get_paper_trading_config(getattr(checker, "settings", None) or {}).get("initial_balance", 10000.0)
+        )
+        for pos in open_positions:
+            if not getattr(pos, "is_paper", False):
+                continue
+            linked_pt = (
+                closed_papers_by_aid.get(int(pos.analysis_id))
+                if getattr(pos, "analysis_id", None) is not None
+                else None
+            )
+            pos_exit_px = getattr(linked_pt, "exit_price", None) if linked_pt is not None else None
+            if pos_exit_px is None:
+                for tf in ("M15", "H1", "H4", "D1"):
+                    bar_p: Any = await store.get_latest_price_bar(
+                        symbols=symbol_query_aliases(pos.symbol),
+                        timeframes=[tf],
+                        before_or_at=now_utc,
+                        tx=session,
+                    )
+                    if bar_p and getattr(bar_p, "close", None):
+                        pos_exit_px = float(bar_p.close)
+                        break
+            spec = get_instrument_spec(pos.symbol)
+            usd_pnl = compute_paper_position_pnl_usd(
+                direction=getattr(pos, "direction", "buy"),
+                entry_price=getattr(pos, "entry_price", None),
+                exit_price=pos_exit_px,
+                volume=getattr(pos, "volume", None),
+                pip_size=spec.pip_size if spec else None,
+                pip_value_per_lot=spec.pip_value_per_lot if spec else None,
+                pnl_pct=getattr(linked_pt, "pnl_pct", None) if linked_pt is not None else None,
+                initial_balance=init_bal,
+            )
+            if pos_exit_px is not None and hasattr(pos, "exit_price"):
+                pos.exit_price = float(pos_exit_px)
+            if hasattr(pos, "exit_reason"):
+                pos.exit_reason = "edge_max_hold"
+            if usd_pnl is not None:
+                pos.pnl = usd_pnl
+                if hasattr(pos, "accounting_status"):
+                    pos.accounting_status = "ok"
+            elif hasattr(pos, "accounting_status"):
+                pos.accounting_status = "invalid_exit_price" if pos_exit_px is None else "unreconciled_missing_deal"
 
         await _tc.safe_commit(session, label="force_close_positions")
         return True

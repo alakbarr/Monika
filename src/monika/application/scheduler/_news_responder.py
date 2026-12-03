@@ -5,9 +5,28 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from monika.core.config.strategy_profiles import is_classic_stage2_disabled
+from monika.core.risk.trailing_math import is_exempt_news_sl_modification
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
 logger = logging.getLogger("TradingAgent.NewsWatcher")
+
+
+def _is_noul_yes(val: Any) -> bool:
+    """Parse Noul YES/NO/bool output safely without treating string 'NO' as truthy."""
+    if val is True:
+        return True
+    if isinstance(val, str):
+        return val.strip().upper() in ("YES", "TRUE", "1")
+    return False
+
+
+def _build_catalyst_summary_and_ccys(high_items: list[Any], affected_symbols: list[str]) -> tuple[str, list[str]]:
+    catalyst_summary = f"{high_items[0].title}: {high_items[0].summary}" if high_items else "Major breaking news"
+    affected_ccys = list(
+        {sym[:3] for sym in affected_symbols} | {sym[3:6] for sym in affected_symbols if len(sym) >= 6}
+    )
+    return catalyst_summary, affected_ccys
 
 
 async def trigger_reanalysis(
@@ -44,12 +63,16 @@ async def trigger_reanalysis(
                     active_syms = await store.list_open_position_symbols(tx=session_inner)
                     for h_item in high_items:
                         shock = await watcher.evaluate_realtime_news_shock(h_item, open_positions=active_syms)
-                        if shock and (shock.get("threatens_positions") or shock.get("requires_circuit_breaker")):
+                        threatens = _is_noul_yes(shock.get("threatens_positions")) if shock else False
+                        breaker = _is_noul_yes(shock.get("requires_circuit_breaker")) if shock else False
+                        if threatens or breaker:
                             logger.warning(
                                 f"[NewsWatcher DecisionShock] Critical headline threat to positions {active_syms} "
                                 f"(threatens={shock.get('threatens_positions')}, breaker={shock.get('requires_circuit_breaker')}). "
-                                f"Tightening stops immediately."
+                                f"Activating emergency protection."
                             )
+                            if breaker and watcher._position_guardian:
+                                await watcher._position_guardian.check_and_protect(emergency=True)
                             await watcher._tighten_sl_on_breaking_news(active_syms)
                             break
                 except Exception as shock_err:
@@ -131,12 +154,7 @@ async def trigger_reanalysis(
                 logger.info(
                     "NewsWatcher: Running Stage 1 delta revision only (trade limit reached) to update macro brief."
                 )
-                catalyst_summary = (
-                    f"{high_items[0].title}: {high_items[0].summary}" if high_items else "Major breaking news"
-                )
-                affected_ccys = list(
-                    {sym[:3] for sym in affected_symbols} | {sym[3:6] for sym in affected_symbols if len(sym) >= 6}
-                )
+                catalyst_summary, affected_ccys = _build_catalyst_summary_and_ccys(high_items, affected_symbols)
                 async with _nw.get_session(deferred=True) as session:
                     await watcher._fundamental_stage.patch_brief(
                         session,
@@ -206,6 +224,22 @@ async def trigger_reanalysis(
         await watcher._position_guardian.check_and_protect(emergency=True)
     await watcher._tighten_sl_on_breaking_news(affected_symbols)
 
+    if is_classic_stage2_disabled(watcher.settings):
+        logger.info(
+            "[NewsWatcher] Classic Stage 2 disabled for active profile/engine; "
+            "skipping PerAssetStage reanalysis (applying Stage-1 brief delta patch only)."
+        )
+        if watcher._fundamental_stage:
+            catalyst_summary, affected_ccys = _build_catalyst_summary_and_ccys(high_items, affected_symbols)
+            async with _nw.get_session(deferred=True) as session:
+                await watcher._fundamental_stage.patch_brief(
+                    session,
+                    catalyst_text=catalyst_summary,
+                    catalyst_type="breaking_news",
+                    affected_currencies=affected_ccys,
+                )
+        return
+
     now = datetime.now(timezone.utc)
     symbols_to_reanalyze = []
 
@@ -240,10 +274,7 @@ async def trigger_reanalysis(
         if getattr(watcher, "_stop_event", None) and watcher._stop_event.is_set():
             return
 
-    catalyst_summary = f"{high_items[0].title}: {high_items[0].summary}" if high_items else "Breaking news"
-    affected_ccys = list(
-        {sym[:3] for sym in affected_symbols} | {sym[3:6] for sym in affected_symbols if len(sym) >= 6}
-    )
+    catalyst_summary, affected_ccys = _build_catalyst_summary_and_ccys(high_items, affected_symbols)
 
     async def _do_stage1_patch() -> None:
         if watcher._fundamental_stage:
@@ -387,6 +418,16 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
 
             for pos in positions:
                 if not pos.ticket:
+                    continue
+                if is_exempt_news_sl_modification(
+                    getattr(pos, "trailing_override_json", None),
+                    source_strategy_id=getattr(pos, "source_strategy_id", None),
+                    decision_source=getattr(pos, "decision_source", None),
+                ):
+                    logger.info(
+                        f"NewsWatcher: Skipping SL tighten for exempt/fixed-horizon position "
+                        f"{pos.symbol} ticket={pos.ticket}"
+                    )
                     continue
                 direction = (pos.direction or "").lower()
                 entry = pos.entry_price

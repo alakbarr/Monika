@@ -387,19 +387,48 @@ class TimesFMEngine:
         symbols: List[str],
         timeframe: str = "H1",
         horizon_steps: int = 24,
+        respect_cache_ttl_hours: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Batch generation across all symbols in the asset universe with per-symbol savepoint isolation."""
         if not self.enabled:
             return {"status": "disabled", "count": 0}
+
+        results: Dict[str, Any] = {}
+        symbols_to_compute: List[str] = list(symbols)
+        if respect_cache_ttl_hours is not None and respect_cache_ttl_hours > 0.0:
+            symbols_to_compute = []
+            for sym in symbols:
+                try:
+                    async with _symbol_tx_scope(session):
+                        cached = await self.get_latest_forecast(
+                            session, sym, timeframe=timeframe, max_age_hours=respect_cache_ttl_hours
+                        )
+                    if cached is not None:
+                        results[sym] = {
+                            "expected_range": cached.get("expected_range"),
+                            "quantile_skew": cached.get("quantile_skew"),
+                            "volatility_expansion_ratio": cached.get("volatility_expansion_ratio"),
+                            "cached": True,
+                        }
+                        continue
+                except Exception as cache_err:
+                    logger.debug(f"[{sym}] TimesFM cache pre-check failed (recomputing): {cache_err}")
+                symbols_to_compute.append(sym)
+            if not symbols_to_compute:
+                logger.info(
+                    f"[TimesFMEngine] Reusing fresh cached forecasts (<={respect_cache_ttl_hours:.1f}h) "
+                    f"for all {len(results)} symbols; skipping recomputation."
+                )
+                return {"status": "success", "count": len(results), "forecasts": results}
 
         sidecar_strict = self.mode == "sidecar" and not self.allow_statistical_fallback and not self._model_initialized
         if sidecar_strict:
             if is_sidecar_circuit_open(self.sidecar_url):
                 logger.warning(
                     f"[TimesFMEngine] Sidecar circuit open for {self.sidecar_url}; "
-                    f"skipping batch forecast for {len(symbols)} symbols (allow_statistical_fallback=False)."
+                    f"skipping batch forecast for {len(symbols_to_compute)} symbols (allow_statistical_fallback=False)."
                 )
-                return {"status": "sidecar_unavailable", "count": 0, "forecasts": {}}
+                return {"status": "sidecar_unavailable", "count": len(results), "forecasts": results}
             ready, state_label = await asyncio.to_thread(check_timesfm_sidecar_ready, self.sidecar_url, 1.0)
             if not ready:
                 trip_sidecar_circuit(
@@ -408,12 +437,11 @@ class TimesFMEngine:
                 )
                 logger.warning(
                     f"[TimesFMEngine] Sidecar not ready ({state_label}) at {self.sidecar_url}; "
-                    f"skipping batch forecast for {len(symbols)} symbols (allow_statistical_fallback=False)."
+                    f"skipping batch forecast for {len(symbols_to_compute)} symbols (allow_statistical_fallback=False)."
                 )
-                return {"status": "sidecar_unavailable", "count": 0, "forecasts": {}}
+                return {"status": "sidecar_unavailable", "count": len(results), "forecasts": results}
 
-        results: Dict[str, Any] = {}
-        for sym in symbols:
+        for sym in symbols_to_compute:
             if sidecar_strict and is_sidecar_circuit_open(self.sidecar_url):
                 logger.warning(
                     f"[TimesFMEngine] Sidecar became unavailable mid-batch at {self.sidecar_url}; "

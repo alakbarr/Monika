@@ -38,6 +38,9 @@ class NewsOpenPositionSnapshot:
     entry_price: float
     sl: Optional[float]
     tp: Optional[float]
+    trailing_override_json: Optional[str] = None
+    source_strategy_id: Optional[str] = None
+    decision_source: Optional[str] = None
     current_price: Optional[float] = None
 
 

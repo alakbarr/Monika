@@ -114,6 +114,7 @@ class LlmRuntimePort(Protocol):
         tx: object,
         timeframe: str = "H1",
         horizon_steps: int = 24,
+        respect_cache_ttl_hours: Optional[float] = None,
     ) -> None:
         """Generate and persist TimesFM forecasts for `symbols` when enabled."""
         ...

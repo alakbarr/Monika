@@ -42,6 +42,8 @@ class AgentRecoveryComponent:
     market_data_scheduler: Optional[MarketDataScheduler]
     cycle_scheduler: Optional[GraphCycleScheduler]
     telegram_bot: Optional[Any]
+    macro_brief_scheduler: Optional[Any]
+    fundamental_stage: Optional[Any]
     _create_background_task: Callable[..., asyncio.Task[Any]]
 
     async def publish_tick(self, symbol: str, bid: float, ask: float, last: float = 0.0, spread: float = 0.0) -> None:
@@ -445,6 +447,11 @@ class AgentRecoveryComponent:
                 tz_name = sched_cfg.get("timezone", "Asia/Jakarta")
                 cycle_times_raw = sched_cfg.get("cycle_times_local") or ["07:00", "15:00", "20:00"]
 
+                ai_engine = (
+                    str(self.settings.get("trading", {}).get("ai_engine") or "classic_confluence").strip().lower()
+                )
+                is_council_mode = ai_engine == "macro_regime_council"
+
                 if not catch_up_enabled:
                     logger.info(
                         "[Recovery] catch_up_missed_cycles=false — melewati pengecekan catch-up. "
@@ -492,7 +499,7 @@ class AgentRecoveryComponent:
                     reason = ""
 
                     if last_cycle_at is None:
-                        if brief_expired:
+                        if brief_expired and not is_council_mode:
                             needs_recovery = True
                             reason = "Belum pernah ada siklus yang berjalan / Fundamental Brief belum tersedia"
                     elif most_recent_target_utc is not None and cycle_at is not None:
@@ -504,7 +511,7 @@ class AgentRecoveryComponent:
                             last_local_str = cycle_at.astimezone(tz).strftime("%Y-%m-%d %H:%M")
                             needs_recovery = True
                             reason = f"Jadwal sesi {target_local_str} ({tz_name}) terlewat (siklus terakhir: {last_local_str})"
-                        elif brief_expired:
+                        elif brief_expired and not is_council_mode:
                             needs_recovery = True
                             if brief_age is not None:
                                 reason = (
@@ -518,7 +525,7 @@ class AgentRecoveryComponent:
                             reason = (
                                 f"Siklus terakhir {hours_since_last:.1f}h lalu (> ambang {effective_threshold:.1f}h)"
                             )
-                        elif brief_expired:
+                        elif brief_expired and not is_council_mode:
                             needs_recovery = True
                             reason = "Fundamental Brief sudah kedaluwarsa / belum tersedia"
 
@@ -530,7 +537,14 @@ class AgentRecoveryComponent:
                             )
                             _recovery_cycle_dispatched = True
                     else:
-                        if hours_since_last is not None:
+                        if is_council_mode and brief_expired:
+                            logger.info(
+                                f"[Recovery] Siklus trading Council masih sesuai jadwal "
+                                f"({hours_since_last:.1f}h lalu); pemulihan Global Macro Brief dijalankan terpisah."
+                                if hours_since_last is not None
+                                else "[Recovery] Siklus trading Council siap menunggu jadwal; pemulihan Global Macro Brief dijalankan terpisah."
+                            )
+                        elif hours_since_last is not None:
                             brief_age_str = f"age={brief_age:.1f}h" if brief_age is not None else "no brief"
                             logger.info(
                                 f"[Recovery] Siklus terakhir {hours_since_last:.1f}h lalu dan Fundamental Brief masih valid "
@@ -539,6 +553,34 @@ class AgentRecoveryComponent:
                         else:
                             logger.info(
                                 "[Recovery] Belum ada siklus tercatat di DB (instalasi baru). Menunggu jadwal pertama."
+                            )
+
+                    if is_council_mode and brief_expired:
+                        brief_reason = (
+                            f"Global Macro Brief kedaluwarsa ({brief_age:.1f}h > {max_brief_age:.1f}h)"
+                            if brief_age is not None
+                            else "Global Macro Brief belum tersedia"
+                        )
+                        logger.warning(
+                            f"[Recovery] {brief_reason} pada mode macro_regime_council. "
+                            "Menyegarkan Global Macro Brief secara terpisah (tanpa memicu siklus trading)."
+                        )
+                        macro_brief_sched = getattr(self, "macro_brief_scheduler", None)
+                        fund_stage = getattr(self, "fundamental_stage", None)
+                        if macro_brief_sched is not None and hasattr(macro_brief_sched, "run_once"):
+                            self._create_background_task(
+                                macro_brief_sched.run_once(forced=True),
+                                name="recovery_global_macro_brief",
+                            )
+                        elif fund_stage is not None:
+
+                            async def _refresh_brief_fallback() -> None:
+                                async with orch_store.open_tx() as brief_session:
+                                    await fund_stage.run(brief_session, forced=True)
+
+                            self._create_background_task(
+                                _refresh_brief_fallback(),
+                                name="recovery_global_macro_brief",
                             )
             except Exception as e:
                 logger.error(f"[Recovery] Cycle and brief catch-up check failed: {e}")

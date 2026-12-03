@@ -18,6 +18,7 @@ from typing import Any, AsyncContextManager, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.scheduler import _trigger_actions, _trigger_evaluators
+from monika.core.config.strategy_profiles import is_classic_stage2_disabled
 from monika.domain.ports.scheduler_trigger_store_port import SchedulerTriggerStorePort
 
 logger = logging.getLogger("TradingAgent.TriggerChecker")
@@ -240,7 +241,7 @@ class TriggerChecker:
 
     async def _background_reanalysis(self, symbol: str) -> None:
         """Run Stage 2 re-analysis in background without blocking execution path."""
-        if not self._per_asset:
+        if not self._per_asset or is_classic_stage2_disabled(self.settings):
             return
         try:
             cycle_lock = getattr(self._cycle_scheduler, "_cycle_lock", None) if self._cycle_scheduler else None

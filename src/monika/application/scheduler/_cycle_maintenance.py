@@ -2,6 +2,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from monika.core.risk.trailing_math import is_exempt_friday_management
+
 logger = logging.getLogger("TradingAgent.CycleScheduler")
 
 
@@ -24,7 +26,16 @@ async def handle_weekend_positions(scheduler: Any) -> dict:
 
     async with _cs.get_session() as session:
         open_positions: list[Any] = await store.list_open_positions(is_paper=bool(scheduler.dry_run), tx=session)
-        positions_at_risk = [p for p in open_positions if p.symbol not in exempted_symbols]
+        positions_at_risk = [
+            p
+            for p in open_positions
+            if p.symbol not in exempted_symbols
+            and not is_exempt_friday_management(
+                getattr(p, "trailing_override_json", None),
+                source_strategy_id=getattr(p, "source_strategy_id", None),
+                decision_source=getattr(p, "decision_source", None),
+            )
+        ]
         if not positions_at_risk:
             return {"positions_checked": 0}
         msg_lines = [

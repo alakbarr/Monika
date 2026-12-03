@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -695,6 +696,29 @@ def get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tupl
     return tuple(dict.fromkeys(ids))
 
 
+def _trading_mode_flags(settings: Mapping[str, Any] | None) -> tuple[str, str]:
+    if not isinstance(settings, Mapping):
+        return "classic_confluence", "ai_only"
+    trading = settings.get("trading", {})
+    if not isinstance(trading, Mapping):
+        return "classic_confluence", "ai_only"
+    ai_engine = str(trading.get("ai_engine") or "classic_confluence").strip().lower()
+    decision_mode = str(trading.get("decision_mode") or "ai_only").strip().lower()
+    return ai_engine, decision_mode
+
+
+def is_macro_regime_council_mode(settings: Mapping[str, Any] | None) -> bool:
+    """Return True when `ai_engine` is configured as `macro_regime_council`."""
+    ai_engine, _ = _trading_mode_flags(settings)
+    return ai_engine == "macro_regime_council"
+
+
+def is_classic_stage2_disabled(settings: Mapping[str, Any] | None) -> bool:
+    """Return True when classic PerAssetStage LLM reanalysis is replaced or disabled."""
+    ai_engine, decision_mode = _trading_mode_flags(settings)
+    return ai_engine == "macro_regime_council" or decision_mode == "quant_profile"
+
+
 __all__ = [
     "AIEngineMode",
     "DecisionMode",
@@ -708,4 +732,6 @@ __all__ = [
     "CLASSIC_ASSET_UNIVERSE",
     "US_EQUITIES_303_UNIVERSE_FILE",
     "get_profile_graduation_strategy_ids",
+    "is_classic_stage2_disabled",
+    "is_macro_regime_council_mode",
 ]

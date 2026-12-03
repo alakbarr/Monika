@@ -354,6 +354,7 @@ class CycleScheduler:
                     tx=tfm_sess,
                     timeframe="H1",
                     horizon_steps=24,
+                    respect_cache_ttl_hours=3.5,
                 )
                 await _cycle_store().commit_tx(tx=tfm_sess)
         except Exception as tfm_setup_err:

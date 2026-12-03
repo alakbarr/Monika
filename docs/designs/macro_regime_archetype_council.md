@@ -47,3 +47,16 @@
   - 10k 5-day block bootstrap: `P(CAGR > 0) = 1.0000`, `P(DD > 20%) = 0.93%` (`1.0x`) / `3.37%` (`1.5x`).
 - **Live 8-Agent LLM Integrity (`175/175` evaluations, Gemini `3.5-flash-lite` + `3.1-flash-lite` 4:4):** `0` errors, `0` flag hallucinations, `0` OOB, `0.0` score drift, `100.0%` Judge rubric agreement; blind `2019-06` live CAP8 replay `WR 83.33%`, `PF 1.332`, `1.5x PF 1.255`.
 - **Blind `2018–2019` Holdout (Caveated Half-Universe):** `2/2` positive years at `1.0x` (`+13.0%`, `Sh 0.91`, `DD 8.4%`, beating both standalone legs); `1/2` years at `1.5x` (`+7.6%`, `PFw 1.122`, `DD 8.6%`) with 0 late-2019 equity signals (`ATR% < 3%`) and 22/35 active broker M15 symbols.
+
+---
+
+## 4. Decoupled Global Macro Brief, Runtime Hardening & Full 8-Agent Audit Architecture
+
+1. **News & Weekend Exemptions Without Suppressing Macro Monitoring:**
+   - `_news_responder.py` parses Noul `threatens_positions` safely (`YES`/`TRUE`/`HIGH` vs `NO`), exempts fixed-horizon / `macro_regime_council` / `equity_sma5_d1` positions from breaking-news BE tightening and Friday weekend close/BE (`_cycle_maintenance.py`), and skips classic Stage-2 `PerAssetStage` triggers in `NewsWatcher`, `PostReleaseAnalyzer`, and `TriggerChecker` while preserving breaking alerts, Chronicle/Digest updates, emergency `PositionGuardian`, and Stage-1 `patch_brief`.
+2. **Decoupled Recovery, TimesFM Cache Reuse & Shared Cycle Cache:**
+   - `AgentRecoveryComponent` separates stale Global Macro Brief recovery (`recovery_global_macro_brief`) from trading cycle catch-up; `CycleScheduler._pre_cycle_setup` passes `respect_cache_ttl_hours=3.5` to `TimesFMEngine.generate_and_store_universe_forecasts`; `MacroCouncilRunner` reuses `scheduler._macro_council_stage1_cache` (6h UTC bucket).
+3. **Decoupled 3x/Session Institutional Global Macro Brief (`MacroBriefScheduler`):**
+   - Scheduled on `trading.schedule.global_brief_times_local` (`["07:00", "15:00", "20:00"]` WIB for Asia, Europe, US sessions) under an independent `_brief_lock`, injecting 5-pillar macro grounding (`FED_NET_LIQUIDITY`, `HY_OAS`, `VIX/VIX3M`, `DXY/SPY`, `COT/F&G`) and TimesFM H1 quantile/volatility summaries (`council_macro_context.py`) into Stage 1 setup and `FundamentalBrief.structured_json`.
+4. **Full 8-Agent Audit Persistence & Observability Surfaces:**
+   - Both approved and rejected Council candidates persist full 8-agent specialist/adjudicator/debate/grounding traces in `AssetAnalysis` with observational `brief_id` lineage (exempt from stale-brief execution rejection), exposed across `GET /api/v1/brief`, `GET /api/v1/briefs`, `POST /api/v1/brief/refresh`, enriched `DecisionDossier`, Dashboard `MacroBriefPanel` + `DossierStagesView`, and Telegram `/brief` (`/brief refresh`).

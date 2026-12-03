@@ -21,6 +21,8 @@ export interface DossierStage2 {
   priced_in_score?: number | null;
   ssvp_cds_score?: number | null;
   factors?: string[];
+  macro_council_scorecard?: Record<string, unknown> | null;
+  specialist_biases?: Record<string, unknown> | null;
 }
 
 export interface DossierStage3 {
@@ -191,6 +193,43 @@ export const DossierStagesView: React.FC<DossierStagesViewProps> = ({
             ))}
           </div>
         )}
+        {(s2.macro_council_scorecard || (s2.specialist_biases && Object.keys(s2.specialist_biases).length > 0)) && (() => {
+          const sc = s2.macro_council_scorecard && typeof s2.macro_council_scorecard === 'object' ? s2.macro_council_scorecard : null;
+          const sb = s2.specialist_biases && typeof s2.specialist_biases === 'object' ? s2.specialist_biases : null;
+          const grounding = sb && typeof sb.grounding === 'object' && sb.grounding ? (sb.grounding as Record<string, unknown>) : null;
+          const specialists = sb && typeof sb.specialists === 'object' && sb.specialists ? (sb.specialists as Record<string, Record<string, unknown>>) : null;
+          if (!sc && !grounding && !specialists) return null;
+          return (
+            <div style={{ marginTop: '12px', padding: '10px 12px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
+              <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-text-info)', marginBottom: '8px', fontWeight: 700 }}>
+                8-AGENT MACRO COUNCIL GROUNDING &amp; SCORECARD
+              </span>
+              {sc && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', marginBottom: '8px' }}>
+                  <span>Archetype: <strong>{String(sc.archetype_id ?? 'N/A')}</strong></span>
+                  <span>Pillar: <strong>{String(sc.asset_class ?? 'N/A')}</strong></span>
+                  <span>Judge Tier: <strong>{String(sc.judge_tier ?? 'N/A')} ({String(sc.judge_tier_mult ?? 1)}x)</strong></span>
+                  <span>R:R: <strong>{sc.rr_ratio != null ? String(sc.rr_ratio) : 'N/A'}</strong></span>
+                </div>
+              )}
+              {grounding && (
+                <div style={{ fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', color: 'var(--color-ink-muted)', marginBottom: '8px' }}>
+                  Regime: <strong>{String(grounding.macro_regime ?? 'NEUTRAL')}</strong> | TW={String(grounding.macro_tailwind_score ?? 0)} | RK={String(grounding.macro_risk_score ?? 0)}
+                </div>
+              )}
+              {specialists && Object.keys(specialists).length > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+                  {Object.entries(specialists).map(([role, detail]) => (
+                    <div key={role} style={{ padding: '6px 8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)' }}>
+                      <strong style={{ display: 'block', textTransform: 'uppercase' }}>{humanizeSlug(role)}</strong>
+                      <span>{cleanDisplayText(String(detail?.stance ?? detail?.bias ?? detail?.verdict ?? detail?.summary ?? 'logged'))}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     )}
 

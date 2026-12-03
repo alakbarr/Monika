@@ -15,6 +15,8 @@ from monika.application.analysis.prefetch.stage1_prefetcher import (
     Stage1DataBundler,
     prune_stage1_tools,
 )
+from monika.application.analysis.prefetch.council_macro_context import build_council_macro_and_timesfm_context
+from monika.core.config.strategy_profiles import is_macro_regime_council_mode
 from monika.application.analysis.tools.tools_definitions import (
     MACRO_ANALYSIS_TOOLS,
     MACRO_BUNDLED_TOOLS,
@@ -295,6 +297,34 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                 await commit_session(session)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
+
+    if brief is not None and is_macro_regime_council_mode(self.settings):
+        try:
+            b_data = json.loads(brief.structured_json) if brief.structured_json else {}
+            if not isinstance(b_data, dict):
+                b_data = {}
+            pillars_payload = (
+                bundled_raw_data.get("council_macro_pillars") if isinstance(bundled_raw_data, dict) else None
+            )
+            timesfm_payload = (
+                bundled_raw_data.get("timesfm_pillar_matrix") if isinstance(bundled_raw_data, dict) else None
+            )
+            if not pillars_payload and not timesfm_payload:
+                cm_ctx = await build_council_macro_and_timesfm_context(session, self.settings)
+                pillars_payload = cm_ctx.get("council_macro_pillars")
+                timesfm_payload = cm_ctx.get("timesfm_pillar_matrix")
+            updated = False
+            if pillars_payload and "council_macro_pillars" not in b_data:
+                b_data["council_macro_pillars"] = pillars_payload
+                updated = True
+            if timesfm_payload and "timesfm_pillar_matrix" not in b_data:
+                b_data["timesfm_pillar_matrix"] = timesfm_payload
+                updated = True
+            if updated:
+                brief.structured_json = json.dumps(b_data)
+                await commit_session(session)
+        except Exception as cm_err:
+            logger.debug(f"Council brief metadata enrichment failed (non-fatal): {cm_err}")
 
     msg = (
         f"Stage 1 complete: {result['tool_calls_made']} tool calls, "

@@ -35,6 +35,10 @@ from monika.infrastructure.database.repositories import (
     SystemConfigRepository,
 )
 from monika.infrastructure.database.repositories.delivery_ledger_repo import SqlAlchemyDeliveryLedgerRepository
+from monika.infrastructure.database.repositories._dashboard_brief_queries import (
+    fetch_brief_history,
+    fetch_latest_brief,
+)
 
 logger = logging.getLogger("Monika.Infrastructure.ServiceDashboardQueryRepository")
 
@@ -242,24 +246,16 @@ class SqlAlchemyServiceDashboardQueryRepository:
         tx_opener: Optional[object] = None,
     ) -> Optional[dict[str, object]]:
         async with _open_tx(tx_opener=tx_opener) as session:
-            brief = (
-                await session.execute(select(FundamentalBrief).order_by(FundamentalBrief.generated_at.desc()).limit(1))
-            ).scalar_one_or_none()
-            if not brief:
-                return None
-            structured = None
-            if brief.structured_json:
-                try:
-                    structured = fast_json.loads(brief.structured_json)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-            return {
-                "id": brief.id,
-                "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,
-                "valid_until": brief.valid_until.isoformat() if brief.valid_until else None,
-                "content_markdown": brief.content_markdown or "",
-                "structured": structured,
-            }
+            return await fetch_latest_brief(session)
+
+    async def list_briefs(
+        self,
+        *,
+        limit: int = 20,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener=tx_opener) as session:
+            return await fetch_brief_history(session, limit=limit)
 
     async def get_overview_db_snapshot(
         self,

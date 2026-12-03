@@ -25,7 +25,22 @@ async def cmd_brief(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         return
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
-    await update.message.chat.send_action(ChatAction.TYPING)
+    args = [str(a).strip().lower() for a in (getattr(ctx, "args", None) or []) if str(a).strip()]
+    if args and args[0] == "refresh":
+        if not bot._is_admin(update):
+            return await bot._reject_non_admin(update)
+        scheduler = getattr(bot, "macro_brief_scheduler", None)
+        if scheduler is None or not hasattr(scheduler, "run_once"):
+            await update.message.reply_text("[ WARNING ] MacroBriefScheduler belum terhubung.")
+            return
+        await update.message.chat.send_action(ChatAction.TYPING)
+        await update.message.reply_text("[ BRIEF ] Memicu pembaruan Institutional Global Macro Brief...")
+        res = await scheduler.run_once(forced=True, trigger="telegram_manual")
+        if isinstance(res, dict) and res.get("skipped"):
+            await update.message.reply_text(f"[ SKIPPED ] Pembaruan brief dilewati ({res.get('reason') or 'skipped'}).")
+            return
+    else:
+        await update.message.chat.send_action(ChatAction.TYPING)
     text = sanitize_telegram_html(await bot._build_brief_text())
     for chunk in chunk_html_for_bot(bot, text):
         await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)

@@ -54,6 +54,13 @@ class ServiceDashboardQueryStorePort(Protocol):
         tx_opener: Optional[object] = None,
     ) -> Optional[dict[str, object]]: ...
 
+    async def list_briefs(
+        self,
+        *,
+        limit: int = 20,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]: ...
+
     async def get_overview_db_snapshot(
         self,
         *,

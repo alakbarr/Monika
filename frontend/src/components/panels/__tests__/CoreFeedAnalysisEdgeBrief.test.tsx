@@ -291,26 +291,180 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     expect(screen.getByText('48.0%')).toBeInTheDocument();
   });
 
-  it('covers MacroBriefPanel null state, structured narrative + currency bias, and content_markdown fallback', () => {
+  it('covers MacroBriefPanel null state, structured narrative + currency bias, and content_markdown fallback', async () => {
+    const refreshMock = vi.fn();
+    useDashboardStore.setState({
+      briefHistory: [],
+      briefRefreshing: false,
+      userRole: 'viewer',
+      refreshBrief: refreshMock,
+    });
     const { rerender } = render(<MacroBriefPanel brief={null} />);
     expect(screen.getByText('No daily brief generated yet.')).toBeInTheDocument();
 
-    rerender(
-      <MacroBriefPanel
-        brief={{
-          id: 1,
-          generated_at: '2026-11-24T06:00:00Z',
-          content_markdown: 'Markdown backup',
-          structured: {
-            macro_narrative: '**USD Bullish** on sticky inflation.',
-            currency_bias: { USD: 'bullish', EUR: 'bearish', JPY: 'neutral' },
+    // Admin null state renders Generate button + failed refresh notice
+    refreshMock.mockResolvedValueOnce(null);
+    useDashboardStore.setState({ userRole: 'admin', briefRefreshing: false });
+    rerender(<MacroBriefPanel brief={null} />);
+    fireEvent.click(screen.getByText('Generate Global Brief'));
+    await waitFor(() => {
+      expect(refreshMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Null state while refreshing shows disabled Refreshing Brief...
+    useDashboardStore.setState({ userRole: 'admin', briefRefreshing: true });
+    rerender(<MacroBriefPanel brief={null} />);
+    expect(screen.getByText('Refreshing Brief...')).toBeDisabled();
+
+    const richBrief = {
+      id: 1,
+      generated_at: '2026-11-24T06:00:00Z',
+      valid_until: '2026-11-24T14:00:00Z',
+      content_markdown: 'Full Institutional Memo Body',
+      confidence: 0.82,
+      risk_sentiment: 'risk-off',
+      debate_bull_thesis: 'Fed cuts supporting Gold',
+      debate_bear_thesis: 'Yields rising on fiscal deficit',
+      debate_winner: 'bull',
+      structured: {
+        macro_narrative: '**USD Bullish** on sticky inflation.',
+        yield_curve_regime: 'bear_steepener',
+        systemic_liquidity_trend: 'contracting',
+        currency_bias: { USD: 'bullish', EUR: 'bearish', JPY: 'neutral' },
+        currency_confidence: { USD: 0.8, EUR: 72 },
+        currency_invalidation: { USD: 'DXY below 101.5' },
+        per_asset_macro_matrix: {
+          US500: {
+            directional_bias: 'bullish',
+            structural_driver: 'Earnings expansion',
+            tactical_catalyst: 'ISM rebound',
+            invalidation_level: '5800',
           },
-        }}
-      />,
-    );
+          XAUUSD: { bias: 'neutral' },
+          INVALID_ENTRY: 'ignore' as never,
+        },
+        council_macro_pillars: {
+          Indices: {
+            macro_regime: 'RISK_ON',
+            macro_tailwind_score: 3,
+            macro_risk_score: 0,
+            allowed_tw_tags: ['TW_EQUITY_RISK_ON'],
+            vix_spot: 15.2,
+          },
+          Metals: {
+            macro_regime: 'RISK_OFF',
+            macro_tailwind_score: 0,
+            macro_risk_score: 2,
+            allowed_rk_tags: ['RK_USD_SURGE'],
+          },
+          Energy: {},
+          BadPillar: 'skip' as never,
+        },
+        timesfm_pillar_matrix: {
+          US500: { expected_range: 45.2, quantile_skew: 0.25, volatility_expansion_ratio: 1.1 },
+          XAUUSD: { expected_range: 20.1, quantile_skew: -0.22, volatility_expansion_ratio: 0.9 },
+          BTCUSD: { quantile_skew: 0.01 },
+          EURJPY: { expected_range: null, quantile_skew: null, volatility_expansion_ratio: null },
+          BadTfm: 'skip' as never,
+        },
+        key_drivers: [
+          { title: 'Treasury curve steepening' },
+          { driver: 'Yield spread widening' },
+          { summary: 'Gold physical demand surge' },
+          { raw_only: true },
+          'BoJ policy normalization',
+        ],
+        priced_in_assessment: { dominant_driver: 'Fed Hold', priced_in_score: 4, sell_the_news_risk: 'low' },
+        strongest_counter_thesis: 'Sharp NFP miss breaks USD support.',
+        key_upcoming_risks: [
+          { event: 'US CPI Release', impact: 'high', time: '2026-11-24 13:30 UTC' },
+          { title: 'BoE Minutes', date: '2026-11-25' },
+          { name: 'RBA Governor Speech', currency: 'AUD' },
+          { event: 'FOMC Rate Decision', impact: 'high' },
+          { custom: 'Misc Event' },
+          'ECB Speech',
+        ],
+      },
+    };
+    const archiveBrief = {
+      id: 99,
+      generated_at: '2026-11-24T01:00:00Z',
+      content_markdown: 'Archived Institutional Brief 99',
+      risk_sentiment: null,
+      confidence: null,
+      structured: {
+        yield_curve_regime: 'bull_steepener',
+        priced_in_assessment: {},
+        per_asset_macro_matrix: { INVALID_ONLY: 'skip' as never, DE30: {} },
+      },
+    };
+
+    useDashboardStore.setState({
+      userRole: 'admin',
+      briefRefreshing: false,
+      briefHistory: [richBrief, archiveBrief],
+    });
+
+    rerender(<MacroBriefPanel brief={richBrief} />);
     expect(screen.getByText('Daily Quantitative Macro Synthesis')).toBeInTheDocument();
     expect(screen.getByText('CURRENCY BIAS MATRIX')).toBeInTheDocument();
     expect(screen.getByText('BULLISH')).toBeInTheDocument();
+    expect(screen.getByText('5-PILLAR COUNCIL MACRO REGIME')).toBeInTheDocument();
+    expect(screen.getByText('TIMESFM 3.0 NEURAL H1 VOLATILITY & QUANTILE SKEW')).toBeInTheDocument();
+    expect(screen.getByText('INSTITUTIONAL GLOBAL MACRO MEMO')).toBeInTheDocument();
+    expect(screen.getByText('PER-ASSET INSTITUTIONAL MATRIX')).toBeInTheDocument();
+
+    // Admin refresh triggers status message (both fallback status and message variants)
+    refreshMock.mockResolvedValueOnce({ status: 'skipped' });
+    fireEvent.click(screen.getByText('Refresh Global Brief'));
+    await waitFor(() => {
+      expect(screen.getByText('Refresh status: skipped')).toBeInTheDocument();
+    });
+
+    refreshMock.mockResolvedValueOnce({ status: 'success', message: 'Global Brief updated.' });
+    fireEvent.click(screen.getByText('Refresh Global Brief'));
+    await waitFor(() => {
+      expect(screen.getByText('Global Brief updated.')).toBeInTheDocument();
+    });
+
+    refreshMock.mockResolvedValueOnce(null);
+    fireEvent.click(screen.getByText('Refresh Global Brief'));
+    await waitFor(() => {
+      expect(screen.getByText('Brief refresh request failed.')).toBeInTheDocument();
+    });
+
+    // Archive dropdown selects brief #99
+    fireEvent.change(screen.getByLabelText('Brief archive history'), { target: { value: '99' } });
+    expect(screen.getByText('Archived Institutional Brief 99')).toBeInTheDocument();
+
+    useDashboardStore.setState({ briefRefreshing: true });
+    rerender(
+      <MacroBriefPanel
+        brief={{
+          id: 99,
+          generated_at: '2026-11-24T01:00:00Z',
+          content_markdown: 'Archived Institutional Brief 99',
+          structured: {},
+        }}
+      />,
+    );
+    expect(screen.getByText('Refreshing Brief...')).toBeDisabled();
+
+    // Percentage > 1 confidence + nullish yield_curve/liquidity fallbacks
+    useDashboardStore.setState({ briefHistory: [], briefRefreshing: false, userRole: 'viewer' });
+    rerender(
+      <MacroBriefPanel
+        brief={{
+          id: 3,
+          generated_at: '2026-11-24T06:30:00Z',
+          content_markdown: 'Mid-day update',
+          confidence: 68,
+          risk_sentiment: 'mixed',
+          structured: {},
+        }}
+      />,
+    );
+    expect(screen.getByText('68%')).toBeInTheDocument();
 
     // content_markdown fallback & omitted narrative/bias
     rerender(

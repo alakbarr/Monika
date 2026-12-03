@@ -35,6 +35,9 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await coreAndTradingApi.vix();
     await coreAndTradingApi.vix(60);
     await coreAndTradingApi.brief();
+    await coreAndTradingApi.briefHistory();
+    await coreAndTradingApi.briefHistory(10);
+    await coreAndTradingApi.refreshBrief();
     await coreAndTradingApi.risk();
     await coreAndTradingApi.llmQuota();
     await coreAndTradingApi.antigravityProfiles();
@@ -93,6 +96,8 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     expect(calledUrls).toContain('/api/v1/sessions/sess%2F1/messages?limit=100');
     expect(calledUrls).toContain('/api/v1/system/logs?level=ERROR&limit=100&file=monika.log');
     expect(calledUrls).toContain('/api/v1/actions/approve-trade/99');
+    expect(calledUrls).toContain('/api/v1/briefs?limit=10');
+    expect(calledUrls).toContain('/api/v1/brief/refresh');
   });
 
   it('invokes all extended api endpoints with default and optional query parameters', async () => {

@@ -63,6 +63,7 @@ class TelegramBot:
         self.settings = settings if settings is not None else {}
         self.execution_service = execution_service
         self.cycle_scheduler = cycle_scheduler
+        self.macro_brief_scheduler: Optional[Any] = None
         self._formatter = TelegramFormatter(self)
         self._activity_log: Optional[Any] = None
         self.task_registry: Optional[Any] = None
@@ -252,7 +253,7 @@ class TelegramBot:
                 parse_mode=ParseMode.HTML,
             )
 
-    async def _monitor_pending_expiry(self, msg: Any, action_id: str, agent: Any, timeout: float = 90.0) -> None:
+    async def _monitor_pending_expiry(self, msg: Any, action_id: str, agent: Any, timeout: float = 300.0) -> None:
         try:
             await asyncio.sleep(timeout)
             if agent is None:
@@ -284,11 +285,17 @@ class TelegramBot:
                     action = None
 
             if action:
+                raw_ttl = getattr(action, "ttl_seconds", None)
+                ttl_label = (
+                    int(raw_ttl)
+                    if isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl > 0
+                    else max(1, int(round(timeout)))
+                )
                 try:
                     await msg.edit_text(
                         f"<b>● EXPIRED · Action Proposal #{html.escape(str(action_id))}</b>\n\n"
                         f"<s>{html.escape(action.description)}</s>\n\n"
-                        "<i>90-second confirmation window elapsed. Action buttons revoked for financial safety.</i>",
+                        f"<i>{ttl_label}-second confirmation window elapsed. Action buttons revoked for financial safety.</i>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=None,
                     )

@@ -1556,12 +1556,74 @@
         "title": "Body_upload_image_api_v1_uploads_post",
         "type": "object"
       },
+      "BriefHistoryResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BriefItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "BriefHistoryResponse",
+        "type": "object"
+      },
       "BriefItem": {
         "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
           "content_markdown": {
             "default": "",
             "title": "Content Markdown",
             "type": "string"
+          },
+          "debate_bear_thesis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debate Bear Thesis"
+          },
+          "debate_bull_thesis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debate Bull Thesis"
+          },
+          "debate_winner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debate Winner"
           },
           "generated_at": {
             "anyOf": [
@@ -1577,6 +1639,17 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "risk_sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Sentiment"
           },
           "structured": {
             "anyOf": [
@@ -1604,6 +1677,57 @@
           "id"
         ],
         "title": "BriefItem",
+        "type": "object"
+      },
+      "BriefRefreshResponse": {
+        "properties": {
+          "brief_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brief Id"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "skipped": {
+            "default": false,
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "BriefRefreshResponse",
         "type": "object"
       },
       "BriefResponse": {
@@ -11998,6 +12122,76 @@
           }
         },
         "summary": "Get Brief",
+        "tags": [
+          "System",
+          "Analysis"
+        ]
+      }
+    },
+    "/api/v1/brief/refresh": {
+      "post": {
+        "description": "Manually trigger an Institutional Global Macro Brief refresh (Admin only).",
+        "operationId": "refresh_brief_api_v1_brief_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh Brief",
+        "tags": [
+          "System",
+          "Analysis"
+        ]
+      }
+    },
+    "/api/v1/briefs": {
+      "get": {
+        "description": "Archive of recent Stage 1 Global Macro Fundamental Briefs.",
+        "operationId": "list_briefs_api_v1_briefs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Briefs",
         "tags": [
           "System",
           "Analysis"

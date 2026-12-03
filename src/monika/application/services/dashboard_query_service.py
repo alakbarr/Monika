@@ -290,6 +290,15 @@ class DashboardQueryService:
         return {"brief": dict(brief) if brief else None}
 
     @staticmethod
+    async def get_brief_history(
+        *,
+        limit: int = 20,
+        session_factory: Optional[Callable[[], Any]] = None,
+    ) -> Dict[str, Any]:
+        items = [dict(item) for item in await _query_store().list_briefs(limit=limit, tx_opener=session_factory)]
+        return {"total": len(items), "items": items}
+
+    @staticmethod
     async def get_overview(
         *,
         mt5_client: Any = None,

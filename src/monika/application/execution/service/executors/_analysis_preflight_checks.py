@@ -13,6 +13,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
+from monika.core.risk.quant_scorecard import is_macro_council_source
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 
@@ -237,7 +238,11 @@ async def run_preflight_eligibility_checks(
             )
 
     # Check fundamental brief age — don't execute on outdated macro thesis
-    if analysis.brief_id:
+    # (observational brief_id linkage on macro_regime_council trades is exempt from brief staleness gate)
+    if analysis.brief_id and not is_macro_council_source(
+        getattr(analysis, "source_strategy_id", None),
+        getattr(analysis, "decision_source", None),
+    ):
         try:
             async with get_session() as brief_session:
                 brief = await order_store.get_brief_summary(int(analysis.brief_id), tx=brief_session)

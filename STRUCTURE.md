@@ -2880,6 +2880,8 @@ Monika/
 │   │   │   │   ├── test_phase3_safety_and_routing.py
 │   │   │   │   ├── test_phase4_memory_session_and_media.py
 │   │   │   │   ├── test_phase5_tier_promotion.py
+│   │   │   │   ├── test_pillar2_6_spill_compaction_regressions.py
+│   │   │   │   ├── test_pillar3_4_grounding_continuity_regressions.py
 │   │   │   │   ├── test_replay_envelope_and_recovery.py
 │   │   │   │   ├── test_wave3c2b_root_orchestration.py
 │   │   │   │   ├── test_wave3c2b_root_small_medium.py
@@ -3563,6 +3565,7 @@ Monika/
 │   │   │       ├── test_macro_council_domain_fortress.py
 │   │   │       ├── test_module_import_integrity.py
 │   │   │       ├── test_multi_asset_sizing_evt_hardening.py
+│   │   │       ├── test_pillar1_5_parity_isolation_regressions.py
 │   │   │       ├── test_portfolio_correlation_gate.py
 │   │   │       ├── test_position_sizing.py
 │   │   │       ├── test_property_sizing_hypothesis.py
@@ -3928,6 +3931,7 @@ Monika/
 │   │   │   │   ├── test_phase4c_controllers_3.py
 │   │   │   │   ├── test_phase4c_core.py
 │   │   │   │   ├── test_phase4c_voice_chat_bot.py
+│   │   │   │   ├── test_pillar7_telegram_delivery_regressions.py
 │   │   │   │   ├── test_plugins_telegram.py
 │   │   │   │   ├── test_session_approval.py
 │   │   │   │   ├── test_telegram_message_formatter.py
@@ -4193,4 +4197,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 443 | **Total Tracked Files**: 3719
+**Total Tracked Directories**: 443 | **Total Tracked Files**: 3723

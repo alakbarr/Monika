@@ -47,6 +47,92 @@ _STAGE1_CACHE_HOURS = 6
 _MAX_TOP_K_PER_CYCLE = 4
 
 
+def _compact_grounding_snapshot(grounding: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract compact causal grounding telemetry for full 8-agent DB auditing."""
+    return {
+        "symbol": str(grounding.get("symbol") or ""),
+        "asset_class": str(grounding.get("asset_class") or ""),
+        "archetype_id": str(grounding.get("archetype_id") or ""),
+        "direction": str(grounding.get("direction") or ""),
+        "entry_price": grounding.get("entry_price"),
+        "stop_loss": grounding.get("stop_loss"),
+        "take_profit": grounding.get("take_profit"),
+        "p_cal": grounding.get("p_cal"),
+        "spread_cost": grounding.get("spread_cost"),
+        "ev_positive": bool(grounding.get("ev_positive", False)),
+        "macro_regime": grounding.get("macro_regime"),
+        "macro_tailwind_score": grounding.get("macro_tailwind_score"),
+        "macro_risk_score": grounding.get("macro_risk_score"),
+        "allowed_tw_tags": list(grounding.get("allowed_tw_tags") or []),
+        "allowed_rk_tags": list(grounding.get("allowed_rk_tags") or []),
+        "vix_spot": grounding.get("vix_spot"),
+        "news_blackout_4h": bool(grounding.get("news_blackout_4h", False)),
+        "precedents_count": grounding.get("precedents_count", 0),
+        "precedents_win_rate": grounding.get("precedents_win_rate"),
+    }
+
+
+def _build_audit_trace(
+    *,
+    grounding: Mapping[str, Any],
+    stage1: Optional[Mapping[str, Any]] = None,
+    spec_results: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    adjudicator: Optional[Mapping[str, Any]] = None,
+    bull: Optional[Mapping[str, Any]] = None,
+    bear: Optional[Mapping[str, Any]] = None,
+    judge: Optional[Mapping[str, Any]] = None,
+) -> dict[str, Any]:
+    """Assemble structured 8-agent Macro-Regime Council audit trace."""
+    return {
+        "grounding": _compact_grounding_snapshot(grounding),
+        "stage1_council_brief": dict(stage1) if isinstance(stage1, Mapping) else None,
+        "specialists": {k: dict(v) for k, v in spec_results.items()} if isinstance(spec_results, Mapping) else {},
+        "adjudicator": dict(adjudicator) if isinstance(adjudicator, Mapping) else None,
+        "debate": {
+            "bull": dict(bull) if isinstance(bull, Mapping) else None,
+            "bear": dict(bear) if isinstance(bear, Mapping) else None,
+            "judge": dict(judge) if isinstance(judge, Mapping) else None,
+        },
+    }
+
+
+def _rejected_outcome(
+    sym: str,
+    grounding: Mapping[str, Any],
+    *,
+    reason: str,
+    stage1: Optional[Mapping[str, Any]] = None,
+    spec_results: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    adjudicator: Optional[Mapping[str, Any]] = None,
+    bull: Optional[Mapping[str, Any]] = None,
+    bear: Optional[Mapping[str, Any]] = None,
+    judge: Optional[Mapping[str, Any]] = None,
+) -> dict[str, Any]:
+    return {
+        "symbol": sym,
+        "approved": False,
+        "reason": reason,
+        "direction": str(grounding.get("direction") or "avoid").lower(),
+        "asset_class": str(grounding.get("asset_class") or ""),
+        "archetype_id": str(grounding.get("archetype_id") or ""),
+        "entry_price": float(grounding["entry_price"]) if grounding.get("entry_price") is not None else None,
+        "stop_loss": float(grounding["stop_loss"]) if grounding.get("stop_loss") is not None else None,
+        "take_profit": float(grounding["take_profit"]) if grounding.get("take_profit") is not None else None,
+        "confidence": float(grounding["p_cal"]) if grounding.get("p_cal") is not None else 0.0,
+        "trailing_override": dict(grounding.get("trailing_override") or {}),
+        "grounding": _compact_grounding_snapshot(grounding),
+        "audit_trace": _build_audit_trace(
+            grounding=grounding,
+            stage1=stage1,
+            spec_results=spec_results,
+            adjudicator=adjudicator,
+            bull=bull,
+            bear=bear,
+            judge=judge,
+        ),
+    }
+
+
 class MacroCouncilRunner:
     """Orchestrates deterministic grounding + 8-agent Council deliberation + fail-closed execution."""
 
@@ -59,6 +145,7 @@ class MacroCouncilRunner:
         macro_data: MacroDataPort,
         memory_store: Optional[MemoryStorePort] = None,
         per_call_timeout_seconds: Optional[float] = None,
+        stage1_cache: Optional[dict[str, dict[str, Any]]] = None,
     ) -> None:
         self.settings = settings
         self.model_gateway = model_gateway
@@ -71,7 +158,7 @@ class MacroCouncilRunner:
         self.per_call_timeout_seconds = (
             self._explicit_timeout_seconds if self._explicit_timeout_seconds is not None else 90.0
         )
-        self._stage1_cache: dict[str, dict[str, Any]] = {}
+        self._stage1_cache: dict[str, dict[str, Any]] = stage1_cache if stage1_cache is not None else {}
 
     @staticmethod
     def _stage1_bucket_key(ts_utc: datetime) -> str:
@@ -150,6 +237,8 @@ class MacroCouncilRunner:
         if not ok or raw is None:
             logger.warning(f"[MacroCouncil] Stage 1 failed zero-hallucination check ({reason}); failing closed.")
             return None
+        for stale_key in [k for k in self._stage1_cache if k != bucket_key]:
+            del self._stage1_cache[stale_key]
         self._stage1_cache[bucket_key] = raw
         return raw
 
@@ -162,11 +251,11 @@ class MacroCouncilRunner:
         """Run the full 8-agent council for one grounded candidate; fail closed on any anomaly."""
         sym = str(grounding["symbol"])
         if grounding.get("hard_veto"):
-            return {"symbol": sym, "approved": False, "reason": "hard_veto_macro_news"}
+            return _rejected_outcome(sym, grounding, reason="hard_veto_macro_news")
 
         stage1 = await self._get_or_compute_stage1(grounding, decision_time_utc)
         if stage1 is None:
-            return {"symbol": sym, "approved": False, "reason": "stage1_failed_closed"}
+            return _rejected_outcome(sym, grounding, reason="stage1_failed_closed")
 
         specialist_roles = ("specialist_technical", "specialist_sentiment", "specialist_macro")
         spec_results: dict[str, dict[str, Any]] = {}
@@ -175,7 +264,13 @@ class MacroCouncilRunner:
             payload = await self._invoke_role_json(role, sp_sys, sp_usr, SPECIALIST_SCHEMA)
             ok, _, _, reason = validate_zero_hallucination_payload(grounding, payload, check_symbol_fields=True)
             if not ok or payload is None:
-                return {"symbol": sym, "approved": False, "reason": f"{role}_failed_closed:{reason}"}
+                return _rejected_outcome(
+                    sym,
+                    grounding,
+                    reason=f"{role}_failed_closed:{reason}",
+                    stage1=stage1,
+                    spec_results=spec_results,
+                )
             spec_results[role] = payload
 
         adj_sys, adj_usr = build_adjudicator_prompt(grounding, stage1, spec_results)
@@ -184,9 +279,22 @@ class MacroCouncilRunner:
             grounding, adjudicator, check_symbol_fields=True, check_scores=True
         )
         if not adj_ok or adjudicator is None:
-            return {"symbol": sym, "approved": False, "reason": f"adjudicator_failed_closed:{adj_reason}"}
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason=f"adjudicator_failed_closed:{adj_reason}",
+                stage1=stage1,
+                spec_results=spec_results,
+            )
         if not adjudicator.get("proceed_to_debate"):
-            return {"symbol": sym, "approved": False, "reason": "adjudicator_rejected"}
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason="adjudicator_rejected",
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+            )
 
         bull_sys, bull_usr = build_debate_prompt("BULL", grounding, adjudicator)
         bear_sys, bear_usr = build_debate_prompt("BEAR", grounding, adjudicator)
@@ -195,9 +303,24 @@ class MacroCouncilRunner:
         bull_ok, _, _, bull_r = validate_zero_hallucination_payload(grounding, bull, check_symbol_fields=True)
         bear_ok, _, _, bear_r = validate_zero_hallucination_payload(grounding, bear, check_symbol_fields=True)
         if not bull_ok or bull is None:
-            return {"symbol": sym, "approved": False, "reason": f"debate_bull_failed_closed:{bull_r}"}
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason=f"debate_bull_failed_closed:{bull_r}",
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+            )
         if not bear_ok or bear is None:
-            return {"symbol": sym, "approved": False, "reason": f"debate_bear_failed_closed:{bear_r}"}
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason=f"debate_bear_failed_closed:{bear_r}",
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+                bull=bull,
+            )
 
         jdg_sys, jdg_usr = build_judge_prompt(grounding, adjudicator, bull, bear)
         judge = await self._invoke_role_json("debate_judge", jdg_sys, jdg_usr, JUDGE_SCHEMA)
@@ -205,13 +328,32 @@ class MacroCouncilRunner:
             grounding, judge, check_symbol_fields=True, check_scores=True
         )
         if not jdg_ok or judge is None:
-            return {"symbol": sym, "approved": False, "reason": f"debate_judge_failed_closed:{jdg_r}"}
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason=f"debate_judge_failed_closed:{jdg_r}",
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+                bull=bull,
+                bear=bear,
+            )
 
         decision = str(judge.get("judge_decision") or "REJECT").upper()
         tier = str(judge.get("judge_tier") or "CAUTIOUS").upper()
         tier_mult = JUDGE_TIER_MULTIPLIERS.get(tier)
         if decision != "APPROVE" or tier_mult is None:
-            return {"symbol": sym, "approved": False, "reason": "judge_rejected"}
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason="judge_rejected",
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+                bull=bull,
+                bear=bear,
+                judge=judge,
+            )
 
         scorecard = build_macro_council_scorecard(
             asset_class=str(grounding["asset_class"]),
@@ -252,6 +394,16 @@ class MacroCouncilRunner:
             "key_evidence": evidence,
             "rationale": str(judge.get("rationale") or f"Macro Council {tier} approval on {grounding['archetype_id']}"),
             "trailing_override": dict(grounding["trailing_override"]),
+            "grounding": _compact_grounding_snapshot(grounding),
+            "audit_trace": _build_audit_trace(
+                grounding=grounding,
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+                bull=bull,
+                bear=bear,
+                judge=judge,
+            ),
         }
 
     async def run_cycle(
@@ -306,11 +458,13 @@ class MacroCouncilRunner:
         approved: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
         deliberated = 0
+        sub_cluster_skips = 0
         for pkt in grounded:
             if deliberated >= top_k:
                 break
             sym_cluster = GLOBAL_SUB_CLUSTER_MAP.get(canonical_symbol(str(pkt["symbol"])))
             if sym_cluster and occupied_clusters.get(sym_cluster, 0) >= cluster_cap:
+                sub_cluster_skips += 1
                 logger.info(
                     f"[MacroCouncil] Skipping {pkt['symbol']} before LLM deliberation: "
                     f"sub-cluster '{sym_cluster}' already occupied ({occupied_clusters[sym_cluster]}/{cluster_cap})."
@@ -329,6 +483,7 @@ class MacroCouncilRunner:
             "status": "completed",
             "candidates_scanned": len(grounded),
             "candidates_deliberated": deliberated,
+            "sub_cluster_skips": sub_cluster_skips,
             "approved": approved,
             "rejected": rejected,
             "source_strategy_id": MACRO_COUNCIL_SLOT,
@@ -337,7 +492,7 @@ class MacroCouncilRunner:
 
     @staticmethod
     def build_analysis_payload(approved_item: Mapping[str, Any], *, generated_at: datetime) -> dict[str, Any]:
-        """Build canonical AssetAnalysis kwargs & trailing override for ExecutionService dispatch."""
+        """Build canonical AssetAnalysis kwargs, trailing override & 8-agent audit fields."""
         trailing_json = json.dumps(approved_item["trailing_override"])
         confluence_json = json.dumps(
             {
@@ -345,6 +500,36 @@ class MacroCouncilRunner:
                 "key_evidence": approved_item["key_evidence"],
             }
         )
+        audit_trace = approved_item.get("audit_trace")
+        grounding = approved_item.get("grounding") or (
+            audit_trace.get("grounding") if isinstance(audit_trace, Mapping) else None
+        )
+        debate = audit_trace.get("debate") if isinstance(audit_trace, Mapping) else None
+        bull = debate.get("bull") if isinstance(debate, Mapping) else None
+        bear = debate.get("bear") if isinstance(debate, Mapping) else None
+        judge = debate.get("judge") if isinstance(debate, Mapping) else None
+        audit_fields: dict[str, Any] = {
+            "market_regime_at_analysis": (
+                str(grounding.get("macro_regime"))
+                if isinstance(grounding, Mapping) and grounding.get("macro_regime")
+                else None
+            ),
+            "specialist_biases_json": json.dumps(audit_trace, default=str)
+            if isinstance(audit_trace, Mapping)
+            else None,
+            "debate_bull_thesis": json.dumps(bull, default=str) if isinstance(bull, Mapping) else None,
+            "debate_bear_dissent": json.dumps(bear, default=str) if isinstance(bear, Mapping) else None,
+            "debate_verdict": (
+                str(judge.get("judge_decision") or "APPROVE") if isinstance(judge, Mapping) else "APPROVE"
+            ),
+            "debate_reason": (
+                str(judge.get("rationale") or approved_item.get("rationale") or "")
+                if isinstance(judge, Mapping)
+                else str(approved_item.get("rationale") or "")
+            )
+            or None,
+            "execution_status": "approved",
+        }
         return {
             "symbol": str(approved_item["symbol"]),
             "generated_at": generated_at,
@@ -361,4 +546,65 @@ class MacroCouncilRunner:
             "risk_multiplier": float(approved_item["judge_tier_mult"]),
             "confluence_factors_json": confluence_json,
             "_trailing_override_json": trailing_json,
+            "_audit_fields": audit_fields,
+        }
+
+    @staticmethod
+    def build_rejected_analysis_payload(rejected_item: Mapping[str, Any], *, generated_at: datetime) -> dict[str, Any]:
+        """Build persisted `AssetAnalysis` kwargs & full audit fields for a rejected candidate."""
+        reason = str(rejected_item.get("reason") or "council_rejected")
+        audit_trace = rejected_item.get("audit_trace")
+        grounding = rejected_item.get("grounding") or (
+            audit_trace.get("grounding") if isinstance(audit_trace, Mapping) else None
+        )
+        debate = audit_trace.get("debate") if isinstance(audit_trace, Mapping) else None
+        bull = debate.get("bull") if isinstance(debate, Mapping) else None
+        bear = debate.get("bear") if isinstance(debate, Mapping) else None
+        judge = debate.get("judge") if isinstance(debate, Mapping) else None
+        entry_px = rejected_item.get("entry_price")
+        sl_px = rejected_item.get("stop_loss")
+        tp_px = rejected_item.get("take_profit")
+        trailing_json = json.dumps(rejected_item.get("trailing_override") or {})
+        confluence_json = json.dumps(
+            {
+                "rejection_reason": reason,
+                "archetype_id": rejected_item.get("archetype_id"),
+                "asset_class": rejected_item.get("asset_class"),
+                "key_evidence": [f"Council rejected candidate {rejected_item.get('symbol')}: {reason}"],
+            }
+        )
+        judge_rationale = str(judge.get("rationale") or "") if isinstance(judge, Mapping) else ""
+        audit_fields: dict[str, Any] = {
+            "market_regime_at_analysis": (
+                str(grounding.get("macro_regime"))
+                if isinstance(grounding, Mapping) and grounding.get("macro_regime")
+                else None
+            ),
+            "specialist_biases_json": json.dumps(audit_trace, default=str)
+            if isinstance(audit_trace, Mapping)
+            else None,
+            "debate_bull_thesis": json.dumps(bull, default=str) if isinstance(bull, Mapping) else None,
+            "debate_bear_dissent": json.dumps(bear, default=str) if isinstance(bear, Mapping) else None,
+            "debate_verdict": "REJECT",
+            "debate_reason": judge_rationale or reason,
+            "execution_status": "rejected",
+            "execution_notes": reason,
+        }
+        return {
+            "symbol": str(rejected_item.get("symbol") or ""),
+            "generated_at": generated_at,
+            "decision": "avoid",
+            "confidence": float(rejected_item.get("confidence") or 0.0),
+            "entry_zone": json.dumps({"type": "market", "price": float(entry_px) if entry_px is not None else None}),
+            "price_at_analysis": float(entry_px) if entry_px is not None else None,
+            "stop_loss": float(sl_px) if sl_px is not None else None,
+            "take_profit": float(tp_px) if tp_px is not None else None,
+            "invalidation": f"Council rejected ({reason})",
+            "rationale": f"Council REJECTED: {reason}" + (f" | {judge_rationale}" if judge_rationale else ""),
+            "decision_source": MACRO_COUNCIL_SLOT,
+            "source_strategy_id": MACRO_COUNCIL_SLOT,
+            "risk_multiplier": 0.0,
+            "confluence_factors_json": confluence_json,
+            "_trailing_override_json": trailing_json,
+            "_audit_fields": audit_fields,
         }

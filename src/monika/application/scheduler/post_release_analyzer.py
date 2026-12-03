@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
+from monika.core.config.strategy_profiles import is_classic_stage2_disabled
 from monika.domain.market.currency_utils import SYMBOL_CURRENCIES
 
 logger = logging.getLogger("TradingAgent.PostReleaseAnalyzer")
@@ -404,8 +405,9 @@ class PostReleaseAnalyzer:
             await self._do_targeted_reanalysis(symbols, context, events)
 
     async def _do_targeted_reanalysis(self, symbols: list[str], context: str, events: list):
-        """Execute Stage 2 analysis for affected symbols only."""
-        if not self._per_asset:
+        """Execute Stage 2 analysis for affected symbols only (or Tier-1 brief delta patch when Stage 2 disabled)."""
+        stage2_disabled = is_classic_stage2_disabled(self.settings)
+        if not self._per_asset and not stage2_disabled:
             logger.warning("[PostReleaseAnalyzer] No PerAssetStage — cannot re-analyze")
             return
 
@@ -475,6 +477,13 @@ class PostReleaseAnalyzer:
                     logger.warning(
                         f"[PostReleaseAnalyzer] Stage 1 delta patch failed, proceeding with current brief: {fe}"
                     )
+
+            if stage2_disabled:
+                logger.info(
+                    "[PostReleaseAnalyzer] Classic Stage 2 disabled for active profile/engine — "
+                    "skipping PerAssetStage reanalysis (Tier-1 brief delta patch preserved)."
+                )
+                return
 
             pa_results = await self._per_asset.run_all(
                 session_factory=_gs,

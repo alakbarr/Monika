@@ -16,6 +16,8 @@ function resetStoreState() {
     edgeMetrics: null,
     vixHistory: [],
     brief: null,
+    briefHistory: [],
+    briefRefreshing: false,
     riskState: null,
     llmQuota: null,
     antigravityProfiles: null,
@@ -459,5 +461,61 @@ describe('dashboardStore', () => {
     delCfgSpy.mockResolvedValueOnce({ status: 'deleted' } as never);
     await useDashboardStore.getState().resetSymbolChartOverride('EURUSD');
     expect(useDashboardStore.getState().chartConfigs.symbols.EURUSD).toBeUndefined();
+  });
+
+  it('covers loadBriefHistory and refreshBrief success, fallback, and error paths', async () => {
+    const historySpy = vi.spyOn(api, 'briefHistory');
+    const refreshSpy = vi.spyOn(api, 'refreshBrief');
+    const briefSpy = vi.spyOn(api, 'brief');
+
+    // Non-array response leaves archive intact & rejection is non-fatal
+    historySpy.mockResolvedValueOnce({ total: 0, items: null } as never);
+    await useDashboardStore.getState().loadBriefHistory();
+    expect(useDashboardStore.getState().briefHistory).toEqual([]);
+
+    historySpy.mockRejectedValueOnce(new Error('archive err'));
+    await useDashboardStore.getState().loadBriefHistory(5);
+
+    historySpy.mockResolvedValueOnce({
+      total: 1,
+      items: [{ id: 10, content_markdown: 'Session brief' }],
+    } as never);
+    await useDashboardStore.getState().loadBriefHistory(10);
+    expect(useDashboardStore.getState().briefHistory).toHaveLength(1);
+
+    // refreshBrief success with brief sync + subsequent archive reload
+    refreshSpy.mockResolvedValueOnce({ status: 'success', brief_id: 11 } as never);
+    briefSpy.mockResolvedValueOnce({ brief: { id: 11, content_markdown: 'Refreshed brief' } } as never);
+    historySpy.mockResolvedValueOnce({
+      total: 1,
+      items: [{ id: 11, content_markdown: 'Refreshed brief' }],
+    } as never);
+    const resOk = await useDashboardStore.getState().refreshBrief();
+    expect(resOk?.status).toBe('success');
+    expect(useDashboardStore.getState().brief?.id).toBe(11);
+    expect(useDashboardStore.getState().briefRefreshing).toBe(false);
+
+    // refreshBrief success where api.brief rejects and api.brief resolves null/undefined brief
+    refreshSpy.mockResolvedValueOnce({ status: 'success', brief_id: 12 } as never);
+    briefSpy.mockRejectedValueOnce(new Error('latest fetch err'));
+    historySpy.mockResolvedValueOnce({ total: 0, items: [] } as never);
+    await useDashboardStore.getState().refreshBrief();
+
+    refreshSpy.mockResolvedValueOnce({ status: 'success', brief_id: 13 } as never);
+    briefSpy.mockResolvedValueOnce({ brief: undefined } as never);
+    historySpy.mockResolvedValueOnce({ total: 0, items: [] } as never);
+    await useDashboardStore.getState().refreshBrief();
+    expect(useDashboardStore.getState().brief).toBeNull();
+
+    // Non-success status (skipped) & nullish response
+    refreshSpy.mockResolvedValueOnce({ status: 'skipped', skipped: true } as never);
+    expect((await useDashboardStore.getState().refreshBrief())?.status).toBe('skipped');
+    refreshSpy.mockResolvedValueOnce(undefined as never);
+    expect(await useDashboardStore.getState().refreshBrief()).toBeNull();
+
+    // Outer rejection resets briefRefreshing cleanly
+    refreshSpy.mockRejectedValueOnce(new Error('network fail'));
+    expect(await useDashboardStore.getState().refreshBrief()).toBeNull();
+    expect(useDashboardStore.getState().briefRefreshing).toBe(false);
   });
 });

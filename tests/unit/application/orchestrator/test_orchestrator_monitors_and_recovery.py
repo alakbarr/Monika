@@ -284,6 +284,7 @@ async def test_lifecycle_signal_handlers_start_and_shutdown(tmp_path, monkeypatc
         )
         agent4.news_watcher = SimpleNamespace(start=_done_soon, aclose=lambda: _done_soon())
         agent4.digest_slice_scheduler = SimpleNamespace(start=_done_soon, aclose=lambda: None)
+        agent4.macro_brief_scheduler = SimpleNamespace(start=_done_soon, aclose=lambda: None)
         agent4.active_calendar_poller = SimpleNamespace(start=_done_soon)
         agent4.post_release_analyzer = SimpleNamespace(start=_done_soon)
         agent4.trigger_checker = SimpleNamespace(start=_done_soon)

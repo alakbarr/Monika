@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner
     from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
     from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
+    from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
     from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
     from monika.application.scheduler.news_watcher import NewsWatcher
@@ -70,6 +71,7 @@ class AgentBuilderComponent:
     trailing_stop_manager: Optional[TrailingStopManager]
     position_supervisor: Optional[PositionSupervisor]
     digest_slice_scheduler: Optional[DigestSliceScheduler]
+    macro_brief_scheduler: Optional[MacroBriefScheduler]
     cycle_scheduler: Optional[GraphCycleScheduler]
     turn_lease_manager: Optional[Any]
     news_watcher: Optional[NewsWatcher]
@@ -345,8 +347,13 @@ class AgentBuilderComponent:
             self.position_supervisor = None
 
         from monika.application.scheduler.digest_slice_scheduler import DigestSliceScheduler
+        from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
 
         self.digest_slice_scheduler = DigestSliceScheduler(self.settings)
+        self.macro_brief_scheduler = MacroBriefScheduler(
+            self.settings,
+            fundamental_stage=self.fundamental_stage,
+        )
 
         self.cycle_scheduler = GraphCycleScheduler(
             self.settings,
@@ -422,6 +429,7 @@ class AgentBuilderComponent:
         if self.telegram_bot is not None:
             self.telegram_bot._activity_log = self._activity_log
             self.telegram_bot.task_registry = self.task_registry
+            self.telegram_bot.macro_brief_scheduler = self.macro_brief_scheduler
 
         self.notifier = notification_port.create_notifier()
 
