@@ -269,6 +269,49 @@ class _ToolTradeIntelQueryComponent:
         total_pnl, total_trades, win_trades = res
         return (float(total_pnl or 0.0), int(total_trades or 0), int(win_trades or 0))
 
+    async def count_unreconciled_closed_positions(
+        self,
+        *,
+        tx: object,
+        is_paper: bool,
+        closed_since: datetime,
+    ) -> int:
+        session: Any = tx
+        stmt = select(func.count(Position.id)).where(
+            Position.status == "closed",
+            Position.is_paper.is_(is_paper),
+            Position.closed_at >= closed_since,
+            Position.pnl.is_(None),
+        )
+        val = await session.scalar(stmt)
+        return int(val or 0)
+
+    async def list_trade_outcomes_by_position_ids(
+        self,
+        *,
+        tx: object,
+        position_ids: Sequence[int],
+    ) -> list[object]:
+        clean_ids = [int(pid) for pid in position_ids if isinstance(pid, int) and not isinstance(pid, bool)]
+        if not clean_ids:
+            return []
+        session: Any = tx
+        stmt = select(TradeOutcome).where(TradeOutcome.position_id.in_(clean_ids))
+        return list((await session.execute(stmt)).scalars().all())
+
+    async def list_paper_positions_by_analysis_ids(
+        self,
+        *,
+        tx: object,
+        analysis_ids: Sequence[int],
+    ) -> list[object]:
+        clean_ids = [int(aid) for aid in analysis_ids if isinstance(aid, int) and not isinstance(aid, bool)]
+        if not clean_ids:
+            return []
+        session: Any = tx
+        stmt = select(Position).where(Position.is_paper.is_(True), Position.analysis_id.in_(clean_ids))
+        return list((await session.execute(stmt)).scalars().all())
+
     async def list_forward_ohlcv_bars(
         self,
         *,

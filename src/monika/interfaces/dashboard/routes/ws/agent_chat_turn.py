@@ -14,7 +14,7 @@ import uuid
 from fastapi import WebSocket
 
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
-from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
+from monika.core.streaming.streaming_lease import get_stream_lease_coordinator, keepalive_stream_lease
 from monika.interfaces.dashboard.routes.ws.common import TokenCoalescingBuffer
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
@@ -33,84 +33,88 @@ async def run_chat_turn_impl(
             f"ws:{session_id}",
             owner="websocket_agent_chat",
             timeout_sec=10.0,
-            duration_sec=60.0,
+            duration_sec=120.0,
         ) as stream_lease:
-            coalescer = TokenCoalescingBuffer(websocket, flush_interval=0.033)
+            async with keepalive_stream_lease(stream_lease, interval_sec=15.0):
+                coalescer = TokenCoalescingBuffer(websocket, flush_interval=0.033)
 
-            async def _leased_token_cb(chunk: str) -> None:
-                await stream_lease.write(chunk, writer_fn=coalescer.push)
+                async def _leased_token_cb(chunk: str) -> None:
+                    await stream_lease.write(chunk, writer_fn=coalescer.push)
 
-            try:
-                reply_text, pending = await agent.handle(
-                    input_text,
-                    session_id=session_id,
-                    token_callback=_leased_token_cb,
-                )
-            except TypeError:
                 try:
-                    reply_text, pending = await agent.handle(input_text, token_callback=_leased_token_cb)
+                    reply_text, pending = await agent.handle(
+                        input_text,
+                        session_id=session_id,
+                        token_callback=_leased_token_cb,
+                    )
                 except TypeError:
-                    reply_text, pending = await agent.handle(input_text)
-
-            if "Turn interrupted" in reply_text:
-                return
-
-            stream_lease.heartbeat()
-            if not coalescer.has_streamed:
-                await coalescer.stream_text(reply_text)
-            else:
-                await coalescer.flush(final=True)
-
-            if hasattr(agent, "pop_pending_charts"):
-                for chart_buf in agent.pop_pending_charts():
                     try:
-                        chart_buf.seek(0)
-                        b64_chart = base64.b64encode(chart_buf.getvalue()).decode("utf-8")
-                        await websocket.send_json(
-                            {
-                                "type": "chart_image",
-                                "data": b64_chart,
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
-                            }
-                        )
-                    except Exception as _ch_err:
-                        logger.warning(f"Failed to stream chart over WS: {_ch_err}")
+                        reply_text, pending = await agent.handle(input_text, token_callback=_leased_token_cb)
+                    except TypeError:
+                        reply_text, pending = await agent.handle(input_text)
 
-            if hasattr(agent, "pop_pending_files"):
-                for filename, file_buf in agent.pop_pending_files():
-                    try:
-                        file_buf.seek(0)
-                        b64_file = base64.b64encode(file_buf.getvalue()).decode("utf-8")
-                        await websocket.send_json(
-                            {
-                                "type": "file_download",
-                                "filename": filename,
-                                "data": b64_file,
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
-                            }
-                        )
-                    except Exception as _f_err:
-                        logger.warning(f"Failed to stream file over WS: {_f_err}")
+                if "Turn interrupted" in reply_text:
+                    return
 
-            if pending:
+                if getattr(stream_lease, "is_valid", False):
+                    stream_lease.heartbeat()
+                if not coalescer.has_streamed:
+                    await coalescer.stream_text(reply_text)
+                else:
+                    await coalescer.flush(final=True)
+
+                if hasattr(agent, "pop_pending_charts"):
+                    for chart_buf in agent.pop_pending_charts():
+                        try:
+                            chart_buf.seek(0)
+                            b64_chart = base64.b64encode(chart_buf.getvalue()).decode("utf-8")
+                            await websocket.send_json(
+                                {
+                                    "type": "chart_image",
+                                    "data": b64_chart,
+                                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                                }
+                            )
+                        except Exception as _ch_err:
+                            logger.warning(f"Failed to stream chart over WS: {_ch_err}")
+
+                if hasattr(agent, "pop_pending_files"):
+                    for filename, file_buf in agent.pop_pending_files():
+                        try:
+                            file_buf.seek(0)
+                            b64_file = base64.b64encode(file_buf.getvalue()).decode("utf-8")
+                            await websocket.send_json(
+                                {
+                                    "type": "file_download",
+                                    "filename": filename,
+                                    "data": b64_file,
+                                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                                }
+                            )
+                        except Exception as _f_err:
+                            logger.warning(f"Failed to stream file over WS: {_f_err}")
+
+                from monika.application.agent.chat.pending_actions import mark_and_collect_pending_actions
+
+                for item, ttl_sec in await mark_and_collect_pending_actions(agent, pending):
+                    await websocket.send_json(
+                        {
+                            "type": "approval_request",
+                            "action": item.to_dict(),
+                            "expires_in": ttl_sec,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        }
+                    )
+
+                sanitized_reply = StatefulStreamScrubber.scrub_text(reply_text)
                 await websocket.send_json(
                     {
-                        "type": "approval_request",
-                        "action": pending.to_dict(),
-                        "expires_in": 90,
+                        "type": "complete",
+                        "text": sanitized_reply,
+                        "tools_used": list(tools_used),
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                     }
                 )
-
-            sanitized_reply = StatefulStreamScrubber.scrub_text(reply_text)
-            await websocket.send_json(
-                {
-                    "type": "complete",
-                    "text": sanitized_reply,
-                    "tools_used": list(tools_used),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-            )
     except asyncio.CancelledError:
         raise
     except Exception as err:

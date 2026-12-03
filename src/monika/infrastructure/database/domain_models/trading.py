@@ -20,6 +20,7 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from monika.domain.entities.order_status import (
@@ -291,6 +292,9 @@ class Position(Base):
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(10), default="open")  # open, closed
     pnl: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    _exit_price_db: Mapped[Optional[float]] = mapped_column("exit_price", Float, nullable=True)
+    _exit_reason_db: Mapped[Optional[str]] = mapped_column("exit_reason", String(50), nullable=True)
+    accounting_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     is_paper: Mapped[bool] = mapped_column(Boolean, default=False)
     pair_group_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
     trailing_override_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -342,18 +346,42 @@ class Position(Base):
     def side(self) -> str:
         return (self.direction or "").lower()
 
-    @property
+    @hybrid_property
     def exit_price(self) -> Optional[float]:
         """Return actual close price when recorded; never silently substitute entry_price."""
-        return self._mt5_exit_price
+        return self._exit_price_db if self._exit_price_db is not None else self._mt5_exit_price
 
-    @property
-    def exit_reason(self) -> str:
+    @exit_price.inplace.setter
+    def _set_exit_price(self, value: Optional[float]) -> None:
+        parsed = float(value) if value is not None else None
+        self._exit_price_db = parsed
+        self._mt5_exit_price = parsed
+
+    @exit_price.inplace.expression
+    @classmethod
+    def _exit_price_expr(cls):
+        return cls._exit_price_db
+
+    @hybrid_property
+    def exit_reason(self) -> Optional[str]:
+        if self._exit_reason_db is not None:
+            return self._exit_reason_db
         return str(self._mt5_close_reason) if self._mt5_close_reason is not None else "closed"
 
-    @exit_reason.setter
-    def exit_reason(self, val: Any) -> None:
-        self._mt5_close_reason = val
+    @exit_reason.inplace.setter
+    def _set_exit_reason(self, value: Any) -> None:
+        if isinstance(value, int) and not isinstance(value, bool):
+            self._mt5_close_reason = value
+            self._exit_reason_db = str(value)[:50]
+        else:
+            if self._mt5_close_reason is None:
+                self._mt5_close_reason = value
+            self._exit_reason_db = str(value)[:50] if value is not None else None
+
+    @exit_reason.inplace.expression
+    @classmethod
+    def _exit_reason_expr(cls):
+        return cls._exit_reason_db
 
     @property
     def pnl_pct(self) -> Optional[float]:
@@ -365,7 +393,7 @@ class Position(Base):
         self._mt5_pnl_pct = val
 
     # Transient runtime attributes (set dynamically by MT5 client / execution service)
-    _mt5_close_reason: Optional[int] = None
+    _mt5_close_reason: Any = None
     _mt5_exit_price: Optional[float] = None
     _mt5_pnl_pct: Optional[float] = None
 

@@ -349,8 +349,14 @@ class ChatToolDispatcher:
                     "browser_session_close",
                     *cua_names,
                 ]
-            if q_str and re.search(r"\b(mt5|metatrader|chart)\b", q_str, re.I):
-                cua_names = ["capture_mt5_chart_screenshot", "get_mt5_terminal_info", "get_mt5_broker_logs"] + cua_names
+            if q_str and re.search(r"\b(mt5|metatrader|chart|deal|broker|ticket)\b", q_str, re.I):
+                cua_names = [
+                    "get_mt5_deal_history",
+                    "get_mt5_order_history",
+                    "get_mt5_terminal_info",
+                    "get_mt5_broker_logs",
+                    "capture_mt5_chart_screenshot",
+                ] + cua_names
             selected = r._get_tools_by_names(cua_names)
             if selected:
                 return r._finalize_selected(selected, intent_domain="cua")
@@ -557,9 +563,17 @@ class ChatToolDispatcher:
             return r._finalize_selected(selected, intent_domain="skill")
 
         if r.CUA_PATTERNS.search(q_clean):
-            is_mt5_cua = bool(re.search(r"\b(mt5|metatrader|broker|chart|algo\s*trading)\b", q_clean, re.I))
+            is_mt5_cua = bool(re.search(r"\b(mt5|metatrader|broker|chart|algo\s*trading|deal)\b", q_clean, re.I))
             cua_names: List[str] = (
-                ["get_mt5_broker_logs", "get_mt5_terminal_info", "capture_mt5_chart_screenshot"] if is_mt5_cua else []
+                [
+                    "get_mt5_deal_history",
+                    "get_mt5_order_history",
+                    "get_mt5_broker_logs",
+                    "get_mt5_terminal_info",
+                    "capture_mt5_chart_screenshot",
+                ]
+                if is_mt5_cua
+                else []
             )
             if self._BROWSER_SESSION_RE.search(q_clean):
                 cua_names.extend(
@@ -615,6 +629,19 @@ class ChatToolDispatcher:
         r = self._router
         q_lower = q_clean.lower()
         names: List[str] = ["read_file", "search_files"]
+        has_mt5_ctx = any(k in q_lower for k in ("broker", "metatrader", "mt5", "log", "algo trading"))
+        if has_mt5_ctx:
+            names.extend(
+                [
+                    "get_mt5_broker_logs",
+                    "get_mt5_terminal_info",
+                    "get_mt5_deal_history",
+                    "get_mt5_order_history",
+                    "computer_use",
+                    "terminal",
+                    "read_system_logs",
+                ]
+            )
         if any(k in q_lower for k in ("excel", "spreadsheet", "sheet", "sheets", "xlsx", "xls", "csv")):
             names.extend(
                 [
@@ -626,18 +653,6 @@ class ChatToolDispatcher:
             )
         if any(k in q_lower for k in ("google", "gdrive", "drive", "gsheet", "gdoc")):
             names.extend(t for t in r.tool_map if t.startswith("mcp_google") and t not in names)
-        names.extend(
-            [
-                "mcp_filesystem_workspace_fs_read_file",
-                "mcp_filesystem_workspace_fs_write_file",
-                "mcp_filesystem_workspace_fs_list_directory",
-                "mcp_filesystem_workspace_fs_search_files",
-                "mcp_excel_tabular_excel_read_sheet",
-                "mcp_excel_tabular_excel_append_row",
-                "mcp_local_market_fs_fs_read_file",
-                "mcp_local_market_fs_fs_write_file",
-            ]
-        )
         has_trading_ctx = bool(
             r.TRADE_KEYWORDS.search(q_clean)
             or r.PORTFOLIO_PATTERNS.search(q_clean)
@@ -657,8 +672,18 @@ class ChatToolDispatcher:
                     "propose_action",
                 ]
             )
-        if any(k in q_lower for k in ("broker", "metatrader", "mt5", "log")):
-            names.extend(["get_mt5_broker_logs", "computer_use", "terminal", "read_system_logs"])
+        names.extend(
+            [
+                "mcp_filesystem_workspace_fs_read_file",
+                "mcp_filesystem_workspace_fs_write_file",
+                "mcp_filesystem_workspace_fs_list_directory",
+                "mcp_filesystem_workspace_fs_search_files",
+                "mcp_excel_tabular_excel_read_sheet",
+                "mcp_excel_tabular_excel_append_row",
+                "mcp_local_market_fs_fs_read_file",
+                "mcp_local_market_fs_fs_write_file",
+            ]
+        )
         if r.RESEARCH_PATTERNS.search(q_clean) or r.MACRO_PATTERNS.search(q_clean):
             names.extend(
                 [

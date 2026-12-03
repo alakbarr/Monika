@@ -305,10 +305,29 @@ async def reconcile_positions(
                 deals = []
 
             if deals:
-                db_pos.pnl = sum(getattr(d, "profit", 0.0) for d in deals)
-                close_deal = deals[-1]
-                setattr(db_pos, "_mt5_close_reason", getattr(close_deal, "reason", None))
-                setattr(db_pos, "_mt5_exit_price", getattr(close_deal, "price", None))
+                from monika.domain.risk.position_math import map_mt5_deal_reason, summarize_mt5_close_deals
+
+                deal_profit, deal_exit_px, deal_reason = summarize_mt5_close_deals(deals)
+                if deal_profit is not None:
+                    db_pos.pnl = deal_profit
+                    if hasattr(db_pos, "accounting_status"):
+                        db_pos.accounting_status = "ok"
+                elif hasattr(db_pos, "accounting_status"):
+                    db_pos.accounting_status = "unreconciled_missing_deal"
+                setattr(db_pos, "_mt5_close_reason", deal_reason)
+                if deal_exit_px is not None:
+                    setattr(db_pos, "_mt5_exit_price", deal_exit_px)
+                    if hasattr(db_pos, "exit_price"):
+                        db_pos.exit_price = deal_exit_px
+                if hasattr(db_pos, "exit_reason"):
+                    db_pos.exit_reason = (
+                        map_mt5_deal_reason(deal_reason) if deal_reason is not None else "external_terminal_close"
+                    )
+            else:
+                if hasattr(db_pos, "accounting_status"):
+                    db_pos.accounting_status = "unreconciled_missing_deal"
+                if hasattr(db_pos, "exit_reason"):
+                    db_pos.exit_reason = "external_terminal_close"
 
             equity = None
             try:
@@ -343,7 +362,9 @@ async def reconcile_positions(
                             tx=session,
                         )
 
-                    exit_price = getattr(db_pos, "_mt5_exit_price", None) or db_pos.entry_price
+                    exit_price = getattr(db_pos, "_mt5_exit_price", None) or (
+                        db_pos.exit_price if hasattr(db_pos, "exit_price") else None
+                    )
                     closed_at = db_pos.closed_at
                     opened_at = db_pos.opened_at
                     holding_duration = None
@@ -361,14 +382,14 @@ async def reconcile_positions(
                         exit_price=exit_price,
                         stop_loss=db_pos.sl,
                         take_profit=db_pos.tp,
-                        pnl_usd=db_pos.pnl or 0.0,
+                        pnl_usd=db_pos.pnl,
                         confluence_score=getattr(related_analysis, "confluence_score", None),
                         priced_in_score=getattr(related_analysis, "priced_in_score", None),
                         analysis_confidence=getattr(related_analysis, "confidence", None),
                         opened_at=db_pos.opened_at,
                         closed_at=db_pos.closed_at,
                         holding_hours=holding_duration,
-                        was_profitable=(db_pos.pnl or 0.0) > 0,
+                        was_profitable=(db_pos.pnl > 0) if db_pos.pnl is not None else None,
                         exit_reason="external_terminal_close",
                         was_debate_modified=bool(getattr(related_analysis, "was_debate_modified", False)),
                         decision_source=getattr(related_analysis, "decision_source", None),

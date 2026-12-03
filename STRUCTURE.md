@@ -230,6 +230,7 @@ Monika/
 │       │   │   │   │   ├── verification.py
 │       │   │   │   │   └── verification_escalation.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── council_macro_context.py
 │       │   │   │   ├── digest_slice_generator.py
 │       │   │   │   ├── macro_preprocessor.py
 │       │   │   │   ├── pipeline.py
@@ -846,6 +847,7 @@ Monika/
 │       │   │   ├── edge_strategy_runner.py
 │       │   │   ├── flash_crash_detector.py
 │       │   │   ├── graph_cycle_scheduler.py
+│       │   │   ├── macro_brief_scheduler.py
 │       │   │   ├── macro_data_scheduler.py
 │       │   │   ├── market_data_scheduler.py
 │       │   │   ├── news_watcher.py
@@ -1794,6 +1796,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _agent_chat_session_repo.py
 │       │   │   │   ├── _analysis_macro_queries.py
+│       │   │   │   ├── _dashboard_brief_queries.py
 │       │   │   │   ├── _graph_repository_helpers.py
 │       │   │   │   ├── _memory_reflection_queries.py
 │       │   │   │   ├── _risk_base.py
@@ -2357,6 +2360,8 @@ Monika/
 │   │   │   │   │   ├── BenchmarkComparisonTable.tsx
 │   │   │   │   │   ├── BenchmarkLeaderboardAndRuns.tsx
 │   │   │   │   │   └── BenchmarkTaskWizard.tsx
+│   │   │   │   ├── brief/
+│   │   │   │   │   └── MacroBriefSections.tsx
 │   │   │   │   ├── chat/
 │   │   │   │   │   ├── ChatApprovalCard.tsx
 │   │   │   │   │   └── chatApprovalHelpers.ts
@@ -3374,6 +3379,7 @@ Monika/
 │   │   │   │   └── test_validation_full_coverage.py
 │   │   │   ├── test_bulkhead_isolation.py
 │   │   │   ├── test_data_integrity_app_remediation.py
+│   │   │   ├── test_macro_council_brief_hardening.py
 │   │   │   ├── test_root_wiring_full_coverage.py
 │   │   │   ├── test_wave0_cold_start_and_caching.py
 │   │   │   ├── test_wave1_optimizations.py
@@ -4197,4 +4203,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 443 | **Total Tracked Files**: 3723
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3728

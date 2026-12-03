@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 from typing import Any, Mapping, Optional
 
 from monika.domain.ports.broker_gateway_port import (
@@ -290,12 +291,82 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
 
         return isinstance(adapter, MT5LiveAdapter)
 
-    async def fetch_terminal_deal_history(self, client: object, broker_ticket: int) -> list[object]:
+    async def fetch_terminal_deal_history(
+        self,
+        client: object,
+        broker_ticket: Optional[int] = None,
+        *,
+        symbol: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        as_dicts: bool = False,
+    ) -> list[object]:
         from monika.infrastructure.brokers.mt5 import client as mt5_client_mod
 
         cli: Any = client
-        deals = await cli._run(mt5_client_mod._get_deal_history, broker_ticket)
+        if hasattr(cli, "get_deal_history"):
+            try:
+                return list(
+                    await cli.get_deal_history(
+                        ticket=broker_ticket,
+                        symbol=symbol,
+                        date_from=date_from,
+                        date_to=date_to,
+                        as_dicts=as_dicts,
+                    )
+                )
+            except TypeError as exc:
+                logging.getLogger(__name__).debug(f"Gateway get_deal_history signature fallback: {exc}")
+        if broker_ticket is not None and symbol is None and date_from is None and date_to is None and not as_dicts:
+            deals = await cli._run(mt5_client_mod._get_deal_history, broker_ticket)
+        else:
+            deals = await cli._run(
+                mt5_client_mod._get_deal_history,
+                broker_ticket,
+                symbol,
+                date_from,
+                date_to,
+                0,
+                as_dicts,
+            )
         return list(deals) if deals else []
+
+    async def fetch_terminal_order_history(
+        self,
+        client: object,
+        broker_ticket: Optional[int] = None,
+        *,
+        symbol: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        as_dicts: bool = False,
+    ) -> list[object]:
+        from monika.infrastructure.brokers.mt5 import client as mt5_client_mod
+
+        cli: Any = client
+        if hasattr(cli, "get_order_history"):
+            try:
+                return list(
+                    await cli.get_order_history(
+                        ticket=broker_ticket,
+                        symbol=symbol,
+                        date_from=date_from,
+                        date_to=date_to,
+                        as_dicts=as_dicts,
+                    )
+                )
+            except TypeError as exc:
+                logging.getLogger(__name__).debug(f"Gateway get_deal_history signature fallback: {exc}")
+        orders = await cli._run(
+            mt5_client_mod._get_order_history,
+            broker_ticket,
+            symbol,
+            date_from,
+            date_to,
+            0,
+            as_dicts,
+        )
+        return list(orders) if orders else []
 
     @property
     def clock(self) -> BrokerClockPort:

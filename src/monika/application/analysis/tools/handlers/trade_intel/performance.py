@@ -8,6 +8,7 @@ Trade history, PnL summary, and portfolio exposure tool handlers.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import logging
@@ -15,6 +16,18 @@ from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.base_handler import ToolHandler
+from monika.application.analysis.tools.handlers.trade_intel._performance_helpers import (
+    HasDealHistoryClient as _HasDealHistoryClient,
+    HasRawMt5Deals as _HasRawMt5Deals,
+    aggregate_broker_expenses_deals,
+    build_broker_unavailable_expenses_payload,
+    build_expenses_success_payload,
+    build_paper_isolated_expenses_payload,
+    format_live_history_row,
+    format_paper_history_row,
+    format_pnl_period_entry,
+    format_trade_details_dict,
+)
 from monika.application.analysis.tools.handlers.trade_intel.base import logger
 from monika.application.analysis.tools.registry import register_tool
 from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
@@ -69,37 +82,24 @@ async def handle_get_trade_history(
             opened_since=opened_since,
             limit=fetch_limit,
         )
+        paper_pos_by_aid: dict[int, Any] = {}
+        if callable(getattr(store, "list_paper_positions_by_analysis_ids", None)) and rows:
+            aids = [int(r.analysis_id) for r in rows if getattr(r, "analysis_id", None) is not None]
+            if aids:
+                try:
+                    for pp in await store.list_paper_positions_by_analysis_ids(tx=effective_session, analysis_ids=aids):
+                        aid = getattr(pp, "analysis_id", None)
+                        if aid is not None:
+                            paper_pos_by_aid[int(aid)] = pp
+                except Exception as err:
+                    logger.debug(f"Paper position lookup skipped in trade history: {err}")
         for r in rows:
-            vol = getattr(r, "lot_size", getattr(r, "requested_lot", getattr(r, "volume", 0.01)))
-            pnl_u = getattr(r, "pnl_usd", None)
-            trades.append(
-                {
-                    "id": r.id,
-                    "ticket": getattr(r, "mt5_ticket", f"PAPER-{r.id}"),
-                    "mt5_ticket": getattr(r, "mt5_ticket", None),
-                    "type": "paper",
-                    "mode": "paper",
-                    "symbol": r.symbol,
-                    "direction": r.direction,
-                    "entry_price": r.entry_price,
-                    "exit_price": getattr(r, "exit_price", None),
-                    "stop_loss": r.stop_loss,
-                    "take_profit": r.take_profit,
-                    "volume": vol,
-                    "lot_size": vol,
-                    "status": r.status,
-                    "exit_reason": getattr(r, "exit_reason", None),
-                    "pnl": pnl_u,
-                    "pnl_usd": pnl_u,
-                    "pnl_pct": r.pnl_pct,
-                    "holding_hours": getattr(r, "holding_hours", None),
-                    "opened_at": r.opened_at.isoformat() if r.opened_at else None,
-                    "closed_at": r.closed_at.isoformat() if r.closed_at else None,
-                }
-            )
+            trades.append(format_paper_history_row(r, paper_pos_by_aid))
 
-    # Query strictly non-paper Position records only for live/all (or empty default mode)
-    if mode in ("live", "all") or (not mode and not trades):
+    # Query non-paper Position records for live, all, or default ("") mode
+    if (mode in ("live", "all") or (not mode and callable(getattr(store, "list_position_history", None)))) and callable(
+        getattr(store, "list_position_history", None)
+    ):
         pos_rows: list[Any] = await store.list_position_history(
             tx=effective_session,
             status=str(status_filter) if status_filter else None,
@@ -108,33 +108,21 @@ async def handle_get_trade_history(
             opened_since=opened_since,
             limit=fetch_limit,
         )
+        outcomes_by_pid: dict[int, Any] = {}
+        if callable(getattr(store, "list_trade_outcomes_by_position_ids", None)) and pos_rows:
+            pids = [int(p.id) for p in pos_rows if getattr(p, "id", None) is not None]
+            if pids:
+                try:
+                    for out_row in await store.list_trade_outcomes_by_position_ids(
+                        tx=effective_session, position_ids=pids
+                    ):
+                        pid = getattr(out_row, "position_id", None)
+                        if pid is not None:
+                            outcomes_by_pid[int(pid)] = out_row
+                except Exception as err:
+                    logger.debug(f"TradeOutcome enrichment skipped in trade history: {err}")
         for p in pos_rows:
-            vol = getattr(p, "volume", 0.01)
-            pnl_u = getattr(p, "pnl", getattr(p, "unrealized_pnl", None))
-            trades.append(
-                {
-                    "id": p.id,
-                    "ticket": getattr(p, "mt5_ticket", p.id),
-                    "mt5_ticket": getattr(p, "mt5_ticket", p.id),
-                    "type": "live",
-                    "mode": "live",
-                    "symbol": p.symbol,
-                    "direction": p.direction,
-                    "entry_price": p.entry_price,
-                    "exit_price": getattr(p, "exit_price", None),
-                    "stop_loss": getattr(p, "sl", getattr(p, "stop_loss", None)),
-                    "take_profit": getattr(p, "tp", getattr(p, "take_profit", None)),
-                    "volume": vol,
-                    "lot_size": vol,
-                    "status": p.status,
-                    "exit_reason": getattr(p, "close_reason", getattr(p, "exit_reason", None)),
-                    "pnl": pnl_u,
-                    "pnl_usd": pnl_u,
-                    "pnl_pct": getattr(p, "pnl_pct", None),
-                    "opened_at": p.opened_at.isoformat() if p.opened_at else None,
-                    "closed_at": p.closed_at.isoformat() if p.closed_at else None,
-                }
-            )
+            trades.append(format_live_history_row(p, outcomes_by_pid))
 
     trades.sort(key=lambda x: str(x.get("opened_at") or ""), reverse=True)
     truncated = len(trades) > limit
@@ -228,29 +216,56 @@ async def handle_get_trade_details(
     stop_loss = getattr(record, "stop_loss", None) or getattr(record, "sl", None)
     take_profit = getattr(record, "take_profit", None) or getattr(record, "tp", None)
     direction = getattr(record, "direction", None) or getattr(record, "order_type", None)
+    exit_price = getattr(record, "exit_price", None) or getattr(record, "close_price", None)
+    exit_reason = getattr(record, "exit_reason", None)
+    pnl_usd = getattr(record, "pnl_usd", None)
+    if pnl_usd is None:
+        pnl_usd = getattr(record, "pnl", None)
+    holding_hours = getattr(record, "holding_hours", None)
 
-    return {
-        "id": getattr(record, "ticket", None) or record.id,
-        "mode": "live" if is_live else "paper",
-        "symbol": record.symbol,
-        "direction": direction,
-        "entry_price": entry_price,
-        "stop_loss": stop_loss,
-        "take_profit": take_profit,
-        "exit_price": getattr(record, "exit_price", None) or getattr(record, "close_price", None),
-        "exit_reason": getattr(record, "exit_reason", None),
-        "status": getattr(record, "status", None),
-        "pnl_usd": getattr(record, "pnl_usd", None) or getattr(record, "pnl", None),
-        "pnl_pct": getattr(record, "pnl_pct", None),
-        "opened_at": getattr(record, "opened_at").isoformat()
-        if getattr(record, "opened_at", None) is not None and hasattr(getattr(record, "opened_at"), "isoformat")
-        else None,
-        "closed_at": getattr(record, "closed_at").isoformat()
-        if getattr(record, "closed_at", None) is not None and hasattr(getattr(record, "closed_at"), "isoformat")
-        else None,
-        "reflection": reflection_data,
-        "debate_analysis": debate_data,
-    }
+    if is_live and getattr(record, "id", None) is not None and (exit_price is None or exit_reason in (None, "closed")):
+        if callable(getattr(store, "list_trade_outcomes_by_position_ids", None)):
+            try:
+                outs = await store.list_trade_outcomes_by_position_ids(
+                    tx=effective_session, position_ids=[int(record.id)]
+                )
+                if outs:
+                    out0 = outs[0]
+                    if exit_price is None:
+                        exit_price = getattr(out0, "exit_price", None)
+                    if not exit_reason or exit_reason == "closed":
+                        exit_reason = getattr(out0, "exit_reason", None) or exit_reason
+                    if pnl_usd is None:
+                        pnl_usd = getattr(out0, "pnl_usd", None)
+                    if holding_hours is None:
+                        holding_hours = getattr(out0, "holding_hours", None)
+            except Exception as err:
+                logger.debug(f"TradeOutcome detail lookup skipped: {err}")
+    elif not is_live and pnl_usd is None and analysis_id is not None:
+        if callable(getattr(store, "list_paper_positions_by_analysis_ids", None)):
+            try:
+                pps = await store.list_paper_positions_by_analysis_ids(
+                    tx=effective_session, analysis_ids=[int(analysis_id)]
+                )
+                if pps:
+                    pnl_usd = getattr(pps[0], "pnl", None)
+            except Exception as err:
+                logger.debug(f"Paper position detail lookup skipped: {err}")
+
+    return format_trade_details_dict(
+        record=record,
+        is_live=is_live,
+        direction=direction,
+        entry_price=entry_price,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        exit_price=exit_price,
+        exit_reason=exit_reason,
+        holding_hours=holding_hours,
+        pnl_usd=pnl_usd,
+        reflection_data=reflection_data,
+        debate_data=debate_data,
+    )
 
 
 @register_tool("get_trade_details", aliases=["trade_details"], category="POSITION", parallel_safe=True)
@@ -498,6 +513,7 @@ async def handle_get_pnl_summary(
     results = {}
     store = _store()
     try:
+        has_unrec_counter = callable(getattr(store, "count_unreconciled_closed_positions", None))
         for p_name, p_start in periods.items():
             # Real positions (closed)
             real_pnl, real_total, real_wins = await store.aggregate_closed_position_pnl(
@@ -505,30 +521,35 @@ async def handle_get_pnl_summary(
                 is_paper=False,
                 closed_since=p_start,
             )
-
-            # Paper trades (closed)
+            real_unrec = (
+                await store.count_unreconciled_closed_positions(
+                    tx=effective_session, is_paper=False, closed_since=p_start
+                )
+                if has_unrec_counter
+                else 0
+            )
             paper_pnl, paper_total, paper_wins = await store.aggregate_closed_position_pnl(
                 tx=effective_session,
                 is_paper=True,
                 closed_since=p_start,
             )
-
-            results[p_name] = {
-                "real": {
-                    "total_pnl_usd": round(float(real_pnl or 0.0), 2),
-                    "total_trades": int(real_total or 0),
-                    "win_trades": int(real_wins or 0),
-                    "win_rate_pct": round((float(real_wins or 0) / float(real_total) * 100), 1) if real_total else 0.0,
-                },
-                "paper": {
-                    "total_pnl_usd": round(float(paper_pnl or 0.0), 2),
-                    "total_trades": int(paper_total or 0),
-                    "win_trades": int(paper_wins or 0),
-                    "win_rate_pct": round((float(paper_wins or 0) / float(paper_total) * 100), 1)
-                    if paper_total
-                    else 0.0,
-                },
-            }
+            paper_unrec = (
+                await store.count_unreconciled_closed_positions(
+                    tx=effective_session, is_paper=True, closed_since=p_start
+                )
+                if has_unrec_counter
+                else 0
+            )
+            results[p_name] = format_pnl_period_entry(
+                real_pnl=real_pnl,
+                real_total=real_total,
+                real_wins=real_wins,
+                real_unrec=real_unrec,
+                paper_pnl=paper_pnl,
+                paper_total=paper_total,
+                paper_wins=paper_wins,
+                paper_unrec=paper_unrec,
+            )
 
         return {
             "status": "success",
@@ -571,67 +592,73 @@ async def handle_get_broker_expenses_summary(
     from monika.core.config.settings import is_explicit_paper_mode
 
     if is_explicit_paper_mode(settings) and str(args.get("mode") or "").lower() != "live":
-        return {
-            "status": "success",
-            "mode": "paper_trading",
-            "period_days": days,
-            "symbol_filter": symbol_filter or "ALL",
-            "deals_analyzed": 0,
-            "total_commission": 0.0,
-            "total_swap": 0.0,
-            "total_fee": 0.0,
-            "gross_profit": 0.0,
-            "total_expenses": 0.0,
-            "by_symbol": {},
-            "note": "Paper trading mode active; live MT5 broker commissions and swaps are isolated.",
-        }
+        return build_paper_isolated_expenses_payload(days, symbol_filter)
 
     try:
         mt5_client: Any = _runtime().get_broker_client(settings)
-        deals = []
-        mt5_lib = getattr(mt5_client, "mt5", None)
-        if mt5_lib is not None:
-            deals = mt5_lib.history_deals_get(since, now) or []
+        if mt5_client is None:
+            return build_broker_unavailable_expenses_payload(days, symbol_filter)
 
-        for d in deals:
-            sym = getattr(d, "symbol", "") or "UNKNOWN"
-            if symbol_filter and sym != symbol_filter:
-                continue
-            comm = float(getattr(d, "commission", 0.0) or 0.0)
-            swp = float(getattr(d, "swap", 0.0) or 0.0)
-            fee = float(getattr(d, "fee", 0.0) or 0.0)
-            prof = float(getattr(d, "profit", 0.0) or 0.0)
+        deals: list[Any] = []
+        if isinstance(mt5_client, _HasDealHistoryClient):
+            try:
+                raw_deals = await mt5_client.get_deal_history(
+                    symbol=symbol_filter or None,
+                    date_from=since,
+                    date_to=now,
+                    as_dicts=True,
+                )
+            except TypeError:
+                raw_deals = await mt5_client.get_deal_history(date_from=since, date_to=now)
+            deals = list(raw_deals or [])
+        else:
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
-            total_commission += comm
-            total_swap += swp
-            total_fee += fee
-            total_profit += prof
-            deal_count += 1
+            gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
+            if callable(getattr(gateway, "fetch_terminal_deal_history", None)):
+                gw_deals = await gateway.fetch_terminal_deal_history(
+                    mt5_client,
+                    symbol=symbol_filter or None,
+                    date_from=since,
+                    date_to=now,
+                    as_dicts=True,
+                )
+                deals = list(gw_deals or [])
+            else:
+                mt5_raw = getattr(mt5_client, "mt5", None)
+                if isinstance(mt5_raw, _HasRawMt5Deals):
+                    legacy_deals = await asyncio.to_thread(mt5_raw.history_deals_get, since, now)
+                    deals = list(legacy_deals or [])
 
-            if sym not in by_symbol:
-                by_symbol[sym] = {"commission": 0.0, "swap": 0.0, "fee": 0.0, "deals": 0}
-            by_symbol[sym]["commission"] = round(by_symbol[sym]["commission"] + comm, 2)
-            by_symbol[sym]["swap"] = round(by_symbol[sym]["swap"] + swp, 2)
-            by_symbol[sym]["fee"] = round(by_symbol[sym]["fee"] + fee, 2)
-            by_symbol[sym]["deals"] += 1
+        (
+            total_commission,
+            total_swap,
+            total_fee,
+            total_profit,
+            deal_count,
+            by_symbol,
+        ) = aggregate_broker_expenses_deals(deals, symbol_filter)
 
     except Exception as e:
-        logger.debug(f"MT5 deal history fetch note: {e}")
+        logger.warning(f"MT5 deal history fetch failed in expenses summary: {e}")
+        return {
+            "status": "error",
+            "period_days": days,
+            "symbol_filter": symbol_filter or "ALL",
+            "deals_analyzed": 0,
+            "error": str(e),
+        }
 
-    total_expenses = abs(total_commission) + abs(total_swap) + abs(total_fee)
-    return {
-        "status": "success",
-        "period_days": days,
-        "deals_analyzed": deal_count,
-        "total_commission_usd": round(total_commission, 2),
-        "total_swap_usd": round(total_swap, 2),
-        "total_fee_usd": round(total_fee, 2),
-        "total_expenses_usd": round(total_expenses, 2),
-        "total_realized_profit_usd": round(total_profit, 2),
-        "net_profit_after_expenses_usd": round(total_profit + total_commission + total_swap + total_fee, 2),
-        "by_symbol": by_symbol,
-        "note": f"Aggregated {deal_count} deals from MT5 history over the last {days} days.",
-    }
+    return build_expenses_success_payload(
+        days=days,
+        total_commission=total_commission,
+        total_swap=total_swap,
+        total_fee=total_fee,
+        total_profit=total_profit,
+        deal_count=deal_count,
+        by_symbol=by_symbol,
+    )
 
 
 @register_tool(

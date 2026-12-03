@@ -71,7 +71,15 @@ class _ChatAgentBase:
         _hard_cancelled: bool
         tool_event_listener: Optional[Any]
         _last_turn_streamed: bool
-        _last_intercepted_pending: Optional[PendingAction]
+        _turn_pending_actions: list[PendingAction]
+        _last_turn_extra_pendings: list[PendingAction]
+
+        @property
+        def _last_intercepted_pending(self) -> Optional[PendingAction]: ...
+        @_last_intercepted_pending.setter
+        def _last_intercepted_pending(self, value: Optional[PendingAction]) -> None: ...
+        def consume_turn_pending_actions(self) -> list[PendingAction]: ...
+        def pop_extra_pending_actions(self) -> list[PendingAction]: ...
 
         @property
         def was_last_turn_streamed(self) -> bool: ...

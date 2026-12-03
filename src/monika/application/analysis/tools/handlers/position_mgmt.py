@@ -62,6 +62,38 @@ async def handle_get_risk_state(
 
 
 async def handle_propose_action(inp: dict, session: Optional[Any] = None, **kwargs) -> dict:
+    raw_params = inp.get("params")
+    params: dict[str, Any] = dict(raw_params) if isinstance(raw_params, dict) else {}
+    action_type = str(inp.get("action_type") or "")
+    if action_type == "place_order":
+        order_type = str(params.get("order_type") or "market").lower()
+        symbol = str(params.get("symbol") or "").strip().upper().replace("/", "")
+        if order_type == "market" and symbol and params.get("entry_price") is None:
+            snap_px: Optional[float] = None
+            settings = kwargs.get("settings") or getattr(kwargs.get("executor"), "settings", None) or {}
+            try:
+                client: Any = _runtime().get_broker_client(settings)
+                if client is not None and callable(getattr(client, "get_current_price", None)):
+                    tick = await client.get_current_price(symbol)
+                    if isinstance(tick, dict):
+                        direction = str(params.get("direction") or "buy").lower()
+                        raw_px = (
+                            tick.get("ask") or tick.get("bid")
+                            if direction == "buy"
+                            else tick.get("bid") or tick.get("ask")
+                        )
+                        if raw_px is not None and float(raw_px) > 0:
+                            snap_px = float(raw_px)
+            except Exception:
+                snap_px = None
+            if snap_px is not None:
+                params["entry_price"] = snap_px
+                params["_proposed_price_snapshot"] = snap_px
+                params["proposed_at"] = clock.now().isoformat()
+            else:
+                params["_entry_snapshot_missing"] = True
+        params.pop("account_equity", None)
+
     if session:
         await _store().log_activity(
             tx=session,
@@ -75,7 +107,7 @@ async def handle_propose_action(inp: dict, session: Optional[Any] = None, **kwar
         "status": "proposed",
         "message": "Action logged. Telegram confirmation will be sent by the bot layer.",
         "action_type": inp.get("action_type"),
-        "params": inp.get("params"),
+        "params": params if isinstance(raw_params, dict) else raw_params,
     }
 
 

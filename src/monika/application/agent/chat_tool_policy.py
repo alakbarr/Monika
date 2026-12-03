@@ -129,6 +129,9 @@ class ChatToolPolicy:
         "terminal",
         "get_system_health",
         "get_mt5_broker_logs",
+        "get_mt5_deal_history",
+        "get_mt5_order_history",
+        "get_mt5_terminal_info",
     )
 
     PACK_DELIVERABLES = (

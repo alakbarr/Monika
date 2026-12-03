@@ -127,13 +127,48 @@ class ChatAgent(
         self.tool_event_listener: Optional[Any] = None
         self._active_stream_delta_cb: Optional[Any] = None
         self._last_turn_streamed: bool = False
-        self._last_intercepted_pending: Optional[PendingAction] = None
+        self._turn_pending_actions: list[PendingAction] = []
+        self._last_turn_extra_pendings: list[PendingAction] = []
         self._background_tasks: set[asyncio.Task[Any]] = set()
 
         # Sticky Session Model Affinity (preserves KV cache across multi-turn dialogue)
         self._active_session_tier: Optional[str] = None
         self._active_session_model: Optional[str] = None
         self._last_intent_decision: Optional[tuple[str, dict[str, Any]]] = None
+
+    @property
+    def _last_intercepted_pending(self) -> Optional[PendingAction]:
+        queue = getattr(self, "_turn_pending_actions", None)
+        return queue[-1] if isinstance(queue, list) and queue else None
+
+    @_last_intercepted_pending.setter
+    def _last_intercepted_pending(self, value: Optional[PendingAction]) -> None:
+        queue = getattr(self, "_turn_pending_actions", None)
+        if not isinstance(queue, list):
+            queue = []
+            self._turn_pending_actions = queue
+        if value is None:
+            queue.clear()
+        elif not any(getattr(p, "action_id", None) == getattr(value, "action_id", object()) for p in queue):
+            queue.append(value)
+
+    def consume_turn_pending_actions(self) -> list[PendingAction]:
+        """Pop and return all PendingActions accumulated during the current turn in FIFO order."""
+        queue = getattr(self, "_turn_pending_actions", None)
+        if not isinstance(queue, list):
+            return []
+        items = list(queue)
+        queue.clear()
+        return items
+
+    def pop_extra_pending_actions(self) -> list[PendingAction]:
+        """Pop any additional interactive PendingActions queued beyond the primary returned pending item."""
+        extras = getattr(self, "_last_turn_extra_pendings", None)
+        if not isinstance(extras, list) or not extras:
+            return []
+        items = list(extras)
+        extras.clear()
+        return items
 
     async def reset(self, session_id: Optional[Union[str, int]] = None, hard_delete: bool = True) -> int:
         """

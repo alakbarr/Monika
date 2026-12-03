@@ -570,12 +570,34 @@ class _FakeBrokerGateway:
         self.order_flow = SimpleNamespace()
         self.throttler = SimpleNamespace()
 
-    async def fetch_terminal_deal_history(self, client: object, broker_ticket: int) -> list[Any]:
+    async def fetch_terminal_deal_history(
+        self,
+        client: object,
+        broker_ticket: Optional[int] = None,
+        *,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> list[Any]:
         if self.deal_error is not None:
             raise self.deal_error
-        if broker_ticket in self.deals_by_ticket:
+        if broker_ticket is not None and broker_ticket in self.deals_by_ticket:
             return list(self.deals_by_ticket[broker_ticket])
         return list(self.deals)
+
+    async def fetch_terminal_order_history(
+        self,
+        client: object,
+        broker_ticket: Optional[int] = None,
+        *,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> list[Any]:
+        _ = (client, broker_ticket, symbol, date_from, date_to, as_dicts)
+        return []
 
     def is_live_terminal_broker(self, adapter: object) -> bool:
         return True

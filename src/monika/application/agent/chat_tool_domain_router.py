@@ -566,6 +566,14 @@ class ChatToolDomainRouter:
                 add_names(["simulate_price_shock"])
             if re.search(r"\b(history|riwayat)\b", q_clean, re.I):
                 add_names(["get_trade_history"])
+            if re.search(
+                r"\b(deal|deals|order\s*history|eksekusi|execution|ticket|mt5|broker)\b"
+                r"|\b(history|riwayat)\s+(trade|trading|posisi|position|order|deal|eksekusi|broker|mt5)\b"
+                r"|\b(trade|trading|posisi|position|order|deal|eksekusi|broker|mt5)\s+(history|riwayat)\b",
+                q_clean,
+                re.I,
+            ):
+                add_names(["get_trade_history", "get_mt5_deal_history", "get_mt5_order_history"])
             if re.search(r"\b(paper)\b", q_clean, re.I):
                 add_names(["get_paper_trading_performance"])
             if re.search(r"\b(trigger)\b", q_clean, re.I):
@@ -583,11 +591,21 @@ class ChatToolDomainRouter:
             if re.search(r"\b(cpu|ram|memory|memori|disk|telemetri|telemetry|resource)\b", q_clean, re.I):
                 add_names(["get_server_telemetry"])
             if re.search(
-                r"\b(compile|mql5|expert\s*advisor|mt5|metatrader|algo\s*trading|broker\s*logs?)\b",
+                r"\b(compile|mql5|expert\s*advisor|mt5|metatrader|algo\s*trading|broker\s*logs?|deal|deals)\b",
                 q_clean,
                 re.I,
             ):
-                add_names(["compile_mql5_ea", "get_mt5_broker_logs", "get_mt5_terminal_info", "terminal"])
+                add_names(
+                    [
+                        "get_mt5_deal_history",
+                        "get_mt5_order_history",
+                        "get_mt5_broker_logs",
+                        "get_mt5_terminal_info",
+                        "get_broker_expenses_summary",
+                        "compile_mql5_ea",
+                        "terminal",
+                    ]
+                )
 
     @staticmethod
     def _append_round2_domain_tools(

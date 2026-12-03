@@ -590,3 +590,341 @@ def test_sync_deep_history_mt5_main_guard(monkeypatch) -> None:
     with pytest.raises(SystemExit) as exc:
         runpy.run_path(str(SCRIPTS_DIR / "ops" / "sync_deep_history_mt5.py"), run_name="__main__")
     assert exc.value.code == 1
+
+
+@pytest.mark.asyncio
+async def test_heal_kill_switch_reconciliation_and_backfill_all_branches(monkeypatch, tmp_path: Path) -> None:
+    """Cover OHLCV/MT5 deal reconciliation, paper settlement, and --backfill-unreconciled branches at 100%."""
+    from datetime import datetime, timedelta, timezone
+    import monika.core.paths as paths_mod
+
+    mod = _load_script(monkeypatch, "heal_kill_switch_state")
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    naive_open = datetime(2026, 12, 3, 10, 0)
+    monkeypatch.setattr(mod.clock, "now", lambda: now)
+    monkeypatch.setattr(mod, "load_settings", lambda: {"paper_trading": {"initial_balance": 10000.0}})
+    monkeypatch.setattr(paths_mod, "DATA_DIR", tmp_path)
+
+    # Pure helpers: _resolve_latest_ohlcv_close & _compute_hours
+    class _ScalarSess:
+        def __init__(self, vals):
+            self._vals = iter(vals)
+
+        async def scalar(self, _stmt):
+            return next(self._vals)
+
+    s_ohlcv = _ScalarSess([None, True, -5.0, "not-a-number", 1.15])
+    assert await mod._resolve_latest_ohlcv_close(s_ohlcv, "EURUSD", now) is None
+    assert await mod._resolve_latest_ohlcv_close(s_ohlcv, "EURUSD", now) is None
+    assert await mod._resolve_latest_ohlcv_close(s_ohlcv, "EURUSD", now) is None
+    assert await mod._resolve_latest_ohlcv_close(s_ohlcv, "EURUSD", now) is None
+    assert await mod._resolve_latest_ohlcv_close(s_ohlcv, "EURUSD", now) == pytest.approx(1.15)
+    assert mod._compute_hours(None, now) is None
+    assert mod._compute_hours(naive_open, now) == pytest.approx(2.0)
+
+    # _build_mt5_client offline, online success, and import/init exception fallback
+    assert mod._build_mt5_client(True) is None
+    import monika.infrastructure.brokers.mt5.client as mt5_client_mod
+
+    monkeypatch.setattr(mt5_client_mod, "MT5Client", lambda settings=None: SimpleNamespace(tag="ok"))
+    assert mod._build_mt5_client(False).tag == "ok"
+
+    def _boom_client(settings=None):
+        raise RuntimeError("mt5 init fail")
+
+    monkeypatch.setattr(mt5_client_mod, "MT5Client", _boom_client)
+    assert mod._build_mt5_client(False) is None
+
+    # _settle_paper_trade edge cases
+    p_no_entry = SimpleNamespace(entry_price=None)
+    await mod._settle_paper_trade(_ScalarSess([]), p_no_entry, now)
+    assert getattr(p_no_entry, "accounting_status", None) is None
+
+    p_no_risk = SimpleNamespace(
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.10,
+        exit_price=1.11,
+        initial_stop_loss=None,
+        stop_loss=None,
+        initial_risk_pct=None,
+        risk_pct=None,
+        opened_at=None,
+    )
+    await mod._settle_paper_trade(_ScalarSess([]), p_no_risk, now)
+    assert p_no_risk.accounting_status == "unreconciled_data_healing"
+
+    p_no_ohlcv = SimpleNamespace(
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.10,
+        exit_price=None,
+        initial_stop_loss=1.09,
+        initial_risk_pct=1.0,
+        opened_at=None,
+    )
+    await mod._settle_paper_trade(_ScalarSess([None]), p_no_ohlcv, now)
+    assert p_no_ohlcv.accounting_status == "unreconciled_data_healing"
+
+    class _DryLiveMt5:
+        async def get_deal_history(self, **_kw):
+            return [{"profit": 10.0, "price": 1.2, "reason": 3}]
+
+    pos_dry_live = SimpleNamespace(
+        id=9, symbol="EURUSD", direction="buy", mt5_ticket=555, is_paper=False, entry_price=1.1, opened_at=now
+    )
+    await mod._settle_position(
+        _ScalarSess([]),
+        pos_dry_live,
+        now,
+        mt5_client=_DryLiveMt5(),
+        offline=False,
+        init_bal=10000.0,
+        paper_by_aid={},
+        dry_run=True,
+    )
+    assert pos_dry_live.accounting_status == "ok"
+
+    # Full heal(--confirm --offline --backfill-unreconciled) covering open & closed backfill rows
+    added: list[object] = []
+    open_paper_no_aid = SimpleNamespace(
+        id=1,
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.10,
+        exit_price=None,
+        initial_stop_loss=1.09,
+        initial_risk_pct=1.0,
+        opened_at=naive_open,
+        status="open",
+        closed_at=None,
+        exit_reason=None,
+        pnl_pct=None,
+        holding_hours=None,
+        accounting_status=None,
+        analysis_id=None,
+    )
+    open_paper_with_aid = SimpleNamespace(
+        id=2,
+        symbol="EURUSD",
+        direction="buy",
+        entry_price=1.10,
+        exit_price=1.12,
+        initial_stop_loss=1.09,
+        initial_risk_pct=1.0,
+        opened_at=now - timedelta(hours=1),
+        status="open",
+        closed_at=None,
+        exit_reason=None,
+        pnl_pct=None,
+        holding_hours=None,
+        accounting_status=None,
+        analysis_id=501,
+    )
+    open_pos_live_no_entry = SimpleNamespace(
+        id=10,
+        symbol="EURUSD",
+        direction="buy",
+        mt5_ticket=None,
+        is_paper=False,
+        entry_price=None,
+        opened_at=now,
+        status="open",
+        closed_at=None,
+        exit_reason=None,
+    )
+    open_pos_paper = SimpleNamespace(
+        id=11,
+        symbol="EURUSD",
+        direction="buy",
+        mt5_ticket=None,
+        is_paper=True,
+        analysis_id=501,
+        entry_price=1.10,
+        exit_price=None,
+        volume=0.1,
+        opened_at=now,
+        status="open",
+        closed_at=None,
+        exit_reason=None,
+        pnl=None,
+        accounting_status=None,
+    )
+    unrec_paper_no_aid = SimpleNamespace(
+        id=3,
+        symbol="GBPUSD",
+        direction="sell",
+        entry_price=1.25,
+        exit_price=None,
+        initial_stop_loss=1.26,
+        initial_risk_pct=1.0,
+        opened_at=now - timedelta(hours=3),
+        closed_at=now,
+        status="closed",
+        pnl_pct=None,
+        holding_hours=None,
+        accounting_status=None,
+        analysis_id=None,
+    )
+    unrec_paper_with_aid = SimpleNamespace(
+        id=4,
+        symbol="GBPUSD",
+        direction="sell",
+        entry_price=1.25,
+        exit_price=1.24,
+        initial_stop_loss=1.26,
+        initial_risk_pct=1.0,
+        opened_at=now - timedelta(hours=2),
+        closed_at=now,
+        status="closed",
+        pnl_pct=None,
+        holding_hours=None,
+        accounting_status=None,
+        analysis_id=601,
+    )
+    unrec_pos_live_ok = SimpleNamespace(
+        id=20,
+        symbol="BTCUSD",
+        direction="buy",
+        mt5_ticket=999001,
+        is_paper=False,
+        analysis_id=None,
+        entry_price=80000.0,
+        exit_price=None,
+        sl=79000.0,
+        tp=82000.0,
+        volume=1.0,
+        opened_at=now - timedelta(hours=4),
+        closed_at=None,
+        status="closed",
+        pnl=None,
+        accounting_status=None,
+    )
+    unrec_pos_live_nodeal = SimpleNamespace(
+        id=21,
+        symbol="BTCUSD",
+        direction="buy",
+        mt5_ticket=999002,
+        is_paper=False,
+        analysis_id=None,
+        entry_price=80000.0,
+        exit_price=None,
+        sl=None,
+        tp=None,
+        volume=1.0,
+        opened_at=now - timedelta(hours=4),
+        closed_at=now,
+        status="closed",
+        pnl=None,
+        accounting_status=None,
+    )
+    unrec_pos_live_err = SimpleNamespace(
+        id=22,
+        symbol="USDJPY",
+        direction="buy",
+        mt5_ticket=999003,
+        is_paper=False,
+        analysis_id=None,
+        entry_price=150.0,
+        exit_price=None,
+        opened_at=None,
+        closed_at=now,
+        status="closed",
+        pnl=None,
+        accounting_status=None,
+    )
+    unrec_pos_paper_nopx = SimpleNamespace(
+        id=23,
+        symbol="XAUUSD",
+        direction="buy",
+        mt5_ticket=None,
+        is_paper=True,
+        analysis_id=None,
+        entry_price=2600.0,
+        exit_price=None,
+        volume=0.1,
+        opened_at=now,
+        closed_at=now,
+        status="closed",
+        pnl=None,
+        accounting_status=None,
+    )
+
+    class _FakeMt5Client:
+        async def get_deal_history(self, *, ticket=None, **_kw):
+            if ticket == 999001:
+                return [{"profit": 250.0, "price": 81500.0, "reason": 3}]
+            if ticket == 999002:
+                return []
+            raise RuntimeError("rpc err")
+
+    monkeypatch.setattr(mod, "_build_mt5_client", lambda offline: None if offline else _FakeMt5Client())
+
+    class _BackfillSess:
+        def __init__(self):
+            self._execs = iter(
+                [
+                    _ScalarResult(items=[open_pos_live_no_entry, open_pos_paper]),
+                    _ScalarResult(items=[open_paper_no_aid, open_paper_with_aid]),
+                    _ScalarResult(items=[unrec_paper_no_aid, unrec_paper_with_aid]),
+                    _ScalarResult(
+                        items=[unrec_pos_live_ok, unrec_pos_live_nodeal, unrec_pos_live_err, unrec_pos_paper_nopx]
+                    ),
+                    _ScalarResult(scalar_val=None),
+                    _ScalarResult(scalar_val=None),
+                    _ScalarResult(scalar_val=None),
+                    _ScalarResult(scalar_val=None),
+                    _ScalarResult(scalar_val=None),
+                    _ScalarResult(scalar_val=None),
+                    _ScalarResult(items=[]),
+                ]
+            )
+            self._scalars = iter([1.11, 1.23, None])
+            self.committed = False
+
+        async def execute(self, _stmt):
+            return next(self._execs)
+
+        async def scalar(self, _stmt):
+            return next(self._scalars)
+
+        def add(self, obj):
+            added.append(obj)
+
+        async def commit(self):
+            self.committed = True
+
+    sess = _BackfillSess()
+
+    @asynccontextmanager
+    async def _get_sess():
+        yield sess
+
+    monkeypatch.setattr(mod, "get_session", _get_sess)
+    await mod.heal(dry_run=False, offline=False, backfill_unreconciled=True)
+    assert sess.committed is True
+    assert open_paper_no_aid.pnl_pct == pytest.approx(1.0)
+    assert open_pos_paper.accounting_status == "ok"
+    assert open_pos_paper.pnl == pytest.approx(200.0)
+    assert unrec_paper_no_aid.accounting_status == "ok"
+    assert unrec_pos_live_ok.pnl == pytest.approx(250.0)
+    assert unrec_pos_live_ok.exit_price == pytest.approx(81500.0)
+    assert unrec_pos_live_ok.accounting_status == "ok"
+    assert unrec_pos_live_nodeal.accounting_status == "unreconciled_data_healing"
+    assert unrec_pos_live_err.accounting_status == "unreconciled_data_healing"
+    assert unrec_pos_paper_nopx.accounting_status == "unreconciled_data_healing"
+    assert any(isinstance(x, mod.TradeOutcome) and x.position_id == 20 for x in added)
+
+
+def test_heal_kill_switch_cli_flags_forwarding(monkeypatch) -> None:
+    """Verify heal_kill_switch_state CLI forwards --confirm, --offline, and --backfill-unreconciled."""
+    mod = _load_script(monkeypatch, "heal_kill_switch_state")
+    called_args: list[tuple[bool, bool, bool]] = []
+
+    async def _fake_heal(*, dry_run: bool = True, offline: bool = False, backfill_unreconciled: bool = False):
+        called_args.append((dry_run, offline, backfill_unreconciled))
+
+    monkeypatch.setattr(mod, "heal", _fake_heal)
+    monkeypatch.setattr(sys, "argv", ["heal_kill_switch_state.py", "--confirm", "--offline", "--backfill-unreconciled"])
+    mod.main()
+    assert called_args == [(False, True, True)]

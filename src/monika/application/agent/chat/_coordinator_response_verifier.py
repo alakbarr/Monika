@@ -370,32 +370,44 @@ async def verify_and_finalize_chat_response(
     else:
         display_text = f"{reply_text}\n\n_[{model_label}]_"
 
-    if proposed_call:
-        pending = agent._create_pending_action(proposed_call)
+    collected_pendings: list[Any] = []
+    consume_fn = getattr(agent, "consume_turn_pending_actions", None)
+    if callable(consume_fn):
+        consumed = consume_fn()
+        if isinstance(consumed, (list, tuple)):
+            collected_pendings.extend(consumed)
     elif getattr(agent, "_last_intercepted_pending", None):
-        pending = agent._last_intercepted_pending
+        collected_pendings.append(agent._last_intercepted_pending)
         agent._last_intercepted_pending = None
 
-    if pending:
-        action_sym = str(pending.params.get("symbol") or "")
-        # Fail-closed explicit allowlist: ONLY safe non-capital note/alert actions may auto-execute
-        # under active symbol session approval; every capital, shell, file, GUI, MCP, cron, or unknown action requires HITL.
-        session_auto_execute_allowlist = frozenset(
-            {
-                "save_market_intelligence",
-                "create_price_alert",
-                "add_watchlist_symbol",
-            }
-        )
+    if proposed_call:
+        created_pending = agent._create_pending_action(proposed_call)
+        if created_pending is not None and not any(
+            getattr(existing, "action_id", None) == created_pending.action_id for existing in collected_pendings
+        ):
+            collected_pendings.append(created_pending)
+
+    # Fail-closed explicit allowlist: ONLY safe non-capital note/alert actions may auto-execute
+    # under active symbol session approval; every capital, shell, file, GUI, MCP, cron, or unknown action requires HITL.
+    session_auto_execute_allowlist = frozenset(
+        {
+            "save_market_intelligence",
+            "create_price_alert",
+            "add_watchlist_symbol",
+        }
+    )
+    interactive_pendings: list[Any] = []
+    for item in collected_pendings:
+        action_sym = str(item.params.get("symbol") or "")
         can_auto_execute = (
             bool(action_sym)
             and agent.is_symbol_session_approved(action_sym)
-            and pending.action_type in session_auto_execute_allowlist
+            and item.action_type in session_auto_execute_allowlist
         )
         if can_auto_execute:
-            logger.info(f"[ChatAgent] Auto-executing session-approved action #{pending.action_id} for {action_sym}")
+            logger.info(f"[ChatAgent] Auto-executing session-approved action #{item.action_id} for {action_sym}")
             try:
-                auto_res = await agent._execute_action(pending)
+                auto_res = await agent._execute_action(item)
                 display_text += (
                     f"\n\n[BERHASIL] *Auto-Executed (Session Approval Active for {action_sym.upper()})*:\n{auto_res}"
                 )
@@ -404,19 +416,18 @@ async def verify_and_finalize_chat_response(
                         await _get_chat_store().log_activity(
                             tx=session,
                             category="trading",
-                            description=f"Telegram user {agent.user_id} AUTO-EXECUTED (Session Approved): {pending.description} → {auto_res}",
+                            description=f"Telegram user {agent.user_id} AUTO-EXECUTED (Session Approved): {item.description} → {auto_res}",
                             actor="telegram_chat_agent",
                         )
                 except Exception as log_err:
                     logger.debug(f"[ChatAgent] Failed to log auto-execution to ActivityLog: {log_err}")
             except Exception as exec_err:
-                logger.error(f"[ChatAgent] Auto-execution failed for #{pending.action_id}: {exec_err}")
+                logger.error(f"[ChatAgent] Auto-execution failed for #{item.action_id}: {exec_err}")
                 display_text += f"\n\n[GAGAL] *Auto-Execution Failed (Session Approval Active)*: {exec_err}"
-            pending = None
         else:
-            agent._pending_actions[pending.action_id] = pending
+            agent._pending_actions[item.action_id] = item
             try:
-                task = asyncio.create_task(agent._persist_pending_action(pending))
+                task = asyncio.create_task(agent._persist_pending_action(item))
                 agent._background_tasks.add(task)
 
                 def _on_persist_done(done_task: asyncio.Task[Any]) -> None:
@@ -429,5 +440,14 @@ async def verify_and_finalize_chat_response(
                 task.add_done_callback(_on_persist_done)
             except Exception as bg_err:
                 logger.warning(f"[ChatAgent] Failed to schedule pending action persistence: {bg_err}")
+            interactive_pendings.append(item)
+
+    if interactive_pendings:
+        pending = interactive_pendings[0]
+        agent._last_turn_extra_pendings = interactive_pendings[1:]
+    else:
+        pending = None
+        if hasattr(agent, "_last_turn_extra_pendings"):
+            agent._last_turn_extra_pendings = []
 
     return display_text, pending

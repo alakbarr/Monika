@@ -54,6 +54,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         self.pending_orders: Dict[str, Order] = {}
         self.pending_order_kwargs: Dict[str, dict] = {}
         self.current_prices: Dict[str, dict] = {}
+        self.deal_history: List[dict] = []
         self._next_ticket: int = 100001
 
     def reset(self, balance: Optional[float] = None) -> None:
@@ -64,6 +65,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         self.pending_orders.clear()
         self.pending_order_kwargs.clear()
         self.current_prices.clear()
+        self.deal_history.clear()
         self._next_ticket = 100001
 
     def _effective_leverage(self, symbol: str) -> float:
@@ -538,6 +540,30 @@ class SimulatedBrokerAdapter(BrokerAdapter):
             f"[SimulatedBrokerAdapter] CLOSED #{ticket}: {symbol} {vol_to_close} lots @ {exit_price} "
             f"(PnL: ${realized_pnl:+.2f}, New Balance: ${self.balance:.2f})"
         )
+        close_ts = clock.now()
+        self.deal_history.append(
+            {
+                "ticket": ticket,
+                "order": ticket,
+                "position_id": ticket,
+                "symbol": symbol,
+                "type": 1 if pos_type == "buy" else 0,
+                "type_label": "sell" if pos_type == "buy" else "buy",
+                "entry": 1,
+                "entry_label": "out",
+                "volume": vol_to_close,
+                "price": round(exit_price, 5),
+                "profit": realized_pnl,
+                "commission": 0.0,
+                "swap": 0.0,
+                "fee": 0.0,
+                "reason": 3,
+                "reason_label": "expert",
+                "magic": 0,
+                "comment": "sim_close",
+                "time": close_ts.isoformat(),
+            }
+        )
 
         return {
             "success": True,
@@ -547,6 +573,25 @@ class SimulatedBrokerAdapter(BrokerAdapter):
             "closed_volume": vol_to_close,
             "error": None,
         }
+
+    async def get_deal_history(
+        self,
+        ticket: Optional[int] = None,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> List[dict]:
+        _ = (date_from, date_to, as_dicts)
+        results: List[dict] = []
+        sym_up = symbol.strip().upper().replace("/", "") if symbol else None
+        for d in self.deal_history:
+            if ticket is not None and ticket not in (d.get("position_id"), d.get("ticket"), d.get("order")):
+                continue
+            if sym_up and str(d.get("symbol", "")).upper().replace("/", "") != sym_up:
+                continue
+            results.append(dict(d))
+        return results
 
     async def close_all_positions(self, comment: str = "KillSwitch") -> dict:
         tickets = list(self.positions.keys())

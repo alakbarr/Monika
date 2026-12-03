@@ -26,6 +26,50 @@ def get_session() -> AsyncContextManager[Any]:
 class ActionStateComponent(_ChatAgentBase):
     """Mixin managing pending action state, session approval gates, and confirmations."""
 
+    _HITL_CAPITAL_ACTION_TYPES = frozenset(
+        {
+            "place_order",
+            "close_position",
+            "close_paper_trade",
+            "close_all_positions",
+            "modify_sl_tp",
+            "modify_paper_sl_tp",
+            "partial_close_and_breakeven",
+            "bulk_breakeven",
+            "secure_positions",
+            "set_trailing_stop",
+            "cancel_order",
+            "cancel_stale_pending_orders",
+        }
+    )
+
+    def _resolve_hitl_ttls(self, action_type: str) -> tuple[int, int]:
+        """Resolve (confirmation_ttl_seconds, max_unpresented_age_seconds) from HitlConfig settings."""
+        hitl_cfg = (self.settings.get("hitl", {}) if isinstance(getattr(self, "settings", None), dict) else {}) or {}
+        if action_type in self._HITL_CAPITAL_ACTION_TYPES:
+            raw_ttl = hitl_cfg.get("pending_trade_ttl_seconds", 120)
+        else:
+            raw_ttl = hitl_cfg.get("pending_action_ttl_seconds", 300)
+        raw_max_age = hitl_cfg.get("max_unpresented_age_seconds", 1800)
+        ttl_sec = max(30, min(900, int(raw_ttl or (120 if action_type in self._HITL_CAPITAL_ACTION_TYPES else 300))))
+        max_age = max(ttl_sec, min(7200, int(raw_max_age or 1800)))
+        return ttl_sec, max_age
+
+    async def mark_pending_presented(
+        self,
+        action_id: str,
+        *,
+        ttl_seconds: Optional[int] = None,
+    ) -> Optional[PendingAction]:
+        """Stamp UI presentation time so confirmation countdown begins when buttons appear, then persist."""
+        action = await self.get_pending_action(action_id)
+        if action is None:
+            return None
+        action.mark_presented(ttl_seconds=ttl_seconds)
+        self._pending_actions[action_id] = action
+        await self._persist_pending_action(action)
+        return action
+
     def is_symbol_session_approved(self, symbol: str) -> bool:
         """Periksa apakah simbol memiliki izin approval aktif pada level sesi."""
         if not symbol:
@@ -169,7 +213,7 @@ class ActionStateComponent(_ChatAgentBase):
             if action.is_expired():
                 self._pending_actions.pop(action_id, None)
                 await self._delete_persisted_pending_action(action_id)
-                return False, "Action expired (90-second timeout). Please request again."
+                return False, f"Action expired ({action.ttl_seconds}-second timeout). Please request again."
 
             # Pop immediately within the lock to claim exclusive ownership
             if getattr(action, "is_persisted", False):
@@ -353,11 +397,14 @@ class ActionStateComponent(_ChatAgentBase):
             return None
 
         action_id = str(uuid.uuid4())[:8]
+        ttl_sec, max_age_sec = self._resolve_hitl_ttls(str(action_type))
         return PendingAction(
             action_id=action_id,
             action_type=action_type,
             params=params,
             description=description,
+            ttl_seconds=ttl_sec,
+            max_pending_age_seconds=max_age_sec,
         )
 
 

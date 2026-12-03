@@ -313,23 +313,40 @@ class AgentRuntimeFacade:
         reply = str(
             res_dict.get("final_text") if isinstance(loop_res, dict) else getattr(loop_res, "final_text", "") or ""
         )
-        pending = (
+        pending_items: list[Any] = []
+        raw_proposed = (
             res_dict.get("proposed_action")
             if isinstance(loop_res, dict)
             else getattr(loop_res, "proposed_action", None)
-        ) or getattr(agent, "_last_intercepted_pending", None)
-        if pending:
-            if isinstance(pending, dict) and hasattr(agent, "_create_pending_action"):
-                created_pending = agent._create_pending_action(pending)
+        )
+        if raw_proposed:
+            pending_items.append(raw_proposed)
+        consume_fn = getattr(agent, "consume_turn_pending_actions", None)
+        if callable(consume_fn):
+            consumed = consume_fn()
+            if isinstance(consumed, (list, tuple)):
+                pending_items.extend(consumed)
+        elif getattr(agent, "_last_intercepted_pending", None):
+            pending_items.append(agent._last_intercepted_pending)
+
+        seen_pending_ids: set[str] = set()
+        for item in pending_items:
+            if isinstance(item, dict) and hasattr(agent, "_create_pending_action"):
+                created_pending = agent._create_pending_action(item)
                 if created_pending is not None:
-                    pending = created_pending
-            pending_id = getattr(pending, "action_id", None)
+                    item = created_pending
+            pending_id = getattr(item, "action_id", None)
+            if pending_id and pending_id in seen_pending_ids:
+                continue
+            if pending_id:
+                seen_pending_ids.add(str(pending_id))
             pending_map = getattr(agent, "_pending_actions", None)
             if pending_id and isinstance(pending_map, dict):
-                pending_map[pending_id] = pending
+                pending_map[pending_id] = item
+            if pending_id and callable(getattr(agent, "mark_pending_presented", None)):
+                await agent.mark_pending_presented(str(pending_id))
             action_desc = (
-                getattr(pending, "description", None)
-                or f"{getattr(pending, 'direction', '')} {getattr(pending, 'symbol', '')}"
+                getattr(item, "description", None) or f"{getattr(item, 'direction', '')} {getattr(item, 'symbol', '')}"
             )
             reply += f"\n\n[Action Proposed]: {action_desc}"
 

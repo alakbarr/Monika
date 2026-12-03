@@ -3,26 +3,77 @@
 # ==============================================================================
 
 """
-PendingAction data structure for human-in-the-loop action proposals.
+PendingAction state container with presentation-anchored expiration lifecycle.
 """
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 
 class PendingAction:
-    """Menyimpan usulan aksi yang menunggu konfirmasi user."""
+    """Aksi yang diusulkan oleh AI dan menunggu persetujuan admin sebelum dieksekusi."""
 
-    def __init__(self, action_id: str, action_type: str, params: dict, description: str, is_persisted: bool = False):
+    DEFAULT_TIMEOUT_SECONDS = 300
+    DEFAULT_MAX_UNPRESENTED_SECONDS = 1800
+
+    def __init__(
+        self,
+        action_id: str,
+        action_type: str,
+        params: dict,
+        description: str,
+        *,
+        ttl_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+        max_pending_age_seconds: int = DEFAULT_MAX_UNPRESENTED_SECONDS,
+        presented_at: Optional[datetime] = None,
+        created_at: Optional[datetime] = None,
+        expires_at: Optional[datetime] = None,
+        is_persisted: bool = False,
+    ):
         self.action_id = action_id
-        self.action_type = action_type  # "place_order" | "close_position" | "pause" | "resume"
+        self.action_type = action_type
         self.params = params
         self.description = description
-        self.is_persisted = is_persisted
-        self.created_at = datetime.now(timezone.utc)
-        self.expires_at = self.created_at + timedelta(seconds=90)
+        self.ttl_seconds = max(1, int(ttl_seconds))
+        self.max_pending_age_seconds = max(self.ttl_seconds, int(max_pending_age_seconds))
+        self.created_at = created_at or datetime.now(timezone.utc)
+        self.presented_at = presented_at
+        if expires_at is not None:
+            self.expires_at = expires_at
+        elif self.presented_at is not None:
+            self.expires_at = self.presented_at + timedelta(seconds=self.ttl_seconds)
+        else:
+            # Delay actual confirmation countdown until UI buttons are presented, bounded by safety ceiling.
+            self.expires_at = self.created_at + timedelta(seconds=self.max_pending_age_seconds)
+        self.is_persisted: bool = bool(is_persisted)
+
+    @staticmethod
+    def _parse_iso_optional(raw: object) -> Optional[datetime]:
+        """Parse an optional ISO timestamp, failing safely to None on corrupted payloads."""
+        if not isinstance(raw, str) or not raw:
+            return None
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError, TypeError:
+            return None
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+    def mark_presented(
+        self,
+        *,
+        now: Optional[datetime] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> datetime:
+        """Start the interactive confirmation TTL window once buttons are shown to the operator."""
+        ts = now or datetime.now(timezone.utc)
+        if ttl_seconds is not None:
+            self.ttl_seconds = max(1, int(ttl_seconds))
+        self.presented_at = ts
+        self.expires_at = ts + timedelta(seconds=self.ttl_seconds)
+        return self.expires_at
 
     def is_expired(self) -> bool:
         return datetime.now(timezone.utc) > self.expires_at
@@ -33,32 +84,61 @@ class PendingAction:
             "action_type": self.action_type,
             "params": self.params,
             "description": self.description,
-            "is_persisted": self.is_persisted,
+            "ttl_seconds": self.ttl_seconds,
+            "max_pending_age_seconds": self.max_pending_age_seconds,
             "created_at": self.created_at.isoformat(),
+            "presented_at": self.presented_at.isoformat() if self.presented_at else None,
             "expires_at": self.expires_at.isoformat(),
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "PendingAction":
+    def from_dict(cls, data: dict) -> "PendingAction":
+        ttl = int(data.get("ttl_seconds") or cls.DEFAULT_TIMEOUT_SECONDS)
+        max_age = int(data.get("max_pending_age_seconds") or max(ttl, cls.DEFAULT_MAX_UNPRESENTED_SECONDS))
         obj = cls(
-            action_id=d["action_id"],
-            action_type=d["action_type"],
-            params=d.get("params", {}),
-            description=d.get("description", ""),
-            is_persisted=d.get("is_persisted", False),
+            action_id=data["action_id"],
+            action_type=data["action_type"],
+            params=data.get("params", {}),
+            description=data.get("description", ""),
+            ttl_seconds=ttl,
+            max_pending_age_seconds=max_age,
+            presented_at=cls._parse_iso_optional(data.get("presented_at")),
+            created_at=cls._parse_iso_optional(data.get("created_at")),
+            expires_at=cls._parse_iso_optional(data.get("expires_at")),
+            is_persisted=True,
         )
-        if "created_at" in d and d["created_at"]:
-            try:
-                obj.created_at = datetime.fromisoformat(d["created_at"])
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
-        if "expires_at" in d and d["expires_at"]:
-            try:
-                obj.expires_at = datetime.fromisoformat(d["expires_at"])
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
         return obj
+
+
+def resolve_pending_ttl_seconds(pending: Any, *, default: int = PendingAction.DEFAULT_TIMEOUT_SECONDS) -> int:
+    """Safely extract positive integer confirmation TTL from a PendingAction or test stub."""
+    raw_ttl = getattr(pending, "ttl_seconds", None)
+    if isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl > 0:
+        return int(raw_ttl)
+    return int(default)
+
+
+async def mark_and_collect_pending_actions(
+    agent: Any,
+    primary_pending: Any,
+    *,
+    default_ttl: int = PendingAction.DEFAULT_TIMEOUT_SECONDS,
+) -> list[tuple[Any, int]]:
+    """Collect turn pending actions (primary + queued extras), start presentation TTLs, and return (item, ttl) pairs."""
+    items: list[Any] = [primary_pending] if primary_pending else []
+    extra_fn = getattr(agent, "pop_extra_pending_actions", None)
+    if callable(extra_fn):
+        extra_items = extra_fn()
+        if isinstance(extra_items, (list, tuple)):
+            items.extend(extra_items)
+
+    mark_fn = getattr(agent, "mark_pending_presented", None)
+    prepared: list[tuple[Any, int]] = []
+    for item in items:
+        item_aid = getattr(item, "action_id", None)
+        if isinstance(item_aid, str) and item_aid and callable(mark_fn) and getattr(item, "presented_at", None) is None:
+            mark_res = mark_fn(item_aid)
+            if asyncio.iscoroutine(mark_res):
+                await mark_res
+        prepared.append((item, resolve_pending_ttl_seconds(item, default=default_ttl)))
+    return prepared

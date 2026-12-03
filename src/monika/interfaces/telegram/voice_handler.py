@@ -206,18 +206,21 @@ class VoiceHandler:
                         except Exception as e:
                             logger.warning(f"[VoiceHandler] Failed sending chart photo: {e}")
 
-                if pending:
-                    keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
+                from monika.application.agent.chat.pending_actions import mark_and_collect_pending_actions
+
+                for item, ttl_sec in await mark_and_collect_pending_actions(agent, pending):
+                    keyboard = CommandRouter.build_confirm_keyboard(item.action_id)
                     sent_msg = await update.message.reply_text(
                         sanitize_telegram_html(
-                            f"<b>● AI ACTION PROPOSAL</b>\n\n{html.escape(str(pending.description or ''))}\n\n<i>Expires in 90 seconds.</i>"
+                            f"<b>● AI ACTION PROPOSAL</b>\n\n{html.escape(str(item.description or ''))}\n\n"
+                            f"<i>Expires in {ttl_sec} seconds.</i>"
                         ),
                         parse_mode=ParseMode.HTML,
                         reply_markup=keyboard,
                     )
                     if self.bot and hasattr(self.bot, "_monitor_pending_expiry") and sent_msg:
                         task = asyncio.create_task(
-                            self.bot._monitor_pending_expiry(sent_msg, pending.action_id, agent, timeout=90.0)
+                            self.bot._monitor_pending_expiry(sent_msg, item.action_id, agent, timeout=float(ttl_sec))
                         )
                         track_task(self.bot, task)
             elif self.bot and hasattr(self.bot, "_handle_chat"):

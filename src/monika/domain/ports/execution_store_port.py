@@ -86,6 +86,9 @@ class PositionRecordView(Protocol):
     sl: Optional[float]
     tp: Optional[float]
     pnl: Optional[float]
+    exit_price: Optional[float]
+    exit_reason: Optional[str]
+    accounting_status: Optional[str]
     status: str
     is_paper: bool
     opened_at: Optional[datetime]

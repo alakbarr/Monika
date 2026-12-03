@@ -222,7 +222,11 @@ class TurnToolRoundCoordinator:
 
         # 3. Partition Read vs Mutation
         def _is_mutation_tool(name: str) -> bool:
+            from monika.core.security.tool_classification import AUDITED_PARALLEL_SAFE_READ_TOOLS
+
             lower = name.lower()
+            if lower in AUDITED_PARALLEL_SAFE_READ_TOOLS:
+                return False
             mutation_verbs = (
                 "execute",
                 "cancel",

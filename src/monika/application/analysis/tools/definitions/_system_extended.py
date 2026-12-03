@@ -296,10 +296,63 @@ COMPILE_MQL5_EA_TOOL = _tool(
 
 GET_MT5_BROKER_LOGS_TOOL = _tool(
     name="get_mt5_broker_logs",
-    description="Read recent log entries from the MetaTrader 5 broker terminal text logs in the MT5 data directory.",
+    description="Read and search daily text logs from both MetaTrader 5 terminal Logs/ and MQL5/Logs/ (EA execution logs) across all detected terminal/portable data directories.",
     properties={
-        "lines": {"type": "integer", "description": "Number of recent lines to read (default 20)."},
-        "date": {"type": "string", "description": "Optional log date in YYYYMMDD format (defaults to current date)."},
+        "lines": {
+            "type": "integer",
+            "description": "Number of recent matching lines to return (default 100, max 1000).",
+        },
+        "date": {
+            "type": "string",
+            "description": "Optional log date in YYYYMMDD format (defaults to local/UTC current date).",
+        },
+        "source": {
+            "type": "string",
+            "enum": ["all", "terminal", "ea"],
+            "description": "Log directory scope: 'terminal', 'ea' (MQL5/Logs), or 'all'. Default: 'all'.",
+        },
+        "pattern": {"type": "string", "description": "Optional case-insensitive text filter across log lines."},
+        "symbol": {"type": "string", "description": "Optional symbol filter (e.g. 'BTCUSD')."},
+        "ticket": {"type": "integer", "description": "Optional MT5 ticket number filter (e.g. 2097919498)."},
+    },
+    required=[],
+)
+
+
+GET_MT5_DEAL_HISTORY_TOOL = _tool(
+    name="get_mt5_deal_history",
+    description="Read executed deal history (entry/exit prices, volume, profit, swap, commission, closing reason, magic, comment) directly from MetaTrader 5 terminal.",
+    properties={
+        "days_back": {
+            "type": "integer",
+            "description": "Lookback window in days when date_from is omitted (default 30).",
+        },
+        "date_from": {"type": "string", "description": "Optional ISO-8601 start timestamp (UTC)."},
+        "date_to": {"type": "string", "description": "Optional ISO-8601 end timestamp (UTC)."},
+        "symbol": {"type": "string", "description": "Optional symbol filter (e.g. 'BTCUSD', 'XAUUSD')."},
+        "ticket": {"type": "integer", "description": "Optional position, order, or deal ticket ID."},
+        "limit": {"type": "integer", "description": "Maximum number of deals to return inline (default 100, max 500)."},
+    },
+    required=[],
+)
+
+
+GET_MT5_ORDER_HISTORY_TOOL = _tool(
+    name="get_mt5_order_history",
+    description="Read historical order records (filled, canceled, expired orders with setup/done times and state) directly from MetaTrader 5 terminal.",
+    properties={
+        "days_back": {
+            "type": "integer",
+            "description": "Lookback window in days when date_from is omitted (default 30).",
+        },
+        "date_from": {"type": "string", "description": "Optional ISO-8601 start timestamp (UTC)."},
+        "date_to": {"type": "string", "description": "Optional ISO-8601 end timestamp (UTC)."},
+        "symbol": {"type": "string", "description": "Optional symbol filter (e.g. 'BTCUSD')."},
+        "ticket": {"type": "integer", "description": "Optional order or position ticket ID."},
+        "limit": {
+            "type": "integer",
+            "description": "Maximum number of orders to return inline (default 100, max 500).",
+        },
     },
     required=[],
 )
@@ -497,6 +550,8 @@ __all__ = [
     "GET_GRADUATION_STATUS_TOOL",
     "GET_LATENCY_BREAKDOWN",
     "GET_MT5_BROKER_LOGS_TOOL",
+    "GET_MT5_DEAL_HISTORY_TOOL",
+    "GET_MT5_ORDER_HISTORY_TOOL",
     "GET_MT5_TERMINAL_INFO_TOOL",
     "GET_SERVER_TELEMETRY",
     "LIST_SAVED_SCRIPTS",

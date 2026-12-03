@@ -198,6 +198,34 @@ class ToolTradeIntelStorePort(Protocol):
         """Return `(total_pnl, total_trades, win_trades)` for closed positions since `closed_since`."""
         ...
 
+    async def count_unreconciled_closed_positions(
+        self,
+        *,
+        tx: object,
+        is_paper: bool,
+        closed_since: datetime,
+    ) -> int:
+        """Return count of closed positions missing verified PnL since `closed_since`."""
+        ...
+
+    async def list_trade_outcomes_by_position_ids(
+        self,
+        *,
+        tx: object,
+        position_ids: Sequence[int],
+    ) -> list[object]:
+        """Return TradeOutcome records matching any of `position_ids`."""
+        ...
+
+    async def list_paper_positions_by_analysis_ids(
+        self,
+        *,
+        tx: object,
+        analysis_ids: Sequence[int],
+    ) -> list[object]:
+        """Return paper Position records matching any of `analysis_ids`."""
+        ...
+
     async def list_forward_ohlcv_bars(
         self,
         *,

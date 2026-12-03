@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from monika.core.security.http_auth import ROLE_HIERARCHY, Role, resolve_client_locality, resolve_role
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.session_keys import SessionSource, build_session_key
-from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
+from monika.core.streaming.streaming_lease import get_stream_lease_coordinator, keepalive_stream_lease
 from monika.interfaces.gateway.agent_runtime import (
     AVAILABLE_MODELS,
     GatewayAgentRuntime,
@@ -212,15 +212,17 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 
         async with get_stream_lease_coordinator().acquire_lease(
             session_id, owner=f"gateway_api:{role.value}", timeout_sec=10.0, duration_sec=180.0
-        ):
-            response_text = await execute_query(session_id, clean_user_msg, metadata)
+        ) as stream_lease:
+            async with keepalive_stream_lease(stream_lease, interval_sec=30.0):
+                response_text = await execute_query(session_id, clean_user_msg, metadata)
         chunks = [w + " " for w in response_text.split(" ")]
         return StreamingResponse(_generate_stream_chunks(req_id, req.model, chunks), media_type="text/event-stream")
 
     async with get_stream_lease_coordinator().acquire_lease(
         session_id, owner=f"gateway_api:{role.value}", timeout_sec=10.0, duration_sec=180.0
-    ):
-        response_text = await execute_query(session_id, clean_user_msg, metadata)
+    ) as stream_lease:
+        async with keepalive_stream_lease(stream_lease, interval_sec=30.0):
+            response_text = await execute_query(session_id, clean_user_msg, metadata)
     usage_out = metadata.get("_usage_out") if isinstance(metadata.get("_usage_out"), dict) else None
     if usage_out and (usage_out.get("prompt_tokens", 0) > 0 or usage_out.get("completion_tokens", 0) > 0):
         usage_payload: Dict[str, Any] = {

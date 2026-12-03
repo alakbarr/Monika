@@ -215,3 +215,34 @@ _GLOBAL_LEASE_COORDINATOR = StreamWriterLeaseCoordinator()
 def get_stream_lease_coordinator() -> StreamWriterLeaseCoordinator:
     """Returns the process-wide StreamWriterLeaseCoordinator singleton."""
     return _GLOBAL_LEASE_COORDINATOR
+
+
+@asynccontextmanager
+async def keepalive_stream_lease(
+    handle: StreamWriterLeaseHandle | None,
+    *,
+    interval_sec: float = 20.0,
+) -> AsyncIterator[None]:
+    """Periodically refresh a stream writer lease while a long multi-tool turn executes."""
+    if handle is None or not isinstance(getattr(handle, "is_valid", None), bool):
+        yield
+        return
+
+    step = max(0.05, float(interval_sec))
+
+    async def _pulse() -> None:
+        while handle.is_valid:
+            await asyncio.sleep(step)
+            if handle.is_valid:
+                handle.heartbeat()
+
+    task = asyncio.create_task(_pulse())
+    try:
+        yield
+    finally:
+        if not task.done():
+            task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            logger.debug("Stream lease keepalive pulse cancelled cleanly.")

@@ -227,3 +227,37 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
             "leverage": 0.0,
             "error": "Gateway unavailable",
         }
+
+    async def get_deal_history(
+        self,
+        ticket: Optional[int] = None,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> List[dict]:
+        _ = as_dicts
+        try:
+            headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
+            params: dict[str, Any] = {}
+            if ticket is not None:
+                params["ticket"] = ticket
+            if symbol:
+                params["symbol"] = symbol
+            if date_from is not None:
+                params["date_from"] = date_from.isoformat() if hasattr(date_from, "isoformat") else str(date_from)
+            if date_to is not None:
+                params["date_to"] = date_to.isoformat() if hasattr(date_to, "isoformat") else str(date_to)
+            session = await self._get_session()
+            async with session.get(
+                f"{self.gateway_url}/deals",
+                headers=headers,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    return list(data) if isinstance(data, list) else []
+        except Exception as e:
+            logger.warning(f"[MT5RemoteGatewayAdapter] get_deal_history failed: {e}")
+        return []

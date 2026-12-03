@@ -209,13 +209,23 @@ class TrailingStopManager:
             close_ok = True
 
         if close_ok and getattr(pos, "is_paper", False):
-            from monika.domain.risk.position_math import validated_stop_distance
+            from monika.core.config.settings import get_paper_trading_config
+            from monika.domain.risk.position_math import (
+                compute_paper_position_pnl_usd,
+                validated_stop_distance,
+            )
+            from monika.domain.risk.position_sizing import get_instrument_spec
 
             now_utc = clock.now()
             if now_utc.tzinfo is None:
                 now_utc = now_utc.replace(tzinfo=timezone.utc)
             pos.status = "closed"
             pos.closed_at = now_utc
+            if hasattr(pos, "exit_price"):
+                pos.exit_price = float(exit_price)
+            if hasattr(pos, "exit_reason"):
+                pos.exit_reason = reason[:50]
+            computed_pnl_pct: Optional[float] = None
             if pos.analysis_id:
                 pt: Any = await _trade_store().get_open_paper_trade_by_analysis(
                     analysis_id=int(pos.analysis_id),
@@ -231,7 +241,8 @@ class TrailingStopManager:
                             if pt.direction == "buy"
                             else float(pt.entry_price) - float(exit_price)
                         )
-                        pt.pnl_pct = round((move / sl_dist) * float(risk_pct), 4)
+                        computed_pnl_pct = round((move / sl_dist) * float(risk_pct), 4)
+                        pt.pnl_pct = computed_pnl_pct
                         pt.accounting_status = "ok"
                     else:
                         pt.pnl_pct = None
@@ -240,6 +251,25 @@ class TrailingStopManager:
                     pt.closed_at = now_utc
                     pt.exit_price = float(exit_price)
                     pt.exit_reason = reason[:100]
+            pt_cfg = get_paper_trading_config(getattr(self, "settings", None) or {})
+            init_bal = float(pt_cfg.get("initial_balance", 10000.0))
+            spec = get_instrument_spec(pos.symbol)
+            usd_pnl = compute_paper_position_pnl_usd(
+                direction=getattr(pos, "direction", "buy"),
+                entry_price=getattr(pos, "entry_price", None),
+                exit_price=float(exit_price),
+                volume=getattr(pos, "volume", None),
+                pip_size=spec.pip_size if spec else None,
+                pip_value_per_lot=spec.pip_value_per_lot if spec else None,
+                pnl_pct=computed_pnl_pct,
+                initial_balance=init_bal,
+            )
+            if usd_pnl is not None:
+                pos.pnl = usd_pnl
+                if hasattr(pos, "accounting_status"):
+                    pos.accounting_status = "ok"
+            elif hasattr(pos, "accounting_status"):
+                pos.accounting_status = "unreconciled_missing_deal"
             await session.commit()
         elif close_ok:
             await session.commit()

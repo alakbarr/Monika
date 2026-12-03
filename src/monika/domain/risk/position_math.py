@@ -8,9 +8,11 @@ account with it instead of falling back to a permissive default.
 
 from __future__ import annotations
 
+import logging
 import math
 from contextlib import nullcontext
-from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, DecimalException, localcontext
+from typing import Any
 
 from monika.domain.market.direction import try_normalize_direction
 
@@ -211,3 +213,117 @@ def compute_risk_anchored_pnl_pct(
     else:
         return None
     return round((move / sl_dist) * rp, 4)
+
+
+def map_mt5_deal_reason(reason_code: Any) -> str:
+    """Map MT5 ENUM_DEAL_REASON numeric code to canonical PaperTradeRecord/Position exit reason string."""
+    if isinstance(reason_code, str):
+        clean = reason_code.strip().lower()
+        if clean in ("sl_hit", "tp_hit", "ea_close", "broker_close"):
+            return clean
+    mapping = {
+        3: "ea_close",
+        4: "sl_hit",
+        5: "tp_hit",
+    }
+    try:
+        code = int(reason_code) if reason_code is not None and not isinstance(reason_code, bool) else -1
+    except TypeError, ValueError:
+        code = -1
+    return mapping.get(code, "broker_close")
+
+
+def summarize_mt5_close_deals(deals: Any) -> tuple[float | None, float | None, Any]:
+    """Extract `(total_profit_usd, exit_price, close_reason_code)` from MT5 deals safely."""
+    if not deals:
+        return None, None, None
+    profit_total = Decimal("0")
+    has_profit = False
+    exit_price: float | None = None
+    reason_code: Any = None
+    for deal in deals:
+        raw_profit = deal.get("profit") if isinstance(deal, dict) else getattr(deal, "profit", None)
+        if raw_profit is not None and not isinstance(raw_profit, bool):
+            try:
+                f_prof = float(raw_profit)
+                if math.isfinite(f_prof):
+                    profit_total += Decimal(str(f_prof))
+                    has_profit = True
+            except TypeError, ValueError, DecimalException:
+                logging.getLogger("monika.suppressed").debug("suppressed non-finite deal profit")
+        raw_price = deal.get("price") if isinstance(deal, dict) else getattr(deal, "price", None)
+        entry_flag = deal.get("entry") if isinstance(deal, dict) else getattr(deal, "entry", None)
+        if raw_price is not None and not isinstance(raw_price, bool):
+            try:
+                f_px = float(raw_price)
+                if math.isfinite(f_px) and f_px > 0.0 and (exit_price is None or entry_flag == 1):
+                    exit_price = f_px
+            except TypeError, ValueError:
+                logging.getLogger("monika.suppressed").debug("suppressed non-finite deal price")
+        raw_reason = deal.get("reason") if isinstance(deal, dict) else getattr(deal, "reason", None)
+        if raw_reason is not None and (reason_code is None or entry_flag == 1):
+            reason_code = raw_reason
+    rounded_profit: float | None = None
+    if has_profit:
+        f_sum = float(profit_total)
+        if math.isfinite(f_sum):
+            rounded_profit = round(f_sum, 2)
+    return rounded_profit, exit_price, reason_code
+
+
+def compute_paper_position_pnl_usd(
+    *,
+    direction: str,
+    entry_price: float | None,
+    exit_price: float | None,
+    volume: float | None,
+    pip_size: float | None = None,
+    pip_value_per_lot: float | None = None,
+    pnl_pct: float | None = None,
+    initial_balance: float | None = None,
+) -> float | None:
+    """Compute paper trade USD PnL deterministically via Decimal (fail closed -> None)."""
+    if (
+        pnl_pct is not None
+        and initial_balance is not None
+        and not isinstance(pnl_pct, bool)
+        and not isinstance(initial_balance, bool)
+    ):
+        try:
+            f_pct = float(pnl_pct)
+            f_bal = float(initial_balance)
+            if math.isfinite(f_pct) and math.isfinite(f_bal) and f_bal > 0.0:
+                usd = (Decimal(str(f_bal)) * Decimal(str(f_pct))) / Decimal("100")
+                f_usd = float(usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                if math.isfinite(f_usd):
+                    return f_usd
+        except TypeError, ValueError, DecimalException:
+            logging.getLogger("monika.suppressed").debug("suppressed non-finite paper pnl_pct")
+
+    if any(v is None or isinstance(v, bool) for v in (entry_price, exit_price, volume, pip_size, pip_value_per_lot)):
+        return None
+    normalized = try_normalize_direction(direction)
+    if normalized not in ("buy", "sell"):
+        return None
+    try:
+        assert entry_price is not None and exit_price is not None and volume is not None
+        assert pip_size is not None and pip_value_per_lot is not None
+        en = float(entry_price)
+        ex = float(exit_price)
+        vol = float(volume)
+        ps = float(pip_size)
+        pv = float(pip_value_per_lot)
+    except TypeError, ValueError:
+        return None
+    if not all(math.isfinite(v) and v > 0.0 for v in (en, ex, vol, ps, pv)):
+        return None
+    try:
+        d_move = Decimal(str(ex)) - Decimal(str(en))
+        if normalized == "sell":
+            d_move = -d_move
+        d_pips = d_move / Decimal(str(ps))
+        d_usd = d_pips * Decimal(str(vol)) * Decimal(str(pv))
+        f_out = float(d_usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        return f_out if math.isfinite(f_out) else None
+    except ValueError, DecimalException:
+        return None

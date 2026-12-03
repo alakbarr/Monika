@@ -125,6 +125,12 @@ class SecurityConfig(SubscriptableConfig):
     audit_logging: bool | None = True
 
 
+class HitlConfig(SubscriptableConfig):
+    pending_action_ttl_seconds: int = Field(default=300, ge=30, le=900)
+    pending_trade_ttl_seconds: int = Field(default=120, ge=30, le=300)
+    max_unpresented_age_seconds: int = Field(default=1800, ge=60, le=7200)
+
+
 class DatabaseBackupConfig(SubscriptableConfig):
     enabled: bool = True
     backup_dir: str = "backups"

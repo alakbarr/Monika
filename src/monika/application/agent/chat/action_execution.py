@@ -64,6 +64,11 @@ class ActionExecutionComponent(_ChatAgentBase):
                 if curr_price is None:
                     return f"[GAGAL] Order ditolak: Gagal mengambil harga pasar terkini untuk {symbol} dari broker."
 
+                if params.get("_entry_snapshot_missing"):
+                    return (
+                        "[GAGAL] Order ditolak: Tidak ada snapshot harga entry terverifikasi saat proposal dibuat. "
+                        "Silakan ajukan ulang proposal dengan harga pasar aktif."
+                    )
                 proposed_entry = params.get("entry_price")
                 if order_type == "market":
                     if proposed_entry is None:
@@ -107,7 +112,7 @@ class ActionExecutionComponent(_ChatAgentBase):
                 result = await svc.execute_analysis(
                     session,
                     analysis,
-                    account_equity=params.get("account_equity"),
+                    account_equity=None,
                 )
 
             if result.executed:

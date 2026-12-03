@@ -23,6 +23,7 @@ from monika.infrastructure.database.models import (
     Base,
     MarketChronicle,
     Order,
+    PaperTradeRecord,
     Position,
     TradeTrigger,
     UserJournalEntry,
@@ -224,6 +225,7 @@ class _ToolTradeIntelOpsComponent:
         filter_type: str,
         closed_at: datetime,
         is_paper: Optional[bool] = None,
+        exit_reason: str = "batch_close",
     ) -> int:
         session: Any = tx
         stmt = select(Position).where(Position.status == "open")
@@ -231,6 +233,7 @@ class _ToolTradeIntelOpsComponent:
             stmt = stmt.where(Position.is_paper.is_(bool(is_paper)))
         positions = (await session.execute(stmt)).scalars().all()
         closed_count = 0
+        closed_analysis_ids: list[int] = []
         for pos in positions:
             pnl = pos.pnl or 0.0
             should_close = False
@@ -243,7 +246,32 @@ class _ToolTradeIntelOpsComponent:
             if should_close:
                 pos.status = "closed"
                 pos.closed_at = closed_at
+                if hasattr(pos, "exit_reason"):
+                    pos.exit_reason = exit_reason[:50]
+                if hasattr(pos, "accounting_status"):
+                    pos.accounting_status = "ok" if pos.pnl is not None else "unreconciled_missing_deal"
+                if getattr(pos, "analysis_id", None) is not None:
+                    closed_analysis_ids.append(int(pos.analysis_id))
                 closed_count += 1
+        if closed_analysis_ids:
+            pt_rows = (
+                (
+                    await session.execute(
+                        select(PaperTradeRecord).where(
+                            PaperTradeRecord.analysis_id.in_(closed_analysis_ids),
+                            PaperTradeRecord.status == "open",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for pt in pt_rows:
+                pt.status = "closed"
+                pt.closed_at = closed_at
+                pt.exit_reason = exit_reason[:100]
+                if pt.pnl_pct is None:
+                    pt.accounting_status = "unreconciled_batch_close"
         await session.commit()
         return closed_count
 

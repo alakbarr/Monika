@@ -20,6 +20,11 @@ from monika.application.execution.service._emergency_kill_helpers import (
     is_db_lock_or_timeout as _is_db_lock_or_timeout,
     sync_kill_switch_db_audit,
 )
+from monika.application.execution.service._emergency_paper_close import (
+    apply_live_ticket_close_accounting,
+    apply_paper_close_accounting,
+    compute_paper_record_close_metrics,
+)
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import (
     ExecutionOrderStorePort,
@@ -27,7 +32,11 @@ from monika.domain.ports.execution_store_port import (
     PositionRecordView,
 )
 from monika.domain.ports.notification_port import NotificationPort
-from monika.domain.risk.position_math import quantize_volume_down
+from monika.domain.risk.position_math import (
+    compute_paper_position_pnl_usd,
+    quantize_volume_down,
+    summarize_mt5_close_deals,
+)
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
 from monika.domain.risk.risk_gate import RiskGate
 
@@ -178,24 +187,17 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                     db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
 
                     if db_pos and result.get("success"):
-                        is_partial = False
-                        if close_lots is not None and db_pos.volume and db_pos.volume > (float(close_lots) + 1e-4):
-                            is_partial = True
-                            rem_raw = float(Decimal(str(db_pos.volume)) - Decimal(str(close_lots)))
-                            spec = get_instrument_spec(db_pos.symbol)
-                            step = spec.lot_step if spec and spec.lot_step > 0 else 0.01
-                            min_v = spec.min_lot if spec and spec.min_lot > 0 else step
-                            max_v = max(min_v, float(db_pos.volume))
-                            db_pos.volume = (
-                                quantize_volume_down(rem_raw, step=step, min_vol=min_v, max_vol=max_v)
-                                if rem_raw >= min_v
-                                else 0.0
-                            )
-                            db_pos.pnl = (db_pos.pnl or 0.0) + (result.get("profit") or 0.0)
-                        else:
-                            db_pos.status = "closed"
-                            db_pos.closed_at = datetime.now(timezone.utc)
-                            db_pos.pnl = (db_pos.pnl or 0.0) + (result.get("profit") or 0.0)
+                        is_partial = await apply_live_ticket_close_accounting(
+                            db_pos=db_pos,
+                            ticket=ticket,
+                            result=result,
+                            close_lots=close_lots,
+                            reason=reason,
+                            mt5_client=getattr(self, "mt5", None),
+                            spec=get_instrument_spec(db_pos.symbol),
+                            summarize_deals_fn=summarize_mt5_close_deals,
+                            logger=logger,
+                        )
 
                         # Update risk state
                         if result.get("profit") is not None:
@@ -323,39 +325,36 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             )
             exit_price = last_close if last_close is not None else db_pos.entry_price
         now = clock.now()
-        is_partial = False
-        if volume is not None and db_pos.volume and db_pos.volume > (float(volume) + 1e-4):
-            is_partial = True
-            rem_raw = float(Decimal(str(db_pos.volume)) - Decimal(str(volume)))
-            spec = get_instrument_spec(db_pos.symbol)
-            step = spec.lot_step if spec and spec.lot_step > 0 else 0.01
-            min_v = spec.min_lot if spec and spec.min_lot > 0 else step
-            max_v = max(min_v, float(db_pos.volume))
-            db_pos.volume = (
-                quantize_volume_down(rem_raw, step=step, min_vol=min_v, max_vol=max_v) if rem_raw >= min_v else 0.0
-            )
-        else:
-            db_pos.status = "closed"
-            db_pos.closed_at = now
+        init_bal = float(
+            (self.settings or {}).get("trading", {}).get("paper_trading", {}).get("initial_balance", 0.0)
+            or (self.settings or {}).get("paper_trading", {}).get("initial_balance", 10000.0)
+        )
+        spec = get_instrument_spec(db_pos.symbol)
+        is_partial, computed_profit_usd = apply_paper_close_accounting(
+            db_pos=db_pos,
+            exit_price=exit_price,
+            requested_by=requested_by,
+            closed_at=now,
+            volume=volume,
+            spec=spec,
+        )
 
         closed_paper_id: Optional[int] = None
         if db_pos.analysis_id and not is_partial:
             paper = await sync_store.get_open_paper_trade_by_analysis(int(db_pos.analysis_id), tx=session)
             if paper:
                 closed_paper_id = getattr(paper, "id", None)
-                move = (exit_price - paper.entry_price) if (exit_price and paper.entry_price) else 0
-                if paper.direction == "sell":
-                    move = -move
-                init_sl = paper.initial_stop_loss or paper.stop_loss
-                eff_risk_pct = paper.initial_risk_pct or paper.risk_pct or 0.75
-                sl_dist = abs(paper.entry_price - init_sl) if (paper.entry_price and init_sl) else None
-                paper.pnl_pct = round(move / sl_dist * eff_risk_pct, 4) if sl_dist else 0.0
-                paper.status = "closed"
-                paper.closed_at = now
-                paper.exit_price = exit_price
-                paper.accounting_status = "ok" if sl_dist else "invalid_initial_stop"
-                paper.exit_reason = f"manual_{requested_by}"[:100]
-                paper.holding_hours = _compute_holding_hours(now, paper.opened_at)
+                holding_hrs = _compute_holding_hours(now, paper.opened_at)
+                computed_profit_usd = compute_paper_record_close_metrics(
+                    paper=paper,
+                    db_pos=db_pos,
+                    exit_price=exit_price,
+                    requested_by=requested_by,
+                    closed_at=now,
+                    holding_hours=holding_hrs,
+                    spec=spec,
+                    initial_balance=init_bal,
+                )
                 try:
                     from monika.application.analysis.memory.outcome_linker import OutcomeLinker
 
@@ -370,12 +369,29 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                 except Exception as e:
                     logger.debug(f"OutcomeLinker failed for paper manual-close: {e}")
 
+        if not is_partial:
+            if computed_profit_usd is None:
+                computed_profit_usd = compute_paper_position_pnl_usd(
+                    direction=db_pos.direction or "buy",
+                    entry_price=db_pos.entry_price,
+                    exit_price=exit_price,
+                    volume=db_pos.volume,
+                    pip_size=spec.pip_size if spec else None,
+                    pip_value_per_lot=spec.pip_value_per_lot if spec else None,
+                )
+            if computed_profit_usd is not None:
+                db_pos.pnl = (db_pos.pnl or 0.0) + computed_profit_usd
+                if hasattr(db_pos, "accounting_status"):
+                    db_pos.accounting_status = "ok"
+            elif hasattr(db_pos, "accounting_status"):
+                db_pos.accounting_status = "unreconciled_missing_deal"
+
         await order_store.commit_tx(tx=session)
         logger.info(f"[PAPER] Position {db_pos.id} ({db_pos.symbol}) closed via {requested_by}: {reason}")
         return {
             "success": True,
             "price": exit_price,
-            "profit": None,
+            "profit": computed_profit_usd,
             "error": None,
             "paper_record_id": closed_paper_id,
             "analysis_id": db_pos.analysis_id,

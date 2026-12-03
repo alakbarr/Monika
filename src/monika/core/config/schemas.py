@@ -17,6 +17,7 @@ from monika.core.config._schemas_platform import (
     BenchmarkTierConfig as BenchmarkTierConfig,
     BenchmarkConfig as BenchmarkConfig,
     SecurityConfig as SecurityConfig,
+    HitlConfig as HitlConfig,
     DatabaseBackupConfig as DatabaseBackupConfig,
     DatabaseConfig as DatabaseConfig,
     TelegramConfig as TelegramConfig,
@@ -138,6 +139,7 @@ class TradingAgentConfig(SubscriptableConfig):
     evals: EvalsConfig | None = None
     benchmark: BenchmarkConfig | None = None
     security: SecurityConfig | None = None
+    hitl: HitlConfig | None = None
     database: DatabaseConfig | None = None
     telegram: TelegramConfig | None = None
     guardian: GuardianConfig | None = None
@@ -213,6 +215,8 @@ class TradingAgentConfig(SubscriptableConfig):
             BenchmarkConfig.model_validate(self.benchmark)
         if self.security:
             SecurityConfig.model_validate(self.security)
+        if self.hitl:
+            HitlConfig.model_validate(self.hitl)
         if self.database:
             DatabaseConfig.model_validate(self.database)
         if self.telegram:

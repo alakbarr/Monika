@@ -15,8 +15,13 @@ from telegram import Message, Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
+from monika.application.agent.chat.pending_actions import (
+    mark_and_collect_pending_actions,
+    resolve_pending_ttl_seconds,
+)
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 from monika.core.streaming.session_keys import SessionSource, build_session_key
+from monika.core.streaming.streaming_lease import keepalive_stream_lease
 from monika.interfaces.telegram.command_router import CommandRouter
 from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, track_task
 from monika.interfaces.telegram.controllers.media_vision import (
@@ -124,8 +129,8 @@ class MediaController:
                 except Exception as e:
                     logger.warning(f"Failed sending document {filename} to user {user_id}: {e}")
 
-        if pending:
-            await bot._send_pending_confirmation(update, pending, agent)
+        for item, _ttl in await mark_and_collect_pending_actions(agent, pending):
+            await bot._send_pending_confirmation(update, item, agent)
 
     @staticmethod
     async def handle_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -219,16 +224,17 @@ class MediaController:
                     owner=f"tg:{user_id}",
                     timeout_sec=5.0,
                     duration_sec=120.0,
-                ):
-                    return await agent.handle(
-                        combined_msg,
-                        context=ctx,
-                        typing_callback=_typing_cb,
-                        status_callback=_status_cb,
-                        session_id=session_id,
-                        stream=is_streaming_enabled,
-                        update=update,
-                    )
+                ) as stream_lease:
+                    async with keepalive_stream_lease(stream_lease, interval_sec=20.0):
+                        return await agent.handle(
+                            combined_msg,
+                            context=ctx,
+                            typing_callback=_typing_cb,
+                            status_callback=_status_cb,
+                            session_id=session_id,
+                            stream=is_streaming_enabled,
+                            update=update,
+                        )
             return await agent.handle(
                 combined_msg,
                 context=ctx,
@@ -265,18 +271,32 @@ class MediaController:
     async def send_pending_confirmation(bot: Any, update: Any, pending: Any, agent: Any) -> None:
         if not update.message or not pending:
             return
+        item_aid = getattr(pending, "action_id", None)
+        mark_fn = getattr(agent, "mark_pending_presented", None)
+        if (
+            isinstance(item_aid, str)
+            and item_aid
+            and callable(mark_fn)
+            and getattr(pending, "presented_at", None) is None
+        ):
+            mark_res = mark_fn(item_aid)
+            if asyncio.iscoroutine(mark_res):
+                await mark_res
+        ttl_sec = resolve_pending_ttl_seconds(pending)
         keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
         prop_text = (
             "<b>AI Mengusulkan Tindakan:</b>\n\n"
             f"{html.escape(pending.description)}\n\n"
-            "<i>Berlaku selama 90 detik (hitung mundur otomatis).</i>"
+            f"<i>Berlaku selama {ttl_sec} detik (hitung mundur otomatis).</i>"
         )
         sent_prop = await update.message.reply_text(
             prop_text,
             parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
-        task = asyncio.create_task(bot._monitor_pending_expiry(sent_prop, pending.action_id, agent, timeout=90.0))
+        task = asyncio.create_task(
+            bot._monitor_pending_expiry(sent_prop, pending.action_id, agent, timeout=float(ttl_sec))
+        )
         track_task(bot, task)
 
     @staticmethod

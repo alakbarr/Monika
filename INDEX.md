@@ -8128,6 +8128,12 @@
 
 ### Folder: `src/monika/application/analysis/prefetch` <a id="folder-srcmonikaapplicationanalysisprefetch"></a>
 
+#### `council_macro_context.py` - *Shared Council 5-Pillar Macro & TimesFM Context Builder for Stage 1 Global Brief.*
+- **Path**: [`src/monika/application/analysis/prefetch/council_macro_context.py`](src/monika/application/analysis/prefetch/council_macro_context.py)
+- **Top-Level Functions**:
+  - `async build_council_macro_and_timesfm_context(session: Any, settings: Mapping[str, Any]) -> dict[str, Any]`: Compute 5-pillar deterministic macro regime telemetry and TimesFM forecasts.
+  - `format_council_macro_context_text(ctx: Mapping[str, Any]) -> str`: Format Council 5-pillar grounding and Institutional English brief directive for Stage 1 LLM.
+
 #### `digest_slice_generator.py` - *Digest Slice Generator: Rolling 2-hour window news digest synthesis.*
 - **Path**: [`src/monika/application/analysis/prefetch/digest_slice_generator.py`](src/monika/application/analysis/prefetch/digest_slice_generator.py)
 - **Classes**:
@@ -12806,6 +12812,17 @@
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`
 
+#### `macro_brief_scheduler.py` - *Decoupled 3x/Session Institutional Global Macro Fundamental Brief Scheduler.*
+- **Path**: [`src/monika/application/scheduler/macro_brief_scheduler.py`](src/monika/application/scheduler/macro_brief_scheduler.py)
+- **Classes**:
+  - `class MacroBriefScheduler`: Independent scheduler producing Institutional English Global Macro Briefs.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_active_mode() -> bool` - *Return True when Macro-Regime Council is active or decoupled briefs are explicitly enabled.*
+    - `async run_once() -> dict[str, Any]` - *Execute a single Global Macro Brief synthesis run under `_brief_lock`.*
+    - `async start() -> None` - *Start the session-aligned 3x/day wall-clock loop.*
+    - `async stop() -> None` - *Signal loop termination.*
+    - `async aclose() -> None` - *Async close alias for orchestrator shutdown lifecycle.*
+
 #### `macro_data_scheduler.py` - *Macro Data Scheduler: Worker independen untuk ingestion data makro & sentimen berkala.*
 - **Path**: [`src/monika/application/scheduler/macro_data_scheduler.py`](src/monika/application/scheduler/macro_data_scheduler.py)
 - **Classes**:
@@ -15812,6 +15829,13 @@
   - `async create_asset_analysis_entity(repo: Any, payload: Dict[str, Any]) -> Any`
   - `async get_paper_trade_by_analysis_id(repo: Any, analysis_id: int) -> Optional[Dict[str, Any]]`
   - `async log_prescreen_decision(repo: Any, symbol: str, decision: str, ...) -> None`
+
+#### `_dashboard_brief_queries.py` - *Extracted FundamentalBrief query and serialization helpers for ServiceDashboardQueryRepository.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_dashboard_brief_queries.py`](src/monika/infrastructure/database/repositories/_dashboard_brief_queries.py)
+- **Top-Level Functions**:
+  - `serialize_fundamental_brief(brief: FundamentalBrief) -> dict[str, object]`: Serialize a FundamentalBrief ORM entity including macro debate metadata.
+  - `async fetch_latest_brief(session: Any) -> Optional[dict[str, object]]`: Fetch the most recent FundamentalBrief row serialized for the dashboard.
+  - `async fetch_brief_history(session: Any) -> list[dict[str, object]]`: Fetch recent FundamentalBrief rows ordered newest-first.
 
 #### `_graph_repository_helpers.py` - *Query helper functions delegated to by `SqlAlchemyGraphRepository` (PR R3.5 Slice D2).*
 - **Path**: [`src/monika/infrastructure/database/repositories/_graph_repository_helpers.py`](src/monika/infrastructure/database/repositories/_graph_repository_helpers.py)

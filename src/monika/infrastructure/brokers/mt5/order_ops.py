@@ -5,7 +5,7 @@ Synchronous MT5 order and position manipulation primitives.
 import math
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from monika.domain.market.instrument_identity import canonical_symbol
@@ -13,6 +13,13 @@ from monika.domain.risk.evaluators.execution_checks import DEFAULT_SYMBOL_MAX_SP
 from monika.domain.risk.position_math import quantize_price, quantize_volume_down
 
 from .constants import _resolve_broker_symbol, logger
+from ._history_helpers import (
+    _DEAL_ENTRY_LABELS,
+    _DEAL_REASON_LABELS,
+    _normalize_mt5_deal_dict,
+    _normalize_mt5_order_dict,
+    _to_mt5_server_dt,
+)
 from .primitives import _calculate_dom_vwap, format_mt5_error
 
 _NONCE_RE = re.compile(r"m:[0-9a-fA-F]{8,16}")
@@ -643,27 +650,116 @@ def _cancel_order(ticket: Any) -> dict[str, Any]:
     }
 
 
-def _get_deal_history(ticket: Any) -> Any:
+def _get_deal_history(
+    ticket: Any = None,
+    symbol: Optional[str] = None,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    broker_utc_offset_seconds: int = 0,
+    as_dicts: bool = False,
+) -> Any:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
-    try:
-        ticket_id = int(str(ticket).strip())
-    except ValueError, TypeError:
-        logger.warning(f"Failed to parse ticket: {ticket!r}")
-        ticket_id = 0
-    deals = mt5.history_deals_get(position=ticket_id)
-    return deals if deals else []
+    offset_s = int(broker_utc_offset_seconds or 0)
+    deals: Any = None
+    ticket_id = 0
+    if ticket is not None:
+        try:
+            ticket_id = int(str(ticket).strip())
+        except ValueError, TypeError:
+            logger.warning(f"Failed to parse ticket: {ticket!r}")
+            ticket_id = 0
+        if ticket_id > 0:
+            deals = mt5.history_deals_get(position=ticket_id)
+            if not deals:
+                deals = mt5.history_deals_get(ticket=ticket_id)
+
+    if (not deals) and (ticket is None or date_from is not None or date_to is not None or symbol is not None):
+        now_utc = datetime.now(timezone.utc)
+        dt_from = _to_mt5_server_dt(date_from or (now_utc - timedelta(days=30)), offset_s)
+        dt_to = _to_mt5_server_dt(date_to or (now_utc + timedelta(minutes=5)), offset_s)
+        resolved = _resolve_broker_symbol(symbol) if symbol else None
+        if resolved:
+            deals = mt5.history_deals_get(dt_from, dt_to, group=resolved)
+            if not deals:
+                deals = mt5.history_deals_get(dt_from, dt_to)
+        else:
+            deals = mt5.history_deals_get(dt_from, dt_to)
+        if deals and (resolved or ticket_id > 0):
+            sym_canon = canonical_symbol(symbol) if symbol else ""
+            filtered = []
+            for d in deals:
+                d_sym = d.get("symbol", "") if isinstance(d, dict) else getattr(d, "symbol", "")
+                d_pos = d.get("position_id", None) if isinstance(d, dict) else getattr(d, "position_id", None)
+                d_ord = d.get("order", None) if isinstance(d, dict) else getattr(d, "order", None)
+                d_tkt = d.get("ticket", None) if isinstance(d, dict) else getattr(d, "ticket", None)
+                if sym_canon and d_sym and canonical_symbol(str(d_sym)) != sym_canon:
+                    continue
+                if ticket_id > 0 and ticket_id not in (d_pos, d_ord, d_tkt):
+                    continue
+                filtered.append(d)
+            deals = filtered
+
+    if not deals:
+        return []
+    if as_dicts:
+        return [_normalize_mt5_deal_dict(d, offset_s) for d in deals]
+    return deals
 
 
-def _get_order_history(ticket: Any) -> Any:
+def _get_order_history(
+    ticket: Any = None,
+    symbol: Optional[str] = None,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    broker_utc_offset_seconds: int = 0,
+    as_dicts: bool = False,
+) -> Any:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
-    try:
-        ticket_id = int(str(ticket).strip())
-    except ValueError, TypeError:
-        logger.warning(f"Failed to parse ticket: {ticket!r}")
-        ticket_id = 0
-    orders = mt5.history_orders_get(ticket=ticket_id)
-    return orders if orders else []
+    offset_s = int(broker_utc_offset_seconds or 0)
+    orders: Any = None
+    ticket_id = 0
+    if ticket is not None:
+        try:
+            ticket_id = int(str(ticket).strip())
+        except ValueError, TypeError:
+            logger.warning(f"Failed to parse ticket: {ticket!r}")
+            ticket_id = 0
+        if ticket_id > 0:
+            orders = mt5.history_orders_get(ticket=ticket_id)
+            if not orders:
+                orders = mt5.history_orders_get(position=ticket_id)
+
+    if (not orders) and (ticket is None or date_from is not None or date_to is not None or symbol is not None):
+        now_utc = datetime.now(timezone.utc)
+        dt_from = _to_mt5_server_dt(date_from or (now_utc - timedelta(days=30)), offset_s)
+        dt_to = _to_mt5_server_dt(date_to or (now_utc + timedelta(minutes=5)), offset_s)
+        resolved = _resolve_broker_symbol(symbol) if symbol else None
+        if resolved:
+            orders = mt5.history_orders_get(dt_from, dt_to, group=resolved)
+            if not orders:
+                orders = mt5.history_orders_get(dt_from, dt_to)
+        else:
+            orders = mt5.history_orders_get(dt_from, dt_to)
+        if orders and (resolved or ticket_id > 0):
+            sym_canon = canonical_symbol(symbol) if symbol else ""
+            filtered = []
+            for o in orders:
+                o_sym = o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", "")
+                o_pos = o.get("position_id", None) if isinstance(o, dict) else getattr(o, "position_id", None)
+                o_tkt = o.get("ticket", None) if isinstance(o, dict) else getattr(o, "ticket", None)
+                if sym_canon and o_sym and canonical_symbol(str(o_sym)) != sym_canon:
+                    continue
+                if ticket_id > 0 and ticket_id not in (o_pos, o_tkt):
+                    continue
+                filtered.append(o)
+            orders = filtered
+
+    if not orders:
+        return []
+    if as_dicts:
+        return [_normalize_mt5_order_dict(o, offset_s) for o in orders]
+    return orders

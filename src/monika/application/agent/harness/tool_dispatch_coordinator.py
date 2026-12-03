@@ -662,6 +662,13 @@ class ToolDispatchCoordinator:
             stall_verdict = ToolOutcomeProcessor.evaluate_stall_and_completion(harness, ctx, outcomes, mandatory_tool)
             if stall_verdict is not None:
                 return ToolBatchDispatchResult(*stall_verdict)
+            if ctx.merged_guard_ctx.get("interactive_chat") is True and cls._outcomes_have_pending_approval(outcomes):
+                ctx.phase_latencies[f"turn_{ctx.turns}_tools"] = time.monotonic() - tool_start_time
+                ctx.active_surface.append_event(
+                    event_type="turn/end",
+                    metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "pending_operator_approval"},
+                )
+                return ToolBatchDispatchResult("break", None, "pending_operator_approval", bool(ctx.final_text))
         except asyncio.CancelledError:
             ToolOutcomeProcessor.synthesize_recovery_results(ctx.active_surface, recovery, aborted=True)
             ctx.active_surface.append_event(
@@ -681,6 +688,23 @@ class ToolDispatchCoordinator:
         ctx.phase_latencies[f"turn_{ctx.turns}_tools"] = time.monotonic() - tool_start_time
         ctx.active_surface.append_event(event_type="turn/end", metadata={"turn": ctx.turns, "status": "continue"})
         return ToolBatchDispatchResult("next", None, "completed", False)
+
+    @staticmethod
+    def _outcomes_have_pending_approval(outcomes: List[ToolCallOutcome]) -> bool:
+        """Return True when any successful tool outcome yielded for interactive operator HITL confirmation."""
+        for outcome in outcomes:
+            if outcome.is_error:
+                continue
+            raw = outcome.content
+            if not isinstance(raw, str) or "pending_operator_approval" not in raw:
+                continue
+            try:
+                parsed = json.loads(raw)
+            except ValueError, TypeError:
+                return True
+            if isinstance(parsed, dict) and parsed.get("status") == "pending_operator_approval":
+                return True
+        return False
 
 
 __all__ = ["ToolBatchDispatchResult", "ToolDispatchCoordinator", "redact_sensitive_text"]

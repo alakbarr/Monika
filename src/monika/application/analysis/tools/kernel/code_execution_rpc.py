@@ -69,6 +69,16 @@ DEFAULT_SANDBOX_TOOLS = frozenset(
         "read_database_records",
         "web_search",
         "list_active_intelligence",
+        "get_trade_history",
+        "get_trade_details",
+        "get_open_positions",
+        "get_account_info",
+        "get_pending_orders",
+        "get_broker_expenses_summary",
+        "get_mt5_terminal_info",
+        "get_mt5_broker_logs",
+        "get_mt5_deal_history",
+        "get_mt5_order_history",
     }
 )
 

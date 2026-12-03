@@ -290,6 +290,54 @@ class MT5LiveAdapter(BrokerAdapter):
             logger.error(f"[MT5LiveAdapter] get_orders failed: {e}")
             return []
 
+    async def get_deal_history(
+        self,
+        ticket: Optional[int] = None,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> List[dict]:
+        if self.dry_run:
+            return []
+        try:
+            if hasattr(self.mt5, "get_deal_history"):
+                return await self.mt5.get_deal_history(
+                    ticket=ticket,
+                    symbol=symbol,
+                    date_from=date_from,
+                    date_to=date_to,
+                    as_dicts=as_dicts,
+                )
+            return []
+        except Exception as e:
+            logger.error(f"[MT5LiveAdapter] get_deal_history failed: {e}")
+            return []
+
+    async def get_order_history(
+        self,
+        ticket: Optional[int] = None,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> List[dict]:
+        if self.dry_run:
+            return []
+        try:
+            if hasattr(self.mt5, "get_order_history"):
+                return await self.mt5.get_order_history(
+                    ticket=ticket,
+                    symbol=symbol,
+                    date_from=date_from,
+                    date_to=date_to,
+                    as_dicts=as_dicts,
+                )
+            return []
+        except Exception as e:
+            logger.error(f"[MT5LiveAdapter] get_order_history failed: {e}")
+            return []
+
     async def get_open_positions(self, symbol: Optional[str] = None) -> List[dict]:
         try:
             return await self.mt5.get_open_positions(symbol)

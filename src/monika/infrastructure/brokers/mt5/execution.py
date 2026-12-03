@@ -407,20 +407,40 @@ class MT5ExecutionComponent(MT5ClientBase):
         symbol: Optional[str] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
+        as_dicts: bool = False,
     ) -> list[dict[str, Any]]:
-        """Ambil riwayat order dari MT5 berdasarkan ticket."""
+        """Ambil riwayat order dari MT5 berdasarkan ticket, symbol, dan/atau rentang tanggal."""
         if not await self.ensure_connected():
             return []
-        if ticket is None:
+        has_range_or_symbol = symbol is not None or date_from is not None or date_to is not None
+        if ticket is None and not has_range_or_symbol:
             return []
-        try:
-            ticket_id = int(str(ticket).strip())
-        except ValueError, TypeError:
-            logger.warning(f"Failed to parse ticket: {ticket!r}")
-            ticket_id = 0
-        if ticket_id == 0:
-            return []
-        return await self._run(_get_order_history, ticket_id, priority=PRIORITY_STANDARD) or []
+        ticket_id: Optional[int] = None
+        if ticket is not None:
+            try:
+                parsed = int(str(ticket).strip())
+                ticket_id = parsed if parsed != 0 else 0
+            except ValueError, TypeError:
+                logger.warning(f"Failed to parse ticket: {ticket!r}")
+                ticket_id = 0
+            if ticket_id == 0 and not has_range_or_symbol:
+                return []
+        if not has_range_or_symbol and not as_dicts and ticket_id is not None:
+            return await self._run(_get_order_history, ticket_id, priority=PRIORITY_STANDARD) or []
+        offset_s = await self._safe_broker_offset()
+        return (
+            await self._run(
+                _get_order_history,
+                ticket_id,
+                symbol,
+                date_from,
+                date_to,
+                offset_s,
+                as_dicts,
+                priority=PRIORITY_STANDARD,
+            )
+            or []
+        )
 
     async def get_deal_history(
         self,
@@ -429,21 +449,41 @@ class MT5ExecutionComponent(MT5ClientBase):
         symbol: Optional[str] = None,
         date_from: Optional[datetime] = None,
         date_to: Optional[datetime] = None,
+        as_dicts: bool = False,
     ) -> list[dict[str, Any]]:
-        """Ambil riwayat deal dari MT5 berdasarkan ticket posisi atau order."""
+        """Ambil riwayat deal dari MT5 berdasarkan ticket posisi/order, symbol, atau rentang tanggal."""
         if not await self.ensure_connected():
             return []
         target_ticket = position if position is not None else ticket
-        if target_ticket is None:
+        has_range_or_symbol = symbol is not None or date_from is not None or date_to is not None
+        if target_ticket is None and not has_range_or_symbol:
             return []
-        try:
-            ticket_id = int(str(target_ticket).strip())
-        except ValueError, TypeError:
-            logger.warning(f"Failed to parse ticket: {target_ticket!r}")
-            ticket_id = 0
-        if ticket_id == 0:
-            return []
-        return await self._run(_get_deal_history, ticket_id, priority=PRIORITY_STANDARD) or []
+        ticket_id: Optional[int] = None
+        if target_ticket is not None:
+            try:
+                parsed = int(str(target_ticket).strip())
+                ticket_id = parsed if parsed != 0 else 0
+            except ValueError, TypeError:
+                logger.warning(f"Failed to parse ticket: {target_ticket!r}")
+                ticket_id = 0
+            if ticket_id == 0 and not has_range_or_symbol:
+                return []
+        if not has_range_or_symbol and not as_dicts and ticket_id is not None:
+            return await self._run(_get_deal_history, ticket_id, priority=PRIORITY_STANDARD) or []
+        offset_s = await self._safe_broker_offset()
+        return (
+            await self._run(
+                _get_deal_history,
+                ticket_id,
+                symbol,
+                date_from,
+                date_to,
+                offset_s,
+                as_dicts,
+                priority=PRIORITY_STANDARD,
+            )
+            or []
+        )
 
     async def close_all_positions(
         self,
@@ -584,6 +624,24 @@ class MT5ExecutionComponent(MT5ClientBase):
                     if mt5_vol == 0:
                         existing.status = "closed"
                         existing.closed_at = datetime.now(timezone.utc)
+                        zero_deals = await self._run(_get_deal_history, existing.mt5_ticket)
+                        if zero_deals:
+                            from monika.domain.risk.position_math import (
+                                map_mt5_deal_reason,
+                                summarize_mt5_close_deals,
+                            )
+
+                            z_prof, z_px, z_reason = summarize_mt5_close_deals(zero_deals)
+                            if z_prof is not None:
+                                existing.pnl = z_prof
+                                existing.accounting_status = "ok"
+                            else:
+                                existing.accounting_status = "unreconciled_missing_deal"
+                            if z_px is not None:
+                                existing.exit_price = z_px
+                            existing.exit_reason = map_mt5_deal_reason(z_reason)
+                        else:
+                            existing.accounting_status = "unreconciled_missing_deal"
 
         # Mark DB-open positions that are no longer on MT5 as closed
         db_open = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
@@ -595,13 +653,53 @@ class MT5ExecutionComponent(MT5ClientBase):
                 db_pos.status = "closed"
                 db_pos.closed_at = datetime.now(timezone.utc)
 
-                # Fetch deal history to get PnL and close reason
+                # Fetch deal history to get PnL and close reason (with wide-window fallback when live)
                 deals = await self._run(_get_deal_history, db_pos.mt5_ticket)
+                if not deals and getattr(db_pos, "symbol", None):
+                    try:
+                        from datetime import timedelta
+
+                        open_ref = getattr(db_pos, "opened_at", None) or db_pos.closed_at
+                        since_dt = open_ref - timedelta(days=1) if open_ref is not None else None
+                        all_sym_deals = await self.get_deal_history(
+                            symbol=db_pos.symbol,
+                            date_from=since_dt,
+                            date_to=db_pos.closed_at + timedelta(hours=1) if db_pos.closed_at else None,
+                        )
+                        deals = [
+                            d
+                            for d in (all_sym_deals or [])
+                            if getattr(d, "position_id", None) == db_pos.mt5_ticket
+                            or getattr(d, "order", None) == db_pos.mt5_ticket
+                            or (
+                                isinstance(d, dict)
+                                and (d.get("position_id") == db_pos.mt5_ticket or d.get("order") == db_pos.mt5_ticket)
+                            )
+                        ]
+                    except TypeError as err:
+                        logger.debug(f"MT5 deal wide-window fallback skipped: {err}")
                 if deals:
-                    close_deal = deals[-1]
-                    db_pos.pnl = sum(getattr(d, "profit", 0.0) for d in deals)
-                    setattr(db_pos, "_mt5_close_reason", getattr(close_deal, "reason", None))
-                    setattr(db_pos, "_mt5_exit_price", getattr(close_deal, "price", None))
+                    from monika.domain.risk.position_math import (
+                        map_mt5_deal_reason,
+                        summarize_mt5_close_deals,
+                    )
+
+                    d_prof, d_px, d_reason = summarize_mt5_close_deals(deals)
+                    if d_prof is not None:
+                        db_pos.pnl = d_prof
+                        if hasattr(db_pos, "accounting_status"):
+                            db_pos.accounting_status = "ok"
+                    elif hasattr(db_pos, "accounting_status"):
+                        db_pos.accounting_status = "unreconciled_missing_deal"
+                    setattr(db_pos, "_mt5_close_reason", d_reason)
+                    if d_px is not None:
+                        setattr(db_pos, "_mt5_exit_price", d_px)
+                        if hasattr(db_pos, "exit_price"):
+                            db_pos.exit_price = d_px
+                    if hasattr(db_pos, "exit_reason"):
+                        db_pos.exit_reason = map_mt5_deal_reason(d_reason)
+                elif hasattr(db_pos, "accounting_status"):
+                    db_pos.accounting_status = "unreconciled_missing_deal"
                 # Sync matching PaperTradeRecord to track demo performance statistics
                 if db_pos.analysis_id:
                     try:
@@ -618,45 +716,43 @@ class MT5ExecutionComponent(MT5ClientBase):
                         if pt_record:
                             pt_record.status = "closed"
                             pt_record.closed_at = db_pos.closed_at
-                            exit_px = getattr(db_pos, "_mt5_exit_price", None)
+                            exit_px = getattr(db_pos, "_mt5_exit_price", None) or getattr(db_pos, "exit_price", None)
                             if exit_px is not None:
                                 pt_record.exit_price = float(exit_px)
                             reason_code = getattr(db_pos, "_mt5_close_reason", None)
-                            # ENUM_DEAL_REASON: 3=DEAL_REASON_EXPERT, 4=DEAL_REASON_SL, 5=DEAL_REASON_TP, 6=DEAL_REASON_SO
-                            reason_str = (
-                                "sl_hit"
-                                if reason_code == 4
-                                else (
-                                    "tp_hit"
-                                    if reason_code == 5
-                                    else ("ea_close" if reason_code == 3 else "broker_close")
-                                )
+                            from monika.domain.risk.position_math import (
+                                compute_risk_anchored_pnl_pct,
+                                map_mt5_deal_reason,
                             )
-                            pt_record.exit_reason = reason_str
-                            from monika.domain.risk.position_math import compute_risk_anchored_pnl_pct
 
-                            risk_anchor_sl = (
-                                pt_record.initial_stop_loss
-                                if pt_record.initial_stop_loss is not None
-                                else pt_record.stop_loss
+                            pt_record.exit_reason = (
+                                map_mt5_deal_reason(reason_code) if deals else "unreconciled_missing_deal"
                             )
-                            risk_anchor_pct = (
-                                pt_record.initial_risk_pct
-                                if pt_record.initial_risk_pct is not None
-                                else pt_record.risk_pct
-                            )
-                            computed_pnl = compute_risk_anchored_pnl_pct(
-                                pt_record.direction,
-                                pt_record.entry_price,
-                                pt_record.exit_price,
-                                risk_anchor_sl,
-                                risk_anchor_pct,
-                            )
-                            if computed_pnl is not None:
-                                pt_record.pnl_pct = computed_pnl
-                                pt_record.accounting_status = "ok"
+                            if not deals and exit_px is None:
+                                pt_record.accounting_status = "unreconciled_missing_deal"
                             else:
-                                pt_record.accounting_status = "invalid_initial_stop"
+                                risk_anchor_sl = (
+                                    pt_record.initial_stop_loss
+                                    if pt_record.initial_stop_loss is not None
+                                    else pt_record.stop_loss
+                                )
+                                risk_anchor_pct = (
+                                    pt_record.initial_risk_pct
+                                    if pt_record.initial_risk_pct is not None
+                                    else pt_record.risk_pct
+                                )
+                                computed_pnl = compute_risk_anchored_pnl_pct(
+                                    pt_record.direction,
+                                    pt_record.entry_price,
+                                    pt_record.exit_price,
+                                    risk_anchor_sl,
+                                    risk_anchor_pct,
+                                )
+                                if computed_pnl is not None:
+                                    pt_record.pnl_pct = computed_pnl
+                                    pt_record.accounting_status = "ok"
+                                else:
+                                    pt_record.accounting_status = "invalid_initial_stop"
                             op_at = pt_record.opened_at
                             cl_at = pt_record.closed_at
                             if op_at is not None and cl_at is not None:

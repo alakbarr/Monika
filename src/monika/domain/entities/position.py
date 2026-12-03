@@ -44,6 +44,9 @@ class PositionEntity(BaseModel):
     status: str = "open"  # open, closed
     pnl: Optional[float] = None
     pnl_pct: Optional[float] = None
+    exit_price: Optional[float] = None
+    exit_reason: Optional[str] = None
+    accounting_status: Optional[str] = None
     is_paper: bool = True
     pair_group_id: Optional[str] = None
     trailing_override_json: Optional[str] = None

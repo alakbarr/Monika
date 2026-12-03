@@ -226,8 +226,30 @@ class BrokerGatewayPort(Protocol):
         """Return True when `adapter` is a live terminal broker adapter."""
         ...
 
-    async def fetch_terminal_deal_history(self, client: object, broker_ticket: int) -> list[object]:
-        """Fetch raw terminal deal history records for `broker_ticket` using `client`."""
+    async def fetch_terminal_deal_history(
+        self,
+        client: object,
+        broker_ticket: Optional[int] = None,
+        *,
+        symbol: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        as_dicts: bool = False,
+    ) -> list[object]:
+        """Fetch terminal deal history records filtered by ticket, symbol, and/or date range."""
+        ...
+
+    async def fetch_terminal_order_history(
+        self,
+        client: object,
+        broker_ticket: Optional[int] = None,
+        *,
+        symbol: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        as_dicts: bool = False,
+    ) -> list[object]:
+        """Fetch terminal historical orders filtered by ticket, symbol, and/or date range."""
         ...
 
     @property

@@ -195,6 +195,28 @@ class BrokerAdapter(BrokerPort, MarketDataPort, ABC):
         """Universal check whether broker connection is active."""
         return True
 
+    async def get_deal_history(
+        self,
+        ticket: Optional[int] = None,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> List[dict]:
+        """Return executed broker deals filtered by ticket, symbol, and/or time range."""
+        return []
+
+    async def get_order_history(
+        self,
+        ticket: Optional[int] = None,
+        symbol: Optional[str] = None,
+        date_from: Any = None,
+        date_to: Any = None,
+        as_dicts: bool = False,
+    ) -> List[dict]:
+        """Return historical broker orders filtered by ticket, symbol, and/or time range."""
+        return []
+
 
 from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 from monika.infrastructure.brokers.mt5_remote_gateway_adapter import MT5RemoteGatewayAdapter

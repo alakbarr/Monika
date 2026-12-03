@@ -457,6 +457,8 @@ class TurnResponseGuards:
             )
 
         if not loop_completed_cleanly and error_msg is None:
+            if termination_reason == "pending_operator_approval":
+                return termination_reason, error_msg
             if harness.domain_profile == "trading":
                 mandatory_final = harness.get_mandatory_tool_for_stage(ctx.stage_name)
                 if mandatory_final and mandatory_final not in ctx.called_tools:
@@ -524,30 +526,38 @@ class TurnResponseGuards:
         termination_reason: str,
         error_msg: Optional[str],
     ) -> Tuple[bool, str, int, int, int, int]:
-        """Run one tool-less synthesis turn when an interactive chat loop hits effective_max_turns."""
+        """Run one tool-less synthesis turn when an interactive loop hits max turns or yields for HITL approval."""
         is_interactive = ctx.merged_guard_ctx.get("interactive_chat") is True
         has_mandatory = harness.get_mandatory_tool_for_stage(ctx.stage_name) is not None
+        is_pending_hitl = termination_reason == "pending_operator_approval"
         if (
             loop_completed_cleanly
             or error_msg is not None
             or ctx.final_text
             or not is_interactive
             or has_mandatory
-            or (ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps)
+            or (not is_pending_hitl and ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps)
         ):
             return False, termination_reason, 0, 0, 0, 0
 
+        prompt_msg = (
+            (
+                "[SYSTEM HITL APPROVAL REQUIRED]: Eksekusi aksi terproteksi dihentikan sementara oleh Safety Fortress "
+                "untuk menunggu konfirmasi operator melalui tombol persetujuan. JANGAN mengulang panggilan tool atau "
+                "mengarang hasil eksekusi yang belum disetujui. Sampaikan secara ringkas dan jelas kepada user aksi apa "
+                "yang diusulkan serta ID proposal (#action_id) agar user dapat menekan tombol Setujui/Tolak."
+            )
+            if is_pending_hitl
+            else (
+                "[SYSTEM FINAL SYNTHESIS]: Batas maksimum turn telah tercapai tanpa jawaban final. "
+                "JANGAN mengarang angka, waktu, atau fakta apa pun. Sintesis jawaban ringkas "
+                "dalam bahasa user HANYA berdasarkan hasil tool yang sudah ada di atas, atau nyatakan "
+                "secara jujur data mana yang belum berhasil diambil / gagal karena error."
+            )
+        )
         ctx.active_surface.append_event(
             event_type="user/message",
-            message={
-                "role": "user",
-                "content": (
-                    "[SYSTEM FINAL SYNTHESIS]: Batas maksimum turn telah tercapai tanpa jawaban final. "
-                    "JANGAN mengarang angka, waktu, atau fakta apa pun. Sintesis jawaban ringkas "
-                    "dalam bahasa user HANYA berdasarkan hasil tool yang sudah ada di atas, atau nyatakan "
-                    "secara jujur data mana yang belum berhasil diambil / gagal karena error."
-                ),
-            },
+            message={"role": "user", "content": prompt_msg},
             surface_op="append",
         )
         synth_msgs = ctx.active_surface.derive_messages(include_system=False)
@@ -564,6 +574,7 @@ class TurnResponseGuards:
         if not clean_text:
             return False, termination_reason, s_in, s_out, s_think, s_cache
 
+        next_reason = "pending_operator_approval" if is_pending_hitl else "completed_via_final_synthesis"
         ctx.final_text = clean_text
         ctx.active_surface.append_event(
             event_type="assistant/message",
@@ -572,9 +583,9 @@ class TurnResponseGuards:
         )
         ctx.active_surface.append_event(
             event_type="turn/end",
-            metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "completed_via_final_synthesis"},
+            metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": next_reason},
         )
-        return True, "completed_via_final_synthesis", s_in, s_out, s_think, s_cache
+        return True, next_reason, s_in, s_out, s_think, s_cache
 
 
 __all__ = ["PostResponseGuardVerdict", "TurnResponseGuards"]
