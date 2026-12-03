@@ -2361,6 +2361,7 @@ Monika/
 │   │   │   │   │   ├── CatalogPluginsSessionsSkills.test.tsx
 │   │   │   │   │   ├── ChatCockpitDossierPanels.test.tsx
 │   │   │   │   │   ├── CoreFeedAnalysisEdgeBrief.test.tsx
+│   │   │   │   │   ├── Fase2Workspace1.test.tsx
 │   │   │   │   │   ├── GraphVisualizerPanel.test.tsx
 │   │   │   │   │   ├── MarketPerfPanels.test.tsx
 │   │   │   │   │   ├── ObservabilityPanel.test.tsx
@@ -2410,6 +2411,7 @@ Monika/
 │   │   │   │   │   ├── TechnicalSmcCard.tsx
 │   │   │   │   │   └── WatchlistVixRow.tsx
 │   │   │   │   ├── memory/
+│   │   │   │   │   ├── AgentMemoriesAndCoreLayersView.tsx
 │   │   │   │   │   ├── MemoryLessonsAndPlaybooksView.tsx
 │   │   │   │   │   ├── MemoryReflectionsView.tsx
 │   │   │   │   │   └── MemorySearchResultsView.tsx
@@ -2440,7 +2442,8 @@ Monika/
 │   │   │   │   │   ├── OrderAuditTrailCard.tsx
 │   │   │   │   │   └── signalConditionParser.ts
 │   │   │   │   ├── skills/
-│   │   │   │   │   └── SkillCatalogAndModals.tsx
+│   │   │   │   │   ├── SkillCatalogAndModals.tsx
+│   │   │   │   │   └── SkillStudioTab.tsx
 │   │   │   │   ├── system/
 │   │   │   │   │   ├── LiveLogsViewerCard.tsx
 │   │   │   │   │   └── SystemQualityAndTelemetryCards.tsx
@@ -2460,7 +2463,6 @@ Monika/
 │   │   │   │   ├── EdgeMetricsPanel.tsx
 │   │   │   │   ├── GraphVisualizerPanel.tsx
 │   │   │   │   ├── MacroBriefPanel.tsx
-│   │   │   │   ├── MarketDataPanel.tsx
 │   │   │   │   ├── MemoryBrowserPanel.tsx
 │   │   │   │   ├── ObservabilityPanel.tsx
 │   │   │   │   ├── PerformancePanel.tsx
@@ -2470,6 +2472,7 @@ Monika/
 │   │   │   │   ├── SessionBrowserPanel.tsx
 │   │   │   │   ├── SignalsTriggersPanel.tsx
 │   │   │   │   ├── SkillManagerPanel.tsx
+│   │   │   │   ├── SubAgentsWorkspace.tsx
 │   │   │   │   ├── SystemPanel.tsx
 │   │   │   │   ├── TerminalPanel.tsx
 │   │   │   │   └── TokenAuditPanel.tsx
@@ -2527,6 +2530,7 @@ Monika/
 │   │   │   ├── chartWorkspaceHelpers.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
+│   │   │   ├── safeCollection.ts
 │   │   │   ├── soundEffects.ts
 │   │   │   └── wsAuth.ts
 │   │   ├── store/
@@ -4227,4 +4231,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 445 | **Total Tracked Files**: 3751
+**Total Tracked Directories**: 445 | **Total Tracked Files**: 3755

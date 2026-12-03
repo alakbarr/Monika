@@ -13,11 +13,9 @@ import { AuthModal } from './components/ui/AuthModal';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Skeleton } from './components/ui/Skeleton';
 import { PositionsTable } from './components/panels/PositionsTable';
-import { AnalysisGrid } from './components/panels/AnalysisGrid';
 import { MacroBriefPanel } from './components/panels/MacroBriefPanel';
 import { PerformancePanel } from './components/panels/PerformancePanel';
 import { EdgeMetricsPanel } from './components/panels/EdgeMetricsPanel';
-import { MarketDataPanel } from './components/panels/MarketDataPanel';
 import { ActivityFeed } from './components/panels/ActivityFeed';
 import { SystemPanel } from './components/panels/SystemPanel';
 import { RiskPanel } from './components/panels/RiskPanel';
@@ -34,8 +32,29 @@ const CandlestickChart = React.lazy(() =>
 const GraphVisualizerPanel = React.lazy(() =>
   import('./components/panels/GraphVisualizerPanel').then((m) => ({ default: m.GraphVisualizerPanel }))
 );
-const DebateOutcomesPanel = React.lazy(() =>
-  import('./components/panels/DebateOutcomesPanel').then((m) => ({ default: m.DebateOutcomesPanel }))
+const AssetAnalysisWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/AssetAnalysisWorkspace').then((m) => ({ default: m.AssetAnalysisWorkspace }))
+);
+const TradeSignalWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/TradeSignalWorkspace').then((m) => ({ default: m.TradeSignalWorkspace }))
+);
+const NewsFeedWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/NewsFeedWorkspace').then((m) => ({ default: m.NewsFeedWorkspace }))
+);
+const TwitterFeedWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/TwitterFeedWorkspace').then((m) => ({ default: m.TwitterFeedWorkspace }))
+);
+const VixWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/VixWorkspace').then((m) => ({ default: m.VixWorkspace }))
+);
+const FedWatchWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/FedWatchWorkspace').then((m) => ({ default: m.FedWatchWorkspace }))
+);
+const SentimentWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/SentimentWorkspace').then((m) => ({ default: m.SentimentWorkspace }))
+);
+const CalendarCotWorkspace = React.lazy(() =>
+  import('./components/panels/brief_data/CalendarCotWorkspace').then((m) => ({ default: m.CalendarCotWorkspace }))
 );
 const MemoryBrowserPanel = React.lazy(() =>
   import('./components/panels/MemoryBrowserPanel').then((m) => ({ default: m.MemoryBrowserPanel }))
@@ -51,9 +70,6 @@ const TokenAuditPanel = React.lazy(() =>
 );
 const BacktestPanel = React.lazy(() =>
   import('./components/panels/BacktestPanel').then((m) => ({ default: m.BacktestPanel }))
-);
-const SignalsTriggersPanel = React.lazy(() =>
-  import('./components/panels/SignalsTriggersPanel').then((m) => ({ default: m.SignalsTriggersPanel }))
 );
 const ObservabilityPanel = React.lazy(() =>
   import('./components/panels/ObservabilityPanel').then((m) => ({ default: m.ObservabilityPanel }))
@@ -223,14 +239,14 @@ const App: React.FC = () => {
 
             {/* Workspace 2: Brief & Data */}
             {activeTab === 'macro' && <MacroBriefPanel brief={brief} />}
-            {activeTab === 'asset_analysis' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
-                <AnalysisGrid />
-                <DebateOutcomesPanel />
-              </div>
-            )}
-            {activeTab === 'trade_signals' && <SignalsTriggersPanel />}
-            {activeTab === 'market_intel' && <MarketDataPanel />}
+            {activeTab === 'asset_analysis' && <AssetAnalysisWorkspace />}
+            {activeTab === 'trade_signals' && <TradeSignalWorkspace />}
+            {activeTab === 'news' && <NewsFeedWorkspace />}
+            {activeTab === 'twitter' && <TwitterFeedWorkspace />}
+            {activeTab === 'vix' && <VixWorkspace />}
+            {activeTab === 'fedwatch' && <FedWatchWorkspace />}
+            {activeTab === 'sentiment' && <SentimentWorkspace />}
+            {activeTab === 'calendar_cot' && <CalendarCotWorkspace />}
 
             {/* Workspace 3: Terminal */}
             {activeTab === 'trading_terminal' && (

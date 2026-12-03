@@ -57,7 +57,12 @@ export const WORKSPACES: WorkspaceItem[] = [
       { id: 'macro', label: 'Macro Fundamental' },
       { id: 'asset_analysis', label: 'Asset Analysis' },
       { id: 'trade_signals', label: 'Trade Signals' },
-      { id: 'market_intel', label: 'Market Intelligence' },
+      { id: 'news', label: 'News' },
+      { id: 'twitter', label: 'Twitter' },
+      { id: 'vix', label: 'VIX' },
+      { id: 'fedwatch', label: 'CME FedWatch' },
+      { id: 'sentiment', label: 'Sentiment' },
+      { id: 'calendar_cot', label: 'Calendar & COT' },
     ],
   },
   {

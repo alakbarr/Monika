@@ -1275,6 +1275,41 @@ export interface ModifyPositionRequest {
   tp?: number | null;
 }
 
+export interface NewsFeedItem {
+  currency_tags?: string | null;
+  fetched_at?: string | null;
+  full_content?: string | null;
+  has_full_content?: boolean;
+  id: number;
+  impact?: string | null;
+  key_data_point?: string | null;
+  metadata?: Record<string, unknown> | null;
+  published_at?: string | null;
+  sentiment?: string | null;
+  source?: string | null;
+  summary?: string | null;
+  title: string;
+  url?: string | null;
+}
+
+export interface NewsFeedResponse {
+  items?: NewsFeedItem[];
+  limit?: number;
+  offset?: number;
+  sources?: string[];
+  total?: number;
+}
+
+export interface NewsFetchFullResponse {
+  cached?: boolean;
+  detail?: string | null;
+  engine?: string | null;
+  full_content?: string | null;
+  news_id: number;
+  status: string;
+  title?: string | null;
+}
+
 export interface OhlcvCandleItem {
   close: number;
   high: number;
@@ -2039,6 +2074,81 @@ export interface TriggerCycleRequest {
   symbol?: string | null;
 }
 
+export interface TwitterFeedItem {
+  content: string;
+  currency_tags?: string | null;
+  fetched_at?: string | null;
+  handle: string;
+  id: number;
+  impact?: string | null;
+  is_pinned?: boolean;
+  is_repost?: boolean;
+  media_urls?: string[];
+  published_at?: string | null;
+  retweet_context?: string | null;
+  sentiment?: string | null;
+  title: string;
+  tweet_id?: string | null;
+  url?: string | null;
+}
+
+export interface TwitterFeedResponse {
+  handles?: string[];
+  items?: TwitterFeedItem[];
+  limit?: number;
+  offset?: number;
+  session_health: TwitterSessionHealth;
+  total?: number;
+}
+
+export interface TwitterSessionHealth {
+  active_sessions?: number;
+  masked_sessions?: string[];
+  quarantined_sessions?: number;
+  status: string;
+  total_sessions?: number;
+}
+
+export interface UnifiedSignalItem {
+  arbitration_reason?: string | null;
+  confidence?: number | null;
+  confluence_score?: number | null;
+  decision: string;
+  decision_source?: string | null;
+  dossier_id: number;
+  entry_price?: number | null;
+  execution_notes?: string | null;
+  execution_status?: string | null;
+  generated_at?: string | null;
+  market_regime?: string | null;
+  mt5_signal?: Record<string, unknown> | null;
+  quant_scorecard?: Record<string, unknown> | null;
+  rationale?: string | null;
+  signal_category: string;
+  signal_subtype: string;
+  source_strategy_id?: string | null;
+  stop_loss?: number | null;
+  symbol: string;
+  take_profit?: number | null;
+  trigger?: Record<string, unknown> | null;
+}
+
+export interface UnifiedSignalsResponse {
+  ai_signals?: UnifiedSignalItem[];
+  concordant_signals?: UnifiedSignalItem[];
+  quant_signals?: UnifiedSignalItem[];
+  summary: UnifiedSignalsSummary;
+}
+
+export interface UnifiedSignalsSummary {
+  ai_total?: number;
+  concordant_total?: number;
+  mt5_executed_total?: number;
+  quant_suppressed_or_held?: number;
+  quant_total?: number;
+  standalone_mt5_count?: number;
+}
+
 export interface UploadRefResponse {
   bytes_total: number;
   height: number;
@@ -2578,8 +2688,31 @@ export interface ApiOperations {
     };
     response: ClassifiedNewsItem[];
   };
+  'GET /api/v1/news/feed': {
+    query?: {
+      exclude_twitter?: boolean;
+      hours?: number;
+      impact?: string | null;
+      limit?: number;
+      offset?: number;
+      search?: string | null;
+      sentiment?: string | null;
+      source?: string | null;
+      symbol?: string | null;
+    };
+    response: NewsFeedResponse;
+  };
   'GET /api/v1/news/sentiment': {
     response: AggregatedSentimentResponse;
+  };
+  'POST /api/v1/news/{news_id}/fetch-full': {
+    params: {
+      news_id: number;
+    };
+    query?: {
+      force?: boolean;
+    };
+    response: NewsFetchFullResponse;
   };
   'GET /api/v1/observability/cycles/{cycle_id}/feedback': {
     params: {
@@ -2765,6 +2898,13 @@ export interface ApiOperations {
     };
     response: MT5SignalsResponse;
   };
+  'GET /api/v1/signals/unified': {
+    query?: {
+      limit?: number;
+      symbol?: string | null;
+    };
+    response: UnifiedSignalsResponse;
+  };
   'GET /api/v1/skills': {
     response: SkillsCatalogResponse;
   };
@@ -2926,6 +3066,17 @@ export interface ApiOperations {
       status?: string | null;
     };
     response: TradeTriggersResponse;
+  };
+  'GET /api/v1/twitter/feed': {
+    query?: {
+      handle?: string | null;
+      hours?: number;
+      limit?: number;
+      offset?: number;
+      search?: string | null;
+      symbol?: string | null;
+    };
+    response: TwitterFeedResponse;
   };
   'POST /api/v1/uploads': {
     request: Body_upload_image_api_v1_uploads_post;
@@ -3361,9 +3512,17 @@ export interface ApiEndpoints {
     summary: 'Get Classified News';
     response: ClassifiedNewsItem[];
   };
+  'GET /api/v1/news/feed': {
+    summary: 'Get News Feed';
+    response: NewsFeedResponse;
+  };
   'GET /api/v1/news/sentiment': {
     summary: 'Get Aggregated Sentiment';
     response: AggregatedSentimentResponse;
+  };
+  'POST /api/v1/news/{news_id}/fetch-full': {
+    summary: 'Fetch News Full Article';
+    response: NewsFetchFullResponse;
   };
   'GET /api/v1/observability/cycles/{cycle_id}/feedback': {
     summary: 'List Cycle Operator Feedback';
@@ -3509,6 +3668,10 @@ export interface ApiEndpoints {
     summary: 'Get Mt5 Signals';
     response: MT5SignalsResponse;
   };
+  'GET /api/v1/signals/unified': {
+    summary: 'Get Unified Signals';
+    response: UnifiedSignalsResponse;
+  };
   'GET /api/v1/skills': {
     summary: 'Get Skills Catalog';
     response: SkillsCatalogResponse;
@@ -3616,6 +3779,10 @@ export interface ApiEndpoints {
   'GET /api/v1/triggers': {
     summary: 'Get Trade Triggers';
     response: TradeTriggersResponse;
+  };
+  'GET /api/v1/twitter/feed': {
+    summary: 'Get Twitter Feed';
+    response: TwitterFeedResponse;
   };
   'POST /api/v1/uploads': {
     summary: 'Upload Image';

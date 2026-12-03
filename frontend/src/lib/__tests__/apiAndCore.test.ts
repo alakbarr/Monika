@@ -218,6 +218,24 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await api.benchmarkCompare('task 1');
     await api.benchmarkCompare('task 1', 12);
     await api.marketCandles('EURUSD');
+    await api.newsFeed();
+    await api.newsFeed({
+      source: 'RSS',
+      exclude_twitter: false,
+      symbol: 'XAU',
+      impact: 'HIGH',
+      sentiment: 'bullish',
+      search: 'gold',
+      hours: 24,
+      limit: 10,
+      offset: 25,
+    });
+    await api.fetchNewsFull(7);
+    await api.fetchNewsFull(7, true);
+    await api.twitterFeed();
+    await api.twitterFeed({ handle: 'macro', symbol: 'USD', search: 'fed', hours: 48, limit: 20, offset: 10 });
+    await api.unifiedSignals();
+    await api.unifiedSignals({ symbol: 'EURUSD', limit: 20 });
     await api.marketCandles('EUR/USD', 'M5', 100);
     await api.previewManualOrder({ symbol: 'EURUSD', direction: 'BUY', volume: 0.1 });
     await api.submitManualOrder({ symbol: 'EURUSD', direction: 'SELL', volume: 0.2, is_paper: true });

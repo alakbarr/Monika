@@ -11,6 +11,10 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.bootstrap import resolve_port
+from monika.core.primitives.fedwatch_calendar import (
+    deduplicate_and_sort_fedwatch_rows,
+    deduplicate_cb_expectation_rows,
+)
 from monika.core.serialization import fast_json
 from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardIntelStorePort
@@ -166,7 +170,9 @@ class IntelligenceQueryService:
         *,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
-        fedwatch_rows, cb_rows = await _intel_store().fetch_fedwatch_and_cb_rows(tx_opener=session_factory)
+        raw_fw_rows, raw_cb_rows = await _intel_store().fetch_fedwatch_and_cb_rows(tx_opener=session_factory)
+        fedwatch_rows = deduplicate_and_sort_fedwatch_rows(raw_fw_rows)
+        cb_rows = deduplicate_cb_expectation_rows(raw_cb_rows)
         fed_cb_rate = next(
             (
                 float(str(cb["current_rate"]))

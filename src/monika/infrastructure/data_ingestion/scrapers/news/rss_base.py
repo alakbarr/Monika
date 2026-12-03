@@ -90,22 +90,22 @@ def _normalize_published_ts(raw_published: str) -> str:
     return str(raw_published)
 
 
-def _strip_html(raw_text: str) -> str:
+def _strip_html(raw_text: str, max_chars: int = 1000) -> str:
     if not raw_text:
         return ""
     text = str(raw_text)
     if "<" not in text and "&" not in text:
-        return " ".join(text.split())[:1000]
-    native = strip_html_utf8(text, 1000)
+        return " ".join(text.split())[:max_chars]
+    native = strip_html_utf8(text, max_chars)
     if native is not None:
         return native
     try:
         parser = lxml_html.HTMLParser(no_network=True, collect_ids=False)
         doc = lxml_html.fromstring(f"<div>{text}</div>", parser=parser)
         cleaned = " ".join(" ".join(chunk.split()) for chunk in doc.itertext() if chunk.strip())
-        return cleaned[:1000]
+        return cleaned[:max_chars]
     except Exception:
-        return " ".join(re.sub(r"<[^>]+>", " ", text).split())[:1000]
+        return " ".join(re.sub(r"<[^>]+>", " ", text).split())[:max_chars]
 
 
 def _local_tag(elem: object) -> str:
@@ -115,21 +115,25 @@ def _local_tag(elem: object) -> str:
     return str(tag)
 
 
-def _find_child_text(parent: object, names: tuple[str, ...]) -> str:
+def _find_child_text(parent: object, names: tuple[str, ...], *, longest: bool = False) -> str:
     if not isinstance(parent, Iterable):
         return ""
+    best = ""
     for child in parent:
         if not isinstance(child.tag, str):
             continue
         if _local_tag(child) in names:
-            if _local_tag(child) == "link":
+            if not longest and _local_tag(child) == "link":
                 href = child.attrib.get("href")
                 if href:
                     return str(href).strip()
             txt = "".join(child.itertext()).strip()
             if txt:
-                return txt
-    return ""
+                if not longest:
+                    return txt
+                if len(txt) > len(best):
+                    best = txt
+    return best
 
 
 class RssBaseScraper:
@@ -175,13 +179,15 @@ class RssBaseScraper:
 
     def _build_news_item(self, title: str, url: str, raw_ts: str, summary_raw: str) -> ScrapedNews:
         clean_title = self._sanitize_text(str(title).strip())
-        clean_summary = self._sanitize_text(_strip_html(summary_raw)) if summary_raw else ""
+        clean_full = self._sanitize_text(_strip_html(summary_raw, max_chars=20_000)) if summary_raw else ""
+        clean_summary = clean_full[:1200]
         return ScrapedNews(
             title=clean_title,
             url=str(url).strip(),
             source=f"RSS ({self.source_name})",
             timestamp=_normalize_published_ts(str(raw_ts)),
             summary=clean_summary,
+            full_content=clean_full or None,
         )
 
     def extract_xml_candidates(self, body: bytes, limit: int = 30) -> list[tuple[str, str, str, str]]:
@@ -216,7 +222,7 @@ class RssBaseScraper:
                 continue
             seen_urls.add(url)
             raw_ts = _find_child_text(entry, ("published", "pubDate", "updated", "date"))
-            summary_raw = _find_child_text(entry, ("summary", "description", "content"))
+            summary_raw = _find_child_text(entry, ("encoded", "content", "description", "summary"), longest=True)
             candidates.append((url, title, raw_ts, summary_raw))
         return candidates
 
@@ -442,17 +448,19 @@ class RssBaseScraper:
                 )
                 if raw_published:
                     raw_timestamps.append(str(raw_published))
-                summary = ""
-                for field in ("summary", "description", "content"):
+                best_raw = ""
+                for field in ("content", "summary", "description"):
                     val = entry.get(field, "")
                     if isinstance(val, list):
                         val = val[0].get("value", "") if val else ""
-                    if val:
-                        summary = _strip_html(str(val))
-                        break
+                    val_str = str(val) if val else ""
+                    if len(val_str) > len(best_raw):
+                        best_raw = val_str
+                full_text = _strip_html(best_raw, max_chars=20_000) if best_raw else ""
 
                 clean_title = self._sanitize_text(str(title).strip())
-                clean_summary = self._sanitize_text(summary) if summary else ""
+                clean_full = self._sanitize_text(full_text) if full_text else ""
+                clean_summary = clean_full[:1200]
                 news_list.append(
                     ScrapedNews(
                         title=clean_title,
@@ -460,6 +468,7 @@ class RssBaseScraper:
                         source=f"RSS ({self.source_name})",
                         timestamp=_normalize_published_ts(str(raw_published)),
                         summary=clean_summary,
+                        full_content=clean_full or None,
                     )
                 )
             if raw_timestamps:

@@ -156,6 +156,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.agent_workspace_repositories",
         "SqlAlchemySkillBindingRepository",
     ),
+    "brief_data_hub_store": (
+        "monika.infrastructure.database.repositories.brief_data_hub_repository",
+        "SqlAlchemyBriefDataHubRepository",
+    ),
     "scheduler_ingestion_port": (
         "monika.infrastructure.adapters.scheduler_ingestion_adapter",
         "InfrastructureSchedulerIngestionAdapter",

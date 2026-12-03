@@ -212,7 +212,7 @@ class FedWatchScraper:
     def __init__(self, headless: bool = True):
         self.headless = headless
         self.cme_url = "https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool.html"
-        self.max_meetings = 4
+        self.max_meetings = 10
         self.is_closed = False
         self.browser_pid: Optional[int] = None
 

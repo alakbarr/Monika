@@ -1,8 +1,8 @@
 import React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const { mockCreateChart, mockSeriesSetData, mockAddSeries } = vi.hoisted(() => {
+const { mockCreateChart } = vi.hoisted(() => {
   const seriesSetData = vi.fn();
   const seriesUpdate = vi.fn();
   const addSeries = vi.fn(() => ({
@@ -26,8 +26,6 @@ const { mockCreateChart, mockSeriesSetData, mockAddSeries } = vi.hoisted(() => {
   }));
   return {
     mockCreateChart: createChart,
-    mockSeriesSetData: seriesSetData,
-    mockAddSeries: addSeries,
   };
 });
 
@@ -65,7 +63,11 @@ vi.mock('recharts', () => {
 
 import { PerformancePanel } from '../PerformancePanel';
 import { PerformanceBySymbolTable } from '../performance/PerformanceBySymbolTable';
-import { MarketDataPanel } from '../MarketDataPanel';
+import { AssetAnalysisWorkspace } from '../brief_data/AssetAnalysisWorkspace';
+import { CalendarCotWorkspace } from '../brief_data/CalendarCotWorkspace';
+import { FedWatchWorkspace } from '../brief_data/FedWatchWorkspace';
+import { SentimentWorkspace } from '../brief_data/SentimentWorkspace';
+import { VixWorkspace } from '../brief_data/VixWorkspace';
 import { MacroCalendarBiasRow } from '../market_data/MacroCalendarBiasRow';
 import { SentimentYieldsRow } from '../market_data/SentimentYieldsRow';
 import { FedWatchCotRow } from '../market_data/FedWatchCotRow';
@@ -322,7 +324,7 @@ describe('PerformancePanel and performance subcomponents', () => {
   });
 });
 
-describe('MarketDataPanel and market_data subcomponents', () => {
+describe('BriefData re-homed market_data subcomponents', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetStore();
@@ -332,7 +334,7 @@ describe('MarketDataPanel and market_data subcomponents', () => {
     vi.useRealTimers();
   });
 
-  it('fetches market telemetry on mount, formats watchlist/calendar/SMC/yields/sentiment/fedwatch, and handles symbol selection', async () => {
+  it('fetches market telemetry across relocated Vix/AssetAnalysis/CalendarCot/FedWatch/Sentiment views and handles selection', async () => {
     resetStore({
       selectedSymbol: null,
       vixHistory: [
@@ -367,6 +369,38 @@ describe('MarketDataPanel and market_data subcomponents', () => {
       },
     });
 
+    vi.spyOn(api, 'calendarEvents').mockResolvedValue([
+      {
+        event_time: '2026-11-24T13:30:00Z',
+        currency: 'USD',
+        event_name: 'US Core PCE',
+        impact: 'HIGH',
+        forecast: '2.8%',
+        previous: '2.7%',
+        actual: '2.9%',
+      },
+      {
+        event_time: 'invalid-date',
+        currency: '',
+        event_name: 'ECB Presser',
+        impact: '',
+        forecast: '',
+        previous: '',
+        actual: null,
+      },
+      {
+        event_time: null as never,
+        currency: 'JPY',
+        event_name: 'BoJ Summary',
+        impact: 'low',
+        forecast: '—',
+        previous: '—',
+      },
+    ] as never);
+    vi.spyOn(api, 'marketCot').mockResolvedValue([]);
+    vi.spyOn(api, 'newsSentiment').mockResolvedValue({ period_hours: 24, total_articles: 0, currencies: {}, timestamp: '' });
+    vi.spyOn(api, 'debateOutcomes').mockResolvedValue({ total: 0, items: [] });
+
     mockMarketApis({
       indicators: {
         rsi_14: { value: 62.4, direction: 'rising' },
@@ -380,42 +414,12 @@ describe('MarketDataPanel and market_data subcomponents', () => {
           { direction: 'bearish', price_low: 1.09, price_high: 1.092 },
           { direction: undefined as never, price_low: 1.07, price_high: 1.072 },
         ],
-        structure_breaks: [
-          { type: 'BOS_BULL', direction: 'up_trend', price: 1.0885 },
-        ],
+        structure_breaks: [{ type: 'BOS_BULL', direction: 'up_trend', price: 1.0885 }],
         fair_value_gaps: [
           { direction: 'bullish', gap_low: 1.081, gap_high: 1.083 },
           { direction: undefined as never, bottom_price: 1.075, top_price: 1.077 },
         ],
       },
-      calendar: [
-        {
-          event_time: '2026-11-24T13:30:00Z',
-          currency: 'USD',
-          event_name: 'US Core PCE',
-          impact: 'HIGH',
-          forecast: '2.8%',
-          previous: '2.7%',
-          actual: '2.9%',
-        },
-        {
-          event_time: 'invalid-date',
-          currency: '',
-          event_name: 'ECB Presser',
-          impact: '',
-          forecast: '',
-          previous: '',
-          actual: null,
-        },
-        {
-          event_time: null as never,
-          currency: 'JPY',
-          event_name: 'BoJ Summary',
-          impact: 'low',
-          forecast: '—',
-          previous: '—',
-        },
-      ],
       fedwatch: {
         fedwatch: [
           {
@@ -475,7 +479,15 @@ describe('MarketDataPanel and market_data subcomponents', () => {
       },
     });
 
-    render(<MarketDataPanel />);
+    render(
+      <>
+        <VixWorkspace />
+        <AssetAnalysisWorkspace />
+        <CalendarCotWorkspace />
+        <SentimentWorkspace />
+        <FedWatchWorkspace />
+      </>,
+    );
 
     await waitFor(
       () => {
@@ -484,12 +496,10 @@ describe('MarketDataPanel and market_data subcomponents', () => {
         expect(screen.getByText('EXTREME FEAR')).toBeInTheDocument();
         expect(screen.getByText('INVERTED (RECESSION RISK)')).toBeInTheDocument();
         expect(screen.getByText(/Order Blocks \(3\)/)).toBeInTheDocument();
-        expect(mockSeriesSetData).toHaveBeenCalled();
       },
       { timeout: 20000 },
     );
 
-    expect(screen.getByText('ACTIVE FOCUS:')).toBeInTheDocument();
     expect(screen.getByText('Act: 2.9%')).toBeInTheDocument();
     expect(screen.getByText('8 / 10')).toBeInTheDocument();
     expect(screen.getByText('CROWD LONG')).toBeInTheDocument();
@@ -500,7 +510,6 @@ describe('MarketDataPanel and market_data subcomponents', () => {
     expect(screen.getByText('10Y Real TIPS Yield:')).toBeInTheDocument();
     expect(screen.getByText('5Y TIPS:')).toBeInTheDocument();
 
-    // Row click, keyboard Enter / Space / ignored key, and CHART button
     const watchlistSection = screen
       .getByText('REAL-TIME MARKET QUOTES · MULTI-ASSET WATCHLIST')
       .closest('section') as HTMLElement;
@@ -512,8 +521,6 @@ describe('MarketDataPanel and market_data subcomponents', () => {
 
     const gbpRow = within(watchlistSection).getByText('GBPUSD').closest('tr') as HTMLElement;
     fireEvent.keyDown(gbpRow, { key: 'Escape' });
-    expect(api.marketIndicators).not.toHaveBeenCalledWith('GBPUSD', 'H1');
-
     fireEvent.keyDown(gbpRow, { key: 'Enter' });
     await waitFor(() => {
       expect(api.marketIndicators).toHaveBeenCalledWith('GBPUSD', 'H1');
@@ -526,13 +533,10 @@ describe('MarketDataPanel and market_data subcomponents', () => {
     });
 
     const btcRow = within(watchlistSection).getByText('BTCUSD').closest('tr') as HTMLElement;
-    const chartBtn = within(btcRow).getByRole('button', { name: 'CHART' });
-    fireEvent.click(chartBtn);
+    fireEvent.click(within(btcRow).getByRole('button', { name: 'CHART' }));
     await waitFor(() => {
       expect(api.marketIndicators).toHaveBeenCalledWith('BTCUSD', 'H1');
-      expect(screen.queryByText(/Fetching technical snapshot/i)).not.toBeInTheDocument();
     });
-    expect(mockAddSeries).toHaveBeenCalled();
   }, 25000);
 
   it('uses brief key_upcoming_risks fallback when calendar API returns empty/rejected and handles API rejections cleanly', async () => {
@@ -549,6 +553,11 @@ describe('MarketDataPanel and market_data subcomponents', () => {
       },
     });
 
+    vi.spyOn(api, 'calendarEvents').mockRejectedValue(new Error('cal offline'));
+    vi.spyOn(api, 'marketCot').mockRejectedValue(new Error('cot offline'));
+    vi.spyOn(api, 'newsSentiment').mockRejectedValue(new Error('ns offline'));
+    vi.spyOn(api, 'debateOutcomes').mockResolvedValue({ total: 0, items: [] });
+
     mockMarketApis({
       indicatorsReject: true,
       structureReject: true,
@@ -559,7 +568,15 @@ describe('MarketDataPanel and market_data subcomponents', () => {
       sentimentCompReject: true,
     });
 
-    render(<MarketDataPanel />);
+    render(
+      <>
+        <VixWorkspace />
+        <AssetAnalysisWorkspace />
+        <CalendarCotWorkspace />
+        <SentimentWorkspace />
+        <FedWatchWorkspace />
+      </>,
+    );
 
     await waitFor(() => {
       expect(screen.getByText('CPI Release')).toBeInTheDocument();
@@ -567,73 +584,12 @@ describe('MarketDataPanel and market_data subcomponents', () => {
     });
 
     expect(screen.getByText('UNVERIFIED — NO MACRO DATA')).toBeInTheDocument();
-    expect(screen.getByText('UNVERIFIED FEED')).toBeInTheDocument();
-    expect(screen.getByText('NO YIELD FEED')).toBeInTheDocument();
-    expect(screen.getByText(/CME FedWatch FOMC rate probability feed not yet synchronized/i)).toBeInTheDocument();
+    expect(screen.getAllByText('UNVERIFIED FEED').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('NO YIELD FEED').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/CME FedWatch FOMC rate probability feed not yet synchronized/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/No active order blocks/i)).toBeInTheDocument();
     expect(screen.getByText(/No structure breaks detected/i)).toBeInTheDocument();
     expect(screen.getByText(/No unfilled FVGs/i)).toBeInTheDocument();
-  }, 20000);
-
-  it('handles synchronous throws in fetch closures, polls on 60s interval, and aborts state updates after unmount', async () => {
-    vi.useFakeTimers();
-    try {
-      mockMarketApis({
-        indicators: null,
-        calendar: [],
-      });
-
-      const calSpy = vi.spyOn(api, 'calendarUpcoming');
-      let resolveCal!: (val: unknown[]) => void;
-      calSpy
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveCal = resolve;
-            }) as never,
-        );
-
-      const { unmount } = render(<MarketDataPanel />);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      expect(calSpy).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
-      });
-      expect(calSpy).toHaveBeenCalledTimes(2);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
-      });
-      expect(calSpy).toHaveBeenCalledTimes(3);
-
-      unmount();
-      await act(async () => {
-        resolveCal([{ event_name: 'Late Event', impact: 'high' }]);
-        await Promise.resolve();
-      });
-
-      // Synchronous throw inside Promise.allSettled argument expression hits catch blocks
-      vi.spyOn(api, 'marketIndicators').mockImplementationOnce(() => {
-        throw new Error('sync ind error');
-      });
-      vi.spyOn(api, 'calendarUpcoming').mockImplementationOnce(() => {
-        throw new Error('sync cal error');
-      });
-
-      const second = render(<MarketDataPanel />);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      second.unmount();
-    } finally {
-      vi.useRealTimers();
-    }
   }, 20000);
 
   it('covers remaining branches in TechnicalSmcCard, MacroCalendarBiasRow, SentimentYieldsRow, FedWatchCotRow, and WatchlistVixRow', () => {

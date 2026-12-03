@@ -31,6 +31,84 @@ def get_session() -> AsyncContextManager[Any]:
     return _graph_store().open_tx()
 
 
+def _extract_regime_label(regime_dict: Any) -> str:
+    if isinstance(regime_dict, dict):
+        return str(regime_dict.get("regime") or "")
+    return str(regime_dict or "")
+
+
+async def _persist_suppressed_evaluations(
+    *,
+    store: GraphStorePort,
+    session: Any,
+    symbol: str,
+    r: Dict[str, Any],
+    brief_id: Any,
+    is_actionable_originally: bool,
+    observed_quant_signal: Any,
+    quant_held_incubating: bool,
+    arb_res: Any,
+    regime_label: str,
+) -> None:
+    """Persist suppressed AI status and suppressed/held Quant evaluations so audit trail is never lost."""
+    changed = False
+    reason_text = str(
+        getattr(arb_res, "arbitration_reason", "") or getattr(arb_res, "selected_source", "") or "suppressed"
+    )
+    if is_actionable_originally and r.get("analysis_id"):
+        ana = await store.get_asset_analysis(int(r["analysis_id"]), tx=session)
+        if ana is not None:
+            setattr(ana, "execution_status", "suppressed")
+            setattr(ana, "arbitration_reason", reason_text)
+            changed = True
+
+    if observed_quant_signal is not None:
+        q_sid = str(getattr(observed_quant_signal, "strategy_id", "") or "alpha")
+        q_dir = str(getattr(observed_quant_signal, "direction", "") or "").lower()
+        q_conf = float(getattr(observed_quant_signal, "confidence", 0.0) or 0.0)
+        eval_status = "held" if quant_held_incubating else "suppressed"
+        eval_reason = f"incubating_held: {reason_text}" if quant_held_incubating else reason_text
+        q_ep = getattr(observed_quant_signal, "entry_price", None)
+        q_sl = getattr(observed_quant_signal, "stop_loss", None)
+        q_tp = getattr(observed_quant_signal, "take_profit", None)
+        q_ep_f = float(q_ep) if isinstance(q_ep, (int, float)) else None
+        q_sl_f = float(q_sl) if isinstance(q_sl, (int, float)) else None
+        q_tp_f = float(q_tp) if isinstance(q_tp, (int, float)) else None
+        suppressed_ana = await store.create_asset_analysis(
+            symbol=symbol,
+            brief_id=brief_id,
+            decision=str(getattr(arb_res, "decision", "wait") or "wait").lower(),
+            confidence=q_conf,
+            risk_multiplier=float(getattr(arb_res, "risk_multiplier", 1.0) or 1.0),
+            entry_price=q_ep_f,
+            stop_loss=q_sl_f,
+            take_profit=q_tp_f,
+            decision_source=f"quant_{q_sid}",
+            source_strategy_id=q_sid,
+            arbitration_reason=eval_reason,
+            market_regime_at_analysis=regime_label,
+            tx=session,
+        )
+        if getattr(suppressed_ana, "id", None) is not None:
+            setattr(suppressed_ana, "execution_status", eval_status)
+            setattr(suppressed_ana, "execution_notes", f"quant_{q_sid}:{q_dir}:{eval_reason}"[:500])
+            scorecard = build_quant_scorecard(
+                strategy_id=q_sid,
+                direction=q_dir or str(getattr(arb_res, "decision", "wait")).lower(),
+                confidence=q_conf,
+                entry_price=q_ep_f,
+                stop_loss=q_sl_f,
+                take_profit=q_tp_f,
+                regime=regime_label or "UNKNOWN",
+                evidence_status=eval_status,
+            )
+            attach_quant_scorecard(suppressed_ana, scorecard)
+            changed = True
+
+    if changed:
+        await store.commit_tx(tx=session)
+
+
 async def run_quant_arbitration(
     scheduler: Any,
     actionable: List[Tuple[str, Dict[str, Any]]],
@@ -135,6 +213,8 @@ async def run_quant_arbitration(
 
             # Evaluate quant alphas from StrategyRegistry for this symbol & market regime
             active_quant_signal = None
+            observed_quant_signal = None
+            quant_held_incubating = False
             try:
                 regime_str = regime_dict.get("regime") if isinstance(regime_dict, dict) else str(regime_dict or "")
                 quant_signals = await StrategyRegistry.evaluate_all(
@@ -215,7 +295,11 @@ async def run_quant_arbitration(
                             active_quant_signal.meta = dict(sig_meta_dict)
                             active_quant_signal.meta["is_incubating"] = True
                             if not is_actionable_originally:
+                                observed_quant_signal = active_quant_signal
+                                quant_held_incubating = True
                                 active_quant_signal = None
+                        else:
+                            observed_quant_signal = active_quant_signal
             except Exception as q_err:
                 logger.debug(f"[QuantArbitration] Quant signal evaluation for {sym} non-fatal: {q_err}")
 
@@ -248,6 +332,19 @@ async def run_quant_arbitration(
                     )
                     rejected_candidates.append(
                         {"symbol": sym, "trade": r, "reasons": [f"signal_arbitrator: {arb_res.arbitration_reason}"]}
+                    )
+                if is_actionable_originally or observed_quant_signal is not None:
+                    await _persist_suppressed_evaluations(
+                        store=store,
+                        session=session,
+                        symbol=sym,
+                        r=r,
+                        brief_id=state.get("brief_id"),
+                        is_actionable_originally=is_actionable_originally,
+                        observed_quant_signal=observed_quant_signal,
+                        quant_held_incubating=quant_held_incubating,
+                        arb_res=arb_res,
+                        regime_label=_extract_regime_label(regime_dict),
                     )
             else:
                 r["risk_multiplier"] = arb_res.risk_multiplier

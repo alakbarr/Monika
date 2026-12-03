@@ -109,6 +109,8 @@ def scraped_news_to_model(news: ScrapedNews) -> NewsItem:
         source=news.source[:50] if news.source else "unknown",
         title=news.title[:500] if news.title else "No Title",
         summary=news.summary,
+        full_content=getattr(news, "full_content", None),
+        metadata_json=getattr(news, "metadata_json", None),
         url=news.url[:1000] if news.url else "",
         published_at=parse_timestamp(news.timestamp),
         currency_tags=merged_tags,
@@ -135,14 +137,35 @@ def calendar_event_to_model(event: CalendarEvent) -> EconomicCalendar:
     )
 
 
+_TWEET_STATUS_ID_RE = re.compile(r"/status/(\d+)")
+
+
+def _extract_tweet_id(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    match = _TWEET_STATUS_ID_RE.search(url)
+    return match.group(1) if match else None
+
+
 def scraped_tweet_to_model(tweet: ScrapedTweet) -> NewsItem:
     """Konversi dataclass ScrapedTweet menjadi model ORM NewsItem (sumber='twitter')."""
     title = tweet.content[:250] + "..." if len(tweet.content) > 250 else tweet.content
     text_for_tags = tweet.content or ""
+    metadata = {
+        "handle": tweet.username,
+        "tweet_id": getattr(tweet, "tweet_id", None) or _extract_tweet_id(tweet.url) or tweet.id,
+        "is_repost": bool(tweet.is_retweet),
+        "retweet_context": tweet.retweet_context,
+        "is_pinned": bool(getattr(tweet, "is_pinned", False)),
+        "media_urls": list(tweet.media_urls or []),
+        "permalink": tweet.url or "",
+    }
     return NewsItem(
         source="twitter",
         title=f"@{tweet.username}: {title}",
         summary=tweet.content,
+        full_content=tweet.content,
+        metadata_json=json.dumps(metadata, ensure_ascii=False),
         url=tweet.url[:1000] if tweet.url else "",
         published_at=parse_timestamp(tweet.timestamp),
         currency_tags=extract_currency_tags(text_for_tags),

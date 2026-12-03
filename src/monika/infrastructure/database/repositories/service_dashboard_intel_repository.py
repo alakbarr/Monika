@@ -15,6 +15,10 @@ from typing import Any, AsyncIterator, Optional, Sequence
 from sqlalchemy import func, or_, select
 from sqlalchemy.engine import Row
 
+from monika.core.primitives.fedwatch_calendar import (
+    deduplicate_and_sort_fedwatch_rows,
+    deduplicate_cb_expectation_rows,
+)
 from monika.core.serialization import fast_json
 from monika.infrastructure.database import db as _db
 from monika.infrastructure.database.models import (
@@ -514,7 +518,9 @@ class SqlAlchemyServiceDashboardIntelRepository:
             fw_rows = (
                 (
                     await session.execute(
-                        select(FedWatchProbability).order_by(FedWatchProbability.fetched_at.desc()).limit(10)
+                        select(FedWatchProbability)
+                        .order_by(FedWatchProbability.fetched_at.desc(), FedWatchProbability.id.desc())
+                        .limit(200)
                     )
                 )
                 .scalars()
@@ -524,37 +530,39 @@ class SqlAlchemyServiceDashboardIntelRepository:
                 (
                     await session.execute(
                         select(CentralBankRateExpectation)
-                        .order_by(CentralBankRateExpectation.fetched_at.desc())
-                        .limit(15)
+                        .order_by(CentralBankRateExpectation.fetched_at.desc(), CentralBankRateExpectation.id.desc())
+                        .limit(50)
                     )
                 )
                 .scalars()
                 .all()
             )
+            fw_dicts: list[dict[str, object]] = [
+                {
+                    "id": p.id,
+                    "meeting_date": p.meeting_date,
+                    "probabilities_json": p.probabilities_json,
+                    "fetched_at": p.fetched_at.isoformat() if p.fetched_at else None,
+                }
+                for p in fw_rows
+            ]
+            cb_dicts: list[dict[str, object]] = [
+                {
+                    "id": cb.id,
+                    "bank": cb.bank,
+                    "meeting_date": cb.meeting_date,
+                    "current_rate": cb.current_rate,
+                    "prob_hike": cb.prob_hike,
+                    "prob_hold": cb.prob_hold,
+                    "prob_cut": cb.prob_cut,
+                    "source": cb.source,
+                    "fetched_at": cb.fetched_at.isoformat() if cb.fetched_at else None,
+                }
+                for cb in cb_rows
+            ]
             return (
-                [
-                    {
-                        "id": p.id,
-                        "meeting_date": p.meeting_date,
-                        "probabilities_json": p.probabilities_json,
-                        "fetched_at": p.fetched_at.isoformat() if p.fetched_at else None,
-                    }
-                    for p in fw_rows
-                ],
-                [
-                    {
-                        "id": cb.id,
-                        "bank": cb.bank,
-                        "meeting_date": cb.meeting_date,
-                        "current_rate": cb.current_rate,
-                        "prob_hike": cb.prob_hike,
-                        "prob_hold": cb.prob_hold,
-                        "prob_cut": cb.prob_cut,
-                        "source": cb.source,
-                        "fetched_at": cb.fetched_at.isoformat() if cb.fetched_at else None,
-                    }
-                    for cb in cb_rows
-                ],
+                deduplicate_and_sort_fedwatch_rows(fw_dicts),
+                deduplicate_cb_expectation_rows(cb_dicts),
             )
 
     async def fetch_yields_and_bonds_rows(

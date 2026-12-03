@@ -19678,6 +19678,9 @@
   - `async get_cot_reports(market_code: Optional[str], limit: int)`: Retrieve historical CFTC Commitments of Traders (COT) institutional positioning.
   - `async get_classified_news(symbol: Optional[str], sentiment: Optional[str], impact: Optional[str], ...)`: Retrieve intelligence-classified news items with sentiment and impact tags.
   - `async get_aggregated_sentiment()`: Aggregate 24-hour sentiment scores across tracked currencies.
+  - `async get_news_feed(request: Request, source: Optional[str], exclude_twitter: bool, ...)`: Retrieve paginated RSS and financial news items with full feed body when available.
+  - `async fetch_news_full_article(news_id: int, request: Request, force: bool)`: Rate-limited, SSRF-guarded on-demand article body fetcher that caches clean text to NewsItem.full_content.
+  - `async get_twitter_feed(request: Request, handle: Optional[str], symbol: Optional[str], ...)`: Retrieve scraped X/Twitter posts with structured metadata and cookie pool health.
   - `async get_skills_catalog()`: List all registered autonomous skills and playbooks with frontmatter metadata and consumer bindings.
   - `async get_latest_tearsheet()`: Generate institutional quant tearsheet metrics from closed trading performance.
   - `async get_market_fedwatch()`: Retrieve CME FedWatch probabilities and central bank rate expectations.
@@ -19837,6 +19840,7 @@
   - `async get_debate_outcomes(limit: int)`: Ambil ringkasan hasil debate bull/bear & adjudikasi spesialis (M-4).
   - `async get_mt5_signals(limit: int)`: Ambil riwayat sinyal dan korelasi eksekusi MT5 yang diperkaya dengan analisis AI (M-4).
   - `async get_trade_triggers(status: Optional[str], limit: int)`: Ambil daftar trade triggers kondisional (M-4).
+  - `async get_unified_signals(request: Request, symbol: Optional[str], limit: int)`: Return separated AI discretionary/council signals, deterministic Quant signals, and concordant evaluations.
 
 #### `market_data.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/market_data.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/market_data.py)
@@ -20044,6 +20048,12 @@
   - `class YieldsResponse(BaseSchema)`
   - `class FearGreedResponse(BaseSchema)`
   - `class SentimentCompositeResponse(BaseSchema)`
+  - `class NewsFeedItem(BaseSchema)`
+  - `class NewsFeedResponse(BaseSchema)`
+  - `class NewsFetchFullResponse(BaseSchema)`
+  - `class TwitterFeedItem(BaseSchema)`
+  - `class TwitterSessionHealth(BaseSchema)`
+  - `class TwitterFeedResponse(BaseSchema)`
 
 #### `memory.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/memory.py`](src/monika/interfaces/dashboard/schemas/memory.py)
@@ -20160,6 +20170,9 @@
   - `class TradeTriggerItem(BaseSchema)`
   - `class TradeTriggersResponse(BaseSchema)`
   - `class TradingActionResponse(BaseSchema)`
+  - `class UnifiedSignalItem(BaseSchema)`
+  - `class UnifiedSignalsSummary(BaseSchema)`
+  - `class UnifiedSignalsResponse(BaseSchema)`
 
 ### Folder: `src/monika/interfaces/gateway` <a id="folder-srcmonikainterfacesgateway"></a>
 

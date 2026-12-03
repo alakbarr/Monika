@@ -301,3 +301,43 @@ class TradingActionResponse(BaseSchema):
     type: Optional[str] = None
     id: Optional[int] = None
     execution: Optional[Dict[str, Any]] = None
+
+
+class UnifiedSignalItem(BaseSchema):
+    dossier_id: int
+    symbol: str
+    signal_category: str  # ai | quant | concordant
+    signal_subtype: str
+    decision: str
+    confidence: Optional[float] = None
+    confluence_score: Optional[int] = None
+    entry_price: Optional[float] = None
+    stop_loss: Optional[float] = None
+    take_profit: Optional[float] = None
+    decision_source: Optional[str] = None
+    source_strategy_id: Optional[str] = None
+    arbitration_reason: Optional[str] = None
+    execution_status: Optional[str] = None
+    execution_notes: Optional[str] = None
+    market_regime: Optional[str] = None
+    generated_at: Optional[str] = None
+    rationale: Optional[str] = None
+    quant_scorecard: Optional[Dict[str, Any]] = None
+    mt5_signal: Optional[Dict[str, Any]] = None
+    trigger: Optional[Dict[str, Any]] = None
+
+
+class UnifiedSignalsSummary(BaseSchema):
+    ai_total: int = 0
+    quant_total: int = 0
+    concordant_total: int = 0
+    quant_suppressed_or_held: int = 0
+    mt5_executed_total: int = 0
+    standalone_mt5_count: int = 0
+
+
+class UnifiedSignalsResponse(BaseSchema):
+    ai_signals: List[UnifiedSignalItem] = Field(default_factory=list)
+    quant_signals: List[UnifiedSignalItem] = Field(default_factory=list)
+    concordant_signals: List[UnifiedSignalItem] = Field(default_factory=list)
+    summary: UnifiedSignalsSummary

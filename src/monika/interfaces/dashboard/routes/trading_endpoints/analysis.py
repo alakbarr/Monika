@@ -8,10 +8,12 @@ from __future__ import annotations
 import logging
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
+from monika.application.services.brief_data_hub_service import BriefDataHubService
 from monika.application.services.dashboard_analysis_service import DashboardAnalysisService
+from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.schemas import (
     AnalysisItem,
     DebateOutcomesResponse,
@@ -19,6 +21,7 @@ from monika.interfaces.dashboard.schemas import (
     DecisionDossierResponse,
     MT5SignalsResponse,
     TradeTriggersResponse,
+    UnifiedSignalsResponse,
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Analysis")
@@ -86,3 +89,14 @@ async def get_mt5_signals(limit: int = Query(default=50, ge=1, le=200)):
 async def get_trade_triggers(status: Optional[str] = None, limit: int = Query(default=50, ge=1, le=200)):
     """Ambil daftar trade triggers kondisional (M-4)."""
     return await DashboardAnalysisService.get_trade_triggers(status=status, limit=limit)
+
+
+@analysis_router.get("/api/v1/signals/unified", response_model=UnifiedSignalsResponse, tags=["Analysis"])
+@require_role(Role.VIEWER)
+async def get_unified_signals(
+    request: Request,
+    symbol: Optional[str] = Query(default=None, description="Optional symbol filter, e.g. EURUSD"),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    """Return separated AI discretionary/council signals, deterministic Quant signals, and concordant evaluations."""
+    return await BriefDataHubService.get_unified_signals(limit=limit, symbol=symbol)

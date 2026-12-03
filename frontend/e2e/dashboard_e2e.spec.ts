@@ -54,8 +54,23 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await nav.getByRole('button', { name: 'Trade Signals' }).click();
     await expect(page.getByRole('main')).toContainText(/signal|trigger/i);
 
-    await nav.getByRole('button', { name: 'Market Intelligence' }).click();
-    await expect(page.getByRole('main')).toContainText(/market|macro|EURUSD/i);
+    await nav.getByRole('button', { name: 'News' }).click();
+    await expect(page.getByRole('main')).toContainText(/RSS & NEWS FEED/i);
+
+    await nav.getByRole('button', { name: 'Twitter' }).click();
+    await expect(page.getByRole('main')).toContainText(/TWITTER MACRO STREAM/i);
+
+    await nav.getByRole('button', { name: 'VIX' }).click();
+    await expect(page.getByRole('main')).toContainText(/EURUSD|VIX/i);
+
+    await nav.getByRole('button', { name: 'CME FedWatch' }).click();
+    await expect(page.getByRole('main')).toContainText(/FEDWATCH|FOMC/i);
+
+    await nav.getByRole('button', { name: 'Sentiment' }).click();
+    await expect(page.getByRole('main')).toContainText(/SENTIMENT|FEAR & GREED/i);
+
+    await nav.getByRole('button', { name: 'Calendar & COT' }).click();
+    await expect(page.getByRole('main')).toContainText(/CALENDAR|COT/i);
 
     await nav.getByRole('button', { name: /III\. Terminal/i }).click();
     await expect(page.getByRole('main')).toContainText(/POSITION LEDGER/i);

@@ -28,20 +28,36 @@ vi.mock('../components/panels/PositionsTable', () => ({
   PositionsTable: () => <div data-testid="mock-positions">PositionsTable</div>,
 }));
 
-vi.mock('../components/panels/SignalsTriggersPanel', () => ({
-  SignalsTriggersPanel: () => <div data-testid="mock-signals">Signals</div>,
+vi.mock('../components/panels/brief_data/AssetAnalysisWorkspace', () => ({
+  AssetAnalysisWorkspace: () => <div data-testid="mock-asset-analysis">AssetAnalysis</div>,
 }));
 
-vi.mock('../components/panels/MarketDataPanel', () => ({
-  MarketDataPanel: () => <div data-testid="mock-market">Market</div>,
+vi.mock('../components/panels/brief_data/TradeSignalWorkspace', () => ({
+  TradeSignalWorkspace: () => <div data-testid="mock-signals">TradeSignals</div>,
 }));
 
-vi.mock('../components/panels/DebateOutcomesPanel', () => ({
-  DebateOutcomesPanel: () => <div data-testid="mock-debates">Debates</div>,
+vi.mock('../components/panels/brief_data/NewsFeedWorkspace', () => ({
+  NewsFeedWorkspace: () => <div data-testid="mock-news">NewsFeed</div>,
 }));
 
-vi.mock('../components/panels/AnalysisGrid', () => ({
-  AnalysisGrid: () => <div data-testid="mock-analysis">Analysis</div>,
+vi.mock('../components/panels/brief_data/TwitterFeedWorkspace', () => ({
+  TwitterFeedWorkspace: () => <div data-testid="mock-twitter">TwitterFeed</div>,
+}));
+
+vi.mock('../components/panels/brief_data/VixWorkspace', () => ({
+  VixWorkspace: () => <div data-testid="mock-vix">VixWorkspace</div>,
+}));
+
+vi.mock('../components/panels/brief_data/FedWatchWorkspace', () => ({
+  FedWatchWorkspace: () => <div data-testid="mock-fedwatch">FedWatchWorkspace</div>,
+}));
+
+vi.mock('../components/panels/brief_data/SentimentWorkspace', () => ({
+  SentimentWorkspace: () => <div data-testid="mock-sentiment">SentimentWorkspace</div>,
+}));
+
+vi.mock('../components/panels/brief_data/CalendarCotWorkspace', () => ({
+  CalendarCotWorkspace: () => <div data-testid="mock-calendar-cot">CalendarCotWorkspace</div>,
 }));
 
 vi.mock('../components/panels/GraphVisualizerPanel', () => ({
@@ -271,9 +287,14 @@ describe('App & main.tsx', () => {
       ['memories', 'mock-memory'],
       ['skills', 'mock-skills'],
       ['macro', 'mock-brief'],
-      ['asset_analysis', 'mock-analysis'],
+      ['asset_analysis', 'mock-asset-analysis'],
       ['trade_signals', 'mock-signals'],
-      ['market_intel', 'mock-market'],
+      ['news', 'mock-news'],
+      ['twitter', 'mock-twitter'],
+      ['vix', 'mock-vix'],
+      ['fedwatch', 'mock-fedwatch'],
+      ['sentiment', 'mock-sentiment'],
+      ['calendar_cot', 'mock-calendar-cot'],
       ['trading_terminal', 'mock-candlestick'],
       ['performance_metrics', 'mock-performance'],
       ['strategy_backtest', 'mock-backtest'],

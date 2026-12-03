@@ -201,6 +201,8 @@ def _parse_twitter_article_html(
         is_retweet=is_retweet,
         retweet_context=rt_context,
         media_urls=media_urls,
+        tweet_id=status_id_str,
+        is_pinned=False,
     )
     return tweet, False
 

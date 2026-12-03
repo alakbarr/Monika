@@ -10,6 +10,10 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from monika.application.services.brief_data_hub_service import (
+    BriefDataHubService,
+    NewsFetchRateLimitError,
+)
 from monika.application.services.intelligence_query_service import IntelligenceQueryService
 from monika.application.services.skill_workspace_service import (
     SkillWorkspaceError,
@@ -36,6 +40,8 @@ from monika.interfaces.dashboard.schemas import (
     HarnessCycleResponse,
     HarnessLibraryResponse,
     HarnessTreeResponse,
+    NewsFeedResponse,
+    NewsFetchFullResponse,
     QuantTearsheetResponse,
     SentimentCompositeResponse,
     SkillActionResponse,
@@ -46,6 +52,7 @@ from monika.interfaces.dashboard.schemas import (
     SkillsCatalogResponse,
     SkillStatsResponse,
     SkillUpdateRequest,
+    TwitterFeedResponse,
     YieldsResponse,
 )
 
@@ -111,6 +118,73 @@ async def get_classified_news(
 async def get_aggregated_sentiment():
     """Aggregate 24-hour sentiment scores across tracked currencies."""
     return await IntelligenceQueryService.get_aggregated_sentiment()
+
+
+@intelligence_router.get("/news/feed", response_model=NewsFeedResponse, tags=["News"])
+@require_role(Role.VIEWER)
+async def get_news_feed(
+    request: Request,
+    source: Optional[str] = Query(default=None, description="Optional RSS/source filter"),
+    exclude_twitter: bool = Query(default=True, description="Exclude twitter items from the news feed"),
+    symbol: Optional[str] = Query(default=None, description="Currency or asset tag, e.g. USD, EUR, XAU"),
+    impact: Optional[str] = Query(default=None, description="Impact filter: BREAKING, HIGH, MEDIUM, LOW"),
+    sentiment: Optional[str] = Query(default=None, description="Sentiment filter"),
+    search: Optional[str] = Query(default=None, description="Substring query over headline or summary"),
+    hours: int = Query(default=72, ge=1, le=720),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=5000),
+):
+    """Retrieve paginated RSS and financial news items with full feed body when available."""
+    return await BriefDataHubService.get_news_feed(
+        source=source,
+        exclude_twitter=exclude_twitter,
+        symbol=symbol,
+        impact=impact,
+        sentiment=sentiment,
+        search=search,
+        hours=hours,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@intelligence_router.post("/news/{news_id}/fetch-full", response_model=NewsFetchFullResponse, tags=["News"])
+@require_role(Role.OPERATOR)
+async def fetch_news_full_article(
+    news_id: int,
+    request: Request,
+    force: bool = Query(default=False, description="Bypass cached full_content and re-fetch"),
+):
+    """Rate-limited, SSRF-guarded on-demand article body fetcher that caches clean text to NewsItem.full_content."""
+    try:
+        res = await BriefDataHubService.fetch_news_full_content(news_id, force=force)
+    except NewsFetchRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"News item #{news_id} not found")
+    return res
+
+
+@intelligence_router.get("/twitter/feed", response_model=TwitterFeedResponse, tags=["News"])
+@require_role(Role.VIEWER)
+async def get_twitter_feed(
+    request: Request,
+    handle: Optional[str] = Query(default=None, description="Filter by Twitter/X handle"),
+    symbol: Optional[str] = Query(default=None, description="Currency/asset tag filter"),
+    search: Optional[str] = Query(default=None, description="Keyword search filter"),
+    hours: int = Query(default=72, ge=1, le=720),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=5000),
+):
+    """Retrieve scraped X/Twitter posts with structured metadata and cookie pool health."""
+    return await BriefDataHubService.get_twitter_feed(
+        handle=handle,
+        symbol=symbol,
+        search=search,
+        hours=hours,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @intelligence_router.get("/skills", response_model=SkillsCatalogResponse, tags=["Skills"])

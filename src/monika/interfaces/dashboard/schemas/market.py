@@ -261,3 +261,73 @@ class SentimentCompositeResponse(BaseSchema):
     forex_fxssi: Optional[Any] = None
     institutional_cot: List[COTReportItem] = Field(default_factory=list)
     timestamp: str
+
+
+class NewsFeedItem(BaseSchema):
+    id: int
+    source: Optional[str] = None
+    title: str
+    summary: Optional[str] = None
+    full_content: Optional[str] = None
+    has_full_content: bool = False
+    url: Optional[str] = None
+    published_at: Optional[str] = None
+    currency_tags: Optional[str] = None
+    fetched_at: Optional[str] = None
+    impact: Optional[str] = None
+    sentiment: Optional[str] = None
+    key_data_point: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class NewsFeedResponse(BaseSchema):
+    items: List[NewsFeedItem] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 50
+    offset: int = 0
+    sources: List[str] = Field(default_factory=list)
+
+
+class NewsFetchFullResponse(BaseSchema):
+    news_id: int
+    status: str  # ok | paywalled | ssrf_blocked | error
+    full_content: Optional[str] = None
+    title: Optional[str] = None
+    engine: Optional[str] = None
+    detail: Optional[str] = None
+    cached: bool = False
+
+
+class TwitterFeedItem(BaseSchema):
+    id: int
+    handle: str
+    tweet_id: Optional[str] = None
+    title: str
+    content: str
+    url: Optional[str] = None
+    published_at: Optional[str] = None
+    fetched_at: Optional[str] = None
+    currency_tags: Optional[str] = None
+    impact: Optional[str] = None
+    sentiment: Optional[str] = None
+    is_repost: bool = False
+    retweet_context: Optional[str] = None
+    is_pinned: bool = False
+    media_urls: List[str] = Field(default_factory=list)
+
+
+class TwitterSessionHealth(BaseSchema):
+    status: str  # healthy | degraded | missing
+    total_sessions: int = 0
+    active_sessions: int = 0
+    quarantined_sessions: int = 0
+    masked_sessions: List[str] = Field(default_factory=list)
+
+
+class TwitterFeedResponse(BaseSchema):
+    items: List[TwitterFeedItem] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 50
+    offset: int = 0
+    handles: List[str] = Field(default_factory=list)
+    session_health: TwitterSessionHealth

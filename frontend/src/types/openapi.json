@@ -7727,6 +7727,253 @@
         "title": "ModifyPositionRequest",
         "type": "object"
       },
+      "NewsFeedItem": {
+        "properties": {
+          "currency_tags": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency Tags"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "full_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Content"
+          },
+          "has_full_content": {
+            "default": false,
+            "title": "Has Full Content",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "key_data_point": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Data Point"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "NewsFeedItem",
+        "type": "object"
+      },
+      "NewsFeedResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NewsFeedItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "NewsFeedResponse",
+        "type": "object"
+      },
+      "NewsFetchFullResponse": {
+        "properties": {
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "full_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Content"
+          },
+          "news_id": {
+            "title": "News Id",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "news_id",
+          "status"
+        ],
+        "title": "NewsFetchFullResponse",
+        "type": "object"
+      },
       "OhlcvCandleItem": {
         "properties": {
           "close": {
@@ -12259,6 +12506,496 @@
         "title": "TriggerCycleRequest",
         "type": "object"
       },
+      "TwitterFeedItem": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "currency_tags": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency Tags"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "is_pinned": {
+            "default": false,
+            "title": "Is Pinned",
+            "type": "boolean"
+          },
+          "is_repost": {
+            "default": false,
+            "title": "Is Repost",
+            "type": "boolean"
+          },
+          "media_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Urls",
+            "type": "array"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "retweet_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retweet Context"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tweet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tweet Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "handle",
+          "title",
+          "content"
+        ],
+        "title": "TwitterFeedItem",
+        "type": "object"
+      },
+      "TwitterFeedResponse": {
+        "properties": {
+          "handles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Handles",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TwitterFeedItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "session_health": {
+            "$ref": "#/components/schemas/TwitterSessionHealth"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_health"
+        ],
+        "title": "TwitterFeedResponse",
+        "type": "object"
+      },
+      "TwitterSessionHealth": {
+        "properties": {
+          "active_sessions": {
+            "default": 0,
+            "title": "Active Sessions",
+            "type": "integer"
+          },
+          "masked_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Masked Sessions",
+            "type": "array"
+          },
+          "quarantined_sessions": {
+            "default": 0,
+            "title": "Quarantined Sessions",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_sessions": {
+            "default": 0,
+            "title": "Total Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TwitterSessionHealth",
+        "type": "object"
+      },
+      "UnifiedSignalItem": {
+        "properties": {
+          "arbitration_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arbitration Reason"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "confluence_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confluence Score"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "decision_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Source"
+          },
+          "dossier_id": {
+            "title": "Dossier Id",
+            "type": "integer"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "execution_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Notes"
+          },
+          "execution_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Status"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "market_regime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Regime"
+          },
+          "mt5_signal": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mt5 Signal"
+          },
+          "quant_scorecard": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quant Scorecard"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "signal_category": {
+            "title": "Signal Category",
+            "type": "string"
+          },
+          "signal_subtype": {
+            "title": "Signal Subtype",
+            "type": "string"
+          },
+          "source_strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Strategy Id"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
+          }
+        },
+        "required": [
+          "dossier_id",
+          "symbol",
+          "signal_category",
+          "signal_subtype",
+          "decision"
+        ],
+        "title": "UnifiedSignalItem",
+        "type": "object"
+      },
+      "UnifiedSignalsResponse": {
+        "properties": {
+          "ai_signals": {
+            "items": {
+              "$ref": "#/components/schemas/UnifiedSignalItem"
+            },
+            "title": "Ai Signals",
+            "type": "array"
+          },
+          "concordant_signals": {
+            "items": {
+              "$ref": "#/components/schemas/UnifiedSignalItem"
+            },
+            "title": "Concordant Signals",
+            "type": "array"
+          },
+          "quant_signals": {
+            "items": {
+              "$ref": "#/components/schemas/UnifiedSignalItem"
+            },
+            "title": "Quant Signals",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/UnifiedSignalsSummary"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "title": "UnifiedSignalsResponse",
+        "type": "object"
+      },
+      "UnifiedSignalsSummary": {
+        "properties": {
+          "ai_total": {
+            "default": 0,
+            "title": "Ai Total",
+            "type": "integer"
+          },
+          "concordant_total": {
+            "default": 0,
+            "title": "Concordant Total",
+            "type": "integer"
+          },
+          "mt5_executed_total": {
+            "default": 0,
+            "title": "Mt5 Executed Total",
+            "type": "integer"
+          },
+          "quant_suppressed_or_held": {
+            "default": 0,
+            "title": "Quant Suppressed Or Held",
+            "type": "integer"
+          },
+          "quant_total": {
+            "default": 0,
+            "title": "Quant Total",
+            "type": "integer"
+          },
+          "standalone_mt5_count": {
+            "default": 0,
+            "title": "Standalone Mt5 Count",
+            "type": "integer"
+          }
+        },
+        "title": "UnifiedSignalsSummary",
+        "type": "object"
+      },
       "UploadRefResponse": {
         "properties": {
           "bytes_total": {
@@ -16543,6 +17280,179 @@
         ]
       }
     },
+    "/api/v1/news/feed": {
+      "get": {
+        "description": "Retrieve paginated RSS and financial news items with full feed body when available.",
+        "operationId": "get_news_feed_api_v1_news_feed_get",
+        "parameters": [
+          {
+            "description": "Optional RSS/source filter",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional RSS/source filter",
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Exclude twitter items from the news feed",
+            "in": "query",
+            "name": "exclude_twitter",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Exclude twitter items from the news feed",
+              "title": "Exclude Twitter",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Currency or asset tag, e.g. USD, EUR, XAU",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Currency or asset tag, e.g. USD, EUR, XAU",
+              "title": "Symbol"
+            }
+          },
+          {
+            "description": "Impact filter: BREAKING, HIGH, MEDIUM, LOW",
+            "in": "query",
+            "name": "impact",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Impact filter: BREAKING, HIGH, MEDIUM, LOW",
+              "title": "Impact"
+            }
+          },
+          {
+            "description": "Sentiment filter",
+            "in": "query",
+            "name": "sentiment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sentiment filter",
+              "title": "Sentiment"
+            }
+          },
+          {
+            "description": "Substring query over headline or summary",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Substring query over headline or summary",
+              "title": "Search"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 72,
+              "maximum": 720,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 5000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsFeedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get News Feed",
+        "tags": [
+          "Intelligence & Market Data",
+          "News"
+        ]
+      }
+    },
     "/api/v1/news/sentiment": {
       "get": {
         "description": "Aggregate 24-hour sentiment scores across tracked currencies.",
@@ -16560,6 +17470,62 @@
           }
         },
         "summary": "Get Aggregated Sentiment",
+        "tags": [
+          "Intelligence & Market Data",
+          "News"
+        ]
+      }
+    },
+    "/api/v1/news/{news_id}/fetch-full": {
+      "post": {
+        "description": "Rate-limited, SSRF-guarded on-demand article body fetcher that caches clean text to NewsItem.full_content.",
+        "operationId": "fetch_news_full_article_api_v1_news__news_id__fetch_full_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "news_id",
+            "required": true,
+            "schema": {
+              "title": "News Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Bypass cached full_content and re-fetch",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass cached full_content and re-fetch",
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsFetchFullResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fetch News Full Article",
         "tags": [
           "Intelligence & Market Data",
           "News"
@@ -18072,6 +19038,70 @@
         ]
       }
     },
+    "/api/v1/signals/unified": {
+      "get": {
+        "description": "Return separated AI discretionary/council signals, deterministic Quant signals, and concordant evaluations.",
+        "operationId": "get_unified_signals_api_v1_signals_unified_get",
+        "parameters": [
+          {
+            "description": "Optional symbol filter, e.g. EURUSD",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional symbol filter, e.g. EURUSD",
+              "title": "Symbol"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedSignalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Unified Signals",
+        "tags": [
+          "Analysis"
+        ]
+      }
+    },
     "/api/v1/skills": {
       "get": {
         "description": "List all registered autonomous skills and playbooks with frontmatter metadata and consumer bindings.",
@@ -19448,6 +20478,131 @@
         "summary": "Get Trade Triggers",
         "tags": [
           "Analysis"
+        ]
+      }
+    },
+    "/api/v1/twitter/feed": {
+      "get": {
+        "description": "Retrieve scraped X/Twitter posts with structured metadata and cookie pool health.",
+        "operationId": "get_twitter_feed_api_v1_twitter_feed_get",
+        "parameters": [
+          {
+            "description": "Filter by Twitter/X handle",
+            "in": "query",
+            "name": "handle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Twitter/X handle",
+              "title": "Handle"
+            }
+          },
+          {
+            "description": "Currency/asset tag filter",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Currency/asset tag filter",
+              "title": "Symbol"
+            }
+          },
+          {
+            "description": "Keyword search filter",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keyword search filter",
+              "title": "Search"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 72,
+              "maximum": 720,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 5000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwitterFeedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Twitter Feed",
+        "tags": [
+          "Intelligence & Market Data",
+          "News"
         ]
       }
     },

@@ -52,6 +52,8 @@ import type {
   MemorySearchResponse,
   ModelCatalogMutationResponse,
   ModelCatalogResponse,
+  NewsFeedResponse,
+  NewsFetchFullResponse,
   OrderLogItem,
   PlaybookHistoryEntry,
   PlaybookRollbackResponse,
@@ -85,6 +87,8 @@ import type {
   TraceTreeResponse,
   TradingActionResponse,
   TrajectoriesResponse,
+  TwitterFeedResponse,
+  UnifiedSignalsResponse,
   YieldsResponse,
 } from '../types/openapi';
 import type { ChartWorkspaceConfig } from '../types/ui';
@@ -315,4 +319,57 @@ export const api = {
   deleteSkill: (slug: string) => apiDel<SkillActionResponse>(`/skills/${encodeURIComponent(slug)}`),
   updateSkillConsumers: (slug: string, agentRoles: string[]) =>
     apiPut<SkillConsumersResponse>(`/skills/${encodeURIComponent(slug)}/consumers`, { agent_roles: agentRoles }),
+
+  // Workspace 2: Brief & Data Hub
+  newsFeed: (params?: {
+    source?: string;
+    exclude_twitter?: boolean;
+    symbol?: string;
+    impact?: string;
+    sentiment?: string;
+    search?: string;
+    hours?: number;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.source) sp.append('source', params.source);
+    if (params?.exclude_twitter !== undefined) sp.append('exclude_twitter', String(params.exclude_twitter));
+    if (params?.symbol) sp.append('symbol', params.symbol);
+    if (params?.impact) sp.append('impact', params.impact);
+    if (params?.sentiment) sp.append('sentiment', params.sentiment);
+    if (params?.search) sp.append('search', params.search);
+    if (params?.hours !== undefined) sp.append('hours', String(params.hours));
+    if (params?.limit !== undefined) sp.append('limit', String(params.limit));
+    if (params?.offset !== undefined) sp.append('offset', String(params.offset));
+    const qs = sp.toString();
+    return apiGet<NewsFeedResponse>(`/news/feed${qs ? `?${qs}` : ''}`);
+  },
+  fetchNewsFull: (newsId: number, force = false) =>
+    apiPost<NewsFetchFullResponse>(`/news/${newsId}/fetch-full?force=${force}`, {}),
+  twitterFeed: (params?: {
+    handle?: string;
+    symbol?: string;
+    search?: string;
+    hours?: number;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.handle) sp.append('handle', params.handle);
+    if (params?.symbol) sp.append('symbol', params.symbol);
+    if (params?.search) sp.append('search', params.search);
+    if (params?.hours !== undefined) sp.append('hours', String(params.hours));
+    if (params?.limit !== undefined) sp.append('limit', String(params.limit));
+    if (params?.offset !== undefined) sp.append('offset', String(params.offset));
+    const qs = sp.toString();
+    return apiGet<TwitterFeedResponse>(`/twitter/feed${qs ? `?${qs}` : ''}`);
+  },
+  unifiedSignals: (params?: { symbol?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.symbol) sp.append('symbol', params.symbol);
+    if (params?.limit !== undefined) sp.append('limit', String(params.limit));
+    const qs = sp.toString();
+    return apiGet<UnifiedSignalsResponse>(`/signals/unified${qs ? `?${qs}` : ''}`);
+  },
 };

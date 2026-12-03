@@ -26,6 +26,8 @@ class ScrapedNews:
     source: str
     timestamp: Optional[str] = None
     summary: Optional[str] = None
+    full_content: Optional[str] = None
+    metadata_json: Optional[str] = None
     impact: Optional[str] = None
     sentiment: Optional[str] = None
     key_data_point: Optional[str] = None
@@ -42,6 +44,8 @@ class ScrapedTweet:
     is_retweet: bool = False
     retweet_context: Optional[str] = None
     media_urls: Optional[List[str]] = None
+    tweet_id: Optional[str] = None
+    is_pinned: bool = False
 
 
 @dataclass

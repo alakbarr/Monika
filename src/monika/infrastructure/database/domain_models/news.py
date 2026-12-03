@@ -28,6 +28,8 @@ class NewsItem(Base):
     source: Mapped[str] = mapped_column(String(50), index=True)  # tradingview, kitco, rss_bloomberg, twitter, etc.
     title: Mapped[str] = mapped_column(String(500))
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    full_content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     url: Mapped[str] = mapped_column(String(1000))
     published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     currency_tags: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # comma-separated: "USD,EUR,XAU"
