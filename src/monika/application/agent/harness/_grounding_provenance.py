@@ -117,9 +117,65 @@ _INDICATOR_CONTEXT_RE = re.compile(
 )
 
 _TARGET_LEVEL_CONTEXT_RE = re.compile(
-    r"\b(?:sl|tp|stop[\s_-]*loss|take[\s_-]*profit|invalidation|invalidasi|target|support|resistance|supply|demand|order\s*block|fvg|liquidity|sweep|entry|limit|level)\b",
+    r"\b(?:sl|tp|stop[\s_-]*loss|take[\s_-]*profit|invalidation|invalidasi|target|support|resistance|supply|demand|"
+    r"order\s*block|fvg|liquidity|sweep|entry|limit|level|menguji|uji|retest(?:ing)?|menuju|rally|rebound|pullback|"
+    r"koreksi|breakout|breakdown|tembus|menembus|skenario|scenario|proyeksi|projection|kisaran|zona|zone|area|"
+    r"range|upside|downside|short[\s_-]*covering|overshoot)\b",
     re.IGNORECASE,
 )
+
+_NON_PRICE_SCALAR_SUFFIX_RE = re.compile(
+    r"^\s*(?:jobs?|payrolls?|claims?|layoffs?|job\s+cuts?|workers?|employees?|"
+    r"pekerjaan|klaim|phk|tenaga\s+kerja|%|persen|percent|lots?|pips?|points?|bars?|candles?|bps)\b",
+    re.IGNORECASE,
+)
+
+_SURVEY_CONSENSUS_PREFIX_RE = re.compile(
+    r"\b(?:konsensus|consensus|bloomberg|reuters|wsj|adp|nfp|payroll|payrolls|jobless|claims?|"
+    r"estimasi|perkiraan|survei|survey|economist|ekonom|whisper)\b[^.!?\n]{0,48}$",
+    re.IGNORECASE,
+)
+
+
+def _extract_ununitized_scalars(text_slice: str, out_scalars: List[float]) -> None:
+    """Extract numeric tokens from verified payload text while skipping macro headcount/pct quantities."""
+    for m in _PRICE_TOKEN_RE.finditer(text_slice):
+        suffix = text_slice[m.end() : min(len(text_slice), m.end() + 24)]
+        if _NON_PRICE_SCALAR_SUFFIX_RE.match(suffix):
+            continue
+        v_tok = float(m.group(1).replace(",", ""))
+        if _is_valid_price(v_tok):
+            out_scalars.append(v_tok)
+
+
+def _same_sentence_window(text: str, start: int, end: int) -> str:
+    """Return a context window around `[start, end)` bounded strictly by sentence/paragraph breaks."""
+    left_bound = max(0, start - 64)
+    idx = start - 1
+    while idx >= left_bound:
+        ch = text[idx]
+        if ch in "\n;!?":
+            left_bound = idx + 1
+            break
+        if ch == "." and (idx + 1 >= len(text) or text[idx + 1].isspace()):
+            left_bound = idx + 1
+            break
+        idx -= 1
+
+    right_bound = min(len(text), end + 48)
+    idx = end
+    while idx < right_bound:
+        ch = text[idx]
+        if ch in "\n;!?":
+            right_bound = idx
+            break
+        if ch == "." and (idx + 1 >= len(text) or text[idx + 1].isspace()):
+            right_bound = idx
+            break
+        idx += 1
+
+    return text[left_bound:right_bound]
+
 
 _LIVE_PRICE_CLAIM_RE = re.compile(
     r"\b(?:harga\s*(?:terkini|saat\s*ini|sekarang|live|spot)|kutipan\s*(?:harga|saat\s*ini|terkini)|"
@@ -297,11 +353,19 @@ def _collect_prices_from_payload(
                     abs_val = abs(float(val))
                     if _is_valid_price(abs_val):
                         out_scalars.append(abs_val)
-                elif isinstance(val, str) and k in ("summary", "title", "rationale", "content", "message", "details"):
-                    for m in _PRICE_TOKEN_RE.finditer(val[:2500]):
-                        v_tok = float(m.group(1).replace(",", ""))
-                        if _is_valid_price(v_tok):
-                            out_scalars.append(v_tok)
+                elif isinstance(val, str) and k in (
+                    "summary",
+                    "title",
+                    "rationale",
+                    "content",
+                    "message",
+                    "details",
+                    "answer",
+                    "digest",
+                    "digest_text",
+                    "narrative",
+                ):
+                    _extract_ununitized_scalars(val[:8000], out_scalars)
             if isinstance(val, (dict, list)):
                 _collect_prices_from_payload(val, out_prices, symbols_seen, depth + 1, out_scalars=out_scalars)
     else:
@@ -309,10 +373,7 @@ def _collect_prices_from_payload(
             if isinstance(item, (dict, list)):
                 _collect_prices_from_payload(item, out_prices, symbols_seen, depth + 1, out_scalars=out_scalars)
             elif out_scalars is not None and isinstance(item, str):
-                for m in _PRICE_TOKEN_RE.finditer(item[:500]):
-                    v_item = float(m.group(1).replace(",", ""))
-                    if _is_valid_price(v_item):
-                        out_scalars.append(v_item)
+                _extract_ununitized_scalars(item[:500], out_scalars)
 
 
 def _extract_prior_verified_numbers(prior_messages: Optional[Sequence[Dict[str, Any]]]) -> List[float]:
@@ -486,12 +547,19 @@ def extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]:
         # Exclude signed negative values (scores, deltas, PnL, correlations — never spot prices)
         if prefix.rstrip().endswith(("-", "\u2212")):
             continue
-        # Exclude ratios (1:2.5, 1.5:1), percentages, lot counts, dates, years, ports, and labeled indicators
+        # Exclude ratios (1:2.5, 1.5:1), percentages, lot counts, macro headcounts, dates, years, ports, and indicators
         if re.search(r"\b\d+\s*:$", prefix.rstrip()) or re.match(r"^\s*:\s*\d", suffix):
             continue
-        if re.match(r"^\s*(?:%|persen|percent|lots?|pips?|points?|bars?|candles?|ms|s|x\b)", suffix, re.IGNORECASE):
+        if re.match(
+            r"^\s*(?:%|persen|percent|lots?|pips?|points?|bars?|candles?|ms|s|x\b|"
+            r"(?:jobs?|payrolls?|claims?|layoffs?|job\s+cuts?|workers?|pekerjaan|klaim|phk)\b)",
+            suffix,
+            re.IGNORECASE,
+        ):
             continue
         if _INDICATOR_CONTEXT_RE.search(prefix) or _NON_PRICE_ID_PREFIX_RE.search(prefix):
+            continue
+        if "$" not in match.group(0) and _SURVEY_CONSENSUS_PREFIX_RE.search(prefix):
             continue
 
         val = float(raw_token.replace(",", ""))
@@ -502,7 +570,7 @@ def extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]:
             if 1900 <= int_val <= 2099 or int_val in _IGNORED_PORTS:
                 continue
 
-        window = clean_text[max(0, start - 48) : min(len(clean_text), end + 32)]
+        window = _same_sentence_window(clean_text, start, end)
         is_target = bool(_TARGET_LEVEL_CONTEXT_RE.search(window))
         claimed.append((val, is_target))
     return claimed

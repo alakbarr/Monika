@@ -634,3 +634,107 @@ async def test_agent_harness_unpersisted_mandatory_tool_fails_closed():
     # Mandatory submission failed schema validation and was never persisted -> fail-closed
     assert result["success"] is False
     assert "Mandatory submission tool 'submit_asset_analysis'" in str(result.get("error"))
+
+
+def test_general_tool_pruner_preserves_valid_json_and_uses_token_boundaries() -> None:
+    """Verify valid JSON <= max_chars stays intact, large search JSON shrinks structurally, and token matching avoids substrings."""
+    import json
+    from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
+
+    # 1. Single-line JSON under max_chars must NEVER be mutilated regardless of tool name substring ('read', 'search', 'latest', 'spread')
+    compact_payload = {
+        "query": "XAUUSD catalyst today",
+        "answer": "A" * 650,
+        "results": [{"title": "Reuters Gold", "url": "https://example.com", "score": 0.9}],
+    }
+    compact_raw = json.dumps(compact_payload)
+    for t_name in (
+        "web_search",
+        "get_bond_yield_spreads",
+        "get_volume_profile",
+        "get_latest_risk_verdict",
+        "search_tools",
+        "read_url",
+    ):
+        pruned = GeneralToolPruner.prune_by_tool_type(t_name, compact_raw, max_chars=2500)
+        assert json.loads(pruned) == compact_payload
+
+    # 2. Large web_search JSON > max_chars shrinks nested strings while preserving valid JSON + answer + results
+    large_search = {
+        "query": "USDJPY Bank of Japan yields",
+        "answer": "Detailed synthesis " + ("B" * 1800),
+        "results": [
+            {"title": f"Item {i}", "snippet": "C" * 700, "deep": {"lvl1": {"lvl2": {"lvl3": {"lvl4": "keep"}}}}}
+            for i in range(6)
+        ],
+    }
+    large_out = GeneralToolPruner.prune_by_tool_type("web_search", json.dumps(large_search), max_chars=1800)
+    assert len(large_out) <= 1800
+    parsed_out = json.loads(large_out)
+    assert "answer" in parsed_out and "results" in parsed_out
+
+    # 3. Tiny max_chars falls back safely with length strictly bounded <= max_chars (or compact envelope on tiny limit)
+    tiny_out = GeneralToolPruner.prune_json({"k": "X" * 500}, max_chars=90, tool_name="web_search")
+    assert len(tiny_out) <= 90
+    assert json.loads(tiny_out)["_pruned_status"] == "truncated_json"
+    micro_out = GeneralToolPruner.prune_json({"k": "X" * 500}, max_chars=45, tool_name="very_long_tool_name_xyz_abc")
+    assert json.loads(micro_out) == {"_pruned_status": "truncated_json"}
+    spill_env = GeneralToolPruner.prune_json(
+        {
+            "_spill_status": "truncated",
+            "blob_id": "b1",
+            "file_path": "/tmp/b1",
+            "preview": "P" * 800,
+            "extra": "E" * 100,
+        },
+        max_chars=900,
+        tool_name="web_search",
+    )
+    assert "... [truncated]" in json.loads(spill_env)["preview"]
+    spill_env_short = GeneralToolPruner.prune_json(
+        {
+            "_spill_status": "truncated",
+            "blob_id": "b2",
+            "file_path": "/tmp/b2",
+            "preview": "short",
+            "extra": "E" * 600,
+        },
+        max_chars=700,
+        tool_name="web_search",
+    )
+    assert json.loads(spill_env_short)["preview"] == "short"
+    compact_payload = {
+        "a1": 123,
+        "a2": 123,
+        "a3": 123,
+        "a4": 123,
+        "a5": 123,
+        "a6": 123,
+        "m1": "M" * 140,
+        "m2": "N" * 140,
+        "z1": "Q" * 70,
+        "z2": "W" * 70,
+    }
+    compact_subset = GeneralToolPruner.prune_json(compact_payload, max_chars=255, tool_name="t")
+    assert "_pruned_notice" in json.loads(compact_subset)
+    compact_fit = GeneralToolPruner.prune_json(compact_payload, max_chars=310, tool_name="t")
+    assert "z1" in json.loads(compact_fit)
+    assert "\n" not in compact_fit
+    list_collapsed = GeneralToolPruner.prune_json(
+        {"rows": [{"id": i, "txt": "Y" * 35} for i in range(8)]},
+        max_chars=360,
+        tool_name="get_news_items",
+    )
+    assert "_omitted_items_count" in list_collapsed
+
+    # 4. Token-boundary routing for plain text avoids false substring matches ('spread' !-> 'read', 'profile' !-> 'file', 'latest' !-> 'test')
+    lines_text = "\n".join(f"line_{i}: {'Z' * 40}" for i in range(60))
+    spread_out = GeneralToolPruner.prune_by_tool_type("get_bond_yield_spreads", lines_text, max_chars=600)
+    assert "HEAD" in spread_out or "omitted" in spread_out
+    assert not spread_out.startswith("[... Truncated tail")
+    profile_out = GeneralToolPruner.prune_by_tool_type("get_volume_profile", lines_text, max_chars=600)
+    assert not profile_out.startswith("[... Truncated tail")
+    latest_out = GeneralToolPruner.prune_by_tool_type("get_latest_risk_verdict", lines_text, max_chars=600)
+    assert "earlier lines" not in latest_out
+    grep_out = GeneralToolPruner.prune_by_tool_type("grep_search", "L1\nL2", max_chars=600)
+    assert "L1" in grep_out

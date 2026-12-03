@@ -128,9 +128,53 @@ class SentimentToolHandlers:
 
                 import monika.core.primitives.clock as clock
 
-                hours_back = kwargs.get("hours_back", 24)
+                query_str = (kwargs.get("query") or kwargs.get("keyword") or kwargs.get("search") or "").strip()
+                currency = kwargs.get("currency") or kwargs.get("currency_filter") or None
+                min_impact = kwargs.get("min_impact")
+                source_filter = (kwargs.get("source_filter") or "").strip() or None
+                raw_hours_back = kwargs.get("hours_back")
+                hours_back = int(raw_hours_back) if raw_hours_back is not None else (168 if query_str else 24)
+
+                if query_str or currency or min_impact or source_filter or symbol is None:
+                    now = clock.now()
+                    cutoff = now - timedelta(hours=hours_back)
+                    allowed_impacts = None
+                    if min_impact:
+                        impact_ranks = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "BREAKING": 4}
+                        min_rank = impact_ranks.get(str(min_impact).upper(), 0)
+                        allowed_impacts = [k for k, v in impact_ranks.items() if v >= min_rank]
+                    rows: Any = await _market_store().list_news_items(
+                        cutoff=cutoff,
+                        until=now,
+                        query_text=query_str or None,
+                        currency=str(currency).strip() if currency else None,
+                        allowed_impacts=allowed_impacts,
+                        source_filter=source_filter,
+                        limit=limit,
+                        tx=session,
+                    )
+                    items = [
+                        {
+                            "id": getattr(r, "id", None),
+                            "title": r.title,
+                            "summary": getattr(r, "summary", None),
+                            "source": r.source,
+                            "url": getattr(r, "url", None),
+                            "published_at": r.published_at.isoformat() if r.published_at else None,
+                            "sentiment_score": getattr(r, "sentiment_score", None),
+                            "impact": getattr(r, "impact", None),
+                        }
+                        for r in rows
+                    ]
+                    return {
+                        "news_items": items,
+                        "items": items,
+                        "count": len(items),
+                        "hours_back": hours_back,
+                    }
+
                 since = clock.now() - timedelta(hours=hours_back)
-                rows: Any = await _market_store().list_recent_news_items_for_symbol(
+                rows = await _market_store().list_recent_news_items_for_symbol(
                     since=since,
                     symbol=symbol,
                     limit=limit,

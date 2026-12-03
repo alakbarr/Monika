@@ -94,11 +94,14 @@ class MacroToolHandlers:
         }
 
     async def get_economic_calendar(self, session: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
-        """Fetch economic calendar events from database with impact and currency filters."""
-        impact_filter = kwargs.get("impact_filter", "high_and_medium")
+        """Fetch economic calendar events from database with impact, currency, and event name filters."""
+        event_filter = (kwargs.get("event_name") or kwargs.get("query") or kwargs.get("search") or "").strip()
+        raw_impact = kwargs.get("impact_filter")
+        impact_filter = raw_impact if raw_impact is not None else ("all" if event_filter else "high_and_medium")
         currency_filter = kwargs.get("currency_filter", "")
         hours_ahead = kwargs.get("hours_ahead", 48)
-        hours_behind = kwargs.get("hours_behind", 24)
+        raw_hours_behind = kwargs.get("hours_behind")
+        hours_behind = int(raw_hours_behind) if raw_hours_behind is not None else (168 if event_filter else 24)
 
         now = clock.now()
         since = now - timedelta(hours=hours_behind)
@@ -129,6 +132,7 @@ class MacroToolHandlers:
                     until=until,
                     impact_filter=impact_filter,
                     currencies=currencies,
+                    event_name_like=event_filter or None,
                     ascending=True,
                     limit=100,
                     synchronized=True,

@@ -427,6 +427,7 @@ class LoopRunState:
     dedup_refunds_used: int = 0
     slop_retry_done: bool = False
     final_text: str = ""
+    last_substantive_draft: str = ""
     cancel_event: Optional[Any] = None
     phase_latencies: Dict[str, float] = field(default_factory=dict)
 

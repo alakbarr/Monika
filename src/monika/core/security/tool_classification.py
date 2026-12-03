@@ -260,6 +260,11 @@ AUDITED_PARALLEL_SAFE_READ_TOOLS: FrozenSet[str] = frozenset(
         "get_technical_analysis",
         "get_news_items",
         "get_bond_yield_spreads",
+        "web_search",
+        "read_url",
+        "search_academic",
+        "web_fetch",
+        "search_social_sentiment",
     }
 )
 

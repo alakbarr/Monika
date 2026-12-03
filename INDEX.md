@@ -7121,6 +7121,8 @@
     - `finalize_unfinished_reason(harness: Any, ctx: LoopRunState, loop_completed_cleanly: bool, ...) -> Tuple[str, Optional[str]]`
     - `maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool` - *Inject a final-turn synthesis reminder on penultimate turn for interactive non-mandatory chats.*
     - `async try_interactive_final_synthesis(harness: Any, ctx: LoopRunState, system_prompt: Any, ...) -> Tuple[bool, str, int, int, int, int]` - *Run one tool-less synthesis turn when an interactive loop hits max turns or yields for HITL approval.*
+    - `async finalize_post_loop_response() -> Tuple[str, Optional[str], int, int, int, int]` - *Recover preserved substantive drafts, attempt final synthesis, and classify termination.*
+    - `async emit_and_build_turn_result() -> Any` - *Persist token usage, relay final text delta, extract evidence, and construct result.*
 
 #### `turn_runner.py` - *Turn Runner & Macro-Turn / Micro-Step Execution Lifecycle.*
 - **Path**: [`src/monika/application/agent/harness/turn_runner.py`](src/monika/application/agent/harness/turn_runner.py)
@@ -9606,7 +9608,7 @@
   - `class MacroToolHandlers`: Handlers for macro-economic queries.
     - `__init__(settings: Optional[dict])`
     - `async get_market_session(session: Optional[Any], dt: Optional[datetime]) -> Dict[str, Any]` - *Calculates active trading sessions, overlap status, and session modifiers.*
-    - `async get_economic_calendar(session: Optional[Any]) -> Dict[str, Any]` - *Fetch economic calendar events from database with impact and currency filters.*
+    - `async get_economic_calendar(session: Optional[Any]) -> Dict[str, Any]` - *Fetch economic calendar events from database with impact, currency, and event name filters.*
     - `async get_cot_report(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_bond_yield_spreads(session: Optional[Any]) -> Dict[str, Any]`
     - `async get_vix(session: Optional[Any]) -> Dict[str, Any]`

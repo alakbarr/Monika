@@ -682,6 +682,28 @@ async def test_tool_market_repository_and_macro_mixin(db_session: AsyncSession) 
     assert (
         len(
             await repo.list_news_items(
+                cutoff=t1,
+                until=now,
+                query_text="CPI",
+                currency="USD,EUR",
+                allowed_impacts=["HIGH"],
+                source_filter="rss",
+                tx=db_session,
+            )
+        )
+        == 1
+    )
+    assert (
+        len(
+            await repo.list_news_items(
+                cutoff=t1, until=now, query_text=None, currency=" , ", allowed_impacts=None, tx=db_session
+            )
+        )
+        == 1
+    )
+    assert (
+        len(
+            await repo.list_news_items(
                 cutoff=t1, until=now, query_text=None, currency=None, allowed_impacts=None, tx=db_session
             )
         )

@@ -49,6 +49,7 @@ async def handle_get_news_items(args: dict, **ctx) -> dict:
     limit = int(args.get("limit", 20))
     currency = args.get("currency") or args.get("currency_filter")
     min_impact = args.get("min_impact")
+    source_filter = (args.get("source_filter") or "").strip() or None
 
     if not session:
         return {"items": [], "status": "no_session"}
@@ -67,6 +68,7 @@ async def handle_get_news_items(args: dict, **ctx) -> dict:
         query_text=query_str or None,
         currency=currency or None,
         allowed_impacts=allowed_impacts,
+        source_filter=source_filter,
         limit=limit,
         tx=session,
     )

@@ -4624,3 +4624,260 @@ async def test_stream_relay_turn_runner_and_unified_loop_all_branches(
             )
     finally:
         cust_journal.close()
+
+
+@pytest.mark.asyncio
+async def test_turn_runner_wall_clock_substantive_draft_recovery_and_synthesis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify wall-clock exit finalizes substantive drafts cleanly and recovers saved drafts instead of dropping output."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as UAL
+
+    substantive_answer = (
+        "Analisis lengkap EURUSD berdasarkan kutipan spot 1.08450 menunjukkan struktur bullish jangka pendek "
+        "dengan support di 1.0800 dan resistance utama di 1.0920 setelah rilis data inflasi."
+    )
+
+    # Case 1: wall_clock_mgr already expired on turn 2 with tool_calls_made > 0 + substantive draft -> immediate clean completion
+    calls_1 = 0
+
+    class _ExpiredBudgetClient:
+        async def generate_content(self, **_kw: Any) -> Any:
+            nonlocal calls_1
+            calls_1 += 1
+            if calls_1 == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [{"id": "c1", "name": "get_market_quote", "arguments": {"symbol": "EURUSD"}}],
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                }
+            return {
+                "content": substantive_answer,
+                "tool_calls": [],
+                "usage": {"input_tokens": 10, "output_tokens": 30},
+            }
+
+    fake_exec = SimpleNamespace(
+        execute=AsyncMock(return_value={"symbol": "EURUSD", "bid": 1.0845, "ask": 1.0846}),
+        get_tool_schema=lambda _n: None,
+    )
+    loop_1 = UAL(llm_client=_ExpiredBudgetClient(), tool_executor=fake_exec, max_tool_turns=5)
+
+    def _step_clock() -> float:
+        return 800.0 if calls_1 >= 2 else 100.0
+
+    monkeypatch.setattr("monika.application.agent.harness.turn_runner.time.monotonic", _step_clock)
+    res_1 = await loop_1.run_loop(
+        session=None,
+        system_prompt="s",
+        messages=[{"role": "user", "content": "analisis eurusd"}],
+        tools=[],
+        stage_name="chat",
+        max_turn_wall_clock_seconds=600.0,
+        guard_context={"stage_name": "chat", "interactive_chat": True},
+    )
+    assert res_1["success"] is True
+    assert res_1["termination_reason"] == "completed"
+    assert substantive_answer in res_1["final_text"]
+    assert calls_1 == 2
+
+    # Case 2: Turn 1 produces substantive draft, StopAudit demands retry -> Turn 2 hits wall_clock_governor -> restores last_substantive_draft!
+    calls_2 = 0
+
+    class _DraftThenBudgetInterruptClient:
+        async def generate_content(self, **_kw: Any) -> Any:
+            nonlocal calls_2
+            calls_2 += 1
+            return {
+                "content": substantive_answer,
+                "tool_calls": [],
+                "usage": {"input_tokens": 10, "output_tokens": 30},
+            }
+
+    loop_2 = UAL(llm_client=_DraftThenBudgetInterruptClient(), tool_executor=fake_exec, max_tool_turns=5)
+
+    def _expire_after_turn1() -> float:
+        return 800.0 if calls_2 >= 1 else 100.0
+
+    monkeypatch.setattr("monika.application.agent.harness.turn_runner.time.monotonic", _expire_after_turn1)
+
+    async def _force_continue_once(**kw: Any) -> tuple[str, str, None, int, bool, int]:
+        return ("continue", "", None, kw["effective_max_turns"], True, 0)
+
+    monkeypatch.setattr(loop_2, "_handle_no_tool_calls_turn", _force_continue_once)
+    res_2 = await loop_2.run_loop(
+        session=None,
+        system_prompt="s",
+        messages=[{"role": "user", "content": "analisis eurusd"}],
+        tools=[],
+        stage_name="chat",
+        max_turns=5,
+        max_turn_wall_clock_seconds=600.0,
+        guard_context={"stage_name": "chat", "interactive_chat": True},
+    )
+    assert res_2["success"] is True
+    assert res_2["termination_reason"] == "completed"
+    assert substantive_answer in res_2["final_text"]
+
+    # Case 2b: Turn 1 saves substantive draft -> Turn 2 runs tool call & exhausts max_turns=2 -> restores last_substantive_draft!
+    calls_2b = 0
+
+    class _DraftThenToolMaxTurnsClient:
+        async def generate_content(self, **_kw: Any) -> Any:
+            nonlocal calls_2b
+            calls_2b += 1
+            if calls_2b == 1:
+                return {
+                    "content": substantive_answer,
+                    "tool_calls": [],
+                    "usage": {"input_tokens": 10, "output_tokens": 30},
+                }
+            return {
+                "content": "",
+                "tool_calls": [{"id": "c2", "name": "get_market_quote", "arguments": {"symbol": "EURUSD"}}],
+                "usage": {"input_tokens": 5, "output_tokens": 5},
+            }
+
+    loop_2b = UAL(llm_client=_DraftThenToolMaxTurnsClient(), tool_executor=fake_exec, max_tool_turns=2)
+    monkeypatch.setattr("monika.application.agent.harness.turn_runner.time.monotonic", lambda: 100.0)
+    monkeypatch.setattr(loop_2b, "_handle_no_tool_calls_turn", _force_continue_once)
+    res_2b = await loop_2b.run_loop(
+        session=None,
+        system_prompt="s",
+        messages=[{"role": "user", "content": "analisis eurusd"}],
+        tools=[],
+        stage_name="chat",
+        max_turns=2,
+        guard_context={"stage_name": "chat", "interactive_chat": True},
+    )
+    assert res_2b["success"] is True
+    assert res_2b["termination_reason"] == "completed"
+    assert substantive_answer in res_2b["final_text"]
+
+    # Case 3: try_interactive_final_synthesis runs when wall_clock_governor hit with no draft and >=3s outer deadline headroom
+    from collections import deque
+    from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
+    from monika.application.agent.harness.harness_state import LoopRunState
+    from monika.application.agent.harness.session_surface import SessionSurface
+    from monika.application.agent.harness.turn_state import TurnState
+
+    ctx_synth = LoopRunState(
+        session=None,
+        cycle_id="c_wc",
+        stage_name="chat",
+        raw_sess_id="s1",
+        active_surface=SessionSurface(),
+        active_tools=[],
+        active_tool_name_set=set(),
+        dynamic_tool_schemas={},
+        dynamic_promoted_lru=deque(),
+        called_tools={"get_market_quote"},
+        prefetch_tools=set(),
+        unpersisted_validation_failures=set(),
+        merged_guard_ctx={"stage_name": "chat", "interactive_chat": True},
+        seen_signatures=set(),
+        signature_counts={},
+        repeat_suppress_threshold=2,
+        turn_state=TurnState(turn_id="t1", session_id="s1", user_prompt="analisis eurusd"),
+        interrupted_tools=[],
+        target_symbol_ctx=None,
+        loop_executor=None,
+        max_tool_result_chars=4000,
+        effective_parallel_calls=2,
+        effective_approval_cb=None,
+        effective_require_approval=False,
+        base_max_turns=8,
+        elastic_max_turns_ceiling=10,
+        effective_max_turns=8,
+        max_total_steps=20,
+        turns=3,
+        total_steps=3,
+        tool_calls_made=1,
+    )
+    harness_synth = SimpleNamespace(
+        get_mandatory_tool_for_stage=lambda _s: None,
+        _invoke_llm_step=AsyncMock(return_value=SimpleNamespace(text="Synthesized answer", function_calls=[])),
+        _normalize_llm_response=lambda r: ([], r.text, None, 4, 5, 0, 0),
+        _apply_turn_thinking_budget=lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr("monika.application.agent.harness.turn_response_guards.time.monotonic", lambda: 100.0)
+    ok_low, term_low, *_ = await TurnResponseGuards.try_interactive_final_synthesis(
+        harness=harness_synth,
+        ctx=ctx_synth,
+        system_prompt="sys",
+        effective_timeout=60.0,
+        deadline=100.0 + 1.5,
+        loop_completed_cleanly=False,
+        termination_reason="wall_clock_governor",
+        error_msg="Turn hit freshness wall-clock limit",
+    )
+    assert ok_low is False
+    assert term_low == "wall_clock_governor"
+    ok_s, term_s, i_s, o_s, _, _ = await TurnResponseGuards.try_interactive_final_synthesis(
+        harness=harness_synth,
+        ctx=ctx_synth,
+        system_prompt="sys",
+        effective_timeout=60.0,
+        deadline=100.0 + 30.0,
+        loop_completed_cleanly=False,
+        termination_reason="wall_clock_governor",
+        error_msg="Turn hit freshness wall-clock limit",
+    )
+    assert ok_s is True
+    assert term_s == "completed_via_final_synthesis"
+    assert ctx_synth.final_text == "Synthesized answer"
+    assert (i_s, o_s) == (4, 5)
+
+    # Case 3b: End-to-end wall_clock_governor with NO prior substantive draft triggers TurnResponseGuards synthesis (synth_ok=True)
+    calls_3b = 0
+
+    class _ToolThenSynthClient:
+        async def generate_content(self, **_kw: Any) -> Any:
+            nonlocal calls_3b
+            calls_3b += 1
+            if calls_3b == 1:
+                return {
+                    "content": "",
+                    "tool_calls": [{"id": "c1", "name": "get_market_quote", "arguments": {"symbol": "EURUSD"}}],
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                }
+            return {
+                "content": "Synthesized final summary after wall-clock expiry.",
+                "tool_calls": [],
+                "usage": {"input_tokens": 5, "output_tokens": 15},
+            }
+
+    loop_3b = UAL(
+        llm_client=_ToolThenSynthClient(),
+        tool_executor=fake_exec,
+        max_tool_turns=5,
+        settings={"stall_warning_threshold": 4},
+    )
+
+    import time as _time_mod
+
+    monkeypatch.setattr(_time_mod, "monotonic", lambda: 750.0 if calls_3b >= 1 else 100.0)
+    res_3b = await loop_3b.run_loop(
+        session=None,
+        system_prompt="s",
+        messages=[{"role": "user", "content": "analisis eurusd"}],
+        tools=[],
+        stage_name="chat",
+        timeout_seconds=1200.0,
+        max_turn_wall_clock_seconds=600.0,
+        guard_context={"stage_name": "chat", "interactive_chat": True},
+    )
+    assert res_3b["success"] is True
+    assert res_3b["termination_reason"] == "completed_via_final_synthesis"
+    assert "Synthesized final summary" in res_3b["final_text"]
+
+    from monika.application.agent.harness.turn_runner import TurnRunner
+
+    class _ExhaustedErr(RuntimeError):
+        all_keys_exhausted = True
+
+    exhausted_err = _ExhaustedErr("exhausted")
+    assert TurnRunner.is_transient_error(exhausted_err) is False
+    assert TurnRunner.is_billing_error(exhausted_err) is False

@@ -15,7 +15,8 @@ import asyncio
 from dataclasses import dataclass
 from decimal import Decimal
 import logging
-from typing import Any, Dict, List, Optional, Set, Tuple
+import time
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
 from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
@@ -530,13 +531,23 @@ class TurnResponseGuards:
         is_interactive = ctx.merged_guard_ctx.get("interactive_chat") is True
         has_mandatory = harness.get_mandatory_tool_for_stage(ctx.stage_name) is not None
         is_pending_hitl = termination_reason == "pending_operator_approval"
+        allow_wall_clock_synth = (
+            termination_reason == "wall_clock_governor"
+            and ctx.tool_calls_made > 0
+            and (deadline - time.monotonic()) >= 3.0
+        )
         if (
             loop_completed_cleanly
-            or error_msg is not None
+            or (error_msg is not None and not allow_wall_clock_synth)
             or ctx.final_text
             or not is_interactive
             or has_mandatory
-            or (not is_pending_hitl and ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps)
+            or (
+                not is_pending_hitl
+                and not allow_wall_clock_synth
+                and ctx.turns < ctx.effective_max_turns
+                and ctx.total_steps < ctx.max_total_steps
+            )
         ):
             return False, termination_reason, 0, 0, 0, 0
 
@@ -586,6 +597,133 @@ class TurnResponseGuards:
             metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": next_reason},
         )
         return True, next_reason, s_in, s_out, s_think, s_cache
+
+    @classmethod
+    async def finalize_post_loop_response(
+        cls,
+        *,
+        harness: Any,
+        ctx: LoopRunState,
+        stage_name: str,
+        system_prompt: Any,
+        effective_timeout: float,
+        deadline: float,
+        loop_completed_cleanly: bool,
+        termination_reason: str,
+        error_msg: Optional[str],
+    ) -> Tuple[str, Optional[str], int, int, int, int]:
+        """Recover preserved substantive drafts, attempt final synthesis, and classify termination."""
+        if (
+            not loop_completed_cleanly
+            and termination_reason in ("completed", "wall_clock_governor", "max_turns", "max_total_steps")
+            and (error_msg is None or termination_reason == "wall_clock_governor")
+            and not ctx.final_text
+            and ctx.last_substantive_draft.strip()
+            and harness.get_mandatory_tool_for_stage(stage_name) is None
+        ):
+            logger.warning(
+                f"[UnifiedAgentLoop] Recovering preserved substantive draft ({len(ctx.last_substantive_draft)} chars) "
+                f"after '{termination_reason}' interruption."
+            )
+            ctx.final_text = ctx.last_substantive_draft
+            loop_completed_cleanly = True
+            termination_reason = "completed"
+            error_msg = None
+
+        (
+            synth_ok,
+            termination_reason,
+            fs_in,
+            fs_out,
+            fs_think,
+            fs_cache,
+        ) = await cls.try_interactive_final_synthesis(
+            harness,
+            ctx,
+            system_prompt,
+            effective_timeout,
+            deadline,
+            loop_completed_cleanly,
+            termination_reason,
+            error_msg,
+        )
+        if synth_ok:
+            loop_completed_cleanly = True
+            error_msg = None
+
+        termination_reason, error_msg = cls.finalize_unfinished_reason(
+            harness, ctx, loop_completed_cleanly, termination_reason, error_msg
+        )
+        return termination_reason, error_msg, fs_in, fs_out, fs_think, fs_cache
+
+    @staticmethod
+    async def emit_and_build_turn_result(
+        *,
+        result_cls: Any,
+        harness: Any,
+        session: Optional[Any],
+        stage_name: str,
+        ctx: LoopRunState,
+        state: Optional[Any],
+        total_input_tokens: int,
+        total_output_tokens: int,
+        total_thinking_tokens: int,
+        total_cached_tokens: int,
+        turn_cost_usd: float,
+        error_msg: Optional[str],
+        length_truncated: bool,
+        termination_reason: str,
+        streamed_already: bool,
+        on_text_delta: Optional[Callable[[str], Any]],
+    ) -> Any:
+        """Persist token usage, relay final text delta, extract evidence, and construct result."""
+        await StreamRelay.save_token_usage(
+            harness=harness,
+            session=session,
+            stage_name=stage_name,
+            total_input_tokens=total_input_tokens,
+            total_output_tokens=total_output_tokens,
+            total_thinking_tokens=total_thinking_tokens,
+            total_cached_tokens=total_cached_tokens,
+        )
+        if state is not None:
+            state.step_count = ctx.total_steps
+            state.turn_cost_usd = turn_cost_usd
+        final_context = StreamRelay.serialize_final_context(ctx.active_surface)
+        err_lower = (error_msg or "").lower()
+        is_billing_error = any(
+            k in err_lower for k in ("402", "billing", "insufficient credits", "credit balance", "quota exceeded")
+        )
+        streamed_already = streamed_already or bool(getattr(harness, "_active_streamed_deltas", False))
+        harness._active_on_text_delta = None
+        harness._active_streamed_deltas = False
+        await StreamRelay.emit_final_text_delta(on_text_delta, ctx.final_text, streamed_already)
+
+        from monika.application.agent.harness._grounding_provenance import extract_tool_evidence
+
+        tool_evidence = extract_tool_evidence(final_context)
+        return result_cls(
+            success=error_msg is None,
+            final_text=ctx.final_text,
+            tool_calls_made=ctx.tool_calls_made,
+            turns=ctx.turns,
+            steps=ctx.total_steps,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+            thinking_tokens=total_thinking_tokens,
+            cached_tokens=total_cached_tokens,
+            total_cost_usd=round(turn_cost_usd, 6),
+            context_messages=final_context,
+            error=error_msg,
+            is_billing_error=is_billing_error,
+            length_truncated=length_truncated,
+            phase_latencies=ctx.phase_latencies,
+            interrupted_tools=ctx.interrupted_tools,
+            proposed_actions=list(ctx.turn_state.stop_gate_context.proposed_actions),
+            tool_evidence=tool_evidence,
+            surface=ctx.active_surface,
+            termination_reason=termination_reason,
+        )
 
 
 __all__ = ["PostResponseGuardVerdict", "TurnResponseGuards"]

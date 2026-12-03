@@ -122,6 +122,14 @@ class GeneralToolPruner:
                     "total_items",
                     "omitted_items",
                     "notice",
+                    "query",
+                    "answer",
+                    "results",
+                    "digest",
+                    "digest_text",
+                    "events",
+                    "items",
+                    "news_items",
                     "symbol",
                     "timeframe",
                     "bid",
@@ -163,6 +171,13 @@ class GeneralToolPruner:
                 if len(compact_dict_str) <= max_chars:
                     return compact_dict_str
 
+                # Progressively trim long nested string fields before shedding keys (preserves answer + results structure)
+                for str_cap in (600, 300, 150):
+                    shrunk = cls._shrink_nested_strings(compact_dict, str_cap)
+                    shrunk_str = json.dumps(shrunk, default=str)
+                    if len(shrunk_str) <= max_chars:
+                        return shrunk_str
+
                 if len(ordered_keys) > 6:
                     subset: Dict[str, Any] = {}
                     for k in ordered_keys[:6]:
@@ -193,13 +208,20 @@ class GeneralToolPruner:
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-        # Safe valid JSON envelope fallback
+        # Safe valid JSON envelope fallback guaranteed <= max_chars
+        empty_envelope = json.dumps({"_pruned_status": "truncated_json", "tool_name": tool_name, "raw_snippet": ""})
+        snippet_budget = max(max_chars - len(empty_envelope), 16)
+        snippet_limit = min(max_chars, snippet_budget)
+        raw_snippet = raw_str if len(raw_str) <= snippet_limit else raw_str[: max(snippet_limit - 3, 1)] + "..."
         fallback_payload = {
             "_pruned_status": "truncated_json",
             "tool_name": tool_name,
-            "raw_snippet": cls.prune_text(raw_str, max_chars=max(max_chars - 120, 50), tool_name=tool_name),
+            "raw_snippet": raw_snippet,
         }
-        return json.dumps(fallback_payload, default=str)
+        out_json = json.dumps(fallback_payload, default=str)
+        if len(out_json) <= max_chars:
+            return out_json
+        return json.dumps({"_pruned_status": "truncated_json"})
 
     @classmethod
     def truncate_line(cls, line: str, max_chars: int = 500) -> str:
@@ -273,6 +295,18 @@ class GeneralToolPruner:
         return notice + "\n".join(kept)
 
     @classmethod
+    def _shrink_nested_strings(cls, value: Any, str_cap: int, depth: int = 0) -> Any:
+        if depth > 3:
+            return value
+        if isinstance(value, str):
+            return value if len(value) <= str_cap else f"{value[:str_cap]}... [truncated]"
+        if isinstance(value, list):
+            return [cls._shrink_nested_strings(item, str_cap, depth + 1) for item in value]
+        if isinstance(value, dict):
+            return {k: cls._shrink_nested_strings(v, str_cap, depth + 1) for k, v in value.items()}
+        return value
+
+    @classmethod
     def prune_by_tool_type(
         cls,
         tool_name: str,
@@ -292,21 +326,24 @@ class GeneralToolPruner:
             return cls.prune_json(content, max_chars=max_chars, tool_name=tool_name)
 
         text_str = str(content)
-        # Check if text is actually valid JSON
-        if text_str.startswith(("{", "[")) and len(text_str) > max_chars:
+        # Check if text is valid JSON regardless of size so compact single-line JSON is never shredded
+        if text_str.lstrip().startswith(("{", "[")):
             try:
                 parsed = json.loads(text_str)
+                if len(text_str) <= max_chars:
+                    return text_str
                 return cls.prune_json(parsed, max_chars=max_chars, tool_name=tool_name)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-        if any(k in t_lower for k in ("read", "view", "source", "inspect", "file")):
+        tokens = {tok for tok in re.split(r"[^a-z0-9]+", t_lower) if tok}
+        if tokens & {"read", "view", "source", "inspect", "file"}:
             return cls.truncate_head(text_str, max_chars=max_chars, tool_name=tool_name)
 
-        if any(k in t_lower for k in ("terminal", "command", "exec", "shell", "test", "run", "log", "broker")):
+        if tokens & {"terminal", "command", "exec", "execute", "shell", "test", "run", "log", "broker"}:
             return cls.truncate_tail(text_str, max_chars=max_chars, tool_name=tool_name)
 
-        if any(k in t_lower for k in ("grep", "search", "find")):
+        if tokens & {"grep", "search", "find"}:
             pruned_lines = [cls.truncate_line(line) for line in text_str.splitlines()]
             joined = "\n".join(pruned_lines)
             return cls.prune_text(joined, max_chars=max_chars, tool_name=tool_name)

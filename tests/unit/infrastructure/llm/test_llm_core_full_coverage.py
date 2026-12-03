@@ -921,3 +921,103 @@ def test_prompt_compressor_and_prompt_tiers_full_branches(monkeypatch: pytest.Mo
         tools, "qwen3-8b", provider_name="ollama", task_role="missing", max_compact_tools=3
     )
     assert len(out_t_fb) == 3
+
+
+@pytest.mark.asyncio
+async def test_tool_condenser_news_dicts_and_digest_narratives(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Verify ToolObservationCondenser handles list/dict news_items, items, large digests, and generic dict fallbacks cleanly."""
+    import json
+    from monika.infrastructure.llm.tool_condenser import ToolObservationCondenser
+
+    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
+    condenser = ToolObservationCondenser(
+        settings={"context_compaction": {"tool_condense_threshold_tokens": 300}},
+    )
+
+    # 1. List of news items -> wrap_envelope=True, plus None-return fallback for non-news primitives
+    news_list = [
+        {"title": f"Macro event {i}", "impact": "HIGH", "summary": "S" * 350, "source": "Reuters"} for i in range(12)
+    ]
+    out_list = condenser._condense_news(news_list, spill_pointer="blob://list1")
+    assert len(out_list) < len(json.dumps(news_list))
+
+    # Empty list or huge extra pad alongside tiny news_items falls back without bloating size
+    monkeypatched_none = {"news_items": [], "pad": "macro inflation signal " * 300}
+    out_empty_items = condenser._condense_news(monkeypatched_none, spill_pointer="blob://emp")
+    assert len(out_empty_items) < len(json.dumps(monkeypatched_none))
+    oversized_pad = {"news_items": [{"title": "x", "summary": "y"}], "pad": "macro inflation signal " * 300}
+    out_oversized_pad = condenser._condense_news(oversized_pad, spill_pointer="blob://pad")
+    assert len(out_oversized_pad) < len(json.dumps(oversized_pad))
+
+    # 2. Dict with "news_items" + with and without spill_pointer
+    news_dict = {
+        "news_items": [
+            {"title": f"Item {i}", "impact": "HIGH", "summary": "M" * 400, "source": "Bloomberg"} for i in range(12)
+        ],
+        "count": 12,
+    }
+    out_dict_spill = json.loads(condenser._condense_news(news_dict, spill_pointer="blob://d1"))
+    assert out_dict_spill["total_items_reported"] == 12
+    assert len(out_dict_spill["news_items"]) == 6
+    assert out_dict_spill["_spill_ref"] == "blob://d1"
+    out_dict_nospill = json.loads(condenser._condense_news({"items": news_dict["news_items"]}, spill_pointer=""))
+    assert "_spill_ref" not in out_dict_nospill
+    assert len(out_dict_nospill["items"]) == 6
+
+    # 3. Dict with large "digest" narrative (like 10,966-token get_news_digest)
+    big_digest = {"generated_at": "2026-12-03", "digest": "Inflation update. " * 400, "theme_count": 4}
+    out_digest = json.loads(condenser._condense_news(big_digest, spill_pointer="blob://dig1"))
+    assert len(out_digest["digest"]) < len(big_digest["digest"])
+    assert out_digest["_spill_ref"] == "blob://dig1"
+    out_digest_nospill = json.loads(condenser._condense_news(big_digest, spill_pointer=""))
+    assert "_spill_ref" not in out_digest_nospill
+
+    # 4. Generic large dict fallback + None return from lfsp_condense_news on list/dict
+    generic_dict = {"meta": "sentiment", "buckets": [{"topic": f"t{i}", "detail": "X" * 300} for i in range(25)]}
+    out_gen = condenser._condense_news(generic_dict, spill_pointer="blob://gen1")
+    assert "[_spill_ref: blob://gen1]" in out_gen
+    assert len(out_gen) < len(json.dumps(generic_dict))
+    out_gen_nospill = condenser._condense_news({"small": "value"}, spill_pointer="")
+    assert "_spill_ref" not in out_gen_nospill
+    monkeypatch.setattr("monika.infrastructure.llm.tool_condenser.lfsp_condense_news", lambda *_a, **_kw: None)
+    assert len(condenser._condense_news(news_list, spill_pointer="blob://none")) < len(json.dumps(news_list))
+    assert len(condenser._condense_news(news_dict, spill_pointer="blob://none2")) < len(json.dumps(news_dict))
+    assert "plain raw text" in condenser._condense_news("plain raw text " * 300, spill_pointer="blob://str")
+    assert json.loads(condenser._condense_ohlcv([{"invalid": 1}])) == [{"invalid": 1}]
+    assert condenser._condense_ohlcv([]) == "[]"
+    assert "unmitigated_zones" in condenser._apply_lfsp("get_smc_zones", json.dumps([{"is_mitigated": False}]))
+    huge_disk = await condenser.condense_observation(
+        tool_name="web_search",
+        tool_output={"items": [{"title": "T", "summary": "X" * 3000} for _ in range(10)]},
+        session=None,
+    )
+    assert len(huge_disk) < 25000
+    assert condenser._condense_ohlcv({"not_candles": 1}) == '{"not_candles": 1}'
+    valid_ohlcv = [{"open": 100.0, "high": 105.0, "low": 95.0, "close": 101.0 + i, "volume": 500} for i in range(15)]
+    ohlcv_condensed = json.loads(condenser._condense_ohlcv(valid_ohlcv, symbol="XAUUSD"))
+    assert ohlcv_condensed["total_bars_span"] == 15
+    mid_disk = await condenser.condense_observation(
+        tool_name="web_search",
+        tool_output={"items": [{"title": "T", "summary": "M" * 400} for _ in range(6)]},
+        session=None,
+    )
+    assert len(mid_disk) > 0
+    monkeypatch.setattr("monika.infrastructure.llm.tool_condenser.spill_tool_output", lambda *_a, **_kw: "[]")
+    arr_spill = await condenser.condense_observation(
+        tool_name="web_search",
+        tool_output={"items": [{"title": "T", "summary": "A" * 400} for _ in range(6)]},
+        session=None,
+    )
+    assert "items" in arr_spill
+    monkeypatch.setattr(
+        "monika.infrastructure.llm.tool_condenser.spill_tool_output",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    err_spill = await condenser.condense_observation(
+        tool_name="web_search",
+        tool_output={"items": [{"title": "T", "summary": "E" * 400} for _ in range(6)]},
+        session=None,
+    )
+    assert "items" in err_spill
+    smc_res = json.loads(condenser._condense_smc({"fvg_zones": [{"is_mitigated": True}] * 2}, spill_pointer=""))
+    assert "_spill_ref" not in smc_res

@@ -383,24 +383,49 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         """Check if a tool can safely run concurrently in a batch segment (fail-closed for unknown)."""
         from monika.core.security.tool_classification import (
             AUDITED_PARALLEL_SAFE_READ_TOOLS,
+            FILE_WRITE_TOOLS,
+            MUTATING_ACTIONS_MAP,
             is_broker_write_tool,
             is_parallel_safe_capability,
+            resolve_tool_capability,
         )
 
         canonical = self.resolve_name(name)
-        if is_broker_write_tool(canonical):
+        if (
+            not canonical
+            or is_broker_write_tool(canonical)
+            or canonical in FILE_WRITE_TOOLS
+            or canonical in MUTATING_ACTIONS_MAP
+        ):
             return False
-        handler = self.get(canonical)
-        if handler is None:
+        if canonical not in self._tools and canonical not in self._handlers and canonical not in self._handler_classes:
             return canonical in AUDITED_PARALLEL_SAFE_READ_TOOLS
-        if getattr(handler, "parallel_safe", None) is not None:
-            return bool(getattr(handler, "parallel_safe"))
-        if getattr(handler, "is_concurrency_safe", None) is not None:
-            return bool(getattr(handler, "is_concurrency_safe"))
-        capability = getattr(handler, "capability", None)
-        if capability is not None:
-            return is_parallel_safe_capability(capability)
-        return canonical in AUDITED_PARALLEL_SAFE_READ_TOOLS
+        candidates = (
+            self._tools.get(canonical),
+            self._handlers.get(canonical),
+            self._handler_classes.get(canonical),
+        )
+        for cand in candidates:
+            if cand is None:
+                continue
+            ps = getattr(cand, "parallel_safe", None)
+            if ps is not None:
+                return bool(ps)
+            cs = getattr(cand, "is_concurrency_safe", None)
+            if cs is not None:
+                return bool(cs)
+        for cand in candidates:
+            if cand is not None and getattr(cand, "capability", None) is not None:
+                return is_parallel_safe_capability(getattr(cand, "capability"))
+        if canonical in AUDITED_PARALLEL_SAFE_READ_TOOLS:
+            return True
+        cat = ""
+        for cand in candidates:
+            if cand is not None:
+                cat = str(getattr(cand, "category", None) or getattr(cand, "toolset", None) or "")
+                if cat:
+                    break
+        return is_parallel_safe_capability(resolve_tool_capability(canonical, category=cat or None))
 
     @classmethod
     def is_tool_concurrency_safe(cls, tool_name: str, args: Optional[dict] = None) -> bool:

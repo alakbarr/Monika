@@ -279,6 +279,7 @@ class ToolMarketStorePort(Protocol):
         query_text: Optional[str] = None,
         currency: Optional[str] = None,
         allowed_impacts: Optional[Sequence[str]] = None,
+        source_filter: Optional[str] = None,
         limit: int = 20,
         tx: object,
     ) -> list[object]:

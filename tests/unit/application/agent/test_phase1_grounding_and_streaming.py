@@ -522,3 +522,91 @@ def test_grounding_provenance_edge_branches_for_full_coverage() -> None:
         )
     }
     assert "session_search" in search_names
+
+
+def test_grounding_provenance_sentence_isolation_macro_scalars_and_retest_targets() -> None:
+    """Verify sentence-scoped target checks, macro headcount/survey filtering, and real spot/target hallucination catches."""
+    from monika.application.agent.harness._grounding_provenance import audit_grounding_and_coverage
+
+    evidence = [
+        {
+            "tool": "get_market_quote",
+            "symbols": ["BTCUSD"],
+            "prices": [66120.0],
+            "scalars": [],
+        },
+        {
+            "tool": "web_search",
+            "symbols": [],
+            "prices": [],
+            "scalars": [],
+        },
+    ]
+
+    # Collect macro jobs string via extract_tool_evidence: "76,000 jobs" must NOT verify $75,000 target!
+    from monika.application.agent.harness._grounding_provenance import extract_tool_evidence
+
+    extracted_ev = extract_tool_evidence(
+        [
+            {
+                "role": "tool",
+                "name": "web_search",
+                "content": (
+                    '{"answer": "Konsensus ADP menunjukkan 76,000 jobs dan inflasi 3.1%. Spot BTCUSD 66120.", '
+                    '"extra_list": ["215,000 claims minggu lalu"]}'
+                ),
+            },
+            {"role": "tool", "name": "t_prev", "content": '{"preview": "val 0.00 and 12.34"}'},
+            {"role": "tool", "name": "t_txt", "content": "plain 0.00 end"},
+        ],
+    )
+    ws_scalars = extracted_ev[0]["scalars"]
+    assert 66120.0 in ws_scalars
+    assert 76000.0 not in ws_scalars
+    assert 215000.0 not in ws_scalars
+
+    # 1. Valid BTCUSD live spot 66120 with Indonesian retest/scenario targets + consensus jobs text -> PASSES
+    ok_reply = (
+        "BTCUSD saat ini berada di 66,120. Konsensus Bloomberg memperkirakan 50,000 unit indeks NFP. "
+        "Dalam skenario breakout, harga berpotensi menguji zona 70,000 atau koreksi retest ke 62,000."
+    )
+    v_ok = audit_grounding_and_coverage(
+        user_query="analisis btcusd hari ini",
+        reply_text=ok_reply,
+        tool_calls_made=2,
+        tool_evidence=evidence,
+    )
+    assert v_ok.passed is True
+
+    # 2. Target keyword ("pullback") in sentence 1 must NOT bleed into sentence 2 fabricated spot ($58,500)
+    bleed_reply = (
+        "Waspadai skenario pullback jangka pendek pada sesi ini! "
+        "BTCUSD saat ini diperdagangkan di $58,500 berdasarkan data terakhir."
+    )
+    v_bleed = audit_grounding_and_coverage(
+        user_query="analisis btcusd",
+        reply_text=bleed_reply,
+        tool_calls_made=2,
+        tool_evidence=evidence,
+    )
+    assert v_bleed.passed is False
+    assert v_bleed.reason.startswith("numeric_provenance_mismatch")
+
+    # 3. Trailing decimal boundary in sentence scanner (e.g., "level 66.120.") and fabricated out-of-range price ($95,000 target)
+    far_target = "BTCUSD berada di 66,120. Target rally jauh berada di $95,000."
+    v_far = audit_grounding_and_coverage(
+        user_query="analisis btcusd",
+        reply_text=far_target,
+        tool_calls_made=2,
+        tool_evidence=evidence,
+    )
+    assert v_far.passed is False
+    # Semicolon and exclamation delimiters also isolate sentence windows cleanly
+    semi_reply = "Ini skenario breakout; BTCUSD saat ini berada di 58,500?"
+    v_semi = audit_grounding_and_coverage(
+        user_query="analisis btcusd",
+        reply_text=semi_reply,
+        tool_calls_made=2,
+        tool_evidence=evidence,
+    )
+    assert v_semi.passed is False

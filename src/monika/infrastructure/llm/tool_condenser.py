@@ -241,8 +241,66 @@ class ToolObservationCondenser:
         return json.dumps(data)
 
     def _condense_news(self, data: Any, spill_pointer: str = "") -> str:
-        """Condenses news feeds: prioritizes high-impact events and trims long body text."""
-        condensed = lfsp_condense_news(
-            data, limit=6, summary_chars=200, include_impact=True, wrap_envelope=True, spill_pointer=spill_pointer
-        )
-        return condensed if condensed is not None else json.dumps(data)
+        """Condenses news feeds & digests cleanly: handles both list and dict payloads without 0% raw pass-through."""
+        if isinstance(data, list):
+            condensed = lfsp_condense_news(
+                data,
+                limit=6,
+                summary_chars=200,
+                include_impact=True,
+                wrap_envelope=True,
+                spill_pointer=spill_pointer,
+            )
+            if condensed is not None:
+                return condensed
+        elif isinstance(data, dict):
+            raw_json_len = len(json.dumps(data, default=str))
+            payload = dict(data)
+            list_key = next(
+                (k for k in ("news_items", "items") if isinstance(payload.get(k), list) and len(payload[k]) > 0),
+                None,
+            )
+            if list_key is not None:
+                raw_items = payload[list_key]
+                condensed_items_json = lfsp_condense_news(
+                    raw_items,
+                    limit=6,
+                    summary_chars=200,
+                    include_impact=True,
+                    wrap_envelope=False,
+                    spill_pointer="",
+                )
+                if condensed_items_json is not None:
+                    payload[list_key] = json.loads(condensed_items_json)
+                    payload["total_items_reported"] = len(raw_items)
+                    payload["_condensed_note"] = f"Trimmed {list_key} to top 6 items (200 chars each)."
+                    if spill_pointer:
+                        payload["_spill_ref"] = spill_pointer
+                    out_items_json = json.dumps(payload, default=str)
+                    if len(out_items_json) < raw_json_len:
+                        return out_items_json
+
+            text_key = next(
+                (
+                    k
+                    for k in ("digest", "digest_text", "narrative", "macro_narrative")
+                    if isinstance(payload.get(k), str) and len(payload[k]) > 600
+                ),
+                None,
+            )
+            if text_key is not None:
+                budget_tokens = max(800, self.threshold_tokens - 150)
+                payload[text_key] = truncate_to_budget(payload[text_key], max_tokens=budget_tokens)
+                payload["_condensed_note"] = f"Condensed '{text_key}' narrative to ~{budget_tokens} tokens."
+                if spill_pointer:
+                    payload["_spill_ref"] = spill_pointer
+                return json.dumps(payload, default=str)
+
+        raw_str = json.dumps(data, default=str)
+        trimmed = truncate_to_budget(raw_str, max_tokens=self.threshold_tokens)
+        char_cap = max(400, self.threshold_tokens * 4)
+        if len(trimmed) > char_cap:
+            trimmed = f"{trimmed[:char_cap]}... [condensed]"
+        if spill_pointer:
+            return f"{trimmed}\n[_spill_ref: {spill_pointer}]"
+        return trimmed

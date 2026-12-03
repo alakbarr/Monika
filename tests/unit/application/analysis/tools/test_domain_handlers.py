@@ -175,3 +175,90 @@ async def test_sentiment_tool_handlers_no_symbol_collision():
         mock_retry.return_value = [{"fundingRate": "0.0001", "fundingTime": 1720000000}]
         fund_res = await handle_get_funding_rate({"symbol": "BTCUSD"}, session=mock_session)
         assert fund_res["funding_rate"] == 0.0001
+
+
+@pytest.mark.asyncio
+async def test_macro_calendar_and_sentiment_news_filter_propagation():
+    """Verify event_name, query, currency_filter, min_impact, and source_filter reach the market store."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from monika.application.analysis.tools.handlers.news_tools import handle_get_news_items
+
+    mock_session = create_mock_async_session()
+    cal_row = SimpleNamespace(
+        event_time=datetime(2026, 12, 3, 13, 30, tzinfo=timezone.utc),
+        currency="USD",
+        event_name="Non-Farm Payrolls",
+        impact="HIGH",
+        forecast="180K",
+        previous="170K",
+        actual=None,
+    )
+    news_row = SimpleNamespace(
+        id=1,
+        title="Fed signals cautious path",
+        summary="Inflation stays sticky.",
+        source="Reuters",
+        url="https://reuters.com/1",
+        published_at=datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc),
+        sentiment_score=-0.2,
+        impact="HIGH",
+    )
+    fake_store = SimpleNamespace(
+        list_economic_calendar_events=AsyncMock(return_value=[cal_row]),
+        list_news_items=AsyncMock(return_value=[news_row]),
+        list_recent_news_items_for_symbol=AsyncMock(return_value=[news_row]),
+    )
+
+    with patch("monika.application.bootstrap.resolve_port", return_value=fake_store):
+        macro_h = MacroToolHandlers()
+        cal_res = await macro_h.get_economic_calendar(session=mock_session, event_name="Non-Farm")
+        assert cal_res["count"] == 1
+        cal_call = fake_store.list_economic_calendar_events.call_args.kwargs
+        assert cal_call["impact_filter"] == "all"
+        assert cal_call["event_name_like"] == "Non-Farm"
+        assert round((cal_call["until"] - cal_call["since"]).total_seconds() / 3600) == 48 + 168
+
+        await macro_h.get_economic_calendar(session=mock_session, impact_filter="high", hours_behind=12)
+        cal_call_exp = fake_store.list_economic_calendar_events.call_args.kwargs
+        assert cal_call_exp["impact_filter"] == "high"
+        assert cal_call_exp["event_name_like"] is None
+        assert round((cal_call_exp["until"] - cal_call_exp["since"]).total_seconds() / 3600) == 48 + 12
+
+        sent_h = SentimentToolHandlers()
+        filtered_news = await sent_h.get_news_items(
+            session=mock_session,
+            query="inflation",
+            currency_filter="USD,XAU",
+            min_impact="HIGH",
+            source_filter="Reuters",
+        )
+        assert filtered_news["count"] == 1
+        assert filtered_news["hours_back"] == 168
+        assert filtered_news["items"] == filtered_news["news_items"]
+        news_kw = fake_store.list_news_items.call_args.kwargs
+        assert news_kw["query_text"] == "inflation"
+        assert news_kw["currency"] == "USD,XAU"
+        assert news_kw["allowed_impacts"] == ["HIGH", "BREAKING"]
+        assert news_kw["source_filter"] == "Reuters"
+
+        no_impact_news = await sent_h.get_news_items(session=mock_session, currency="USD", hours_back=6)
+        assert no_impact_news["hours_back"] == 6
+        assert fake_store.list_news_items.call_args.kwargs["allowed_impacts"] is None
+
+        sym_news = await sent_h.get_news_items(symbol="EURUSD", session=mock_session)
+        assert sym_news["count"] == 1
+        fake_store.list_recent_news_items_for_symbol.assert_awaited_once()
+
+        fn_res = await handle_get_news_items(
+            {"query": "Fed", "source_filter": "Bloomberg"},
+            session=mock_session,
+        )
+        assert fn_res["count"] == 1
+        assert fake_store.list_news_items.call_args.kwargs["source_filter"] == "Bloomberg"
+
+    with patch(
+        "monika.application.analysis.tools.handlers.macro_tools.handle_get_stablecoin_liquidity",
+        new=AsyncMock(return_value={"status": "ok"}),
+    ):
+        assert (await macro_h.get_stablecoin_liquidity(session=mock_session))["status"] == "ok"

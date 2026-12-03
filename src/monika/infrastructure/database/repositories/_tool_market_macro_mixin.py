@@ -283,6 +283,7 @@ class _ToolMarketMacroComponent:
         query_text: Optional[str] = None,
         currency: Optional[str] = None,
         allowed_impacts: Optional[Sequence[str]] = None,
+        source_filter: Optional[str] = None,
         limit: int = 20,
         tx: object,
     ) -> list[object]:
@@ -311,7 +312,13 @@ class _ToolMarketMacroComponent:
                 )
             )
         if currency:
-            stmt = stmt.where(NewsItem.currency_tags.like(f"%{currency.upper()}%"))
+            currencies = [c.strip().upper() for c in currency.split(",") if c.strip()]
+            if len(currencies) == 1:
+                stmt = stmt.where(NewsItem.currency_tags.like(f"%{currencies[0]}%"))
+            elif currencies:
+                stmt = stmt.where(or_(*(NewsItem.currency_tags.like(f"%{c}%") for c in currencies)))
+        if source_filter:
+            stmt = stmt.where(NewsItem.source.ilike(f"%{source_filter.strip()}%"))
         if allowed_impacts:
             stmt = stmt.where(NewsItem.impact.in_(list(allowed_impacts)))
         stmt = stmt.order_by(func.coalesce(NewsItem.published_at, NewsItem.fetched_at).desc()).limit(limit)

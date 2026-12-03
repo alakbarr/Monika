@@ -626,6 +626,28 @@ class TurnRunner:
                     if synth_cont:
                         continue
 
+                    if extracted_text and len(extracted_text.strip()) >= 80:
+                        ctx.last_substantive_draft = extracted_text
+                    if (
+                        wall_clock_mgr is not None
+                        and wall_clock_mgr.is_expired
+                        and ctx.tool_calls_made > 0
+                        and extracted_text
+                        and len(extracted_text.strip()) >= 80
+                        and harness.get_mandatory_tool_for_stage(stage_name) is None
+                    ):
+                        logger.info(
+                            f"[UnifiedAgentLoop] Turn {ctx.turns}: finalizing substantive response on expired wall-clock budget."
+                        )
+                        ctx.final_text = extracted_text
+                        loop_completed_cleanly = True
+                        termination_reason = "completed"
+                        ctx.active_surface.append_event(
+                            event_type="turn/end",
+                            metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "completed_on_budget"},
+                        )
+                        break
+
                     (
                         action,
                         ctx.final_text,
@@ -693,32 +715,27 @@ class TurnRunner:
                     continue
 
             (
-                synth_ok,
                 termination_reason,
+                error_msg,
                 fs_in,
                 fs_out,
                 fs_think,
                 fs_cache,
-            ) = await TurnResponseGuards.try_interactive_final_synthesis(
-                harness,
-                ctx,
-                system_prompt,
-                effective_timeout,
-                deadline,
-                loop_completed_cleanly,
-                termination_reason,
-                error_msg,
+            ) = await TurnResponseGuards.finalize_post_loop_response(
+                harness=harness,
+                ctx=ctx,
+                stage_name=stage_name,
+                system_prompt=system_prompt,
+                effective_timeout=effective_timeout,
+                deadline=deadline,
+                loop_completed_cleanly=loop_completed_cleanly,
+                termination_reason=termination_reason,
+                error_msg=error_msg,
             )
             total_input_tokens += fs_in
             total_output_tokens += fs_out
             total_thinking_tokens += fs_think
             total_cached_tokens += fs_cache
-            if synth_ok:
-                loop_completed_cleanly = True
-
-            termination_reason, error_msg = TurnResponseGuards.finalize_unfinished_reason(
-                harness, ctx, loop_completed_cleanly, termination_reason, error_msg
-            )
         except asyncio.CancelledError:
             logger.warning(f"[UnifiedAgentLoop] Turn loop cancelled on turn {ctx.turns}.")
             termination_reason, error_msg = "cancelled", "Execution cancelled."
@@ -735,53 +752,23 @@ class TurnRunner:
                 except Exception as rec_err:
                     logger.critical(f"[UnifiedAgentLoop] Emergency broker reconciliation failed: {rec_err}")
 
-        await StreamRelay.save_token_usage(
+        return await TurnResponseGuards.emit_and_build_turn_result(
+            result_cls=result_cls,
             harness=harness,
             session=session,
             stage_name=stage_name,
+            ctx=ctx,
+            state=state,
             total_input_tokens=total_input_tokens,
             total_output_tokens=total_output_tokens,
             total_thinking_tokens=total_thinking_tokens,
             total_cached_tokens=total_cached_tokens,
-        )
-        if state is not None:
-            state.step_count = ctx.total_steps
-            state.turn_cost_usd = turn_cost_usd
-        final_context = StreamRelay.serialize_final_context(ctx.active_surface)
-        err_lower = (error_msg or "").lower()
-        is_billing_error = any(
-            k in err_lower for k in ("402", "billing", "insufficient credits", "credit balance", "quota exceeded")
-        )
-        streamed_already = streamed_already or bool(getattr(harness, "_active_streamed_deltas", False))
-        harness._active_on_text_delta = None
-        harness._active_streamed_deltas = False
-        await StreamRelay.emit_final_text_delta(on_text_delta, ctx.final_text, streamed_already)
-
-        from monika.application.agent.harness._grounding_provenance import extract_tool_evidence
-
-        tool_evidence = extract_tool_evidence(final_context)
-
-        return result_cls(
-            success=error_msg is None,
-            final_text=ctx.final_text,
-            tool_calls_made=ctx.tool_calls_made,
-            turns=ctx.turns,
-            steps=ctx.total_steps,
-            input_tokens=total_input_tokens,
-            output_tokens=total_output_tokens,
-            thinking_tokens=total_thinking_tokens,
-            cached_tokens=total_cached_tokens,
-            total_cost_usd=round(turn_cost_usd, 6),
-            context_messages=final_context,
-            error=error_msg,
-            is_billing_error=is_billing_error,
+            turn_cost_usd=turn_cost_usd,
+            error_msg=error_msg,
             length_truncated=length_truncated,
-            phase_latencies=ctx.phase_latencies,
-            interrupted_tools=ctx.interrupted_tools,
-            proposed_actions=list(ctx.turn_state.stop_gate_context.proposed_actions),
-            tool_evidence=tool_evidence,
-            surface=ctx.active_surface,
             termination_reason=termination_reason,
+            streamed_already=streamed_already,
+            on_text_delta=on_text_delta,
         )
 
 
