@@ -591,6 +591,9 @@ describe('GraphVisualizerPanel & graph subcomponents', () => {
       );
       const rLate = render(<GraphVisualizerPanel />);
       rLate.unmount();
+      act(() => {
+        resizeCb?.([], {} as ResizeObserver);
+      });
       await act(async () => {
         resolveLate(makeFullGraphState());
         await Promise.resolve();

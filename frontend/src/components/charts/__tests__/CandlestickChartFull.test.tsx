@@ -290,11 +290,12 @@ describe('CandlestickChart workstation integration coverage', () => {
       ['database', 'DB HISTORICAL'],
       ['synthetic_preview', 'SYNTHETIC PREVIEW'],
       ['unavailable', 'UNAVAILABLE'],
+      [undefined, 'MT5 LIVE'],
     ] as const) {
       wsSpy.mockResolvedValueOnce({
         symbol: 'EURUSD',
         timeframe: 'H4',
-        source: src,
+        ...(src ? { source: src } : {}),
         candles: [{ time: 1700000000, open: 1.08, high: 1.09, low: 1.07, close: 1.085 }],
         indicator_series: {},
       } as never);

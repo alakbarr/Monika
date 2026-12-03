@@ -106,48 +106,6 @@ vi.mock('../components/panels/SessionBrowserPanel', () => ({
   SessionBrowserPanel: () => <div data-testid="mock-sessions">Sessions</div>,
 }));
 
-vi.mock('../components/panels/DecisionDossierModal', () => ({
-  DecisionDossierModal: ({
-    isOpen,
-    onClose,
-    analysisId,
-  }: {
-    isOpen: boolean;
-    onClose: () => void;
-    analysisId?: number;
-  }) =>
-    isOpen ? (
-      <div data-testid="mock-dossier">
-        Dossier {analysisId}
-        <button type="button" onClick={onClose}>
-          Close Dossier
-        </button>
-      </div>
-    ) : null,
-}));
-
-vi.mock('../components/layout/OverviewDeskView', () => ({
-  OverviewDeskView: ({
-    onToggleSmcChart,
-    onOpenDossier,
-    showSmcChart,
-  }: {
-    onToggleSmcChart: () => void;
-    onOpenDossier: (a: { id: number; symbol: string }) => void;
-    showSmcChart: boolean;
-  }) => (
-    <div data-testid="mock-overview">
-      <span>SMC:{String(showSmcChart)}</span>
-      <button type="button" onClick={onToggleSmcChart}>
-        Toggle SMC
-      </button>
-      <button type="button" onClick={() => onOpenDossier({ id: 55, symbol: 'EURUSD' })}>
-        Open Dossier
-      </button>
-    </div>
-  ),
-}));
-
 vi.mock('../hooks/useWebSocket', () => ({
   useWebSocket: vi.fn(),
 }));
@@ -182,7 +140,7 @@ describe('App & main.tsx', () => {
     setActiveTabOrig = useDashboardStore.getState().setActiveTab;
 
     useDashboardStore.setState({
-      activeTab: 'overview',
+      activeTab: 'chat',
       theme: 'light',
       brief: null,
       analyses: [{ id: 10, symbol: 'XAUUSD' } as never],
@@ -211,17 +169,9 @@ describe('App & main.tsx', () => {
     const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const { container } = render(<App />);
-    expect(screen.getByTestId('mock-overview')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-agent-chat')).toBeInTheDocument();
 
-    // OverviewDeskView & DecisionDossierModal callbacks
-    fireEvent.click(screen.getByText('Toggle SMC'));
-    expect(screen.getByText('SMC:true')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Open Dossier'));
-    expect(screen.getByTestId('mock-dossier')).toHaveTextContent('Dossier 55');
-    fireEvent.click(screen.getByText('Close Dossier'));
-    expect(screen.queryByTestId('mock-dossier')).not.toBeInTheDocument();
-
-    // Global keyboard shortcuts: Ctrl+K, ?, T, C, R, 1-5
+    // Global keyboard shortcuts: Ctrl+K, ?, T, C, R, 1-7
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(screen.getByRole('dialog', { name: 'Command Palette' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
@@ -241,16 +191,20 @@ describe('App & main.tsx', () => {
     expect(fetchAllSpy).toHaveBeenCalled();
 
     fireEvent.keyDown(window, { key: 'c' });
-    await waitFor(() => expect(screen.getByTestId('mock-terminal-panel')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('mock-candlestick')).toBeInTheDocument());
+    expect(screen.getByTestId('mock-positions')).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: '2' });
-    await waitFor(() => expect(screen.getByTestId('mock-debates')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('mock-brief')).toBeInTheDocument());
+
+    fireEvent.keyDown(window, { key: '7' });
+    await waitFor(() => expect(screen.getByTestId('mock-risk')).toBeInTheDocument());
 
     // Shortcuts inside INPUT are ignored
     const input = document.createElement('input');
     document.body.appendChild(input);
     fireEvent.keyDown(input, { key: '1' });
-    expect(useDashboardStore.getState().activeTab).not.toBe('overview');
+    expect(useDashboardStore.getState().activeTab).not.toBe('chat');
     input.remove();
 
     // Open mobile nav drawer & close it, open shortcuts/command palette via GlobalStatusBar
@@ -302,32 +256,31 @@ describe('App & main.tsx', () => {
     // ErrorBoundary catches crash in RiskPanel and resets automatically when activeTab changes
     throwRiskPanel = true;
     act(() => {
-      useDashboardStore.setState({ activeTab: 'risk', analyses: [] });
+      useDashboardStore.setState({ activeTab: 'sys_risk_monitor', analyses: [] });
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(/PANEL RENDER FAULT/i);
     throwRiskPanel = false;
 
     const tabs: Array<[string, string]> = [
-      ['positions', 'mock-positions'],
-      ['signals', 'mock-signals'],
-      ['market', 'mock-market'],
-      ['debates', 'mock-debates'],
-      ['analysis', 'mock-analysis'],
-      ['graph', 'mock-graph'],
-      ['memory', 'mock-memory'],
-      ['skills', 'mock-skills'],
-      ['brief', 'mock-brief'],
-      ['risk', 'mock-risk'],
-      ['performance', 'mock-performance'],
-      ['edge', 'mock-edge'],
-      ['backtest', 'mock-backtest'],
-      ['benchmark', 'mock-benchmark'],
-      ['tokens', 'mock-tokens'],
-      ['config', 'mock-config'],
-      ['observability', 'mock-observability'],
-      ['plugins', 'mock-plugins'],
-      ['system', 'mock-system'],
       ['sessions', 'mock-sessions'],
+      ['memories', 'mock-memory'],
+      ['skills', 'mock-skills'],
+      ['macro', 'mock-brief'],
+      ['asset_analysis', 'mock-analysis'],
+      ['trade_signals', 'mock-signals'],
+      ['market_intel', 'mock-market'],
+      ['trading_terminal', 'mock-candlestick'],
+      ['performance_metrics', 'mock-performance'],
+      ['strategy_backtest', 'mock-backtest'],
+      ['llm_benchmark', 'mock-benchmark'],
+      ['settings_trade_risk', 'mock-config'],
+      ['settings_budget', 'mock-tokens'],
+      ['settings_plugins_mcp', 'mock-plugins'],
+      ['sys_risk_monitor', 'mock-risk'],
+      ['sys_dag', 'mock-graph'],
+      ['sys_observability', 'mock-observability'],
+      ['sys_diagnostics', 'mock-system'],
+      ['sys_pty', 'mock-terminal-panel'],
       ['chat', 'mock-agent-chat'],
     ];
     for (const [tab, testId] of tabs) {

@@ -8,12 +8,14 @@ interface Shortcut {
 }
 
 const SHORTCUTS: Shortcut[] = [
-  { key: '1', description: 'Chapter I. Capital — Sculptural Monument & Ledger', category: 'Navigation' },
-  { key: '2', description: 'Chapter II. Journal — Dialectics, DAG & Memory', category: 'Navigation' },
-  { key: '3', description: 'Chapter III. Risk — Mechanical Fortress & Edge', category: 'Navigation' },
-  { key: '4', description: 'Chapter IV. Lab — Backtest & Model Benchmark', category: 'Navigation' },
-  { key: '5', description: 'Chapter V. Atelier — Config, Lineage & Terminal', category: 'Navigation' },
-  { key: 'C', description: 'Switch to System Terminal / Console', category: 'Navigation' },
+  { key: '1', description: 'Workspace I. Chat — Orchestrator, Sessions, Memories & Skills', category: 'Navigation' },
+  { key: '2', description: 'Workspace II. Brief & Data — Macro, Analysis, Signals & Feeds', category: 'Navigation' },
+  { key: '3', description: 'Workspace III. Terminal — Multi-Pane Chart & Active Ledger', category: 'Navigation' },
+  { key: '4', description: 'Workspace IV. Performance — Metrics & Rolling Expectancy', category: 'Navigation' },
+  { key: '5', description: 'Workspace V. Lab — Strategy Backtester & LLM Benchmark', category: 'Navigation' },
+  { key: '6', description: 'Workspace VI. Settings — Trade/Risk, Budget & Plugins/MCP', category: 'Navigation' },
+  { key: '7', description: 'Workspace VII. System — Risk Fortress, DAG, Traces & PTY', category: 'Navigation' },
+  { key: 'C', description: 'Switch to Trading Terminal (Chart & Ledger)', category: 'Navigation' },
   { key: 'R', description: 'Instant Telemetry Refresh', category: 'Action' },
   { key: '⌘K / Ctrl+K', description: 'Open Command Palette', category: 'Command' },
   { key: 'T', description: 'Toggle Alabaster Light / Graphite Dark Mode', category: 'Display' },

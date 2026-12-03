@@ -119,7 +119,7 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
               paddingLeft: '12px',
             }}
           >
-            [1–5] Chapters · [C] Console · [R] Refresh · [?] Shortcuts
+            [1–7] Workspaces · [C] Terminal · [R] Refresh · [?] Shortcuts
           </span>
         </div>
 

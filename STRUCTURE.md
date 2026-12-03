@@ -2339,8 +2339,7 @@ Monika/
 │   │   │   │   ├── GlobalStatusBar.tsx
 │   │   │   │   ├── Header.tsx
 │   │   │   │   ├── MobileNavDrawer.tsx
-│   │   │   │   ├── navigation.ts
-│   │   │   │   └── OverviewDeskView.tsx
+│   │   │   │   └── navigation.ts
 │   │   │   ├── panels/
 │   │   │   │   ├── __tests__/
 │   │   │   │   │   ├── CatalogPluginsSessionsSkills.test.tsx
@@ -2365,7 +2364,6 @@ Monika/
 │   │   │   │   │   ├── ChatApprovalCard.tsx
 │   │   │   │   │   └── chatApprovalHelpers.ts
 │   │   │   │   ├── cockpit/
-│   │   │   │   │   ├── CockpitTelemetryRibbon.tsx
 │   │   │   │   │   └── useCockpitEquity.ts
 │   │   │   │   ├── config/
 │   │   │   │   │   ├── ConfigDiffModal.tsx
@@ -2440,7 +2438,6 @@ Monika/
 │   │   │   │   ├── AnalysisGrid.tsx
 │   │   │   │   ├── BacktestPanel.tsx
 │   │   │   │   ├── BenchmarkPanel.tsx
-│   │   │   │   ├── CockpitBar.tsx
 │   │   │   │   ├── ConfigEditorPanel.tsx
 │   │   │   │   ├── DebateOutcomesPanel.tsx
 │   │   │   │   ├── DecisionDossierModal.tsx
@@ -4210,4 +4207,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3735
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3732

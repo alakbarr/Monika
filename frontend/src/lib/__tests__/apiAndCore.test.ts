@@ -75,6 +75,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await coreAndTradingApi.triggerCycle(false, 'Scheduled');
     await coreAndTradingApi.overrideRisk({ max_daily_drawdown_pct: 5 });
     await coreAndTradingApi.emergencyKill();
+    await coreAndTradingApi.pauseTrading();
     await coreAndTradingApi.resumeTrading();
     await coreAndTradingApi.createWsTicket();
     await coreAndTradingApi.closePosition({ ticket: 123, percentage: 50, reason: 'TP' });
@@ -98,6 +99,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     expect(calledUrls).toContain('/api/v1/actions/approve-trade/99');
     expect(calledUrls).toContain('/api/v1/briefs?limit=10');
     expect(calledUrls).toContain('/api/v1/brief/refresh');
+    expect(calledUrls).toContain('/api/v1/actions/pause');
   });
 
   it('invokes all extended api endpoints with default and optional query parameters', async () => {

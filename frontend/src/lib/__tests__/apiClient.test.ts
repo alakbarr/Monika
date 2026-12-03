@@ -4,6 +4,7 @@ import {
   ApiError,
   apiDel,
   apiGet,
+  apiPatch,
   apiPost,
   apiPut,
   clearStoredToken,
@@ -175,7 +176,10 @@ describe('apiClient token storage and HTTP helpers', () => {
       // apiDel error with detail, message, fallback
       .mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ detail: 'Not found' }) })
       .mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ message: 'Missing' }) })
-      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => Promise.reject(new Error('oops')) });
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => Promise.reject(new Error('oops')) })
+      // apiPatch success with & without body
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ patched: true }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ patched: false }) });
 
     vi.stubGlobal('fetch', fetchMock);
 
@@ -200,6 +204,9 @@ describe('apiClient token storage and HTTP helpers', () => {
     await expect(apiDel('/item/2')).rejects.toThrow('Not found');
     await expect(apiDel('/item/3')).rejects.toThrow('Missing');
     await expect(apiDel('/item/4')).rejects.toThrow('API DELETE /item/4: 503');
+
+    await expect(apiPatch('/role/chat_fast', { primary: 'gemini-flash' })).resolves.toEqual({ patched: true });
+    await expect(apiPatch('/role/chat_fast')).resolves.toEqual({ patched: false });
   });
 
   it('ensureLocalSessionToken short-circuits when token exists and handles local-session responses', async () => {

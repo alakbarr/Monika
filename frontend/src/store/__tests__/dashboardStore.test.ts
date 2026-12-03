@@ -65,7 +65,7 @@ describe('dashboardStore', () => {
     localStorage.setItem('monika_timezone', 'LOCAL');
     const mod1 = await import('../dashboardStore');
     const s1 = mod1.useDashboardStore.getState();
-    expect(s1.activeTab).toBe('debates');
+    expect(s1.activeTab).toBe('asset_analysis');
     expect(s1.theme).toBe('dark');
     expect(s1.timeZoneDisplay).toBe('LOCAL');
 
@@ -81,7 +81,7 @@ describe('dashboardStore', () => {
     try {
       const modSsr = await import('../dashboardStore');
       const sSsr = modSsr.useDashboardStore.getState();
-      expect(sSsr.activeTab).toBe('overview');
+      expect(sSsr.activeTab).toBe('chat');
       expect(sSsr.theme).toBe('light');
       expect(sSsr.timeZoneDisplay).toBe('UTC');
     } finally {
@@ -102,8 +102,8 @@ describe('dashboardStore', () => {
     expect(useDashboardStore.getState().timeZoneDisplay).toBe('LOCAL');
 
     store.setActiveTab('atelier');
-    expect(useDashboardStore.getState().activeTab).toBe('config');
-    expect(window.location.search).toContain('tab=config');
+    expect(useDashboardStore.getState().activeTab).toBe('settings_trade_risk');
+    expect(window.location.search).toContain('tab=settings_trade_risk');
 
     store.setAgentSheetOpen(true);
     expect(useDashboardStore.getState().agentSheetOpen).toBe(true);
@@ -123,7 +123,7 @@ describe('dashboardStore', () => {
       useDashboardStore.getState().setTimeZoneDisplay('UTC');
       useDashboardStore.getState().setActiveTab('capital');
       expect(useDashboardStore.getState().timeZoneDisplay).toBe('UTC');
-      expect(useDashboardStore.getState().activeTab).toBe('overview');
+      expect(useDashboardStore.getState().activeTab).toBe('trading_terminal');
     } finally {
       vi.stubGlobal('window', originalWindow);
     }

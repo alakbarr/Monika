@@ -52,10 +52,10 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
     expect(useDashboardStore.getState().theme).toBe('light');
 
-    // Navigation item & Terminal navigation
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'PTY OS Terminal' } });
-    fireEvent.click(screen.getByRole('option', { name: /PTY OS Terminal/i }));
-    expect(useDashboardStore.getState().activeTab).toBe('terminal');
+    // Navigation item & OS PTY Shell navigation
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'OS PTY Shell' } });
+    fireEvent.click(screen.getByRole('option', { name: /OS PTY Shell/i }));
+    expect(useDashboardStore.getState().activeTab).toBe('sys_pty');
 
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Go to' } });
     fireEvent.click(screen.getAllByRole('option')[0]);

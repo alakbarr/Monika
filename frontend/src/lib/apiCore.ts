@@ -91,6 +91,7 @@ export const coreAndTradingApi = {
     apiPost<TradingActionResponse>('/actions/trigger-cycle', { forced, reason }),
   overrideRisk: (payload: Record<string, unknown>) => apiPost<RiskOverrideResponse>('/actions/override-risk', payload),
   emergencyKill: () => apiPost<TradingActionResponse>('/actions/emergency-kill', {}),
+  pauseTrading: () => apiPost<TradingActionResponse>('/actions/pause', {}),
   resumeTrading: () => apiPost<TradingActionResponse>('/actions/resume-trading', {}),
   createWsTicket: () => apiPost<WsTicketResponse>('/ws/ticket', {}),
   closePosition: (ticketOrId: { ticket?: number; position_id?: number; volume?: number; percentage?: number; reason?: string }) =>

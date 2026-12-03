@@ -51,12 +51,12 @@ def extract_frontend_api_paths() -> Set[tuple[str, str]]:
 
     # 2. Client call sites across frontend/src/lib/api*.ts
     pattern_plain = re.compile(
-        r"""(apiGet|apiPost|apiPut|apiDel|get|post|put|delete|patch)<[^>]*>\(\s*['"](/[^'"]+)['"]"""
+        r"""(apiGet|apiPost|apiPut|apiPatch|apiDel|get|post|put|delete|patch)<[^>]*>\(\s*['"](/[^'"]+)['"]"""
     )
     pattern_template = re.compile(
-        r"""(apiGet|apiPost|apiPut|apiDel|get|post|put|delete|patch)<[^>]*>\(\s*`(/[^`\n\r]+)"""
+        r"""(apiGet|apiPost|apiPut|apiPatch|apiDel|get|post|put|delete|patch)<[^>]*>\(\s*`(/[^`\n\r]+)"""
     )
-    verb_map = {"apiGet": "GET", "apiPost": "POST", "apiPut": "PUT", "apiDel": "DELETE"}
+    verb_map = {"apiGet": "GET", "apiPost": "POST", "apiPut": "PUT", "apiPatch": "PATCH", "apiDel": "DELETE"}
     for lib_file in lib_files:
         content = lib_file.read_text(encoding="utf-8")
         for fn_name, m in pattern_plain.findall(content):

@@ -61,17 +61,41 @@ export function persistChartConfigsLocally(data: {
   }
 }
 
-const CHAPTER_DEFAULTS: Record<string, string> = {
-  capital: 'overview',
-  journal: 'debates',
-  risk: 'risk',
-  lab: 'backtest',
-  atelier: 'config',
+const TAB_ALIASES: Record<string, string> = {
+  // Workspace IDs -> default tabs
+  brief_data: 'macro',
+  terminal: 'trading_terminal',
+  performance: 'performance_metrics',
+  lab: 'strategy_backtest',
+  settings: 'settings_trade_risk',
+  system_obs: 'sys_risk_monitor',
+  // Legacy 5-chapter & 23-view deep-link aliases
+  capital: 'trading_terminal',
+  overview: 'trading_terminal',
+  positions: 'trading_terminal',
+  journal: 'asset_analysis',
+  debates: 'asset_analysis',
+  analysis: 'asset_analysis',
+  brief: 'macro',
+  signals: 'trade_signals',
+  market: 'market_intel',
+  memory: 'memories',
+  risk: 'sys_risk_monitor',
+  graph: 'sys_dag',
+  observability: 'sys_observability',
+  system: 'sys_diagnostics',
+  edge: 'performance_metrics',
+  backtest: 'strategy_backtest',
+  benchmark: 'llm_benchmark',
+  tokens: 'settings_budget',
+  atelier: 'settings_trade_risk',
+  config: 'settings_trade_risk',
+  plugins: 'settings_plugins_mcp',
 };
 
 export function resolveTab(raw: string | null | undefined): string {
-  if (!raw) return 'overview';
-  if (CHAPTER_DEFAULTS[raw]) return CHAPTER_DEFAULTS[raw];
+  if (!raw) return 'chat';
+  if (TAB_ALIASES[raw]) return TAB_ALIASES[raw];
   return raw;
 }
 

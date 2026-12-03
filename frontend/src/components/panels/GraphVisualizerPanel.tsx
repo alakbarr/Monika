@@ -55,9 +55,10 @@ export const GraphVisualizerPanel: React.FC = () => {
   const lastFetchedCycleRef = useRef<string | null>(null);
 
   const fitGraphToContainer = useCallback((mode: 'compact' | 'wide' = layoutMode) => {
-    const containerWidth = containerRef.current!.clientWidth;
-    const containerHeight = containerRef.current!.clientHeight;
-    if (!containerWidth || !containerHeight) return;
+    const el = containerRef.current;
+    if (!el || !el.clientWidth || !el.clientHeight) return;
+    const containerWidth = el.clientWidth;
+    const containerHeight = el.clientHeight;
 
     const positions = Object.values(
       graphData

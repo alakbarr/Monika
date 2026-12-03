@@ -30,15 +30,15 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
     await expect(header.getByText('STREAM')).toBeVisible({ timeout: 10_000 });
     await expect(header.getByRole('button', { name: 'NEW ORDER', exact: true })).toBeVisible();
+    await expect(page.locator('#pause-trading-btn')).toBeVisible();
     await expect(page.locator('#emergency-halt-btn')).toBeVisible();
-    await expect(page.getByText('POSITION LEDGER', { exact: true })).toBeVisible();
-    await expect(page.getByText(/LEDGER CLEAR/i)).toBeVisible();
+    await expect(page.getByText(/Monika Quantitative Research Desk/i)).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
 
-  test('Journey 2: Navigates across key editorial tabs without runtime errors', async ({ page }) => {
+  test('Journey 2: Navigates across all 7 Swiss Editorial workspaces without runtime errors', async ({ page }) => {
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on('console', (msg: ConsoleMessage) => {
@@ -47,33 +47,39 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.goto('/');
-    const nav = page.getByRole('navigation', { name: 'Chapter Navigation' });
+    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
     await expect(nav).toBeVisible();
 
-    await nav.getByRole('button', { name: 'Signals & Triggers' }).click();
+    await nav.getByRole('button', { name: /II\. Brief & Data/i }).click();
+    await nav.getByRole('button', { name: 'Trade Signals' }).click();
     await expect(page.getByRole('main')).toContainText(/signal|trigger/i);
 
-    await nav.getByRole('button', { name: 'Macro & Watchlist' }).click();
+    await nav.getByRole('button', { name: 'Market Intelligence' }).click();
     await expect(page.getByRole('main')).toContainText(/market|macro|EURUSD/i);
 
-    await nav.getByRole('button', { name: /II\. Journal/i }).click();
-    await nav.getByRole('button', { name: 'Pipeline DAG & Steering' }).click();
-    await expect(page.getByRole('main')).toContainText(/pipeline|graph|steer/i);
+    await nav.getByRole('button', { name: /III\. Terminal/i }).click();
+    await expect(page.getByRole('main')).toContainText(/POSITION LEDGER/i);
 
-    await nav.getByRole('button', { name: /III\. Risk/i }).click();
-    await expect(page.getByRole('main')).toContainText(/mechanical fortress|risk|drawdown/i);
-
-    await nav.getByRole('button', { name: 'Graduation & Attribution' }).click();
+    await nav.getByRole('button', { name: /IV\. Performance/i }).click();
     await expect(page.getByRole('main')).toContainText(/performance|graduation|equity|paper/i);
 
-    await nav.getByRole('button', { name: /V\. Atelier/i }).click();
+    await nav.getByRole('button', { name: /V\. Lab/i }).click();
+    await expect(page.getByRole('main')).toContainText(/backtest/i);
+
+    await nav.getByRole('button', { name: /VI\. Settings/i }).click();
     await expect(page.getByRole('main')).toContainText(/configuration|paper_trading|risk/i);
 
-    await nav.getByRole('button', { name: 'Traces & SHA-256 Lineage' }).click();
+    await nav.getByRole('button', { name: /VII\. System/i }).click();
+    await expect(page.getByRole('main')).toContainText(/mechanical fortress|risk|drawdown/i);
+
+    await nav.getByRole('button', { name: 'Pipeline DAG' }).click();
+    await expect(page.getByRole('main')).toContainText(/pipeline|graph|steer/i);
+
+    await nav.getByRole('button', { name: 'Traces & Activity' }).click();
     await expect(page.getByRole('main')).toContainText(/trace|observability|lineage|activity/i);
 
-    await nav.getByRole('button', { name: /I\. Capital/i }).click();
-    await expect(page.getByRole('main')).toContainText(/POSITION LEDGER/i);
+    await nav.getByRole('button', { name: /I\. Chat/i }).click();
+    await expect(page.getByRole('main')).toContainText(/Monika Quantitative Research Desk/i);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -89,7 +95,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     });
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.goto('/');
+    await page.goto('/?tab=trading_terminal');
     const header = page.locator('header.liquid-glass-chrome');
     await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
 
@@ -200,7 +206,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     expect(unpreviewedRes.status()).toBe(422);
 
     // 4. UI Manual Order with invalid BUY geometry (SL above current entry) blocks submission
-    await page.goto('/');
+    await page.goto('/?tab=trading_terminal');
     const header = page.locator('header.liquid-glass-chrome');
     await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
 

@@ -77,16 +77,17 @@ describe('chartConfigStoreHelpers', () => {
     }
   });
 
-  it('resolves chapter aliases, empty values, and direct tab IDs', () => {
-    expect(resolveTab(null)).toBe('overview');
-    expect(resolveTab(undefined)).toBe('overview');
-    expect(resolveTab('')).toBe('overview');
-    expect(resolveTab('capital')).toBe('overview');
-    expect(resolveTab('journal')).toBe('debates');
-    expect(resolveTab('risk')).toBe('risk');
-    expect(resolveTab('lab')).toBe('backtest');
-    expect(resolveTab('atelier')).toBe('config');
-    expect(resolveTab('positions')).toBe('positions');
+  it('resolves workspace aliases, legacy aliases, empty values, and direct tab IDs', () => {
+    expect(resolveTab(null)).toBe('chat');
+    expect(resolveTab(undefined)).toBe('chat');
+    expect(resolveTab('')).toBe('chat');
+    expect(resolveTab('capital')).toBe('trading_terminal');
+    expect(resolveTab('journal')).toBe('asset_analysis');
+    expect(resolveTab('risk')).toBe('sys_risk_monitor');
+    expect(resolveTab('lab')).toBe('strategy_backtest');
+    expect(resolveTab('atelier')).toBe('settings_trade_risk');
+    expect(resolveTab('positions')).toBe('trading_terminal');
+    expect(resolveTab('sessions')).toBe('sessions');
   });
 
   it('deriveExecutionMode fails closed to PAPER unless live=true and paper=false', () => {

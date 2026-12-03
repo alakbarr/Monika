@@ -3,7 +3,6 @@ import { act, fireEvent, render, renderHook, screen, within } from '@testing-lib
 import { AgentChatPanel } from '../AgentChatPanel';
 import { ChatApprovalCard } from '../chat/ChatApprovalCard';
 import { buildApprovalRequest } from '../chat/chatApprovalHelpers';
-import { CockpitBar } from '../CockpitBar';
 import { useCockpitEquity } from '../cockpit/useCockpitEquity';
 import { DecisionDossierModal } from '../DecisionDossierModal';
 import { useDashboardStore } from '../../../store/dashboardStore';
@@ -31,7 +30,7 @@ class MockAgentWs {
   }
 }
 
-describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal 100% coverage', () => {
+describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossierModal 100% coverage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     MockAgentWs.instances = [];
@@ -248,10 +247,23 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
     expect(screen.getByText('ACTIVE: gemini-flash')).toBeInTheDocument();
     fireEvent.change(tierSelect, { target: { value: 'medium' } });
     expect(screen.getByText('ACTIVE: gemini-med')).toBeInTheDocument();
-    fireEvent.change(tierSelect, { target: { value: 'complex' } });
+    fireEvent.change(tierSelect, { target: { value: 'deep' } });
     expect(screen.getByText('ACTIVE: gemini-pro')).toBeInTheDocument();
-    fireEvent.change(tierSelect, { target: { value: 'deep_research' } });
-    expect(screen.getByText('ACTIVE: gemini-deep')).toBeInTheDocument();
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'connection_established',
+          seq: 3,
+          session_id: 'dash:operator:11223344',
+          tier_models: {
+            fast: 'gemini-flash',
+            medium: 'gemini-med',
+            deep: 'gemini-deep-canonical',
+          },
+        }),
+      });
+    });
+    expect(screen.getByText('ACTIVE: gemini-deep-canonical')).toBeInTheDocument();
 
     const textarea = screen.getByLabelText(/Enter trading instruction/i) as HTMLTextAreaElement;
 
@@ -265,7 +277,7 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
     expect(ws.send).not.toHaveBeenCalled();
 
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'message', text: 'Inspect XAUUSD liquidity', model: 'deep_research' }));
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'message', text: 'Inspect XAUUSD liquidity', model: 'deep' }));
     expect(textarea.value).toBe('');
 
     // While isProcessing=true: Enter in textarea hits !isProcessing early return; HALT button interrupts
@@ -400,11 +412,7 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
     window.sessionStorage.clear();
   });
 
-  it('covers CockpitBar, CockpitTelemetryRibbon, and useCockpitEquity all equity fallback & scrub paths', async () => {
-    vi.useFakeTimers();
-    const fetchAllMock = vi.fn().mockResolvedValue(undefined);
-    const triggerSpy = vi.spyOn(api, 'triggerCycle');
-
+  it('covers useCockpitEquity all equity fallback & scrub paths', async () => {
     // Direct hook tests for all 5 verified equity fallbacks + negative/null/scrub branches
     const hookEmpty = renderHook(() => useCockpitEquity(null, null, null, null as never, null));
     expect(hookEmpty.result.current.hasVerifiedEquity).toBe(false);
@@ -481,162 +489,16 @@ describe('AgentChatPanel, ChatApprovalCard, CockpitBar, and DecisionDossierModal
     );
     expect(hookZeroMult.result.current.displayedEquity).toBe(1000);
 
-    // Render CockpitBar: grace period -> alert + retry, negative equity, loading, unverified, live/paper, SVG scrub, + RUN CYCLE
-    useDashboardStore.setState({
-      loading: true,
-      wsConnected: false,
-      overview: null,
-      paperStats: null,
-      riskState: null,
-      positions: [],
-      fetchAll: fetchAllMock as unknown as () => Promise<void>,
-    });
-
-    const onToggleSmcChart = vi.fn();
-    const { rerender } = render(<CockpitBar showSmcChart={false} onToggleSmcChart={onToggleSmcChart} />);
-    expect(document.querySelector('.equity-monument')).toHaveTextContent('—');
-    // Hover when series.length < 2 hits early return cleanly
-    fireEvent.mouseMove(document.querySelector('svg')!, { clientX: 500 });
-
-    // End grace period -> shows STALE TELEMETRY alert & Retry button
-    act(() => {
-      vi.advanceTimersByTime(2100);
-    });
-    expect(screen.getByRole('alert')).toHaveTextContent(/STALE TELEMETRY/i);
-    fireEvent.click(screen.getByRole('button', { name: /Retry Now/i }));
-    expect(fetchAllMock).toHaveBeenCalledTimes(1);
-
-    // Unverified offline state
-    act(() => {
-      useDashboardStore.setState({ loading: false, wsConnected: true });
-    });
-    expect(screen.getByText('ACCOUNT EQUITY TELEMETRY OFFLINE · FAIL-CLOSED')).toBeInTheDocument();
-    expect(screen.getByText('■ OFFLINE · UNVERIFIED')).toBeInTheDocument();
-
-    // Negative equity + FLAT dailyPnl vs LOSS/PROFIT + SMC toggle true + SVG scrub + RUN CYCLE
-    act(() => {
-      useDashboardStore.setState({
-        overview: {
-          account_balance: 100,
-          daily_pnl: -250,
-          daily_pnl_pct: -71.4,
-          drawdown_pct: -2.0,
-          current_drawdown: -250,
-          vix: 18.5,
-          open_positions_count: 2,
-          trading_paused: true,
-          is_live: true,
-          is_paper: false,
-        } as never,
-        paperStats: {
-          total_trades: 0,
-          win_rate_pct: 0,
-          has_positive_edge: false,
-          expectancy_per_trade_pct: -0.2,
-          avg_rr_achieved: null,
-          recent_20: [],
-        } as never,
-        riskState: {
-          max_daily_drawdown_pct: 3.0,
-          margin_free: null,
-          margin_level_pct: null,
-          margin_usage_pct: null,
-          paper_trading_enabled: false,
-        } as never,
-      });
-    });
-    rerender(<CockpitBar showSmcChart={true} onToggleSmcChart={onToggleSmcChart} />);
-    expect(document.querySelector('.equity-monument')).toHaveTextContent('-$150.00');
-    expect(screen.getByText('LIVE BROKER LEDGER')).toBeInTheDocument();
-    expect(screen.getByText('■ HALTED')).toBeInTheDocument();
-    expect(screen.getByText('LOSS')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'HIDE SMC CHART' }));
-    expect(onToggleSmcChart).toHaveBeenCalledTimes(1);
-
-    // Healthy live-connected positive equity with series >= 2 for SVG scrub
-    act(() => {
-      useDashboardStore.setState({
-        overview: {
-          account_equity: 12500.45,
-          daily_pnl: 250.45,
-          daily_pnl_pct: 2.04,
-          drawdown_pct: 0.4,
-          current_drawdown: 0,
-          vix: 14.2,
-          open_positions_count: 1,
-          trading_paused: false,
-        } as never,
-        paperStats: {
-          total_trades: 25,
-          win_rate_pct: 60.0,
-          has_positive_edge: true,
-          expectancy_per_trade_pct: 0.55,
-          avg_rr_achieved: 2.15,
-          recent_20: [
-            { symbol: 'EURUSD', pnl_pct: 1.5, exit_reason: 'tp_hit' },
-            { symbol: 'XAUUSD', pnl_pct: 0.5, exit_reason: 'manual' },
-          ],
-        } as never,
-        riskState: {
-          margin_free: 11200,
-          margin_level_pct: 850,
-          margin_usage_pct: 10.4,
-        } as never,
-      });
-    });
-    rerender(<CockpitBar />); // omits onToggleSmcChart
-    expect(screen.getByText('PROFIT')).toBeInTheDocument();
-    expect(screen.getByText('■ ACTIVE ENGINE')).toBeInTheDocument();
-
-    const svg = document.querySelector('svg') as SVGSVGElement;
-    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      width: 1000,
-      height: 148,
-      right: 1000,
-      bottom: 148,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    fireEvent.mouseMove(svg, { clientX: 500 });
-    expect(screen.getByText(/HISTORICAL SCRUB/i)).toBeInTheDocument();
-    expect(screen.getByText('RELEASE CURSOR TO RETURN TO LIVE LEDGER')).toBeInTheDocument();
-    fireEvent.mouseLeave(svg);
-    expect(screen.getByText('HOVER CURVE TO SCRUB HISTORICAL EQUITY')).toBeInTheDocument();
-
-    // FLAT branch (dailyPnl === 0 with positive verified snapshot)
-    act(() => {
-      useDashboardStore.setState({
-        overview: { account_equity: 12000, daily_pnl: 0, vix: null, trading_paused: false } as never,
-        positions: [],
-      });
-    });
-    expect(screen.getByText('FLAT')).toBeInTheDocument();
-
-    // + RUN CYCLE: pending guard -> rejection -> success
-    let resolveCycle!: (v: unknown) => void;
-    triggerSpy.mockImplementationOnce(() => new Promise((res) => { resolveCycle = res; }) as never);
-    const runBtn = screen.getByRole('button', { name: /\+ RUN CYCLE/i });
-    fireEvent.click(runBtn);
-    expect(screen.getByRole('button', { name: /RUNNING/i })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: /RUNNING/i }));
-    expect(triggerSpy).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      resolveCycle({ status: 'ok' });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(fetchAllMock).toHaveBeenCalledTimes(2);
-
-    triggerSpy.mockRejectedValueOnce(new Error('Engine busy'));
-    fireEvent.click(screen.getByRole('button', { name: /\+ RUN CYCLE/i }));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    const hookDailyPctOverride = renderHook(() =>
+      useCockpitEquity(
+        { account_equity: 12000, daily_pnl: 200, daily_pnl_pct: 1.69 } as never,
+        { recent_20: [{ symbol: 'EURUSD', pnl_pct: 1.5, exit_reason: 'TP' }] } as never,
+        null,
+        [],
+        null,
+      ),
+    );
+    expect(hookDailyPctOverride.result.current.displayedReturnPct).toBe(1.69);
   });
 
   it('covers DecisionDossierModal and DossierStagesView across tabs, exports, clipboard, keyboard/scrim close, and variants', async () => {

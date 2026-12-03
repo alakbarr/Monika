@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useDashboardStore, deriveExecutionMode } from '../../store/dashboardStore';
+import { useCockpitEquity } from '../panels/cockpit/useCockpitEquity';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { AudioToggleIcon } from '../ui/Icons';
 import { MonikaInfiniteIcon } from '../ui/MonikaInfiniteIcon';
 import { sounds } from '../../lib/soundEffects';
 import { api } from '../../lib/api';
-import { Menu, KeyRound, Plus, OctagonAlert, Play } from 'lucide-react';
+import { Menu, KeyRound, Plus, OctagonAlert, Pause, Play } from 'lucide-react';
 import { HeaderTelemetryStrip, HeaderActionModals } from './header/HeaderTelemetryAndModals';
 
 interface HeaderProps {
@@ -23,9 +24,19 @@ export const Header: React.FC<HeaderProps> = ({
   const [utcNow, setUtcNow] = useState<Date>(() => new Date());
   const [soundMuted, setSoundMuted] = useState<boolean>(() => sounds.getMuted());
   const [killModalOpen, setKillModalOpen] = useState(false);
+  const [pauseModalOpen, setPauseModalOpen] = useState(false);
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const { hasVerifiedEquity, displayedEquity, dailyPnl } = useCockpitEquity(
+    overview,
+    paperStats,
+    riskState,
+    positions,
+    null,
+  );
+  const dailyDrawdownPct = overview?.drawdown_pct ?? overview?.daily_pnl_pct ?? null;
 
   useEffect(() => {
     const timer = setInterval(() => setUtcNow(new Date()), 1000);
@@ -68,6 +79,23 @@ export const Header: React.FC<HeaderProps> = ({
       const msg =
         err instanceof Error ? err.message : 'Backend unreachable or unauthorized. Check API key / terminal immediately!';
       setActionError(`EMERGENCY HALT FAILED: ${msg}`);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const confirmPauseTrading = async () => {
+    setPauseModalOpen(false);
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await api.ensureLocalSession();
+      await api.pauseTrading();
+      sounds.playClick('toggle');
+      await fetchAll();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to pause trading.';
+      setActionError(`PAUSE TRADING FAILED: ${msg}`);
     } finally {
       setActionBusy(false);
     }
@@ -225,7 +253,15 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        <HeaderTelemetryStrip health={health} wsConnected={wsConnected} utcTimeStr={utcTimeStr} />
+        <HeaderTelemetryStrip
+          health={health}
+          wsConnected={wsConnected}
+          utcTimeStr={utcTimeStr}
+          hasVerifiedEquity={hasVerifiedEquity}
+          displayedEquity={displayedEquity}
+          dailyPnl={dailyPnl}
+          dailyDrawdownPct={dailyDrawdownPct}
+        />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           <button
@@ -299,6 +335,32 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Plus size={13} />
               <span>NEW ORDER</span>
+            </button>
+          )}
+
+          {!isPaused && (
+            <button
+              id="pause-trading-btn"
+              type="button"
+              disabled={actionBusy}
+              onClick={() => setPauseModalOpen(true)}
+              className="editorial-btn"
+              style={{
+                height: '28px',
+                minHeight: '24px',
+                padding: '0 10px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                cursor: 'pointer',
+              }}
+            >
+              <Pause size={12} />
+              <span>PAUSE</span>
             </button>
           )}
 
@@ -382,10 +444,13 @@ export const Header: React.FC<HeaderProps> = ({
         actionError={actionError}
         onDismissError={() => setActionError(null)}
         killModalOpen={killModalOpen}
+        pauseModalOpen={pauseModalOpen}
         resumeModalOpen={resumeModalOpen}
         openPositionsCount={openPositionsCount}
         onConfirmKill={confirmEmergencyKill}
         onCancelKill={() => setKillModalOpen(false)}
+        onConfirmPause={confirmPauseTrading}
+        onCancelPause={() => setPauseModalOpen(false)}
         onConfirmResume={confirmResumeTrading}
         onCancelResume={() => setResumeModalOpen(false)}
       />

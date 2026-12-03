@@ -3,7 +3,6 @@ import { Header } from './components/layout/Header';
 import { BreadcrumbBar } from './components/layout/BreadcrumbBar';
 import { GlobalStatusBar } from './components/layout/GlobalStatusBar';
 import { MobileNavDrawer } from './components/layout/MobileNavDrawer';
-import { OverviewDeskView } from './components/layout/OverviewDeskView';
 import { NAV_ITEMS, WORKSPACES } from './components/layout/navigation';
 import { BootSequence } from './components/ui/BootSequence';
 import { CommandPalette } from './components/ui/CommandPalette';
@@ -15,7 +14,6 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Skeleton } from './components/ui/Skeleton';
 import { PositionsTable } from './components/panels/PositionsTable';
 import { AnalysisGrid } from './components/panels/AnalysisGrid';
-import { DecisionDossierModal } from './components/panels/DecisionDossierModal';
 import { MacroBriefPanel } from './components/panels/MacroBriefPanel';
 import { PerformancePanel } from './components/panels/PerformancePanel';
 import { EdgeMetricsPanel } from './components/panels/EdgeMetricsPanel';
@@ -25,12 +23,14 @@ import { SystemPanel } from './components/panels/SystemPanel';
 import { RiskPanel } from './components/panels/RiskPanel';
 import { AgentChatPanel } from './components/panels/AgentChatPanel';
 import { getStoredToken } from './lib/api';
-import type { AnalysisItem } from './types/openapi';
 import { useDashboardStore } from './store/dashboardStore';
 import { useWebSocket } from './hooks/useWebSocket';
 import { usePolling } from './hooks/usePolling';
 import './App.css';
 
+const CandlestickChart = React.lazy(() =>
+  import('./components/charts/CandlestickChart').then((m) => ({ default: m.CandlestickChart }))
+);
 const GraphVisualizerPanel = React.lazy(() =>
   import('./components/panels/GraphVisualizerPanel').then((m) => ({ default: m.GraphVisualizerPanel }))
 );
@@ -72,7 +72,7 @@ const SessionBrowserPanel = React.lazy(() =>
 );
 
 const App: React.FC = () => {
-  const { activeTab, setActiveTab, setTheme, brief, analyses, selectedSymbol, fetchAll, setAgentSheetOpen } =
+  const { activeTab, setActiveTab, setTheme, brief, selectedSymbol, fetchAll, setAgentSheetOpen } =
     useDashboardStore();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
@@ -80,8 +80,6 @@ const App: React.FC = () => {
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingOpenManualOrder, setPendingOpenManualOrder] = useState(false);
-  const [dossierAnalysis, setDossierAnalysis] = useState<AnalysisItem | null>(null);
-  const [showSmcChart, setShowSmcChart] = useState(false);
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -109,7 +107,7 @@ const App: React.FC = () => {
         }
         if (keyLower === 'c') {
           e.preventDefault();
-          setActiveTab('terminal');
+          setActiveTab('trading_terminal');
           return;
         }
         if (keyLower === 'r') {
@@ -119,7 +117,7 @@ const App: React.FC = () => {
         }
       }
 
-      if (!e.metaKey && !e.ctrlKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+      if (!e.metaKey && !e.ctrlKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
         const targetWs = WORKSPACES[parseInt(e.key, 10) - 1];
         if (targetWs) {
           e.preventDefault();
@@ -156,8 +154,6 @@ const App: React.FC = () => {
   useWebSocket();
   usePolling();
 
-  const latestDispatch = analyses && analyses.length > 0 ? analyses[0] : null;
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', background: 'var(--color-canvas)' }}>
       <BootSequence />
@@ -178,12 +174,6 @@ const App: React.FC = () => {
             setManualOrderOpen(true);
           }
         }}
-      />
-      <DecisionDossierModal
-        isOpen={Boolean(dossierAnalysis)}
-        onClose={() => setDossierAnalysis(null)}
-        analysisId={dossierAnalysis?.id}
-        symbol={dossierAnalysis?.symbol}
       />
 
       <Header
@@ -211,47 +201,11 @@ const App: React.FC = () => {
               </div>
             }
           >
-            {activeTab === 'overview' && (
-              <OverviewDeskView
-                brief={brief}
-                latestDispatch={latestDispatch}
-                selectedSymbol={selectedSymbol || 'EURUSD'}
-                showSmcChart={showSmcChart}
-                onToggleSmcChart={() => setShowSmcChart((prev) => !prev)}
-                onOpenDossier={setDossierAnalysis}
-                onOpenBriefTab={setActiveTab}
-              />
-            )}
-            {activeTab === 'positions' && <PositionsTable />}
-            {activeTab === 'signals' && <SignalsTriggersPanel />}
-            {activeTab === 'market' && <MarketDataPanel />}
-            {activeTab === 'debates' && <DebateOutcomesPanel />}
-            {activeTab === 'analysis' && <AnalysisGrid />}
-            {activeTab === 'graph' && <GraphVisualizerPanel />}
-            {activeTab === 'memory' && <MemoryBrowserPanel />}
-            {activeTab === 'skills' && <SkillManagerPanel />}
-            {activeTab === 'brief' && <MacroBriefPanel brief={brief} />}
-            {activeTab === 'risk' && <RiskPanel />}
-            {activeTab === 'performance' && <PerformancePanel />}
-            {activeTab === 'edge' && <EdgeMetricsPanel />}
-            {activeTab === 'backtest' && <BacktestPanel />}
-            {activeTab === 'benchmark' && <BenchmarkPanel />}
-            {activeTab === 'tokens' && <TokenAuditPanel />}
-            {activeTab === 'config' && <ConfigEditorPanel />}
-            {activeTab === 'observability' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
-                <ObservabilityPanel />
-                <ActivityFeed />
-              </div>
-            )}
-            {activeTab === 'plugins' && <PluginManagerPanel />}
-            {activeTab === 'system' && <SystemPanel />}
-            {activeTab === 'terminal' && <TerminalPanel />}
-            {activeTab === 'sessions' && <SessionBrowserPanel />}
+            {/* Workspace 1: Chat */}
             {activeTab === 'chat' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="section-kicker">FULLSCREEN AGENT DIALOGUE &amp; TELEGRAPH CONSOLE</span>
+                  <span className="section-kicker">MONIKA ORCHESTRATOR · INTERACTIVE COMMAND DESK</span>
                   <button type="button" onClick={() => setAgentSheetOpen(true)} className="editorial-btn">
                     OPEN IN FLOATING DOCK SHEET
                   </button>
@@ -259,6 +213,63 @@ const App: React.FC = () => {
                 <AgentChatPanel />
               </div>
             )}
+            {activeTab === 'sessions' && <SessionBrowserPanel />}
+            {activeTab === 'memories' && <MemoryBrowserPanel />}
+            {activeTab === 'skills' && <SkillManagerPanel />}
+
+            {/* Workspace 2: Brief & Data */}
+            {activeTab === 'macro' && <MacroBriefPanel brief={brief} />}
+            {activeTab === 'asset_analysis' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+                <AnalysisGrid />
+                <DebateOutcomesPanel />
+              </div>
+            )}
+            {activeTab === 'trade_signals' && <SignalsTriggersPanel />}
+            {activeTab === 'market_intel' && <MarketDataPanel />}
+
+            {/* Workspace 3: Terminal */}
+            {activeTab === 'trading_terminal' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <span className="section-kicker">MULTI-PANE CHART WORKSTATION &amp; ACTIVE ORDER LEDGER</span>
+                  <button type="button" onClick={handleOpenManualOrder} className="editorial-btn editorial-btn-primary">
+                    OPEN ORDER TICKET
+                  </button>
+                </div>
+                <CandlestickChart initialSymbol={selectedSymbol || 'EURUSD'} height={540} />
+                <PositionsTable />
+              </div>
+            )}
+
+            {/* Workspace 4: Performance */}
+            {activeTab === 'performance_metrics' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+                <PerformancePanel />
+                <EdgeMetricsPanel />
+              </div>
+            )}
+
+            {/* Workspace 5: Lab */}
+            {activeTab === 'strategy_backtest' && <BacktestPanel />}
+            {activeTab === 'llm_benchmark' && <BenchmarkPanel />}
+
+            {/* Workspace 6: Settings */}
+            {activeTab === 'settings_trade_risk' && <ConfigEditorPanel />}
+            {activeTab === 'settings_budget' && <TokenAuditPanel />}
+            {activeTab === 'settings_plugins_mcp' && <PluginManagerPanel />}
+
+            {/* Workspace 7: System & Observability */}
+            {activeTab === 'sys_risk_monitor' && <RiskPanel />}
+            {activeTab === 'sys_dag' && <GraphVisualizerPanel />}
+            {activeTab === 'sys_observability' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+                <ObservabilityPanel />
+                <ActivityFeed />
+              </div>
+            )}
+            {activeTab === 'sys_diagnostics' && <SystemPanel />}
+            {activeTab === 'sys_pty' && <TerminalPanel />}
           </Suspense>
         </ErrorBoundary>
       </main>

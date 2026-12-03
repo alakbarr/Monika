@@ -90,7 +90,11 @@ export async function apiGet<T>(endpoint: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function apiRequest<T>(method: 'POST' | 'PUT' | 'DELETE', endpoint: string, body?: unknown): Promise<T> {
+async function apiRequest<T>(
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  endpoint: string,
+  body?: unknown,
+): Promise<T> {
   const init: RequestInit = {
     method,
     headers: getHeaders(),
@@ -113,6 +117,9 @@ export const apiPost = <T>(endpoint: string, body?: unknown): Promise<T> =>
 
 export const apiPut = <T>(endpoint: string, body?: unknown): Promise<T> =>
   apiRequest<T>('PUT', endpoint, body);
+
+export const apiPatch = <T>(endpoint: string, body?: unknown): Promise<T> =>
+  apiRequest<T>('PATCH', endpoint, body);
 
 export const apiDel = <T>(endpoint: string): Promise<T> => apiRequest<T>('DELETE', endpoint);
 

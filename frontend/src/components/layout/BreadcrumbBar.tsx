@@ -22,7 +22,7 @@ export const BreadcrumbBar: React.FC = () => {
   return (
     <div
       role="navigation"
-      aria-label="Chapter Navigation"
+      aria-label="Workspace Navigation"
       style={{
         background: 'var(--color-glass-surface)',
         backdropFilter: 'var(--glass-blur-panel)',
@@ -62,7 +62,7 @@ export const BreadcrumbBar: React.FC = () => {
                 letterSpacing: '0.12em',
               }}
             >
-              CHAPTER {activeWorkspace.roman}
+              WORKSPACE {activeWorkspace.roman}
             </span>
             <h1
               style={{
@@ -88,7 +88,7 @@ export const BreadcrumbBar: React.FC = () => {
             </span>
           </div>
 
-          {/* Quick Chapter Switcher Ribbon (I - V) */}
+          {/* Quick Workspace Switcher Ribbon (I - VII) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
             {WORKSPACES.map((w, idx) => {
               const isCurrentChapter = activeWorkspace.id === w.id;
@@ -96,7 +96,7 @@ export const BreadcrumbBar: React.FC = () => {
                 <button
                   key={w.id}
                   type="button"
-                  title={`Switch to Chapter ${w.roman}: ${w.label} (Shortcut: ${idx + 1})`}
+                  title={`Switch to Workspace ${w.roman}: ${w.label} (Shortcut: ${idx + 1})`}
                   onClick={() => handleSelectSubTab(w.defaultTab)}
                   style={{
                     height: '28px',

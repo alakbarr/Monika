@@ -125,7 +125,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   error: null,
   lastRefresh: null,
   selectedSymbol: null,
-  activeTab: resolveTab(typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : 'overview'),
+  activeTab: resolveTab(typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : 'chat'),
   agentSheetOpen: false,
   wsConnected: false,
   userRole: null,

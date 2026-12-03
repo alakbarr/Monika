@@ -22,6 +22,7 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     const fetchAllMock = vi.fn().mockResolvedValue(undefined);
     const ensureSpy = vi.spyOn(api, 'ensureLocalSession').mockResolvedValue(true);
     const killSpy = vi.spyOn(api, 'emergencyKill');
+    const pauseSpy = vi.spyOn(api, 'pauseTrading');
     const resumeSpy = vi.spyOn(api, 'resumeTrading');
     vi.spyOn(sounds, 'toggleMute').mockReturnValueOnce(false).mockReturnValueOnce(true);
     const playClickSpy = vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
@@ -134,6 +135,49 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     expect(screen.getByText('■ HALTED')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'RESUME TRADING' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Neither overview nor riskState defines trading_paused -> PAUSE button visible; test cancel, Error, non-Error, success
+    act(() => {
+      useDashboardStore.setState({
+        overview: { account_equity: 12500, daily_pnl: -120, drawdown_pct: -0.96 } as never,
+        riskState: {} as never,
+        positions: [] as never,
+      });
+      rerender(<Header />);
+    });
+    expect(screen.getByText(/EQ \$12,500\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/DD -0\.96%/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/Pause Autonomous Trading/i)).not.toBeInTheDocument();
+
+    pauseSpy.mockRejectedValueOnce(new Error('Pause denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('PAUSE TRADING FAILED: Pause denied');
+
+    pauseSpy.mockRejectedValueOnce('raw-pause-err');
+    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('PAUSE TRADING FAILED: Unable to pause trading.');
+
+    pauseSpy.mockResolvedValueOnce({ status: 'ok' } as never);
+    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(pauseSpy).toHaveBeenCalledTimes(3);
 
     // Neither overview nor riskState defines trading_paused, and positions is undefined -> defaults 0 / false
     act(() => {
