@@ -19,9 +19,11 @@ from monika.interfaces.dashboard.routes import (
     OverrideRiskRequest,
     TriggerCycleRequest,
     _safe_json,
+    agents_router,
     all_routers,
     backtest_router,
     benchmark_router,
+    config_models_router,
     config_router,
     get_dashboard_dependency,
     intelligence_router,
@@ -34,17 +36,20 @@ from monika.interfaces.dashboard.routes import (
     tokens_router,
     trace_search_router,
     trading_router,
+    uploads_router,
     websocket_router,
 )
 from monika.interfaces.dashboard.routes.system import _parse_iso_datetime, get_health_diagnostics
 
 
 def test_modular_routers_exported_and_mounted():
-    """Verify all 14 routers are properly populated and included in all_routers."""
-    assert len(all_routers) == 14
+    """Verify all 16 routers are properly populated and included in all_routers."""
+    assert len(all_routers) == 16
     assert system_router in all_routers
     assert tokens_router in all_routers
     assert config_router in all_routers
+    assert config_models_router in all_routers
+    assert agents_router in all_routers
     assert trading_router in all_routers
     assert observability_router in all_routers
     assert websocket_router in all_routers
@@ -55,6 +60,7 @@ def test_modular_routers_exported_and_mounted():
     assert plugins_router in all_routers
     assert benchmark_router in all_routers
     assert mcp_router in all_routers
+    assert uploads_router in all_routers
 
 
 def test_dependency_injection_registry():
