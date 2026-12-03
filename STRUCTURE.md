@@ -2519,7 +2519,8 @@ Monika/
 │   │   │   ├── chartWorkspaceHelpers.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
-│   │   │   └── soundEffects.ts
+│   │   │   ├── soundEffects.ts
+│   │   │   └── wsAuth.ts
 │   │   ├── store/
 │   │   │   ├── __tests__/
 │   │   │   │   ├── chartConfigStoreHelpers.test.ts
@@ -4213,4 +4214,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3738
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3739

@@ -1082,3 +1082,114 @@ def test_is_placeholder_secret_and_resolve_execution_adapter_type(monkeypatch: p
     monkeypatch.setenv("EXECUTION_ADAPTER", "invalid_broker")
     with pytest.raises(ValueError, match="Invalid EXECUTION_ADAPTER"):
         resolve_execution_adapter_type({})
+
+
+def test_trading_roles_web_multi_agent_alignment_and_browser_isolation() -> None:
+    """Verify Stage 1/2/debate roles allow WEB+MULTI_AGENT+skill meta tools while blocking CUA/BROWSER/mutations."""
+    from monika.application.analysis.tools.definitions.groups import (
+        ASSET_CORE_TOOLS,
+        ASSET_EXPANDED_TOOLS,
+        MACRO_ANALYSIS_TOOLS,
+        MACRO_BUNDLED_TOOLS,
+        PER_ASSET_ANALYSIS_TOOLS,
+    )
+    from monika.application.analysis.tools.unified_registry import unified_tool_registry
+    from monika.core.config.role_profiles import get_role_capability_profile
+    from monika.core.security.tool_classification import CORE_META_TOOLS, is_tool_category_allowed
+
+    assert {"skills_list", "skill_view"}.issubset(CORE_META_TOOLS)
+
+    trading_roles = (
+        "stage1_fundamental",
+        "stage1_escalation",
+        "stage1_delta_revision",
+        "stage2_per_asset_primary",
+        "stage2_per_asset_secondary",
+        "stage2_session_trigger",
+        "stage2_adjudicator",
+        "macro_analyst",
+        "sentiment_analyst",
+        "debate_bull",
+        "debate_bear",
+        "debate_judge",
+    )
+    assert get_role_capability_profile("unknown_role").allowed_tool_categories == ("CORE",)
+    for role_name in trading_roles:
+        profile = get_role_capability_profile(role_name)
+        assert profile.allow_broker_write is False
+        assert profile.allow_filesystem_write is False
+        assert profile.allow_cua is False
+        assert "WEB" in profile.allowed_tool_categories
+        assert "MULTI_AGENT" in profile.allowed_tool_categories
+        assert "BROWSER" not in profile.allowed_tool_categories
+        assert is_tool_category_allowed("WEB", profile.allowed_tool_categories, tool_name="web_search") is True
+        assert (
+            is_tool_category_allowed(
+                "MULTI_AGENT", profile.allowed_tool_categories, tool_name="delegate_specialist_analysis"
+            )
+            is True
+        )
+        for blocked_tool, blocked_cat in (
+            ("browser", "BROWSER"),
+            ("browser_session_navigate", "BROWSER"),
+            ("browser_session_click", "BROWSER"),
+            ("browser_session_type", "BROWSER"),
+            ("browser_session_snapshot", "BROWSER"),
+            ("browser_session_close", "BROWSER"),
+            ("terminal", "TERMINAL"),
+            ("write_file", "FILE"),
+            ("computer_use", "CUA"),
+        ):
+            assert (
+                is_tool_category_allowed(blocked_cat, profile.allowed_tool_categories, tool_name=blocked_tool) is False
+            )
+
+    macro_names = {t["name"] for t in MACRO_ANALYSIS_TOOLS}
+    asset_core_names = {t["name"] for t in ASSET_CORE_TOOLS}
+    per_asset_names = {t["name"] for t in PER_ASSET_ANALYSIS_TOOLS}
+    assert "create_skill" not in macro_names
+    assert "create_skill" not in asset_core_names
+    assert "run_model_benchmark" not in per_asset_names
+
+    role_toolsets = (
+        ("stage1_fundamental", (MACRO_BUNDLED_TOOLS, MACRO_ANALYSIS_TOOLS)),
+        ("stage2_per_asset_primary", (PER_ASSET_ANALYSIS_TOOLS, ASSET_CORE_TOOLS, ASSET_EXPANDED_TOOLS)),
+    )
+    for role_name, tool_groups in role_toolsets:
+        allowed_cats = get_role_capability_profile(role_name).allowed_tool_categories
+        for group in tool_groups:
+            for schema in group:
+                t_name = str(schema["name"])
+                tool_def = unified_tool_registry.get_tool(t_name)
+                if tool_def is not None:
+                    assert is_tool_category_allowed(tool_def.category, allowed_cats, tool_name=t_name) is True, (
+                        f"Role '{role_name}' schema mismatch on tool '{t_name}' (cat={tool_def.category})"
+                    )
+
+    from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+    from monika.application.analysis.tools import _registry_schema_views
+    from monika.application.analysis.tools.definitions import groups as def_groups
+
+    assert DynamicToolLoader.resolve_registered_tool_category("delegate_specialist_analysis") == "MULTI_AGENT"
+    assert isinstance(unified_tool_registry.list_tools(category="MACRO", only_available=False), list)
+    _registry_schema_views.run_security_interceptors_impl("custom_tool", {"path": "docs/note.md"})
+
+    class _NoEnsureReg:
+        @staticmethod
+        def register_post_domain_hook(_hook: object) -> None:
+            return None
+
+        @staticmethod
+        def list_tools(only_available: bool = False) -> list[object]:
+            return []
+
+    import monika.application.analysis.tools.unified_registry as ur_mod
+
+    assert ur_mod.UnifiedToolRegistry().list_tools(category="NONEXISTENT_CAT_XYZ", only_available=False) == []
+
+    orig_reg = ur_mod.unified_tool_registry
+    try:
+        ur_mod.unified_tool_registry = _NoEnsureReg()  # monkeypatch-free deterministic restore
+        assert def_groups._sync_unified_interactive_tools() == []
+    finally:
+        ur_mod.unified_tool_registry = orig_reg

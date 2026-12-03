@@ -45,3 +45,43 @@ def test_tool_guardrail_controller_denial_breaker_integration():
     controller.denial_breaker.reset()
     verdict_after = controller.validate_tool_call("get_price_history", {"symbol": "XAUUSD"})
     assert verdict_after.allowed is True
+
+
+def test_denial_circuit_breaker_stage_aware_guidance_and_submission_bypass():
+    """Verify Stage 1 gets submit_fundamental_brief guidance instead of WAIT and allows terminal brief call."""
+    breaker = DenialCircuitBreakerGuard(threshold=2)
+    breaker.record_denial()
+    breaker.record_denial()
+
+    v_fund = breaker.evaluate("get_market_quote", stage_name="fundamental")
+    assert v_fund.allowed is False
+    assert "submit_fundamental_brief" in v_fund.reason
+    assert "submit_fundamental_brief" in (v_fund.suggested_fix or "")
+    assert "WAIT verdict" not in v_fund.reason
+
+    v_s1 = breaker.evaluate("get_market_quote", stage_name="stage1_macro")
+    assert v_s1.allowed is False
+    assert "submit_fundamental_brief" in v_s1.reason
+
+    v_asset = breaker.evaluate("get_market_quote", stage_name="per_asset")
+    assert v_asset.allowed is False
+    assert "WAIT verdict" in v_asset.reason
+
+    controller = ToolGuardrailController({"denial_breaker_threshold": 2})
+    controller.record_denial()
+    controller.record_denial()
+    ctrl_fund = controller.validate_tool_call(
+        "get_market_quote",
+        {"symbol": "EURUSD"},
+        context={"stage_name": "fundamental"},
+    )
+    assert ctrl_fund.allowed is False
+    assert ctrl_fund.guard_name == "DenialCircuitBreakerGuard"
+    assert "submit_fundamental_brief" in ctrl_fund.reason
+
+    ctrl_submit = controller.validate_tool_call(
+        "submit_fundamental_brief",
+        {"macro_regime": "risk_on"},
+        context={"stage_name": "fundamental"},
+    )
+    assert ctrl_submit.allowed is True

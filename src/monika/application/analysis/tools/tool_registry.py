@@ -186,7 +186,7 @@ class ProgressiveToolRegistry:
             "browser_session_type",
             "browser_session_close",
         ],
-        "WEB": ["web_search", "read_url", "browser"],
+        "WEB": ["web_search", "read_url"],
         "MULTI_AGENT": ["delegate_task", "delegate_specialist_analysis"],
         "INTERACTIVE": ["clarify_with_user"],
         "TASK_MANAGEMENT": ["manage_cron", "todo_write"],

@@ -934,3 +934,165 @@ async def test_fundamental_stage_caps_timeout_only_retries_at_one(monkeypatch: p
     )
     await stage_exc.run(create_mock_async_session())
     assert mock_client_exc.run_agent.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_fundamental_stage_agentic_clears_prefetch_for_all_agents_and_keeps_debate_bundle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify agentic Stage 1 passes empty prefetch set to primary/billing/escalation agents while keeping debate bundle."""
+    from contextlib import asynccontextmanager
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from monika.infrastructure.database.domain_models.analysis import FundamentalBrief
+
+    monkeypatch.setattr("monika.application.analysis.stages.fundamental_stage.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(
+        "monika.application.analysis.prefetch.stage1_prefetcher.Stage1DataBundler.prefetch_all_data",
+        AsyncMock(return_value=('{"vix": 18.2}', {"get_vix", "get_dxy_data", "get_central_bank_rates"})),
+    )
+
+    brief_initial = FundamentalBrief(
+        id=201,
+        generated_at=datetime.now(timezone.utc),
+        confidence=0.25,
+        structured_json='{"macro_regime": "risk_on", "currency_bias": {"USD": "neutral", "EUR": "neutral", "GBP": "neutral", "JPY": "neutral", "CHF": "neutral"}}',
+        content_markdown="Initial draft brief",
+    )
+    brief_escalated = FundamentalBrief(
+        id=202,
+        generated_at=datetime.now(timezone.utc),
+        confidence=0.85,
+        structured_json='{"macro_regime": "risk_on", "currency_bias": {"USD": "bullish", "EUR": "bearish"}}',
+        content_markdown="Escalated final brief",
+    )
+
+    recorded_calls: list[tuple[str, set[str]]] = []
+    esc_done = False
+
+    def make_session() -> MagicMock:
+        s = MagicMock()
+        s.add = MagicMock()
+        s.commit = AsyncMock()
+        s.flush = AsyncMock()
+        s.rollback = AsyncMock()
+        scalar_res = MagicMock()
+        scalar_res.scalars.return_value.all.return_value = []
+        scalar_res.scalar_one_or_none.return_value = None
+        s.execute = AsyncMock(return_value=scalar_res)
+        return s
+
+    @asynccontextmanager
+    async def fake_get_session():
+        yield make_session()
+
+    fake_data_port = SimpleNamespace(
+        get_system_config=AsyncMock(return_value=None),
+        set_system_config=AsyncMock(),
+        get_latest_fundamental_brief_entity=AsyncMock(
+            side_effect=lambda **_kw: brief_escalated if esc_done else brief_initial
+        ),
+        delete_fundamental_brief_by_id=AsyncMock(),
+    )
+    fake_macro_port = SimpleNamespace(get_economic_calendar=AsyncMock(return_value=[]))
+
+    primary_client = MagicMock(model="gemini-4-hydrogen", provider_name="antigravity")
+    primary_client.run_agent = AsyncMock(
+        side_effect=lambda *a, **kw: (
+            recorded_calls.append(("primary", set(kw.get("prefetch_satisfied_tools") or set()))),
+            {"success": False, "is_billing_error": True, "error": "quota exhausted"},
+        )[1]
+    )
+
+    fallback_client = MagicMock(model="gemini-4-flash", provider_name="antigravity")
+    fallback_client.run_agent_from_messages = AsyncMock(
+        side_effect=lambda *a, **kw: (
+            recorded_calls.append(("billing_fallback", set(kw.get("prefetch_satisfied_tools") or set()))),
+            {"success": True, "tool_calls_made": 2, "turns": 2},
+        )[1]
+    )
+
+    esc_client = MagicMock(model="gemini-4-neon", provider_name="antigravity")
+
+    async def esc_run(*a: object, **kw: object) -> dict[str, object]:
+        nonlocal esc_done
+        esc_done = True
+        recorded_calls.append(("escalation", set(kw.get("prefetch_satisfied_tools") or set())))
+        return {"success": True, "tool_calls_made": 2, "turns": 2}
+
+    esc_client.run_agent = AsyncMock(side_effect=esc_run)
+
+    cross_client = MagicMock()
+    cross_client.classify_json = AsyncMock(return_value={"currency_bias": {"USD": "bullish", "EUR": "bearish"}})
+
+    def fake_get_client(role: str, _cfg: object = None) -> MagicMock:
+        if role == "stage1_escalation":
+            return esc_client
+        if (_cfg or {}).get("llm", {}).get("task_roles", {}).get("stage1_fundamental", {}).get(
+            "primary"
+        ) == "gemini-4-flash":
+            return fallback_client
+        return primary_client
+
+    debate_bundles: list[object] = []
+
+    async def fake_macro_debate(_stage: object, _sess: object, _brief: object, prefetched_data: object = None) -> dict:
+        debate_bundles.append(prefetched_data)
+        return {"contradictions": []}
+
+    settings = {
+        "llm": {
+            "task_roles": {
+                "stage1_fundamental": {"primary": "gemini-4-hydrogen", "billing_fallback": "gemini-4-flash"},
+                "stage1_escalation": {"primary": "gemini-4-neon"},
+            }
+        },
+        "analysis": {
+            "agentic": {"enabled": True},
+            "fundamental_model_escalation": "gemini-4-neon",
+            "fundamental_escalation_threshold": 0.70,
+            "stage1_self_consistency_enabled": False,
+        },
+        "agent_architecture": {"enable_debate": True},
+    }
+
+    with (
+        patch("monika.application.analysis.stages.fundamental_stage.get_client_for_task", side_effect=fake_get_client),
+        patch("monika.application.analysis.stages.fundamental_stage.create_client", return_value=cross_client),
+        patch("monika.application.analysis.stages.fundamental_stage.get_session", fake_get_session),
+        patch("monika.application.analysis.stages.fundamental_stage_escalation.get_session", fake_get_session),
+        patch(
+            "monika.application.analysis.stages.fundamental_stage.get_analysis_data_port", return_value=fake_data_port
+        ),
+        patch("monika.application.analysis.stages.fundamental_stage.get_macro_data_port", return_value=fake_macro_port),
+        patch("monika.application.analysis.stages.fundamental_stage.commit_session", AsyncMock()),
+        patch(
+            "monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused",
+            AsyncMock(return_value=False),
+        ),
+        patch(
+            "monika.application.analysis.stages.fundamental_stage.verify_fundamental_brief",
+            AsyncMock(return_value={"internally_consistent": True, "counter_thesis_is_substantive": True}),
+        ),
+        patch(
+            "monika.application.analysis.stages.fundamental_stage.compute_dynamic_escalation_threshold",
+            return_value=(0.70, []),
+        ),
+        patch(
+            "monika.application.analysis.memory.layered_memory.LayeredMemoryManager.get_core_memory",
+            AsyncMock(return_value=""),
+        ),
+        patch("monika.application.analysis.stages.fundamental_debate.run_macro_debate", side_effect=fake_macro_debate),
+    ):
+        stage = FundamentalStage(settings)
+        stage.is_fallback_always_approved = lambda: True
+        res = await stage.run(make_session())
+
+    assert res["success"] is True
+    assert len(debate_bundles) >= 1 and all(b == '{"vix": 18.2}' for b in debate_bundles)
+    assert ("primary", set()) in recorded_calls
+    assert ("billing_fallback", set()) in recorded_calls
+    assert ("escalation", set()) in recorded_calls
+    for _, passed_prefetch in recorded_calls:
+        assert passed_prefetch == set()

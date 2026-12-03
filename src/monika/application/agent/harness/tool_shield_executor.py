@@ -300,6 +300,7 @@ class ToolShieldExecutor:
         recovery: ToolCallRecovery,
         assistant_text: str,
         target_symbol: Optional[str],
+        deferred_batch_denials: Optional[List[str]] = None,
     ) -> Optional[ToolCallOutcome]:
         schema: Any = None
         if active_exec is not None and hasattr(active_exec, "get_tool_schema"):
@@ -358,6 +359,8 @@ class ToolShieldExecutor:
         recovery.mark_completed(call.call_id)
         if harness._is_mandatory_stage_tool(call.name, stage_ctx):
             unpersisted_validation_failures.add(call.name)
+        elif deferred_batch_denials is not None:
+            deferred_batch_denials.append(call.name)
         else:
             harness.guardrail_controller.record_denial()
         return ToolCallOutcome(

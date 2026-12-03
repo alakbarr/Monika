@@ -9137,7 +9137,7 @@
     - `reset() -> None`
   - `class DenialCircuitBreakerGuard`: Tracks consecutive rejections or guardrail denials within a cycle.
     - `__init__(threshold: int)`
-    - `evaluate(tool_name: str, args: Optional[Dict[str, Any]]) -> GuardrailVerdict`
+    - `evaluate(tool_name: str, args: Optional[Dict[str, Any]], stage_name: str) -> GuardrailVerdict`
     - `record_denial() -> bool` - *Record a denial/rejection event. Returns True if breaker just tripped.*
     - `record_success() -> None` - *Reset consecutive denials upon successful action.*
     - `reset() -> None`

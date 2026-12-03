@@ -431,7 +431,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
             budget = 1024
         elif role_name in ("debate_bull", "debate_bear", "debate_judge"):
-            cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
+            cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION", "WEB", "MULTI_AGENT")
             budget = 2048
         elif role_name in ("risk_gate_conservative", "risk_gate_aggressive", "risk_gate_neutral"):
             cats = ("CORE", "MACRO", "POSITION")
@@ -499,7 +499,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
     return RoleCapabilityProfile(
         role_name=role_name,
         domain_profile="trading",
-        allowed_tool_categories=("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION"),
+        allowed_tool_categories=("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION", "WEB", "MULTI_AGENT"),
         allow_broker_write=False,
         allow_filesystem_write=False,
         allow_deliverable_write=False,

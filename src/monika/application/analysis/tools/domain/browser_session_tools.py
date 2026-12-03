@@ -58,7 +58,7 @@ class BrowserSessionCloseInput(BaseModel):
 
 @unified_tool_registry.register(
     name="browser_session_navigate",
-    category="WEB",
+    category="BROWSER",
     input_model=BrowserSessionNavigateInput,
 )
 async def handle_browser_session_navigate(
@@ -92,7 +92,7 @@ async def handle_browser_session_navigate(
 
 @unified_tool_registry.register(
     name="browser_session_click",
-    category="WEB",
+    category="BROWSER",
     input_model=BrowserSessionClickInput,
 )
 async def handle_browser_session_click(
@@ -118,7 +118,7 @@ async def handle_browser_session_click(
 
 @unified_tool_registry.register(
     name="browser_session_type",
-    category="WEB",
+    category="BROWSER",
     input_model=BrowserSessionTypeInput,
 )
 async def handle_browser_session_type(
@@ -144,7 +144,7 @@ async def handle_browser_session_type(
 
 @unified_tool_registry.register(
     name="browser_session_snapshot",
-    category="WEB",
+    category="BROWSER",
     input_model=BrowserSessionSnapshotInput,
 )
 async def handle_browser_session_snapshot(
@@ -174,7 +174,7 @@ async def handle_browser_session_snapshot(
 
 @unified_tool_registry.register(
     name="browser_session_close",
-    category="WEB",
+    category="BROWSER",
     input_model=BrowserSessionCloseInput,
 )
 async def handle_browser_session_close(

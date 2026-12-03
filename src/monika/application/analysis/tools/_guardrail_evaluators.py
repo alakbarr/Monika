@@ -100,7 +100,7 @@ class DenialCircuitBreakerGuard:
         self._consecutive_denials: int = 0
         self._is_tripped: bool = False
 
-    def evaluate(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> GuardrailVerdict:
+    def evaluate(self, tool_name: str, args: Optional[Dict[str, Any]] = None, stage_name: str = "") -> GuardrailVerdict:
         if self._is_tripped:
             from monika.core.primitives.constants import ASSET_SUBMISSION_TOOLS, FUNDAMENTAL_SUBMISSION_TOOLS
 
@@ -118,15 +118,27 @@ class DenialCircuitBreakerGuard:
                         guard_name="DenialCircuitBreakerGuard",
                         reason="Terminal WAIT submission allowed to conclude cycle safely",
                     )
+            stage_low = (stage_name or "").lower()
+            is_fundamental_stage = "fundamental" in stage_low or "stage1" in stage_low or "stage_1" in stage_low
+            fix_msg = (
+                "Conclude analysis cycle and call 'submit_fundamental_brief'."
+                if is_fundamental_stage
+                else "Conclude analysis cycle and submit WAIT verdict."
+            )
+            tail_msg = (
+                "Finalize analysis by calling 'submit_fundamental_brief'."
+                if is_fundamental_stage
+                else "Finalize analysis with WAIT verdict."
+            )
             return _verdict(
                 allowed=False,
                 guard_name="DenialCircuitBreakerGuard",
                 reason=(
                     f"Circuit breaker tripped after {self.threshold} consecutive denials/rejections. "
-                    f"Further tool calls for '{tool_name}' are blocked. Finalize analysis with WAIT verdict."
+                    f"Further tool calls for '{tool_name}' are blocked. {tail_msg}"
                 ),
                 action="reject",
-                suggested_fix="Conclude analysis cycle and submit WAIT verdict.",
+                suggested_fix=fix_msg,
             )
         return _verdict(allowed=True, guard_name="DenialCircuitBreakerGuard", reason="OK")
 
@@ -364,7 +376,8 @@ def validate_controller_tool_call(
         ToolCallSignature,
     )
 
-    v_breaker = controller.denial_breaker.evaluate(tool_name, args=args)
+    stage_name = str((context or {}).get("stage_name") or "") if isinstance(context, dict) else ""
+    v_breaker = controller.denial_breaker.evaluate(tool_name, args=args, stage_name=stage_name)
     if not v_breaker.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_breaker.guard_name}: {v_breaker.reason}")
         return v_breaker

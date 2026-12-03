@@ -284,12 +284,11 @@ class FundamentalStage:
         last_error = None
 
         base_tools = WEEKEND_CRYPTO_MACRO_TOOLS if weekend_btc_only_mode else MACRO_ANALYSIS_TOOLS
-        is_prefetch_healthy = bool(
-            prefetch_satisfied_tools and CORE_STAGE1_PREFETCH_TOOLS.issubset(prefetch_satisfied_tools)
-        )
+        agent_prefetch_tools = set() if is_agentic else prefetch_satisfied_tools
+        is_prefetch_healthy = bool(agent_prefetch_tools and CORE_STAGE1_PREFETCH_TOOLS.issubset(agent_prefetch_tools))
 
-        if not is_prefetch_healthy and prefetch_satisfied_tools:
-            missing_core = sorted(list(CORE_STAGE1_PREFETCH_TOOLS - prefetch_satisfied_tools))
+        if not is_prefetch_healthy and agent_prefetch_tools:
+            missing_core = sorted(list(CORE_STAGE1_PREFETCH_TOOLS - agent_prefetch_tools))
             actual_user_message += (
                 f"\n\n[PRE-FETCH ALERT]: The following core macro indicators could not be pre-fetched: {missing_core}. "
                 f"Fallback tools remain available in your schema to fetch them if needed."
@@ -336,7 +335,7 @@ class FundamentalStage:
                     tools=tools_to_use,
                     stage_name="fundamental",
                     extra_context=extra_context,
-                    prefetch_satisfied_tools=prefetch_satisfied_tools,
+                    prefetch_satisfied_tools=agent_prefetch_tools,
                     max_tool_turns=stage1_max_turns,
                     task_role="stage1_fundamental",
                     domain_profile="trading",
@@ -438,7 +437,7 @@ class FundamentalStage:
                         tools=tools_to_use,
                         max_tool_turns=stage1_max_turns,
                         stage_name="fundamental",
-                        prefetch_satisfied_tools=prefetch_satisfied_tools,
+                        prefetch_satisfied_tools=agent_prefetch_tools,
                         task_role="stage1_fundamental",
                         domain_profile="trading",
                     )
@@ -527,7 +526,7 @@ class FundamentalStage:
             system_prompt=system_prompt,
             actual_user_message=actual_user_message,
             tools_to_use=tools_to_use,
-            prefetch_satisfied_tools=prefetch_satisfied_tools,
+            prefetch_satisfied_tools=agent_prefetch_tools,
             weekend_btc_only_mode=weekend_btc_only_mode,
             stage1_max_turns=stage1_max_turns,
             start_time=start_time,

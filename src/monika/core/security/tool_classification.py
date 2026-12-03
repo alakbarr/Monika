@@ -91,6 +91,8 @@ CORE_META_TOOLS: FrozenSet[str] = frozenset(
         "session_search",
         "get_recent_activity",
         "get_latency_breakdown",
+        "skills_list",
+        "skill_view",
     }
 )
 

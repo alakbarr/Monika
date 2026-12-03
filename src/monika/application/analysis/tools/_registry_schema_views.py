@@ -444,9 +444,10 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
         for schema in ALL_TOOLS:
             if isinstance(schema, dict) and schema.get("name") in target_names:
                 sname = str(schema["name"])
+                fallback_cat = "MULTI_AGENT" if sname == "delegate_specialist_analysis" else "TRADING"
                 entry = _ur.ToolEntry(
                     name=sname,
-                    category="TRADING",
+                    category=fallback_cat,
                     description=str(schema.get("description") or ""),
                     handler=registry._make_fail_closed_or_executor_handler(
                         sname,

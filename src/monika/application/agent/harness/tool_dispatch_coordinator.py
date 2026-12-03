@@ -281,6 +281,17 @@ class ToolDispatchCoordinator:
         )
 
     @staticmethod
+    def _record_batch_or_immediate_denial(
+        harness: Any,
+        tool_name: str,
+        deferred_batch_denials: Optional[List[str]],
+    ) -> None:
+        if deferred_batch_denials is not None:
+            deferred_batch_denials.append(tool_name)
+        else:
+            harness.guardrail_controller.record_denial()
+
+    @staticmethod
     async def execute_planned_tool_call(
         harness: Any,
         call: PlannedToolCall,
@@ -305,6 +316,7 @@ class ToolDispatchCoordinator:
         target_symbol: Optional[str] = None,
         loop_executor: Optional[Any] = None,
         deferred_read_errors: Optional[List[str]] = None,
+        deferred_batch_denials: Optional[List[str]] = None,
     ) -> ToolCallOutcome:
         """Validate, safety-check, execute, and record outcomes for a single PlannedToolCall."""
         stage_ctx = str(merged_guard_ctx.get("stage_name", "general"))
@@ -314,7 +326,7 @@ class ToolDispatchCoordinator:
             if harness._is_mandatory_stage_tool(call.name, stage_ctx):
                 unpersisted_validation_failures.add(call.name)
             else:
-                harness.guardrail_controller.record_denial()
+                ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
             return _error_outcome(
                 call.call_id,
                 call.name,
@@ -338,7 +350,7 @@ class ToolDispatchCoordinator:
         if safety_block is not None:
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)
-            harness.guardrail_controller.record_denial()
+            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
             return safety_block
 
         sig = harness.compute_tool_signature(call.name, call.arguments)
@@ -406,8 +418,10 @@ class ToolDispatchCoordinator:
             if guard_verdict.action in ("reject", "nudge"):
                 if harness._is_mandatory_stage_tool(call.name, stage_ctx):
                     unpersisted_validation_failures.add(call.name)
-                else:
-                    harness.guardrail_controller.record_denial()
+                elif guard_verdict.guard_name != "DenialCircuitBreakerGuard":
+                    ToolDispatchCoordinator._record_batch_or_immediate_denial(
+                        harness, call.name, deferred_batch_denials
+                    )
             return ToolCallOutcome(
                 call_id=call.call_id,
                 name=call.name,
@@ -453,6 +467,7 @@ class ToolDispatchCoordinator:
             recovery,
             assistant_text,
             target_symbol,
+            deferred_batch_denials=deferred_batch_denials,
         )
         if schema_block is not None:
             return schema_block
@@ -467,7 +482,7 @@ class ToolDispatchCoordinator:
         if obs_block is not None:
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)
-            harness.guardrail_controller.record_denial()
+            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
             return _error_outcome(call.call_id, call.name, obs_block, str(obs_block.get("code") or "FS_UNREAD"))
 
         journal = getattr(harness, "journal", None)
@@ -475,7 +490,7 @@ class ToolDispatchCoordinator:
         if recon_block is not None:
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)
-            harness.guardrail_controller.record_denial()
+            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
             return _error_outcome(call.call_id, call.name, recon_block, "BROKER_RECONCILIATION_REQUIRED")
 
         if journal is not None:
@@ -489,7 +504,7 @@ class ToolDispatchCoordinator:
                 )
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)
-            harness.guardrail_controller.record_denial()
+            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
             return _error_outcome(call.call_id, call.name, hook_block, "PRE_TOOL_CALL_ABORT")
 
         recovery.mark_dispatched(call.call_id)
@@ -528,7 +543,7 @@ class ToolDispatchCoordinator:
             elif deferred_read_errors is not None and ToolDispatchCoordinator.is_read_only_planned_call(call):
                 deferred_read_errors.append(call.name)
             else:
-                harness.guardrail_controller.record_denial()
+                ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
         recovery.mark_completed(call.call_id)
 
         if outcome.presentation_card is None:
@@ -599,6 +614,7 @@ class ToolDispatchCoordinator:
             ]
             planned_calls = harness._detect_intra_batch_dependencies(raw_planned)
             deferred_read_errors: List[str] = []
+            deferred_batch_denials: List[str] = []
 
             async def _execute_single_call(call: PlannedToolCall) -> ToolCallOutcome:
                 if harness._is_cancel_requested(ctx.cancel_event):
@@ -628,10 +644,20 @@ class ToolDispatchCoordinator:
                     target_symbol=ctx.target_symbol_ctx,
                     loop_executor=ctx.loop_executor,
                     deferred_read_errors=deferred_read_errors,
+                    deferred_batch_denials=deferred_batch_denials,
                 )
 
             outcomes = await scheduler.execute_batch(calls=planned_calls, execute_fn=_execute_single_call)
-            if deferred_read_errors:
+            if deferred_batch_denials:
+                any_advancing_success = any(
+                    not o.is_error
+                    and '"status": "already_executed"' not in o.content
+                    and '"status": "quota_exceeded"' not in o.content
+                    for o in outcomes
+                )
+                if not any_advancing_success:
+                    harness.guardrail_controller.record_denial()
+            elif deferred_read_errors:
                 planned_by_id = {c.call_id: c for c in planned_calls}
                 any_read_succeeded = any(
                     not o.is_error and cls.is_read_only_planned_call(planned_by_id[o.call_id])

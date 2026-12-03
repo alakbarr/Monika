@@ -898,3 +898,291 @@ async def test_remaining_harness_tdc_and_news_deadline_branches(monkeypatch: pyt
     cnt_brk = await proc_brk.classify_unscored_news(SimpleNamespace())
     assert cnt_brk == 1
     proc_brk._classification_verifier.classify_json.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_batch_denial_aggregation_and_breaker_no_self_increment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify batch denials count at most 1 per batch, reset on advancing success, and never self-increment when tripped."""
+    from types import SimpleNamespace
+    from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
+    from monika.application.agent.harness.tool_scheduler import PlannedToolCall, ToolCallOutcome, ToolCallRecovery
+    from monika.application.agent.harness.tool_shield_executor import ToolShieldExecutor
+    from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
+
+    ctrl = ToolGuardrailController({"denial_breaker_threshold": 5})
+
+    _DummyHarness_exec = SimpleNamespace(
+        get_tool_schema=lambda name: (
+            {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}},
+                "required": ["symbol"],
+                "additionalProperties": False,
+            }
+            if name == "get_market_quote"
+            else None
+        )
+    )
+
+    class _DummyHarness:
+        def __init__(self, controller: ToolGuardrailController) -> None:
+            self.guardrail_controller = controller
+            self.tool_executor = _DummyHarness_exec
+            self.compactor = None
+            self.journal = None
+            self.stall_guard = SimpleNamespace(check_stall=lambda: (False, False, ""))
+            self.pre_tool_hooks: list[Any] = []
+            self.post_tool_hooks: list[Any] = []
+
+        @staticmethod
+        def _maybe_extend_elastic_turns(**_kw: Any) -> tuple[int, int]:
+            return (10, 50)
+
+        @staticmethod
+        def _is_mandatory_stage_tool(name: str, stage: str) -> bool:
+            return name == "submit_fundamental_brief" and stage == "fundamental"
+
+        @staticmethod
+        async def _check_safety_fortress(*_a: Any, **_kw: Any) -> Any:
+            return None
+
+        @staticmethod
+        def compute_tool_signature(name: str, args: dict[str, Any]) -> str:
+            return f"{name}:{sorted(args.items())}"
+
+        @staticmethod
+        async def _execute_tool_with_financial_shield(**_kw: Any) -> ToolCallOutcome:
+            return ToolCallOutcome(call_id="x", name="get_market_quote", content='{"price": 1.0}', is_error=False)
+
+        @staticmethod
+        def _record_tool_success_side_effects(**_kw: Any) -> ToolCallOutcome:
+            return ToolCallOutcome(call_id="x", name="get_market_quote", content='{"price": 1.0}', is_error=False)
+
+        @staticmethod
+        def _is_cancel_requested(_ev: Any) -> bool:
+            return False
+
+        @staticmethod
+        def _is_tool_concurrency_safe(_name: str) -> bool:
+            return True
+
+        @staticmethod
+        def _detect_intra_batch_dependencies(calls: list[PlannedToolCall]) -> list[PlannedToolCall]:
+            return calls
+
+        @staticmethod
+        def get_mandatory_tool_for_stage(_stage: str) -> str:
+            return "submit_fundamental_brief"
+
+        @staticmethod
+        def _process_and_append_tool_outcomes(
+            *, outcomes: list[ToolCallOutcome], tool_calls_made: int, escalation_steps: int, **_kw: Any
+        ) -> tuple[int, int]:
+            return tool_calls_made + len(outcomes), escalation_steps + 1
+
+        async def _execute_planned_tool_call(self, **kw: Any) -> ToolCallOutcome:
+            return await ToolDispatchCoordinator.execute_planned_tool_call(self, **kw)
+
+    harness = _DummyHarness(ctrl)
+
+    # 1) Direct deferred vs immediate _record_batch_or_immediate_denial & validate_schema_and_repair
+    ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, "web_search", None)
+    assert ctrl.denial_breaker._consecutive_denials == 1
+    ctrl.denial_breaker.reset()
+
+    deferred: list[str] = []
+    rec_schema = ToolCallRecovery()
+    schema_blk = await ToolShieldExecutor.validate_schema_and_repair(
+        harness=harness,
+        call=PlannedToolCall(call_id="c1", name="get_market_quote", arguments={}, is_concurrency_safe=True),
+        args_dict={},
+        active_exec=_DummyHarness_exec,
+        dynamic_tool_schemas=None,
+        turns=1,
+        stage_ctx="fundamental",
+        unpersisted_validation_failures=set(),
+        recovery=rec_schema,
+        assistant_text="",
+        target_symbol=None,
+        deferred_batch_denials=deferred,
+    )
+    assert schema_blk is not None and schema_blk.is_error is True
+    assert deferred == ["get_market_quote"]
+    assert ctrl.denial_breaker._consecutive_denials == 0
+
+    # 2) Guardrail rejection when tripped does NOT self-increment counter
+    for _ in range(5):
+        ctrl.record_denial()
+    assert ctrl.denial_breaker._consecutive_denials == 5
+    tripped_outcome = await ToolDispatchCoordinator.execute_planned_tool_call(
+        harness=harness,
+        call=PlannedToolCall(
+            call_id="t1", name="get_market_quote", arguments={"symbol": "EURUSD"}, is_concurrency_safe=True
+        ),
+        recovery=ToolCallRecovery(),
+        session=None,
+        turns=1,
+        effective_max_turns=10,
+        effective_approval_cb=None,
+        effective_require_approval=False,
+        raw_sess_id=None,
+        called_tools=[],
+        prefetch_tools=set(),
+        unpersisted_validation_failures=set(),
+        merged_guard_ctx={"stage_name": "fundamental"},
+        seen_signatures=set(),
+        signature_counts={},
+        repeat_suppress_threshold=2,
+        turn_state=SimpleNamespace(),
+        interrupted_tools=[],
+        dynamic_tool_schemas=None,
+        deferred_batch_denials=None,
+    )
+    assert tripped_outcome.is_error is True
+    assert "submit_fundamental_brief" in tripped_outcome.content
+    assert ctrl.denial_breaker._consecutive_denials == 5
+
+    # 3) Batch dispatch: 5 denials + 1 already_executed (suppressed) => increments by exactly 1
+    ctrl.denial_breaker.reset()
+
+    async def batch_exec_suppressed(**kw: Any) -> ToolCallOutcome:
+        call = kw["call"]
+        deferred_list = kw["deferred_batch_denials"]
+        if call.name == "get_candles":
+            return ToolCallOutcome(
+                call_id=call.call_id,
+                name=call.name,
+                content='{"status": "already_executed"}',
+                is_error=False,
+            )
+        ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_list)
+        return ToolCallOutcome(call_id=call.call_id, name=call.name, content='{"error": "blocked"}', is_error=True)
+
+    monkeypatch.setattr(harness, "_execute_planned_tool_call", batch_exec_suppressed)
+    surface = SimpleNamespace(append_tool_result=lambda *_a, **_kw: None, append_event=lambda *_a, **_kw: None)
+
+    def _make_ctx() -> SimpleNamespace:
+        return SimpleNamespace(
+            session=None,
+            stage_name="fundamental",
+            turns=1,
+            total_steps=1,
+            cycle_id="c1",
+            cancel_event=None,
+            active_surface=surface,
+            effective_parallel_calls=4,
+            base_max_turns=10,
+            effective_max_turns=10,
+            elastic_max_turns_ceiling=12,
+            max_total_steps=50,
+            stall_reminders_sent=0,
+            dedup_refunds_used=0,
+            effective_approval_cb=None,
+            effective_require_approval=False,
+            raw_sess_id=None,
+            called_tools=[],
+            prefetch_tools=set(),
+            unpersisted_validation_failures=set(),
+            merged_guard_ctx={"stage_name": "fundamental"},
+            seen_signatures=set(),
+            signature_counts={},
+            repeat_suppress_threshold=2,
+            turn_state=SimpleNamespace(stop_gate_context=SimpleNamespace(has_unverified_file_edits=False)),
+            interrupted_tools=[],
+            dynamic_tool_schemas=None,
+            dynamic_promoted_lru=[],
+            active_tools=[],
+            active_tool_name_set=set(),
+            max_tool_result_chars=8000,
+            tool_calls_made=0,
+            escalation_steps=0,
+            target_symbol_ctx=None,
+            loop_executor=None,
+            phase_latencies={},
+            final_text="",
+        )
+
+    tool_calls_batch = [{"id": f"d{i}", "name": "web_search", "input": {"query": f"q{i}"}} for i in range(5)] + [
+        {"id": "s1", "name": "get_candles", "input": {"symbol": "EURUSD"}}
+    ]
+
+    await ToolDispatchCoordinator.dispatch_tool_batch(harness, _make_ctx(), tool_calls_batch, "")
+    assert ctrl.denial_breaker._consecutive_denials == 1
+
+    # 4) Batch dispatch: 5 denials + 1 advancing success => 0 new denials (resets/no-op)
+    ctrl.denial_breaker.reset()
+
+    async def batch_exec_with_advancing_success(**kw: Any) -> ToolCallOutcome:
+        call = kw["call"]
+        deferred_list = kw["deferred_batch_denials"]
+        if call.name == "get_market_quote":
+            return ToolCallOutcome(call_id=call.call_id, name=call.name, content='{"bid": 1.08}', is_error=False)
+        ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_list)
+        return ToolCallOutcome(call_id=call.call_id, name=call.name, content='{"error": "blocked"}', is_error=True)
+
+    monkeypatch.setattr(harness, "_execute_planned_tool_call", batch_exec_with_advancing_success)
+    tool_calls_adv = [{"id": f"d{i}", "name": "web_search", "input": {"query": f"q{i}"}} for i in range(5)] + [
+        {"id": "ok1", "name": "get_market_quote", "input": {"symbol": "EURUSD"}}
+    ]
+    await ToolDispatchCoordinator.dispatch_tool_batch(harness, _make_ctx(), tool_calls_adv, "")
+    assert ctrl.denial_breaker._consecutive_denials == 0
+
+    # 5) Batch dispatch: quota_exceeded is NOT advancing => increments by 1
+    ctrl.denial_breaker.reset()
+
+    async def batch_exec_quota(**kw: Any) -> ToolCallOutcome:
+        call = kw["call"]
+        deferred_list = kw["deferred_batch_denials"]
+        if call.name == "get_candles":
+            return ToolCallOutcome(
+                call_id=call.call_id,
+                name=call.name,
+                content='{"status": "quota_exceeded"}',
+                is_error=False,
+            )
+        ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_list)
+        return ToolCallOutcome(call_id=call.call_id, name=call.name, content='{"error": "blocked"}', is_error=True)
+
+    monkeypatch.setattr(harness, "_execute_planned_tool_call", batch_exec_quota)
+    await ToolDispatchCoordinator.dispatch_tool_batch(harness, _make_ctx(), tool_calls_batch, "")
+    assert ctrl.denial_breaker._consecutive_denials == 1
+
+    # 6) Interactive HITL pending_operator_approval early yield + malformed/unrelated string edge branches
+    assert (
+        ToolDispatchCoordinator._outcomes_have_pending_approval(
+            [
+                ToolCallOutcome(call_id="p1", name="read_file", content="plain ok", is_error=False),
+                ToolCallOutcome(
+                    call_id="p2",
+                    name="write_file",
+                    content='{"status": "ok", "note": "pending_operator_approval"}',
+                    is_error=False,
+                ),
+            ]
+        )
+        is False
+    )
+    assert (
+        ToolDispatchCoordinator._outcomes_have_pending_approval(
+            [ToolCallOutcome(call_id="p3", name="write_file", content="pending_operator_approval: raw", is_error=False)]
+        )
+        is True
+    )
+
+    async def batch_exec_hitl(**kw: Any) -> ToolCallOutcome:
+        call = kw["call"]
+        return ToolCallOutcome(
+            call_id=call.call_id,
+            name=call.name,
+            content='{"status": "pending_operator_approval", "action_id": "a1"}',
+            is_error=False,
+        )
+
+    monkeypatch.setattr(harness, "_execute_planned_tool_call", batch_exec_hitl)
+    hitl_ctx = _make_ctx()
+    hitl_ctx.merged_guard_ctx = {"stage_name": "chat", "interactive_chat": True}
+    hitl_res = await ToolDispatchCoordinator.dispatch_tool_batch(
+        harness, hitl_ctx, [{"id": "h1", "name": "write_file", "input": {}}], ""
+    )
+    assert hitl_res.action == "break"
+    assert hitl_res.termination_reason == "pending_operator_approval"

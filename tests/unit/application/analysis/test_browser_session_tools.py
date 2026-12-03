@@ -117,3 +117,26 @@ async def test_browser_session_tools_lifecycle(tmp_path: Path):
         # 5. Close session
         close_raw = await handle_browser_session_close(BrowserSessionCloseInput(session_id=session_id))
         assert json.loads(close_raw)["status"] == "ok"
+
+
+def test_browser_session_tools_isolated_from_web_category() -> None:
+    """Ensure interactive Playwright browser tools live strictly in BROWSER and never leak into WEB."""
+    from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
+
+    browser_tools = set(ProgressiveToolRegistry.CATEGORY_MAP["BROWSER"])
+    web_tools = set(ProgressiveToolRegistry.CATEGORY_MAP["WEB"])
+    expected = {
+        "browser_session_navigate",
+        "browser_session_click",
+        "browser_session_type",
+        "browser_session_snapshot",
+        "browser_session_close",
+    }
+    assert expected.issubset(browser_tools)
+    assert "browser" in browser_tools
+    assert web_tools == {"web_search", "read_url"}
+    assert web_tools.isdisjoint(expected)
+    for t_name in expected:
+        tool_def = unified_tool_registry.get_tool(t_name)
+        assert tool_def is not None
+        assert tool_def.category == "BROWSER"
