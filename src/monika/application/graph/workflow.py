@@ -213,6 +213,48 @@ def _record_cycle_event(
         logger.debug(f"[Workflow] EventLog record error for {node_name}: {e}")
 
 
+_NODE_TO_AGENT_GROUP: dict[str, tuple[str, str]] = {
+    "fundamental_analysis": ("macro", "stage1_fundamental"),
+    "per_asset_analysis": ("asset_analyst", "stage2_per_asset_primary"),
+    "debate": ("judge", "debate_judge"),
+    "debate_judge": ("judge", "debate_judge"),
+    "risk_gate": ("portfolio_manager", "portfolio_synthesis"),
+    "reflection": ("portfolio_manager", "trade_reflection"),
+}
+
+
+async def _emit_agent_room_completion_report(
+    node_name: str,
+    cycle_id: Optional[str],
+    res: Any,
+    state: Any,
+    dur_s: float,
+) -> None:
+    mapping = _NODE_TO_AGENT_GROUP.get(node_name)
+    if mapping is None or _is_node_skipped(node_name, res, state):
+        return
+    group_id, agent_role = mapping
+    try:
+        from monika.application.services.agent_room_service import AgentRoomService
+
+        payload = _build_node_payload_summary(node_name, res, state) or {}
+        sym = str(state.get("symbol") or "") if isinstance(state, dict) else ""
+        summary_txt = f"Stage '{node_name}' finished in {dur_s:.2f}s."
+        await AgentRoomService.record_pipeline_report(
+            group_id=group_id,
+            agent_role=agent_role,
+            title=f"{node_name.replace('_', ' ').title()} Complete",
+            summary=summary_txt,
+            payload=payload,
+            status="completed",
+            symbol=sym or None,
+            cycle_id=str(cycle_id) if cycle_id else None,
+            duration_ms=int(round(dur_s * 1000)),
+        )
+    except Exception as exc:
+        logger.debug("[Workflow] AgentRoom report hook skipped for %s: %s", node_name, exc)
+
+
 def _wrap_traced_node(node_name: str, node_fn: Any):
     """Wraps a LangGraph node function with distributed tracing, token tracking, and live event broadcasting."""
     if not callable(node_fn) or hasattr(node_fn, "astream") or hasattr(node_fn, "ainvoke"):
@@ -229,6 +271,11 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
                 if not sym and state.get("symbols"):
                     sym = ", ".join(state.get("symbols", []))
             emit_analysis_event("analysis_step_start", {"cycle_id": cycle_id, "step": node_name, "symbol": sym})
+            node_group = _NODE_TO_AGENT_GROUP.get(node_name)
+            if node_group is not None:
+                from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
+
+                get_agent_interrupt_registry().check_checkpoint(node_group[0])
             t0 = time.time()
             res = None
             try:
@@ -276,6 +323,7 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
                 },
             )
             _record_cycle_event(node_name, cycle_id, res, state, dur_s, inp, out)
+            await _emit_agent_room_completion_report(node_name, cycle_id, res, state, dur_s)
             return res
 
         return _traced_async_node_fn
@@ -290,6 +338,11 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
                 if not sym and state.get("symbols"):
                     sym = ", ".join(state.get("symbols", []))
             emit_analysis_event("analysis_step_start", {"cycle_id": cycle_id, "step": node_name, "symbol": sym})
+            node_group = _NODE_TO_AGENT_GROUP.get(node_name)
+            if node_group is not None:
+                from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
+
+                get_agent_interrupt_registry().check_checkpoint(node_group[0])
             t0 = time.time()
             res = None
             try:

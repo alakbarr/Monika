@@ -182,6 +182,7 @@ def compile_four_block_prompt(
             compact_index = get_skills_runtime().get_compact_prompt_index(
                 max_skills=skill_cap,
                 domain_profile=profile,
+                task_role=task_role,
             )
             if compact_index and compact_index.strip():
                 block2_parts.append(compact_index.strip())
@@ -224,7 +225,15 @@ def compile_four_block_prompt(
     )
 
     # Block 3: Volatile Payload (Placed in User Message so System Prefix stays invariant)
-    block3_volatile = f"[VOLATILE RUNTIME CONTEXT]\n{volatile_tail}" if volatile_tail else ""
+    block3_parts: list[str] = []
+    if volatile_tail:
+        block3_parts.append(f"[VOLATILE RUNTIME CONTEXT]\n{volatile_tail}")
+    from monika.application.services.agent_memory_service import AgentMemoryService
+
+    agent_mem_block = AgentMemoryService.format_agent_memory_notes(task_role)
+    if agent_mem_block:
+        block3_parts.append(agent_mem_block)
+    block3_volatile = "\n\n".join(block3_parts).strip()
 
     # Block 4: Task Instruction + COMPACT Scaffolding (for small/free/local) + 3-Point Self-Check at Tail
     self_check = _build_self_check(profile, params, task_role=task_role)

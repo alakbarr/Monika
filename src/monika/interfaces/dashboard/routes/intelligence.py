@@ -11,7 +11,13 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from monika.application.services.intelligence_query_service import IntelligenceQueryService
+from monika.application.services.skill_workspace_service import (
+    SkillWorkspaceError,
+    SkillWorkspaceService,
+)
+from monika.application.skills.consumer_cache import get_skill_consumer_cache
 from monika.application.skills.loader import get_skill_metadata, list_skills
+from monika.application.skills.skill_manager import PROTECTED_SKILLS
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import (
     CrystallizeSkillRequest,
@@ -33,8 +39,13 @@ from monika.interfaces.dashboard.schemas import (
     QuantTearsheetResponse,
     SentimentCompositeResponse,
     SkillActionResponse,
+    SkillConsumersResponse,
+    SkillConsumersUpdateRequest,
+    SkillCreateRequest,
+    SkillDetailResponse,
     SkillsCatalogResponse,
     SkillStatsResponse,
+    SkillUpdateRequest,
     YieldsResponse,
 )
 
@@ -105,19 +116,33 @@ async def get_aggregated_sentiment():
 @intelligence_router.get("/skills", response_model=SkillsCatalogResponse, tags=["Skills"])
 @require_role(Role.VIEWER)
 async def get_skills_catalog():
-    """List all registered autonomous skills and playbooks with frontmatter metadata."""
+    """List all registered autonomous skills and playbooks with frontmatter metadata and consumer bindings."""
+    try:
+        await SkillWorkspaceService.hydrate_consumer_cache()
+    except Exception:
+        logger.debug("Skill consumer cache DB hydration skipped; serving cached/default consumers.")
+
+    cache = get_skill_consumer_cache()
     skills_names = list_skills()
     skills_list = []
     for s in skills_names:
         meta = get_skill_metadata(s)
+        clean_norm = s.strip().lower().replace("-", "_")
+        raw_tags = meta.get("tags")
+        tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
         skills_list.append(
             {
                 "name": s,
                 "description": meta.get("description", ""),
+                "category": str(meta.get("category") or "trading").lower(),
+                "tags": tags,
                 "markets": meta.get("markets", []),
                 "requires_tools": meta.get("requires_tools", []),
                 "fallback_for_tools": meta.get("fallback_for_tools", []),
                 "is_playbook": "playbook" in s.lower(),
+                "is_protected": s.strip().lower() in PROTECTED_SKILLS or clean_norm in PROTECTED_SKILLS,
+                "is_runtime": SkillWorkspaceService.is_runtime_skill(s),
+                "consumers": cache.get_consumers(s),
             }
         )
     return {"skills": skills_list, "total": len(skills_list)}
@@ -201,6 +226,78 @@ async def crystallize_skills_now(request: Request, payload: Optional[Crystallize
     """Trigger on-demand skill crystallization for a symbol or all resolved profitable setups."""
     sym = payload.symbol if payload else None
     return await IntelligenceQueryService.crystallize_skills_now(symbol=sym)
+
+
+@intelligence_router.post("/skills", response_model=SkillDetailResponse, tags=["Skills"])
+@require_role(Role.OPERATOR)
+async def create_runtime_skill(payload: SkillCreateRequest, request: Request):
+    """Create a dynamic user skill in runtime_skills/ validated by SkillsGuard & TradingSkillLinter."""
+    role_val = getattr(request.state, "role", Role.OPERATOR)
+    actor = role_val.value if isinstance(role_val, Role) else str(role_val)
+    try:
+        return await SkillWorkspaceService.create_skill(
+            slug=payload.slug,
+            content=payload.content,
+            category=payload.category,
+            description=payload.description,
+            tags=payload.tags,
+            consumers=payload.consumers,
+            updated_by=actor,
+        )
+    except SkillWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@intelligence_router.get("/skills/{slug}", response_model=SkillDetailResponse, tags=["Skills"])
+@require_role(Role.VIEWER)
+async def get_skill_detail(slug: str, request: Request):
+    """Retrieve full markdown source, metadata, and agent consumer bindings for a skill."""
+    try:
+        return await SkillWorkspaceService.get_skill_detail(slug=slug)
+    except SkillWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@intelligence_router.put("/skills/{slug}", response_model=SkillDetailResponse, tags=["Skills"])
+@require_role(Role.OPERATOR)
+async def update_runtime_skill(slug: str, payload: SkillUpdateRequest, request: Request):
+    """Update an existing dynamic runtime skill (protected core skills return HTTP 403)."""
+    try:
+        return await SkillWorkspaceService.update_skill(
+            slug=slug,
+            content=payload.content,
+            category=payload.category,
+            description=payload.description,
+            tags=payload.tags,
+        )
+    except SkillWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@intelligence_router.delete("/skills/{slug}", response_model=SkillActionResponse, tags=["Skills"])
+@require_role(Role.OPERATOR)
+async def delete_runtime_skill(slug: str, request: Request):
+    """Delete a dynamic runtime skill and clean up its consumer bindings (protected core skills return HTTP 403)."""
+    try:
+        return await SkillWorkspaceService.delete_skill(slug=slug)
+    except SkillWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@intelligence_router.put("/skills/{slug}/consumers", response_model=SkillConsumersResponse, tags=["Skills"])
+@require_role(Role.OPERATOR)
+async def update_skill_consumers(slug: str, payload: SkillConsumersUpdateRequest, request: Request):
+    """Assign which canonical agent roles consume this skill (updates DB and synchronous PromptCompiler cache)."""
+    role_val = getattr(request.state, "role", Role.OPERATOR)
+    actor = role_val.value if isinstance(role_val, Role) else str(role_val)
+    try:
+        return await SkillWorkspaceService.update_consumers(
+            slug=slug,
+            agent_roles=payload.agent_roles,
+            updated_by=actor,
+        )
+    except SkillWorkspaceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @intelligence_router.get("/harness/tree", response_model=HarnessTreeResponse, tags=["Harness"])

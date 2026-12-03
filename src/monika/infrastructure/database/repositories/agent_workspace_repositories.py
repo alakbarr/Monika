@@ -20,6 +20,7 @@ from monika.infrastructure.database.models import (
     AgentGroupMessage,
     AgentMemory,
     AgentTaskReport,
+    MarketChronicle,
     SkillConsumerBinding,
 )
 
@@ -330,6 +331,33 @@ class SqlAlchemyAgentMemoryRepository:
             )
             await session.commit()
             return int(getattr(res, "rowcount", 0) or 0) > 0
+
+    async def list_market_chronicles(
+        self,
+        *,
+        limit: int = 30,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener) as session:
+            stmt = (
+                select(MarketChronicle)
+                .order_by(desc(MarketChronicle.event_date), desc(MarketChronicle.id))
+                .limit(limit)
+            )
+            rows = (await session.execute(stmt)).scalars().all()
+            return [
+                {
+                    "id": row.id,
+                    "category": row.category,
+                    "title": row.headline,
+                    "summary": row.narrative or "",
+                    "currencies_affected": row.currencies_affected,
+                    "severity": row.severity,
+                    "is_ongoing": bool(row.is_ongoing),
+                    "created_at": row.event_date.isoformat() if row.event_date else None,
+                }
+                for row in rows
+            ]
 
 
 class SqlAlchemySkillBindingRepository:

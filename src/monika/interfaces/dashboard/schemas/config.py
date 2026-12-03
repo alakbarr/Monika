@@ -137,10 +137,15 @@ class PluginInstallResponse(BaseSchema):
 class SkillCatalogItem(BaseSchema):
     name: str
     description: str = ""
+    category: str = "trading"
+    tags: List[str] = Field(default_factory=list)
     markets: List[str] = Field(default_factory=list)
     requires_tools: List[str] = Field(default_factory=list)
     fallback_for_tools: List[str] = Field(default_factory=list)
     is_playbook: bool = False
+    is_protected: bool = False
+    is_runtime: bool = False
+    consumers: List[str] = Field(default_factory=list)
 
 
 class SkillsCatalogResponse(BaseSchema):
@@ -321,3 +326,42 @@ class TaskRoleUpdateResponse(BaseSchema):
     tier_models: Dict[str, str] = Field(default_factory=dict)
     reloaded: bool = False
     message: str = ""
+
+
+class SkillCreateRequest(BaseSchema):
+    slug: str = Field(..., min_length=1, max_length=80)
+    content: str = Field(..., min_length=1, max_length=64000)
+    category: str = Field(default="general", min_length=1, max_length=32)
+    description: Optional[str] = Field(default=None, max_length=255)
+    tags: Optional[List[str]] = None
+    consumers: Optional[List[str]] = None
+
+
+class SkillUpdateRequest(BaseSchema):
+    content: str = Field(..., min_length=1, max_length=64000)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    description: Optional[str] = Field(default=None, max_length=255)
+    tags: Optional[List[str]] = None
+
+
+class SkillDetailResponse(BaseSchema):
+    slug: str
+    name: str
+    description: str = ""
+    category: str = "general"
+    tags: List[str] = Field(default_factory=list)
+    content: str = ""
+    is_protected: bool = False
+    is_runtime: bool = False
+    consumers: List[str] = Field(default_factory=list)
+
+
+class SkillConsumersUpdateRequest(BaseSchema):
+    agent_roles: List[str] = Field(default_factory=list)
+
+
+class SkillConsumersResponse(BaseSchema):
+    status: str = "ok"
+    slug: str
+    consumers: List[str] = Field(default_factory=list)
+    count: int = 0

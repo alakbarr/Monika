@@ -92,15 +92,22 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
         self,
         domain_profile: Optional[str] = None,
         category: Optional[str] = None,
+        task_role: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Return ordered skill metadata filtered by domain_profile and/or category."""
+        """Return ordered skill metadata filtered by domain_profile, category, and per-role consumer bindings."""
+        from monika.application.skills.consumer_cache import get_skill_consumer_cache
+
         all_skills = self.hub.list_skills(category=category)
         profile = self._normalize_domain_filter(domain_profile)
+        consumer_cache = get_skill_consumer_cache()
 
         filtered: List[Dict[str, Any]] = []
         for skill in all_skills:
             cat = str(skill.get("category", "")).strip().upper()
             if profile in _NON_TRADING_PROFILES and not category and cat in _TRADING_ONLY_CATEGORIES:
+                continue
+            skill_name = str(skill.get("name") or "")
+            if task_role and skill_name and not consumer_cache.is_allowed_for_role(skill_name, task_role):
                 continue
             filtered.append(skill)
 
@@ -121,13 +128,18 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
         max_skills: Optional[int] = None,
         domain_profile: Optional[str] = None,
         category: Optional[str] = None,
+        task_role: Optional[str] = None,
     ) -> str:
         """
         Tier 1 Progressive Disclosure:
         Generates a token-optimized markdown index summarizing available skills.
         Used at system prompt initialization with minimal token consumption.
         """
-        ordered_skills = self.get_skill_catalog(domain_profile=domain_profile, category=category)
+        ordered_skills = self.get_skill_catalog(
+            domain_profile=domain_profile,
+            category=category,
+            task_role=task_role,
+        )
         if max_skills is not None:
             ordered_skills = ordered_skills[:max_skills]
 

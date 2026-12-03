@@ -84,6 +84,813 @@
         "title": "ActivityLogItem",
         "type": "object"
       },
+      "AgentGroupChatRequest": {
+        "properties": {
+          "content": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "sender_role": {
+            "default": "user",
+            "maxLength": 64,
+            "title": "Sender Role",
+            "type": "string"
+          },
+          "target_role": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Role"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "AgentGroupChatRequest",
+        "type": "object"
+      },
+      "AgentGroupChatResponse": {
+        "properties": {
+          "agent_message": {
+            "$ref": "#/components/schemas/AgentGroupMessageItem"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "model_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Used"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "target_role": {
+            "title": "Target Role",
+            "type": "string"
+          },
+          "user_message": {
+            "$ref": "#/components/schemas/AgentGroupMessageItem"
+          }
+        },
+        "required": [
+          "group_id",
+          "target_role",
+          "user_message",
+          "agent_message"
+        ],
+        "title": "AgentGroupChatResponse",
+        "type": "object"
+      },
+      "AgentGroupItem": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "interrupt_info": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupt Info"
+          },
+          "interrupted": {
+            "default": false,
+            "title": "Interrupted",
+            "type": "boolean"
+          },
+          "is_orchestration": {
+            "default": false,
+            "title": "Is Orchestration",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "latest_report_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Report At"
+          },
+          "latest_report_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Report Title"
+          },
+          "lead": {
+            "$ref": "#/components/schemas/AgentRoleMetaItem"
+          },
+          "report_count": {
+            "default": 0,
+            "title": "Report Count",
+            "type": "integer"
+          },
+          "running": {
+            "default": false,
+            "title": "Running",
+            "type": "boolean"
+          },
+          "subagents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRoleMetaItem"
+            },
+            "title": "Subagents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id",
+          "label",
+          "description",
+          "lead"
+        ],
+        "title": "AgentGroupItem",
+        "type": "object"
+      },
+      "AgentGroupMessageItem": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message_type": {
+            "default": "chat",
+            "title": "Message Type",
+            "type": "string"
+          },
+          "metadata_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Json"
+          },
+          "sender_role": {
+            "title": "Sender Role",
+            "type": "string"
+          },
+          "sender_type": {
+            "default": "agent",
+            "title": "Sender Type",
+            "type": "string"
+          },
+          "target_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Role"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "sender_role",
+          "content"
+        ],
+        "title": "AgentGroupMessageItem",
+        "type": "object"
+      },
+      "AgentGroupMessagesResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGroupMessageItem"
+            },
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id"
+        ],
+        "title": "AgentGroupMessagesResponse",
+        "type": "object"
+      },
+      "AgentHierarchyResponse": {
+        "properties": {
+          "critical_execution_locked": {
+            "default": false,
+            "title": "Critical Execution Locked",
+            "type": "boolean"
+          },
+          "critical_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Reason"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGroupItem"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "AgentHierarchyResponse",
+        "type": "object"
+      },
+      "AgentInterruptRequest": {
+        "properties": {
+          "reason": {
+            "default": "Operator requested cooperative interrupt",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "AgentInterruptRequest",
+        "type": "object"
+      },
+      "AgentInterruptResponse": {
+        "properties": {
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "message": {
+            "$ref": "#/components/schemas/AgentGroupMessageItem"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "status": {
+            "default": "interrupted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "reason",
+          "requested_by",
+          "requested_at",
+          "message"
+        ],
+        "title": "AgentInterruptResponse",
+        "type": "object"
+      },
+      "AgentMemoriesResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "memories": {
+            "items": {
+              "$ref": "#/components/schemas/AgentMemoryItem"
+            },
+            "title": "Memories",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "AgentMemoriesResponse",
+        "type": "object"
+      },
+      "AgentMemoryItem": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "category": {
+            "default": "general",
+            "title": "Category",
+            "type": "string"
+          },
+          "confidence": {
+            "default": 1.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "source": {
+            "default": "user",
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "key",
+          "value"
+        ],
+        "title": "AgentMemoryItem",
+        "type": "object"
+      },
+      "AgentMemoryMutationResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentMemoryItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Id"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "AgentMemoryMutationResponse",
+        "type": "object"
+      },
+      "AgentMemoryUpdateRequest": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "AgentMemoryUpdateRequest",
+        "type": "object"
+      },
+      "AgentMemoryUpsertRequest": {
+        "properties": {
+          "category": {
+            "default": "general",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "confidence": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "source": {
+            "default": "user",
+            "maxLength": 32,
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "AgentMemoryUpsertRequest",
+        "type": "object"
+      },
+      "AgentRoleMetaItem": {
+        "properties": {
+          "chat_allowed": {
+            "default": true,
+            "title": "Chat Allowed",
+            "type": "boolean"
+          },
+          "effective_config_role": {
+            "title": "Effective Config Role",
+            "type": "string"
+          },
+          "is_fast_reflex": {
+            "default": false,
+            "title": "Is Fast Reflex",
+            "type": "boolean"
+          },
+          "max_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tokens"
+          },
+          "primary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "thinking": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          }
+        },
+        "required": [
+          "role",
+          "effective_config_role"
+        ],
+        "title": "AgentRoleMetaItem",
+        "type": "object"
+      },
+      "AgentTaskReportItem": {
+        "properties": {
+          "agent_role": {
+            "title": "Agent Role",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "payload_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Json"
+          },
+          "status": {
+            "default": "completed",
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "agent_role",
+          "title",
+          "summary"
+        ],
+        "title": "AgentTaskReportItem",
+        "type": "object"
+      },
+      "AgentTaskReportsResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTaskReportItem"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id"
+        ],
+        "title": "AgentTaskReportsResponse",
+        "type": "object"
+      },
       "AggregatedSentimentResponse": {
         "properties": {
           "currencies": {
@@ -3352,6 +4159,57 @@
         "title": "ConversationSessionItem",
         "type": "object"
       },
+      "CoreMemoryDocument": {
+        "properties": {
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "exists": {
+            "default": false,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "read_only": {
+            "default": true,
+            "title": "Read Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "filename"
+        ],
+        "title": "CoreMemoryDocument",
+        "type": "object"
+      },
+      "CoreMemoryLayersResponse": {
+        "properties": {
+          "macro_reality": {
+            "$ref": "#/components/schemas/CoreMemoryDocument"
+          },
+          "market_chronicle": {
+            "items": {
+              "$ref": "#/components/schemas/MarketChronicleLayerItem"
+            },
+            "title": "Market Chronicle",
+            "type": "array"
+          },
+          "trading_soul": {
+            "$ref": "#/components/schemas/CoreMemoryDocument"
+          }
+        },
+        "required": [
+          "trading_soul",
+          "macro_reality"
+        ],
+        "title": "CoreMemoryLayersResponse",
+        "type": "object"
+      },
       "CorrelationMatrixResponse": {
         "properties": {
           "correlated_pairs": {
@@ -6375,6 +7233,66 @@
         "title": "MarketCandlesResponse",
         "type": "object"
       },
+      "MarketChronicleLayerItem": {
+        "properties": {
+          "category": {
+            "default": "macro",
+            "title": "Category",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "currencies_affected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currencies Affected"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_ongoing": {
+            "default": true,
+            "title": "Is Ongoing",
+            "type": "boolean"
+          },
+          "severity": {
+            "default": "medium",
+            "title": "Severity",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "MarketChronicleLayerItem",
+        "type": "object"
+      },
       "MarketStructureResponse": {
         "properties": {
           "breaks": {
@@ -9215,6 +10133,18 @@
       },
       "SkillCatalogItem": {
         "properties": {
+          "category": {
+            "default": "trading",
+            "title": "Category",
+            "type": "string"
+          },
+          "consumers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Consumers",
+            "type": "array"
+          },
           "description": {
             "default": "",
             "title": "Description",
@@ -9230,6 +10160,16 @@
           "is_playbook": {
             "default": false,
             "title": "Is Playbook",
+            "type": "boolean"
+          },
+          "is_protected": {
+            "default": false,
+            "title": "Is Protected",
+            "type": "boolean"
+          },
+          "is_runtime": {
+            "default": false,
+            "title": "Is Runtime",
             "type": "boolean"
           },
           "markets": {
@@ -9249,12 +10189,188 @@
             },
             "title": "Requires Tools",
             "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
           }
         },
         "required": [
           "name"
         ],
         "title": "SkillCatalogItem",
+        "type": "object"
+      },
+      "SkillConsumersResponse": {
+        "properties": {
+          "consumers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Consumers",
+            "type": "array"
+          },
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "SkillConsumersResponse",
+        "type": "object"
+      },
+      "SkillConsumersUpdateRequest": {
+        "properties": {
+          "agent_roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agent Roles",
+            "type": "array"
+          }
+        },
+        "title": "SkillConsumersUpdateRequest",
+        "type": "object"
+      },
+      "SkillCreateRequest": {
+        "properties": {
+          "category": {
+            "default": "general",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "consumers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumers"
+          },
+          "content": {
+            "maxLength": 64000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "slug": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Slug",
+            "type": "string"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "required": [
+          "slug",
+          "content"
+        ],
+        "title": "SkillCreateRequest",
+        "type": "object"
+      },
+      "SkillDetailResponse": {
+        "properties": {
+          "category": {
+            "default": "general",
+            "title": "Category",
+            "type": "string"
+          },
+          "consumers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Consumers",
+            "type": "array"
+          },
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "is_protected": {
+            "default": false,
+            "title": "Is Protected",
+            "type": "boolean"
+          },
+          "is_runtime": {
+            "default": false,
+            "title": "Is Runtime",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "SkillDetailResponse",
         "type": "object"
       },
       "SkillStatsResponse": {
@@ -9338,6 +10454,60 @@
           "skill_name"
         ],
         "title": "SkillStatsResponse",
+        "type": "object"
+      },
+      "SkillUpdateRequest": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "content": {
+            "maxLength": 64000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "SkillUpdateRequest",
         "type": "object"
       },
       "SkillsCatalogResponse": {
@@ -11993,6 +13163,268 @@
         ]
       }
     },
+    "/api/v1/agents/groups/{group_id}/chat": {
+      "post": {
+        "description": "Send a hierarchical message inside an agent room (blocks cross-group and FAST-REFLEX free-form chat).",
+        "operationId": "post_agent_group_chat_api_v1_agents_groups__group_id__chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentGroupChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentGroupChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Agent Group Chat",
+        "tags": [
+          "Agents"
+        ]
+      }
+    },
+    "/api/v1/agents/groups/{group_id}/interrupt": {
+      "post": {
+        "description": "Issue a cooperative stage-boundary interrupt for a group (HTTP 409 if active order execution is locked).",
+        "operationId": "post_agent_group_interrupt_api_v1_agents_groups__group_id__interrupt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentInterruptRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInterruptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Agent Group Interrupt",
+        "tags": [
+          "Agents"
+        ]
+      }
+    },
+    "/api/v1/agents/groups/{group_id}/messages": {
+      "get": {
+        "description": "Retrieve chronological messages for an agent group room.",
+        "operationId": "get_agent_group_messages_api_v1_agents_groups__group_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentGroupMessagesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Group Messages",
+        "tags": [
+          "Agents"
+        ]
+      }
+    },
+    "/api/v1/agents/groups/{group_id}/reports": {
+      "get": {
+        "description": "Retrieve structured completion reports emitted by an agent group.",
+        "operationId": "get_agent_group_reports_api_v1_agents_groups__group_id__reports_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTaskReportsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Group Reports",
+        "tags": [
+          "Agents"
+        ]
+      }
+    },
+    "/api/v1/agents/hierarchy": {
+      "get": {
+        "description": "Return Orchestration + 7 Agent Groups enriched with configured models and interrupt status.",
+        "operationId": "get_agents_hierarchy_api_v1_agents_hierarchy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentHierarchyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Agents Hierarchy",
+        "tags": [
+          "Agents"
+        ]
+      }
+    },
     "/api/v1/analysis": {
       "get": {
         "description": "Riwayat analisis Stage 2 AI per aset.",
@@ -14284,6 +15716,284 @@
         ]
       }
     },
+    "/api/v1/memory/agents/{agent_id}": {
+      "get": {
+        "description": "List isolated memories belonging to a specific agent ('monika' or canonical task role).",
+        "operationId": "list_agent_memories_api_v1_memory_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_inactive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Inactive",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMemoriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Memories",
+        "tags": [
+          "Memory"
+        ]
+      },
+      "post": {
+        "description": "Create or upsert an isolated memory entry for a specific agent (scans PromptInjectionScanner).",
+        "operationId": "upsert_agent_memory_api_v1_memory_agents__agent_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentMemoryUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMemoryMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Agent Memory",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/agents/{agent_id}/{memory_id}": {
+      "delete": {
+        "description": "Delete an isolated memory entry belonging to a specific agent.",
+        "operationId": "delete_agent_memory_api_v1_memory_agents__agent_id___memory_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "title": "Memory Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMemoryMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Agent Memory",
+        "tags": [
+          "Memory"
+        ]
+      },
+      "put": {
+        "description": "Update an existing isolated memory entry for a specific agent.",
+        "operationId": "update_agent_memory_api_v1_memory_agents__agent_id___memory_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "title": "Memory Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentMemoryUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMemoryMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Agent Memory",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
+    "/api/v1/memory/core-layers": {
+      "get": {
+        "description": "Retrieve Layer 0 TRADING_SOUL.md (read-only), Layer 1 MACRO_REALITY.md, and MarketChronicle entries.",
+        "operationId": "get_core_memory_layers_api_v1_memory_core_layers_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "chronicle_limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Chronicle Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreMemoryLayersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Core Memory Layers",
+        "tags": [
+          "Memory"
+        ]
+      }
+    },
     "/api/v1/memory/lessons": {
       "get": {
         "description": "Retrieve candidate and promoted empirical trading lessons.",
@@ -16364,7 +18074,7 @@
     },
     "/api/v1/skills": {
       "get": {
-        "description": "List all registered autonomous skills and playbooks with frontmatter metadata.",
+        "description": "List all registered autonomous skills and playbooks with frontmatter metadata and consumer bindings.",
         "operationId": "get_skills_catalog_api_v1_skills_get",
         "responses": {
           "200": {
@@ -16379,6 +18089,47 @@
           }
         },
         "summary": "Get Skills Catalog",
+        "tags": [
+          "Intelligence & Market Data",
+          "Skills"
+        ]
+      },
+      "post": {
+        "description": "Create a dynamic user skill in runtime_skills/ validated by SkillsGuard & TradingSkillLinter.",
+        "operationId": "create_runtime_skill_api_v1_skills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Runtime Skill",
         "tags": [
           "Intelligence & Market Data",
           "Skills"
@@ -16573,6 +18324,198 @@
           }
         },
         "summary": "Get Skill Stats",
+        "tags": [
+          "Intelligence & Market Data",
+          "Skills"
+        ]
+      }
+    },
+    "/api/v1/skills/{slug}": {
+      "delete": {
+        "description": "Delete a dynamic runtime skill and clean up its consumer bindings (protected core skills return HTTP 403).",
+        "operationId": "delete_runtime_skill_api_v1_skills__slug__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Runtime Skill",
+        "tags": [
+          "Intelligence & Market Data",
+          "Skills"
+        ]
+      },
+      "get": {
+        "description": "Retrieve full markdown source, metadata, and agent consumer bindings for a skill.",
+        "operationId": "get_skill_detail_api_v1_skills__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Skill Detail",
+        "tags": [
+          "Intelligence & Market Data",
+          "Skills"
+        ]
+      },
+      "put": {
+        "description": "Update an existing dynamic runtime skill (protected core skills return HTTP 403).",
+        "operationId": "update_runtime_skill_api_v1_skills__slug__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Runtime Skill",
+        "tags": [
+          "Intelligence & Market Data",
+          "Skills"
+        ]
+      }
+    },
+    "/api/v1/skills/{slug}/consumers": {
+      "put": {
+        "description": "Assign which canonical agent roles consume this skill (updates DB and synchronous PromptCompiler cache).",
+        "operationId": "update_skill_consumers_api_v1_skills__slug__consumers_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillConsumersUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillConsumersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Skill Consumers",
         "tags": [
           "Intelligence & Market Data",
           "Skills"

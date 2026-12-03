@@ -1513,6 +1513,7 @@ Monika/
 │       │   │   ├── agent_chat_store_port.py
 │       │   │   ├── agent_runtime_ops_port.py
 │       │   │   ├── agent_runtime_store_port.py
+│       │   │   ├── agent_workspace_ports.py
 │       │   │   ├── analysis_repository.py
 │       │   │   ├── analytics_store_port.py
 │       │   │   ├── auth_mcp_port.py
@@ -1772,6 +1773,7 @@ Monika/
 │       │   ├── database/
 │       │   │   ├── domain_models/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── agents.py
 │       │   │   │   ├── analysis.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── benchmark.py
@@ -1786,6 +1788,7 @@ Monika/
 │       │   │   │   │   ├── 0001_initial_schema.py
 │       │   │   │   │   ├── 0002_scraper_perf_indexes.py
 │       │   │   │   │   ├── 0003_position_exit_columns.py
+│       │   │   │   │   ├── 0004_agent_rooms_memories_skills.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -1803,12 +1806,14 @@ Monika/
 │       │   │   │   ├── _risk_market_context_mixin.py
 │       │   │   │   ├── _risk_state_mixin.py
 │       │   │   │   ├── _risk_trade_queries.py
+│       │   │   │   ├── _session_history_queries.py
 │       │   │   │   ├── _tool_market_macro_mixin.py
 │       │   │   │   ├── _tool_submission_market_queries.py
 │       │   │   │   ├── _tool_submission_queries.py
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── agent_chat_repository.py
 │       │   │   │   ├── agent_runtime_repository.py
+│       │   │   │   ├── agent_workspace_repositories.py
 │       │   │   │   ├── analysis_data_repository.py
 │       │   │   │   ├── analytics_query_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
@@ -2190,6 +2195,7 @@ Monika/
 │       │   │   │   ├── benchmark.py
 │       │   │   │   ├── common.py
 │       │   │   │   ├── config.py
+│       │   │   │   ├── config_models.py
 │       │   │   │   ├── config_profiles.py
 │       │   │   │   ├── config_redaction.py
 │       │   │   │   ├── intelligence.py
@@ -3682,6 +3688,7 @@ Monika/
 │   │   │   │   └── test_web_search.py
 │   │   │   ├── database/
 │   │   │   │   ├── test_adapters.py
+│   │   │   │   ├── test_agent_workspace_migration_and_repos.py
 │   │   │   │   ├── test_candidate_lessons_shadow_validation.py
 │   │   │   │   ├── test_central_config_and_security.py
 │   │   │   │   ├── test_cleanup.py
@@ -3917,6 +3924,7 @@ Monika/
 │   │   │   │   ├── test_dashboard_core_and_admin_coverage.py
 │   │   │   │   ├── test_dashboard_trading_routes_coverage.py
 │   │   │   │   ├── test_dashboard_ws_routes_coverage.py
+│   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
@@ -4207,4 +4215,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3732
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3740

@@ -102,6 +102,14 @@ class MemoryActionInput(BaseModel):
     old_text: Optional[str] = Field(
         None, description="Optional substring to replace inside existing entry when action='replace'."
     )
+    target_agent: Optional[str] = Field(
+        None,
+        description="Optional isolated agent_id ('monika' or canonical task_role) for per-agent memory store.",
+    )
+    category: Optional[str] = Field(
+        None,
+        description="Optional category label when targeting per-agent memory store (default 'general').",
+    )
 
 
 async def _run_memory_op(
@@ -192,6 +200,95 @@ async def _run_memory_op(
     }
 
 
+async def _run_target_agent_memory_op(
+    params: MemoryActionInput,
+    *,
+    is_admin: bool,
+    untrusted_ingested: bool,
+) -> Dict[str, Any]:
+    from monika.application.services.agent_memory_service import (
+        AgentMemoryService,
+        AgentMemoryValidationError,
+    )
+    from monika.domain.agents.hierarchy import MONIKA_AGENT_ID, normalize_agent_id
+
+    norm_agent = normalize_agent_id(str(params.target_agent or ""))
+    if norm_agent is None:
+        return {"status": "error", "error": f"Agent target '{params.target_agent}' tidak dikenal."}
+
+    if params.action != "list":
+        if untrusted_ingested:
+            return {
+                "status": "error",
+                "error": (
+                    "Penulisan memory diblokir otomatis pada turn yang memproses konten eksternal/dokumen "
+                    "tidak terpercaya untuk mencegah memory poisoning. Minta konfirmasi eksplisit user."
+                ),
+            }
+        if norm_agent != MONIKA_AGENT_ID and not is_admin:
+            return {
+                "status": "error",
+                "error": f"Akses Ditolak: Modifikasi memory agent '{norm_agent}' hanya diizinkan untuk Admin.",
+            }
+
+    if params.action == "list":
+        rows = await AgentMemoryService.list_memories(agent_id=norm_agent, category=params.category)
+        return {
+            "status": "success",
+            "target_agent": norm_agent,
+            "count": len(rows),
+            "entries": rows,
+        }
+
+    key = _normalize_key(params.key)
+    if not key:
+        return {"status": "error", "error": "Parameter 'key' wajib diisi untuk operasi memory."}
+    if key in _FORBIDDEN_CATEGORIES_AND_KEYS:
+        return {
+            "status": "error",
+            "error": f"Key '{key}' dilarang di memory tool (termasuk kategori sistem/risiko terproteksi).",
+        }
+
+    if params.action == "remove":
+        rows = await AgentMemoryService.list_memories(agent_id=norm_agent, include_inactive=True)
+        match = next((r for r in rows if str(r.get("key")) == key), None)
+        if match is None:
+            return {"status": "error", "error": f"Memory entry '{key}' tidak ditemukan pada agent '{norm_agent}'."}
+        await AgentMemoryService.delete_memory(agent_id=norm_agent, memory_id=int(str(match["id"])))
+        return {"status": "success", "action": "remove", "target_agent": norm_agent, "key": key}
+
+    raw_value = str(params.value or "").strip()
+    if not raw_value:
+        return {"status": "error", "error": "Parameter 'value' tidak boleh kosong."}
+
+    rows = await AgentMemoryService.list_memories(agent_id=norm_agent)
+    existing = next((r for r in rows if str(r.get("key")) == key), None)
+    new_value = raw_value
+    if existing is not None:
+        prev_val = str(existing.get("value") or "")
+        if params.action == "replace" and params.old_text:
+            new_value = prev_val.replace(params.old_text, raw_value)
+        elif params.action == "add" and raw_value not in prev_val:
+            new_value = f"{prev_val}; {raw_value}"
+
+    try:
+        saved = await AgentMemoryService.upsert_memory(
+            agent_id=norm_agent,
+            category=params.category or "general",
+            key=key,
+            value=new_value,
+            source="monika",
+        )
+    except AgentMemoryValidationError as exc:
+        return {"status": "error", "error": str(exc)}
+    return {
+        "status": "success",
+        "action": params.action,
+        "target_agent": norm_agent,
+        "entry": saved,
+    }
+
+
 @unified_tool_registry.register(
     name="memory",
     category="MEMORY",
@@ -205,8 +302,14 @@ async def handle_memory_tool(
     session: Optional[Any] = None,
     executor: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Manage curated, isolated per-user or admin-agent persistent memory notes."""
+    """Manage curated, isolated per-user, admin-agent, or per-agent persistent memory notes."""
     caller_uid, is_admin, untrusted_ingested, ctx_session = _resolve_caller_context(context, executor)
+    if params.target_agent:
+        return await _run_target_agent_memory_op(
+            params,
+            is_admin=is_admin,
+            untrusted_ingested=untrusted_ingested,
+        )
     category = _SCOPE_TO_CATEGORY[params.scope]
 
     if params.scope == "agent":

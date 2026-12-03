@@ -3,6 +3,7 @@
 # Description: Router Aggregation and Exports for Dashboard API
 # ==============================================================================
 
+from monika.interfaces.dashboard.routes.agents import agents_router
 from monika.interfaces.dashboard.routes.backtest import backtest_router
 from monika.interfaces.dashboard.routes.benchmark import benchmark_router
 from monika.interfaces.dashboard.routes.common import (
@@ -48,6 +49,7 @@ all_routers = [
     tokens_router,
     config_router,
     config_models_router,
+    agents_router,
     trading_router,
     trace_search_router,
     observability_router,
@@ -66,6 +68,7 @@ __all__ = [
     "tokens_router",
     "config_router",
     "config_models_router",
+    "agents_router",
     "trading_router",
     "observability_router",
     "websocket_router",

@@ -49,7 +49,15 @@ from monika.core.config.strategy_profiles import (
 async def execution_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     """
     Node untuk mengeksekusi order via ExecutionService (auto_execute).
+    Hard-locks cooperative sub-agent interrupts while active broker execution runs.
     """
+    from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
+
+    with get_agent_interrupt_registry().critical_execution_guard("execution_node"):
+        return await _execution_node_impl(state, config)
+
+
+async def _execution_node_impl(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     configurable = (
         config.get("configurable") if isinstance(config, dict) else getattr(config, "configurable", None)
     ) or {}

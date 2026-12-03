@@ -77,7 +77,26 @@ class AnalysisOrderComponent(AnalysisPreflightComponent, AnalysisSubmissionCompo
         is_post_release: bool = False,
         **kwargs,
     ) -> ExecutionResult:
-        """Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap."""
+        """Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap (hard-locked against interrupts)."""
+        from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
+
+        with get_agent_interrupt_registry().critical_execution_guard("execute_analysis"):
+            return await self._execute_analysis_impl(
+                session,
+                analysis,
+                account_equity=account_equity,
+                is_post_release=is_post_release,
+                **kwargs,
+            )
+
+    async def _execute_analysis_impl(
+        self,
+        session: object,
+        analysis: Any,
+        account_equity: Optional[float] = None,
+        is_post_release: bool = False,
+        **kwargs,
+    ) -> ExecutionResult:
         tranche_cfg = (
             (self.settings or {}).get("trading", {}).get("execution", {}).get("tranche_scaling", {})
             if isinstance(getattr(self, "settings", None), dict)

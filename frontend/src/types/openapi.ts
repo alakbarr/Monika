@@ -21,6 +21,151 @@ export interface ActivityLogItem {
   timestamp?: string | null;
 }
 
+export interface AgentGroupChatRequest {
+  content: string;
+  sender_role?: string;
+  target_role?: string | null;
+}
+
+export interface AgentGroupChatResponse {
+  agent_message: AgentGroupMessageItem;
+  group_id: string;
+  model_used?: string | null;
+  status?: string;
+  target_role: string;
+  user_message: AgentGroupMessageItem;
+}
+
+export interface AgentGroupItem {
+  description: string;
+  group_id: string;
+  interrupt_info?: Record<string, unknown> | null;
+  interrupted?: boolean;
+  is_orchestration?: boolean;
+  label: string;
+  latest_report_at?: string | null;
+  latest_report_title?: string | null;
+  lead: AgentRoleMetaItem;
+  report_count?: number;
+  running?: boolean;
+  subagents?: AgentRoleMetaItem[];
+}
+
+export interface AgentGroupMessageItem {
+  content: string;
+  created_at?: string | null;
+  cycle_id?: string | null;
+  group_id: string;
+  id: number;
+  message_type?: string;
+  metadata_json?: string | null;
+  sender_role: string;
+  sender_type?: string;
+  target_role?: string | null;
+}
+
+export interface AgentGroupMessagesResponse {
+  count?: number;
+  group_id: string;
+  messages?: AgentGroupMessageItem[];
+}
+
+export interface AgentHierarchyResponse {
+  critical_execution_locked?: boolean;
+  critical_reason?: string | null;
+  groups?: AgentGroupItem[];
+  status?: string;
+}
+
+export interface AgentInterruptRequest {
+  reason?: string;
+}
+
+export interface AgentInterruptResponse {
+  group_id: string;
+  message: AgentGroupMessageItem;
+  reason: string;
+  requested_at: string;
+  requested_by: string;
+  status?: string;
+}
+
+export interface AgentMemoriesResponse {
+  agent_id: string;
+  count?: number;
+  memories?: AgentMemoryItem[];
+}
+
+export interface AgentMemoryItem {
+  agent_id: string;
+  category?: string;
+  confidence?: number;
+  created_at?: string | null;
+  id: number;
+  is_active?: boolean;
+  key: string;
+  source?: string;
+  updated_at?: string | null;
+  value: string;
+}
+
+export interface AgentMemoryMutationResponse {
+  agent_id: string;
+  memory?: AgentMemoryItem | null;
+  memory_id?: number | null;
+  message?: string;
+  status?: string;
+}
+
+export interface AgentMemoryUpdateRequest {
+  category?: string | null;
+  confidence?: number | null;
+  is_active?: boolean | null;
+  key?: string | null;
+  value?: string | null;
+}
+
+export interface AgentMemoryUpsertRequest {
+  category?: string;
+  confidence?: number;
+  is_active?: boolean;
+  key: string;
+  source?: string;
+  value: string;
+}
+
+export interface AgentRoleMetaItem {
+  chat_allowed?: boolean;
+  effective_config_role: string;
+  is_fast_reflex?: boolean;
+  max_tokens?: number | null;
+  primary_model?: string | null;
+  provider?: string | null;
+  role: string;
+  temperature?: number | null;
+  thinking?: unknown | null;
+}
+
+export interface AgentTaskReportItem {
+  agent_role: string;
+  created_at?: string | null;
+  cycle_id?: string | null;
+  duration_ms?: number | null;
+  group_id: string;
+  id: number;
+  payload_json?: string | null;
+  status?: string;
+  summary: string;
+  symbol?: string | null;
+  title: string;
+}
+
+export interface AgentTaskReportsResponse {
+  count?: number;
+  group_id: string;
+  reports?: AgentTaskReportItem[];
+}
+
 export interface AggregatedSentimentResponse {
   currencies?: Record<string, Record<string, number>>;
   period_hours?: number;
@@ -558,6 +703,19 @@ export interface ConversationSessionItem {
   title?: string | null;
 }
 
+export interface CoreMemoryDocument {
+  content?: string;
+  exists?: boolean;
+  filename: string;
+  read_only?: boolean;
+}
+
+export interface CoreMemoryLayersResponse {
+  macro_reality: CoreMemoryDocument;
+  market_chronicle?: MarketChronicleLayerItem[];
+  trading_soul: CoreMemoryDocument;
+}
+
 export interface CorrelationMatrixResponse {
   correlated_pairs?: Record<string, unknown>[];
   matrix?: Record<string, Record<string, number>>;
@@ -1028,6 +1186,17 @@ export interface MarketCandlesResponse {
   symbol: string;
   timeframe: string;
   timestamp?: string | null;
+}
+
+export interface MarketChronicleLayerItem {
+  category?: string;
+  created_at?: string | null;
+  currencies_affected?: string | null;
+  id: number;
+  is_ongoing?: boolean;
+  severity?: string;
+  summary?: string;
+  title: string;
 }
 
 export interface MarketStructureResponse {
@@ -1501,12 +1670,49 @@ export interface SkillActionResponse {
 }
 
 export interface SkillCatalogItem {
+  category?: string;
+  consumers?: string[];
   description?: string;
   fallback_for_tools?: string[];
   is_playbook?: boolean;
+  is_protected?: boolean;
+  is_runtime?: boolean;
   markets?: string[];
   name: string;
   requires_tools?: string[];
+  tags?: string[];
+}
+
+export interface SkillConsumersResponse {
+  consumers?: string[];
+  count?: number;
+  slug: string;
+  status?: string;
+}
+
+export interface SkillConsumersUpdateRequest {
+  agent_roles?: string[];
+}
+
+export interface SkillCreateRequest {
+  category?: string;
+  consumers?: string[] | null;
+  content: string;
+  description?: string | null;
+  slug: string;
+  tags?: string[] | null;
+}
+
+export interface SkillDetailResponse {
+  category?: string;
+  consumers?: string[];
+  content?: string;
+  description?: string;
+  is_protected?: boolean;
+  is_runtime?: boolean;
+  name: string;
+  slug: string;
+  tags?: string[];
 }
 
 export interface SkillStatsResponse {
@@ -1521,6 +1727,13 @@ export interface SkillStatsResponse {
   updated_at?: string | null;
   win_rate?: number;
   wins_count?: number;
+}
+
+export interface SkillUpdateRequest {
+  category?: string | null;
+  content: string;
+  description?: string | null;
+  tags?: string[] | null;
 }
 
 export interface SkillsCatalogResponse {
@@ -1953,6 +2166,42 @@ export interface ApiOperations {
     };
     response: ActivityLogItem[];
   };
+  'POST /api/v1/agents/groups/{group_id}/chat': {
+    params: {
+      group_id: string;
+    };
+    request: AgentGroupChatRequest;
+    response: AgentGroupChatResponse;
+  };
+  'POST /api/v1/agents/groups/{group_id}/interrupt': {
+    params: {
+      group_id: string;
+    };
+    request: AgentInterruptRequest | null;
+    response: AgentInterruptResponse;
+  };
+  'GET /api/v1/agents/groups/{group_id}/messages': {
+    params: {
+      group_id: string;
+    };
+    query?: {
+      before_id?: number | null;
+      limit?: number;
+    };
+    response: AgentGroupMessagesResponse;
+  };
+  'GET /api/v1/agents/groups/{group_id}/reports': {
+    params: {
+      group_id: string;
+    };
+    query?: {
+      limit?: number;
+    };
+    response: AgentTaskReportsResponse;
+  };
+  'GET /api/v1/agents/hierarchy': {
+    response: AgentHierarchyResponse;
+  };
   'GET /api/v1/analysis': {
     query?: {
       limit?: number;
@@ -2237,6 +2486,44 @@ export interface ApiOperations {
   'GET /api/v1/mcp/tools': {
     response: McpToolsResponse;
   };
+  'GET /api/v1/memory/agents/{agent_id}': {
+    params: {
+      agent_id: string;
+    };
+    query?: {
+      category?: string | null;
+      include_inactive?: boolean;
+    };
+    response: AgentMemoriesResponse;
+  };
+  'POST /api/v1/memory/agents/{agent_id}': {
+    params: {
+      agent_id: string;
+    };
+    request: AgentMemoryUpsertRequest;
+    response: AgentMemoryMutationResponse;
+  };
+  'DELETE /api/v1/memory/agents/{agent_id}/{memory_id}': {
+    params: {
+      agent_id: string;
+      memory_id: number;
+    };
+    response: AgentMemoryMutationResponse;
+  };
+  'PUT /api/v1/memory/agents/{agent_id}/{memory_id}': {
+    params: {
+      agent_id: string;
+      memory_id: number;
+    };
+    request: AgentMemoryUpdateRequest;
+    response: AgentMemoryMutationResponse;
+  };
+  'GET /api/v1/memory/core-layers': {
+    query?: {
+      chronicle_limit?: number;
+    };
+    response: CoreMemoryLayersResponse;
+  };
   'GET /api/v1/memory/lessons': {
     query?: {
       limit?: number;
@@ -2481,6 +2768,10 @@ export interface ApiOperations {
   'GET /api/v1/skills': {
     response: SkillsCatalogResponse;
   };
+  'POST /api/v1/skills': {
+    request: SkillCreateRequest;
+    response: SkillDetailResponse;
+  };
   'POST /api/v1/skills/crystallize': {
     request: CrystallizeSkillRequest | null;
     response: SkillActionResponse;
@@ -2503,6 +2794,32 @@ export interface ApiOperations {
       name: string;
     };
     response: SkillStatsResponse;
+  };
+  'DELETE /api/v1/skills/{slug}': {
+    params: {
+      slug: string;
+    };
+    response: SkillActionResponse;
+  };
+  'GET /api/v1/skills/{slug}': {
+    params: {
+      slug: string;
+    };
+    response: SkillDetailResponse;
+  };
+  'PUT /api/v1/skills/{slug}': {
+    params: {
+      slug: string;
+    };
+    request: SkillUpdateRequest;
+    response: SkillDetailResponse;
+  };
+  'PUT /api/v1/skills/{slug}/consumers': {
+    params: {
+      slug: string;
+    };
+    request: SkillConsumersUpdateRequest;
+    response: SkillConsumersResponse;
   };
   'GET /api/v1/ssvp-health': {
     response: SSVPHealthResponse;
@@ -2731,6 +3048,26 @@ export interface ApiEndpoints {
   'GET /api/v1/activity': {
     summary: 'Get Activity';
     response: ActivityLogItem[];
+  };
+  'POST /api/v1/agents/groups/{group_id}/chat': {
+    summary: 'Post Agent Group Chat';
+    response: AgentGroupChatResponse;
+  };
+  'POST /api/v1/agents/groups/{group_id}/interrupt': {
+    summary: 'Post Agent Group Interrupt';
+    response: AgentInterruptResponse;
+  };
+  'GET /api/v1/agents/groups/{group_id}/messages': {
+    summary: 'Get Agent Group Messages';
+    response: AgentGroupMessagesResponse;
+  };
+  'GET /api/v1/agents/groups/{group_id}/reports': {
+    summary: 'Get Agent Group Reports';
+    response: AgentTaskReportsResponse;
+  };
+  'GET /api/v1/agents/hierarchy': {
+    summary: 'Get Agents Hierarchy';
+    response: AgentHierarchyResponse;
   };
   'GET /api/v1/analysis': {
     summary: 'Get Analysis';
@@ -2972,6 +3309,26 @@ export interface ApiEndpoints {
     summary: 'List Mcp Tools';
     response: McpToolsResponse;
   };
+  'GET /api/v1/memory/agents/{agent_id}': {
+    summary: 'List Agent Memories';
+    response: AgentMemoriesResponse;
+  };
+  'POST /api/v1/memory/agents/{agent_id}': {
+    summary: 'Upsert Agent Memory';
+    response: AgentMemoryMutationResponse;
+  };
+  'DELETE /api/v1/memory/agents/{agent_id}/{memory_id}': {
+    summary: 'Delete Agent Memory';
+    response: AgentMemoryMutationResponse;
+  };
+  'PUT /api/v1/memory/agents/{agent_id}/{memory_id}': {
+    summary: 'Update Agent Memory';
+    response: AgentMemoryMutationResponse;
+  };
+  'GET /api/v1/memory/core-layers': {
+    summary: 'Get Core Memory Layers';
+    response: CoreMemoryLayersResponse;
+  };
   'GET /api/v1/memory/lessons': {
     summary: 'Get Lessons';
     response: CandidateLessonItem[];
@@ -3156,6 +3513,10 @@ export interface ApiEndpoints {
     summary: 'Get Skills Catalog';
     response: SkillsCatalogResponse;
   };
+  'POST /api/v1/skills': {
+    summary: 'Create Runtime Skill';
+    response: SkillDetailResponse;
+  };
   'POST /api/v1/skills/crystallize': {
     summary: 'Crystallize Skills Now';
     response: SkillActionResponse;
@@ -3175,6 +3536,22 @@ export interface ApiEndpoints {
   'GET /api/v1/skills/{name}/stats': {
     summary: 'Get Skill Stats';
     response: SkillStatsResponse;
+  };
+  'DELETE /api/v1/skills/{slug}': {
+    summary: 'Delete Runtime Skill';
+    response: SkillActionResponse;
+  };
+  'GET /api/v1/skills/{slug}': {
+    summary: 'Get Skill Detail';
+    response: SkillDetailResponse;
+  };
+  'PUT /api/v1/skills/{slug}': {
+    summary: 'Update Runtime Skill';
+    response: SkillDetailResponse;
+  };
+  'PUT /api/v1/skills/{slug}/consumers': {
+    summary: 'Update Skill Consumers';
+    response: SkillConsumersResponse;
   };
   'GET /api/v1/ssvp-health': {
     summary: 'Get Ssvp Health';

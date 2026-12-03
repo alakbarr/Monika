@@ -88,3 +88,71 @@ class PlaybookRollbackResponse(BaseSchema):
     status: str
     message: str
     target_hash: Optional[str] = None
+
+
+class AgentMemoryItem(BaseSchema):
+    id: int
+    agent_id: str
+    category: str = "general"
+    key: str
+    value: str
+    source: str = "user"
+    confidence: float = 1.0
+    is_active: bool = True
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class AgentMemoriesResponse(BaseSchema):
+    agent_id: str
+    count: int = 0
+    memories: List[AgentMemoryItem] = Field(default_factory=list)
+
+
+class AgentMemoryUpsertRequest(BaseSchema):
+    category: str = Field(default="general", min_length=1, max_length=64)
+    key: str = Field(..., min_length=1, max_length=128)
+    value: str = Field(..., min_length=1, max_length=4000)
+    source: str = Field(default="user", max_length=32)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    is_active: bool = True
+
+
+class AgentMemoryUpdateRequest(BaseSchema):
+    category: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    key: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    value: Optional[str] = Field(default=None, min_length=1, max_length=4000)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    is_active: Optional[bool] = None
+
+
+class AgentMemoryMutationResponse(BaseSchema):
+    status: str = "success"
+    agent_id: str
+    memory_id: Optional[int] = None
+    memory: Optional[AgentMemoryItem] = None
+    message: str = ""
+
+
+class CoreMemoryDocument(BaseSchema):
+    filename: str
+    read_only: bool = True
+    exists: bool = False
+    content: str = ""
+
+
+class MarketChronicleLayerItem(BaseSchema):
+    id: int
+    category: str = "macro"
+    title: str
+    summary: str = ""
+    currencies_affected: Optional[str] = None
+    severity: str = "medium"
+    is_ongoing: bool = True
+    created_at: Optional[str] = None
+
+
+class CoreMemoryLayersResponse(BaseSchema):
+    trading_soul: CoreMemoryDocument
+    macro_reality: CoreMemoryDocument
+    market_chronicle: List[MarketChronicleLayerItem] = Field(default_factory=list)

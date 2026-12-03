@@ -126,6 +126,8 @@ def _read_skill_raw(name: str) -> str:
         candidate_paths.append(runtime_dir / "crystallized" / v / "SKILL.md")
         candidate_paths.append(runtime_dir / "crystallized" / f"{v}.md")
         candidate_paths.append(runtime_dir / "crystallized" / f"{v.removeprefix('crystallized_')}.md")
+        candidate_paths.append(runtime_dir / "general" / v / "SKILL.md")
+        candidate_paths.append(runtime_dir / "general" / f"{v}.md")
         # Static tracked candidates
         # 1. Folder-based in _SKILLS_DIR (e.g. trading/<v>/SKILL.md)
         candidate_paths.append(_SKILLS_DIR / v / "SKILL.md")
@@ -297,6 +299,11 @@ def list_skills() -> list[str]:
         for p in (rt_dir / "crystallized").glob("*/SKILL.md"):
             _collect_skill_identifiers(p)
         for p in (rt_dir / "crystallized").glob("*.md"):
+            if p.name != "SKILL.md":
+                _collect_skill_identifiers(p)
+        for p in (rt_dir / "general").glob("*/SKILL.md"):
+            _collect_skill_identifiers(p)
+        for p in (rt_dir / "general").glob("*.md"):
             if p.name != "SKILL.md":
                 _collect_skill_identifiers(p)
 

@@ -4019,6 +4019,27 @@
     - `async emit_trading_event() -> str` - *Append an immutable trading event inside an existing transaction.*
     - `async has_unscored_news_items() -> bool` - *Return True if at least one NewsItem with `impact IS NULL` exists in `[since, until]`.*
 
+#### `agent_workspace_ports.py` - *Domain Persistence Ports for Workspace 1 Sub-Agent Rooms, Per-Agent Memories,*
+- **Path**: [`src/monika/domain/ports/agent_workspace_ports.py`](src/monika/domain/ports/agent_workspace_ports.py)
+- **Classes**:
+  - `class AgentRoomStorePort(Protocol)`: Typed persistence port for agent group messages and scheduled task reports.
+    - `async append_group_message() -> dict[str, object]`
+    - `async list_group_messages() -> list[dict[str, object]]`
+    - `async create_task_report() -> dict[str, object]`
+    - `async list_task_reports() -> list[dict[str, object]]`
+  - `class AgentMemoryStorePort(Protocol)`: Typed persistence port for isolated per-agent memory entries.
+    - `async list_agent_memories() -> list[dict[str, object]]`
+    - `async list_all_active_memories() -> list[dict[str, object]]`
+    - `async upsert_agent_memory() -> dict[str, object]`
+    - `async update_agent_memory() -> Optional[dict[str, object]]`
+    - `async delete_agent_memory() -> bool`
+    - `async list_market_chronicles() -> list[dict[str, object]]`
+  - `class SkillBindingStorePort(Protocol)`: Typed persistence port for per-skill agent consumer bindings.
+    - `async list_skill_consumers() -> list[dict[str, object]]`
+    - `async list_all_skill_bindings() -> list[dict[str, object]]`
+    - `async replace_skill_consumers() -> list[dict[str, object]]`
+    - `async delete_skill_bindings() -> int`
+
 #### `analysis_repository.py` - *Domain port for analysis market structure, OHLCV, indicators, and paper/strategy persistence.*
 - **Path**: [`src/monika/domain/ports/analysis_repository.py`](src/monika/domain/ports/analysis_repository.py)
 - **Classes**:
@@ -9609,7 +9630,7 @@
   - `class MemoryToolHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
-  - `async handle_memory_tool(params: MemoryActionInput, context: Optional[Any], session: Optional[Any], ...) -> Dict[str, Any]`: Manage curated, isolated per-user or admin-agent persistent memory notes.
+  - `async handle_memory_tool(params: MemoryActionInput, context: Optional[Any], session: Optional[Any], ...) -> Dict[str, Any]`: Manage curated, isolated per-user, admin-agent, or per-agent persistent memory notes.
 
 #### `multimodal_tools.py` - *Multimodal Vision & Financial Chart Analysis Tool for Monika.*
 - **Path**: [`src/monika/application/analysis/tools/domain/multimodal_tools.py`](src/monika/application/analysis/tools/domain/multimodal_tools.py)
@@ -11876,7 +11897,7 @@
 - **Path**: [`src/monika/application/execution/service/executors/analysis_executor.py`](src/monika/application/execution/service/executors/analysis_executor.py)
 - **Classes**:
   - `class AnalysisOrderComponent(AnalysisPreflightComponent, AnalysisSubmissionComponent, _ExecutionServiceBase)`: Mixin coordinating single AssetAnalysis execution lifecycle.
-    - `async execute_analysis(session: object, analysis: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap.*
+    - `async execute_analysis(session: object, analysis: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap (hard-locked against interrupts).*
     - `async execute_by_analysis_id(analysis_id: int, account_equity: Optional[float]) -> ExecutionResult` - *Muat AssetAnalysis berdasarkan ID dan jalankan eksekusi.*
 
 #### `analysis_preflight.py` - *Preflight validation pass for AssetAnalysis before entering execution mutex.*
@@ -13768,8 +13789,8 @@
   - `class UnifiedSkillsRuntime`: Central runtime coordinator for discovering, indexing, matching,
     - `__init__(search_directories: Optional[List[str]])`
     - `reload() -> int`
-    - `get_skill_catalog(domain_profile: Optional[str], category: Optional[str]) -> List[Dict[str, Any]]` - *Return ordered skill metadata filtered by domain_profile and/or category.*
-    - `get_compact_prompt_index(max_skills: Optional[int], domain_profile: Optional[str], category: Optional[str]) -> str` - *Tier 1 Progressive Disclosure:*
+    - `get_skill_catalog(domain_profile: Optional[str], category: Optional[str], task_role: Optional[str]) -> List[Dict[str, Any]]` - *Return ordered skill metadata filtered by domain_profile, category, and per-role consumer bindings.*
+    - `get_compact_prompt_index(max_skills: Optional[int], domain_profile: Optional[str], category: Optional[str], ...) -> str` - *Tier 1 Progressive Disclosure:*
     - `match_skills_for_prompt(prompt: str, domain_profile: Optional[str]) -> List[str]` - *Scans incoming prompt text for matches against skill names, categories, and tags.*
     - `view_skill_with_usage(skill_name: str, file_path: Optional[str], session_id: str, ...) -> Tuple[bool, str]` - *Load full skill instructions with dedup, usage tracking, and variable substitution.*
     - `load_skill_instructions(skill_name: str, context_vars: Optional[Dict[str, str]], file_path: Optional[str], ...) -> str` - *Tier 2 Progressive Disclosure:*
@@ -15618,6 +15639,14 @@
 #### `__init__.py` - *Modular domain model package.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/__init__.py`](src/monika/infrastructure/database/domain_models/__init__.py)
 
+#### `agents.py` - *ORM Models for Hierarchical Sub-Agent Rooms, Task Reports, Per-Agent Memories,*
+- **Path**: [`src/monika/infrastructure/database/domain_models/agents.py`](src/monika/infrastructure/database/domain_models/agents.py)
+- **Classes**:
+  - `class AgentGroupMessage(Base)`: Persistent message log for Orchestration and 7 Lead-Subagent group rooms.
+  - `class AgentTaskReport(Base)`: Structured task completion reports emitted by scheduled Lead Agent pipelines.
+  - `class AgentMemory(Base)`: Isolated per-agent durable memory entries (Monika orchestrator + 47 canonical roles).
+  - `class SkillConsumerBinding(Base)`: Explicit mapping of which agent roles consume each dynamic/static skill.
+
 #### `analysis.py` - *Analysis, fundamental briefs, and prescreen models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/analysis.py`](src/monika/infrastructure/database/domain_models/analysis.py)
 - **Classes**:
@@ -15805,6 +15834,12 @@
   - `upgrade() -> None`
   - `downgrade() -> None`
 
+#### `0004_agent_rooms_memories_skills.py` - *Add agent_group_messages, agent_task_reports, agent_memories, and skill_consumer_bindings tables.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0004_agent_rooms_memories_skills.py`](src/monika/infrastructure/database/migrations/versions/0004_agent_rooms_memories_skills.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`
+  - `downgrade() -> None`
+
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
 #### `__init__.py` - *Monika Database Repositories.*
@@ -15920,6 +15955,16 @@
   - `async apply_risk_state_pnl_delta(repo: Any, pnl_delta: float, equity: Optional[float], ...) -> Dict[str, Any]`: Update daily RiskState PnL/drawdown and return updated metrics plus auto-pause status.
   - `async get_and_clear_risk_override(repo: Any, session: Optional[Any]) -> Optional[Dict[str, Any]]`: Consume and delete one-shot risk_override from SystemConfig if present.
 
+#### `_session_history_queries.py` - *Canonical AgentSession + legacy TelegramConversation query helpers.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_session_history_queries.py`](src/monika/infrastructure/database/repositories/_session_history_queries.py)
+- **Top-Level Functions**:
+  - `normalize_session_source(source: Optional[str]) -> Optional[str]`
+  - `classify_session_source(uid: str, platform: Optional[str]) -> str`
+  - `async list_conversation_sessions_in_tx(session: Any) -> list[dict[str, object]]`
+  - `async list_session_messages_in_tx(session: Any) -> list[dict[str, object]]`
+  - `async rename_conversation_session_in_tx(session: Any) -> bool`
+  - `async delete_conversation_session_in_tx(session: Any) -> dict[str, object]`
+
 #### `_tool_market_macro_mixin.py` - *Macro, News, SystemConfig, Telemetry, and Trade-History Query Mixin for*
 - **Path**: [`src/monika/infrastructure/database/repositories/_tool_market_macro_mixin.py`](src/monika/infrastructure/database/repositories/_tool_market_macro_mixin.py)
 
@@ -16001,6 +16046,27 @@
     - `async get_latest_close_price() -> Optional[float]`
     - `async emit_trading_event() -> str`
     - `async has_unscored_news_items() -> bool`
+
+#### `agent_workspace_repositories.py` - *SQLAlchemy Repositories backing AgentRoomStorePort, AgentMemoryStorePort,*
+- **Path**: [`src/monika/infrastructure/database/repositories/agent_workspace_repositories.py`](src/monika/infrastructure/database/repositories/agent_workspace_repositories.py)
+- **Classes**:
+  - `class SqlAlchemyAgentRoomRepository`: SQLAlchemy implementation of `AgentRoomStorePort`.
+    - `async append_group_message() -> dict[str, object]`
+    - `async list_group_messages() -> list[dict[str, object]]`
+    - `async create_task_report() -> dict[str, object]`
+    - `async list_task_reports() -> list[dict[str, object]]`
+  - `class SqlAlchemyAgentMemoryRepository`: SQLAlchemy implementation of `AgentMemoryStorePort`.
+    - `async list_agent_memories() -> list[dict[str, object]]`
+    - `async list_all_active_memories() -> list[dict[str, object]]`
+    - `async upsert_agent_memory() -> dict[str, object]`
+    - `async update_agent_memory() -> Optional[dict[str, object]]`
+    - `async delete_agent_memory() -> bool`
+    - `async list_market_chronicles() -> list[dict[str, object]]`
+  - `class SqlAlchemySkillBindingRepository`: SQLAlchemy implementation of `SkillBindingStorePort`.
+    - `async list_skill_consumers() -> list[dict[str, object]]`
+    - `async list_all_skill_bindings() -> list[dict[str, object]]`
+    - `async replace_skill_consumers() -> list[dict[str, object]]`
+    - `async delete_skill_bindings() -> int`
 
 #### `analysis_data_repository.py` - *SQLAlchemy 2.0 adapter implementing domain.ports.analysis_repository.AnalysisDataPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/analysis_data_repository.py`](src/monika/infrastructure/database/repositories/analysis_data_repository.py)
@@ -19464,6 +19530,14 @@
   - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request, container: ServiceContainer)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
   - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request, container: ServiceContainer)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
 
+#### `config_models.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/config_models.py`](src/monika/interfaces/dashboard/routes/config_models.py)
+- **Top-Level Functions**:
+  - `async list_model_catalog(request: Request, container: ServiceContainer) -> ModelCatalogResponse`: List all configured LLM models in llm.model_catalog with active role usage.
+  - `async upsert_custom_model(payload: CustomModelCreateRequest, request: Request, container: ServiceContainer) -> Any`: Register or update a custom model entry in llm.model_catalog with live hot-reload.
+  - `async delete_custom_model(model_id: str, request: Request, container: ServiceContainer) -> Any`: Remove an unused model from llm.model_catalog (HTTP 409 if referenced by any active task role).
+  - `async patch_task_role_config(role: str, payload: TaskRolePatchRequest, request: Request, ...) -> Any`: Update a single canonical LLM task role with headroom validation, hot-reload, and live WS broadcast.
+
 #### `config_profiles.py` - *Async Strategy Profile & Strategy Toggle Implementation Helpers for Config Routes.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_profiles.py`](src/monika/interfaces/dashboard/routes/config_profiles.py)
 - **Classes**:
@@ -19490,7 +19564,7 @@
   - `async get_cot_reports(market_code: Optional[str], limit: int)`: Retrieve historical CFTC Commitments of Traders (COT) institutional positioning.
   - `async get_classified_news(symbol: Optional[str], sentiment: Optional[str], impact: Optional[str], ...)`: Retrieve intelligence-classified news items with sentiment and impact tags.
   - `async get_aggregated_sentiment()`: Aggregate 24-hour sentiment scores across tracked currencies.
-  - `async get_skills_catalog()`: List all registered autonomous skills and playbooks with frontmatter metadata.
+  - `async get_skills_catalog()`: List all registered autonomous skills and playbooks with frontmatter metadata and consumer bindings.
   - `async get_latest_tearsheet()`: Generate institutional quant tearsheet metrics from closed trading performance.
   - `async get_market_fedwatch()`: Retrieve CME FedWatch probabilities and central bank rate expectations.
   - `async get_market_yields()`: Retrieve US Treasury yields, 2s10s yield curve spread, and international sovereign bond yields.
@@ -19501,6 +19575,11 @@
   - `async curate_crystallized_skills(request: Request)`: Evaluate and prune degraded crystallized skills whose win rate dropped below threshold.
   - `async deprecate_crystallized_skill(name: str, payload: DeprecateSkillRequest, request: Request)`: Manually deprecate an underperforming or stale crystallized skill.
   - `async crystallize_skills_now(request: Request, payload: Optional[CrystallizeSkillRequest])`: Trigger on-demand skill crystallization for a symbol or all resolved profitable setups.
+  - `async create_runtime_skill(payload: SkillCreateRequest, request: Request)`: Create a dynamic user skill in runtime_skills/ validated by SkillsGuard & TradingSkillLinter.
+  - `async get_skill_detail(slug: str, request: Request)`: Retrieve full markdown source, metadata, and agent consumer bindings for a skill.
+  - `async update_runtime_skill(slug: str, payload: SkillUpdateRequest, request: Request)`: Update an existing dynamic runtime skill (protected core skills return HTTP 403).
+  - `async delete_runtime_skill(slug: str, request: Request)`: Delete a dynamic runtime skill and clean up its consumer bindings (protected core skills return HTTP 403).
+  - `async update_skill_consumers(slug: str, payload: SkillConsumersUpdateRequest, request: Request)`: Assign which canonical agent roles consume this skill (updates DB and synchronous PromptCompiler cache).
   - `async get_harness_tree()`: Retrieve the current 8-component Monika agent harness tree and invariant telemetry.
   - `async get_harness_library()`: Retrieve all registered domain experience catalogs from the Domain Experience Library.
   - `async trigger_harness_cycle(request: Request, payload: Optional[HarnessCycleRequest])`: Trigger an autonomous recursive harnessing cycle (Propose -> Probe -> Contrastive Select -> Compose).
@@ -19529,6 +19608,11 @@
   - `async search_memory(payload: MemorySearchRequest, container: ServiceContainer)`: Unified search over reflections and lessons learned.
   - `async get_playbook_history(name: str)`: Retrieve version mutation history for a specific playbook.
   - `async rollback_playbook(name: str, request: Request, payload: Optional[PlaybookRollbackRequest])`: Roll back a playbook rule to an immediate prior or specified SHA-256 target blob.
+  - `async get_core_memory_layers(request: Request, chronicle_limit: int)`: Retrieve Layer 0 TRADING_SOUL.md (read-only), Layer 1 MACRO_REALITY.md, and MarketChronicle entries.
+  - `async list_agent_memories(agent_id: str, request: Request, include_inactive: bool, ...)`: List isolated memories belonging to a specific agent ('monika' or canonical task role).
+  - `async upsert_agent_memory(agent_id: str, payload: AgentMemoryUpsertRequest, request: Request)`: Create or upsert an isolated memory entry for a specific agent (scans PromptInjectionScanner).
+  - `async update_agent_memory(agent_id: str, memory_id: int, payload: AgentMemoryUpdateRequest, ...)`: Update an existing isolated memory entry for a specific agent.
+  - `async delete_agent_memory(agent_id: str, memory_id: int, request: Request)`: Delete an isolated memory entry belonging to a specific agent.
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/observability.py`](src/monika/interfaces/dashboard/routes/observability.py)
@@ -19797,6 +19881,11 @@
   - `class ModelCatalogMutationResponse(BaseSchema)`
   - `class TaskRolePatchRequest(BaseSchema)`
   - `class TaskRoleUpdateResponse(BaseSchema)`
+  - `class SkillCreateRequest(BaseSchema)`
+  - `class SkillUpdateRequest(BaseSchema)`
+  - `class SkillDetailResponse(BaseSchema)`
+  - `class SkillConsumersUpdateRequest(BaseSchema)`
+  - `class SkillConsumersResponse(BaseSchema)`
 
 #### `market.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/market.py`](src/monika/interfaces/dashboard/schemas/market.py)
@@ -19836,6 +19925,14 @@
   - `class MemorySearchResponse(BaseSchema)`
   - `class PlaybookHistoryEntry(BaseSchema)`
   - `class PlaybookRollbackResponse(BaseSchema)`
+  - `class AgentMemoryItem(BaseSchema)`
+  - `class AgentMemoriesResponse(BaseSchema)`
+  - `class AgentMemoryUpsertRequest(BaseSchema)`
+  - `class AgentMemoryUpdateRequest(BaseSchema)`
+  - `class AgentMemoryMutationResponse(BaseSchema)`
+  - `class CoreMemoryDocument(BaseSchema)`
+  - `class MarketChronicleLayerItem(BaseSchema)`
+  - `class CoreMemoryLayersResponse(BaseSchema)`
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/observability.py`](src/monika/interfaces/dashboard/schemas/observability.py)

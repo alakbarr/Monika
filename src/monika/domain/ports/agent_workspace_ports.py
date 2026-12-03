@@ -117,6 +117,13 @@ class AgentMemoryStorePort(Protocol):
         tx_opener: Optional[object] = None,
     ) -> bool: ...
 
+    async def list_market_chronicles(
+        self,
+        *,
+        limit: int = 30,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]: ...
+
 
 @runtime_checkable
 class SkillBindingStorePort(Protocol):
