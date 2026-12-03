@@ -15,8 +15,9 @@ import { Search, Lightbulb, RefreshCw, BookOpen } from 'lucide-react';
 import { MemorySearchResultsView } from './memory/MemorySearchResultsView';
 import { MemoryLessonsView, MemoryPlaybooksView } from './memory/MemoryLessonsAndPlaybooksView';
 import { MemoryReflectionsView } from './memory/MemoryReflectionsView';
+import { AgentMemoriesTab, CoreMemoryLayersTab } from './memory/AgentMemoriesAndCoreLayersView';
 
-type ViewMode = 'all' | 'profitable' | 'losses' | 'whatif' | 'lessons' | 'playbooks';
+type ViewMode = 'all' | 'profitable' | 'losses' | 'whatif' | 'lessons' | 'playbooks' | 'agent_memories' | 'core_layers';
 
 export const MemoryBrowserPanel: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('all');
@@ -34,6 +35,10 @@ export const MemoryBrowserPanel: React.FC = () => {
   const [pendingRollback, setPendingRollback] = useState<{ symbol: string; hash?: string } | null>(null);
 
   const fetchMemory = useCallback(async () => {
+    if (viewMode === 'agent_memories' || viewMode === 'core_layers') {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (searchQuery.trim().length >= 2) {
@@ -142,6 +147,8 @@ export const MemoryBrowserPanel: React.FC = () => {
             <TypewriterButton size="sm" variant={viewMode === 'whatif' ? 'primary' : 'secondary'} onClick={() => { setViewMode('whatif'); clearSearch(); }}>WHAT-IFS</TypewriterButton>
             <TypewriterButton size="sm" variant={viewMode === 'lessons' ? 'primary' : 'secondary'} onClick={() => { setViewMode('lessons'); clearSearch(); }}><Lightbulb size={12} /> CANDIDATE LESSONS</TypewriterButton>
             <TypewriterButton size="sm" variant={viewMode === 'playbooks' ? 'primary' : 'secondary'} onClick={() => { setViewMode('playbooks'); clearSearch(); }}><BookOpen size={12} /> PLAYBOOK RULES</TypewriterButton>
+            <TypewriterButton size="sm" variant={viewMode === 'agent_memories' ? 'primary' : 'secondary'} onClick={() => { setViewMode('agent_memories'); clearSearch(); }}>PER-AGENT MEMORIES</TypewriterButton>
+            <TypewriterButton size="sm" variant={viewMode === 'core_layers' ? 'primary' : 'secondary'} onClick={() => { setViewMode('core_layers'); clearSearch(); }}>CORE LAYERS</TypewriterButton>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -170,7 +177,11 @@ export const MemoryBrowserPanel: React.FC = () => {
         </div>
       </Card>
 
-      {loading ? (
+      {viewMode === 'agent_memories' ? (
+        <AgentMemoriesTab />
+      ) : viewMode === 'core_layers' ? (
+        <CoreMemoryLayersTab />
+      ) : loading ? (
         <Card padding="36px" variant="gray">
           <div style={{ textAlign: 'center', color: 'var(--color-ink-soft)' }}>Retrieving memory records from long-term database...</div>
         </Card>

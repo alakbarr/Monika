@@ -8,8 +8,10 @@ import { fmt } from '../../lib/formatters';
 import { sounds } from '../../lib/soundEffects';
 import { Sparkles, Scissors, RefreshCw } from 'lucide-react';
 import { SkillCatalogTable, SkillActionModals } from './skills/SkillCatalogAndModals';
+import { SkillStudioTab } from './skills/SkillStudioTab';
 
 export const SkillManagerPanel: React.FC = () => {
+  const [activeSubMode, setActiveSubMode] = useState<'crystallized' | 'studio'>('crystallized');
   const [skills, setSkills] = useState<CrystallizedSkillItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [filterSymbol, setFilterSymbol] = useState<string>('ALL');
@@ -142,7 +144,28 @@ export const SkillManagerPanel: React.FC = () => {
             Skill Crystallizer &amp; Lifecycle Ledger
           </h2>
         </div>
+        <div style={{ display: 'flex', gap: '6px' }}>
+          <button
+            type="button"
+            onClick={() => setActiveSubMode('crystallized')}
+            className={activeSubMode === 'crystallized' ? 'editorial-btn editorial-btn-primary' : 'editorial-btn'}
+          >
+            CRYSTALLIZED LIFECYCLE
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubMode('studio')}
+            className={activeSubMode === 'studio' ? 'editorial-btn editorial-btn-primary' : 'editorial-btn'}
+          >
+            SKILL STUDIO &amp; CONSUMERS
+          </button>
+        </div>
       </div>
+
+      {activeSubMode === 'studio' ? (
+        <SkillStudioTab />
+      ) : (
+      <>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
         <Card variant="gray" style={{ padding: '12px' }}>
@@ -371,6 +394,8 @@ export const SkillManagerPanel: React.FC = () => {
         onConfirmDeprecate={handleConfirmDeprecate}
         onCancelDeprecate={() => setDeprecatingSkill(null)}
       />
+      </>
+      )}
     </div>
   );
 };

@@ -56,6 +56,10 @@ vi.mock('../components/panels/SkillManagerPanel', () => ({
   SkillManagerPanel: () => <div data-testid="mock-skills">Skills</div>,
 }));
 
+vi.mock('../components/panels/SubAgentsWorkspace', () => ({
+  SubAgentsWorkspace: () => <div data-testid="mock-subagents">SubAgents</div>,
+}));
+
 vi.mock('../components/panels/MacroBriefPanel', () => ({
   MacroBriefPanel: () => <div data-testid="mock-brief">Brief</div>,
 }));
@@ -263,6 +267,7 @@ describe('App & main.tsx', () => {
 
     const tabs: Array<[string, string]> = [
       ['sessions', 'mock-sessions'],
+      ['subagents', 'mock-subagents'],
       ['memories', 'mock-memory'],
       ['skills', 'mock-skills'],
       ['macro', 'mock-brief'],

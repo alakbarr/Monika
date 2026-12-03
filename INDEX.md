@@ -26,6 +26,7 @@
 - [`src/monika/core/telemetry/tracing`](#folder-srcmonikacoretelemetrytracing)
 - [`src/monika/core/validation`](#folder-srcmonikacorevalidation)
 - [`src/monika/domain`](#folder-srcmonikadomain)
+- [`src/monika/domain/agents`](#folder-srcmonikadomainagents)
 - [`src/monika/domain/entities`](#folder-srcmonikadomainentities)
 - [`src/monika/domain/execution`](#folder-srcmonikadomainexecution)
 - [`src/monika/domain/harness`](#folder-srcmonikadomainharness)
@@ -1736,6 +1737,27 @@
 
 #### `__init__.py` - *Monika Financial Domain Core.*
 - **Path**: [`src/monika/domain/__init__.py`](src/monika/domain/__init__.py)
+
+### Folder: `src/monika/domain/agents` <a id="folder-srcmonikadomainagents"></a>
+
+#### `__init__.py` - *Pure domain rules for Monika hierarchical multi-agent coordination.*
+- **Path**: [`src/monika/domain/agents/__init__.py`](src/monika/domain/agents/__init__.py)
+
+#### `hierarchy.py` - *Canonical Hierarchical Multi-Agent Topology & Communication Invariants.*
+- **Path**: [`src/monika/domain/agents/hierarchy.py`](src/monika/domain/agents/hierarchy.py)
+- **Classes**:
+  - `class HierarchyViolationError(ValueError)`: Raised when a cross-group or chain-of-command boundary is violated.
+  - `class FastReflexChatBlockedError(ValueError)`: Raised when free-form chat targets a sub-100ms FAST-REFLEX classifier role.
+  - `class AgentGroupSpec`: Immutable specification of an agent room in the Monika hierarchy.
+    - `members() -> tuple[str, ...]`
+- **Top-Level Functions**:
+  - `list_agent_groups() -> tuple[AgentGroupSpec, ...]`: Return all 8 canonical rooms (Orchestration + 7 Domain Groups).
+  - `get_group_spec(group_id: str) -> Optional[AgentGroupSpec]`: Look up a canonical room spec by group_id.
+  - `get_group_for_role(role: str) -> Optional[str]`: Return the domain group_id that owns a canonical role (None for chat/harness/utilities).
+  - `is_fast_reflex_role(role: str) -> bool`: Return True if role is one of the 5 sub-100ms FAST-REFLEX classifier roles.
+  - `is_valid_agent_id(agent_id: str) -> bool`: Return True if agent_id is 'monika' or a canonical task role (or known alias).
+  - `normalize_agent_id(agent_id: str) -> Optional[str]`: Normalize an agent identifier to 'monika' or its canonical task role; None if unknown.
+  - `validate_room_chat() -> tuple[AgentGroupSpec, str, str]`: Validate strict hierarchical routing for a room message.
 
 ### Folder: `src/monika/domain/entities` <a id="folder-srcmonikadomainentities"></a>
 
@@ -13139,6 +13161,58 @@
 - **Top-Level Functions**:
   - `run_acp_stdio() -> int`: Entrypoint for `monika acp` stdio JSON-RPC 2.0 server.
 
+#### `agent_interrupt_registry.py` - *Cooperative Interrupt Registry for Scheduled Lead Agent Pipelines.*
+- **Path**: [`src/monika/application/services/agent_interrupt_registry.py`](src/monika/application/services/agent_interrupt_registry.py)
+- **Classes**:
+  - `class CriticalExecutionLockedError(RuntimeError)`: Raised when an operator attempts to interrupt while active broker execution holds the critical lock.
+  - `class CooperativeInterruptError(RuntimeError)`: Raised at a pipeline stage boundary when a cooperative interrupt token is pending.
+    - `__init__(group_id: str, reason: str) -> None`
+  - `class InterruptToken`
+  - `class AgentInterruptRegistry`: Thread-safe cooperative interrupt & critical-execution lock registry.
+    - `__init__() -> None`
+    - `is_critical_execution_locked() -> bool`
+    - `critical_execution_guard(reason: str) -> Iterator[None]` - *Hard-lock out cooperative interrupts while active order execution runs.*
+    - `register_running_task(group_id: str, task: asyncio.Task[Any]) -> None`
+    - `unregister_running_task(group_id: str) -> None`
+    - `request_interrupt(group_id: str) -> InterruptToken` - *Issue a cooperative interrupt token unless active broker execution holds the critical lock.*
+    - `get_token(group_id: str) -> Optional[InterruptToken]`
+    - `is_interrupted(group_id: str) -> bool`
+    - `check_checkpoint(group_id: str) -> None` - *Call between LLM stages; consumes active interrupt token and raises CooperativeInterruptError.*
+    - `consume_interrupt(group_id: str) -> Optional[InterruptToken]`
+    - `async wait_for_running_task_release(group_id: str, timeout_seconds: float) -> bool` - *Await release of any registered pipeline task cleanly, preserving CancelledError semantics.*
+    - `status_snapshot() -> dict[str, Any]`
+    - `reset() -> None`
+- **Top-Level Functions**:
+  - `get_agent_interrupt_registry() -> AgentInterruptRegistry`: Return the process-wide cooperative interrupt registry.
+
+#### `agent_memory_service.py` - *Isolated Per-Agent Memory Service & Core Trading Memory Layers Reader.*
+- **Path**: [`src/monika/application/services/agent_memory_service.py`](src/monika/application/services/agent_memory_service.py)
+- **Classes**:
+  - `class AgentMemoryValidationError(ValueError)`: Raised when agent_id, key, or value violates memory isolation or security rules.
+  - `class AgentMemoryService`: Per-agent isolated memory CRUD, read-through prompt cache, legacy migration, and core layers.
+    - `clear_cache() -> None`
+    - `get_cached_memories(agent_id: str) -> list[dict[str, object]]`
+    - `format_agent_memory_notes(agent_id: str) -> str` - *Synchronously render cached per-agent memory notes for Block 3 user_message injection.*
+    - `async warm_cache() -> int` - *Hydrate all active per-agent memories into the synchronous read-through cache.*
+    - `require_valid_agent_id(agent_id: str) -> str`
+    - `async list_memories() -> list[dict[str, object]]`
+    - `async upsert_memory() -> dict[str, object]`
+    - `async update_memory() -> Optional[dict[str, object]]`
+    - `async delete_memory() -> bool`
+    - `async migrate_legacy_chat_memories_to_monika() -> int` - *Idempotently migrate legacy chat_memory_user / chat_memory_agent rows into agent_memories('monika').*
+    - `async get_core_memory_layers() -> Dict[str, Any]` - *Return Layer 0 TRADING_SOUL.md (read-only), Layer 1 MACRO_REALITY.md, and MarketChronicle entries.*
+
+#### `agent_room_service.py` - *Hierarchical Sub-Agent Rooms Service (Orchestration + 7 Domain Groups).*
+- **Path**: [`src/monika/application/services/agent_room_service.py`](src/monika/application/services/agent_room_service.py)
+- **Classes**:
+  - `class AgentRoomService`: Application service for Workspace 1 Sub-Agents hierarchy, rooms, reports, and interrupts.
+    - `async get_hierarchy_snapshot() -> Dict[str, Any]`
+    - `async list_group_messages() -> List[Dict[str, Any]]`
+    - `async list_group_reports() -> List[Dict[str, Any]]`
+    - `async record_pipeline_report() -> Dict[str, Any]` - *Auto-report hook called by scheduled Lead pipelines upon task completion.*
+    - `async send_room_chat() -> Dict[str, Any]` - *Validate strict hierarchy, persist inbound message, invoke isolated LLM turn, and persist reply.*
+    - `async interrupt_group() -> Dict[str, Any]` - *Issue cooperative interrupt token for a group unless critical broker execution is locked.*
+
 #### `agent_runtime_service.py`
 - **Path**: [`src/monika/application/services/agent_runtime_service.py`](src/monika/application/services/agent_runtime_service.py)
 - **Classes**:
@@ -13469,6 +13543,21 @@
     - `async delete_session() -> Dict[str, Any]`
     - `async list_tui_active_sessions() -> List[Dict[str, Any]]`
 
+#### `skill_workspace_service.py` - *Dynamic Skills CRUD & Per-Agent Consumer Bindings Service.*
+- **Path**: [`src/monika/application/services/skill_workspace_service.py`](src/monika/application/services/skill_workspace_service.py)
+- **Classes**:
+  - `class SkillWorkspaceError(ValueError)`: Domain error with explicit HTTP status mapping for Skill CRUD operations.
+    - `__init__(message: str) -> None`
+  - `class SkillWorkspaceService`: Facade combining SkillManager (runtime skills dir) with SkillConsumerBindings.
+    - `is_runtime_skill(slug: str) -> bool`
+    - `async hydrate_consumer_cache() -> int`
+    - `async list_skills_catalog() -> Dict[str, Any]`
+    - `async get_skill_detail() -> Dict[str, Any]`
+    - `async create_skill() -> Dict[str, Any]`
+    - `async update_skill() -> Dict[str, Any]`
+    - `async delete_skill() -> Dict[str, Any]`
+    - `async update_consumers() -> Dict[str, Any]`
+
 #### `system_status_service.py` - *System Status Application Service.*
 - **Path**: [`src/monika/application/services/system_status_service.py`](src/monika/application/services/system_status_service.py)
 - **Classes**:
@@ -13689,6 +13778,21 @@
 
 #### `__init__.py`
 - **Path**: [`src/monika/application/skills/__init__.py`](src/monika/application/skills/__init__.py)
+
+#### `consumer_cache.py` - *Thread-safe read-through cache for per-skill agent consumer bindings.*
+- **Path**: [`src/monika/application/skills/consumer_cache.py`](src/monika/application/skills/consumer_cache.py)
+- **Classes**:
+  - `class SkillConsumerCache`: In-memory read-through cache mapping skill slugs to bound canonical agent roles.
+    - `__init__() -> None`
+    - `hydrate(rows: Iterable[dict[str, object]]) -> None` - *Replace cache contents from persisted `skill_consumer_bindings` rows.*
+    - `set_consumers(skill_slug: str, agent_roles: Iterable[str]) -> list[str]`
+    - `remove_skill(skill_slug: str) -> None`
+    - `get_consumers(skill_slug: str) -> list[str]`
+    - `is_allowed_for_role(skill_slug: str, task_role: Optional[str]) -> bool` - *Return True if `skill_slug` is visible to `task_role`.*
+    - `snapshot() -> dict[str, list[str]]`
+    - `clear() -> None`
+- **Top-Level Functions**:
+  - `get_skill_consumer_cache() -> SkillConsumerCache`: Return the process-wide SkillConsumerCache singleton.
 
 #### `crystallized_registry.py` - *Pure filesystem lookup helpers for crystallized skills and deprecation status.*
 - **Path**: [`src/monika/application/skills/crystallized_registry.py`](src/monika/application/skills/crystallized_registry.py)
@@ -19468,6 +19572,16 @@
 #### `__init__.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/__init__.py`](src/monika/interfaces/dashboard/routes/__init__.py)
 
+#### `agents.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/agents.py`](src/monika/interfaces/dashboard/routes/agents.py)
+- **Top-Level Functions**:
+  - `async get_agents_hierarchy(request: Request, container: ServiceContainer) -> dict[str, Any]`: Return Orchestration + 7 Agent Groups enriched with configured models and interrupt status.
+  - `async get_agent_group_messages(group_id: str, request: Request, limit: int, ...) -> dict[str, Any]`: Retrieve chronological messages for an agent group room.
+  - `async get_agent_group_reports(group_id: str, request: Request, limit: int) -> dict[str, Any]`: Retrieve structured completion reports emitted by an agent group.
+  - `async post_agent_group_chat(group_id: str, payload: AgentGroupChatRequest, request: Request, ...) -> Any`: Send a hierarchical message inside an agent room (blocks cross-group and FAST-REFLEX free-form chat).
+  - `async post_agent_group_interrupt(group_id: str, request: Request, payload: Optional[AgentInterruptRequest]) -> Any`: Issue a cooperative stage-boundary interrupt for a group (HTTP 409 if active order execution is locked).
+  - `async websocket_agents_room(websocket: WebSocket) -> None`: Live WebSocket channel delivering agent room messages, reports, interrupts, and config updates.
+
 #### `backtest.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/backtest.py`](src/monika/interfaces/dashboard/routes/backtest.py)
 - **Classes**:
@@ -19828,6 +19942,21 @@
 
 #### `__init__.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/__init__.py`](src/monika/interfaces/dashboard/schemas/__init__.py)
+
+#### `agents.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/agents.py`](src/monika/interfaces/dashboard/schemas/agents.py)
+- **Classes**:
+  - `class AgentRoleMetaItem(BaseSchema)`
+  - `class AgentGroupItem(BaseSchema)`
+  - `class AgentHierarchyResponse(BaseSchema)`
+  - `class AgentGroupMessageItem(BaseSchema)`
+  - `class AgentGroupMessagesResponse(BaseSchema)`
+  - `class AgentTaskReportItem(BaseSchema)`
+  - `class AgentTaskReportsResponse(BaseSchema)`
+  - `class AgentGroupChatRequest(BaseSchema)`
+  - `class AgentGroupChatResponse(BaseSchema)`
+  - `class AgentInterruptRequest(BaseSchema)`
+  - `class AgentInterruptResponse(BaseSchema)`
 
 #### `benchmark.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/benchmark.py`](src/monika/interfaces/dashboard/schemas/benchmark.py)

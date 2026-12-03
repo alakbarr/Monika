@@ -1,6 +1,16 @@
-import { apiDel, apiGet, apiPost, apiPut, ensureLocalSessionToken } from './apiClient';
+import { apiDel, apiGet, apiPatch, apiPost, apiPut, ensureLocalSessionToken } from './apiClient';
 import { coreAndTradingApi } from './apiCore';
 import type {
+  AgentGroupChatRequest,
+  AgentGroupChatResponse,
+  AgentGroupMessagesResponse,
+  AgentHierarchyResponse,
+  AgentInterruptResponse,
+  AgentMemoriesResponse,
+  AgentMemoryMutationResponse,
+  AgentMemoryUpdateRequest,
+  AgentMemoryUpsertRequest,
+  AgentTaskReportsResponse,
   AggregatedSentimentResponse,
   BacktestRunDetailsResponse,
   BacktestRunsResponse,
@@ -24,8 +34,10 @@ import type {
   ClassifiedNewsItem,
   ConfigSettingsResponse,
   ConfigUpdateResponse,
+  CoreMemoryLayersResponse,
   CorrelationMatrixResponse,
   CrystallizedSkillsResponse,
+  CustomModelCreateRequest,
   CycleLineageResponse,
   CycleTraceSummaryResponse,
   DecisionDossierResponse,
@@ -38,6 +50,8 @@ import type {
   MarketCandlesResponse,
   MarketStructureResponse,
   MemorySearchResponse,
+  ModelCatalogMutationResponse,
+  ModelCatalogResponse,
   OrderLogItem,
   PlaybookHistoryEntry,
   PlaybookRollbackResponse,
@@ -53,12 +67,18 @@ import type {
   SSVPHealthResponse,
   SentimentCompositeResponse,
   SkillActionResponse,
+  SkillConsumersResponse,
+  SkillCreateRequest,
+  SkillDetailResponse,
   SkillStatsResponse,
+  SkillUpdateRequest,
   SkillsCatalogResponse,
   SlowLlmResponse,
   StrategyProfileSelectResponse,
   StrategyProfilesResponse,
   StrategyToggleResponse,
+  TaskRolePatchRequest,
+  TaskRoleUpdateResponse,
   TechnicalIndicatorsResponse,
   ToolLatenciesResponse,
   TraceSearchResponse,
@@ -254,4 +274,45 @@ export const api = {
   deleteChartConfigOverride: (symbol: string) => apiDel<ChartConfigDeleteResponse>(`/market/chart-config/${encodeURIComponent(symbol)}`),
   marketChartWorkspace: (symbol: string, timeframe?: string, count = 250) =>
     apiGet<ChartWorkspaceResponse>(`/market/chart-workspace/${encodeURIComponent(symbol)}?count=${count}${timeframe ? `&timeframe=${encodeURIComponent(timeframe)}` : ''}`),
+
+  // Workspace 1: Model Catalog & Live Task-Role Sync
+  configModels: () => apiGet<ModelCatalogResponse>('/config/models'),
+  upsertCustomModel: (payload: CustomModelCreateRequest) =>
+    apiPost<ModelCatalogMutationResponse>('/config/models', payload),
+  deleteCustomModel: (modelId: string) =>
+    apiDel<ModelCatalogMutationResponse>(`/config/models/${encodeURIComponent(modelId)}`),
+  patchTaskRole: (role: string, payload: TaskRolePatchRequest) =>
+    apiPatch<TaskRoleUpdateResponse>(`/config/task-roles/${encodeURIComponent(role)}`, payload),
+
+  // Workspace 1: Hierarchical Sub-Agents & Cooperative Interrupt
+  agentsHierarchy: () => apiGet<AgentHierarchyResponse>('/agents/hierarchy'),
+  agentGroupMessages: (groupId: string, limit = 100) =>
+    apiGet<AgentGroupMessagesResponse>(`/agents/groups/${encodeURIComponent(groupId)}/messages?limit=${limit}`),
+  agentGroupReports: (groupId: string, limit = 50) =>
+    apiGet<AgentTaskReportsResponse>(`/agents/groups/${encodeURIComponent(groupId)}/reports?limit=${limit}`),
+  sendAgentGroupChat: (groupId: string, payload: AgentGroupChatRequest) =>
+    apiPost<AgentGroupChatResponse>(`/agents/groups/${encodeURIComponent(groupId)}/chat`, payload),
+  interruptAgentGroup: (groupId: string, reason?: string) =>
+    apiPost<AgentInterruptResponse>(`/agents/groups/${encodeURIComponent(groupId)}/interrupt`, reason ? { reason } : {}),
+
+  // Workspace 1: Per-Agent Isolated Memories & Core Layers
+  memoryCoreLayers: (chronicleLimit = 30) =>
+    apiGet<CoreMemoryLayersResponse>(`/memory/core-layers?chronicle_limit=${chronicleLimit}`),
+  agentMemories: (agentId: string, includeInactive = false) =>
+    apiGet<AgentMemoriesResponse>(`/memory/agents/${encodeURIComponent(agentId)}?include_inactive=${includeInactive}`),
+  upsertAgentMemory: (agentId: string, payload: AgentMemoryUpsertRequest) =>
+    apiPost<AgentMemoryMutationResponse>(`/memory/agents/${encodeURIComponent(agentId)}`, payload),
+  updateAgentMemory: (agentId: string, memoryId: number, payload: AgentMemoryUpdateRequest) =>
+    apiPut<AgentMemoryMutationResponse>(`/memory/agents/${encodeURIComponent(agentId)}/${memoryId}`, payload),
+  deleteAgentMemory: (agentId: string, memoryId: number) =>
+    apiDel<AgentMemoryMutationResponse>(`/memory/agents/${encodeURIComponent(agentId)}/${memoryId}`),
+
+  // Workspace 1: Dynamic Skills CRUD & Consumers
+  skillDetail: (slug: string) => apiGet<SkillDetailResponse>(`/skills/${encodeURIComponent(slug)}`),
+  createSkill: (payload: SkillCreateRequest) => apiPost<SkillDetailResponse>('/skills', payload),
+  updateSkill: (slug: string, payload: SkillUpdateRequest) =>
+    apiPut<SkillDetailResponse>(`/skills/${encodeURIComponent(slug)}`, payload),
+  deleteSkill: (slug: string) => apiDel<SkillActionResponse>(`/skills/${encodeURIComponent(slug)}`),
+  updateSkillConsumers: (slug: string, agentRoles: string[]) =>
+    apiPut<SkillConsumersResponse>(`/skills/${encodeURIComponent(slug)}/consumers`, { agent_roles: agentRoles }),
 };

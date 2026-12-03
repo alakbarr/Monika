@@ -876,6 +876,9 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _dashboard_risk_approvals.py
 │       │   │   ├── acp_service.py
+│       │   │   ├── agent_interrupt_registry.py
+│       │   │   ├── agent_memory_service.py
+│       │   │   ├── agent_room_service.py
 │       │   │   ├── agent_runtime_service.py
 │       │   │   ├── backtest_service.py
 │       │   │   ├── benchmark_query_service.py
@@ -899,6 +902,7 @@ Monika/
 │       │   │   ├── portfolio_service.py
 │       │   │   ├── risk_control_service.py
 │       │   │   ├── session_history_service.py
+│       │   │   ├── skill_workspace_service.py
 │       │   │   ├── system_status_service.py
 │       │   │   ├── technical_indicator_service.py
 │       │   │   ├── telegram_command_service.py
@@ -911,6 +915,7 @@ Monika/
 │       │   │   └── webhook_signal_service.py
 │       │   ├── skills/
 │       │   │   ├── __init__.py
+│       │   │   ├── consumer_cache.py
 │       │   │   ├── crystallized_registry.py
 │       │   │   ├── instruction_loader.py
 │       │   │   ├── loader.py
@@ -1146,6 +1151,9 @@ Monika/
 │       │   ├── platform.py
 │       │   └── process_compat.py
 │       ├── domain/
+│       │   ├── agents/
+│       │   │   ├── __init__.py
+│       │   │   └── hierarchy.py
 │       │   ├── entities/
 │       │   │   ├── __init__.py
 │       │   │   ├── order.py
@@ -2191,6 +2199,7 @@ Monika/
 │       │   │   │   │   ├── logs.py
 │       │   │   │   │   └── terminal_pty.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── agents.py
 │       │   │   │   ├── backtest.py
 │       │   │   │   ├── benchmark.py
 │       │   │   │   ├── common.py
@@ -2212,6 +2221,7 @@ Monika/
 │       │   │   │   └── websocket.py
 │       │   │   ├── schemas/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── agents.py
 │       │   │   │   ├── benchmark.py
 │       │   │   │   ├── config.py
 │       │   │   │   ├── market.py
@@ -3347,6 +3357,7 @@ Monika/
 │   │   │   │   └── test_wall_clock.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
+│   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_order_flow_engine.py
 │   │   │   │   ├── test_performance_and_vectorization.py
 │   │   │   │   ├── test_portfolio_service.py
@@ -3925,6 +3936,7 @@ Monika/
 │   │   │   │   ├── test_dashboard_trading_routes_coverage.py
 │   │   │   │   ├── test_dashboard_ws_routes_coverage.py
 │   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
+│   │   │   │   ├── test_fase2b_routes.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
@@ -4215,4 +4227,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3740
+**Total Tracked Directories**: 445 | **Total Tracked Files**: 3751

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useAgentChatWs } from '../useAgentChatWs';
+import { RESUME_CHAT_SESSION_EVENT, requestResumeChatSession, useAgentChatWs } from '../useAgentChatWs';
 import { api, ApiError, clearStoredToken, setStoredToken } from '../../lib/api';
 
 class MockChatWebSocket {
@@ -666,5 +666,56 @@ describe('useAgentChatWs', () => {
     });
     expect(MockChatWebSocket.instances).toHaveLength(1);
     unmountSup();
+  });
+
+  it('syncs tierModels on live config_updated WS events and handles RESUME_CHAT_SESSION_EVENT', async () => {
+    setStoredToken('chat-sync-token', 'memory');
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'chat-sync-tkt' } as never);
+    const { result, unmount } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const ws = MockChatWebSocket.instances[0];
+    act(() => {
+      ws.onopen?.();
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'config_updated',
+          tier_models: { fast: 'fast-v2', medium: 'med-v2' },
+        }),
+      });
+    });
+    expect(result.current.tierModels).toEqual({ fast: 'fast-v2', medium: 'med-v2' });
+
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          type: 'config_updated',
+          data: { tier_models: { fast: 'fast-v3', deep: 'deep-v3' } },
+        }),
+      });
+      ws.onmessage?.({
+        data: JSON.stringify({ type: 'config_updated', data: {} }),
+      });
+    });
+    expect(result.current.tierModels).toEqual({ fast: 'fast-v3', deep: 'deep-v3' });
+
+    // Empty resume event is ignored; valid resume reconnects to target session_id
+    act(() => {
+      window.dispatchEvent(new CustomEvent(RESUME_CHAT_SESSION_EVENT, { detail: { sessionId: '  ' } }));
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(1);
+
+    act(() => {
+      requestResumeChatSession('dash:admin:resumed99');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.sessionId).toBe('dash:admin:resumed99');
+    expect(MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1].url).toContain(
+      'session_id=dash%3Aadmin%3Aresumed99',
+    );
+    unmount();
   });
 });

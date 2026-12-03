@@ -4,15 +4,21 @@ import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
 import type { ConversationSessionItem, ConversationMessageItem } from '../../types/openapi';
 import { Search, RefreshCw, Clock } from 'lucide-react';
+import { useDashboardStore } from '../../store/dashboardStore';
+import { requestResumeChatSession } from '../../hooks/useAgentChatWs';
 import { SessionTranscriptPane } from './sessions/SessionTranscriptPane';
 
 export const SessionBrowserPanel: React.FC = () => {
+  const { userRole, setActiveTab } = useDashboardStore();
+  const isAdmin = userRole === 'admin';
+  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+
   const [sessions, setSessions] = useState<ConversationSessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessageItem[]>([]);
   const [loadingSessions, setLoadingSessions] = useState<boolean>(false);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(false);
-  const [filterSource, setFilterSource] = useState<'all' | 'dashboard' | 'telegram'>('all');
+  const [filterSource, setFilterSource] = useState<'all' | 'dashboard' | 'telegram' | 'cli'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
@@ -73,12 +79,50 @@ export const SessionBrowserPanel: React.FC = () => {
     const q = searchQuery.toLowerCase();
     return (
       s.session_id.toLowerCase().includes(q) ||
+      Boolean(s.title && s.title.toLowerCase().includes(q)) ||
       (s.last_message && s.last_message.toLowerCase().includes(q))
     );
   });
 
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId);
   const formatTimestamp = (ts: string | null) => fmt.utc(ts);
+
+  const isCrossChannelOrAdminOnly = Boolean(
+    selectedSession &&
+      !isAdmin &&
+      (selectedSession.source !== 'dashboard' || selectedSession.session_id.startsWith('dash:admin:'))
+  );
+  const resumeBlockedReason = isCrossChannelOrAdminOnly
+    ? 'ADMIN ONLY · CROSS-CHANNEL'
+    : !isOperatorOrAdmin
+      ? 'OPERATOR+ REQUIRED'
+      : null;
+
+  const handleResumeChat = (sid: string) => {
+    requestResumeChatSession(sid);
+    setActiveTab('chat');
+  };
+
+  const handleRenameSession = async (sid: string, newTitle: string) => {
+    try {
+      setError(null);
+      await api.renameSession(sid, newTitle);
+      await fetchSessions();
+    } catch (err: unknown) {
+      setError(`Failed to rename session: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleDeleteSession = async (sid: string) => {
+    try {
+      setError(null);
+      await api.deleteSession(sid);
+      setSelectedSessionId(null);
+      await fetchSessions();
+    } catch (err: unknown) {
+      setError(`Failed to delete session: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: 'calc(100vh - 120px)' }}>
@@ -123,7 +167,7 @@ export const SessionBrowserPanel: React.FC = () => {
               gap: '2px',
             }}
           >
-            {(['all', 'dashboard', 'telegram'] as const).map((src) => (
+            {(['all', 'dashboard', 'telegram', 'cli'] as const).map((src) => (
               <button
                 key={src}
                 type="button"
@@ -307,7 +351,7 @@ export const SessionBrowserPanel: React.FC = () => {
                           fontFamily: 'var(--font-precision)',
                         }}
                       >
-                        {sess.session_id}
+                        {sess.title || sess.session_id}
                       </span>
                     </div>
 
@@ -380,6 +424,12 @@ export const SessionBrowserPanel: React.FC = () => {
           messages={messages}
           loadingMessages={loadingMessages}
           formatTimestamp={formatTimestamp}
+          canResume={!resumeBlockedReason}
+          resumeBlockedReason={resumeBlockedReason}
+          canMutate={isOperatorOrAdmin && !isCrossChannelOrAdminOnly}
+          onResumeChat={handleResumeChat}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
         />
       </div>
     </div>

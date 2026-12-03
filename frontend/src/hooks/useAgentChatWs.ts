@@ -25,6 +25,14 @@ const newMessageId = (): string => {
 };
 
 const SESSION_STORAGE_KEY = 'monika.agentChat.sessionId';
+export const RESUME_CHAT_SESSION_EVENT = 'monika:resume-chat-session';
+
+export function requestResumeChatSession(sessionId: string): void {
+  writeStoredSessionId(sessionId);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(RESUME_CHAT_SESSION_EVENT, { detail: { sessionId } }));
+  }
+}
 
 const readStoredSessionId = (): string | null => {
   try {
@@ -191,6 +199,19 @@ export function useAgentChatWs() {
               }
             }
             break;
+
+          case 'config_updated': {
+            const payload =
+              data.tier_models && typeof data.tier_models === 'object'
+                ? data.tier_models
+                : data.data?.tier_models && typeof data.data.tier_models === 'object'
+                  ? data.data.tier_models
+                  : null;
+            if (payload) {
+              setTierModels(payload);
+            }
+            break;
+          }
 
           case 'history':
             if (Array.isArray(data.messages) && data.messages.length > 0) {
@@ -440,11 +461,30 @@ export function useAgentChatWs() {
       }
     };
 
+    const handleResumeSession = (ev: Event) => {
+      const targetSid = (ev as CustomEvent<{ sessionId?: string }>).detail?.sessionId?.trim();
+      if (!targetSid) return;
+      clearTimeout(reconnectTimerRef.current);
+      if (pingTimerRef.current) clearInterval(pingTimerRef.current);
+      reconnectAttemptsRef.current = 0;
+      lastSeqRef.current = 0;
+      sessionIdRef.current = targetSid;
+      hydratedSessionRef.current = null;
+      setSessionId(targetSid);
+      writeStoredSessionId(targetSid);
+      setIsProcessing(false);
+      setActiveToolEvents([]);
+      setMessages([DEFAULT_WELCOME]);
+      void connect();
+    };
+
     window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
+    window.addEventListener(RESUME_CHAT_SESSION_EVENT, handleResumeSession);
     return () => {
       isMountedRef.current = false;
       connectGenRef.current += 1;
       window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
+      window.removeEventListener(RESUME_CHAT_SESSION_EVENT, handleResumeSession);
       clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
       cleanupWebSocket(socketRef.current);

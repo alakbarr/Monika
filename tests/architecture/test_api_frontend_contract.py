@@ -104,8 +104,8 @@ def get_backend_routes() -> Set[str]:
     """Extract all registered paths from FastAPI app routes."""
     paths: Set[str] = set()
     for route in extract_all_app_routes(app):
-        # Normalize path parameters to {param}
-        norm = re.sub(r"\{[a-zA-Z0-9_]+\}", "{param}", route.path).rstrip("/")
+        # Normalize path parameters (including Starlette converters like {id:path}) to {param}
+        norm = re.sub(r"\{[a-zA-Z0-9_]+(?::[^}]+)?\}", "{param}", route.path).rstrip("/")
         paths.add(norm)
     return paths
 
@@ -145,7 +145,7 @@ def test_frontend_routes_exist_on_backend():
     # Collect registered (methods, normalized_path)
     backend_routes: dict[str, set[str]] = {}
     for route in extract_all_app_routes(app):
-        norm = re.sub(r"\{[a-zA-Z0-9_]+\}", "{param}", route.path).rstrip("/")
+        norm = re.sub(r"\{[a-zA-Z0-9_]+(?::[^}]+)?\}", "{param}", route.path).rstrip("/")
         if norm not in backend_routes:
             backend_routes[norm] = set()
         backend_routes[norm].update(route.methods)

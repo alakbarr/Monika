@@ -70,6 +70,9 @@ const TerminalPanel = React.lazy(() =>
 const SessionBrowserPanel = React.lazy(() =>
   import('./components/panels/SessionBrowserPanel').then((m) => ({ default: m.SessionBrowserPanel }))
 );
+const SubAgentsWorkspace = React.lazy(() =>
+  import('./components/panels/SubAgentsWorkspace').then((m) => ({ default: m.SubAgentsWorkspace }))
+);
 
 const App: React.FC = () => {
   const { activeTab, setActiveTab, setTheme, brief, selectedSymbol, fetchAll, setAgentSheetOpen } =
@@ -214,6 +217,7 @@ const App: React.FC = () => {
               </div>
             )}
             {activeTab === 'sessions' && <SessionBrowserPanel />}
+            {activeTab === 'subagents' && <SubAgentsWorkspace />}
             {activeTab === 'memories' && <MemoryBrowserPanel />}
             {activeTab === 'skills' && <SkillManagerPanel />}
 

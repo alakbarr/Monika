@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from './apiClient';
+import { apiDel, apiGet, apiPatch, apiPost } from './apiClient';
 import type {
   ActionStatusResponse,
   ActivityLogItem,
@@ -24,6 +24,7 @@ import type {
   PositionItem,
   RiskOverrideResponse,
   RiskStateResponse,
+  SessionMutationResponse,
   SystemLogsResponse,
   TokenCyclesResponse,
   TokenPerTurnCostResponse,
@@ -77,10 +78,18 @@ export const coreAndTradingApi = {
   debateOutcomes: (limit = 20) => apiGet<DebateOutcomesResponse>(`/debate-outcomes?limit=${limit}`),
 
   authRole: () => apiGet<AuthRoleResponse>('/auth/role'),
-  sessions: (source?: string, limit = 50) =>
-    apiGet<ConversationSessionItem[]>(`/sessions?limit=${limit}${source ? `&source=${encodeURIComponent(source)}` : ''}`),
+  sessions: (source?: string, limit = 50, search?: string) => {
+    const sp = new URLSearchParams({ limit: String(limit) });
+    if (source) sp.set('source', source);
+    if (search) sp.set('search', search);
+    return apiGet<ConversationSessionItem[]>(`/sessions?${sp.toString()}`);
+  },
   sessionMessages: (sessionId: string, limit = 100) =>
     apiGet<ConversationMessageItem[]>(`/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`),
+  renameSession: (sessionId: string, title: string) =>
+    apiPatch<SessionMutationResponse>(`/sessions/${encodeURIComponent(sessionId)}`, { title }),
+  deleteSession: (sessionId: string) =>
+    apiDel<SessionMutationResponse>(`/sessions/${encodeURIComponent(sessionId)}`),
   systemLogs: (file?: string, level = 'INFO', limit = 200) => {
     const params = new URLSearchParams({ level, limit: String(limit) });
     if (file) params.set('file', file);
