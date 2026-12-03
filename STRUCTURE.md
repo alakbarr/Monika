@@ -3376,6 +3376,7 @@ Monika/
 │   │   │   │   ├── test_skills_and_continuous_learning.py
 │   │   │   │   ├── test_skills_core_full_coverage.py
 │   │   │   │   ├── test_skills_hub_loader_runtime_full_coverage.py
+│   │   │   │   ├── test_skills_lock_integrity_contract.py
 │   │   │   │   ├── test_trading_skill_linter.py
 │   │   │   │   ├── test_trading_skills_format.py
 │   │   │   │   └── test_unified_skills.py
@@ -4214,4 +4215,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3739
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3740
