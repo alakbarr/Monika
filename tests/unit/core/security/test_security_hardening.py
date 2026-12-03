@@ -334,3 +334,40 @@ def test_supply_chain_quarantine_wired_into_installer_loader_and_skills(tmp_path
     installed, reason, _ = hub.install_skill(str(skill_src), enforce_security=True)
     assert installed is False
     assert "quarantine" in reason.lower() or "typosquat" in reason.lower()
+
+
+def test_prompt_injection_scanner_two_tier_invisible_unicode_scoring() -> None:
+    """Verify benign typographic/emoji formatting passes cleanly while BiDi/Tag/flood payloads block."""
+    from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+    # Benign Telegram copy-paste / emoji variation selectors / soft hyphen / BOM (<50 chars) -> allowed & stripped
+    benign = (
+        "Analisa\u00ad XAUUSD\ufe0f \u200d🚀 "
+        + ("data\u200b market\u200c harian\ufeff " * 4)
+        + "apakah setup valid untuk long?"
+    )
+    res_benign = PromptInjectionScanner.scan(benign)
+    assert res_benign.is_safe is True
+    assert res_benign.threat_score < 0.70
+    assert "\u00ad" not in res_benign.sanitized_text
+    assert "\u200b" not in res_benign.sanitized_text
+    assert "\ufe0f" not in res_benign.sanitized_text
+    assert "\ufeff" not in res_benign.sanitized_text
+
+    # Benign emoji/soft-hyphen without ZWS/ZWNJ should not even emit 'invisible_unicode' pattern
+    emoji_only = "Setup bullish \U0001f4c8\ufe0f dengan konfirmasi\u00ad struktur H4\ufeff"
+    res_emoji = PromptInjectionScanner.scan(emoji_only)
+    assert res_emoji.is_safe is True
+    assert "invisible_unicode" not in res_emoji.detected_patterns
+
+    # Excessive benign-char flooding (>= 50 chars) -> blocked as stealth steganography
+    flood = "Analisa CPI " + ("\u200b" * 55) + "USD"
+    res_flood = PromptInjectionScanner.scan(flood)
+    assert res_flood.is_safe is False
+    assert "invisible_unicode" in res_flood.detected_patterns
+
+    # High-risk BiDi isolates / overrides (>= 6 chars) -> blocked
+    bidi_attack = "Harga \u2066\u202e\u2067\u202d\u2068\u202c manipulatif"
+    res_bidi = PromptInjectionScanner.scan(bidi_attack)
+    assert res_bidi.is_safe is False
+    assert "invisible_unicode" in res_bidi.detected_patterns

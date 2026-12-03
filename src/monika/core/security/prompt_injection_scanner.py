@@ -64,6 +64,13 @@ INVISIBLE_CHARS: set[int] = (
     | {0xFEFF, 0x00AD}  # BOM, Soft Hyphen
 )
 
+# Strictly high-risk invisible characters used for steganographic smuggling & BiDi spoofing
+HIGH_RISK_INVISIBLE_CHARS: set[int] = (
+    set(range(0xE0000, 0xE0080))  # Unicode Tags Block (hidden ASCII smuggling)
+    | set(range(0x202A, 0x202F))  # BiDi LRE, RLE, PDF, LRO, RLO
+    | set(range(0x2066, 0x206A))  # BiDi Isolates LRI, RLI, FSI, PDI
+)
+
 
 class PromptInjectionScanner:
     """Multi-layer adversarial injection, jailbreak, and financial manipulation detector."""
@@ -299,8 +306,18 @@ class PromptInjectionScanner:
                 else sum(1 for ch in bounded_total if ord(ch) in INVISIBLE_CHARS)
             )
             if invisible_count > 0:
-                total_threat += min(0.80, 0.40 + (0.05 * invisible_count))
-                detected.append("invisible_unicode")
+                high_risk_count = sum(1 for ch in bounded_total if ord(ch) in HIGH_RISK_INVISIBLE_CHARS)
+                benign_fmt_count = max(0, invisible_count - high_risk_count)
+                if high_risk_count > 0:
+                    total_threat += min(0.80, 0.40 + (0.05 * high_risk_count))
+                    detected.append("invisible_unicode")
+                elif benign_fmt_count >= 50:
+                    total_threat += min(0.80, 0.40 + (0.01 * (benign_fmt_count - 10)))
+                    detected.append("invisible_unicode")
+                else:
+                    total_threat += min(0.25, 0.10 + (0.01 * benign_fmt_count))
+                    if any(ord(ch) in (0x200B, 0x200C) for ch in bounded_total):
+                        detected.append("invisible_unicode")
 
             # Normalize unicode via NFKC and strip invisible chars to prevent homoglyph/tag evasion
             normalized = cls.sanitize_unicode(bounded_total)
