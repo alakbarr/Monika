@@ -77,8 +77,8 @@ class _RecordingExecutor:
 
 
 def test_role_ssot_aliases_and_min_answer_tokens() -> None:
-    """Verify 61-role SSoT bijection, caller aliases, and min_answer_tokens profiles."""
-    assert len(ALL_TASK_ROLES) == 61
+    """Verify 47-role SSoT bijection, caller aliases, and min_answer_tokens profiles."""
+    assert len(ALL_TASK_ROLES) == 47
 
     expected_aliases = (
         "output_verifier",
@@ -100,7 +100,7 @@ def test_role_ssot_aliases_and_min_answer_tokens() -> None:
         assert resolve_canonical_task_role(alias, warn=False) in canonical_set
 
     validated = validate_all_role_profiles()
-    assert len(validated) == 61
+    assert len(validated) == 47
 
     for role_name in ALL_TASK_ROLES:
         profile = get_role_capability_profile(role_name)
@@ -109,7 +109,7 @@ def test_role_ssot_aliases_and_min_answer_tokens() -> None:
     assert get_role_capability_profile("coding_agent").min_answer_tokens >= 2048
     assert get_role_capability_profile("deep_research").min_answer_tokens >= 2048
     assert get_role_capability_profile("stage2_per_asset_primary").min_answer_tokens >= 2048
-    assert get_role_capability_profile("decision_debate_evaluator").min_answer_tokens == 256
+    assert get_role_capability_profile("decision_chat_intent").min_answer_tokens == 256
 
 
 def test_profile_applicator_all_six_profiles_headroom() -> None:
@@ -121,7 +121,7 @@ def test_profile_applicator_all_six_profiles_headroom() -> None:
             {"gemini": True, "openrouter": True},
         )
         assert set(built.keys()) == set(ALL_TASK_ROLES)
-        assert built["summarizer"]["max_tokens"] == 2048
+        assert built["context_compaction"]["max_tokens"] >= 2048
         assert built["coding_agent"]["max_tokens"] == 16384
         assert built["deep_research"]["max_tokens"] == 16384
         report = validate_role_token_headroom({"llm": {"task_roles": built}})

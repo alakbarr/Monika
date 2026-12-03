@@ -340,9 +340,9 @@ def test_wave1_skills_runtime_filters_trading_for_cua_and_chat(tmp_path: Path) -
 
 
 def test_wave1_chat_agent_role_mapping_and_cli_interface() -> None:
-    assert ChatAgent.resolve_domain_task_role("trading") == "chat_interactive_balanced"
+    assert ChatAgent.resolve_domain_task_role("trading") == "chat_medium"
     assert ChatAgent.resolve_domain_task_role("deep_research") == "deep_research"
-    assert ChatAgent.resolve_domain_task_role("chat_interactive_pro") == "chat_interactive_pro"
+    assert ChatAgent.resolve_domain_task_role("chat_interactive_pro") == "deep_research"
     assert ChatAgent.resolve_domain_task_role("code_review") == "code_reviewer"
 
 
@@ -414,7 +414,7 @@ async def test_wave1_grounded_retry_preserves_language_and_domain(monkeypatch: p
             return {"reply": "EURUSD price is 1.0950 today.", "tool_calls_made": 0, "model_used": "test-med"}
         assert "in English" in user_message
         assert kwargs.get("domain_profile") == "trading"
-        assert kwargs.get("task_role") == "chat_interactive_balanced"
+        assert kwargs.get("task_role") == "chat_medium"
         return {"reply": "Verified EURUSD price: 1.0950", "tool_calls_made": 1, "model_used": "test-med"}
 
     agent._run_tier_medium = AsyncMock(side_effect=_fake_medium)

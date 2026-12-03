@@ -208,78 +208,33 @@ async def test_trade_reflection_padded_system_prompt_and_task_role():
 
 
 @pytest.mark.asyncio
-async def test_risk_debate_models_json_dumps_sort_keys():
-    """Verify conservative, aggressive, neutral, and portfolio manager serialize state with sorted keys."""
-    from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
-    from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
-    from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
-    from monika.application.analysis.debate.portfolio_manager import make_portfolio_decision
+async def test_risk_debate_deterministic_evaluation_and_portfolio_decision():
+    """Verify deterministic risk personas and portfolio decision remain fail-closed."""
+    from monika.application.analysis.debate.deterministic_risk import (
+        analyze_risk_aggressive,
+        analyze_risk_conservative,
+        analyze_risk_neutral,
+        make_portfolio_decision_deterministic,
+    )
 
     test_context = {
         "z_tail_risk": "low",
         "a_confluence": 10,
-        "m_drawdown": -0.5,
+        "confluence_score": 10,
+        "priced_in_score": 2,
+        "rr_ratio": 2.2,
+        "sl_beyond_structure": True,
+        "actual_risk_state": {"daily_pnl_pct": -0.5, "portfolio_heat_pct": 1.0, "open_positions_count": 1},
         "direction": "buy",
         "min_rr_ratio": 2.0,
     }
 
-    mock_client = MagicMock()
-    mock_client.generate_content = AsyncMock(
-        return_value=json.dumps(
-            {
-                "risk_profile_assessment": "Acceptable edge",
-                "recommended_multiplier": 1.0,
-                "veto_trade": False,
-                "approval": True,
-                "recommended_risk_multiplier": 1.0,
-                "reason": "Disciplined setup",
-            }
-        )
-    )
-
-    # 1. Conservative
-    await analyze_risk_conservative_llm(mock_client, "EURUSD", test_context)
-    call_kwargs = mock_client.generate_content.call_args.kwargs
-    msg = call_kwargs["user_message"]
-    pos_a = msg.find('"a_confluence"')
-    pos_m = msg.find('"m_drawdown"')
-    pos_z = msg.find('"z_tail_risk"')
-    assert pos_a < pos_m < pos_z, "Conservative LLM context must serialize with sort_keys=True"
-    assert call_kwargs.get("task_role") == "risk_gate_conservative"
-
-    # 2. Aggressive
-    await analyze_risk_aggressive_llm(mock_client, "EURUSD", test_context)
-    call_kwargs = mock_client.generate_content.call_args.kwargs
-    msg = call_kwargs["user_message"]
-    pos_a = msg.find('"a_confluence"')
-    pos_m = msg.find('"m_drawdown"')
-    pos_z = msg.find('"z_tail_risk"')
-    assert pos_a < pos_m < pos_z, "Aggressive LLM context must serialize with sort_keys=True"
-    assert call_kwargs.get("task_role") == "risk_gate_aggressive"
-
-    # 3. Neutral
-    await analyze_risk_neutral_llm(mock_client, "EURUSD", test_context)
-    call_kwargs = mock_client.generate_content.call_args.kwargs
-    msg = call_kwargs["user_message"]
-    pos_a = msg.find('"a_confluence"')
-    pos_m = msg.find('"m_drawdown"')
-    pos_z = msg.find('"z_tail_risk"')
-    assert pos_a < pos_m < pos_z, "Neutral LLM context must serialize with sort_keys=True"
-    assert call_kwargs.get("task_role") == "risk_gate_neutral"
-
-    # 4. Portfolio Manager
-    debate_states = {"z_debate": 1, "a_debate": 2}
-    risk_state = {"z_heat": 2.0, "a_heat": 1.0}
-    await make_portfolio_decision(mock_client, "EURUSD", debate_states, risk_state)
-    call_kwargs = mock_client.generate_content.call_args.kwargs
-    msg = call_kwargs["user_message"]
-    pos_da = msg.find('"a_debate"')
-    pos_dz = msg.find('"z_debate"')
-    assert pos_da < pos_dz, "Portfolio Manager debate states must serialize with sort_keys=True"
-    pos_sa = msg.find('"a_heat"')
-    pos_sz = msg.find('"z_heat"')
-    assert pos_sa < pos_sz, "Portfolio Manager risk state must serialize with sort_keys=True"
-    assert call_kwargs.get("task_role") == "portfolio_manager_per_trade"
+    cons = analyze_risk_conservative(test_context)
+    agg = analyze_risk_aggressive(test_context, min_rr_ratio=2.0)
+    neu = analyze_risk_neutral(test_context, min_rr_ratio=2.0)
+    pm = make_portfolio_decision_deterministic({"conservative": cons, "aggressive": agg, "neutral": neu})
+    assert isinstance(pm, dict)
+    assert "approval" in pm and "recommended_risk_multiplier" in pm
 
 
 @pytest.mark.asyncio
@@ -324,4 +279,4 @@ async def test_system_tools_risk_gate_padded_system_prompt():
     assert mock_runner.run_isolated.called
     call_kwargs = mock_runner.run_isolated.call_args.kwargs
     assert call_kwargs.get("system_prompt") == RISK_GATE_SYSTEM_PROMPT
-    assert call_kwargs.get("task_role") == "risk_gate"
+    assert call_kwargs.get("task_role") == "portfolio_synthesis"

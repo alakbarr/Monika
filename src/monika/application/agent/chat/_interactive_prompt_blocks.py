@@ -27,8 +27,9 @@ MONIKA_SELF_HELP_GUIDANCE: str = (
 
 def is_interactive_chat_role(task_role: Optional[str]) -> bool:
     """Return True for operator-facing interactive chat roles across all surfaces."""
-    role = str(task_role or "").strip().lower()
-    return role.startswith(("chat_telegram", "chat_interactive"))
+    from monika.core.config.role_profiles import is_interactive_chat_role as _is_chat_role
+
+    return _is_chat_role(task_role)
 
 
 def build_interactive_chat_role_directive(

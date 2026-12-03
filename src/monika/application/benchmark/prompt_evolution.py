@@ -36,9 +36,9 @@ class GEPALiteEvolver:
         if category == "deep_research":
             return "deep_research"
         if category == "chat_interactive":
-            return "chat_interactive"
+            return "chat_medium"
         if category == "chat_telegram":
-            return "chat_telegram"
+            return "chat_fast"
         if category == "debate_judge":
             return "debate_judge"
         return "stage1_fundamental"
@@ -180,10 +180,10 @@ class GEPALiteEvolver:
         if role_category != "trading" or "plan_architect" in comp:
             role_to_compile = {
                 "coding_agent": ("plan_architect" if "plan" in comp else "coding_agent", "coding"),
-                "devops": ("devops_operator", "devops"),
+                "devops": ("coding_agent", "devops"),
                 "deep_research": ("deep_research", "research"),
-                "chat_interactive": ("chat_interactive", "general"),
-                "chat_telegram": ("chat_telegram", "general"),
+                "chat_interactive": ("chat_medium", "general"),
+                "chat_telegram": ("chat_fast", "general"),
                 "debate_judge": ("debate_judge", "trading"),
             }.get(role_category, ("coding_agent", "coding"))
             try:

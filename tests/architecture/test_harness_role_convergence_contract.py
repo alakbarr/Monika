@@ -285,8 +285,9 @@ async def test_role_capability_scoped_deliverable_write_vs_cron_block(
     assert ROLE_CAPABILITY_PROFILES["report_synthesizer"].allow_deliverable_write is True
     assert ROLE_CAPABILITY_PROFILES["report_synthesizer"].allow_filesystem_write is False
     assert ROLE_CAPABILITY_PROFILES["deep_research_synthesizer"].allow_deliverable_write is True
-    assert ROLE_CAPABILITY_PROFILES["chat_interactive_balanced"].allow_deliverable_write is True
-    assert ROLE_CAPABILITY_PROFILES["chat_telegram"].allow_deliverable_write is False
+    assert ROLE_CAPABILITY_PROFILES["chat_medium"].allow_deliverable_write is True
+    assert ROLE_CAPABILITY_PROFILES["chat_deep"].allow_deliverable_write is True
+    assert ROLE_CAPABILITY_PROFILES["chat_fast"].allow_deliverable_write is False
     assert ROLE_CAPABILITY_PROFILES["stage2_per_asset_primary"].allow_deliverable_write is False
 
     monkeypatch.setenv("MONIKA_WRITE_SAFE_ROOT", str(tmp_path))
@@ -347,7 +348,7 @@ async def test_role_capability_scoped_deliverable_write_vs_cron_block(
         llm_client=MagicMock(),
         tool_executor=MagicMock(),
         domain_profile="chat",
-        task_role="chat_telegram",
+        task_role="chat_fast",
     )
     blocked_tg = await tg_loop._check_safety_fortress(
         call_id="c4",

@@ -4,7 +4,7 @@
 
 """
 Profile Applicator for Monika LLM Task Roles.
-Deterministic, multi-provider mapping for all 61 canonical task roles across 6 operational profiles:
+Deterministic, multi-provider mapping for all 47 canonical task roles across 6 operational profiles:
   1. high_analysis_high_freq: Analisis Tinggi — Frekuensi Tinggi
   2. high_analysis_low_freq:  Analisis Tinggi — Frekuensi Rendah
   3. simple_task_high_freq:   Tugas Sederhana — Frekuensi Tinggi
@@ -32,19 +32,12 @@ ALL_TASK_ROLES = [
     "debate_bear",
     "debate_bull",
     "debate_judge",
-    "risk_gate_conservative",
-    "risk_gate_aggressive",
-    "risk_gate_neutral",
-    "risk_gate",
-    "macro_analyst",
-    "sentiment_analyst",
-    "portfolio_manager_per_trade",
     "adversarial_check",
     "news_classification",
     "decision_news_realtime",
     "decision_trigger_validator",
     "decision_position_guard",
-    "decision_telegram_intent",
+    "decision_chat_intent",
     "decision_exit_prescreen",
     "news_classification_escalation",
     "news_classification_verifier",
@@ -58,22 +51,15 @@ ALL_TASK_ROLES = [
     "specialist_sentiment",
     "specialist_macro",
     "portfolio_synthesis",
-    "stage2_adjudicator",
     "trade_reflection",
     "macro_chronicle_curator",
-    "chat_telegram",
-    "chat_telegram_medium",
-    "chat_telegram_complex",
-    "chat_interactive_fast",
-    "chat_interactive_balanced",
-    "chat_interactive_reasoning",
-    "chat_interactive_pro",
+    "chat_fast",
+    "chat_medium",
+    "chat_deep",
     "deep_research",
     "context_compaction",
-    "summarizer",
     "report_synthesizer",
     "pattern_context_verifier",
-    "decision_debate_evaluator",
     "strategy_discovery",
     "voice_transcription",
     "coding_agent",
@@ -363,7 +349,6 @@ class ProfileApplicator:
             "stage1_escalation",
             "stage2_per_asset_primary",
             "stage2_per_asset_secondary",
-            "stage2_adjudicator",
             "debate_judge",
             "trade_reflection",
             "portfolio_synthesis",
@@ -373,8 +358,6 @@ class ProfileApplicator:
             "code_reviewer",
             "plan_architect",
             "report_synthesizer",
-            "chat_telegram_complex",
-            "macro_analyst",
         }
         ultra_heavy_roles = {
             "deep_research",
@@ -386,53 +369,41 @@ class ProfileApplicator:
         debater_roles = {
             "debate_bull",
             "debate_bear",
-            "sentiment_analyst",
             "specialist_technical",
             "specialist_sentiment",
             "specialist_macro",
             "adversarial_check",
-            "portfolio_manager_per_trade",
             "fundamental_verifier",
             "adjudication_verifier",
             "pattern_context_verifier",
             "repo_researcher",
             "cua_desktop_operator",
-            "risk_gate",
-            "risk_gate_conservative",
-            "risk_gate_aggressive",
-            "risk_gate_neutral",
         }
 
         decision_micro_roles = {
             "decision_news_realtime",
             "decision_trigger_validator",
             "decision_position_guard",
-            "decision_telegram_intent",
+            "decision_chat_intent",
             "decision_exit_prescreen",
-            "decision_debate_evaluator",
         }
 
         task_roles_config: dict[str, Any] = {}
 
         for role in ALL_TASK_ROLES:
-            if role == "chat_interactive_fast":
+            if role == "chat_fast":
                 p_mod = "gemini-3.5-flash-lite" if has_gemini else fast_primary
                 fb_mod = "gemini-3.1-flash-lite" if has_gemini else fast_fallback
                 tokens = 4096
                 temp = 0.2
-            elif role == "chat_interactive_balanced":
+            elif role == "chat_medium":
                 p_mod = "gemini-3.7-flash" if has_gemini else debater_primary
                 fb_mod = "gemini-3.6-flash" if has_gemini else debater_fallback
                 tokens = 4096
                 temp = 0.1
-            elif role == "chat_interactive_reasoning":
+            elif role == "chat_deep":
                 p_mod = "gemini-3.8-flash" if has_gemini else heavy_primary
                 fb_mod = "gemini-3.7-flash" if has_gemini else heavy_fallback
-                tokens = 8192
-                temp = 0.0
-            elif role == "chat_interactive_pro":
-                p_mod = "gemini-3.1-pro-preview" if has_gemini else heavy_primary
-                fb_mod = "gemini-3.8-flash" if has_gemini else heavy_fallback
                 tokens = 8192
                 temp = 0.0
             elif role == "voice_transcription":
@@ -464,10 +435,6 @@ class ProfileApplicator:
                     in {
                         "repo_researcher",
                         "cua_desktop_operator",
-                        "risk_gate",
-                        "risk_gate_conservative",
-                        "risk_gate_aggressive",
-                        "risk_gate_neutral",
                     }
                     else 4096
                 )
@@ -478,7 +445,7 @@ class ProfileApplicator:
                 tokens = 1024
                 temp = 0.0
             else:
-                # Fast / screening / chat roles (summarizer preserved at 2048)
+                # Fast / screening / utility roles
                 p_mod = fast_primary
                 fb_mod = fast_fallback
                 tokens = (
@@ -492,8 +459,6 @@ class ProfileApplicator:
                             "stage2_session_trigger",
                             "cot_precompute",
                             "macro_chronicle_curator",
-                            "chat_telegram",
-                            "chat_telegram_medium",
                         }
                         else 2048
                     )

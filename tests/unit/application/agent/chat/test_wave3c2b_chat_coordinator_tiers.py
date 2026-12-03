@@ -84,7 +84,7 @@ def _patch_ports(monkeypatch: pytest.MonkeyPatch, fake_runtime=None, fake_store=
 async def test_coordinator_and_verifier_full_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     rt, st, _ = _patch_ports(monkeypatch)
     assert coordinator.get_session() is not None
-    assert coordinator.get_client_for_task("chat_telegram") is not None
+    assert coordinator.get_client_for_task("chat_fast") is not None
 
     agent = coordinator.ChatAgent(
         settings={"paper_trading": {"enabled": True}, "llm": {"chat_sticky_model": True}},
@@ -96,7 +96,7 @@ async def test_coordinator_and_verifier_full_branches(monkeypatch: pytest.Monkey
     # Reset, domain role resolution, sticky tier escalation, interruption controls
     assert await agent.reset(hard_delete=True) == 1
     assert agent.resolve_domain_task_role("coding", plan_mode=True) == "plan_architect"
-    assert agent.resolve_domain_task_role("unknown_key") == "chat_interactive_balanced"
+    assert agent.resolve_domain_task_role("unknown_key") == "chat_medium"
     assert agent.get_domain_client("coding") is agent.get_domain_client("coding")
 
     agent._classify_query_complexity = AsyncMock(side_effect=["deep_research", "complex", "simple", "medium", "simple"])
@@ -594,8 +594,8 @@ async def test_prompt_builder_full_branches(monkeypatch: pytest.MonkeyPatch) -> 
     assert agent._resolve_domain_intent("klik mouse desktop") == ("cua", "cua_desktop_operator")
     assert agent._resolve_domain_intent("deploy docker") == ("devops", "coding_agent")
     assert agent._resolve_domain_intent("deep research ai") == ("research", "deep_research")
-    assert agent._resolve_domain_intent("eurusd") == ("trading", "chat_telegram")
-    assert agent._resolve_domain_intent("hello") == ("general", "chat_telegram")
+    assert agent._resolve_domain_intent("eurusd") == ("trading", "chat_fast")
+    assert agent._resolve_domain_intent("hello") == ("general", "chat_fast")
 
     # _augment_with_session_plan
     monkeypatch.setattr(

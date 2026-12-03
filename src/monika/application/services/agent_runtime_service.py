@@ -217,11 +217,11 @@ class AgentRuntimeFacade:
             user_text, explicit_domain=explicit_domain, plan_mode=plan_mode
         )
         if requested_tier == "tier_lite" and domain_profile in ("trading", "general"):
-            resolved_role = "chat_interactive_fast"
+            resolved_role = "chat_fast"
         elif requested_tier == "tier_deep" and domain_profile in ("trading", "general"):
-            resolved_role = "chat_interactive_reasoning"
+            resolved_role = "chat_deep"
         elif requested_tier == "tier_medium" and domain_profile in ("trading", "general"):
-            resolved_role = "chat_interactive_balanced"
+            resolved_role = "chat_medium"
         client = agent.get_domain_client(resolved_role, plan_mode=plan_mode)
         model_str = str(metadata.get("model") or getattr(client, "model", "") or "")
         prov_str = str(getattr(client, "provider_name", "") or "")

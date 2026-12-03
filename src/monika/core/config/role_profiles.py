@@ -17,10 +17,34 @@ from monika.core.config.profile_applicator import ALL_TASK_ROLES
 _logger = logging.getLogger("TradingAgent.RoleProfiles")
 
 # Strictly acyclic LEGACY -> CANONICAL role aliases. Canonical role names must NEVER appear as keys.
+# Ordering matters for normalize_task_roles_dict(): chat_interactive_* precede chat_telegram*
+# so interactive settings take precedence over legacy Telegram configs during migration.
 LEGACY_ROLE_ALIASES: Dict[str, str] = {
-    "conservative_risk": "risk_gate_conservative",
-    "aggressive_risk": "risk_gate_aggressive",
-    "neutral_risk": "risk_gate_neutral",
+    "chat_interactive_fast": "chat_fast",
+    "chat_interactive_balanced": "chat_medium",
+    "chat_interactive_reasoning": "chat_deep",
+    "chat_interactive_pro": "deep_research",
+    "chat_telegram": "chat_fast",
+    "chat_telegram_medium": "chat_medium",
+    "chat_telegram_complex": "chat_deep",
+    "chat_telegram_lite": "chat_fast",
+    "cron_assistant": "chat_medium",
+    "stage2_adjudicator": "stage2_per_asset_primary",
+    "stage2_synthesis": "stage2_per_asset_primary",
+    "macro_analyst": "specialist_macro",
+    "sentiment_analyst": "specialist_sentiment",
+    "summarizer": "context_compaction",
+    "risk_gate": "portfolio_synthesis",
+    "risk_gate_conservative": "portfolio_synthesis",
+    "risk_gate_aggressive": "portfolio_synthesis",
+    "risk_gate_neutral": "portfolio_synthesis",
+    "portfolio_manager_per_trade": "portfolio_synthesis",
+    "conservative_risk": "portfolio_synthesis",
+    "aggressive_risk": "portfolio_synthesis",
+    "neutral_risk": "portfolio_synthesis",
+    "portfolio_manager": "portfolio_synthesis",
+    "decision_telegram_intent": "decision_chat_intent",
+    "decision_debate_evaluator": "debate_judge",
     "reflection": "trade_reflection",
     "bear_analyst": "debate_bear",
     "bull_analyst": "debate_bull",
@@ -30,20 +54,16 @@ LEGACY_ROLE_ALIASES: Dict[str, str] = {
     "judge": "debate_judge",
     "macro_judge": "debate_judge",
     "debate_synthesizer": "debate_judge",
-    "stage2_synthesis": "stage2_adjudicator",
     "fundamental_stage": "stage1_fundamental",
     "per_asset_stage": "stage2_per_asset_primary",
-    "portfolio_manager": "portfolio_manager_per_trade",
     "chronicle_writer": "macro_chronicle_curator",
     "lesson_consolidator": "macro_chronicle_curator",
     "code_modification": "coding_agent",
     "self_improver": "coding_agent",
     "skill_crystallizer": "strategy_discovery",
-    "chat_telegram_lite": "chat_telegram",
     "output_verifier": "adjudication_verifier",
     "stage2_second_opinion": "stage2_per_asset_secondary",
     "eval_runner": "adjudication_verifier",
-    "cron_assistant": "chat_interactive_balanced",
     "devops_agent": "coding_agent",
     "jev_thinking_router": "stage1_shadow_check",
     "jev_confluence_gate": "stage2_prescreen",
@@ -51,9 +71,9 @@ LEGACY_ROLE_ALIASES: Dict[str, str] = {
     "jev_news_realtime": "decision_news_realtime",
     "jev_trigger_validator": "decision_trigger_validator",
     "jev_position_guard": "decision_position_guard",
-    "jev_telegram_intent": "decision_telegram_intent",
+    "jev_telegram_intent": "decision_chat_intent",
     "jev_exit_prescreen": "decision_exit_prescreen",
-    "jev_debate_evaluator": "decision_debate_evaluator",
+    "jev_debate_evaluator": "debate_judge",
     "moa_proposer": "specialist_macro",
     "moa_aggregator": "debate_judge",
     "subagent_macro": "specialist_macro",
@@ -127,7 +147,7 @@ class RoleCapabilityProfile:
 
 _ZERO_THINKING_SET = frozenset(
     {
-        "chat_interactive_fast",
+        "chat_fast",
         "news_classification",
         "news_classification_escalation",
         "news_classification_verifier",
@@ -138,11 +158,9 @@ _ZERO_THINKING_SET = frozenset(
         "decision_news_realtime",
         "decision_trigger_validator",
         "decision_position_guard",
-        "decision_telegram_intent",
+        "decision_chat_intent",
         "decision_exit_prescreen",
-        "decision_debate_evaluator",
         "pattern_context_verifier",
-        "summarizer",
         "context_compaction",
         "voice_transcription",
     }
@@ -179,15 +197,18 @@ _RESEARCH_ROLES = frozenset(
 
 _CHAT_ROLES = frozenset(
     {
-        "chat_telegram",
-        "chat_telegram_medium",
-        "chat_telegram_complex",
-        "chat_interactive_fast",
-        "chat_interactive_balanced",
-        "chat_interactive_reasoning",
-        "chat_interactive_pro",
+        "chat_fast",
+        "chat_medium",
+        "chat_deep",
     }
 )
+
+
+def is_interactive_chat_role(role_name: Optional[str]) -> bool:
+    """Return True if role_name (or its legacy alias) resolves to a canonical Monika chat role."""
+    resolved = resolve_canonical_task_role(str(role_name or ""), warn=False).lower()
+    return resolved in _CHAT_ROLES
+
 
 _UTILITY_MEDIA_ROLES = frozenset(
     {
@@ -197,7 +218,6 @@ _UTILITY_MEDIA_ROLES = frozenset(
 
 _MEMORY_INTERNAL_ROLES = frozenset(
     {
-        "summarizer",
         "context_compaction",
         "trade_reflection",
     }
@@ -208,9 +228,8 @@ _DECISION_MODEL_ROLES = frozenset(
         "decision_news_realtime",
         "decision_trigger_validator",
         "decision_position_guard",
-        "decision_telegram_intent",
+        "decision_chat_intent",
         "decision_exit_prescreen",
-        "decision_debate_evaluator",
     }
 )
 
@@ -238,9 +257,6 @@ _SUBAGENT_ROLES = frozenset(
         "debate_bear",
         "debate_bull",
         "debate_judge",
-        "risk_gate_conservative",
-        "risk_gate_aggressive",
-        "risk_gate_neutral",
         "adversarial_check",
     }
 )
@@ -322,11 +338,8 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         )
 
     if role_name in _CHAT_ROLES:
-        budget = (
-            0
-            if role_name in _ZERO_THINKING_SET
-            else (4096 if ("complex" in role_name or "reasoning" in role_name or "pro" in role_name) else 1024)
-        )
+        is_deep_chat = role_name == "chat_deep"
+        budget = 0 if role_name in _ZERO_THINKING_SET else (4096 if is_deep_chat else 1024)
         return RoleCapabilityProfile(
             role_name=role_name,
             domain_profile="chat",
@@ -356,17 +369,10 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             ),
             allow_broker_write=False,
             allow_filesystem_write=False,
-            allow_deliverable_write=role_name
-            in (
-                "chat_telegram_medium",
-                "chat_telegram_complex",
-                "chat_interactive_balanced",
-                "chat_interactive_reasoning",
-                "chat_interactive_pro",
-            ),
+            allow_deliverable_write=role_name in ("chat_medium", "chat_deep"),
             allow_cua=False,
             default_thinking_budget=budget,
-            max_turns=20 if ("complex" in role_name or "reasoning" in role_name or "pro" in role_name) else 12,
+            max_turns=20 if is_deep_chat else 12,
             max_turn_cost_usd=1.00,
             min_answer_tokens=2048 if budget >= 4096 else 1024,
         )
@@ -387,7 +393,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         )
 
     if role_name in _MEMORY_INTERNAL_ROLES:
-        if role_name in ("summarizer", "context_compaction"):
+        if role_name == "context_compaction":
             return RoleCapabilityProfile(
                 role_name=role_name,
                 domain_profile="subagent",
@@ -433,9 +439,6 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         elif role_name in ("debate_bull", "debate_bear", "debate_judge"):
             cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION", "WEB", "MULTI_AGENT")
             budget = 2048
-        elif role_name in ("risk_gate_conservative", "risk_gate_aggressive", "risk_gate_neutral"):
-            cats = ("CORE", "MACRO", "POSITION")
-            sub_max_turns = 8
         else:
             cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
         return RoleCapabilityProfile(
@@ -489,10 +492,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         "stage1_delta_revision": 1024,
         "stage2_session_trigger": 1024,
         "cot_precompute": 2048,
-        "sentiment_analyst": 2048,
-        "portfolio_manager_per_trade": 2048,
         "portfolio_synthesis": 2048,
-        "stage2_adjudicator": 2048,
         "trade_reflection": 2048,
     }
     budget = 0 if role_name in _ZERO_THINKING_SET else _trading_budget_overrides.get(role_name, 4096)
@@ -602,5 +602,5 @@ def validate_literal_task_roles_in_src(src_root: Optional[Path | str] = None) ->
 
 
 def validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]:
-    """Deprecated backward-compatible wrapper around `validate_all_role_profiles` (61 canonical roles)."""
+    """Deprecated backward-compatible wrapper around `validate_all_role_profiles` (47 canonical roles)."""
     return validate_all_role_profiles()

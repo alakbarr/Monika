@@ -476,10 +476,6 @@ def sync_facade_patches():
         "analyze_risk_aggressive",
         "analyze_risk_neutral",
         "make_portfolio_decision_deterministic",
-        "analyze_risk_conservative_llm",
-        "analyze_risk_aggressive_llm",
-        "analyze_risk_neutral_llm",
-        "make_portfolio_decision",
         "resolve_debate_timeout",
     ]
 

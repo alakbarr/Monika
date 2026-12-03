@@ -52,7 +52,7 @@ RISK_GATE_BASE_SYSTEM_PROMPT = (
 
 RISK_GATE_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_threshold(
     RISK_GATE_BASE_SYSTEM_PROMPT,
-    task_role="risk_gate",
+    task_role="portfolio_synthesis",
     force=True,
 )
 

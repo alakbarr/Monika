@@ -53,10 +53,12 @@ def _load_model_aliases() -> Dict[str, str]:
         task_roles = settings.get("llm", {}).get("task_roles", {})
 
         tier_candidates = {
-            "fast": ["chat_interactive_fast", "chat_fast", "chat_telegram", "stage1_shadow_check"],
-            "balanced": ["chat_interactive_balanced", "chat_balanced", "chat_telegram_medium"],
-            "reasoning": ["chat_interactive_reasoning", "chat_reasoning", "chat_telegram_complex", "deep_research"],
-            "pro": ["chat_interactive_pro", "chat_pro"],
+            "fast": ["chat_fast", "chat_interactive_fast", "chat_telegram", "stage1_shadow_check"],
+            "medium": ["chat_medium", "chat_interactive_balanced", "chat_telegram_medium"],
+            "balanced": ["chat_medium", "chat_interactive_balanced", "chat_telegram_medium"],
+            "deep": ["chat_deep", "chat_interactive_reasoning", "chat_telegram_complex", "deep_research"],
+            "reasoning": ["chat_deep", "chat_interactive_reasoning", "chat_telegram_complex", "deep_research"],
+            "pro": ["deep_research", "chat_deep", "chat_interactive_pro"],
         }
         for tier_name, role_list in tier_candidates.items():
             for role_name in role_list:

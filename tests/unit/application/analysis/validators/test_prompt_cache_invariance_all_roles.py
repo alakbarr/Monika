@@ -46,15 +46,14 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 # ------------------------------------------------------------------------------
 
 EXEMPT_ROLES = {
-    # Decision Model Reflex Roles (8 roles) — Sub-100ms non-caching by design
+    # Decision Model Reflex Roles (7 roles) — Sub-100ms non-caching by design
     "stage1_shadow_check",
     "pattern_context_verifier",
-    "decision_debate_evaluator",
     "decision_news_realtime",
     "decision_trigger_validator",
     "decision_position_guard",
     "decision_exit_prescreen",
-    "decision_telegram_intent",
+    "decision_chat_intent",
     # Audio Role (1 role) — Audio ingestion via Whisper Large v3
     "voice_transcription",
 }
@@ -70,17 +69,15 @@ class RoleSpec:
 
 
 CACHEABLE_ROLE_SPECS: Dict[str, RoleSpec] = {
-    # Subsystem G1: Macro (11 roles)
+    # Subsystem G1: Macro (9 roles)
     "stage1_fundamental": RoleSpec("stage1_fundamental", "G1_MACRO", "gemini", "gemini-4-argon", 21000),
     "stage1_escalation": RoleSpec("stage1_escalation", "G1_MACRO", "anthropic", "claude-opus-5.5", 4200),
     "stage1_delta_revision": RoleSpec("stage1_delta_revision", "G1_MACRO", "gemini", "gemini-3.5-flash-lite", 21000),
     "fundamental_verifier": RoleSpec("fundamental_verifier", "G1_MACRO", "gemini", "gemini-3.5-flash-lite", 21000),
-    "macro_analyst": RoleSpec("macro_analyst", "G1_MACRO", "gemini", "gemini-3.5-flash-lite", 21000),
     "deep_research": RoleSpec("deep_research", "G1_MACRO", "gemini", "gemini-4-argon", 21000),
     "strategy_discovery": RoleSpec("strategy_discovery", "G1_MACRO", "gemini", "gemini-3.5-flash-lite", 21000),
     "report_synthesizer": RoleSpec("report_synthesizer", "G1_MACRO", "gemini", "gemini-3.5-flash-lite", 21000),
     "context_compaction": RoleSpec("context_compaction", "G1_MACRO", "gemini", "gemini-3.5-flash-lite", 21000),
-    "summarizer": RoleSpec("summarizer", "G1_MACRO", "deepseek", "deepseek-v4.1-flash", 256),
     "macro_chronicle_curator": RoleSpec(
         "macro_chronicle_curator",
         "G1_MACRO",
@@ -111,7 +108,7 @@ CACHEABLE_ROLE_SPECS: Dict[str, RoleSpec] = {
         21000,
     ),
     "stage2_prescreen": RoleSpec("stage2_prescreen", "G2_ASSET", "gemini", "gemini-3.5-flash-lite", 21000),
-    # Subsystem G3: Specialist (4 roles)
+    # Subsystem G3: Specialist (3 roles)
     "specialist_technical": RoleSpec("specialist_technical", "G3_SPECIALIST", "minimax", "minimax-m3.1-flash", 2000),
     "specialist_sentiment": RoleSpec(
         "specialist_sentiment",
@@ -121,31 +118,12 @@ CACHEABLE_ROLE_SPECS: Dict[str, RoleSpec] = {
         21000,
     ),
     "specialist_macro": RoleSpec("specialist_macro", "G3_SPECIALIST", "gemini", "gemini-3.5-flash-lite", 21000),
-    "sentiment_analyst": RoleSpec("sentiment_analyst", "G3_SPECIALIST", "gemini", "gemini-3.5-flash-lite", 21000),
-    # Subsystem G4: Debate (5 roles)
+    # Subsystem G4: Debate (4 roles)
     "debate_bull": RoleSpec("debate_bull", "G4_DEBATE", "glm", "glm-5.3-flash", 2000),
     "debate_bear": RoleSpec("debate_bear", "G4_DEBATE", "glm", "glm-5.3-flash", 2000),
     "debate_judge": RoleSpec("debate_judge", "G4_DEBATE", "gemini", "gemini-3.8-flash", 21000),
-    "stage2_adjudicator": RoleSpec("stage2_adjudicator", "G4_DEBATE", "minimax", "minimax-m3.1-flash", 2000),
     "adjudication_verifier": RoleSpec("adjudication_verifier", "G4_DEBATE", "gemini", "gemini-3.5-flash-lite", 21000),
-    # Subsystem G5: Risk (8 roles)
-    "risk_gate_conservative": RoleSpec(
-        "risk_gate_conservative",
-        "G5_RISK",
-        "gemini",
-        "gemini-3.5-flash-lite",
-        21000,
-    ),
-    "risk_gate_aggressive": RoleSpec("risk_gate_aggressive", "G5_RISK", "gemini", "gemini-3.5-flash-lite", 21000),
-    "risk_gate_neutral": RoleSpec("risk_gate_neutral", "G5_RISK", "gemini", "gemini-3.5-flash-lite", 21000),
-    "risk_gate": RoleSpec("risk_gate", "G5_RISK", "gemini", "gemini-3.5-flash-lite", 21000),
-    "portfolio_manager_per_trade": RoleSpec(
-        "portfolio_manager_per_trade",
-        "G5_RISK",
-        "gemini",
-        "gemini-3.5-flash-lite",
-        21000,
-    ),
+    # Subsystem G5: Portfolio & Risk (3 roles)
     "portfolio_synthesis": RoleSpec("portfolio_synthesis", "G5_RISK", "minimax", "minimax-m3.1-flash", 2000),
     "adversarial_check": RoleSpec("adversarial_check", "G5_RISK", "gemini", "gemini-3.5-flash-lite", 21000),
     "trade_reflection": RoleSpec("trade_reflection", "G5_RISK", "minimax", "minimax-m3.1-flash", 2000),
@@ -171,20 +149,10 @@ CACHEABLE_ROLE_SPECS: Dict[str, RoleSpec] = {
     ),
     "news_digest_verifier": RoleSpec("news_digest_verifier", "G6_NEWS", "gemini", "gemini-3.5-flash-lite", 21000),
     "cot_precompute": RoleSpec("cot_precompute", "G6_NEWS", "glm", "glm-5.3-flash", 2000),
-    # Subsystem G8: Chat (7 roles)
-    "chat_telegram": RoleSpec("chat_telegram", "G8_CHAT", "gemini", "gemini-3.5-flash-lite", 21000),
-    "chat_telegram_medium": RoleSpec("chat_telegram_medium", "G8_CHAT", "minimax", "minimax-m3.1-flash", 2000),
-    "chat_telegram_complex": RoleSpec("chat_telegram_complex", "G8_CHAT", "minimax", "minimax-m3.1-flash", 2000),
-    "chat_interactive_fast": RoleSpec("chat_interactive_fast", "G8_CHAT", "gemini", "gemini-3.5-flash-lite", 21000),
-    "chat_interactive_balanced": RoleSpec("chat_interactive_balanced", "G8_CHAT", "glm", "glm-5.3-flash", 2000),
-    "chat_interactive_reasoning": RoleSpec(
-        "chat_interactive_reasoning",
-        "G8_CHAT",
-        "deepseek",
-        "deepseek-v4.1-flash-1017",
-        256,
-    ),
-    "chat_interactive_pro": RoleSpec("chat_interactive_pro", "G8_CHAT", "gemini", "gemini-4-argon", 21000),
+    # Subsystem G8: Unified Chat (3 roles)
+    "chat_fast": RoleSpec("chat_fast", "G8_CHAT", "gemini", "gemini-3.5-flash-lite", 21000),
+    "chat_medium": RoleSpec("chat_medium", "G8_CHAT", "glm", "glm-5.3-flash", 2000),
+    "chat_deep": RoleSpec("chat_deep", "G8_CHAT", "deepseek", "deepseek-v4.1-flash-1017", 256),
     # Subsystem G9: General-Purpose & Coding Harness (6 roles)
     "coding_agent": RoleSpec("coding_agent", "G9_HARNESS", "anthropic", "claude-sonnet-5", 2000),
     "code_reviewer": RoleSpec("code_reviewer", "G9_HARNESS", "anthropic", "claude-sonnet-5", 2000),
@@ -400,8 +368,8 @@ def simulate_role_prompt_construction(
         user_msg = json.dumps(asset_data, sort_keys=True)
         return sys_prompt, user_msg
 
-    # 5. DeepSeek / Special Models (Summarizer, Chat Reasoning)
-    if role in ("summarizer", "chat_interactive_reasoning"):
+    # 5. DeepSeek / Special Models (Chat Deep)
+    if role == "chat_deep":
         sys_prompt = (
             f"=== INVARIANT SYSTEM DIRECTIVE FOR {role.upper()} ===\n"
             f"Mandate: Perform rigorous, deterministic, objective quantitative reasoning and synthesis.\n"
@@ -430,13 +398,13 @@ def simulate_role_prompt_construction(
 
 
 def test_taxonomy_classification_and_completeness():
-    """Verify that all 61 task roles in Monika are partitioned into 52 cacheable and 9 exempt roles."""
+    """Verify that all 47 task roles in Monika are partitioned into 39 cacheable and 8 exempt roles."""
     all_roles_set = set(ALL_TASK_ROLES)
     cacheable_set = set(CACHEABLE_ROLE_SPECS.keys())
 
-    assert len(all_roles_set) == 61, f"Expected 61 roles, got {len(all_roles_set)}"
-    assert len(EXEMPT_ROLES) == 9, f"Expected 9 exempt roles, got {len(EXEMPT_ROLES)}"
-    assert len(cacheable_set) == 52, f"Expected 52 cacheable roles, got {len(cacheable_set)}"
+    assert len(all_roles_set) == 47, f"Expected 47 roles, got {len(all_roles_set)}"
+    assert len(EXEMPT_ROLES) == 8, f"Expected 8 exempt roles, got {len(EXEMPT_ROLES)}"
+    assert len(cacheable_set) == 39, f"Expected 39 cacheable roles, got {len(cacheable_set)}"
 
     # Partition check: No overlap and exhaustive union
     assert cacheable_set.isdisjoint(EXEMPT_ROLES), "Overlap between cacheable and exempt roles!"
@@ -543,7 +511,6 @@ def test_subsystem_g3_specialist_cross_symbol_prefix_invariance():
         "specialist_technical",
         "specialist_sentiment",
         "specialist_macro",
-        "sentiment_analyst",
     ]
     for spec_role in specialists:
         sys_eur, _ = simulate_role_prompt_construction(spec_role, "10:00", {"symbol": "EURUSD"})
@@ -597,10 +564,6 @@ def test_subsystem_g4_debate_segment_a_identical_across_bull_bear_judge():
 def test_subsystem_g5_risk_personas_and_portfolio_synthesis_id_cleanliness():
     """Verify Risk subsystem (G5) system prompts exceed threshold and synthesis is free of analysis IDs."""
     risk_roles = [
-        "risk_gate_conservative",
-        "risk_gate_aggressive",
-        "risk_gate_neutral",
-        "portfolio_manager_per_trade",
         "portfolio_synthesis",
         "adversarial_check",
         "trade_reflection",
@@ -696,10 +659,10 @@ async def test_subsystem_g8_chat_turn_0_invariance_and_snapshot_placement():
 
 
 def test_exempt_roles_explicitly_documented_and_non_caching():
-    """Verify that all 9 exempt roles are documented and confirmed non-caching by architectural design."""
-    assert len(EXEMPT_ROLES) == 9
-    # 8 Decision Model reflex roles
+    """Verify that all 8 exempt roles are documented and confirmed non-caching by architectural design."""
+    assert len(EXEMPT_ROLES) == 8
+    # 7 Decision Model / shadow / pattern reflex roles
     decision_roles = [r for r in EXEMPT_ROLES if r.startswith("decision_") or "shadow" in r or "pattern" in r]
-    assert len(decision_roles) == 8
+    assert len(decision_roles) == 7
     # 1 Audio role
     assert "voice_transcription" in EXEMPT_ROLES

@@ -47,10 +47,12 @@ def test_p2_64_role_ssot_bijection_and_partition() -> None:
     yaml_roles = set(cfg["llm"]["task_roles"].keys())
     canonical = set(ALL_TASK_ROLES)
 
-    assert len(ALL_TASK_ROLES) == 61
-    assert len(canonical) == 61, "Duplicate roles detected in ALL_TASK_ROLES"
+    assert len(ALL_TASK_ROLES) == 47
+    assert len(canonical) == 47, "Duplicate roles detected in ALL_TASK_ROLES"
     assert "adjudication_verifier" in canonical
-    assert "decision_debate_evaluator" in canonical
+    assert "decision_chat_intent" in canonical
+    assert "stage2_adjudicator" not in canonical
+    assert "decision_debate_evaluator" not in canonical
     for g9_role in (
         "coding_agent",
         "code_reviewer",
@@ -145,14 +147,13 @@ def test_p2_yaml_zero_starvation_and_zero_thinking_consistency() -> None:
                 assert str(val).lower() in ("none", "off"), f"{zero_role}.{slot} thinking={val} should be none"
 
     assert task_roles["news_digest_verifier"]["max_tokens"] >= 1024
-    for rg in ("risk_gate", "risk_gate_conservative", "risk_gate_aggressive", "risk_gate_neutral"):
-        assert task_roles[rg]["max_tokens"] >= 6144
+    assert task_roles["portfolio_synthesis"]["max_tokens"] >= 4096
 
 
 def test_p2_legacy_settings_backfills_new_canonical_roles() -> None:
     base_cfg = _load_example_settings()
     stale_cfg = deepcopy(base_cfg)
-    for role in ("adjudication_verifier", "decision_debate_evaluator", "coding_agent", "plan_architect"):
+    for role in ("adjudication_verifier", "decision_chat_intent", "coding_agent", "plan_architect"):
         stale_cfg["llm"]["task_roles"].pop(role, None)
 
     reloaded = load_settings(stale_cfg)
@@ -216,7 +217,7 @@ def test_p2_llm_factory_zero_thinking_and_startup_checker() -> None:
     assert warnings_list == []
 
     factory = LLMFactory(cfg)
-    for role in ("chat_interactive_fast", "summarizer"):
+    for role in ("chat_fast", "context_compaction"):
         client = factory.get_client_for_task(role)
         assert getattr(client, "thinking_budget", 0) == 0
     for role in ("adjudication_verifier", "news_digest_verifier"):

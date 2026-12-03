@@ -76,7 +76,7 @@ async def compress_agent_memory(session: Any, settings: Optional[dict] = None) -
         logger.info(f"Compressing {len(logs)} old logs across {len(grouped_logs)} categories...")
 
         resolved_settings = settings or {}
-        client = get_client_for_task("summarizer", resolved_settings)
+        client = get_client_for_task("context_compaction", resolved_settings)
         succeeded_ids: List[int] = []
         succeeded_categories: List[str] = []
 

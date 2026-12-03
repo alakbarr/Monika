@@ -347,37 +347,6 @@ class DebateOrchestrator:
         )
 
         decision_evaluation: Optional[dict[str, Any]] = None
-        try:
-            decision_eval_client = get_client_for_task("decision_debate_evaluator", self.settings)
-            classify_fn = getattr(decision_eval_client, "classify_json", None) if decision_eval_client else None
-            if callable(classify_fn):
-                from monika.core.primitives.decision_primitives import build_debate_evaluator_questions
-
-                decision_q = build_debate_evaluator_questions()
-                eval_prompt = (
-                    f"Symbol: {clean_symbol} | Initial Stance: {initial_decision} | "
-                    f"Regime: {original_context['market_regime']}\n"
-                    f"Bull Thesis: {b_thesis[:1000]}\n"
-                    f"Bear Dissent: {br_thesis[:1000]}"
-                )
-                call_res = classify_fn(
-                    prompt=eval_prompt,
-                    system_prompt=(
-                        "Evaluate specialist debate coherence, dominant stance, and analytical rigor "
-                        "between bull advocacy and bear dissent."
-                    ),
-                    schema=_DEBATE_EVAL_SCHEMA,
-                    decision_questions=decision_q,
-                    temperature=0.0,
-                )
-                raw_eval = await asyncio.wait_for(call_res, timeout=20.0) if inspect.isawaitable(call_res) else None
-                if isinstance(raw_eval, dict) and raw_eval:
-                    decision_evaluation = raw_eval
-                    original_context["decision_evaluation"] = decision_evaluation
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            logger.debug(f"[{clean_symbol}] Non-fatal decision_debate_evaluator skipped: {e}")
 
         executor = None
         if session is not None:

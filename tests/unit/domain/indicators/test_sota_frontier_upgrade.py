@@ -55,7 +55,7 @@ from monika.core.security.ssrf_guard import is_url_safe, validate_request_url, S
 from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
 from monika.application.agent.readonly_replay_cache import ReadOnlyReplayCache
 from monika.application.analysis.debate.blackboard import DebateBlackboard
-from monika.application.analysis.debate.portfolio_manager import evaluate_portfolio_impact
+from monika.application.analysis.debate.deterministic_risk import make_portfolio_decision_deterministic
 
 # 6. Backtest Run Card & Memory Lifecycle
 from monika.core.telemetry.run_card import BacktestRunCard as RunCard, CostAssumptions, QuantitativeMetrics
@@ -274,19 +274,16 @@ class TestCognitiveAndHarness:
         assert "1.0810" in summary
 
     @pytest.mark.asyncio
-    async def test_portfolio_manager_fail_closed(self):
-        class MockFailingClient:
-            async def generate_content(self, *args, **kwargs):
-                return "MALFORMED_NON_JSON_RESPONSE"
-
-        res = await evaluate_portfolio_impact(
-            client=MockFailingClient(),
-            proposal={"symbol": "XAUUSD", "direction": "buy", "lots": 1.0},
-            portfolio_state={},
+    async def test_portfolio_decision_deterministic_fail_closed(self):
+        res = make_portfolio_decision_deterministic(
+            {
+                "conservative": {"veto_trade": True, "recommended_multiplier": 0.0},
+                "aggressive": {"veto_trade": False, "recommended_multiplier": 1.0},
+                "neutral": {"veto_trade": False, "recommended_multiplier": 1.0},
+            }
         )
         assert res["approval"] is False
         assert res["recommended_risk_multiplier"] == 0.0
-        assert "fail-closed" in res["reason"].lower()
 
 
 class TestRunCardAndMemoryLifecycle:

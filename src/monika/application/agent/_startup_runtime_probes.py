@@ -395,7 +395,7 @@ def check_model_roles(checker: Any) -> Tuple[bool, List[str]]:
         "stage1_escalation",
         "stage2_per_asset_primary",
         "stage2_per_asset_secondary",
-        "chat_telegram",
+        "chat_fast",
         "stage2_prescreen",
         "debate_judge",
         "coding_agent",

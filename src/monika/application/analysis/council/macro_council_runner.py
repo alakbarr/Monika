@@ -169,14 +169,21 @@ class MacroCouncilRunner:
     def _resolve_role_timeout(self, task_role: str) -> float:
         if self._explicit_timeout_seconds is not None:
             return self._explicit_timeout_seconds
+        from monika.core.config.role_profiles import resolve_canonical_task_role
+        from monika.core.config.role_wall_clock import resolve_role_thinking_level
+
+        canonical_role = resolve_canonical_task_role(task_role, warn=False)
         llm_cfg = self.settings.get("llm")
-        role_cfg = llm_cfg.get("task_roles", {}).get(task_role) if isinstance(llm_cfg, Mapping) else None
+        task_roles = llm_cfg.get("task_roles", {}) if isinstance(llm_cfg, Mapping) else {}
+        role_cfg = (
+            task_roles.get(canonical_role) or task_roles.get(task_role) if isinstance(task_roles, Mapping) else None
+        )
         if isinstance(role_cfg, Mapping):
             for key in ("max_wall_clock_seconds", "per_model_timeout_seconds"):
                 raw_timeout = role_cfg.get(key)
                 if isinstance(raw_timeout, int | float) and not isinstance(raw_timeout, bool) and raw_timeout > 0:
                     return min(180.0, max(30.0, float(raw_timeout)))
-            thinking = str(role_cfg.get("thinking") or "").strip().lower()
+            thinking = resolve_role_thinking_level(role_cfg)
             if thinking == "xhigh":
                 return 180.0
             if thinking == "high":
@@ -274,7 +281,7 @@ class MacroCouncilRunner:
             spec_results[role] = payload
 
         adj_sys, adj_usr = build_adjudicator_prompt(grounding, stage1, spec_results)
-        adjudicator = await self._invoke_role_json("stage2_adjudicator", adj_sys, adj_usr, ADJUDICATOR_SCHEMA)
+        adjudicator = await self._invoke_role_json("stage2_per_asset_primary", adj_sys, adj_usr, ADJUDICATOR_SCHEMA)
         adj_ok, _, _, adj_reason = validate_zero_hallucination_payload(
             grounding, adjudicator, check_symbol_fields=True, check_scores=True
         )

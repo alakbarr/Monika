@@ -640,7 +640,13 @@ async def test_provider_and_fallback_wrapper_isolation_and_config_hygiene(monkey
     assert hasattr(wrapper, "_background_tasks")
 
     cfg = yaml.safe_load(Path("D:/monika/config/settings.example.yaml").read_text(encoding="utf-8"))
-    for role_name in ("risk_gate_conservative", "risk_gate_aggressive", "risk_gate_neutral", "risk_gate"):
+    for role_name in (
+        "decision_news_realtime",
+        "decision_trigger_validator",
+        "decision_position_guard",
+        "decision_chat_intent",
+        "decision_exit_prescreen",
+    ):
         assert cfg["llm"]["task_roles"][role_name].get("fallback_5") == "gemini-3.1-flash-lite"
 
 

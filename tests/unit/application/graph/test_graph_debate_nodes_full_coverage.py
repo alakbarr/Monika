@@ -913,7 +913,6 @@ def test_debate_judge_node_all_branches(monkeypatch: pytest.MonkeyPatch) -> None
 def test_risk_evaluator_and_round_robin_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     import monika.application.analysis.debate.deterministic_risk as det_mod
     import monika.application.analysis.debate.exact_decimal_math as edm_mod
-    import monika.application.analysis.debate.multi_persona_risk_llm as mpr_mod
     import monika.application.analysis.memory.decision_log as dl_mod
 
     store = _DebStore()
@@ -928,7 +927,7 @@ def test_risk_evaluator_and_round_robin_all_branches(monkeypatch: pytest.MonkeyP
     async def _run() -> None:
         async with re_mod.get_session():
             pass
-        assert re_mod.get_client_for_task("risk_gate_conservative") is None
+        assert re_mod.get_client_for_task("portfolio_synthesis") is None
         res_e = await re_mod.risk_evaluator_node({"actionable_trades": []})
         assert res_e["actionable_trades"] == []
         res_pre = await re_mod.risk_evaluator_node(
@@ -1012,26 +1011,13 @@ def test_risk_evaluator_and_round_robin_all_branches(monkeypatch: pytest.MonkeyP
         )
         assert len(res_det["actionable_trades"]) == 3
 
-        async def _llm_cons(c, s, ctx):
-            return {"veto_trade": True}
+        monkeypatch.setattr(
+            re_mod,
+            "make_portfolio_decision_deterministic",
+            lambda rd: {"approval": False, "recommended_risk_multiplier": 0.0, "reason": "rejected"},
+        )
 
-        async def _llm_agg(c, s, ctx):
-            return {"veto_trade": True}
-
-        async def _llm_neu(c, s, ctx):
-            return {"veto_trade": True}
-
-        async def _llm_pm(c, s, rd, ars):
-            if s == "NONE_PM":
-                return {}
-            return {"approval": False, "reason": "rejected"}
-
-        monkeypatch.setattr(re_mod, "analyze_risk_conservative_llm", _llm_cons)
-        monkeypatch.setattr(re_mod, "analyze_risk_aggressive_llm", _llm_agg)
-        monkeypatch.setattr(re_mod, "analyze_risk_neutral_llm", _llm_neu)
-        monkeypatch.setattr(re_mod, "make_portfolio_decision", _llm_pm)
-
-        res_llm_rej = await re_mod.risk_evaluator_node(
+        res_det_rej = await re_mod.risk_evaluator_node(
             {"actionable_trades": [("EURUSD", {"analysis_id": 1}), ("GBPUSD", {"analysis_id": 2})]},
             config={
                 "configurable": {
@@ -1039,13 +1025,13 @@ def test_risk_evaluator_and_round_robin_all_branches(monkeypatch: pytest.MonkeyP
                 }
             },
         )
-        assert res_llm_rej["actionable_trades"] == []
+        assert res_det_rej["actionable_trades"] == []
 
         async def _raise_ana(*a, **k):
             raise RuntimeError("boom")
 
         monkeypatch.setattr(re_mod, "_verify_sl_beyond_structure", _raise_ana)
-        res_llm_err = await re_mod.risk_evaluator_node(
+        res_det_err = await re_mod.risk_evaluator_node(
             {"actionable_trades": [("EURUSD", {"analysis_id": 1})]},
             config={
                 "configurable": {
@@ -1053,12 +1039,12 @@ def test_risk_evaluator_and_round_robin_all_branches(monkeypatch: pytest.MonkeyP
                 }
             },
         )
-        assert res_llm_err["actionable_trades"] == []
+        assert res_det_err["actionable_trades"] == []
 
         # Round-robin nodes
         async with rr_mod.get_session():
             pass
-        assert rr_mod.get_client_for_task("risk_gate_conservative") is None
+        assert rr_mod.get_client_for_task("portfolio_synthesis") is None
         for rfn in (
             rr_mod.conservative_risk_node,
             rr_mod.aggressive_risk_node,
@@ -1094,55 +1080,31 @@ def test_risk_evaluator_and_round_robin_all_branches(monkeypatch: pytest.MonkeyP
         pj_ok = await rr_mod.portfolio_judge_node(st_rr)
         assert [s for s, _ in pj_ok["actionable_trades"]] == ["EURUSD", "ZERO_SL", "NO_PX"]
 
-        async def _batch_non_dict(c, s, ctx):
-            return "batch_scalar"
-
-        async def _batch_full(c, s, ctx):
-            return {"conservative": {"c": 1}, "aggressive": {"a": 1}, "neutral": {"n": 1}}
-
-        async def _batch_err(c, s, ctx):
-            raise RuntimeError("batch err")
-
-        monkeypatch.setattr(mpr_mod, "analyze_risk_multi_persona_llm", _batch_full)
-        sched_llm = SimpleNamespace(settings={"agent_architecture": {"deterministic_risk_gate": False}})
-        st_batch = await rr_mod.conservative_risk_node(
+        sched_legacy = SimpleNamespace(settings={"agent_architecture": {"deterministic_risk_gate": False}})
+        st_legacy = await rr_mod.conservative_risk_node(
             {
                 "actionable_trades": [("EURUSD", {"analysis_id": 1})],
                 "_cached_actual_risk_state": {"daily_pnl_pct": 0.0},
             },
-            config={"configurable": {"scheduler": sched_llm}},
+            config={"configurable": {"scheduler": sched_legacy}},
         )
+        assert "EURUSD" in st_legacy["risk_debate_states"]
         await rr_mod.aggressive_risk_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1})], **st_batch},
-            config={"configurable": {"scheduler": sched_llm}},
+            {"actionable_trades": [("EURUSD", {"analysis_id": 1}), ("MISS", {"analysis_id": 999})], **st_legacy},
+            config={"configurable": {"scheduler": sched_legacy}},
         )
         await rr_mod.neutral_risk_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1})], **st_batch},
-            config={"configurable": {"scheduler": sched_llm}},
+            {"actionable_trades": [("EURUSD", {"analysis_id": 1}), ("MISS", {"analysis_id": 999})], **st_legacy},
+            config={"configurable": {"scheduler": sched_legacy}},
         )
-
-        monkeypatch.setattr(mpr_mod, "analyze_risk_multi_persona_llm", _batch_non_dict)
-        await rr_mod.conservative_risk_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1})]}, config={"configurable": {"scheduler": sched_llm}}
-        )
-        monkeypatch.setattr(mpr_mod, "analyze_risk_multi_persona_llm", _batch_err)
-        monkeypatch.setattr(rr_mod, "analyze_risk_conservative_llm", _llm_cons)
-        monkeypatch.setattr(rr_mod, "analyze_risk_aggressive_llm", _llm_agg)
-        monkeypatch.setattr(rr_mod, "analyze_risk_neutral_llm", _llm_neu)
-        monkeypatch.setattr(rr_mod, "make_portfolio_decision", _llm_pm)
-        await rr_mod.conservative_risk_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1})]}, config={"configurable": {"scheduler": sched_llm}}
-        )
-        await rr_mod.aggressive_risk_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1}), ("MISS", {"analysis_id": 999})]},
-            config={"configurable": {"scheduler": sched_llm}},
-        )
-        await rr_mod.neutral_risk_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1}), ("MISS", {"analysis_id": 999})]},
-            config={"configurable": {"scheduler": sched_llm}},
+        monkeypatch.setattr(
+            rr_mod,
+            "make_portfolio_decision_deterministic",
+            lambda rd: {"approval": False, "recommended_risk_multiplier": 0.0, "reason": "rejected"},
         )
         pj_rej = await rr_mod.portfolio_judge_node(
-            {"actionable_trades": [("EURUSD", {"analysis_id": 1})]}, config={"configurable": {"scheduler": sched_llm}}
+            {"actionable_trades": [("EURUSD", {"analysis_id": 1})]},
+            config={"configurable": {"scheduler": sched_legacy}},
         )
         assert pj_rej["actionable_trades"] == []
 
@@ -1242,7 +1204,6 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
             "debate_bull": SimpleNamespace(m=1),
             "debate_bear": SimpleNamespace(m=2),
             "debate_judge": SimpleNamespace(m=3),
-            "decision_debate_evaluator": _JevCli(),
         }
 
         async def _o_bull(**kwargs: Any):
@@ -1281,7 +1242,7 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
             },
             session=store,
         )
-        assert r_full["decision"] == "BUY" and r_full["decision_evaluation"]["consensus_reached"] is True
+        assert r_full["decision"] == "BUY" and r_full["decision_evaluation"] is None
 
         # Round 1 invalid strength/severity float WITH valid current_price=1.10 -> 242-243, 249-250
         # AND WITHOUT current_price/ref_sheet -> 263-264, 267-268! Also JEV empty {} (374->382) & JEV absent (353->382)
@@ -1299,20 +1260,12 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
         monkeypatch.setattr(sub_mod, "generate_bull_rebuttal", _err_reb)
         monkeypatch.setattr(sub_mod, "generate_bear_rebuttal", _err_reb)
         monkeypatch.setattr(te_mod, "ToolExecutor", lambda s, cfg: (_ for _ in ()).throw(RuntimeError("te err")))
-        runtime.clients["decision_debate_evaluator"] = SimpleNamespace(
-            classify_json=lambda **k: asyncio.sleep(0, result={})
-        )
         store.fail_methods.add("add_debate_transcript")
         orch2 = sub_mod.DebateOrchestrator(settings={"agent_architecture": {"debate_rounds": 2}})
         r_bad_r1 = await orch2.run_symbol_debate("GBPUSD", {"current_price": 1.10}, session=store)
         assert r_bad_r1["decision"] == "BUY"
 
-        runtime.clients.pop("decision_debate_evaluator", None)
         await orch2.run_symbol_debate("GBPUSD", {"current_price": "bad"}, session=None)
-
-        runtime.clients["decision_debate_evaluator"] = SimpleNamespace(
-            classify_json=lambda **k: (_ for _ in ()).throw(RuntimeError("jev"))
-        )
 
         # Grounded round 1 -> divergence > 0.40 -> round 2 exceptions
         async def _high_b(**kwargs: Any):
@@ -1340,14 +1293,6 @@ def test_debate_subgraph_and_orchestrator_all_branches(monkeypatch: pytest.Monke
         monkeypatch.setattr(sub_mod, "generate_bull_rebuttal", _pe_reb)
         monkeypatch.setattr(sub_mod, "generate_bear_rebuttal", _ok_gr_reb)
         await orch2.run_symbol_debate("GBPUSD", {"current_price": 1.10}, session=None)
-
-        class _CancJev:
-            def classify_json(self, **kwargs: Any):
-                raise asyncio.CancelledError()
-
-        runtime.clients["decision_debate_evaluator"] = _CancJev()
-        with pytest.raises(asyncio.CancelledError):
-            await orch2.run_symbol_debate("GBPUSD", {"decision": "WAIT"})
 
     asyncio.run(_run_orch())
 

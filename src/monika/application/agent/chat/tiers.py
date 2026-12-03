@@ -383,7 +383,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
     ) -> dict:
         """Lite tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
         client = self._client_lite
-        resolved_role = task_role or "chat_telegram"
+        resolved_role = task_role or "chat_fast"
         selected_tools = self._select_tools_for_turn(
             str(message),
             domain_profile=domain_profile,
@@ -450,7 +450,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         session: Optional[Any] = None,
     ) -> dict:
         """Medium tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
-        resolved_role = task_role or "chat_telegram_medium"
+        resolved_role = task_role or "chat_medium"
         client = (
             self.get_domain_client(resolved_role)
             if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
@@ -491,7 +491,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         session: Optional[Any] = None,
     ) -> dict:
         """Deep tier path using dynamic routed tools (<=16), domain isolation, and UnifiedAgentLoop."""
-        resolved_role = task_role or "chat_telegram_complex"
+        resolved_role = task_role or "chat_deep"
         if domain_profile == "trading":
             system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
         client = (
@@ -664,7 +664,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Run tier_lite through UnifiedAgentLoop; yields streaming tokens."""
-        resolved_role = task_role or "chat_telegram"
+        resolved_role = task_role or "chat_fast"
         async for chunk in self._run_client_stream(
             self._client_lite,
             self._run_tier_lite,
@@ -692,7 +692,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Run tier_medium through UnifiedAgentLoop; yields streaming tokens."""
-        resolved_role = task_role or "chat_telegram_medium"
+        resolved_role = task_role or "chat_medium"
         client = (
             self.get_domain_client(resolved_role)
             if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
@@ -725,7 +725,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         session: Optional[Any] = None,
     ) -> AsyncGenerator[str, None]:
         """Run tier_deep through UnifiedAgentLoop; yields streaming tokens."""
-        resolved_role = task_role or "chat_telegram_complex"
+        resolved_role = task_role or "chat_deep"
         if domain_profile == "trading":
             system_prompt = self._inject_macro_playbooks(system_prompt, user_query=str(message))
         client = (

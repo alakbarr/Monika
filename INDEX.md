@@ -570,10 +570,11 @@
   - `resolve_benchmark_tier_name(tier: Optional[str]) -> Optional[str]`: Resolve deprecated benchmark tier names (e.g. 'system_one') to canonical names.
   - `normalize_task_roles_dict(task_roles: Dict[str, object]) -> List[str]`: Translate deprecated task_role keys inside a task_roles mapping to canonical names.
   - `resolve_canonical_task_role(role_name: str) -> str`: Resolve legacy task_role aliases to their canonical name, emitting a deprecation warning.
+  - `is_interactive_chat_role(role_name: Optional[str]) -> bool`: Return True if role_name (or its legacy alias) resolves to a canonical Monika chat role.
   - `get_role_capability_profile(role_name: str) -> RoleCapabilityProfile`: Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading.
   - `validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all canonical task roles, zero broker write authority, and strictly acyclic legacy aliases.
   - `validate_literal_task_roles_in_src(src_root: Optional[Path | str]) -> List[Tuple[str, int, str, str]]`: AST-scan production source files under `src/monika/` for literal task role strings passed to
-  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (61 canonical roles).
+  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (47 canonical roles).
 
 #### `role_wall_clock.py` - *Single source of truth for domain and task-role wall-clock / cost budgets.*
 - **Path**: [`src/monika/core/config/role_wall_clock.py`](src/monika/core/config/role_wall_clock.py)
@@ -7625,11 +7626,6 @@
 - **Top-Level Functions**:
   - `async validate_and_apply_judge_adjustments(session: Any, ana: Any, verdict: dict, ...) -> tuple[bool, str]`: Re-validasi SL/TP/entry hasil adjustment Investment Judge terhadap aturan
 
-#### `aggressive_risk_llm.py`
-- **Path**: [`src/monika/application/analysis/debate/aggressive_risk_llm.py`](src/monika/application/analysis/debate/aggressive_risk_llm.py)
-- **Top-Level Functions**:
-  - `async analyze_risk_aggressive_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict`
-
 #### `bear_analyst.py`
 - **Path**: [`src/monika/application/analysis/debate/bear_analyst.py`](src/monika/application/analysis/debate/bear_analyst.py)
 - **Top-Level Functions**:
@@ -7653,11 +7649,6 @@
 - **Top-Level Functions**:
   - `async generate_bull_advocacy(client: BaseLLMClient, symbol: str, original_context: dict, ...) -> dict`
   - `async generate_bull_rebuttal(client: BaseLLMClient, symbol: str, original_context: dict, ...) -> dict`
-
-#### `conservative_risk_llm.py`
-- **Path**: [`src/monika/application/analysis/debate/conservative_risk_llm.py`](src/monika/application/analysis/debate/conservative_risk_llm.py)
-- **Top-Level Functions**:
-  - `async analyze_risk_conservative_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict`
 
 #### `deterministic_risk.py` - *Deterministic (non-LLM) risk personas.*
 - **Path**: [`src/monika/application/analysis/debate/deterministic_risk.py`](src/monika/application/analysis/debate/deterministic_risk.py)
@@ -7713,22 +7704,6 @@
 - **Path**: [`src/monika/application/analysis/debate/macro_judge.py`](src/monika/application/analysis/debate/macro_judge.py)
 - **Top-Level Functions**:
   - `async run_macro_judge(bull_thesis: dict | str, bear_thesis: dict | str, context: str, ...) -> dict`: Executes Chief Macro Judge to evaluate Risk-On/Dollar-Bear vs Risk-Off/Dollar-Bull debate.
-
-#### `multi_persona_risk_llm.py`
-- **Path**: [`src/monika/application/analysis/debate/multi_persona_risk_llm.py`](src/monika/application/analysis/debate/multi_persona_risk_llm.py)
-- **Top-Level Functions**:
-  - `async analyze_risk_multi_persona_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> Dict[str, Dict[str, Any]]`: Evaluates Conservative, Aggressive, and Neutral risk personas in a single batch LLM call.
-
-#### `neutral_risk_llm.py`
-- **Path**: [`src/monika/application/analysis/debate/neutral_risk_llm.py`](src/monika/application/analysis/debate/neutral_risk_llm.py)
-- **Top-Level Functions**:
-  - `async analyze_risk_neutral_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict`
-
-#### `portfolio_manager.py`
-- **Path**: [`src/monika/application/analysis/debate/portfolio_manager.py`](src/monika/application/analysis/debate/portfolio_manager.py)
-- **Top-Level Functions**:
-  - `async make_portfolio_decision(client: BaseLLMClient, symbol: str, risk_debate_states: dict, ...) -> dict`
-  - `async evaluate_portfolio_impact(client: BaseLLMClient, proposal: dict, portfolio_state: dict | None, ...) -> dict`: Evaluates proposed trade impact on current portfolio.
 
 ### Folder: `src/monika/application/analysis/evaluation` <a id="folder-srcmonikaapplicationanalysisevaluation"></a>
 

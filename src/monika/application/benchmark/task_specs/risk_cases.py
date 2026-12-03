@@ -9,17 +9,7 @@ Risk gate, portfolio management, adversarial check, and risk audit task specs.
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
-
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
-from monika.application.analysis.debate.deterministic_risk import (
-    analyze_risk_aggressive,
-    analyze_risk_conservative,
-    analyze_risk_neutral,
-)
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
-from monika.application.analysis.debate.portfolio_manager import make_portfolio_decision
+from typing import Any
 
 from ..db_access import entry_context, latest_brief, pick_asset_analysis
 from ..fixture_loader import (
@@ -66,53 +56,6 @@ async def _build_strict_risk_context(
             _logging.getLogger("monika.suppressed").debug("suppressed")
     strict_context = get_synthetic_risk_context(symbol)
     return strict_context, None
-
-
-async def _case_risk_gate(session: Any, settings: dict[str, Any], ex: Any, fn: Callable[..., Any]) -> BenchmarkCase:
-    symbol = _sym(settings)
-    strict_context, _ = await _build_strict_risk_context(session, settings, ex, symbol)
-    return BenchmarkCase(
-        symbol,
-        "risk",
-        custom_fn=fn,
-        custom_args=(symbol, strict_context),
-        role_kwargs=dict(max_tokens=500, thinking="low"),
-        context_summary=json.dumps(strict_context, default=str),
-    )
-
-
-async def _case_risk_gate_conservative(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    return await _case_risk_gate(session, settings, ex, analyze_risk_conservative_llm)
-
-
-async def _case_risk_gate_aggressive(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    return await _case_risk_gate(session, settings, ex, analyze_risk_aggressive_llm)
-
-
-async def _case_risk_gate_neutral(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    return await _case_risk_gate(session, settings, ex, analyze_risk_neutral_llm)
-
-
-async def _case_portfolio_manager_per_trade(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    symbol = _sym(settings)
-    strict_context, _ = await _build_strict_risk_context(session, settings, ex, symbol)
-    min_rr = settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
-    risk_debate_states = {
-        "conservative": analyze_risk_conservative(strict_context),
-        "aggressive": analyze_risk_aggressive(strict_context, min_rr_ratio=min_rr),
-        "neutral": analyze_risk_neutral(strict_context, min_rr_ratio=min_rr),
-    }
-    return BenchmarkCase(
-        symbol,
-        "risk",
-        custom_fn=make_portfolio_decision,
-        custom_args=(symbol, risk_debate_states, strict_context["actual_risk_state"]),
-        role_kwargs=dict(max_tokens=400, thinking="low"),
-        context_summary=json.dumps(
-            {"risk_debate_states": risk_debate_states, "actual_risk_state": strict_context["actual_risk_state"]},
-            default=str,
-        ),
-    )
 
 
 _PORTFOLIO_SYNTHESIS_SCHEMA = {

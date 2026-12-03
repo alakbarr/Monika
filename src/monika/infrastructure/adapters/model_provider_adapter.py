@@ -114,7 +114,7 @@ class InfrastructureModelProviderAdapter(ModelProviderGatewayPort):
             if isinstance(task_roles, dict) and "voice_transcription" in task_roles:
                 client = _llm_factory.get_client_for_task("voice_transcription", settings_dict)
             else:
-                client = _llm_factory.get_client_for_task("chat_telegram", settings_dict)
+                client = _llm_factory.get_client_for_task("chat_fast", settings_dict)
         except Exception:
             client = None
 

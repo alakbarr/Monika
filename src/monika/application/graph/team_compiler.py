@@ -50,14 +50,14 @@ _DESK_ROLE_TO_TASK_ROLE: Dict[str, str] = {
     "funding_basis_analyst": "stage1_fundamental",
     "orderbook_liquidity_analyst": "specialist_technical",
     "onchain_flow_analyst": "specialist_sentiment",
-    "crypto_risk_manager": "risk_gate_conservative",
+    "crypto_risk_manager": "portfolio_synthesis",
     "real_yields_tips_analyst": "specialist_macro",
     "physical_vault_analyst": "stage1_fundamental",
     "geopolitics_analyst": "specialist_sentiment",
     "commodity_lead": "debate_judge",
     "bull_specialist": "debate_bull",
     "bear_specialist": "debate_bear",
-    "collegiate_risk_board": "risk_gate_conservative",
+    "collegiate_risk_board": "portfolio_synthesis",
     "investment_judge": "debate_judge",
     "yield_curve_strategist": "specialist_macro",
     "central_bank_hawk_dove": "stage1_fundamental",
@@ -72,7 +72,7 @@ def _resolve_desk_task_role(role_id: str) -> str:
     if rid in _DESK_ROLE_TO_TASK_ROLE:
         return _DESK_ROLE_TO_TASK_ROLE[rid]
     if "risk" in rid:
-        return "risk_gate_conservative"
+        return "portfolio_synthesis"
     if "judge" in rid or "lead" in rid or rid.endswith("_pm"):
         return "debate_judge"
     if "bear" in rid:

@@ -9,16 +9,12 @@ from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 from langchain_core.runnables.config import RunnableConfig
 
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
 from monika.application.analysis.debate.deterministic_risk import (
     analyze_risk_aggressive,
     analyze_risk_conservative,
     analyze_risk_neutral,
     make_portfolio_decision_deterministic,
 )
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
-from monika.application.analysis.debate.portfolio_manager import make_portfolio_decision
 from monika.application.analysis.memory.decision_log import DecisionLogger
 from monika.application.graph.nodes.debate.helpers import (
     _apply_deterministic_risk_clamp,
@@ -105,7 +101,10 @@ async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConf
         actual_risk_state = await compute_actual_risk_state(session, settings, mt5_client=mt5_client)
 
     user_market_intel = state.get("user_market_intel") or []
-    use_deterministic = settings.get("agent_architecture", {}).get("deterministic_risk_gate", True)
+    if not settings.get("agent_architecture", {}).get("deterministic_risk_gate", True):
+        logger.warning(
+            "[RiskEvaluator] Legacy non-deterministic risk gate is retired; enforcing deterministic RiskGate."
+        )
     min_rr = settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
 
     surviving_trades: List[Tuple[str, dict]] = []
@@ -174,29 +173,11 @@ async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConf
                     if rel_intel:
                         actual_risk_state_with_intel["user_market_intel"] = rel_intel
 
-                    if use_deterministic:
-                        cons_risk = analyze_risk_conservative(strict_context)
-                        agg_risk = analyze_risk_aggressive(strict_context, min_rr_ratio=min_rr)
-                        neu_risk = analyze_risk_neutral(strict_context, min_rr_ratio=min_rr)
-                        single_risk_debate = {"conservative": cons_risk, "aggressive": agg_risk, "neutral": neu_risk}
-                        pm_decision = make_portfolio_decision_deterministic(single_risk_debate)
-                    else:
-                        cons_risk = await analyze_risk_conservative_llm(
-                            get_client_for_task("risk_gate_conservative", settings), sym, strict_context
-                        )
-                        agg_risk = await analyze_risk_aggressive_llm(
-                            get_client_for_task("risk_gate_aggressive", settings), sym, strict_context
-                        )
-                        neu_risk = await analyze_risk_neutral_llm(
-                            get_client_for_task("risk_gate_neutral", settings), sym, strict_context
-                        )
-                        single_risk_debate = {"conservative": cons_risk, "aggressive": agg_risk, "neutral": neu_risk}
-                        pm_decision = await make_portfolio_decision(
-                            get_client_for_task("portfolio_manager_per_trade", settings),
-                            sym,
-                            single_risk_debate,
-                            actual_risk_state_with_intel,
-                        )
+                    cons_risk = analyze_risk_conservative(strict_context)
+                    agg_risk = analyze_risk_aggressive(strict_context, min_rr_ratio=min_rr)
+                    neu_risk = analyze_risk_neutral(strict_context, min_rr_ratio=min_rr)
+                    single_risk_debate = {"conservative": cons_risk, "aggressive": agg_risk, "neutral": neu_risk}
+                    pm_decision = make_portfolio_decision_deterministic(single_risk_debate)
 
                     pm_decision = _apply_deterministic_risk_clamp(
                         pm_decision, single_risk_debate, actual_risk_state_with_intel

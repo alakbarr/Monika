@@ -101,7 +101,7 @@ class AdHocSubagentManager(metaclass=ContainerSingletonMeta):
 
         async with self.semaphore:
             logger.info(f"[AdHocManager] Starting investigation '{topic}' for {clean_sym} (id={investigation_id})")
-            llm_client = get_client_for_task("macro_analyst", self.settings)
+            llm_client = get_client_for_task("specialist_macro", self.settings)
             if not llm_client:
                 # Fail-closed verdict if client unavailable
                 verdict = AdHocInvestigationVerdict(

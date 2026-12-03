@@ -282,10 +282,10 @@ async def test_all_task_specs_and_fixture_cases():
     assert isinstance(case_bull, BenchmarkCase)
     assert case_bull.custom_fn is not None
 
-    # 5. Risk Gate tasks
-    case_risk = await TASKS["risk_gate_conservative"].build_case(session=None, settings=settings, ex=None)
+    # 5. Risk / Portfolio Synthesis tasks
+    case_risk = await TASKS["portfolio_synthesis"].build_case(session=None, settings=settings, ex=None)
     assert isinstance(case_risk, BenchmarkCase)
-    assert case_risk.custom_fn is not None
+    assert case_risk.user_prompt
 
 
 # ==========================================
@@ -433,7 +433,7 @@ async def test_all_64_roles_case_builder_with_fixtures():
         cfg = yaml.safe_load(f)
     expected_roles = list(cfg.get("llm", {}).get("task_roles", {}).keys())
 
-    assert len(expected_roles) == 61
+    assert len(expected_roles) == 47
     for role in expected_roles:
         assert role in TASKS, f"Role {role} missing from TASKS registry"
         spec = TASKS[role]
@@ -443,8 +443,8 @@ async def test_all_64_roles_case_builder_with_fixtures():
         has_content = bool(case.user_prompt or case.custom_fn or case.state or case.system_prompt)
         assert has_content, f"Role {role} has no content"
 
-    # Also verify all 64 tasks in registry (61 roles + 3 harness probes)
-    assert len(TASKS) == 64, f"Expected 64 tasks, got {len(TASKS)}"
+    # Also verify all 51 tasks in registry (47 canonical roles + 3 harness probes + probe_stage2_adjudication)
+    assert len(TASKS) == 51, f"Expected 51 tasks, got {len(TASKS)}"
     for task_name, spec in TASKS.items():
         case = await spec.build_case(None, {"_use_fixtures": True}, None)
         assert case is not None, f"Failed building case for {task_name}"

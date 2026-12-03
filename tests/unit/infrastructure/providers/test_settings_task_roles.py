@@ -197,21 +197,22 @@ def test_openrouter_free_models_registered_in_catalog():
 
 
 def test_summarizer_task_role_and_factory():
-    """Memastikan role summarizer terkonfigurasi dengan max_tokens 2048 dan get_client_for_task berfungsi."""
+    """Memastikan role context_compaction (dan alias legacy summarizer) berfungsi di get_client_for_task."""
     from monika.infrastructure.providers.llm_factory import get_client_for_task
 
     settings = load_settings()
     task_roles = settings.get("llm", {}).get("task_roles", {})
 
-    assert "summarizer" in task_roles, "Role 'summarizer' must be defined in settings.yaml"
-    summarizer_cfg = task_roles["summarizer"]
-    assert summarizer_cfg.get("max_tokens") == 2048, "summarizer max_tokens should be 2048"
-    assert summarizer_cfg.get("primary") in ("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017")
+    assert "context_compaction" in task_roles, "Role 'context_compaction' must be defined in settings.yaml"
+    compaction_cfg = task_roles["context_compaction"]
+    assert int(compaction_cfg.get("max_tokens", 0)) >= 2048
 
-    # Verifikasi get_client_for_task dengan explicit settings
-    client_explicit = get_client_for_task("summarizer", settings)
+    # Verifikasi get_client_for_task dengan explicit settings & legacy alias summarizer -> context_compaction
+    client_explicit = get_client_for_task("context_compaction", settings)
     assert client_explicit is not None
+    client_legacy = get_client_for_task("summarizer", settings)
+    assert client_legacy is not None
 
     # Verifikasi get_client_for_task dengan default None settings
-    client_default = get_client_for_task("summarizer")
+    client_default = get_client_for_task("context_compaction")
     assert client_default is not None

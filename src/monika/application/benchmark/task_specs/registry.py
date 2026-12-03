@@ -10,17 +10,13 @@ from __future__ import annotations
 
 from .base import TaskSpec
 from .chat_cases import (
-    _case_chat_interactive_balanced,
-    _case_chat_interactive_fast,
-    _case_chat_interactive_pro,
-    _case_chat_interactive_reasoning,
-    _case_chat_telegram,
-    _case_chat_telegram_complex,
-    _case_chat_telegram_medium,
+    _case_chat_deep,
+    _case_chat_fast,
+    _case_chat_medium,
     _case_code_reviewer,
     _case_coding_agent,
     _case_cua_desktop_operator,
-    _case_decision_telegram_intent,
+    _case_decision_chat_intent,
     _case_plan_architect,
     _case_repo_researcher,
     _case_voice_transcription,
@@ -30,7 +26,6 @@ from .debate_cases import (
     _case_debate_bear,
     _case_debate_bull,
     _case_debate_judge,
-    _case_decision_debate_evaluator,
     _case_stage2_adjudicator,
 )
 from .macro_cases import (
@@ -39,14 +34,12 @@ from .macro_cases import (
     _case_deep_research_synthesizer,
     _case_strategy_discovery,
     _case_fundamental_verifier,
-    _case_macro_analyst,
     _case_macro_chronicle_curator,
     _case_report_synthesizer,
     _case_stage1_escalation,
     _case_stage1_fundamental,
     _case_stage1_shadow_check,
     _case_stage1_delta_revision,
-    _case_summarizer,
 )
 from .news_cases import (
     _case_cot_precompute,
@@ -69,16 +62,10 @@ from .reflex_cases import (
 )
 from .risk_cases import (
     _case_adversarial_check,
-    _case_portfolio_manager_per_trade,
     _case_portfolio_synthesis,
-    _case_risk_gate_aggressive,
-    _case_risk_gate_conservative,
-    _case_risk_gate_neutral,
-    _case_risk_gate_task,
 )
 from .specialist_cases import (
     _case_pattern_context_verifier,
-    _case_sentiment_analyst,
     _case_specialist_macro,
     _case_specialist_sentiment,
     _case_specialist_technical,
@@ -97,12 +84,10 @@ TASKS: dict[str, TaskSpec] = {
     "stage1_shadow_check": TaskSpec("stage1_shadow_check", "macro", "json", _case_stage1_shadow_check),
     "stage1_delta_revision": TaskSpec("stage1_delta_revision", "macro", "json", _case_stage1_delta_revision),
     "fundamental_verifier": TaskSpec("fundamental_verifier", "macro", "json", _case_fundamental_verifier),
-    "macro_analyst": TaskSpec("macro_analyst", "macro", "agent", _case_macro_analyst),
     "deep_research": TaskSpec("deep_research", "macro", "agent", _case_deep_research),
     "strategy_discovery": TaskSpec("strategy_discovery", "macro", "agent", _case_strategy_discovery),
     "report_synthesizer": TaskSpec("report_synthesizer", "macro", "text", _case_report_synthesizer),
     "context_compaction": TaskSpec("context_compaction", "macro", "text", _case_context_compaction),
-    "summarizer": TaskSpec("summarizer", "macro", "text", _case_summarizer),
     "macro_chronicle_curator": TaskSpec("macro_chronicle_curator", "macro", "json", _case_macro_chronicle_curator),
     # 2. Stage 2 Per-Asset Decisions
     "stage2_per_asset_primary": TaskSpec("stage2_per_asset_primary", "trade_decision", "agent", _case_stage2_primary),
@@ -117,7 +102,6 @@ TASKS: dict[str, TaskSpec] = {
     "specialist_technical": TaskSpec("specialist_technical", "specialist", "json", _case_specialist_technical),
     "specialist_sentiment": TaskSpec("specialist_sentiment", "specialist", "json", _case_specialist_sentiment),
     "specialist_macro": TaskSpec("specialist_macro", "specialist", "json", _case_specialist_macro),
-    "sentiment_analyst": TaskSpec("sentiment_analyst", "specialist", "json", _case_sentiment_analyst),
     "pattern_context_verifier": TaskSpec(
         "pattern_context_verifier", "specialist", "json", _case_pattern_context_verifier
     ),
@@ -125,19 +109,8 @@ TASKS: dict[str, TaskSpec] = {
     "debate_bull": TaskSpec("debate_bull", "debate", "custom", _case_debate_bull),
     "debate_bear": TaskSpec("debate_bear", "debate", "custom", _case_debate_bear),
     "debate_judge": TaskSpec("debate_judge", "debate", "custom", _case_debate_judge),
-    "stage2_adjudicator": TaskSpec("stage2_adjudicator", "debate", "json", _case_stage2_adjudicator),
     "adjudication_verifier": TaskSpec("adjudication_verifier", "debate", "json", _case_adjudication_verifier),
-    "decision_debate_evaluator": TaskSpec(
-        "decision_debate_evaluator", "debate", "decision_model", _case_decision_debate_evaluator
-    ),
     # 5. Risk Fortress & Portfolio Management
-    "risk_gate": TaskSpec("risk_gate", "risk", "json", _case_risk_gate_task),
-    "risk_gate_conservative": TaskSpec("risk_gate_conservative", "risk", "custom", _case_risk_gate_conservative),
-    "risk_gate_aggressive": TaskSpec("risk_gate_aggressive", "risk", "custom", _case_risk_gate_aggressive),
-    "risk_gate_neutral": TaskSpec("risk_gate_neutral", "risk", "custom", _case_risk_gate_neutral),
-    "portfolio_manager_per_trade": TaskSpec(
-        "portfolio_manager_per_trade", "risk", "custom", _case_portfolio_manager_per_trade
-    ),
     "portfolio_synthesis": TaskSpec("portfolio_synthesis", "risk", "json", _case_portfolio_synthesis),
     "adversarial_check": TaskSpec("adversarial_check", "risk", "json", _case_adversarial_check),
     "trade_reflection": TaskSpec("trade_reflection", "reflection", "json", _case_trade_reflection),
@@ -168,17 +141,11 @@ TASKS: dict[str, TaskSpec] = {
     "decision_exit_prescreen": TaskSpec(
         "decision_exit_prescreen", "risk", "decision_model", _case_decision_exit_prescreen
     ),
-    "decision_telegram_intent": TaskSpec("decision_telegram_intent", "chat", "json", _case_decision_telegram_intent),
-    # 8. Interactive Assistants & Omnichannel
-    "chat_telegram": TaskSpec("chat_telegram", "chat", "chat", _case_chat_telegram),
-    "chat_telegram_medium": TaskSpec("chat_telegram_medium", "chat", "chat", _case_chat_telegram_medium),
-    "chat_telegram_complex": TaskSpec("chat_telegram_complex", "chat", "chat", _case_chat_telegram_complex),
-    "chat_interactive_fast": TaskSpec("chat_interactive_fast", "chat", "chat", _case_chat_interactive_fast),
-    "chat_interactive_balanced": TaskSpec("chat_interactive_balanced", "chat", "chat", _case_chat_interactive_balanced),
-    "chat_interactive_reasoning": TaskSpec(
-        "chat_interactive_reasoning", "chat", "chat", _case_chat_interactive_reasoning
-    ),
-    "chat_interactive_pro": TaskSpec("chat_interactive_pro", "chat", "chat", _case_chat_interactive_pro),
+    "decision_chat_intent": TaskSpec("decision_chat_intent", "chat", "json", _case_decision_chat_intent),
+    # 8. Interactive Assistants & Omnichannel (Unified 4-tier)
+    "chat_fast": TaskSpec("chat_fast", "chat", "chat", _case_chat_fast),
+    "chat_medium": TaskSpec("chat_medium", "chat", "chat", _case_chat_medium),
+    "chat_deep": TaskSpec("chat_deep", "chat", "chat", _case_chat_deep),
     "voice_transcription": TaskSpec("voice_transcription", "chat", "json", _case_voice_transcription),
     # 9. General Engineering, Research, Planning & CUA (G9 Roles)
     "coding_agent": TaskSpec("coding_agent", "coding", "text", _case_coding_agent),
@@ -189,7 +156,8 @@ TASKS: dict[str, TaskSpec] = {
     "deep_research_synthesizer": TaskSpec(
         "deep_research_synthesizer", "macro", "text", _case_deep_research_synthesizer
     ),
-    # 10. Harness Auditing Probes
+    # 10. Harness Auditing & Specialist Adjudication Probes
+    "probe_stage2_adjudication": TaskSpec("probe_stage2_adjudication", "debate", "json", _case_stage2_adjudicator),
     "harness_hallucination_detect": TaskSpec(
         "harness_hallucination_detect", "macro", "json", _case_harness_hallucination_detect
     ),

@@ -19,16 +19,12 @@ from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
 
 from langchain_core.runnables.config import RunnableConfig
 
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
 from monika.application.analysis.debate.deterministic_risk import (
     analyze_risk_aggressive,
     analyze_risk_conservative,
     analyze_risk_neutral,
     make_portfolio_decision_deterministic,
 )
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
-from monika.application.analysis.debate.portfolio_manager import make_portfolio_decision
 from monika.application.analysis.memory.decision_log import DecisionLogger
 from monika.application.graph.nodes.debate.helpers import (
     _apply_deterministic_risk_clamp,
@@ -36,7 +32,6 @@ from monika.application.graph.nodes.debate.helpers import (
     _get_recent_sl_streak,
     _verify_sl_beyond_structure,
     compute_actual_risk_state,
-    resolve_debate_timeout,
     sync_facade_patches,
 )
 from monika.application.graph.state import TradingState
@@ -152,7 +147,10 @@ async def conservative_risk_node(state: TradingState, config: Optional[RunnableC
         configurable.get("scheduler") if isinstance(configurable, dict) else getattr(configurable, "scheduler", None)
     )
     settings = scheduler.settings if scheduler else {}
-    use_deterministic = settings.get("agent_architecture", {}).get("deterministic_risk_gate", True)
+    if not settings.get("agent_architecture", {}).get("deterministic_risk_gate", True):
+        logger.warning(
+            "[ConservativeRisk] Legacy non-deterministic risk gate is retired; enforcing deterministic RiskGate."
+        )
 
     risk_debate_states = dict(state.get("risk_debate_states", {}))
     semaphore = asyncio.Semaphore(3)
@@ -165,25 +163,8 @@ async def conservative_risk_node(state: TradingState, config: Optional[RunnableC
                     if not strict_context:
                         return sym, None
 
-                    if use_deterministic:
-                        cons_risk = analyze_risk_conservative(strict_context)
-                        return sym, {"conservative": cons_risk}
-                    else:
-                        client = get_client_for_task("risk_gate_conservative", settings)
-                        turn_timeout = resolve_debate_timeout(settings, client)
-                        try:
-                            from monika.application.analysis.debate.multi_persona_risk_llm import (
-                                analyze_risk_multi_persona_llm,
-                            )
-
-                            async with asyncio.timeout(turn_timeout):
-                                batch_eval = await analyze_risk_multi_persona_llm(client, sym, strict_context)
-                            return sym, batch_eval
-                        except Exception as b_err:
-                            logger.debug(f"[{sym}] Multi-persona batch fallback: {b_err}")
-                            async with asyncio.timeout(turn_timeout):
-                                cons_risk = await analyze_risk_conservative_llm(client, sym, strict_context)
-                            return sym, {"conservative": cons_risk}
+                    cons_risk = analyze_risk_conservative(strict_context)
+                    return sym, {"conservative": cons_risk}
             except Exception as e:
                 logger.error(f"[{sym}] Conservative risk analysis failed: {e}", exc_info=True)
                 return sym, None
@@ -193,10 +174,7 @@ async def conservative_risk_node(state: TradingState, config: Optional[RunnableC
     for sym, batch_res in results:
         if batch_res:
             existing = dict(updated_states.get(sym, {}))
-            if isinstance(batch_res, dict):
-                existing.update(batch_res)
-            else:
-                existing["conservative"] = batch_res
+            existing.update(batch_res)
             updated_states[sym] = existing
 
     return {"risk_debate_states": updated_states}
@@ -216,7 +194,6 @@ async def aggressive_risk_node(state: TradingState, config: Optional[RunnableCon
         configurable.get("scheduler") if isinstance(configurable, dict) else getattr(configurable, "scheduler", None)
     )
     settings = scheduler.settings if scheduler else {}
-    use_deterministic = settings.get("agent_architecture", {}).get("deterministic_risk_gate", True)
     min_rr = settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
 
     risk_debate_states = dict(state.get("risk_debate_states", {}))
@@ -225,10 +202,6 @@ async def aggressive_risk_node(state: TradingState, config: Optional[RunnableCon
     async def _process_single(sym: str, r: dict):
         async with semaphore:
             try:
-                # If aggressive persona was already evaluated during multi-persona batch, reuse directly
-                if sym in risk_debate_states and "aggressive" in risk_debate_states[sym]:
-                    return sym, risk_debate_states[sym]["aggressive"]
-
                 async with get_session() as session:
                     ana, strict_context, _ = await _build_strict_context(session, sym, r, state, scheduler)
                     if not strict_context:
@@ -239,14 +212,7 @@ async def aggressive_risk_node(state: TradingState, config: Optional[RunnableCon
                     strict_context["conservative_concerns"] = cons_prior.get("concerns", [])
                     strict_context["conservative_approval"] = cons_prior.get("approval", False)
 
-                    if use_deterministic:
-                        agg_risk = analyze_risk_aggressive(strict_context, min_rr_ratio=min_rr)
-                    else:
-                        client = get_client_for_task("risk_gate_aggressive", settings)
-                        turn_timeout = resolve_debate_timeout(settings, client)
-                        async with asyncio.timeout(turn_timeout):
-                            agg_risk = await analyze_risk_aggressive_llm(client, sym, strict_context)
-
+                    agg_risk = analyze_risk_aggressive(strict_context, min_rr_ratio=min_rr)
                     return sym, agg_risk
             except Exception as e:
                 logger.error(f"[{sym}] Aggressive risk analysis failed: {e}", exc_info=True)
@@ -276,7 +242,6 @@ async def neutral_risk_node(state: TradingState, config: Optional[RunnableConfig
         configurable.get("scheduler") if isinstance(configurable, dict) else getattr(configurable, "scheduler", None)
     )
     settings = scheduler.settings if scheduler else {}
-    use_deterministic = settings.get("agent_architecture", {}).get("deterministic_risk_gate", True)
     min_rr = settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
 
     risk_debate_states = dict(state.get("risk_debate_states", {}))
@@ -285,10 +250,6 @@ async def neutral_risk_node(state: TradingState, config: Optional[RunnableConfig
     async def _process_single(sym: str, r: dict):
         async with semaphore:
             try:
-                # If neutral persona was already evaluated during multi-persona batch, reuse directly
-                if sym in risk_debate_states and "neutral" in risk_debate_states[sym]:
-                    return sym, risk_debate_states[sym]["neutral"]
-
                 async with get_session() as session:
                     ana, strict_context, _ = await _build_strict_context(session, sym, r, state, scheduler)
                     if not strict_context:
@@ -299,14 +260,7 @@ async def neutral_risk_node(state: TradingState, config: Optional[RunnableConfig
                     strict_context["conservative_assessment"] = sym_debate.get("conservative", {})
                     strict_context["aggressive_assessment"] = sym_debate.get("aggressive", {})
 
-                    if use_deterministic:
-                        neu_risk = analyze_risk_neutral(strict_context, min_rr_ratio=min_rr)
-                    else:
-                        client = get_client_for_task("risk_gate_neutral", settings)
-                        turn_timeout = resolve_debate_timeout(settings, client)
-                        async with asyncio.timeout(turn_timeout):
-                            neu_risk = await analyze_risk_neutral_llm(client, sym, strict_context)
-
+                    neu_risk = analyze_risk_neutral(strict_context, min_rr_ratio=min_rr)
                     return sym, neu_risk
             except Exception as e:
                 logger.error(f"[{sym}] Neutral risk analysis failed: {e}", exc_info=True)
@@ -335,9 +289,6 @@ async def portfolio_judge_node(state: TradingState, config: Optional[RunnableCon
     scheduler = (
         configurable.get("scheduler") if isinstance(configurable, dict) else getattr(configurable, "scheduler", None)
     )
-    settings = scheduler.settings if scheduler else {}
-    use_deterministic = settings.get("agent_architecture", {}).get("deterministic_risk_gate", True)
-
     risk_debate_states = dict(state.get("risk_debate_states", {}))
     portfolio_decisions = dict(state.get("portfolio_decisions", {}))
     surviving_trades: List[Tuple[str, dict]] = []
@@ -354,16 +305,7 @@ async def portfolio_judge_node(state: TradingState, config: Optional[RunnableCon
                         return sym, None, {"approval": False, "reason": "missing_strict_context_or_analysis"}
 
                     single_risk_debate = risk_debate_states.get(sym, {})
-                    if use_deterministic:
-                        pm_decision = make_portfolio_decision_deterministic(single_risk_debate)
-                    else:
-                        client = get_client_for_task("portfolio_manager_per_trade", settings)
-                        turn_timeout = resolve_debate_timeout(settings, client)
-                        async with asyncio.timeout(turn_timeout):
-                            pm_decision = await make_portfolio_decision(
-                                client, sym, single_risk_debate, actual_risk_state_with_intel
-                            )
-
+                    pm_decision = make_portfolio_decision_deterministic(single_risk_debate)
                     pm_decision = _apply_deterministic_risk_clamp(
                         pm_decision, single_risk_debate, actual_risk_state_with_intel
                     )

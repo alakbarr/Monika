@@ -7,11 +7,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import ValidationError
 
-from monika.application.analysis.debate.deterministic_risk import analyze_risk_aggressive
+from monika.application.analysis.debate.deterministic_risk import analyze_risk_aggressive, analyze_risk_neutral
 from monika.application.analysis.debate.macro_bear_analyst import run_bear_analyst
 from monika.application.analysis.debate.macro_bull_analyst import run_bull_analyst
-from monika.application.analysis.debate.multi_persona_risk_llm import MULTI_PERSONA_SYS_PROMPT
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
 from monika.application.analysis.schemas.analysis_schemas import SubmitAssetAnalysisSchema
 from monika.application.analysis.schemas.brief_schemas import SubmitFundamentalBriefSchema
 from monika.application.analysis.schemas.common import coerce_float
@@ -103,19 +101,8 @@ def test_market_snapshot_tight_drift_tolerance():
 def test_debate_deterministic_risk_sl_beyond_structure_fails_closed():
     res = analyze_risk_aggressive({"rr_ratio": 2.0, "confluence_score": 10})
     assert res["veto_trade"] is True
-
-
-def test_multi_persona_prompt_uses_1_to_10_priced_in_scale():
-    assert "priced_in_score <= 4" in MULTI_PERSONA_SYS_PROMPT
-    assert "priced_in_score < 0.40" not in MULTI_PERSONA_SYS_PROMPT
-
-
-@pytest.mark.asyncio
-async def test_neutral_risk_llm_missing_veto_trade_fails_closed():
-    client = MagicMock()
-    client.generate_content = AsyncMock(return_value='{"recommended_multiplier": 1.0, "risk_profile_assessment": "ok"}')
-    res = await analyze_risk_neutral_llm(client, "EURUSD", {"min_rr_ratio": 1.5})
-    assert res["veto_trade"] is True
+    neu = analyze_risk_neutral({"min_rr_ratio": 1.5, "sl_beyond_structure": False})
+    assert neu["veto_trade"] is True
 
 
 @pytest.mark.asyncio

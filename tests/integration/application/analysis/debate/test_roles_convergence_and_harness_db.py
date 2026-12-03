@@ -13,7 +13,6 @@ from alembic.operations import Operations
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
 from monika.application.analysis.debate.judge_harness import execute_two_phase_judge
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.recursive_harness import (
@@ -48,7 +47,7 @@ def test_dynamic_general_budget_roles_derive_from_role_profiles() -> None:
     for role_name, profile in ROLE_CAPABILITY_PROFILES.items():
         if profile.domain_profile in expected_domains:
             assert role_name in roles
-    assert {"general", "chat", "coding_agent", "self_improver", "deep_research", "chat_telegram"}.issubset(roles)
+    assert {"general", "chat", "coding_agent", "self_improver", "deep_research", "chat_fast"}.issubset(roles)
     assert "stage2_per_asset_primary" not in roles
     assert "adjudication_verifier" not in roles
 
@@ -59,9 +58,8 @@ def test_tightened_role_capabilities_and_fail_closed_dynamic_tool_filter() -> No
         "decision_news_realtime",
         "decision_trigger_validator",
         "decision_position_guard",
-        "decision_telegram_intent",
+        "decision_chat_intent",
         "decision_exit_prescreen",
-        "decision_debate_evaluator",
     ):
         prof = get_role_capability_profile(decision_role)
         assert prof.allowed_tool_categories == ()
@@ -138,46 +136,27 @@ async def test_execute_two_phase_judge_propagates_tool_notes_into_schema_phase()
 
 
 @pytest.mark.asyncio
-async def test_risk_persona_strips_anchor_padding_on_free_tier() -> None:
-    """Risk managers compile short prompts on :free / compact clients while preserving capable cache padding."""
+async def test_prompt_compiler_strips_anchor_padding_on_free_tier() -> None:
+    """PromptCompiler compiles compact prompts on :free clients while preserving capable cache padding."""
     free_client = MagicMock()
     free_client.model_name = "meta-llama/llama-3.3-70b-instruct:free"
     free_client.provider_name = "openrouter"
-    free_prompts: list[str] = []
-
-    async def free_gen(**kwargs):
-        free_prompts.append(kwargs.get("system_prompt", ""))
-        return '{"risk_profile_assessment": "OK", "recommended_multiplier": 1.0, "veto_trade": false}'
-
-    free_client.generate_content = AsyncMock(side_effect=free_gen)
-
-    res = await analyze_risk_aggressive_llm(
-        free_client,
-        "EURUSD",
-        {"direction": "buy", "stop_loss": 1.08, "confluence_score": 8},
-    )
-    assert res["veto_trade"] is False
-    assert free_prompts
-    assert "CACHE" not in free_prompts[0].upper()
-    assert len(free_prompts[0]) < 3500
-
     capable_client = MagicMock()
     capable_client.model_name = "gemini-2.5-flash"
     capable_client.provider_name = "gemini"
-    capable_prompts: list[str] = []
 
-    async def capable_gen(**kwargs):
-        capable_prompts.append(kwargs.get("system_prompt", ""))
-        return '{"risk_profile_assessment": "OK", "recommended_multiplier": 1.0, "veto_trade": false}'
-
-    capable_client.generate_content = AsyncMock(side_effect=capable_gen)
-    await analyze_risk_aggressive_llm(
-        capable_client,
-        "EURUSD",
-        {"direction": "buy", "stop_loss": 1.08, "confluence_score": 8},
+    free_prompt = PromptCompiler.compile_role_system_prompt(
+        "You are a portfolio risk reviewer.",
+        task_role="portfolio_synthesis",
+        client=free_client,
     )
-    assert capable_prompts
-    assert len(capable_prompts[0]) >= len(free_prompts[0])
+    capable_prompt = PromptCompiler.compile_role_system_prompt(
+        "You are a portfolio risk reviewer.",
+        task_role="portfolio_synthesis",
+        client=capable_client,
+    )
+    assert "CACHE" not in free_prompt.upper()
+    assert len(capable_prompt) >= len(free_prompt)
 
 
 def test_shared_harness_service_di_and_prober_safety_gates() -> None:

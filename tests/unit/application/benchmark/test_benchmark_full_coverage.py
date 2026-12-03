@@ -1133,8 +1133,8 @@ async def test_invoker_judge_prompt_evolution_and_runner_full_coverage(
     lite = prompt_evolution.GEPALiteEvolver({})
     for comp, exp_role in [
         ("deep_research", "deep_research"),
-        ("chat_interactive", "chat_interactive"),
-        ("chat_telegram", "chat_telegram"),
+        ("chat_interactive", "chat_medium"),
+        ("chat_telegram", "chat_fast"),
         ("debate_judge", "debate_judge"),
         ("trading", "stage1_fundamental"),
     ]:

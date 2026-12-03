@@ -142,7 +142,7 @@ class _ChatAgentBase:
         def _build_lean_system_prompt(
             self,
             *,
-            task_role: str = "chat_telegram",
+            task_role: str = "chat_fast",
             domain_profile: str = "trading",
             client: Optional[Any] = None,
         ) -> str: ...

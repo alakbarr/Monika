@@ -201,8 +201,9 @@ def compile_four_block_prompt(
         if extra_sec and str(extra_sec).strip():
             block2_parts.append(str(extra_sec).strip())
 
-    role_low = str(task_role or "").strip().lower()
-    if role_low.startswith(("chat_telegram", "chat_interactive")):
+    from monika.core.config.role_profiles import is_interactive_chat_role
+
+    if is_interactive_chat_role(task_role):
         from monika.application.agent.chat._interactive_prompt_blocks import MONIKA_SELF_HELP_GUIDANCE
 
         if MONIKA_SELF_HELP_GUIDANCE not in block1_frozen and not any(

@@ -82,12 +82,12 @@ class LLMFactory:
         if not role_config:
             default_mod = (
                 self._llm_config.get("default_model")
-                or self._task_roles.get("chat_telegram", {}).get("primary")
+                or self._task_roles.get("chat_fast", {}).get("primary")
                 or (next(iter(self._catalog.keys())) if self._catalog else "gpt-6.1-sol-medium")
             )
             default_prov = (
                 self._llm_config.get("default_provider")
-                or self._task_roles.get("chat_telegram", {}).get("provider")
+                or self._task_roles.get("chat_fast", {}).get("provider")
                 or "openrouter"
             )
             self._log().warning(

@@ -517,73 +517,20 @@ def test_decision_questions_to_schema_synthesis():
 
 
 @pytest.mark.asyncio
-async def test_conservative_and_aggressive_risk_llm_jev_mapping():
-    """Verify that conservative and aggressive risk LLM helpers correctly map Decision Model outputs."""
-    from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
-    from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
-
-    class MockJevClient:
-        def __init__(self, mock_return):
-            self.mock_return = mock_return
-
-        async def generate_content(self, **kwargs):
-            import json
-
-            return json.dumps(self.mock_return)
-
-    # 1. Conservative normal approval
-    mock_cons = MockJevClient(
-        {
-            "_decision_model": "jev-latest",
-            "veto_trade": False,
-            "risk_level": "LOW",
-            "recommended_multiplier_bucket": "STANDARD",
-        }
+async def test_deterministic_risk_veto_mapping():
+    """Verify deterministic risk personas fail closed when SL structure is missing."""
+    from monika.application.analysis.debate.deterministic_risk import (
+        analyze_risk_aggressive,
+        analyze_risk_conservative,
     )
-    res_c = await analyze_risk_conservative_llm(mock_cons, "EURUSD", {"direction": "BUY"})
-    assert res_c["veto_trade"] is False
-    assert res_c["recommended_multiplier"] == 0.7
-    assert "Decision Model Conservative Evaluation" in res_c["risk_profile_assessment"]
 
-    # 2. Conservative critical veto
-    mock_cons_veto = MockJevClient(
-        {
-            "_decision_model": "jev-latest",
-            "veto_trade": False,
-            "risk_level": "CRITICAL",
-            "recommended_multiplier_bucket": "STANDARD",
-        }
-    )
-    res_c_veto = await analyze_risk_conservative_llm(mock_cons_veto, "EURUSD", {"direction": "BUY"})
-    assert res_c_veto["veto_trade"] is True
-    assert res_c_veto["recommended_multiplier"] == 0.0
+    res_c = analyze_risk_conservative({"direction": "BUY", "actual_risk_state": {"daily_pnl_pct": -2.5}})
+    assert res_c["veto_trade"] is True
+    assert res_c["recommended_multiplier"] == 0.0
 
-    # 3. Aggressive normal approval
-    mock_agg = MockJevClient(
-        {
-            "_decision_model": "jev-latest",
-            "veto_trade": False,
-            "reward_asymmetry": 3,
-            "recommended_multiplier_bucket": "AGGRESSIVE",
-        }
-    )
-    res_a = await analyze_risk_aggressive_llm(mock_agg, "EURUSD", {"direction": "BUY"})
-    assert res_a["veto_trade"] is False
-    assert res_a["recommended_multiplier"] == 1.5
-    assert "Decision Model Aggressive Evaluation" in res_a["risk_profile_assessment"]
-
-    # 4. Aggressive structural veto
-    mock_agg_veto = MockJevClient(
-        {
-            "_decision_model": "jev-latest",
-            "veto_trade": True,
-            "reward_asymmetry": 1,
-            "recommended_multiplier_bucket": "ZERO",
-        }
-    )
-    res_a_veto = await analyze_risk_aggressive_llm(mock_agg_veto, "EURUSD", {"direction": "BUY"})
-    assert res_a_veto["veto_trade"] is True
-    assert res_a_veto["recommended_multiplier"] == 0.0
+    res_a = analyze_risk_aggressive({"direction": "BUY", "sl_beyond_structure": False})
+    assert res_a["veto_trade"] is True
+    assert res_a["recommended_multiplier"] == 0.0
 
 
 @pytest.mark.asyncio

@@ -367,7 +367,7 @@ def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyP
     assert res_mod.resolve_thinking_level("m", {}, "openai", cat) == "none"
 
     # LLMFactory
-    alias_k = next(k for k, v in fac_mod.ROLE_ALIASES.items() if v == "chat_telegram")
+    alias_k = next(k for k, v in fac_mod.ROLE_ALIASES.items() if v == "chat_fast")
     settings_f = {
         "llm": {
             "default_model": "gpt-4o",
@@ -386,7 +386,7 @@ def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyP
                 "non_dict_cat": "bad-entry",
             },
             "task_roles": {
-                "chat_telegram": {
+                "chat_fast": {
                     "primary": "gpt-4o",
                     "fallback": ["", "deepseek-chat", "deepseek-chat"],
                     "fallback_1": "gpt-4o",
@@ -437,7 +437,7 @@ def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyP
     assert fac.is_model_paid("gpt-4o") is True
     assert fac.get_client_for_task(alias_k).primary == "openai:gpt-5"
     assert fac.get_client_for_task("unknown_role").primary == "openai:gpt-5"
-    assert fac.get_client_for_task("chat_telegram").primary == "openai:gpt-5"
+    assert fac.get_client_for_task("chat_fast").primary == "openai:gpt-5"
     settings_or_dup = json.loads(json.dumps(settings_f))
     settings_or_dup["llm"]["providers"]["openrouter"]["enabled"] = True
     assert fac_mod.LLMFactory(settings_or_dup).get_client_for_task("dup_fb").primary == "openai:gpt-5"

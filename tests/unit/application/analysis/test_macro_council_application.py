@@ -537,7 +537,7 @@ async def test_macro_council_runner_happy_path_cache_and_all_fail_closed_roles()
                 "cited_rk_tags": [],
                 "rationale": "Liquidity positive.",
             },
-            "stage2_adjudicator": {
+            "stage2_per_asset_primary": {
                 "symbol": "DE30",
                 "archetype_id": pkt["archetype_id"],
                 "direction": "BUY",
@@ -651,8 +651,8 @@ async def test_macro_council_runner_happy_path_cache_and_all_fail_closed_roles()
     for fail_role, override in [
         ("stage1_fundamental", RuntimeError("429 quota")),
         ("specialist_technical", None),
-        ("stage2_adjudicator", {**_ok_payloads()["stage2_adjudicator"], "proceed_to_debate": False}),
-        ("stage2_adjudicator", {**_ok_payloads()["stage2_adjudicator"], "macro_risk_score": 99}),
+        ("stage2_per_asset_primary", {**_ok_payloads()["stage2_per_asset_primary"], "proceed_to_debate": False}),
+        ("stage2_per_asset_primary", {**_ok_payloads()["stage2_per_asset_primary"], "macro_risk_score": 99}),
         ("debate_bull", RuntimeError("timeout")),
         ("debate_bear", None),
         ("debate_judge", {**_ok_payloads()["debate_judge"], "cited_tw_tags": ["TW_FAKE"]}),

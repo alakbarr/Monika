@@ -12,12 +12,10 @@ from langchain_core.runnables.config import RunnableConfig
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.debate.adjustment_validator import validate_and_apply_judge_adjustments
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
 from monika.application.analysis.debate.bear_analyst import generate_bear_dissent
 
 # Re-export debate components for backward compatibility and test mock targeting
 from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy, generate_bull_rebuttal
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
 from monika.application.analysis.debate.deterministic_risk import (
     analyze_risk_aggressive,
     analyze_risk_conservative,
@@ -26,8 +24,6 @@ from monika.application.analysis.debate.deterministic_risk import (
 )
 from monika.application.analysis.debate.fact_sheet import build_fact_sheet
 from monika.application.analysis.debate.investment_judge import evaluate_debate
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
-from monika.application.analysis.debate.portfolio_manager import make_portfolio_decision
 from monika.application.analysis.memory.decision_log import DecisionLogger
 from monika.application.graph.nodes.debate.bear_dissent_node import bear_dissent_node
 from monika.application.graph.nodes.debate.bull_advocate_node import bull_advocate_node

@@ -77,9 +77,9 @@ async def _case_decision_telegram_intent(session: Any, settings: dict[str, Any],
         "required": ["intent", "requires_agent_loop", "urgency"],
     }
     return BenchmarkCase(
-        "decision_telegram_intent",
+        "decision_chat_intent",
         "chat",
-        system_prompt="You are a high-speed Telegram intent classifier for trading assistant.",
+        system_prompt="You are a high-speed intent classifier for Monika's omnichannel trading assistant.",
         user_prompt=prompt,
         schema=schema,
         role_kwargs=dict(max_tokens=256, thinking="none", temperature=0.0),
@@ -87,10 +87,13 @@ async def _case_decision_telegram_intent(session: Any, settings: dict[str, Any],
     )
 
 
-async def _case_chat_interactive_fast(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+_case_decision_chat_intent = _case_decision_telegram_intent
+
+
+async def _case_chat_fast(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
     prompt = "Berapa status spread dan floating drawdown akun saat ini?"
     return BenchmarkCase(
-        "chat_interactive_fast",
+        "chat_fast",
         "chat",
         system_prompt="You are Monika's ultra-responsive terminal co-pilot. Keep replies concise and data-grounded.",
         user_prompt=prompt,
@@ -100,10 +103,13 @@ async def _case_chat_interactive_fast(session: Any, settings: dict[str, Any], ex
     )
 
 
-async def _case_chat_interactive_balanced(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+_case_chat_interactive_fast = _case_chat_fast
+
+
+async def _case_chat_medium(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
     prompt = "Jelaskan mengapa sinyal BUY pada pair XAUUSD ditolak oleh RiskGate pada sesi Asia tadi malam."
     return BenchmarkCase(
-        "chat_interactive_balanced",
+        "chat_medium",
         "chat",
         system_prompt="You are Monika's analytical trading assistant. Provide clear, balanced explanations citing specific rules and market data.",
         user_prompt=prompt,
@@ -113,13 +119,16 @@ async def _case_chat_interactive_balanced(session: Any, settings: dict[str, Any]
     )
 
 
-async def _case_chat_interactive_reasoning(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+_case_chat_interactive_balanced = _case_chat_medium
+
+
+async def _case_chat_deep(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
     prompt = (
         "Analisis korelasi transmisi antara lonjakan harga minyak Brent ke $106/bbl terhadap imbal hasil US 10Y "
         "dan ekspektasi pemotongan suku bunga The Fed pada kuartal 4 2026. Bagaimana dampaknya terhadap EURUSD dan XAUUSD?"
     )
     return BenchmarkCase(
-        "chat_interactive_reasoning",
+        "chat_deep",
         "chat",
         system_prompt="You are Monika's deep macro reasoning engine. Provide multi-step causal reasoning with yield differentials and cross-asset spillover.",
         user_prompt=prompt,
@@ -129,13 +138,16 @@ async def _case_chat_interactive_reasoning(session: Any, settings: dict[str, Any
     )
 
 
+_case_chat_interactive_reasoning = _case_chat_deep
+
+
 async def _case_chat_interactive_pro(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
     prompt = (
         "Evaluasi strategi trailing stop berbasis 1.5x ATR versus dynamic ADR-cap pada aset EURUSD saat regime chop vs trending. "
         "Berapa ekspektansi matematis dan maximum drawdown reduction yang didapat?"
     )
     return BenchmarkCase(
-        "chat_interactive_pro",
+        "deep_research",
         "chat",
         system_prompt="You are Monika's Senior Quantitative Strategist and Portfolio Architect.",
         user_prompt=prompt,

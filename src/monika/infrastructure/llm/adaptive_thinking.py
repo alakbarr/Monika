@@ -84,17 +84,15 @@ class PerSymbolAdaptiveThinkingAllocator:
         "decision_news_realtime",
         "decision_trigger_validator",
         "decision_position_guard",
-        "decision_telegram_intent",
+        "decision_chat_intent",
         "decision_exit_prescreen",
-        "decision_debate_evaluator",
-        "chat_interactive_fast",
-        "summarizer",
+        "chat_fast",
         "context_compaction",
         "voice_transcription",
     }
 
-    # Canonical role-calibrated base thinking budgets (43 non-zero canonical roles;
-    # union with 18 ZERO_THINKING_ROLES covers all 61 ALL_TASK_ROLES with zero overlap).
+    # Canonical role-calibrated base thinking budgets (31 non-zero canonical roles;
+    # union with 16 ZERO_THINKING_ROLES covers all 47 ALL_TASK_ROLES with zero overlap).
     ROLE_BASE_BUDGETS: Dict[str, int] = {
         # Stage 1 Macro & Fundamentals
         "stage1_fundamental": 4096,
@@ -108,25 +106,17 @@ class PerSymbolAdaptiveThinkingAllocator:
         "stage2_per_asset_primary": 4096,
         "stage2_per_asset_secondary": 4096,
         "stage2_session_trigger": 1024,
-        "stage2_adjudicator": 2048,
         # Debate System
         "debate_bull": 2048,
         "debate_bear": 2048,
         "debate_judge": 2048,
         # Risk & Portfolio Management
-        "risk_gate": 4096,
-        "risk_gate_conservative": 4096,
-        "risk_gate_aggressive": 4096,
-        "risk_gate_neutral": 4096,
-        "portfolio_manager_per_trade": 2048,
         "portfolio_synthesis": 2048,
         "adversarial_check": 1024,
         # Specialist Council
         "specialist_technical": 2048,
         "specialist_sentiment": 2048,
         "specialist_macro": 2048,
-        "macro_analyst": 4096,
-        "sentiment_analyst": 2048,
         # Research & Evolution
         "deep_research": 10000,
         "deep_research_synthesizer": 10000,
@@ -142,12 +132,8 @@ class PerSymbolAdaptiveThinkingAllocator:
         "repo_researcher": 4096,
         "cua_desktop_operator": 4096,
         # Chat & Interactive
-        "chat_telegram": 1024,
-        "chat_telegram_medium": 1024,
-        "chat_telegram_complex": 4096,
-        "chat_interactive_balanced": 1024,
-        "chat_interactive_reasoning": 4096,
-        "chat_interactive_pro": 4096,
+        "chat_medium": 1024,
+        "chat_deep": 4096,
     }
 
     @classmethod

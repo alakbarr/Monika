@@ -139,9 +139,9 @@ class RunCardGenerator:
             or models_cfg.get("investment_judge", def_model),
             "trade_reflection": task_roles.get("trade_reflection", {}).get("primary")
             or models_cfg.get("trade_reflection", def_model),
-            "risk_analysis": task_roles.get("risk_gate", {}).get("primary")
+            "risk_analysis": task_roles.get("portfolio_synthesis", {}).get("primary")
             or models_cfg.get("risk_analysis", def_model),
-            "macro_research": task_roles.get("macro_analyst", {}).get("primary")
+            "macro_research": task_roles.get("specialist_macro", {}).get("primary")
             or models_cfg.get("macro_research", def_model),
         }
 

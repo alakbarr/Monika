@@ -128,7 +128,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         metadata: Optional[Dict[str, Any]] = None,
         tzid: str = "UTC",
         caller_is_subagent: bool = False,
-        task_role: str = "chat_interactive_balanced",
+        task_role: str = "chat_medium",
         capability_scope: str = "read_only",
     ) -> UnifiedCronJob:
         """Registers a new background job with safety checks and at-most-once semantics."""
@@ -171,7 +171,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
             raise ValueError(
                 f"Invalid cron capability_scope '{capability_scope}'. Allowed: {sorted(ALLOWED_CRON_CAPABILITY_SCOPES)}"
             )
-        raw_role = str(task_role or "chat_interactive_balanced").strip() or "chat_interactive_balanced"
+        raw_role = str(task_role or "chat_medium").strip() or "chat_medium"
         normalized_role = resolve_canonical_task_role(raw_role, warn=False)
 
         next_run, desc = self.parse_schedule_expression(schedule_expression, tzid=tzid, min_interval_seconds=60)
@@ -425,10 +425,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                     research_store = resolve_port("scheduler_research_store", SchedulerResearchStorePort)
                     job_meta = job.metadata if isinstance(job.metadata, dict) else {}
                     scope = str(job.capability_scope or job_meta.get("capability_scope") or "read_only").strip().lower()
-                    raw_role = (
-                        str(job.task_role or job_meta.get("task_role") or "chat_interactive_balanced").strip()
-                        or "chat_interactive_balanced"
-                    )
+                    raw_role = str(job.task_role or job_meta.get("task_role") or "chat_medium").strip() or "chat_medium"
                     role = resolve_canonical_task_role(raw_role, warn=False)
                     if scope not in ALLOWED_CRON_CAPABILITY_SCOPES:
                         raise PermissionError(
@@ -454,7 +451,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                     try:
                         client = model_gw.resolve_client_for_role(role, settings)
                     except Exception:
-                        client = model_gw.resolve_client_for_role("chat_telegram", settings)
+                        client = model_gw.resolve_client_for_role("chat_fast", settings)
 
                     model_str = getattr(client, "model_name", None) or getattr(client, "model", None) or ""
                     prov_str = getattr(client, "provider_name", None) or ""

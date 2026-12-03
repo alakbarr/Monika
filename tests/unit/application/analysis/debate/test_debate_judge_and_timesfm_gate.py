@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pandas as pd
 import pytest
 
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
+from monika.application.analysis.debate.deterministic_risk import (
+    analyze_risk_aggressive,
+    analyze_risk_conservative,
+)
 from monika.application.analysis.debate.investment_judge import evaluate_debate
 from monika.application.analysis.memory.skill_crystallizer import SkillCrystallizer
 from monika.application.graph.reactive_graph import fast_debate_node
@@ -21,13 +23,9 @@ from monika.core.config.schemas import SchedulerConfig
 
 
 @pytest.mark.asyncio
-async def test_risk_llms_fail_closed_when_veto_trade_omitted():
-    mock_client = MagicMock()
-    mock_client.generate_content = AsyncMock(
-        return_value='{"risk_profile_assessment": "ok", "recommended_multiplier": 0.9}'
-    )
-    cons = await analyze_risk_conservative_llm(mock_client, "EURUSD", {"decision": "buy"})
-    aggr = await analyze_risk_aggressive_llm(mock_client, "EURUSD", {"decision": "buy"})
+async def test_deterministic_risk_fails_closed_when_structure_missing():
+    cons = analyze_risk_conservative({"decision": "buy", "actual_risk_state": {"daily_pnl_pct": -2.5}})
+    aggr = analyze_risk_aggressive({"decision": "buy", "sl_beyond_structure": False})
     assert cons["veto_trade"] is True
     assert cons["recommended_multiplier"] == 0.0
     assert aggr["veto_trade"] is True

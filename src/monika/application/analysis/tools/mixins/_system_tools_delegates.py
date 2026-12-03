@@ -312,24 +312,24 @@ async def execute_delegate_specialist_analysis(
         sys_prompt = "You are an institutional macro specialist. Deliver concise, evidence-grounded macro analysis."
         task_role = "stage1_fundamental"
     elif role == "sentiment_specialist":
-        client = _sys_mod._resolve_task_client("sentiment_analyst", effective_settings)
+        client = _sys_mod._resolve_task_client("specialist_sentiment", effective_settings)
         tools = MACRO_ANALYSIS_TOOLS
         sys_prompt = "You are a market sentiment specialist. Deliver concise sentiment and positioning analysis."
-        task_role = "sentiment_analyst"
+        task_role = "specialist_sentiment"
     elif role == "risk_specialist":
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-        client = _sys_mod._resolve_task_client("risk_gate", effective_settings)
+        client = _sys_mod._resolve_task_client("portfolio_synthesis", effective_settings)
         tools = ASSET_CORE_TOOLS
         sys_prompt = PromptCompiler.compile_role_system_prompt(
             _sys_mod.RISK_GATE_BASE_SYSTEM_PROMPT,
-            task_role="risk_gate",
+            task_role="portfolio_synthesis",
             client=client,
             settings=effective_settings,
             domain_profile="trading",
             fallback_padded_prompt=_sys_mod.RISK_GATE_SYSTEM_PROMPT,
         )
-        task_role = "risk_gate"
+        task_role = "portfolio_synthesis"
     else:
         client = _sys_mod._resolve_task_client("stage2_per_asset_primary", effective_settings)
         tools = ASSET_CORE_TOOLS

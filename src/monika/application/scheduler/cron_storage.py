@@ -102,7 +102,7 @@ class UnifiedCronJob:
     no_agent: bool = False
     pending_slot: bool = False
     timeout_seconds: float = 300.0
-    task_role: str = "chat_interactive_balanced"
+    task_role: str = "chat_medium"
     capability_scope: str = "read_only"
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -315,9 +315,7 @@ def row_to_cron_job(row: Any) -> UnifiedCronJob:
             no_agent=bool(d.get("no_agent", 0)),
             pending_slot=bool(d.get("pending_slot", 0)),
             timeout_seconds=float(d.get("timeout_seconds", 300.0)) if d.get("timeout_seconds") else 300.0,
-            task_role=resolve_canonical_task_role(
-                str(meta.get("task_role") or "chat_interactive_balanced"), warn=False
-            ),
+            task_role=resolve_canonical_task_role(str(meta.get("task_role") or "chat_medium"), warn=False),
             capability_scope=str(meta.get("capability_scope") or "read_only"),
             metadata=meta,
         )
@@ -341,9 +339,7 @@ def row_to_cron_job(row: Any) -> UnifiedCronJob:
         no_agent=bool(row[14]),
         pending_slot=bool(row[15]),
         timeout_seconds=float(row[16]) if row[16] else 300.0,
-        task_role=resolve_canonical_task_role(
-            str(meta_tuple.get("task_role") or "chat_interactive_balanced"), warn=False
-        ),
+        task_role=resolve_canonical_task_role(str(meta_tuple.get("task_role") or "chat_medium"), warn=False),
         capability_scope=str(meta_tuple.get("capability_scope") or "read_only"),
         metadata=meta_tuple,
     )

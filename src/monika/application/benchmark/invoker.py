@@ -244,7 +244,7 @@ async def invoke_chat(model_name, settings, system_prompt, history, message, too
                     settings=settings if isinstance(settings, dict) else {},
                     max_tool_turns=max(1, int(role_kwargs.get("max_turns", 6) or 6)),
                     domain_profile=str(role_kwargs.get("domain_profile") or "trading"),
-                    task_role=str(role_kwargs.get("task_role") or "chat_telegram"),
+                    task_role=str(role_kwargs.get("task_role") or "chat_fast"),
                     guard_context={"allow_broker_write": False, "benchmark": True},
                 )
                 loop_res = await harness.run_loop(
@@ -261,7 +261,7 @@ async def invoke_chat(model_name, settings, system_prompt, history, message, too
                 settings=settings if isinstance(settings, dict) else {},
                 max_tool_turns=max(1, int(role_kwargs.get("max_turns", 6) or 6)),
                 domain_profile=str(role_kwargs.get("domain_profile") or "trading"),
-                task_role=str(role_kwargs.get("task_role") or "chat_telegram"),
+                task_role=str(role_kwargs.get("task_role") or "chat_fast"),
                 guard_context={"allow_broker_write": False, "benchmark": True},
             )
             loop_res = await harness.run_loop(

@@ -13,7 +13,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from monika.application.analysis.debate.portfolio_manager import evaluate_portfolio_impact, make_portfolio_decision
+from monika.application.analysis.debate.deterministic_risk import make_portfolio_decision_deterministic
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
 from monika.application.graph.nodes.debate.debate_judge_node import debate_judge_node
 from monika.application.skills.skills_guard import SkillsGuard
@@ -24,20 +24,18 @@ from monika.infrastructure.database.models import Position
 
 
 @pytest.mark.asyncio
-async def test_portfolio_manager_fail_closed_on_corrupt_response():
-    """Verify PortfolioManager returns approval=False and risk_multiplier=0.0 on malformed LLM response."""
-    mock_client = AsyncMock()
-    mock_client.generate_content.return_value = "This is not valid JSON at all!"
-
-    result = await evaluate_portfolio_impact(
-        client=mock_client,
-        proposal={"symbol": "EURUSD", "decision": "buy"},
-        portfolio_state={"portfolio_heat_pct": 1.0},
+async def test_portfolio_decision_deterministic_fail_closed_on_veto():
+    """Verify deterministic portfolio decision returns approval=False and multiplier=0.0 on persona veto."""
+    result = make_portfolio_decision_deterministic(
+        {
+            "conservative": {"veto_trade": True, "recommended_multiplier": 0.0, "risk_profile_assessment": "Veto"},
+            "aggressive": {"veto_trade": False, "recommended_multiplier": 1.0},
+            "neutral": {"veto_trade": False, "recommended_multiplier": 1.0},
+        }
     )
 
     assert result.get("approval") is False
     assert result.get("recommended_risk_multiplier") == 0.0
-    assert result.get("parse_error") is True
 
 
 @pytest.mark.asyncio

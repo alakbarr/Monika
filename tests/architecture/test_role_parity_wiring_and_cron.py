@@ -81,8 +81,8 @@ async def test_pattern_context_verifier_routes_to_role_client_with_executor_fall
 
 
 @pytest.mark.asyncio
-async def test_debate_orchestrator_wires_decision_debate_evaluator():
-    """DebateOrchestrator calls decision_debate_evaluator before judge adjudication and persists output."""
+async def test_debate_orchestrator_runs_bull_bear_and_judge_directly():
+    """DebateOrchestrator runs Bull, Bear, and Debate Judge directly without redundant decision_debate_evaluator."""
     session = create_mock_async_session()
     orchestrator = DebateOrchestrator()
 
@@ -94,9 +94,6 @@ async def test_debate_orchestrator_wires_decision_debate_evaluator():
     bear_mock.generate_content = AsyncMock(
         return_value='{"bear_dissent": "DXY resistance nearby", "risk_severity": 4, "evidence_cited": ["DXY"]}'
     )
-    decision_mock = MagicMock()
-    decision_eval_payload = {"consensus_reached": True, "dominant_stance": "BULLISH", "debate_quality": 4}
-    decision_mock.classify_json = AsyncMock(return_value=decision_eval_payload)
     judge_mock = MagicMock()
     del judge_mock.classify_json
     judge_mock.generate_content = AsyncMock(
@@ -107,12 +104,9 @@ async def test_debate_orchestrator_wires_decision_debate_evaluator():
         "debate_bull": bull_mock,
         "debate_bear": bear_mock,
         "debate_judge": judge_mock,
-        "decision_debate_evaluator": decision_mock,
     }
-    captured_contexts: list[dict] = []
 
     async def fake_eval_debate(**kwargs):
-        captured_contexts.append(dict(kwargs["original_context"]))
         return {
             "final_decision": "BUY",
             "confidence": 0.8,
@@ -133,18 +127,26 @@ async def test_debate_orchestrator_wires_decision_debate_evaluator():
     ):
         res = await orchestrator.run_symbol_debate("EURUSD", market_data={"vix": 17.0}, session=session)
 
-    decision_mock.classify_json.assert_awaited_once()
-    assert res["decision_evaluation"] == decision_eval_payload
-    assert captured_contexts and captured_contexts[0]["decision_evaluation"] == decision_eval_payload
+    assert res["decision_evaluation"] is None
+    assert res["decision"] == "BUY"
     added_record = session.add.call_args[0][0]
     assert isinstance(added_record, DebateTranscript)
-    assert added_record.meta["decision_evaluation"] == decision_eval_payload
 
 
-def test_profile_applicator_61_roles_and_standalone_provider_configs():
-    """ProfileApplicator has 61 canonical roles and supports ollama, zai, openai, deepseek, openai_compatible."""
-    assert len(ALL_TASK_ROLES) == 61
-    for removed in ("jev_confluence_gate", "jev_session_timing_gate", "jev_thinking_router"):
+def test_profile_applicator_47_roles_and_standalone_provider_configs():
+    """ProfileApplicator has 47 canonical roles and supports ollama, zai, openai, deepseek, openai_compatible."""
+    assert len(ALL_TASK_ROLES) == 47
+    for removed in (
+        "jev_confluence_gate",
+        "jev_session_timing_gate",
+        "jev_thinking_router",
+        "stage2_adjudicator",
+        "decision_debate_evaluator",
+        "macro_analyst",
+        "sentiment_analyst",
+        "summarizer",
+        "risk_gate",
+    ):
         assert removed not in ALL_TASK_ROLES
 
     detected = ProfileApplicator.detect_available_providers(
@@ -187,7 +189,7 @@ def test_unified_cron_engine_canonicalizes_legacy_roles(tmp_path):
         schedule_expression="every 1h",
         prompt="Summarize open exposure.",
     )
-    assert job_default.task_role == "chat_interactive_balanced"
+    assert job_default.task_role == "chat_medium"
 
     job_legacy = engine.register_job(
         job_id="cron_legacy_alias",
@@ -196,7 +198,7 @@ def test_unified_cron_engine_canonicalizes_legacy_roles(tmp_path):
         task_role="devops_agent",
     )
     assert job_legacy.task_role == "coding_agent"
-    assert resolve_canonical_task_role("cron_assistant", warn=False) == "chat_interactive_balanced"
+    assert resolve_canonical_task_role("cron_assistant", warn=False) == "chat_medium"
 
 
 def test_startup_checks_derives_tool_roles_and_accepts_ollama_tools():

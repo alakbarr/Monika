@@ -6,9 +6,10 @@ import inspect
 from pathlib import Path
 
 from monika.application.agent.harness.tool_repair import coerce_tool_arguments
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
-from monika.application.analysis.debate.multi_persona_risk_llm import MULTI_PERSONA_SYS_PROMPT
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
+from monika.application.analysis.debate.deterministic_risk import (
+    analyze_risk_conservative,
+    analyze_risk_neutral,
+)
 from monika.application.analysis.stages.per_asset.context_builder import (
     _STAGE2_SYNERGY_AND_EXECUTION_RULES,
     ContextBuilder,
@@ -61,16 +62,12 @@ def test_stage2_and_risk_modules_have_no_14_denominator_drift() -> None:
     assert "out of 14" not in intel_desc
     assert "/14" not in intel_desc
 
-    assert "/14" not in MULTI_PERSONA_SYS_PROMPT
-    assert "/ 14.0" not in MULTI_PERSONA_SYS_PROMPT
-    assert f"/{DEFAULT_MAX_CONFLUENCE_SCORE}" in MULTI_PERSONA_SYS_PROMPT
-
     for target in (
         ContextBuilder,
         RecoveryMixin,
         SingleAssetAnalysisMixin,
-        analyze_risk_conservative_llm,
-        analyze_risk_neutral_llm,
+        analyze_risk_conservative,
+        analyze_risk_neutral,
         handle_get_market_regime,
         run_adversarial_check,
     ):

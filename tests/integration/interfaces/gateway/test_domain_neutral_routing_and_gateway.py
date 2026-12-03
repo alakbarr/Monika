@@ -39,10 +39,10 @@ def test_resolve_domain_intent_neutral_general_and_devops() -> None:
     tg_host = _DummyPromptHost(interface="telegram")
 
     dom_gen_cli, role_gen_cli = cli_host._resolve_domain_intent("Jelaskan perbedaan async await dan threading")
-    assert (dom_gen_cli, role_gen_cli) == ("general", "chat_interactive_balanced")
+    assert (dom_gen_cli, role_gen_cli) == ("general", "chat_medium")
 
     dom_gen_tg, role_gen_tg = tg_host._resolve_domain_intent("Buatkan ringkasan buku Atomic Habits")
-    assert (dom_gen_tg, role_gen_tg) == ("general", "chat_telegram")
+    assert (dom_gen_tg, role_gen_tg) == ("general", "chat_fast")
 
     dom_devops, role_devops = cli_host._resolve_domain_intent(
         "Cek docker container logs dan konfigurasi nginx reverse proxy"
@@ -120,7 +120,7 @@ def test_coordinator_resolves_devops_and_general_roles() -> None:
     from monika.application.agent.chat.coordinator import ChatAgent
 
     assert ChatAgent.resolve_domain_task_role("devops") == "coding_agent"
-    assert ChatAgent.resolve_domain_task_role("general") == "chat_interactive_balanced"
+    assert ChatAgent.resolve_domain_task_role("general") == "chat_medium"
     assert ChatAgent.resolve_domain_task_role("coding") == "coding_agent"
 
 

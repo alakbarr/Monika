@@ -383,8 +383,9 @@ _INTERACTIVE_CHAT_SELF_CHECK = (
 
 
 def _build_self_check(domain_profile: str, params: PromptSSoTParameters, task_role: str = "") -> str:
-    role_low = str(task_role or "").strip().lower()
-    if role_low.startswith(("chat_telegram", "chat_interactive")):
+    from monika.core.config.role_profiles import is_interactive_chat_role
+
+    if is_interactive_chat_role(task_role):
         return _INTERACTIVE_CHAT_SELF_CHECK
     profile = _normalize_domain_profile(domain_profile)
     if profile == "trading":
@@ -406,10 +407,12 @@ def _build_compact_execution_scaffold(
     params: PromptSSoTParameters,
 ) -> str:
     """Build deterministic 3-step execution checklist + 1 domain-exact JSON exemplar for COMPACT (:free/<=14B/local) models."""
+    from monika.core.config.role_profiles import is_interactive_chat_role
+
     role_lower = str(task_role or "").strip().lower()
     prompt_lower = str(task_prompt or "").strip().lower()
 
-    if role_lower.startswith(("chat_telegram", "chat_interactive")):
+    if is_interactive_chat_role(task_role):
         return (
             "=== COMPACT INTERACTIVE CHECKLIST ===\n"
             "1. Call live tools FIRST (`get_market_quote`, `get_portfolio_state`, `read_file`, `web_search`, "

@@ -284,14 +284,10 @@ async def test_task_specs_base_and_all_cases_full_coverage(monkeypatch: pytest.M
     monkeypatch.setattr(risk_cases, "pick_asset_analysis", lambda s, sym: (_ for _ in ()).throw(RuntimeError("no ana")))
     rc_fb, _ = await risk_cases._build_strict_risk_context(object(), {}, _FakeEx(), "EURUSD")
     assert rc_fb["symbol"] == "EURUSD"
+    rc_fix, _ = await risk_cases._build_strict_risk_context(None, {"_use_fixtures": True}, None, "EURUSD")
+    assert rc_fix["symbol"] == "EURUSD"
 
-    for risk_fn in (
-        risk_cases._case_risk_gate_conservative,
-        risk_cases._case_risk_gate_aggressive,
-        risk_cases._case_risk_gate_neutral,
-        risk_cases._case_portfolio_manager_per_trade,
-        risk_cases._case_risk_gate_task,
-    ):
+    for risk_fn in (risk_cases._case_risk_gate_task,):
         assert isinstance(await risk_fn(None, {"_use_fixtures": True}, None), BenchmarkCase)
 
     # portfolio_synthesis DB & fallback branches

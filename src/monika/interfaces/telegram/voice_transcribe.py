@@ -71,7 +71,7 @@ async def transcribe_audio_bytes(
             candidate_models.append(m)
 
     if not candidate_models:
-        chat_role = task_roles.get("chat_telegram", {})
+        chat_role = task_roles.get("chat_fast") or task_roles.get("chat_telegram", {})
         chat_m = chat_role.get("primary") or chat_role.get("model")
         if chat_m:
             candidate_models.append(chat_m)

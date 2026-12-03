@@ -127,13 +127,14 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
 
     if data == "mdl:menu":
         role_labels = [
-            ("chat_telegram", "Chat Bot Assistant"),
-            ("general", "General Assistant"),
-            ("devops", "DevOps / Coding"),
+            ("chat_fast", "Chat Fast"),
+            ("chat_medium", "Chat Medium"),
+            ("chat_deep", "Chat Deep"),
+            ("coding_agent", "DevOps / Coding"),
             ("debate_judge", "Debate Judge"),
             ("debate_bull", "Bull Specialist"),
             ("debate_bear", "Bear Specialist"),
-            ("macro_analyst", "Macro Analyst"),
+            ("specialist_macro", "Macro Specialist"),
         ]
         task_roles_cfg = (bot.settings or {}).get("llm", {}).get("task_roles", {})
         overrides = TelegramCommandService.get_runtime_model_registry().get_all_overrides()
@@ -141,7 +142,7 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
         seen_roles: set[str] = set()
         for r, label in role_labels:
             if (
-                not task_roles_cfg or r in task_roles_cfg or r in ("chat_telegram", "debate_judge", "macro_analyst")
+                not task_roles_cfg or r in task_roles_cfg or r in ("chat_fast", "debate_judge", "specialist_macro")
             ) and len(f"mdl:r:{r}".encode("utf-8")) <= 64:
                 roles.append((r, label))
                 seen_roles.add(r)

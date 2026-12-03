@@ -116,7 +116,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                 )
                 return ("trading" if is_market else "research", "deep_research")
 
-        default_role = "chat_interactive_balanced" if is_cli else "chat_telegram"
+        default_role = "chat_medium" if is_cli else "chat_fast"
 
         if ChatToolRouter.CODING_PATTERNS.search(text):
             if effective_plan:
@@ -576,7 +576,7 @@ class PromptBuilderComponent(_ChatAgentBase):
             else (
                 "cua_desktop_operator"
                 if normalized_domain == "cua"
-                else ("deep_research" if normalized_domain == "research" else "chat_telegram")
+                else ("deep_research" if normalized_domain == "research" else "chat_medium")
             )
         )
 
@@ -713,7 +713,7 @@ class PromptBuilderComponent(_ChatAgentBase):
     def _build_lean_system_prompt(
         self,
         *,
-        task_role: str = "chat_telegram",
+        task_role: str = "chat_fast",
         domain_profile: str = "trading",
         client: Optional[Any] = None,
     ) -> str:

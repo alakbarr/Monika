@@ -622,7 +622,7 @@ def test_team_compiler_roles_tools_config_consensus_and_execution(
 
     # Role mapping across all branches
     assert _resolve_desk_task_role("funding_basis_analyst") == "stage1_fundamental"
-    assert _resolve_desk_task_role("custom_risk_officer") == "risk_gate_conservative"
+    assert _resolve_desk_task_role("custom_risk_officer") == "portfolio_synthesis"
     assert _resolve_desk_task_role("desk_judge") == "debate_judge"
     assert _resolve_desk_task_role("desk_bear_view") == "debate_bear"
     assert _resolve_desk_task_role("desk_bull_view") == "debate_bull"

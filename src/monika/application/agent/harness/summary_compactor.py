@@ -543,10 +543,7 @@ class SummaryCompactor:
                 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
                 provider_port = resolve_port("model_provider_port", ModelProviderGatewayPort)
-                try:
-                    client = provider_port.resolve_client_for_role("summarizer", self.settings or {})
-                except Exception:
-                    client = provider_port.resolve_client_for_role("context_compaction", self.settings or {})
+                client = provider_port.resolve_client_for_role("context_compaction", self.settings or {})
             except Exception:
                 client = None
 

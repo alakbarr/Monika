@@ -72,28 +72,21 @@ class ChatAgent(
         self.interface = interface
         self.execution_service = execution_service
 
-        is_cli = interface in ("cli", "interactive") or (
-            isinstance(user_id, str) and (user_id.startswith("cli") or user_id == "api_client")
-        )
+        # Unified 4-tier Monika chat roles (zero split-brain across Web/CLI/Telegram):
+        # Tier 1 (Fast/Simple): quick queries & low latency
+        self._client_lite = get_client_for_task("chat_fast", settings)
 
-        # Tier 1 (Lite / Fast): untuk query data cepat/sederhana
-        role_lite = "chat_interactive_fast" if is_cli else "chat_telegram"
-        self._client_lite = get_client_for_task(role_lite, settings)
+        # Tier 2 (Medium): standard operations & execution queries
+        self._client_medium = get_client_for_task("chat_medium", settings)
 
-        # Tier 2 (Medium / Balanced): untuk query menengah/eksekusi
-        role_medium = "chat_interactive_balanced" if is_cli else "chat_telegram_medium"
-        self._client_medium = get_client_for_task(role_medium, settings)
+        # Tier 3 (Deep/Complex): deep analytical reasoning
+        self._client_deep = get_client_for_task("chat_deep", settings)
 
-        # Tier 3 (Deep / Reasoning): untuk analisis mendalam/kompleks
-        role_deep = "chat_interactive_reasoning" if is_cli else "chat_telegram_complex"
-        self._client_deep = get_client_for_task(role_deep, settings)
+        # Tier 4 (Deep Research): ad-hoc multi-source research & market intelligence
+        self._client_research = get_client_for_task("deep_research", settings)
 
-        # Tier 4 (Deep Research / Pro): untuk ad-hoc deep research dan market intelligence
-        role_research = "chat_interactive_pro" if is_cli else "deep_research"
-        self._client_research = get_client_for_task(role_research, settings)
-
-        # Client for quick intent tier routing (Decision Model sub-100ms)
-        self._client_intent = get_client_for_task("decision_telegram_intent", settings)
+        # Fast-reflex intent tier router (<100ms) for Auto mode
+        self._client_intent = get_client_for_task("decision_chat_intent", settings)
         self._domain_role_clients: dict[str, Any] = {}
 
         self._pending_actions: dict[str, PendingAction] = {}
@@ -230,18 +223,24 @@ class ChatAgent(
             "deep_research_synthesis": "deep_research_synthesizer",
             "deep_research_synthesizer": "deep_research_synthesizer",
             "devops": "coding_agent",
-            "general": "chat_interactive_balanced",
-            "trading": "chat_interactive_balanced",
-            "chat": "chat_interactive_balanced",
-            "chat_interactive_fast": "chat_interactive_fast",
-            "chat_interactive_balanced": "chat_interactive_balanced",
-            "chat_interactive_reasoning": "chat_interactive_reasoning",
-            "chat_interactive_pro": "chat_interactive_pro",
-            "chat_telegram": "chat_telegram",
-            "chat_telegram_medium": "chat_telegram_medium",
-            "chat_telegram_complex": "chat_telegram_complex",
+            "general": "chat_medium",
+            "trading": "chat_medium",
+            "chat": "chat_medium",
+            "fast": "chat_fast",
+            "medium": "chat_medium",
+            "deep": "chat_deep",
+            "chat_fast": "chat_fast",
+            "chat_medium": "chat_medium",
+            "chat_deep": "chat_deep",
+            "chat_interactive_fast": "chat_fast",
+            "chat_interactive_balanced": "chat_medium",
+            "chat_interactive_reasoning": "chat_deep",
+            "chat_interactive_pro": "deep_research",
+            "chat_telegram": "chat_fast",
+            "chat_telegram_medium": "chat_medium",
+            "chat_telegram_complex": "chat_deep",
         }
-        return mapping.get(key, "chat_interactive_balanced")
+        return mapping.get(key, "chat_medium")
 
     def get_domain_client(self, domain_or_intent: str, *, plan_mode: bool = False) -> Any:
         """Lazily resolve and cache an LLM client for a G9 domain task_role."""
@@ -534,13 +533,13 @@ class ChatAgent(
             resolved_task_role = "deep_research"
             client = self._client_research
         elif preference == "tier_lite":
-            resolved_task_role = "chat_interactive_fast" if is_cli else "chat_telegram"
+            resolved_task_role = "chat_fast"
             client = self._client_lite
         elif preference == "tier_medium":
-            resolved_task_role = "chat_interactive_balanced" if is_cli else "chat_telegram_medium"
+            resolved_task_role = "chat_medium"
             client = self._client_medium
         else:
-            resolved_task_role = "chat_interactive_reasoning" if is_cli else "chat_telegram_complex"
+            resolved_task_role = "chat_deep"
             client = self._client_deep
 
         model_name = getattr(client, "model_name", None) or getattr(client, "model", "AI")

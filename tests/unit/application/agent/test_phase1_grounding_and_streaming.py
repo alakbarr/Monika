@@ -489,11 +489,11 @@ def test_grounding_provenance_edge_branches_for_full_coverage() -> None:
     pb = PromptBuilderMixin()
     assert pb._resolve_domain_intent("Cek src/monika/domain/risk/risk_gate.py dan harga XAUUSD") == (
         "coding",
-        "chat_telegram",
+        "chat_fast",
     )
     assert pb._resolve_domain_intent(
         "Hitung bunga majemuk Rp 15.000.000, berapa saldo akhirnya? Tanpa istilah trading forex."
-    ) == ("general", "chat_telegram")
+    ) == ("general", "chat_fast")
     router = ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
     hybrid_names = {
         t["name"] for t in router.route_tools_for_query("Cek risk_gate.py dan harga XAUUSD", domain="coding")

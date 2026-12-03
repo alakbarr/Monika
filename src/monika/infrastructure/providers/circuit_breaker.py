@@ -34,6 +34,7 @@ HOT_PATH_ROLES: set[str] = {
     "macro_judge",
     "judge",
     "investment_judge",
+    "portfolio_synthesis",
     "risk_gate",
     "risk_gate_aggressive",
     "risk_gate_conservative",

@@ -182,7 +182,7 @@ async def _check_gateway_cron_capability_e2e() -> AuditResult:
                 "usage": {"input_tokens": 24, "output_tokens": 8},
             }
 
-    chat_profile = get_role_capability_profile("chat_telegram")
+    chat_profile = get_role_capability_profile("chat_fast")
     research_profile = get_role_capability_profile("deep_research")
     profiles_safe = not chat_profile.allow_broker_write and not research_profile.allow_broker_write
     scope_policy_safe = (

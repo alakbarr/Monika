@@ -62,11 +62,11 @@ def infer_task_role(task_role: Optional[str], task_name: Optional[str], subsyste
     if "specialist_macro" in txt:
         return "specialist_macro"
     if "telegram" in txt or "chat" in txt:
-        return "chat_telegram"
+        return "chat_fast"
     if "reflection" in txt:
         return "trade_reflection"
-    if "risk" in txt:
-        return "risk_gate"
+    if "risk" in txt or "portfolio" in txt:
+        return "portfolio_synthesis"
     if "discovery" in txt or "strategy" in txt:
         return "strategy_discovery"
     return "default"

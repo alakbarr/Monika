@@ -868,9 +868,9 @@ async def test_telemetry_helpers_full_branches(monkeypatch: pytest.MonkeyPatch) 
         ("specialist_tech_1", "specialist_technical"),
         ("specialist_sent_1", "specialist_sentiment"),
         ("specialist_macro_1", "specialist_macro"),
-        ("chat_cli", "chat_telegram"),
+        ("chat_cli", "chat_fast"),
         ("trade_reflection", "trade_reflection"),
-        ("risk_eval", "risk_gate"),
+        ("risk_eval", "portfolio_synthesis"),
         ("strategy_lab", "strategy_discovery"),
         ("misc", "default"),
     ):

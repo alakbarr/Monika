@@ -116,22 +116,21 @@ def test_smart_distill_text():
 
 
 @pytest.mark.asyncio
-async def test_multi_persona_risk_fail_closed_default():
-    from unittest.mock import AsyncMock, MagicMock
-    from monika.application.analysis.debate.multi_persona_risk_llm import analyze_risk_multi_persona_llm
-
-    mock_client = MagicMock()
-    # Response where conservative persona omitted 'veto_trade' field
-    mock_client.generate_content = AsyncMock(
-        return_value="""{
-            "conservative": {"risk_profile_assessment": "Cautious", "recommended_multiplier": 0.4},
-            "aggressive": {"risk_profile_assessment": "Aggressive", "recommended_multiplier": 1.0, "veto_trade": false},
-            "neutral": {"risk_profile_assessment": "Neutral", "recommended_multiplier": 0.7, "veto_trade": false}
-        }"""
+async def test_deterministic_risk_fail_closed_default():
+    from monika.application.analysis.debate.deterministic_risk import (
+        analyze_risk_aggressive,
+        analyze_risk_conservative,
+        analyze_risk_neutral,
+        make_portfolio_decision_deterministic,
     )
 
-    res = await analyze_risk_multi_persona_llm(mock_client, "EURUSD", {"confluence_score": 7})
-    # Must fail-closed: missing veto_trade defaults to True!
-    assert res["conservative"]["veto_trade"] is True
-    assert res["aggressive"]["veto_trade"] is False
-    assert res["neutral"]["veto_trade"] is False
+    # Daily drawdown breach + missing stop-loss structure verification must fail closed
+    ctx = {"confluence_score": 7, "sl_beyond_structure": False, "actual_risk_state": {"daily_pnl_pct": -2.5}}
+    cons = analyze_risk_conservative(ctx)
+    agg = analyze_risk_aggressive(ctx)
+    neu = analyze_risk_neutral(ctx)
+    pm = make_portfolio_decision_deterministic({"conservative": cons, "aggressive": agg, "neutral": neu})
+    assert cons["veto_trade"] is True
+    assert agg["veto_trade"] is True
+    assert pm["approval"] is False
+    assert pm["recommended_risk_multiplier"] == 0.0

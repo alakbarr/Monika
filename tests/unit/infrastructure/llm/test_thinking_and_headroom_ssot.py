@@ -285,7 +285,7 @@ def test_analytical_verifiers_have_reasoning_and_settings_example_synced() -> No
         assert prep.thinking_enabled is True
         assert prep.thinking_budget == 1024
 
-    for summary_role in ("summarizer", "context_compaction"):
+    for summary_role in ("context_compaction",):
         assert summary_role in zero_roles
         assert ROLE_CAPABILITY_PROFILES[summary_role].default_thinking_budget == 0
 

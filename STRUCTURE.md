@@ -159,11 +159,9 @@ Monika/
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adjustment_validator.py
-│       │   │   │   ├── aggressive_risk_llm.py
 │       │   │   │   ├── bear_analyst.py
 │       │   │   │   ├── blackboard.py
 │       │   │   │   ├── bull_analyst.py
-│       │   │   │   ├── conservative_risk_llm.py
 │       │   │   │   ├── deterministic_risk.py
 │       │   │   │   ├── exact_decimal_math.py
 │       │   │   │   ├── fact_sheet.py
@@ -172,10 +170,7 @@ Monika/
 │       │   │   │   ├── macro_bear_analyst.py
 │       │   │   │   ├── macro_bull_analyst.py
 │       │   │   │   ├── macro_debate_validator.py
-│       │   │   │   ├── macro_judge.py
-│       │   │   │   ├── multi_persona_risk_llm.py
-│       │   │   │   ├── neutral_risk_llm.py
-│       │   │   │   └── portfolio_manager.py
+│       │   │   │   └── macro_judge.py
 │       │   │   ├── evaluation/
 │       │   │   │   ├── __init__.py
 │       │   │   │   └── decision_quality.py
@@ -4215,4 +4210,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3740
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3735

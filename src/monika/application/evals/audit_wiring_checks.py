@@ -148,7 +148,7 @@ async def _check_wiring_chat_streaming_and_cli_identity() -> AuditResult:
                 yield tok
 
     role_checks = (
-        ChatAgent.resolve_domain_task_role("trading") == "chat_interactive_balanced"
+        ChatAgent.resolve_domain_task_role("trading") == "chat_medium"
         and ChatAgent.resolve_domain_task_role("deep_research") == "deep_research"
         and ChatAgent.resolve_domain_task_role("code_review") == "code_reviewer"
     )
@@ -156,9 +156,7 @@ async def _check_wiring_chat_streaming_and_cli_identity() -> AuditResult:
     stream_cli = _StreamCli()
     agent._client_lite = stream_cli
     chunks: List[str] = []
-    async for ch in agent._run_tier_lite_stream(
-        "System", [], "Hi", domain_profile="trading", task_role="chat_interactive_fast"
-    ):
+    async for ch in agent._run_tier_lite_stream("System", [], "Hi", domain_profile="trading", task_role="chat_fast"):
         chunks.append(ch)
     stream_ok = "".join(chunks) == "Hello world!" and stream_cli.stream_calls == 1
     cli_ok = agent.interface == "cli"
@@ -275,13 +273,13 @@ async def _check_wiring_compact_free_prompt_compilation() -> AuditResult:
     directive = "Evaluate structure, ATR, and strict stop-loss invalidation."
     free_out = PromptCompiler.compile_role_system_prompt(
         directive,
-        task_role="risk_gate_aggressive",
+        task_role="portfolio_synthesis",
         client=free_client,
         force_anchor_for_capable=True,
     )
     cap_out = PromptCompiler.compile_role_system_prompt(
         directive,
-        task_role="risk_gate_aggressive",
+        task_role="portfolio_synthesis",
         client=capable_client,
         force_anchor_for_capable=True,
     )

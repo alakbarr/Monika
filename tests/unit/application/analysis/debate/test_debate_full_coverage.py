@@ -11,11 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.application.analysis.debate.adjustment_validator import validate_and_apply_judge_adjustments
-from monika.application.analysis.debate.aggressive_risk_llm import analyze_risk_aggressive_llm
 from monika.application.analysis.debate.bear_analyst import generate_bear_dissent, generate_bear_rebuttal
 from monika.application.analysis.debate.blackboard import DebateBlackboard
 from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy, generate_bull_rebuttal
-from monika.application.analysis.debate.conservative_risk_llm import analyze_risk_conservative_llm
 from monika.application.analysis.debate.deterministic_risk import (
     analyze_risk_aggressive,
     analyze_risk_conservative,
@@ -39,9 +37,6 @@ from monika.application.analysis.debate.macro_bear_analyst import run_bear_analy
 from monika.application.analysis.debate.macro_bull_analyst import run_bull_analyst
 from monika.application.analysis.debate.macro_debate_validator import normalize_winner, validate_macro_judge_output
 from monika.application.analysis.debate.macro_judge import run_macro_judge
-from monika.application.analysis.debate.multi_persona_risk_llm import analyze_risk_multi_persona_llm
-from monika.application.analysis.debate.neutral_risk_llm import analyze_risk_neutral_llm
-from monika.application.analysis.debate.portfolio_manager import evaluate_portfolio_impact, make_portfolio_decision
 from monika.application.bootstrap import ensure_infra_ports_registered
 from monika.domain.ports.analysis_repository import register_analysis_data_port_factory
 from monika.domain.ports.macro_data_port import register_macro_data_port_factory
@@ -392,147 +387,6 @@ def test_macro_debate_validator_all_branches() -> None:
         }
     )
     assert res_st_inv["internal_hallucination_detected"] is True
-
-
-# ---------------------------------------------------------------------------
-# Risk LLMs & Portfolio Manager
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_risk_llms_and_pm_all_branches() -> None:
-    client = MagicMock()
-
-    # Aggressive Jev buckets
-    for bucket, exp_mult, veto in [
-        ("MAXIMUM", 2.0, False),
-        ("AGGRESSIVE", 1.5, False),
-        ("STANDARD", 1.0, False),
-        ("REDUCED", 0.75, False),
-        ("UNKNOWN", 1.0, False),
-        ("MAXIMUM", 0.0, True),
-    ]:
-        client.generate_content = AsyncMock(
-            return_value={
-                "_decision_model": True,
-                "veto_trade": veto,
-                "recommended_multiplier_bucket": bucket,
-                "risk_profile_assessment": "YES",
-            }
-        )
-        out = await analyze_risk_aggressive_llm(client, "EURUSD", {"decision": "buy"})
-        assert out["recommended_multiplier"] == exp_mult
-
-    # Non-empty custom assessment + out-of-range warning + non-dict parse fail
-    client.generate_content = AsyncMock(
-        return_value={"_decision_model": True, "veto_trade": False, "risk_profile_assessment": "Kept text"}
-    )
-    assert (await analyze_risk_aggressive_llm(client, "EURUSD", {}))["risk_profile_assessment"] == "Kept text"
-    client.generate_content = AsyncMock(return_value={"veto_trade": False, "recommended_multiplier": 3.0})
-    assert (await analyze_risk_aggressive_llm(client, "EURUSD", {}))["recommended_multiplier"] == 3.0
-    client.generate_content = AsyncMock(return_value=[1, 2])
-    assert (await analyze_risk_aggressive_llm(client, "EURUSD", {}))["parse_error"] is True
-
-    # Conservative Decision Model & fail-closed
-    for resp, exp_mult, exp_veto in [
-        ({"_decision_model": True, "risk_level": "CRITICAL", "veto_trade": False}, 0.0, True),
-        (
-            {"_decision_model": True, "recommended_multiplier_bucket": "MINIMAL", "risk_profile_assessment": "NO"},
-            0.4,
-            False,
-        ),
-        (
-            {"_decision_model": True, "recommended_multiplier_bucket": "STANDARD", "risk_profile_assessment": "Valid"},
-            0.7,
-            False,
-        ),
-        ({"_decision_model": True, "recommended_multiplier_bucket": "NORMAL"}, 1.0, False),
-        ({"_decision_model": True, "recommended_multiplier_bucket": "OTHER"}, 0.5, False),
-        ({"veto_trade": False, "recommended_multiplier": 2.5}, 2.5, False),
-    ]:
-        client.generate_content = AsyncMock(return_value=resp)
-        out = await analyze_risk_conservative_llm(client, "EURUSD", {})
-        assert out["recommended_multiplier"] == exp_mult
-        assert out["veto_trade"] is exp_veto
-
-    for bad_resp in ["", [1, 2]]:
-        client.generate_content = AsyncMock(return_value=bad_resp)
-        assert (await analyze_risk_conservative_llm(client, "EURUSD", {}))["parse_error"] is True
-
-    # Neutral Decision Model & fail-closed
-    for resp, exp_mult, exp_veto in [
-        (
-            {
-                "_decision_model": True,
-                "overall_approval": "approve",
-                "timing_acceptable": True,
-                "position_sizing_appropriate": True,
-            },
-            1.0,
-            False,
-        ),
-        (
-            {
-                "_decision_model": True,
-                "overall_approval": "approve",
-                "timing_acceptable": True,
-                "position_sizing_appropriate": False,
-                "risk_profile_assessment": "Custom",
-            },
-            0.85,
-            False,
-        ),
-        (
-            {"_decision_model": True, "overall_approval": "approve_with_reduced_size", "timing_acceptable": True},
-            0.70,
-            False,
-        ),
-        ({"_decision_model": True, "overall_approval": "defer", "timing_acceptable": True}, 0.50, False),
-        ({"_decision_model": True, "overall_approval": "reject", "timing_acceptable": True}, 0.40, True),
-        ({"veto_trade": False, "recommended_multiplier": 2.5}, 2.5, False),
-    ]:
-        client.generate_content = AsyncMock(return_value=resp)
-        out = await analyze_risk_neutral_llm(client, "EURUSD", {})
-        assert out["recommended_multiplier"] == exp_mult
-        assert out["veto_trade"] is exp_veto
-
-    client.generate_content = AsyncMock(return_value=[1])
-    assert (await analyze_risk_neutral_llm(client, "EURUSD", {}))["parse_error"] is True
-
-    # Multi-persona batch LLM
-    client.generate_content = AsyncMock(return_value={"conservative": "not-dict", "aggressive": {"veto_trade": False}})
-    mp_ok = await analyze_risk_multi_persona_llm(client, "EURUSD", {"k": 1})
-    assert mp_ok["conservative"]["veto_trade"] is True
-    assert mp_ok["aggressive"]["recommended_multiplier"] == 0.9
-
-    client.generate_content = AsyncMock(
-        return_value=json.dumps(
-            {
-                "conservative": {"veto_trade": False, "recommended_multiplier": 0.5, "risk_profile_assessment": "ok"},
-                "aggressive": {"veto_trade": False, "recommended_multiplier": 1.2, "risk_profile_assessment": "ok"},
-                "neutral": {"veto_trade": False, "recommended_multiplier": 0.8, "risk_profile_assessment": "ok"},
-            }
-        )
-    )
-    mp_str = await analyze_risk_multi_persona_llm(client, "EURUSD", {"k": 1})
-    assert mp_str["neutral"]["recommended_multiplier"] == 0.8
-
-    for bad_mp in [None, ["bad"]]:
-        client.generate_content = AsyncMock(return_value=bad_mp)
-        mp_err = await analyze_risk_multi_persona_llm(client, "EURUSD", {})
-        assert mp_err["neutral"]["veto_trade"] is True and mp_err["neutral"]["recommended_multiplier"] == 0.0
-
-    # Portfolio manager
-    client.generate_content = AsyncMock(return_value={"extra": 1})
-    pm_defaults = await make_portfolio_decision(client, "EURUSD", {}, None)
-    assert pm_defaults["approval"] is False and pm_defaults["reason"] == "LLM portfolio decision"
-
-    pm_impact_ok = await evaluate_portfolio_impact(client, "EURUSD")
-    assert pm_impact_ok["approval"] is False
-
-    client.generate_content = AsyncMock(return_value=None)
-    pm_impact_err = await evaluate_portfolio_impact(client, {"symbol": "GBPUSD"})
-    assert pm_impact_err["parse_error"] is True and "Fail-closed" in pm_impact_err["reason"]
 
 
 # ---------------------------------------------------------------------------
