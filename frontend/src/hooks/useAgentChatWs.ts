@@ -4,7 +4,8 @@
 // ==============================================================================
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { api, getStoredToken } from '../lib/api';
+import { AUTH_TOKEN_CHANGED_EVENT, api } from '../lib/api';
+import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ui';
 
 let fallbackMessageSeq = 0;
@@ -74,57 +75,62 @@ export function useAgentChatWs() {
   const hydratedSessionRef = useRef<string | null>(null);
   const lastSeqRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
+  const connectGenRef = useRef<number>(0);
+  const isAuthenticatedRef = useRef<boolean>(false);
   const reconnectAttemptsRef = useRef<number>(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pingTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const connect = useCallback(async () => {
-    if (socketRef.current) {
-      try {
-        socketRef.current.onclose = null;
-        socketRef.current.close();
-      } catch {
-        // ignore
-      }
+    const gen = ++connectGenRef.current;
+    clearTimeout(reconnectTimerRef.current);
+    if (pingTimerRef.current) clearInterval(pingTimerRef.current);
+    cleanupWebSocket(socketRef.current);
+    socketRef.current = null;
+    isAuthenticatedRef.current = false;
+
+    const plan = await resolveWsConnectPlan();
+    if (!isMountedRef.current || gen !== connectGenRef.current) return;
+
+    if (plan.kind === 'pause_auth') {
+      setWsConnected(false);
+      setIsProcessing(false);
+      return;
     }
 
-    let authParam = '';
-    try {
-      const ticketRes = await api.createWsTicket();
-      if (ticketRes?.ticket) {
-        authParam = `?ticket=${encodeURIComponent(ticketRes.ticket)}`;
-      }
-    } catch {
-      // Fallback: unauthenticated or offline
+    if (plan.kind === 'retry_backoff') {
+      setWsConnected(false);
+      setIsProcessing(false);
+      reconnectAttemptsRef.current += 1;
+      const delay = computeWsReconnectDelay(1006, reconnectAttemptsRef.current);
+      reconnectTimerRef.current = setTimeout(() => {
+        void connect();
+      }, delay);
+      return;
     }
-
-    if (!isMountedRef.current) return;
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = location.host;
     const queryParts: string[] = [];
     if (lastSeqRef.current > 0) queryParts.push(`since_seq=${lastSeqRef.current}`);
     if (sessionIdRef.current) queryParts.push(`session_id=${encodeURIComponent(sessionIdRef.current)}`);
-    if (authParam) queryParts.push(authParam.replace(/^\?/, ''));
+    if (plan.authQueryParam) queryParts.push(plan.authQueryParam);
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
     const url = `${protocol}//${host}/ws/agent-chat${queryString}`;
 
     const ws = new WebSocket(url);
 
     ws.onopen = () => {
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || gen !== connectGenRef.current) {
         ws.close();
         return;
       }
-      reconnectAttemptsRef.current = 0;
-      setWsConnected(true);
 
-      // Fallback: If ticket was not provided in query param, authenticate in-band immediately
-      if (!authParam) {
-        const apiKey = getStoredToken();
-        if (apiKey && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'authenticate', token: apiKey }));
-        }
+      if (plan.hasTicket) {
+        isAuthenticatedRef.current = true;
+        setWsConnected(true);
+      } else if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'authenticate', token: plan.inBandToken }));
       }
 
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
@@ -136,16 +142,22 @@ export function useAgentChatWs() {
     };
 
     ws.onmessage = (event) => {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || gen !== connectGenRef.current) return;
       try {
         if (event.data === 'pong') return;
         const data = JSON.parse(event.data);
+        if (!isAuthenticatedRef.current) {
+          isAuthenticatedRef.current = true;
+          reconnectAttemptsRef.current = 0;
+          setWsConnected(true);
+        }
         if (typeof data.seq === 'number') {
           lastSeqRef.current = Math.max(lastSeqRef.current, data.seq);
         }
 
         switch (data.type) {
           case 'connection_established':
+            reconnectAttemptsRef.current = 0;
             if (data.tier_models && typeof data.tier_models === 'object') {
               setTierModels(data.tier_models);
             }
@@ -383,7 +395,8 @@ export function useAgentChatWs() {
 
     ws.onclose = (ev) => {
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || gen !== connectGenRef.current) return;
+      isAuthenticatedRef.current = false;
       setWsConnected(false);
       setIsProcessing(false);
       reconnectAttemptsRef.current += 1;
@@ -396,17 +409,10 @@ export function useAgentChatWs() {
       if (ev.code === 1008 && reconnectAttemptsRef.current >= 5) {
         return;
       }
-      const baseDelay =
-        ev.code === 1008
-          ? 15000
-          : Math.min(30000, 1000 * Math.pow(1.5, Math.min(reconnectAttemptsRef.current, 8)));
-      const jitter = Math.random() * 800;
-      const delay = Math.round(baseDelay + jitter);
+      const delay = computeWsReconnectDelay(ev.code, reconnectAttemptsRef.current);
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = setTimeout(() => {
-        if (isMountedRef.current) {
-          connect();
-        }
+        void connect();
       }, delay);
     };
 
@@ -415,15 +421,34 @@ export function useAgentChatWs() {
 
   useEffect(() => {
     isMountedRef.current = true;
-    connect();
+    void connect();
+
+    const handleAuthTokenChanged = (ev: Event) => {
+      const hasToken = Boolean((ev as CustomEvent<{ hasToken?: boolean }>).detail?.hasToken);
+      if (hasToken) {
+        reconnectAttemptsRef.current = 0;
+        void connect();
+      } else {
+        connectGenRef.current += 1;
+        clearTimeout(reconnectTimerRef.current);
+        if (pingTimerRef.current) clearInterval(pingTimerRef.current);
+        cleanupWebSocket(socketRef.current);
+        socketRef.current = null;
+        isAuthenticatedRef.current = false;
+        setWsConnected(false);
+        setIsProcessing(false);
+      }
+    };
+
+    window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
     return () => {
       isMountedRef.current = false;
+      connectGenRef.current += 1;
+      window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
       clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
-      if (socketRef.current) {
-        socketRef.current.onclose = null;
-        socketRef.current.close();
-      }
+      cleanupWebSocket(socketRef.current);
+      socketRef.current = null;
       setWsConnected(false);
       setIsProcessing(false);
     };

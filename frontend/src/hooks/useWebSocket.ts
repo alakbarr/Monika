@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useDashboardStore } from '../store/dashboardStore';
-import { api, getStoredToken } from '../lib/api';
+import { AUTH_TOKEN_CHANGED_EVENT } from '../lib/api';
+import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 
 interface LiveEvent {
   type:
@@ -26,37 +27,43 @@ export const useWebSocket = () => {
   const reconnectAttempts = useRef<number>(0);
   const pingTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const lastSeq = useRef<number>(0);
+  const isMounted = useRef<boolean>(false);
+  const connectGen = useRef<number>(0);
+  const isAuthenticatedRef = useRef<boolean>(false);
 
   const connect = useCallback(async () => {
     if (typeof window === 'undefined') return;
+    const gen = ++connectGen.current;
 
-    // Clean up any existing connection without triggering reconnection storm
-    if (ws.current) {
-      try {
-        ws.current.onclose = null;
-        ws.current.onerror = null;
-        ws.current.onmessage = null;
-        ws.current.close();
-      } catch {
-        // ignore
-      }
+    clearTimeout(reconnectTimer.current);
+    if (pingTimer.current) clearInterval(pingTimer.current);
+    cleanupWebSocket(ws.current);
+    ws.current = null;
+    isAuthenticatedRef.current = false;
+
+    const plan = await resolveWsConnectPlan();
+    if (!isMounted.current || gen !== connectGen.current) return;
+
+    if (plan.kind === 'pause_auth') {
+      useDashboardStore.getState().setWsConnected(false);
+      return;
     }
 
-    let authParam = '';
-    try {
-      const ticketRes = await api.createWsTicket();
-      if (ticketRes?.ticket) {
-        authParam = `ticket=${encodeURIComponent(ticketRes.ticket)}`;
-      }
-    } catch {
-      // Fallback: unauthenticated or offline
+    if (plan.kind === 'retry_backoff') {
+      useDashboardStore.getState().setWsConnected(false);
+      reconnectAttempts.current += 1;
+      const delay = computeWsReconnectDelay(1006, reconnectAttempts.current);
+      reconnectTimer.current = setTimeout(() => {
+        void connect();
+      }, delay);
+      return;
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
     const queryParts: string[] = [];
     if (lastSeq.current > 0) queryParts.push(`since_seq=${lastSeq.current}`);
-    if (authParam) queryParts.push(authParam);
+    if (plan.authQueryParam) queryParts.push(plan.authQueryParam);
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
     const url = `${protocol}//${host}/ws/live-feed${queryString}`;
 
@@ -64,15 +71,16 @@ export const useWebSocket = () => {
       const socket = new WebSocket(url);
 
       socket.onopen = () => {
-        reconnectAttempts.current = 0;
-        useDashboardStore.getState().setWsConnected(true);
+        if (!isMounted.current || gen !== connectGen.current) {
+          cleanupWebSocket(socket);
+          return;
+        }
 
-        // Fallback: If ticket was not provided in query param, authenticate in-band immediately
-        if (!authParam) {
-          const apiKey = getStoredToken();
-          if (apiKey && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: 'authenticate', token: apiKey }));
-          }
+        if (plan.hasTicket) {
+          isAuthenticatedRef.current = true;
+          useDashboardStore.getState().setWsConnected(true);
+        } else if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'authenticate', token: plan.inBandToken }));
         }
 
         // Keep-alive heartbeat ping every 25 seconds
@@ -85,11 +93,18 @@ export const useWebSocket = () => {
       };
 
       socket.onmessage = (e) => {
+        if (!isMounted.current || gen !== connectGen.current) return;
         try {
           if (e.data === 'pong') return;
 
           const event: LiveEvent = JSON.parse(e.data);
           const state = useDashboardStore.getState();
+
+          if (!isAuthenticatedRef.current) {
+            isAuthenticatedRef.current = true;
+            reconnectAttempts.current = 0;
+            state.setWsConnected(true);
+          }
 
           if (event.seq != null) {
             lastSeq.current = Math.max(lastSeq.current, event.seq);
@@ -98,6 +113,9 @@ export const useWebSocket = () => {
           }
 
           switch (event.type) {
+            case 'connection_established':
+              reconnectAttempts.current = 0;
+              break;
             case 'open_approvals':
               state.fetchQuick();
               break;
@@ -156,24 +174,24 @@ export const useWebSocket = () => {
       };
 
       socket.onclose = (ev) => {
-        useDashboardStore.getState().setWsConnected(false);
         if (pingTimer.current) clearInterval(pingTimer.current);
+        if (!isMounted.current || gen !== connectGen.current) return;
+        isAuthenticatedRef.current = false;
+        useDashboardStore.getState().setWsConnected(false);
 
         reconnectAttempts.current += 1;
         if (ev.code === 1008 && reconnectAttempts.current >= 5) {
           return;
         }
-        const baseDelay =
-          ev.code === 1008
-            ? 15000
-            : Math.min(30000, 1000 * Math.pow(1.5, Math.min(reconnectAttempts.current, 8)));
-        const jitter = Math.random() * 800;
-        const delay = Math.round(baseDelay + jitter);
+        const delay = computeWsReconnectDelay(ev.code, reconnectAttempts.current);
         clearTimeout(reconnectTimer.current);
-        reconnectTimer.current = setTimeout(connect, delay);
+        reconnectTimer.current = setTimeout(() => {
+          void connect();
+        }, delay);
       };
 
       socket.onerror = () => {
+        if (!isMounted.current || gen !== connectGen.current) return;
         useDashboardStore.getState().setWsConnected(false);
         try {
           socket.close();
@@ -188,19 +206,41 @@ export const useWebSocket = () => {
       reconnectAttempts.current += 1;
       const delay = Math.min(30000, 2000 * Math.pow(1.5, Math.min(reconnectAttempts.current, 6)));
       clearTimeout(reconnectTimer.current);
-      reconnectTimer.current = setTimeout(connect, Math.round(delay));
+      reconnectTimer.current = setTimeout(() => {
+        void connect();
+      }, Math.round(delay));
     }
   }, []);
 
   useEffect(() => {
-    connect();
+    isMounted.current = true;
+    void connect();
+
+    const handleAuthTokenChanged = (ev: Event) => {
+      const hasToken = Boolean((ev as CustomEvent<{ hasToken?: boolean }>).detail?.hasToken);
+      if (hasToken) {
+        reconnectAttempts.current = 0;
+        void connect();
+      } else {
+        connectGen.current += 1;
+        clearTimeout(reconnectTimer.current);
+        if (pingTimer.current) clearInterval(pingTimer.current);
+        cleanupWebSocket(ws.current);
+        ws.current = null;
+        isAuthenticatedRef.current = false;
+        useDashboardStore.getState().setWsConnected(false);
+      }
+    };
+
+    window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
     return () => {
+      isMounted.current = false;
+      connectGen.current += 1;
+      window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
       clearTimeout(reconnectTimer.current);
       if (pingTimer.current) clearInterval(pingTimer.current);
-      if (ws.current) {
-        ws.current.onclose = null; // Prevent reconnect trigger on deliberate unmount
-        ws.current.close();
-      }
+      cleanupWebSocket(ws.current);
+      ws.current = null;
       useDashboardStore.getState().setWsConnected(false);
     };
   }, [connect]);

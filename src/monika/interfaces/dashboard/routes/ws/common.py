@@ -13,10 +13,10 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, Query, Request, WebSocket
 
-from monika.core.security.http_auth import get_ws_ticket_manager
+from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, get_ws_ticket_manager
 from monika.core.streaming.session_keys import assert_session_owner
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
 from monika.interfaces.dashboard.schemas import (
     ConversationMessageItem,
     ConversationSessionItem,
@@ -48,6 +48,59 @@ def is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
         "http://127.0.0.1:8000",
     ]
     return origin in allowed
+
+
+async def close_ws_safely(websocket: WebSocket, code: int, reason: str) -> None:
+    """Close a WebSocket best-effort while suppressing already-disconnected errors."""
+    try:
+        await websocket.close(code=code, reason=reason)
+    except Exception:
+        logging.getLogger("monika.suppressed").debug("suppressed")
+
+
+async def resolve_ws_pre_accept_auth(
+    websocket: WebSocket,
+    *,
+    client_host: str,
+    is_localhost: bool,
+    ws_logger: logging.Logger,
+    log_prefix: str,
+) -> tuple[bool, Optional[Role], Optional[str], bool]:
+    """Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately."""
+    ticket_mgr = get_ws_ticket_manager()
+    role: Optional[Role] = None
+    principal_uid: Optional[str] = None
+    authenticated = False
+
+    ticket_param = websocket.query_params.get("ticket")
+    if ticket_param:
+        ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
+        if ticket_payload:
+            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            principal_uid = ticket_payload.user_id
+            authenticated = True
+
+    if not authenticated:
+        auth_header = websocket.headers.get("authorization", "")
+        bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
+        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
+        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
+        try:
+            role = resolve_role(str(client_key), is_localhost=is_localhost)
+            authenticated = True
+        except PermissionError:
+            if client_key or ticket_param:
+                reason = (
+                    "Unauthorized: Expired or invalid ticket"
+                    if (ticket_param and not client_key)
+                    else "Unauthorized: Invalid API key"
+                )
+                ws_logger.warning(f"{log_prefix} Unauthorized connection attempt from {client_host}: {reason}")
+                await close_ws_safely(websocket, code=1008, reason=reason)
+                return True, None, None, False
+            authenticated = False
+
+    return False, role, principal_uid, authenticated
 
 
 def authorize_ws_chat_session(

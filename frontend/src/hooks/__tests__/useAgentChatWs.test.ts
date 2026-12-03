@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useAgentChatWs } from '../useAgentChatWs';
-import { api, clearStoredToken, setStoredToken } from '../../lib/api';
+import { api, ApiError, clearStoredToken, setStoredToken } from '../../lib/api';
 
 class MockChatWebSocket {
   static CONNECTING = 0;
@@ -336,11 +336,13 @@ describe('useAgentChatWs', () => {
 
       // Late callbacks after unmount are ignored cleanly
       const lastWs = MockChatWebSocket.instances[beforeFifth - 1];
+      const savedOnOpen = lastWs.onopen;
+      const savedOnMessage = lastWs.onmessage;
       const savedOnClose = lastWs.onclose;
       u1();
-      lastWs.onopen?.();
+      savedOnOpen?.();
       expect(lastWs.close).toHaveBeenCalled();
-      lastWs.onmessage?.({ data: JSON.stringify({ type: 'delta', text: 'ignored' }) });
+      savedOnMessage?.({ data: JSON.stringify({ type: 'delta', text: 'ignored' }) });
       savedOnClose?.({ code: 1006 });
 
       // Unmount while createWsTicket is pending aborts connection creation
@@ -530,5 +532,139 @@ describe('useAgentChatWs', () => {
       resolveUnmounted([]);
       await Promise.resolve();
     });
+  });
+
+  it('pauses on 401/403 without opening WS, wakes on auth change, enforces 1008 cap even with onopen, and guards races', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const ticketSpy = vi
+      .spyOn(api, 'createWsTicket')
+      .mockRejectedValueOnce(new ApiError('Forbidden', 403))
+      .mockResolvedValueOnce({ ticket: 'chat-authed-tkt', role: 'operator' } as never);
+
+    const { result, unmount } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(0);
+    expect(result.current.wsConnected).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(ticketSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      setStoredToken('chat-token-ok', 'memory');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(1);
+    const wsAuthed = MockChatWebSocket.instances[0];
+    act(() => {
+      wsAuthed.onopen?.();
+    });
+    expect(result.current.wsConnected).toBe(true);
+
+    act(() => {
+      clearStoredToken();
+    });
+    expect(wsAuthed.close).toHaveBeenCalled();
+    expect(result.current.wsConnected).toBe(false);
+    unmount();
+
+    // Non-auth failure with empty token triggers retry_backoff without opening WS
+    MockChatWebSocket.instances = [];
+    ticketSpy
+      .mockResolvedValueOnce({ ticket: '' } as never)
+      .mockResolvedValueOnce({ ticket: 'chat-recovered', role: 'admin' } as never);
+    const { unmount: unmountRetry } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(1);
+    unmountRetry();
+
+    // In-band onopen + 1008 x5 stops at 5 instead of resetting reconnectAttempts in onopen
+    MockChatWebSocket.instances = [];
+    setStoredToken('chat-inband-key', 'memory');
+    ticketSpy.mockRejectedValue(new Error('ticket endpoint down'));
+    const { result: capRes, unmount: unmountCap } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    for (let i = 0; i < 4; i++) {
+      const sock = MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1];
+      act(() => {
+        sock.onopen?.();
+      });
+      expect(capRes.current.wsConnected).toBe(false);
+      act(() => {
+        sock.onclose?.({ code: 1008 });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+    }
+    expect(MockChatWebSocket.instances).toHaveLength(5);
+    act(() => {
+      MockChatWebSocket.instances[4].onopen?.();
+      MockChatWebSocket.instances[4].onclose?.({ code: 1008 });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(5);
+
+    // Non-OPEN readyState on in-band onopen skips send; connection_established resets attempts and sets connected
+    act(() => {
+      setStoredToken('chat-good', 'memory');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const sock6 = MockChatWebSocket.instances[5];
+    sock6.readyState = MockChatWebSocket.CLOSED;
+    act(() => {
+      sock6.onopen?.();
+    });
+    expect(sock6.send).not.toHaveBeenCalledWith(expect.stringContaining('authenticate'));
+    sock6.readyState = MockChatWebSocket.OPEN;
+    act(() => {
+      sock6.onmessage?.({ data: JSON.stringify({ type: 'connection_established', seq: 1 }) });
+    });
+    expect(capRes.current.wsConnected).toBe(true);
+    unmountCap();
+
+    // Superseded connectGen ignores stale pending ticket
+    MockChatWebSocket.instances = [];
+    let resolveSuperseded!: (v: { ticket: string }) => void;
+    ticketSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSuperseded = resolve as (v: { ticket: string }) => void;
+          }),
+      )
+      .mockResolvedValueOnce({ ticket: 'chat-newer-tkt' } as never);
+    const { unmount: unmountSup } = renderHook(() => useAgentChatWs());
+    act(() => {
+      setStoredToken('chat-supersede', 'memory');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(1);
+    expect(MockChatWebSocket.instances[0].url).toContain('ticket=chat-newer-tkt');
+    await act(async () => {
+      resolveSuperseded({ ticket: 'chat-stale-tkt' });
+      await Promise.resolve();
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(1);
+    unmountSup();
   });
 });

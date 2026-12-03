@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AUTH_TOKEN_CHANGED_EVENT,
+  ApiError,
   apiDel,
   apiGet,
   apiPost,
@@ -8,6 +10,7 @@ import {
   ensureLocalSessionToken,
   getHeaders,
   getStoredToken,
+  isAuthStatusError,
   setStoredToken,
   setTokenStorageType,
   type TokenStorageType,
@@ -220,5 +223,26 @@ describe('apiClient token storage and HTTP helpers', () => {
 
     fetchMock.mockRejectedValueOnce(new Error('network error'));
     await expect(ensureLocalSessionToken()).resolves.toBe(false);
+  });
+
+  it('tracks ApiError HTTP status, isAuthStatusError, and AUTH_TOKEN_CHANGED_EVENT notifications', () => {
+    const events: Array<boolean> = [];
+    const onChanged = (ev: Event) => {
+      events.push(Boolean((ev as CustomEvent<{ hasToken?: boolean }>).detail?.hasToken));
+    };
+    window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, onChanged);
+    try {
+      setStoredToken('tok-1', 'memory');
+      setStoredToken('', 'memory');
+      clearStoredToken();
+      expect(events).toEqual([true, false, false]);
+    } finally {
+      window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, onChanged);
+    }
+
+    expect(isAuthStatusError(new ApiError('unauth', 401))).toBe(true);
+    expect(isAuthStatusError(new ApiError('forbidden', 403))).toBe(true);
+    expect(isAuthStatusError(new ApiError('server', 500))).toBe(false);
+    expect(isAuthStatusError(new Error('plain'))).toBe(false);
   });
 });

@@ -200,10 +200,15 @@ async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
     await ac_mod.websocket_agent_chat(ws_qp)
     assert ws_qp.closed_codes[0][0] == 1008
 
-    # 3. Invalid API key in header
+    # 3. Invalid API key in header + expired ticket without fallback header (rejected pre-accept)
     ws_bad_hdr = _FakeWebSocket(headers={"x-api-key": "wrong"})
     await ac_mod.websocket_agent_chat(ws_bad_hdr)
     assert ws_bad_hdr.closed_codes[0][0] == 1008
+
+    ws_bad_tkt = _FakeWebSocket(query_params={"ticket": "expired_or_replayed"})
+    ws_bad_tkt.close_side_effect = RuntimeError("close fail")
+    await ac_mod.websocket_agent_chat(ws_bad_tkt)
+    assert ws_bad_tkt.accepted is False
 
     # 4. Max websockets reached
     with patch.object(ac_mod, "MAX_ACTIVE_WEBSOCKETS", 0):
@@ -389,9 +394,11 @@ async def test_ws_live_feed_all_branches(monkeypatch: pytest.MonkeyPatch):
         _FakeWebSocket(headers={"origin": "https://evil.example"}),
         _FakeWebSocket(query_params={"token": "adm_k"}),
         _FakeWebSocket(headers={"x-api-key": "wrong"}),
+        _FakeWebSocket(query_params={"ticket": "expired_or_replayed"}),
     ):
         ws_obj.close_side_effect = RuntimeError("close fail")
         await lf_mod.websocket_live_feed(ws_obj)
+        assert ws_obj.accepted is False
 
     with patch.object(lf_mod, "MAX_ACTIVE_WEBSOCKETS", 0):
         ws_busy = _FakeWebSocket(headers={"x-api-key": "adm_k"})

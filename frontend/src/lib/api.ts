@@ -69,7 +69,16 @@ import type {
 } from '../types/openapi';
 import type { ChartWorkspaceConfig } from '../types/ui';
 
-export { setTokenStorageType, getStoredToken, setStoredToken, clearStoredToken, type TokenStorageType } from './apiClient';
+export {
+  AUTH_TOKEN_CHANGED_EVENT,
+  ApiError,
+  clearStoredToken,
+  getStoredToken,
+  isAuthStatusError,
+  setStoredToken,
+  setTokenStorageType,
+  type TokenStorageType,
+} from './apiClient';
 
 export const api = {
   ...coreAndTradingApi,

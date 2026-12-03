@@ -2,8 +2,28 @@ const BASE = '/api/v1';
 
 export type TokenStorageType = 'session' | 'memory';
 
+export const AUTH_TOKEN_CHANGED_EVENT = 'monika:auth-token-changed';
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export function isAuthStatusError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 401 || err.status === 403);
+}
+
 let inMemoryToken: string | null = null;
 let preferredStorage: TokenStorageType = 'session';
+
+function notifyTokenChanged(hasToken: boolean) {
+  window.dispatchEvent(new CustomEvent(AUTH_TOKEN_CHANGED_EVENT, { detail: { hasToken } }));
+}
 
 export function setTokenStorageType(type: TokenStorageType) {
   preferredStorage = type;
@@ -35,6 +55,7 @@ export function setStoredToken(token: string, storageType: TokenStorageType = pr
   } catch {
     // Storage access blocked
   }
+  notifyTokenChanged(Boolean(token));
 }
 
 export function clearStoredToken() {
@@ -46,6 +67,7 @@ export function clearStoredToken() {
   } catch {
     // Storage access blocked
   }
+  notifyTokenChanged(false);
 }
 
 export function getHeaders(): HeadersInit {
@@ -64,49 +86,35 @@ function notifyAuthErrorIfNeeded(status: number) {
 export async function apiGet<T>(endpoint: string): Promise<T> {
   const res = await fetch(`${BASE}${endpoint}`, { headers: getHeaders(), credentials: 'same-origin' });
   notifyAuthErrorIfNeeded(res.status);
-  if (!res.ok) throw new Error(`API ${endpoint}: ${res.status}`);
+  if (!res.ok) throw new ApiError(`API ${endpoint}: ${res.status}`, res.status);
   return res.json() as Promise<T>;
 }
 
-export async function apiPost<T>(endpoint: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${endpoint}`, {
-    method: 'POST',
+async function apiRequest<T>(method: 'POST' | 'PUT' | 'DELETE', endpoint: string, body?: unknown): Promise<T> {
+  const init: RequestInit = {
+    method,
     headers: getHeaders(),
     credentials: 'same-origin',
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  };
+  if (body !== undefined) {
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${BASE}${endpoint}`, init);
   notifyAuthErrorIfNeeded(res.status);
   if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
-    throw new Error(errData.detail || errData.message || `API POST ${endpoint}: ${res.status}`);
+    throw new ApiError(errData.detail || errData.message || `API ${method} ${endpoint}: ${res.status}`, res.status);
   }
   return res.json() as Promise<T>;
 }
 
-export async function apiPut<T>(endpoint: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${endpoint}`, {
-    method: 'PUT',
-    headers: getHeaders(),
-    credentials: 'same-origin',
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  notifyAuthErrorIfNeeded(res.status);
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
-    throw new Error(errData.detail || errData.message || `API PUT ${endpoint}: ${res.status}`);
-  }
-  return res.json() as Promise<T>;
-}
+export const apiPost = <T>(endpoint: string, body?: unknown): Promise<T> =>
+  apiRequest<T>('POST', endpoint, body);
 
-export async function apiDel<T>(endpoint: string): Promise<T> {
-  const res = await fetch(`${BASE}${endpoint}`, { method: 'DELETE', headers: getHeaders(), credentials: 'same-origin' });
-  notifyAuthErrorIfNeeded(res.status);
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
-    throw new Error(errData.detail || errData.message || `API DELETE ${endpoint}: ${res.status}`);
-  }
-  return res.json() as Promise<T>;
-}
+export const apiPut = <T>(endpoint: string, body?: unknown): Promise<T> =>
+  apiRequest<T>('PUT', endpoint, body);
+
+export const apiDel = <T>(endpoint: string): Promise<T> => apiRequest<T>('DELETE', endpoint);
 
 export async function ensureLocalSessionToken(): Promise<boolean> {
   if (getStoredToken()) return true;

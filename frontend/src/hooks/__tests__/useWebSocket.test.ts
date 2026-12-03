@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useWebSocket } from '../useWebSocket';
 import { useDashboardStore } from '../../store/dashboardStore';
-import { api, clearStoredToken, setStoredToken } from '../../lib/api';
+import { api, ApiError, clearStoredToken, setStoredToken } from '../../lib/api';
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -92,6 +92,7 @@ describe('useWebSocket', () => {
     ws1.onmessage?.({ data: 'pong' });
     ws1.onmessage?.({ data: '{invalid-json' });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'connection_established', as_of_seq: 12 }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'unknown_noop_event' }) });
 
     // Every event switch case
     ws1.onmessage?.({ data: JSON.stringify({ type: 'open_approvals', seq: 13 }) });
@@ -220,5 +221,144 @@ describe('useWebSocket', () => {
       vi.stubGlobal('window', originalWindow);
       unmount();
     }
+  });
+
+  it('pauses on 401/403 without opening WS, wakes on setStoredToken, stops 1008 cap even with onopen, and guards races', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+
+    // 1. 401/403 from createWsTicket with empty token does NOT open WebSocket or retry loop
+    const ticketSpy = vi
+      .spyOn(api, 'createWsTicket')
+      .mockRejectedValueOnce(new ApiError('Unauthorized', 401))
+      .mockResolvedValueOnce({ ticket: 'after-login-tkt', role: 'admin' } as never);
+
+    const { unmount } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(setWsConnectedMock).toHaveBeenCalledWith(false);
+
+    // Even after 60s, no retry timer fires while paused waiting for auth
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ticketSpy).toHaveBeenCalledTimes(1);
+    expect(MockWebSocket.instances).toHaveLength(0);
+
+    // Submitting token wakes useWebSocket immediately via AUTH_TOKEN_CHANGED_EVENT
+    setStoredToken('fresh-admin-key', 'memory');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ticketSpy).toHaveBeenCalledTimes(2);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    const authedWs = MockWebSocket.instances[0];
+    expect(authedWs.url).toContain('/ws/live-feed?ticket=after-login-tkt');
+    authedWs.onopen?.();
+    expect(setWsConnectedMock).toHaveBeenLastCalledWith(true);
+
+    // Clearing token closes active socket cleanly without scheduling reconnect
+    clearStoredToken();
+    expect(authedWs.close).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    unmount();
+
+    // 2. Non-auth failure or empty ticket response with empty token backs off without opening WS
+    MockWebSocket.instances = [];
+    ticketSpy
+      .mockResolvedValueOnce({ ticket: '' } as never)
+      .mockRejectedValueOnce(new Error('network blip'))
+      .mockResolvedValueOnce({ ticket: 'recovered-tkt', role: 'viewer' } as never);
+    const { unmount: unmountRetry } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2250);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(MockWebSocket.instances[0].url).toContain('?ticket=recovered-tkt');
+    unmountRetry();
+
+    // 3. In-band onopen MUST NOT set wsConnected or reset 1008 retry cap until authenticated frame arrives
+    MockWebSocket.instances = [];
+    setWsConnectedMock.mockClear();
+    setStoredToken('inband-wrong-key', 'memory');
+    ticketSpy.mockRejectedValue(new Error('ticket endpoint down'));
+
+    const { unmount: unmountCap } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 4; i++) {
+      const sock = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      sock.onopen?.();
+      expect(setWsConnectedMock).not.toHaveBeenCalledWith(true);
+      sock.onclose?.({ code: 1008 });
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    expect(MockWebSocket.instances).toHaveLength(5);
+    const fifth = MockWebSocket.instances[4];
+    fifth.onopen?.();
+    fifth.onclose?.({ code: 1008 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(MockWebSocket.instances).toHaveLength(5);
+
+    // Receiving first authenticated server frame marks wsConnected=true (and non-OPEN onopen skips send)
+    clearStoredToken();
+    setStoredToken('good-inband', 'memory');
+    await vi.advanceTimersByTimeAsync(0);
+    const sixth = MockWebSocket.instances[5];
+    sixth.readyState = MockWebSocket.CLOSED;
+    sixth.onopen?.();
+    expect(sixth.send).not.toHaveBeenCalledWith(expect.stringContaining('authenticate'));
+    sixth.readyState = MockWebSocket.OPEN;
+    sixth.onmessage?.({ data: JSON.stringify({ type: 'tick', payload: { symbol: 'XAUUSD', bid: 2650 } }) });
+    expect(setWsConnectedMock).toHaveBeenCalledWith(true);
+    unmountCap();
+
+    // 4. Unmount during pending createWsTicket + superseded connectGen + late socket callbacks
+    MockWebSocket.instances = [];
+    let resolvePendingTicket!: (v: { ticket: string }) => void;
+    ticketSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePendingTicket = resolve as (v: { ticket: string }) => void;
+        }),
+    );
+    const { unmount: unmountPending } = renderHook(() => useWebSocket());
+    unmountPending();
+    resolvePendingTicket({ ticket: 'stale-unmount-tkt' });
+    await Promise.resolve();
+    expect(MockWebSocket.instances).toHaveLength(0);
+
+    // Superseded in-flight createWsTicket (connectGen mismatch) ignores stale ticket
+    let resolveSuperseded!: (v: { ticket: string }) => void;
+    ticketSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSuperseded = resolve as (v: { ticket: string }) => void;
+          }),
+      )
+      .mockResolvedValueOnce({ ticket: 'newer-tkt' } as never);
+    const { unmount: unmountSuperseded } = renderHook(() => useWebSocket());
+    setStoredToken('superseding-token', 'memory');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(MockWebSocket.instances[0].url).toContain('?ticket=newer-tkt');
+    resolveSuperseded({ ticket: 'stale-superseded-tkt' });
+    await Promise.resolve();
+    expect(MockWebSocket.instances).toHaveLength(1);
+    unmountSuperseded();
+
+    // Late socket callbacks after unmount are ignored cleanly
+    MockWebSocket.instances = [];
+    ticketSpy.mockResolvedValue({ ticket: 'late-cb-tkt' } as never);
+    const { unmount: unmountLate } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    const lateSock = MockWebSocket.instances[0];
+    const savedOnOpen = lateSock.onopen;
+    const savedOnMsg = lateSock.onmessage;
+    const savedOnErr = lateSock.onerror;
+    const savedOnClose = lateSock.onclose;
+    unmountLate();
+    savedOnOpen?.();
+    savedOnMsg?.({ data: JSON.stringify({ type: 'tick' }) });
+    savedOnErr?.();
+    savedOnClose?.({ code: 1006 });
   });
 });

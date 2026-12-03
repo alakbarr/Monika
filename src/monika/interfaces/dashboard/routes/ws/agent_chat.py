@@ -13,7 +13,6 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from monika.core.container import ServiceContainer
 from monika.core.security.http_auth import (
-    LOCAL_SESSION_COOKIE_NAME,
     get_ws_ticket_manager,
     resolve_client_locality,
 )
@@ -35,6 +34,7 @@ from monika.interfaces.dashboard.routes.ws.common import (
     MAX_ACTIVE_WEBSOCKETS,
     authorize_ws_chat_session,
     is_origin_allowed,
+    resolve_ws_pre_accept_auth,
     router,
 )
 
@@ -61,31 +61,15 @@ async def websocket_agent_chat(
         return
 
     ticket_mgr = get_ws_ticket_manager()
-    role: Optional[Role] = None
-    principal_uid: Optional[str] = None
-    authenticated = False
-
-    ticket_param = websocket.query_params.get("ticket")
-    if ticket_param:
-        ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
-        if ticket_payload:
-            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
-            principal_uid = ticket_payload.user_id
-            authenticated = True
-
-    if not authenticated:
-        auth_header = websocket.headers.get("authorization", "")
-        bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
-        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
-        try:
-            role = resolve_role(str(client_key), is_localhost=is_localhost)
-            authenticated = True
-        except PermissionError:
-            if client_key:
-                await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
-                return
-            authenticated = False
+    should_abort, role, principal_uid, authenticated = await resolve_ws_pre_accept_auth(
+        websocket,
+        client_host=client_host,
+        is_localhost=is_localhost,
+        ws_logger=logger,
+        log_prefix="[AgentChat WS]",
+    )
+    if should_abort:
+        return
 
     if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
         await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")

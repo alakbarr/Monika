@@ -406,3 +406,19 @@ def test_websocket_handshake_error_formatting_on_timeout(
                     pass
 
             assert any("timed out waiting for authenticate message" in record.message for record in caplog.records)
+
+
+def test_websocket_expired_ticket_rejected_immediately_without_timeout(
+    ws_client: TestClient, caplog, monkeypatch: pytest.MonkeyPatch
+):
+    """Expired or replayed ?ticket= without fallback credentials rejects 1008 pre-accept (no 10s timeout)."""
+    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+
+    for ep in ("/ws/live-feed?ticket=expired_or_invalid", "/ws/agent-chat?ticket=expired_or_invalid"):
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
+                with ws_client.websocket_connect(ep):
+                    pass
+            assert exc.value.code == 1008
+    assert not any("timed out waiting for authenticate message" in r.message for r in caplog.records)

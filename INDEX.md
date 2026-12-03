@@ -19729,6 +19729,8 @@
     - `async stream_text(text: str) -> None` - *Streams text smoothly through the coalescing buffer at ~30 FPS.*
 - **Top-Level Functions**:
   - `is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool`
+  - `async close_ws_safely(websocket: WebSocket, code: int, reason: str) -> None`: Close a WebSocket best-effort while suppressing already-disconnected errors.
+  - `async resolve_ws_pre_accept_auth(websocket: WebSocket) -> tuple[bool, Optional[Role], Optional[str], bool]`: Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately.
   - `authorize_ws_chat_session(requested_sid: Optional[str], role: Optional[Role], principal_uid: Optional[str]) -> tuple[bool, str, str]`: Validate and authorize WebSocket agent-chat session_id (anti-IDOR) via session_keys.
   - `async create_ws_ticket(request: Request) -> dict[str, Any]`: Generate an ephemeral, single-use ticket for secure WebSocket connection.
   - `async list_sessions(request: Request, source: Optional[str], limit: int) -> list[dict[str, Any]]`: List conversation sessions with message counts, activity times, and preview.

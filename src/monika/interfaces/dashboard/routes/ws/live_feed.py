@@ -12,7 +12,6 @@ from typing import Any, Optional
 from fastapi import WebSocket, WebSocketDisconnect
 
 from monika.core.security.http_auth import (
-    LOCAL_SESSION_COOKIE_NAME,
     get_ws_ticket_manager,
     resolve_client_locality,
 )
@@ -26,7 +25,9 @@ from monika.interfaces.dashboard.routes.common import (
 )
 from monika.interfaces.dashboard.routes.ws.common import (
     MAX_ACTIVE_WEBSOCKETS,
+    close_ws_safely,
     is_origin_allowed,
+    resolve_ws_pre_accept_auth,
     router,
 )
 
@@ -41,58 +42,32 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
 
     if not is_origin_allowed(websocket, is_localhost):
         logger.warning(f"[Dashboard WS] Disallowed Origin '{websocket.headers.get('origin')}' from {client_host}")
-        try:
-            await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        await close_ws_safely(websocket, code=1008, reason="Forbidden: Origin not allowed")
         return
 
     if websocket.query_params.get("token") or websocket.query_params.get("api_key"):
         logger.warning(f"[Dashboard WS] Rejected query parameter auth (?token=/api_key=) from {client_host}")
-        try:
-            await websocket.close(
-                code=1008,
-                reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
-            )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        await close_ws_safely(
+            websocket,
+            code=1008,
+            reason="Forbidden: Query parameter API keys are disabled; use ?ticket= or headers",
+        )
         return
 
     ticket_mgr = get_ws_ticket_manager()
-    role: Optional[Role] = None
-    authenticated = False
-
-    ticket_param = websocket.query_params.get("ticket")
-    if ticket_param:
-        ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
-        if ticket_payload:
-            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
-            authenticated = True
-
-    if not authenticated:
-        auth_header = websocket.headers.get("authorization", "")
-        bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-        cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
-        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
-        try:
-            role = resolve_role(str(client_key), is_localhost=is_localhost)
-            authenticated = True
-        except PermissionError:
-            if client_key:
-                logger.warning(f"[Dashboard WS] Unauthorized connection attempt from {client_host}")
-                try:
-                    await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-                return
-            authenticated = False
+    should_abort, role, _, authenticated = await resolve_ws_pre_accept_auth(
+        websocket,
+        client_host=client_host,
+        is_localhost=is_localhost,
+        ws_logger=logger,
+        log_prefix="[Dashboard WS]",
+    )
+    if should_abort:
+        return
 
     if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
         logger.warning(f"[Dashboard WS] Max concurrent WebSocket limit ({MAX_ACTIVE_WEBSOCKETS}) reached")
-        try:
-            await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        await close_ws_safely(websocket, code=1013, reason="Server busy: WebSocket connection limit reached")
         return
 
     await websocket.accept()

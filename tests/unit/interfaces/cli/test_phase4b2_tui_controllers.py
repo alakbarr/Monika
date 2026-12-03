@@ -852,6 +852,36 @@ async def test_ws_client_and_data_sync_controllers(monkeypatch: pytest.MonkeyPat
     with pytest.raises(asyncio.CancelledError):
         await ws.run()
 
+    # Auth rejection (close_code=1008): sleeps >=15s and stops after 5 consecutive rejections without 0ms spin
+    sleep_calls: list[float] = []
+
+    async def record_sleep(sec: float) -> None:
+        sleep_calls.append(sec)
+
+    class _Fake1008Stream(_FakeWSStream):
+        close_code = 1008
+
+    class _Fake1008Session:
+        closed = False
+
+        def ws_connect(self, *a: Any, **k: Any) -> Any:
+            return _Fake1008Stream([])
+
+        async def close(self) -> None:
+            self.closed = True
+
+    fake_1008_session = _Fake1008Session()
+    app.api_key = ""
+    ws._session = fake_1008_session
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+    await ws.run()
+    assert len(sleep_calls) == 4
+    assert all(s >= 15.0 for s in sleep_calls)
+    assert app._ws_status == "[ERROR] Unauthorized (Polling)"
+    assert fake_1008_session.closed is True
+    assert ws._session is None
+    await ws.close()
+
     # data_sync: schedule_refresh, refresh_data lock & error, fetch_overview_data API & DB
     app.is_running = False
     sync.schedule_refresh()

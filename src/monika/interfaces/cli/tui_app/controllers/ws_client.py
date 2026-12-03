@@ -69,26 +69,34 @@ class TuiWsClient:
             self.app._refresh_status_bar()
             return
 
+        from monika.interfaces.cli.context import resolve_api_headers
+
         ws_url = self.app.api_url.replace("http://", "ws://").replace("https://", "wss://") + "/ws/live-feed"
-        ws_headers = {"X-API-Key": self.app.api_key} if self.app.api_key else {}
+        ws_headers = resolve_api_headers(token=getattr(self.app, "api_key", None), api_url=self.app.api_url)
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(headers=ws_headers)
 
         backoff_s = 1.0
+        auth_failures = 0
         try:
             while True:
+                connected_confirmed = False
+                close_code: Optional[int] = None
                 try:
                     self.app._ws_status = "[WARNING] Connecting..."
                     self.app._refresh_status_bar()
                     async with self._session.ws_connect(ws_url, heartbeat=25.0) as ws:
-                        backoff_s = 1.0
-                        self.app._ws_status = "[ACTIVE] Live (WS)"
-                        self.app._refresh_status_bar()
-                        self.safe_write_log(
-                            f"[bold {self.app.theme_pack.profit}]\\[OK] WebSocket connected to live market stream.[/]"
-                        )
                         async for msg in ws:
                             if msg.type == aiohttp.WSMsgType.TEXT:
+                                if not connected_confirmed:
+                                    connected_confirmed = True
+                                    backoff_s = 1.0
+                                    auth_failures = 0
+                                    self.app._ws_status = "[ACTIVE] Live (WS)"
+                                    self.app._refresh_status_bar()
+                                    self.safe_write_log(
+                                        f"[bold {self.app.theme_pack.profit}]\\[OK] WebSocket connected to live market stream.[/]"
+                                    )
                                 try:
                                     event = json.loads(msg.data)
                                     await self.handle_event(event)
@@ -96,14 +104,30 @@ class TuiWsClient:
                                     logging.getLogger("monika.suppressed").debug("suppressed")
                             elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                                 break
+                        close_code = getattr(ws, "close_code", None)
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
                     logger.debug("[TUI WS] Connection error: %s", e)
-                    self.app._ws_status = "[ERROR] Offline (Polling)"
+
+                if close_code == 1008:
+                    auth_failures += 1
+                    self.app._ws_status = "[ERROR] Unauthorized (Polling)"
                     self.app._refresh_status_bar()
-                    await asyncio.sleep(backoff_s)
+                    if auth_failures >= 5:
+                        logger.warning(
+                            "[TUI WS] Stopping WebSocket reconnect after %d auth rejections (1008).",
+                            auth_failures,
+                        )
+                        return
+                    await asyncio.sleep(max(backoff_s, 15.0))
                     backoff_s = min(30.0, backoff_s * 2.0)
+                    continue
+
+                self.app._ws_status = "[ERROR] Offline (Polling)"
+                self.app._refresh_status_bar()
+                await asyncio.sleep(backoff_s)
+                backoff_s = min(30.0, backoff_s * 2.0)
         finally:
             await self.close()
 

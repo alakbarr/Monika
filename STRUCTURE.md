@@ -2784,6 +2784,7 @@ Monika/
 │   │   │   │   │   ├── test_chat_cache_invariance.py
 │   │   │   │   │   ├── test_chat_grounding_and_causal_inquiry.py
 │   │   │   │   │   ├── test_chat_memory_budget.py
+│   │   │   │   │   ├── test_chat_reset_completeness.py
 │   │   │   │   │   ├── test_file_write_approval.py
 │   │   │   │   │   ├── test_mcp_write_approval.py
 │   │   │   │   │   ├── test_wave3c2b_chat_coordinator_tiers.py
@@ -3951,6 +3952,7 @@ Monika/
 │   │   │   │   ├── test_telegram_pairing.py
 │   │   │   │   ├── test_telegram_streaming_tools.py
 │   │   │   │   └── test_voice_handler.py
+│   │   │   ├── test_chat_session_reset_regressions.py
 │   │   │   └── test_phase4c_runtime_wiring.py
 │   │   ├── perf/
 │   │   │   └── test_microstructure_perf.py
@@ -4211,4 +4213,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 444 | **Total Tracked Files**: 3736
+**Total Tracked Directories**: 444 | **Total Tracked Files**: 3738
