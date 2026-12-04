@@ -55,7 +55,21 @@ class BacktestService:
         step_hours: int,
         strategy_profile: Optional[str] = None,
         decision_mode: Optional[str] = None,
+        custom_strategy_id: Optional[str] = None,
+        symbol: Optional[str] = None,
+        timeframe: Optional[str] = None,
     ) -> Optional[int]:
+        if custom_strategy_id:
+            from monika.application.backtest.custom_strategy_backtester import CustomStrategyBacktestRunner
+
+            return await CustomStrategyBacktestRunner.run(
+                strategy_id=custom_strategy_id,
+                days=days,
+                initial_equity=initial_equity,
+                symbol_override=symbol,
+                timeframe_override=timeframe,
+            )
+
         from monika.application.backtest.point_in_time_engine import BacktestMode, PointInTimeBacktestEngine
         from monika.core.config.settings import load_all_config
         from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService

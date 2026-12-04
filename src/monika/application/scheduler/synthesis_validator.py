@@ -373,7 +373,12 @@ def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
                             logger.warning(f"[StrategySynthesis] {msg}")
                             return False, msg
 
-    # Static name resolution and lint validation
+    from monika.application.scheduler._sandbox_security import check_sandbox_ast_escapes
+
+    sec_ok, sec_err = check_sandbox_ast_escapes(code_str, strict_custom=False)
+    if not sec_ok:
+        logger.warning(f"[StrategySynthesis] AST security check failed: {sec_err}")
+        return False, f"AST security check failed: {sec_err}"
     lint_ok, lint_err = lint_check_code(code_str)
     if not lint_ok:
         msg = f"Security/lint check failed: {lint_err}"
@@ -470,10 +475,7 @@ def lint_check_code(code_str: str) -> tuple[bool, str]:
 
 
 def sanitize_strategy_code(code_str: str) -> str:
-    """
-    Sanitizes synthesized strategy code for modern pandas compatibility (>= 2.1/2.2)
-    and common LLM code-generation pitfalls.
-    """
+    """Sanitize synthesized strategy code for modern pandas compatibility and common LLM pitfalls."""
     if not code_str:
         return code_str
 

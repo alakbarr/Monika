@@ -22,9 +22,11 @@ from monika.interfaces.dashboard.routes import (
     agents_router,
     all_routers,
     backtest_router,
+    benchmark_actions_router,
     benchmark_router,
     config_models_router,
     config_router,
+    custom_backtest_router,
     get_dashboard_dependency,
     intelligence_router,
     mcp_router,
@@ -43,8 +45,8 @@ from monika.interfaces.dashboard.routes.system import _parse_iso_datetime, get_h
 
 
 def test_modular_routers_exported_and_mounted():
-    """Verify all 16 routers are properly populated and included in all_routers."""
-    assert len(all_routers) == 16
+    """Verify all 18 routers are properly populated and included in all_routers."""
+    assert len(all_routers) == 18
     assert system_router in all_routers
     assert tokens_router in all_routers
     assert config_router in all_routers
@@ -55,10 +57,12 @@ def test_modular_routers_exported_and_mounted():
     assert websocket_router in all_routers
     assert trace_search_router in all_routers
     assert backtest_router in all_routers
+    assert custom_backtest_router in all_routers
     assert memory_router in all_routers
     assert intelligence_router in all_routers
     assert plugins_router in all_routers
     assert benchmark_router in all_routers
+    assert benchmark_actions_router in all_routers
     assert mcp_router in all_routers
     assert uploads_router in all_routers
 

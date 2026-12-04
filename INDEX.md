@@ -5358,6 +5358,13 @@
   - `class ServiceBenchmarkStorePort(Protocol)`: Typed store port for BacktestService and BenchmarkQueryService.
     - `async list_backtest_runs() -> dict[str, object]`
     - `async get_backtest_run_details() -> Optional[dict[str, object]]`
+    - `async list_custom_strategies() -> list[dict[str, object]]`
+    - `async get_custom_strategy(strategy_id: str) -> Optional[dict[str, object]]`
+    - `async create_custom_strategy(payload: Mapping[str, object]) -> dict[str, object]`
+    - `async update_custom_strategy(strategy_id: str, payload: Mapping[str, object]) -> Optional[dict[str, object]]`
+    - `async delete_custom_strategy(strategy_id: str) -> bool`
+    - `async update_custom_strategy_validation(strategy_id: str) -> Optional[dict[str, object]]`
+    - `async save_custom_backtest_result() -> int`
     - `get_runtime_model_registry_bundle() -> dict[str, object]` - *Return runtime candidate model registry callables and constants.*
     - `list_candidate_models_and_router_matrix(settings: Mapping[str, object]) -> tuple[list[str], dict[str, list[str]]]`
     - `get_tier_models(tier: str, settings: Mapping[str, object]) -> list[str]`
@@ -5466,6 +5473,22 @@
     - `async get_credit_report() -> dict[str, object]`
     - `async get_weekly_report_db_bundle() -> dict[str, object]`
 
+#### `terminal_store_port.py` - *Domain port for Workspace III (Terminal) & Workspace IV (Closed Trade History).*
+- **Path**: [`src/monika/domain/ports/terminal_store_port.py`](src/monika/domain/ports/terminal_store_port.py)
+- **Classes**:
+  - `class TerminalStorePort(Protocol)`: Persistence port for chart drawings, manual pending orders, and closed trade history.
+    - `async list_chart_drawings(symbol: str) -> list[dict[str, object]]`
+    - `async create_chart_drawing() -> dict[str, object]`
+    - `async update_chart_drawing(drawing_id: str) -> Optional[dict[str, object]]`
+    - `async delete_chart_drawing(drawing_id: str) -> bool`
+    - `async create_manual_pending_order() -> dict[str, object]`
+    - `async list_active_pending_orders() -> list[dict[str, object]]`
+    - `async get_pending_order(ticket_or_id: object) -> Optional[dict[str, object]]`
+    - `async update_pending_order(ticket_or_id: object) -> Optional[dict[str, object]]`
+    - `async cancel_pending_order(ticket_or_id: object) -> Optional[dict[str, object]]`
+    - `async evaluate_paper_pending_orders(market_bars_by_symbol: Mapping[str, Mapping[str, object]]) -> dict[str, object]`
+    - `async list_closed_trade_history() -> tuple[list[dict[str, object]], int]`
+
 #### `tool_market_runtime_port.py` - *Typed Domain Runtime Port for Market, Macro, News, Sentiment, and System Info Tool Handlers*
 - **Path**: [`src/monika/domain/ports/tool_market_runtime_port.py`](src/monika/domain/ports/tool_market_runtime_port.py)
 - **Classes**:
@@ -5529,6 +5552,7 @@
     - `create_docker_sandbox() -> ContainerSandboxPort`
     - `create_win32_confined_job() -> Optional[object]`
     - `assign_process_to_win32_job(job_handle: object, proc: object) -> bool`
+    - `spawn_in_win32_confined_job(cmd: list[str]) -> tuple[subprocess.Popen[str], Optional[object]]`
     - `terminate_win32_job(job_handle: object) -> None`
     - `scan_pty_query_reply(line: str) -> Optional[str]`
     - `get_pty_bridge_manager() -> object`
@@ -13081,7 +13105,7 @@
   - `validate_code_safety_detailed(code_str: str) -> tuple[bool, str]`: Institutional-grade AST validation:
   - `validate_code_safety(code_str: str) -> bool`: AST code safety validation returning boolean for backward compatibility.
   - `lint_check_code(code_str: str) -> tuple[bool, str]`: Static verification using symtable (stdlib) and ruff (if available).
-  - `sanitize_strategy_code(code_str: str) -> str`: Sanitizes synthesized strategy code for modern pandas compatibility (>= 2.1/2.2)
+  - `sanitize_strategy_code(code_str: str) -> str`: Sanitize synthesized strategy code for modern pandas compatibility and common LLM pitfalls.
   - `repair_invalid_replace_calls(code_str: str) -> str`: Auto-repairs invalid pandas .replace([inf, -inf], <non_scalar>) calls.
   - `repair_unclosed_delimiters(code_str: str) -> str`: Repairs unclosed parentheses '(', brackets '[', braces '{', and string literals
   - `reindent_unindented_methods(code_str: str) -> str`: Detects methods like 'async def evaluate' or 'def evaluate' (or common aliases)
@@ -13678,6 +13702,21 @@
     - `async get_credit_report() -> Dict[str, Any]`
     - `async get_weekly_report_data() -> Dict[str, Any]`
 
+#### `terminal_workspace_service.py` - *Application facade for Chart Drawings, Pending Orders CRUD, and Closed Trade History.*
+- **Path**: [`src/monika/application/services/terminal_workspace_service.py`](src/monika/application/services/terminal_workspace_service.py)
+- **Classes**:
+  - `class TerminalWorkspaceService`: Unified application service for Workspace III (Terminal) and Workspace IV (Trade History).
+    - `async list_drawings(symbol: str) -> dict[str, Any]`
+    - `async create_drawing() -> dict[str, Any]`
+    - `async update_drawing(drawing_id: str) -> Optional[dict[str, Any]]`
+    - `async delete_drawing(drawing_id: str) -> bool`
+    - `async list_pending_orders() -> dict[str, Any]`
+    - `async modify_pending_order(ticket_or_id: object) -> tuple[int, dict[str, Any]]`
+    - `async cancel_pending_order(ticket_or_id: object) -> tuple[int, dict[str, Any]]`
+    - `async evaluate_paper_pending_orders(market_bars_by_symbol: Mapping[str, Mapping[str, object]]) -> dict[str, Any]`
+    - `async get_trade_history() -> dict[str, Any]`
+    - `async export_trade_history_csv() -> str`
+
 #### `topic_binding_service.py` - *Application service mapping Telegram forum topics to isolated ChatAgent sessions.*
 - **Path**: [`src/monika/application/services/topic_binding_service.py`](src/monika/application/services/topic_binding_service.py)
 - **Classes**:
@@ -13724,6 +13763,14 @@
   - `async emergency_kill(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]`: Activate global emergency kill switch and persist state to database.
   - `async pause_trading(session: Union[Any, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]`: Pause system trading proposals and persist state.
   - `async resume_trading(session: Union[Any, UnitOfWorkPort], actor: str) -> Dict[str, Any]`: Resume system trading operations and lift pause flags.
+
+#### `trading_service_pending.py` - *Manual Pending Limit/Stop order placement, RiskGate re-evaluated modify, and cancel flows.*
+- **Path**: [`src/monika/application/services/trading_service_pending.py`](src/monika/application/services/trading_service_pending.py)
+- **Top-Level Functions**:
+  - `async submit_manual_pending_order() -> TradeExecutionResult`: Validate, pass RiskGate, dispatch live if not paper, and persist Order without creating Position.
+  - `async modify_pending_order() -> tuple[int, dict[str, Any]]`: Modify active pending order terms after geometry check, RiskGate re-evaluation, and broker dispatch.
+  - `async cancel_pending_order() -> tuple[int, dict[str, Any]]`: Cancel an active pending order on broker (when live) and transition DB state to CANCELLED.
+  - `neutralize_csv_cell(value: object) -> str`: Neutralize leading spreadsheet formula characters (`=`, `+`, `-`, `@`, `\t`, `\r`) per OWASP.
 
 #### `trading_service_preview.py` - *Order preview calculation, token HMAC signing/verification, and concurrency lock*
 - **Path**: [`src/monika/application/services/trading_service_preview.py`](src/monika/application/services/trading_service_preview.py)
@@ -14265,6 +14312,7 @@
     - `create_docker_sandbox() -> ContainerSandboxPort`
     - `create_win32_confined_job() -> Optional[object]`
     - `assign_process_to_win32_job(job_handle: object, proc: object) -> bool`
+    - `spawn_in_win32_confined_job(cmd: list[str]) -> tuple[subprocess.Popen[str], Optional[object]]`
     - `terminate_win32_job(job_handle: object) -> None`
     - `scan_pty_query_reply(line: str) -> Optional[str]`
     - `get_pty_bridge_manager() -> object`
@@ -14736,6 +14784,9 @@
   - `async market_book_add(client: Any, symbol: str) -> bool`: Subscribe to Level 2 Market Depth (DOM) for symbol.
   - `async market_book_get(client: Any, symbol: str) -> Any`: Fetch Level 2 Market Depth (DOM) snapshot for symbol.
   - `async market_book_release(client: Any, symbol: str) -> bool`: Unsubscribe from Level 2 Market Depth (DOM) for symbol.
+
+#### `_pending_ops.py` - *MT5 pending order modification operation (TRADE_ACTION_MODIFY + ORDER_TIME_SPECIFIED).*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_pending_ops.py`](src/monika/infrastructure/brokers/mt5/_pending_ops.py)
 
 #### `base.py` - *Base mixin contract and typing protocol for MT5Client components.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/base.py`](src/monika/infrastructure/brokers/mt5/base.py)
@@ -15950,6 +16001,11 @@
   - `class BacktestRun(Base)`
   - `class BacktestTrade(Base)`
 
+#### `workspace.py` - *Workspace-level persistence models (chart annotations, custom strategies).*
+- **Path**: [`src/monika/infrastructure/database/domain_models/workspace.py`](src/monika/infrastructure/database/domain_models/workspace.py)
+- **Classes**:
+  - `class ChartDrawing(Base)`: Persisted interactive technical drawing object on Workspace III charts.
+
 ### Folder: `src/monika/infrastructure/database/migrations` <a id="folder-srcmonikainfrastructuredatabasemigrations"></a>
 
 #### `env.py`
@@ -15989,6 +16045,12 @@
 
 #### `0005_news_full_content_and_twitter_meta.py` - *Add full_content and metadata_json columns to news_items.*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/0005_news_full_content_and_twitter_meta.py`](src/monika/infrastructure/database/migrations/versions/0005_news_full_content_and_twitter_meta.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`
+  - `downgrade() -> None`
+
+#### `0006_chart_drawings_and_pending_orders.py` - *Add chart_drawings table and pending order protection fields to orders.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0006_chart_drawings_and_pending_orders.py`](src/monika/infrastructure/database/migrations/versions/0006_chart_drawings_and_pending_orders.py)
 - **Top-Level Functions**:
   - `upgrade() -> None`
   - `downgrade() -> None`
@@ -16869,6 +16931,13 @@
     - `async compare_benchmark_task() -> dict[str, object]`
     - `async get_benchmark_quadrant() -> dict[str, object]`
     - `async get_benchmark_leaderboard() -> dict[str, object]`
+    - `async list_custom_strategies() -> list[dict[str, object]]`
+    - `async get_custom_strategy(strategy_id: str) -> Optional[dict[str, object]]`
+    - `async create_custom_strategy(payload: Mapping[str, object]) -> dict[str, object]`
+    - `async update_custom_strategy(strategy_id: str, payload: Mapping[str, object]) -> Optional[dict[str, object]]`
+    - `async delete_custom_strategy(strategy_id: str) -> bool`
+    - `async update_custom_strategy_validation(strategy_id: str) -> Optional[dict[str, object]]`
+    - `async save_custom_backtest_result() -> int`
 
 #### `service_cli_store_repository.py` - *SQLAlchemy & infrastructure implementation of `ServiceCliStorePort` (PR R3.2 Wave A).*
 - **Path**: [`src/monika/infrastructure/database/repositories/service_cli_store_repository.py`](src/monika/infrastructure/database/repositories/service_cli_store_repository.py)
@@ -17089,6 +17158,22 @@
     - `async get_indicator_snapshot(symbol: str, timeframe: str) -> dict[str, object]`
     - `async rollback_and_expunge(tx: Optional[object]) -> None`
     - `async expunge_tx(tx: Optional[object]) -> None`
+
+#### `terminal_store_repository.py` - *SQLAlchemy repository backing `TerminalStorePort` (Chart Drawings, Pending Orders, Closed Trade History).*
+- **Path**: [`src/monika/infrastructure/database/repositories/terminal_store_repository.py`](src/monika/infrastructure/database/repositories/terminal_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyTerminalStoreRepository`: SQLAlchemy persistence implementation for Terminal drawings, pending orders, and trade history.
+    - `async list_chart_drawings(symbol: str) -> list[dict[str, object]]`
+    - `async create_chart_drawing() -> dict[str, object]`
+    - `async update_chart_drawing(drawing_id: str) -> Optional[dict[str, object]]`
+    - `async delete_chart_drawing(drawing_id: str) -> bool`
+    - `async create_manual_pending_order() -> dict[str, object]`
+    - `async list_active_pending_orders() -> list[dict[str, object]]`
+    - `async get_pending_order(ticket_or_id: object) -> Optional[dict[str, object]]`
+    - `async update_pending_order(ticket_or_id: object) -> Optional[dict[str, object]]`
+    - `async cancel_pending_order(ticket_or_id: object) -> Optional[dict[str, object]]`
+    - `async evaluate_paper_pending_orders(market_bars_by_symbol: Mapping[str, Mapping[str, object]]) -> dict[str, object]`
+    - `async list_closed_trade_history() -> tuple[list[dict[str, object]], int]`
 
 #### `token_audit_repository.py` - *SQLAlchemy implementation of TokenAuditStorePort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/token_audit_repository.py`](src/monika/infrastructure/database/repositories/token_audit_repository.py)

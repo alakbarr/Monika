@@ -2,12 +2,24 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Badge } from '../ui/Badge';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
-import type { BacktestRunItem, BacktestRunDetailsResponse } from '../../types/openapi';
+import type {
+  BacktestRunDetailsResponse,
+  BacktestRunItem,
+  CustomBacktestAnalyticsResponse,
+  CustomStrategyItem,
+  IndicatorCatalogItem,
+} from '../../types/openapi';
 import { RotateCw } from 'lucide-react';
+import { BacktestAnalyticsStrip } from './backtest/BacktestAnalyticsStrip';
 import { BacktestLaunchAndRunsRow } from './backtest/BacktestLaunchAndRunsRow';
 import { BacktestMetricsAndTradesView } from './backtest/BacktestMetricsAndTradesView';
+import { CustomStrategyStudio } from './backtest/CustomStrategyStudio';
 
 export const BacktestPanel: React.FC = () => {
+  const [labTab, setLabTab] = useState<'runs' | 'studio'>('runs');
+  const [indicators, setIndicators] = useState<IndicatorCatalogItem[]>([]);
+  const [customStrategies, setCustomStrategies] = useState<CustomStrategyItem[]>([]);
+  const [runAnalytics, setRunAnalytics] = useState<CustomBacktestAnalyticsResponse | null>(null);
   const [runs, setRuns] = useState<BacktestRunItem[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [runDetails, setRunDetails] = useState<BacktestRunDetailsResponse | null>(null);
@@ -48,12 +60,29 @@ export const BacktestPanel: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    fetchRuns();
-  }, [fetchRuns]);
+  const fetchLabMetadata = useCallback(async () => {
+    const [indRes, stratRes] = await Promise.all([
+      api.backtestIndicators?.().catch(() => null),
+      api.customStrategies?.().catch(() => null),
+    ]);
+    if (indRes?.indicators) {
+      setIndicators(indRes.indicators);
+    }
+    if (stratRes?.strategies) {
+      setCustomStrategies(stratRes.strategies);
+    }
+  }, []);
 
   useEffect(() => {
-    if (selectedRunId !== null) fetchRunDetails(selectedRunId);
+    fetchRuns();
+    fetchLabMetadata();
+  }, [fetchRuns, fetchLabMetadata]);
+
+  useEffect(() => {
+    if (selectedRunId !== null) {
+      fetchRunDetails(selectedRunId);
+      api.backtestRunAnalytics?.(selectedRunId).then(setRunAnalytics).catch(() => setRunAnalytics(null));
+    }
   }, [selectedRunId, fetchRunDetails]);
 
   const equityCurve = React.useMemo(() => {
@@ -151,37 +180,66 @@ export const BacktestPanel: React.FC = () => {
             Point-in-Time Historical Replay Engine
           </h2>
         </div>
-        <TypewriterButton size="sm" onClick={() => fetchRuns()} disabled={loading}>
-          <RotateCw size={12} className={loading ? 'animate-spin' : ''} /> REFRESH RUNS
-        </TypewriterButton>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <TypewriterButton size="sm" variant={labTab === 'runs' ? 'primary' : 'secondary'} onClick={() => setLabTab('runs')}>
+            SYSTEM BACKTEST &amp; RUNS
+          </TypewriterButton>
+          <TypewriterButton size="sm" variant={labTab === 'studio' ? 'primary' : 'secondary'} onClick={() => setLabTab('studio')}>
+            STRATEGY STUDIO ({customStrategies.length})
+          </TypewriterButton>
+          <TypewriterButton size="sm" onClick={() => fetchRuns()} disabled={loading}>
+            <RotateCw size={12} className={loading ? 'animate-spin' : ''} /> REFRESH RUNS
+          </TypewriterButton>
+        </div>
       </div>
 
-      <BacktestLaunchAndRunsRow
-        formDays={formDays}
-        setFormDays={setFormDays}
-        formMode={formMode}
-        setFormMode={setFormMode}
-        formEquity={formEquity}
-        setFormEquity={setFormEquity}
-        formStepHours={formStepHours}
-        setFormStepHours={setFormStepHours}
-        launching={launching}
-        launchMsg={launchMsg}
-        onLaunch={handleLaunchBacktest}
-        runs={runs}
-        loading={loading}
-        selectedRunId={selectedRunId}
-        onSelectRun={setSelectedRunId}
-      />
-
-      {selectedRunId !== null && (
-        <BacktestMetricsAndTradesView
-          selectedRunId={selectedRunId}
-          runDetails={runDetails}
-          detailsLoading={detailsLoading}
-          equityCurve={equityCurve}
-          quantMetrics={quantMetrics}
+      {labTab === 'studio' ? (
+        <CustomStrategyStudio
+          indicators={indicators}
+          strategies={customStrategies}
+          onRefreshStrategies={async () => {
+            await fetchLabMetadata();
+          }}
+          onCustomBacktestQueued={(stratName) => {
+            setLaunchMsg({ type: 'ok', text: `Custom strategy backtest queued: ${stratName}` });
+            setTimeout(() => {
+              fetchRuns();
+            }, 1500);
+          }}
         />
+      ) : (
+        <>
+          <BacktestLaunchAndRunsRow
+            formDays={formDays}
+            setFormDays={setFormDays}
+            formMode={formMode}
+            setFormMode={setFormMode}
+            formEquity={formEquity}
+            setFormEquity={setFormEquity}
+            formStepHours={formStepHours}
+            setFormStepHours={setFormStepHours}
+            launching={launching}
+            launchMsg={launchMsg}
+            onLaunch={handleLaunchBacktest}
+            runs={runs}
+            loading={loading}
+            selectedRunId={selectedRunId}
+            onSelectRun={setSelectedRunId}
+          />
+
+          {selectedRunId !== null && (
+            <>
+              <BacktestMetricsAndTradesView
+                selectedRunId={selectedRunId}
+                runDetails={runDetails}
+                detailsLoading={detailsLoading}
+                equityCurve={equityCurve}
+                quantMetrics={quantMetrics}
+              />
+              <BacktestAnalyticsStrip analytics={runAnalytics} />
+            </>
+          )}
+        </>
       )}
     </div>
   );

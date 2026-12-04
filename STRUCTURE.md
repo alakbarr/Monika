@@ -908,9 +908,11 @@ Monika/
 │       │   │   ├── technical_indicator_service.py
 │       │   │   ├── telegram_command_service.py
 │       │   │   ├── telegram_query_service.py
+│       │   │   ├── terminal_workspace_service.py
 │       │   │   ├── topic_binding_service.py
 │       │   │   ├── trading_service.py
 │       │   │   ├── trading_service_actions.py
+│       │   │   ├── trading_service_pending.py
 │       │   │   ├── trading_service_preview.py
 │       │   │   ├── vector_factor_service.py
 │       │   │   └── webhook_signal_service.py
@@ -1569,6 +1571,7 @@ Monika/
 │       │   │   ├── service_market_store_port.py
 │       │   │   ├── service_operator_store_port.py
 │       │   │   ├── service_trading_store_port.py
+│       │   │   ├── terminal_store_port.py
 │       │   │   ├── tool_market_runtime_port.py
 │       │   │   ├── tool_market_store_port.py
 │       │   │   ├── tool_runtime_port.py
@@ -1658,6 +1661,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _history_helpers.py
 │       │   │   │   ├── _market_data_ticks_dom.py
+│       │   │   │   ├── _pending_ops.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── broker_time.py
 │       │   │   │   ├── client.py
@@ -1793,7 +1797,8 @@ Monika/
 │       │   │   │   ├── news.py
 │       │   │   │   ├── numeric_sync.py
 │       │   │   │   ├── system.py
-│       │   │   │   └── trading.py
+│       │   │   │   ├── trading.py
+│       │   │   │   └── workspace.py
 │       │   │   ├── migrations/
 │       │   │   │   ├── versions/
 │       │   │   │   │   ├── 0001_initial_schema.py
@@ -1801,6 +1806,7 @@ Monika/
 │       │   │   │   │   ├── 0003_position_exit_columns.py
 │       │   │   │   │   ├── 0004_agent_rooms_memories_skills.py
 │       │   │   │   │   ├── 0005_news_full_content_and_twitter_meta.py
+│       │   │   │   │   ├── 0006_chart_drawings_and_pending_orders.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -1866,6 +1872,7 @@ Monika/
 │       │   │   │   ├── service_trading_store_repository.py
 │       │   │   │   ├── system_config_repository.py
 │       │   │   │   ├── technical_indicator_repository.py
+│       │   │   │   ├── terminal_store_repository.py
 │       │   │   │   ├── token_audit_repository.py
 │       │   │   │   ├── tool_market_repository.py
 │       │   │   │   ├── tool_submission_repository.py
@@ -2325,17 +2332,25 @@ Monika/
 │   │   │   │   ├── __tests__/
 │   │   │   │   │   ├── CandlestickChartFull.test.tsx
 │   │   │   │   │   ├── CandlestickHelpers.test.tsx
+│   │   │   │   │   ├── ChartDrawingsAndPanes.test.tsx
 │   │   │   │   │   ├── ChartsAndGauges.test.tsx
 │   │   │   │   │   └── IndicatorStudio.test.tsx
 │   │   │   │   ├── candlestick/
 │   │   │   │   │   ├── ChartControlsToolbar.tsx
 │   │   │   │   │   ├── ChartHud.tsx
+│   │   │   │   │   ├── ChartPaneControlsBar.tsx
 │   │   │   │   │   ├── ChartStatusBar.tsx
 │   │   │   │   │   ├── chartUtils.ts
 │   │   │   │   │   ├── renderOscillatorPanes.ts
 │   │   │   │   │   ├── renderOverlaySeries.ts
 │   │   │   │   │   ├── renderPriceLines.ts
 │   │   │   │   │   └── useChartWorkspaceData.ts
+│   │   │   │   ├── drawings/
+│   │   │   │   │   ├── DrawingPrimitive.ts
+│   │   │   │   │   ├── DrawingToolbar.tsx
+│   │   │   │   │   ├── geometry.ts
+│   │   │   │   │   ├── types.ts
+│   │   │   │   │   └── useChartDrawings.ts
 │   │   │   │   ├── indicator_studio/
 │   │   │   │   │   └── tabs/
 │   │   │   │   │       ├── ExecutionTab.tsx
@@ -2368,6 +2383,7 @@ Monika/
 │   │   │   │   │   ├── CoreFeedAnalysisEdgeBrief.test.tsx
 │   │   │   │   │   ├── Fase2Workspace1.test.tsx
 │   │   │   │   │   ├── Fase3BriefDataHub.test.tsx
+│   │   │   │   │   ├── Fase4TerminalAndHistory.test.tsx
 │   │   │   │   │   ├── GraphVisualizerPanel.test.tsx
 │   │   │   │   │   ├── MarketPerfPanels.test.tsx
 │   │   │   │   │   ├── ObservabilityPanel.test.tsx
@@ -2439,7 +2455,8 @@ Monika/
 │   │   │   │   │   └── types.ts
 │   │   │   │   ├── performance/
 │   │   │   │   │   ├── PaperGraduationCard.tsx
-│   │   │   │   │   └── PerformanceBySymbolTable.tsx
+│   │   │   │   │   ├── PerformanceBySymbolTable.tsx
+│   │   │   │   │   └── QuantTearsheetCard.tsx
 │   │   │   │   ├── plugins/
 │   │   │   │   │   ├── InstalledPluginsView.tsx
 │   │   │   │   │   └── MarketplaceAndPipViews.tsx
@@ -2462,6 +2479,9 @@ Monika/
 │   │   │   │   ├── system/
 │   │   │   │   │   ├── LiveLogsViewerCard.tsx
 │   │   │   │   │   └── SystemQualityAndTelemetryCards.tsx
+│   │   │   │   ├── terminal/
+│   │   │   │   │   ├── PendingOrdersTab.tsx
+│   │   │   │   │   └── RiskStatusStrip.tsx
 │   │   │   │   ├── tokens/
 │   │   │   │   │   ├── TokenCharts.tsx
 │   │   │   │   │   ├── TokenRecentStreamCard.tsx
@@ -2472,6 +2492,7 @@ Monika/
 │   │   │   │   ├── AnalysisGrid.tsx
 │   │   │   │   ├── BacktestPanel.tsx
 │   │   │   │   ├── BenchmarkPanel.tsx
+│   │   │   │   ├── ClosedTradesHistoryPanel.tsx
 │   │   │   │   ├── ConfigEditorPanel.tsx
 │   │   │   │   ├── DebateOutcomesPanel.tsx
 │   │   │   │   ├── DecisionDossierModal.tsx
@@ -2490,6 +2511,7 @@ Monika/
 │   │   │   │   ├── SubAgentsWorkspace.tsx
 │   │   │   │   ├── SystemPanel.tsx
 │   │   │   │   ├── TerminalPanel.tsx
+│   │   │   │   ├── TerminalWorkspace.tsx
 │   │   │   │   └── TokenAuditPanel.tsx
 │   │   │   └── ui/
 │   │   │       ├── __tests__/
@@ -2512,6 +2534,7 @@ Monika/
 │   │   │       ├── ManualOrderRiskPreviewCard.tsx
 │   │   │       ├── MarkdownRenderer.tsx
 │   │   │       ├── MonikaInfiniteIcon.tsx
+│   │   │       ├── OrderTicketForm.tsx
 │   │   │       ├── SegmentedProgressBar.tsx
 │   │   │       ├── Skeleton.tsx
 │   │   │       ├── StatusIndicator.tsx
@@ -2787,7 +2810,8 @@ Monika/
 │   │       │   ├── test_dashboard_security_invariants.py
 │   │       │   ├── test_harness_routes.py
 │   │       │   ├── test_intelligence_routes.py
-│   │       │   └── test_modular_routes.py
+│   │       │   ├── test_modular_routes.py
+│   │       │   └── test_terminal_and_trade_history_routes.py
 │   │       ├── gateway/
 │   │       │   ├── test_channels_router_and_unified_migration.py
 │   │       │   ├── test_domain_neutral_routing_and_gateway.py
@@ -3387,6 +3411,7 @@ Monika/
 │   │   │   │   ├── test_services_trading_and_pattern_full_coverage.py
 │   │   │   │   ├── test_system_status_service.py
 │   │   │   │   ├── test_technical.py
+│   │   │   │   ├── test_terminal_workspace_and_pending_orders.py
 │   │   │   │   ├── test_trading_service.py
 │   │   │   │   ├── test_unified_cron_and_security.py
 │   │   │   │   └── test_workspace_chart_service.py
@@ -4247,4 +4272,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 446 | **Total Tracked Files**: 3770
+**Total Tracked Directories**: 448 | **Total Tracked Files**: 3793

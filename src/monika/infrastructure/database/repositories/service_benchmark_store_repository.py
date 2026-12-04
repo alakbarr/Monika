@@ -6,15 +6,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 import json
-from typing import Any, AsyncIterator, Mapping, Optional
+from typing import Any, AsyncIterator, Mapping, Optional, Sequence
+import uuid
 
 from sqlalchemy import desc, select
 
 from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
+from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade
 from monika.infrastructure.providers.runtime_model_registry import (
     CANDIDATE_MODELS,
@@ -31,6 +34,46 @@ def _safe_json(raw: Optional[str], default: Any = None) -> Any:
         return json.loads(raw)
     except Exception:
         return default if default is not None else raw
+
+
+def _to_float(val: object) -> float:
+    return float(str(val))
+
+
+def _serialize_custom_strategy(row: CustomStrategy) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "description": row.description,
+        "mode": row.mode,
+        "symbol": row.symbol,
+        "timeframe": row.timeframe,
+        "visual_rules": _safe_json(row.visual_rules_json, None),
+        "python_code": row.python_code,
+        "compiled_code": row.compiled_code,
+        "last_validation_status": row.last_validation_status,
+        "last_validation_error": row.last_validation_error,
+        "last_backtest_run_id": row.last_backtest_run_id,
+        "created_by": row.created_by,
+        "is_active": bool(row.is_active),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _snapshot_meta(snapshot: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(snapshot, dict):
+        return {}
+    return {
+        "custom_strategy_id": snapshot.get("custom_strategy_id"),
+        "custom_strategy_name": snapshot.get("custom_strategy_name"),
+        "symbol": snapshot.get("symbol"),
+        "timeframe": snapshot.get("timeframe"),
+        "equity_curve": snapshot.get("equity_curve"),
+        "monte_carlo": snapshot.get("monte_carlo"),
+        "cscv_pbo": snapshot.get("cscv_pbo"),
+        "tearsheet": snapshot.get("tearsheet"),
+    }
 
 
 @asynccontextmanager
@@ -70,6 +113,18 @@ class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort):
                         "sharpe_ratio": r.sharpe_ratio,
                         "max_drawdown_pct": r.max_drawdown_pct,
                         "created_at": r.created_at.isoformat() if r.created_at else None,
+                        "custom_strategy_id": (r.settings_snapshot or {}).get("custom_strategy_id")
+                        if isinstance(r.settings_snapshot, dict)
+                        else None,
+                        "custom_strategy_name": (r.settings_snapshot or {}).get("custom_strategy_name")
+                        if isinstance(r.settings_snapshot, dict)
+                        else None,
+                        "symbol": (r.settings_snapshot or {}).get("symbol")
+                        if isinstance(r.settings_snapshot, dict)
+                        else None,
+                        "timeframe": (r.settings_snapshot or {}).get("timeframe")
+                        if isinstance(r.settings_snapshot, dict)
+                        else None,
                     }
                     for r in runs
                 ],
@@ -109,6 +164,7 @@ class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort):
                     "sharpe_ratio": run.sharpe_ratio,
                     "max_drawdown_pct": run.max_drawdown_pct,
                     "created_at": run.created_at.isoformat() if run.created_at else None,
+                    **_snapshot_meta(run.settings_snapshot),
                 },
                 "trades_count": len(trades),
                 "total_trades": run.total_trades if run.total_trades is not None else len(trades),
@@ -396,6 +452,217 @@ class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort):
                 )
             leaderboard.sort(key=lambda x: x["composite_rank"], reverse=True)
             return {"run_id": eff_run_id, "leaderboard": leaderboard}
+
+    async def list_custom_strategies(
+        self,
+        *,
+        active_only: bool = False,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]:
+        async with _open_tx(tx_opener) as session:
+            stmt = select(CustomStrategy).order_by(desc(CustomStrategy.updated_at))
+            if active_only:
+                stmt = stmt.where(CustomStrategy.is_active.is_(True))
+            rows = (await session.execute(stmt)).scalars().all()
+            return [_serialize_custom_strategy(r) for r in rows]
+
+    async def get_custom_strategy(
+        self,
+        strategy_id: str,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]:
+        async with _open_tx(tx_opener) as session:
+            row = await session.get(CustomStrategy, strategy_id)
+            return _serialize_custom_strategy(row) if row else None
+
+    async def create_custom_strategy(
+        self,
+        payload: Mapping[str, object],
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]:
+        now = datetime.now(timezone.utc)
+        strategy_id = str(payload.get("id") or f"strat_{uuid.uuid4().hex[:12]}")
+        visual_rules = payload.get("visual_rules")
+        visual_json = json.dumps(visual_rules) if visual_rules is not None else None
+        last_bt_raw = payload.get("last_backtest_run_id")
+        async with _open_tx(tx_opener) as session:
+            row = CustomStrategy(
+                id=strategy_id,
+                name=str(payload["name"]),
+                description=str(payload["description"]) if payload.get("description") is not None else None,
+                mode=str(payload.get("mode") or "visual"),
+                symbol=str(payload.get("symbol") or "XAUUSD"),
+                timeframe=str(payload.get("timeframe") or "H1"),
+                visual_rules_json=visual_json,
+                python_code=str(payload["python_code"]) if payload.get("python_code") is not None else None,
+                compiled_code=str(payload["compiled_code"]) if payload.get("compiled_code") is not None else None,
+                last_validation_status=str(payload.get("last_validation_status") or "unvalidated"),
+                last_validation_error=str(payload["last_validation_error"])
+                if payload.get("last_validation_error") is not None
+                else None,
+                last_backtest_run_id=last_bt_raw if isinstance(last_bt_raw, int) else None,
+                created_by=str(payload.get("created_by") or "user"),
+                is_active=bool(payload.get("is_active", True)),
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return _serialize_custom_strategy(row)
+
+    async def update_custom_strategy(
+        self,
+        strategy_id: str,
+        payload: Mapping[str, object],
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]:
+        async with _open_tx(tx_opener) as session:
+            row = await session.get(CustomStrategy, strategy_id)
+            if row is None:
+                return None
+            if "name" in payload and payload["name"] is not None:
+                row.name = str(payload["name"])
+            if "description" in payload:
+                row.description = str(payload["description"]) if payload["description"] is not None else None
+            if "mode" in payload and payload["mode"] is not None:
+                row.mode = str(payload["mode"])
+            if "symbol" in payload and payload["symbol"] is not None:
+                row.symbol = str(payload["symbol"])
+            if "timeframe" in payload and payload["timeframe"] is not None:
+                row.timeframe = str(payload["timeframe"])
+            if "visual_rules" in payload:
+                vr = payload["visual_rules"]
+                row.visual_rules_json = json.dumps(vr) if vr is not None else None
+            if "python_code" in payload:
+                row.python_code = str(payload["python_code"]) if payload["python_code"] is not None else None
+            if "compiled_code" in payload:
+                row.compiled_code = str(payload["compiled_code"]) if payload["compiled_code"] is not None else None
+            if "last_validation_status" in payload and payload["last_validation_status"] is not None:
+                row.last_validation_status = str(payload["last_validation_status"])
+            if "last_validation_error" in payload:
+                row.last_validation_error = (
+                    str(payload["last_validation_error"]) if payload["last_validation_error"] is not None else None
+                )
+            if "is_active" in payload and payload["is_active"] is not None:
+                row.is_active = bool(payload["is_active"])
+            row.updated_at = datetime.now(timezone.utc)
+            await session.commit()
+            await session.refresh(row)
+            return _serialize_custom_strategy(row)
+
+    async def delete_custom_strategy(
+        self,
+        strategy_id: str,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> bool:
+        async with _open_tx(tx_opener) as session:
+            row = await session.get(CustomStrategy, strategy_id)
+            if row is None:
+                return False
+            await session.delete(row)
+            await session.commit()
+            return True
+
+    async def update_custom_strategy_validation(
+        self,
+        strategy_id: str,
+        *,
+        status: str,
+        error: Optional[str] = None,
+        compiled_code: Optional[str] = None,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]:
+        async with _open_tx(tx_opener) as session:
+            row = await session.get(CustomStrategy, strategy_id)
+            if row is None:
+                return None
+            row.last_validation_status = status
+            row.last_validation_error = error
+            if compiled_code is not None:
+                row.compiled_code = compiled_code
+            row.updated_at = datetime.now(timezone.utc)
+            await session.commit()
+            await session.refresh(row)
+            return _serialize_custom_strategy(row)
+
+    async def save_custom_backtest_result(
+        self,
+        *,
+        strategy_id: str,
+        start_date: datetime,
+        end_date: datetime,
+        step_hours: int,
+        initial_equity: float,
+        final_equity: float,
+        total_trades: int,
+        win_rate: float,
+        profit_factor: float,
+        sharpe_ratio: float,
+        max_drawdown_pct: float,
+        settings_snapshot: Mapping[str, object],
+        trades: Sequence[Mapping[str, object]],
+        tx_opener: Optional[object] = None,
+    ) -> int:
+        async with _open_tx(tx_opener) as session:
+            orm_run = BacktestRun(
+                mode="custom",
+                start_date=start_date,
+                end_date=end_date,
+                step_hours=step_hours,
+                initial_equity=initial_equity,
+                final_equity=final_equity,
+                total_trades=total_trades,
+                win_rate=win_rate,
+                profit_factor=profit_factor,
+                sharpe_ratio=sharpe_ratio,
+                max_drawdown_pct=max_drawdown_pct,
+                settings_snapshot=dict(settings_snapshot),
+            )
+            session.add(orm_run)
+            await session.flush()
+            run_id = int(orm_run.id)
+
+            for item in trades:
+                session.add(
+                    BacktestTrade(
+                        run_id=run_id,
+                        symbol=str(item["symbol"]),
+                        direction=str(item["direction"]),
+                        entry_time=item["entry_time"],
+                        entry_price=_to_float(item["entry_price"]),
+                        stop_loss=_to_float(item["stop_loss"]),
+                        take_profit=_to_float(item["take_profit"]),
+                        confidence=_to_float(item["confidence"]) if item.get("confidence") is not None else None,
+                        confluence_score=int(str(item["confluence_score"]))
+                        if item.get("confluence_score") is not None
+                        else None,
+                        rationale=str(item["rationale"]) if item.get("rationale") is not None else None,
+                        exit_time=item.get("exit_time"),
+                        exit_price=_to_float(item["exit_price"]) if item.get("exit_price") is not None else None,
+                        exit_reason=str(item["exit_reason"]) if item.get("exit_reason") is not None else None,
+                        pnl_pips=_to_float(item["pnl_pips"]) if item.get("pnl_pips") is not None else None,
+                        pnl_pct=_to_float(item["pnl_pct"]) if item.get("pnl_pct") is not None else None,
+                        executed_lots=_to_float(item["executed_lots"])
+                        if item.get("executed_lots") is not None
+                        else None,
+                        model_used=str(item["model_used"]) if item.get("model_used") is not None else None,
+                        source_strategy_id=strategy_id,
+                        decision_source=str(item.get("decision_source") or "custom_strategy_lab"),
+                    )
+                )
+
+            strat = await session.get(CustomStrategy, strategy_id)
+            if strat is not None:
+                strat.last_backtest_run_id = run_id
+                strat.updated_at = datetime.now(timezone.utc)
+
+            await session.commit()
+            return run_id
 
 
 __all__ = ["SqlAlchemyServiceBenchmarkStoreRepository"]

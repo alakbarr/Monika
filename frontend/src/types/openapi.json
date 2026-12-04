@@ -1404,6 +1404,18 @@
       },
       "BacktestRunRequest": {
         "properties": {
+          "custom_strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional custom strategy ID from Strategy Lab",
+            "title": "Custom Strategy Id"
+          },
           "days": {
             "default": 30,
             "description": "Lookback days",
@@ -1433,7 +1445,7 @@
           },
           "mode": {
             "default": "full",
-            "description": "Backtest mode: full, replay, walk_forward",
+            "description": "Backtest mode: full, replay, walk_forward, custom",
             "title": "Mode",
             "type": "string"
           },
@@ -1456,6 +1468,30 @@
             ],
             "description": "Optional strategy profile override (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
             "title": "Strategy Profile"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional symbol override for custom strategy run",
+            "title": "Symbol"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional timeframe override for custom strategy run",
+            "title": "Timeframe"
           }
         },
         "title": "BacktestRunRequest",
@@ -1639,6 +1675,41 @@
           }
         },
         "title": "BatchCloseRequest",
+        "type": "object"
+      },
+      "BenchmarkApplyWinnerRequest": {
+        "properties": {
+          "model_id": {
+            "maxLength": 160,
+            "minLength": 2,
+            "title": "Model Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Applied benchmark winner from LLM Benchmark Lab",
+            "title": "Reason"
+          },
+          "task_role": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Task Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_role",
+          "model_id"
+        ],
+        "title": "BenchmarkApplyWinnerRequest",
         "type": "object"
       },
       "BenchmarkCompareResponse": {
@@ -4657,6 +4728,86 @@
         "title": "CrystallizedSkillsResponse",
         "type": "object"
       },
+      "CustomBacktestAnalyticsResponse": {
+        "properties": {
+          "cscv_pbo": {
+            "additionalProperties": true,
+            "title": "Cscv Pbo",
+            "type": "object"
+          },
+          "custom_strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Strategy Id"
+          },
+          "custom_strategy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Strategy Name"
+          },
+          "equity_curve": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Equity Curve",
+            "type": "array"
+          },
+          "monte_carlo": {
+            "additionalProperties": true,
+            "title": "Monte Carlo",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "tearsheet": {
+            "additionalProperties": true,
+            "title": "Tearsheet",
+            "type": "object"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "CustomBacktestAnalyticsResponse",
+        "type": "object"
+      },
       "CustomModelCreateRequest": {
         "properties": {
           "api_key_env": {
@@ -4797,6 +4948,261 @@
           "provider"
         ],
         "title": "CustomModelCreateRequest",
+        "type": "object"
+      },
+      "CustomStrategiesListResponse": {
+        "properties": {
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/CustomStrategyItem"
+            },
+            "title": "Strategies",
+            "type": "array"
+          }
+        },
+        "title": "CustomStrategiesListResponse",
+        "type": "object"
+      },
+      "CustomStrategyDeleteResponse": {
+        "properties": {
+          "status": {
+            "default": "deleted",
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id"
+        ],
+        "title": "CustomStrategyDeleteResponse",
+        "type": "object"
+      },
+      "CustomStrategyItem": {
+        "properties": {
+          "compiled_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Code"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "default": "user",
+            "title": "Created By",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "last_backtest_run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Backtest Run Id"
+          },
+          "last_validation_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Validation Error"
+          },
+          "last_validation_status": {
+            "default": "unvalidated",
+            "title": "Last Validation Status",
+            "type": "string"
+          },
+          "mode": {
+            "default": "visual",
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "python_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Code"
+          },
+          "symbol": {
+            "default": "XAUUSD",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "H1",
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "visual_rules": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Rules"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CustomStrategyItem",
+        "type": "object"
+      },
+      "CustomStrategyMutationResponse": {
+        "properties": {
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/CustomStrategyItem"
+          }
+        },
+        "required": [
+          "strategy"
+        ],
+        "title": "CustomStrategyMutationResponse",
+        "type": "object"
+      },
+      "CustomStrategyUpsertRequest": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "mode": {
+            "default": "visual",
+            "pattern": "^(visual|python)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "python_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Code"
+          },
+          "symbol": {
+            "default": "XAUUSD",
+            "maxLength": 20,
+            "minLength": 2,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "H1",
+            "maxLength": 10,
+            "minLength": 2,
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "visual_rules": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Rules"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CustomStrategyUpsertRequest",
         "type": "object"
       },
       "CycleLineageResponse": {
@@ -6491,6 +6897,60 @@
           }
         },
         "title": "HealthStatusResponse",
+        "type": "object"
+      },
+      "IndicatorCatalogItem": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "default_key": {
+            "title": "Default Key",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "category",
+          "default_key"
+        ],
+        "title": "IndicatorCatalogItem",
+        "type": "object"
+      },
+      "IndicatorCatalogResponse": {
+        "properties": {
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/IndicatorCatalogItem"
+            },
+            "title": "Indicators",
+            "type": "array"
+          }
+        },
+        "title": "IndicatorCatalogResponse",
         "type": "object"
       },
       "LLMQuotaPoolSummary": {
@@ -11508,6 +11968,112 @@
         "title": "SteerRequest",
         "type": "object"
       },
+      "StrategyAiDraftRequest": {
+        "properties": {
+          "mode": {
+            "default": "python",
+            "pattern": "^(visual|python)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 5,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "symbol": {
+            "default": "XAUUSD",
+            "maxLength": 20,
+            "minLength": 2,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "H1",
+            "maxLength": 10,
+            "minLength": 2,
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "StrategyAiDraftRequest",
+        "type": "object"
+      },
+      "StrategyAiDraftResponse": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "model_used": {
+            "default": "",
+            "title": "Model Used",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "python_code": {
+            "title": "Python Code",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "validation_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Error"
+          },
+          "visual_rules": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Rules"
+          }
+        },
+        "required": [
+          "mode",
+          "name",
+          "description",
+          "symbol",
+          "timeframe",
+          "python_code",
+          "valid"
+        ],
+        "title": "StrategyAiDraftResponse",
+        "type": "object"
+      },
       "StrategyProfileSelectRequest": {
         "properties": {
           "clear_max_risk_usd_cap": {
@@ -11833,6 +12399,87 @@
           "enabled"
         ],
         "title": "StrategyToggleResponse",
+        "type": "object"
+      },
+      "StrategyValidateRequest": {
+        "properties": {
+          "mode": {
+            "default": "visual",
+            "pattern": "^(visual|python)$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "python_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Code"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "visual_rules": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Rules"
+          }
+        },
+        "title": "StrategyValidateRequest",
+        "type": "object"
+      },
+      "StrategyValidateResponse": {
+        "properties": {
+          "compiled_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Code"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid"
+        ],
+        "title": "StrategyValidateResponse",
         "type": "object"
       },
       "StructureBreakItem": {
@@ -15211,6 +15858,28 @@
         ]
       }
     },
+    "/api/v1/backtest/indicators": {
+      "get": {
+        "description": "List supported indicators, oscillators, and SMC detectors for Visual Strategy Builder.",
+        "operationId": "list_backtest_indicators_api_v1_backtest_indicators_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Backtest Indicators",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
     "/api/v1/backtest/run": {
       "post": {
         "description": "Trigger an asynchronous backtest run in the background.",
@@ -15383,6 +16052,437 @@
         "summary": "Get Backtest Run Details",
         "tags": [
           "Backtest"
+        ]
+      }
+    },
+    "/api/v1/backtest/runs/{run_id}/analytics": {
+      "get": {
+        "description": "Return institutional equity curve, Monte Carlo drawdown quantiles, CSCV PBO, and Quant Tearsheet.",
+        "operationId": "get_backtest_run_analytics_api_v1_backtest_runs__run_id__analytics_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBacktestAnalyticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Backtest Run Analytics",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
+    "/api/v1/backtest/strategies": {
+      "get": {
+        "description": "List persisted user custom strategies.",
+        "operationId": "list_custom_strategies_api_v1_backtest_strategies_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "active_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Active Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomStrategiesListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Custom Strategies",
+        "tags": [
+          "Backtest"
+        ]
+      },
+      "post": {
+        "description": "Create and validate a visual or sandboxed Python strategy.",
+        "operationId": "create_custom_strategy_api_v1_backtest_strategies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomStrategyUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomStrategyMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Custom Strategy",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
+    "/api/v1/backtest/strategies/ai-draft": {
+      "post": {
+        "description": "Generate an AST-validated strategy draft via strategy_discovery or deterministic template.",
+        "operationId": "ai_draft_custom_strategy_api_v1_backtest_strategies_ai_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyAiDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyAiDraftResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ai Draft Custom Strategy",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
+    "/api/v1/backtest/strategies/validate": {
+      "post": {
+        "description": "Validate visual rules or custom Python AST against strict sandbox security policy.",
+        "operationId": "validate_custom_strategy_api_v1_backtest_strategies_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyValidateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Custom Strategy",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
+    "/api/v1/backtest/strategies/{strategy_id}": {
+      "delete": {
+        "description": "Delete a custom strategy.",
+        "operationId": "delete_custom_strategy_api_v1_backtest_strategies__strategy_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomStrategyDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Custom Strategy",
+        "tags": [
+          "Backtest"
+        ]
+      },
+      "get": {
+        "description": "Fetch a single saved custom strategy.",
+        "operationId": "get_custom_strategy_api_v1_backtest_strategies__strategy_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomStrategyItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Custom Strategy",
+        "tags": [
+          "Backtest"
+        ]
+      },
+      "put": {
+        "description": "Update and re-validate a custom strategy.",
+        "operationId": "update_custom_strategy_api_v1_backtest_strategies__strategy_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomStrategyUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomStrategyMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Custom Strategy",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
+    "/api/v1/backtest/strategies/{strategy_id}/export-python": {
+      "post": {
+        "description": "Compile a saved visual strategy into editable sandboxed Python code.",
+        "operationId": "export_visual_strategy_to_python_api_v1_backtest_strategies__strategy_id__export_python_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyValidateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Visual Strategy To Python",
+        "tags": [
+          "Backtest"
+        ]
+      }
+    },
+    "/api/v1/benchmark/apply-winner": {
+      "post": {
+        "description": "Promote a winning benchmark model to an active Monika task role atomically with live reload.",
+        "operationId": "apply_benchmark_winner_api_v1_benchmark_apply_winner_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BenchmarkApplyWinnerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRoleUpdateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Benchmark Winner",
+        "tags": [
+          "Benchmark"
         ]
       }
     },

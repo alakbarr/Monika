@@ -3,7 +3,7 @@ import { Card } from '../../ui/Card';
 import { EmptyState } from '../../ui/EmptyState';
 import { TypewriterButton } from '../../ui/TypewriterButton';
 import { sounds } from '../../../lib/soundEffects';
-import type { BenchmarkTaskItem } from '../../../types/openapi';
+import type { AgentGroupItem, BenchmarkTaskItem } from '../../../types/openapi';
 
 function groupCandidateModels(candidates: string[]): Record<string, string[]> {
   const groups: Record<string, string[]> = {};
@@ -36,6 +36,9 @@ interface BenchmarkTaskWizardProps {
   setSelectedCategory: (cat: string) => void;
   selectedTask: string;
   setSelectedTask: (taskId: string) => void;
+  agentGroups?: AgentGroupItem[];
+  selectedGroup?: string;
+  setSelectedGroup?: (groupId: string) => void;
   selectedModels: string[];
   onResetModels: () => void;
   onToggleModel: (model: string) => void;
@@ -62,6 +65,9 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
   setSelectedCategory,
   selectedTask,
   setSelectedTask,
+  agentGroups = [],
+  selectedGroup = 'all',
+  setSelectedGroup,
   selectedModels,
   onResetModels,
   onToggleModel,
@@ -80,7 +86,15 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
   onStartBenchmark,
 }) => {
   const modelFamilies = groupCandidateModels(candidateList);
-  const filteredTasksByCategory = selectedCategory === 'all' ? tasks : tasks.filter((t) => t.category === selectedCategory);
+  const filteredTasksByCategory = React.useMemo(() => {
+    const byCat = selectedCategory === 'all' ? tasks : tasks.filter((t) => t.category === selectedCategory);
+    const grp = selectedGroup !== 'all' ? agentGroups.find((g) => g.group_id === selectedGroup) : undefined;
+    if (!grp) {
+      return byCat;
+    }
+    const roles = new Set([grp.lead.role, ...(grp.subagents || []).map((s) => s.role)]);
+    return byCat.filter((t) => roles.has(t.id));
+  }, [tasks, selectedCategory, selectedGroup, agentGroups]);
 
   return (
     <Card>
@@ -113,6 +127,47 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
               </button>
             ))}
           </div>
+
+          {agentGroups.length > 0 && setSelectedGroup && (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' }}>
+              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>AGENT GROUP:</span>
+              <button
+                type="button"
+                onClick={() => setSelectedGroup('all')}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: '4px',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: selectedGroup === 'all' ? 'bold' : 'normal',
+                  border: '1px solid var(--color-rule)',
+                  background: selectedGroup === 'all' ? 'var(--color-moss-subtle)' : 'var(--color-paper)',
+                  cursor: 'pointer',
+                }}
+              >
+                ALL GROUPS
+              </button>
+              {agentGroups
+                .filter((g) => g.group_id !== 'orchestration')
+                .map((g) => (
+                  <button
+                    key={g.group_id}
+                    type="button"
+                    onClick={() => setSelectedGroup(g.group_id)}
+                    style={{
+                      padding: '3px 8px',
+                      borderRadius: '4px',
+                      fontSize: 'var(--text-xs)',
+                      fontWeight: selectedGroup === g.group_id ? 'bold' : 'normal',
+                      border: '1px solid var(--color-rule)',
+                      background: selectedGroup === g.group_id ? 'var(--color-moss-subtle)' : 'var(--color-paper)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+            </div>
+          )}
 
           <select
             value={selectedTask}

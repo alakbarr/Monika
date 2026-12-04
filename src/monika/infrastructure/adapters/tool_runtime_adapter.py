@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib
+import subprocess
 from typing import Any, Mapping, Optional
 
 from monika.domain.ports.sandbox_port import ContainerSandboxPort
@@ -50,6 +51,32 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
         handle: Any = job_handle
         process: Any = proc
         return bool(win32_job_mod.assign_process_to_job(handle, process))
+
+    def spawn_in_win32_confined_job(
+        self,
+        cmd: list[str],
+        *,
+        cwd: str,
+        env: Mapping[str, str],
+        memory_limit_bytes: int,
+        active_process_limit: int = 1,
+    ) -> tuple[subprocess.Popen[str], Optional[object]]:
+        from monika.infrastructure.sandboxes import win32_job as win32_job_mod
+
+        proc, h_job = win32_job_mod.spawn_in_confined_job(
+            cmd,
+            cwd=cwd,
+            env=dict(env),
+            memory_limit_bytes=memory_limit_bytes,
+            active_process_limit=active_process_limit,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        return proc, h_job
 
     def terminate_win32_job(self, job_handle: object) -> None:
         from monika.infrastructure.sandboxes import win32_job as win32_job_mod

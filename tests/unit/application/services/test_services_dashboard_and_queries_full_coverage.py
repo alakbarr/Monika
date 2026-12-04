@@ -248,6 +248,60 @@ class _FakeBenchmarkStore:
     ) -> Optional[dict[str, object]]:
         return {"run": {"id": run_id}, "trades": []} if run_id > 0 else None
 
+    async def list_custom_strategies(
+        self, *, active_only: bool = False, tx_opener: Optional[object] = None
+    ) -> list[dict[str, object]]:
+        return []
+
+    async def get_custom_strategy(
+        self, strategy_id: str, *, tx_opener: Optional[object] = None
+    ) -> Optional[dict[str, object]]:
+        return None
+
+    async def create_custom_strategy(
+        self, payload: Mapping[str, object], *, tx_opener: Optional[object] = None
+    ) -> dict[str, object]:
+        return {"id": "fake"}
+
+    async def update_custom_strategy(
+        self, strategy_id: str, payload: Mapping[str, object], *, tx_opener: Optional[object] = None
+    ) -> Optional[dict[str, object]]:
+        return None
+
+    async def delete_custom_strategy(self, strategy_id: str, *, tx_opener: Optional[object] = None) -> bool:
+        return True
+
+    async def update_custom_strategy_validation(
+        self,
+        strategy_id: str,
+        *,
+        status: str,
+        error: Optional[str] = None,
+        compiled_code: Optional[str] = None,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]:
+        return None
+
+    async def save_custom_backtest_result(
+        self,
+        *,
+        strategy_id: str,
+        start_date: datetime,
+        end_date: datetime,
+        step_hours: int,
+        initial_equity: float,
+        final_equity: float,
+        total_trades: int,
+        win_rate: float,
+        profit_factor: float,
+        sharpe_ratio: float,
+        max_drawdown_pct: float,
+        settings_snapshot: Mapping[str, object],
+        trades: Sequence[Mapping[str, object]],
+        tx_opener: Optional[object] = None,
+    ) -> int:
+        return 1
+
     def get_runtime_model_registry_bundle(self) -> dict[str, object]:
         return {"candidates": ["m1"], "tiers": {"fast": ["m1"]}}
 

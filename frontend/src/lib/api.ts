@@ -13,8 +13,10 @@ import type {
   AgentTaskReportsResponse,
   AggregatedSentimentResponse,
   BacktestRunDetailsResponse,
+  BacktestRunRequest,
   BacktestRunsResponse,
   BacktestTriggerResponse,
+  BenchmarkApplyWinnerRequest,
   BenchmarkCompareResponse,
   BenchmarkLeaderboardResponse,
   BenchmarkModelsResponse,
@@ -41,7 +43,13 @@ import type {
   CoreMemoryLayersResponse,
   CorrelationMatrixResponse,
   CrystallizedSkillsResponse,
+  CustomBacktestAnalyticsResponse,
   CustomModelCreateRequest,
+  CustomStrategiesListResponse,
+  CustomStrategyDeleteResponse,
+  CustomStrategyItem,
+  CustomStrategyMutationResponse,
+  CustomStrategyUpsertRequest,
   CycleLineageResponse,
   CycleTraceSummaryResponse,
   DecisionDossierResponse,
@@ -49,6 +57,7 @@ import type {
   FearGreedResponse,
   FedWatchResponse,
   GraphStateResponse,
+  IndicatorCatalogResponse,
   ManualOrderPreviewResponse,
   ManualOrderSubmitResponse,
   MarketCandlesResponse,
@@ -83,6 +92,10 @@ import type {
   SkillUpdateRequest,
   SkillsCatalogResponse,
   SlowLlmResponse,
+  StrategyAiDraftRequest,
+  StrategyAiDraftResponse,
+  StrategyValidateRequest,
+  StrategyValidateResponse,
   StrategyProfileSelectResponse,
   StrategyProfilesResponse,
   StrategyToggleResponse,
@@ -169,8 +182,26 @@ export const api = {
 
   backtestRuns: (limit = 20, offset = 0) => apiGet<BacktestRunsResponse>(`/backtest/runs?limit=${limit}&offset=${offset}`),
   backtestRunDetails: (runId: number) => apiGet<BacktestRunDetailsResponse>(`/backtest/runs/${runId}`),
-  triggerBacktest: (body: { days: number; mode: string; initial_equity: number; step_hours: number }) =>
-    apiPost<BacktestTriggerResponse>('/backtest/run', body),
+  triggerBacktest: (body: BacktestRunRequest) => apiPost<BacktestTriggerResponse>('/backtest/run', body),
+  backtestIndicators: () => apiGet<IndicatorCatalogResponse>('/backtest/indicators'),
+  customStrategies: (activeOnly = false) =>
+    apiGet<CustomStrategiesListResponse>(activeOnly ? '/backtest/strategies?active_only=true' : '/backtest/strategies'),
+  customStrategy: (strategyId: string) =>
+    apiGet<CustomStrategyItem>(`/backtest/strategies/${encodeURIComponent(strategyId)}`),
+  createCustomStrategy: (body: CustomStrategyUpsertRequest) =>
+    apiPost<CustomStrategyMutationResponse>('/backtest/strategies', body),
+  updateCustomStrategy: (strategyId: string, body: CustomStrategyUpsertRequest) =>
+    apiPut<CustomStrategyMutationResponse>(`/backtest/strategies/${encodeURIComponent(strategyId)}`, body),
+  deleteCustomStrategy: (strategyId: string) =>
+    apiDel<CustomStrategyDeleteResponse>(`/backtest/strategies/${encodeURIComponent(strategyId)}`),
+  validateCustomStrategy: (body: StrategyValidateRequest) =>
+    apiPost<StrategyValidateResponse>('/backtest/strategies/validate', body),
+  aiDraftStrategy: (body: StrategyAiDraftRequest) =>
+    apiPost<StrategyAiDraftResponse>('/backtest/strategies/ai-draft', body),
+  exportStrategyPython: (strategyId: string) =>
+    apiPost<StrategyValidateResponse>(`/backtest/strategies/${encodeURIComponent(strategyId)}/export-python`, {}),
+  backtestRunAnalytics: (runId: number) =>
+    apiGet<CustomBacktestAnalyticsResponse>(`/backtest/runs/${runId}/analytics`),
 
   searchTraces: (params?: { kind?: string; min_duration_ms?: number; status?: string; provider?: string; model?: string; limit?: number }) => {
     const sp = new URLSearchParams();
@@ -259,6 +290,8 @@ export const api = {
   benchmarkRunTrigger: (req: BenchmarkRunRequest) => apiPost<BenchmarkTriggerResponse>('/benchmark/run', req),
   benchmarkCompare: (taskId: string, limit = 50) =>
     apiGet<BenchmarkCompareResponse>(`/benchmark/compare?task_id=${encodeURIComponent(taskId)}&limit=${limit}`),
+  benchmarkApplyWinner: (req: BenchmarkApplyWinnerRequest) =>
+    apiPost<TaskRoleUpdateResponse>('/benchmark/apply-winner', req),
   marketCandles: (symbol: string, timeframe = 'H4', count = 150) =>
     apiGet<MarketCandlesResponse>(`/market/candles/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}&count=${count}`),
   previewManualOrder: (req: {

@@ -189,6 +189,13 @@ def get_candidate_models(settings: Optional[dict[str, Any]] = None, tier: Option
         return CANDIDATE_MODELS
 
     bench_cfg = settings.get("benchmark", {})
+    catalog = settings.get("llm", {}).get("model_catalog", {})
+    catalog_ids: list[str] = []
+    if isinstance(catalog, dict):
+        for model_id, entry in catalog.items():
+            if isinstance(entry, dict) and not entry.get("deprecated", False):
+                catalog_ids.append(str(model_id))
+
     if "candidates" in bench_cfg and bench_cfg["candidates"]:
         models: list[str] = []
         for cand in bench_cfg["candidates"]:
@@ -197,9 +204,9 @@ def get_candidate_models(settings: Optional[dict[str, Any]] = None, tier: Option
                 if name:
                     models.append(name)
         if models:
-            return models
+            return list(dict.fromkeys([*models, *catalog_ids]))
 
-    return CANDIDATE_MODELS
+    return list(dict.fromkeys([*CANDIDATE_MODELS, *catalog_ids]))
 
 
 def get_tier_models(tier_name: str, settings: Optional[dict[str, Any]] = None) -> list[str]:

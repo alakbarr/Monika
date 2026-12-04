@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from typing import Mapping, Optional, Protocol, runtime_checkable
 
 from monika.domain.ports.sandbox_port import ContainerSandboxPort
@@ -28,6 +29,16 @@ class ToolRuntimePort(Protocol):
     def create_win32_confined_job(self) -> Optional[object]: ...
 
     def assign_process_to_win32_job(self, job_handle: object, proc: object) -> bool: ...
+
+    def spawn_in_win32_confined_job(
+        self,
+        cmd: list[str],
+        *,
+        cwd: str,
+        env: Mapping[str, str],
+        memory_limit_bytes: int,
+        active_process_limit: int = 1,
+    ) -> tuple[subprocess.Popen[str], Optional[object]]: ...
 
     def terminate_win32_job(self, job_handle: object) -> None: ...
 

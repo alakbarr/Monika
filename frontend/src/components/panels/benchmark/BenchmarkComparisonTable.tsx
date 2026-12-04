@@ -8,6 +8,8 @@ interface BenchmarkComparisonTableProps {
   taskComparisons: BenchmarkComparisonItem[];
   loadingComparisons: boolean;
   onSelectDetail: (row: BenchmarkComparisonItem) => void;
+  onApplyWinner?: (taskRole: string, modelId: string) => void;
+  applyingModel?: string | null;
 }
 
 export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> = ({
@@ -15,6 +17,8 @@ export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> =
   taskComparisons,
   loadingComparisons,
   onSelectDetail,
+  onApplyWinner,
+  applyingModel,
 }) => {
   const validComparisons = taskComparisons.filter(
     (c): c is BenchmarkComparisonItem & { score: number } => !c.error && c.score != null
@@ -131,13 +135,32 @@ export const BenchmarkComparisonTable: React.FC<BenchmarkComparisonTableProps> =
                       <td style={{ padding: '10px 14px', fontSize: '11px', fontFamily: 'var(--font-precision)', color: 'var(--color-ink-soft)' }}>
                         {row.input_tokens?.toLocaleString()} / {row.output_tokens?.toLocaleString()}
                       </td>
-                      <td style={{ padding: '10px 14px' }}>
+                      <td style={{ padding: '10px 14px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         <button
                           onClick={() => onSelectDetail(row)}
                           style={{ padding: '3px 8px', fontSize: '11px', borderRadius: '3px', border: '1px solid var(--color-rule)', background: 'var(--color-paper)', cursor: 'pointer' }}
                         >
                           Detail
                         </button>
+                        {!row.error && onApplyWinner && (
+                          <button
+                            type="button"
+                            disabled={applyingModel === row.model_name}
+                            onClick={() => onApplyWinner(selectedTask, row.model_name)}
+                            style={{
+                              padding: '3px 8px',
+                              fontSize: '11px',
+                              fontWeight: 'bold',
+                              borderRadius: '3px',
+                              border: '1px solid var(--color-moss)',
+                              background: 'var(--color-moss-subtle)',
+                              color: 'var(--color-ink)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {applyingModel === row.model_name ? 'Applying...' : 'Assign Role'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

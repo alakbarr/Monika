@@ -6,6 +6,8 @@
 from monika.interfaces.dashboard.routes.agents import agents_router
 from monika.interfaces.dashboard.routes.backtest import backtest_router
 from monika.interfaces.dashboard.routes.benchmark import benchmark_router
+from monika.interfaces.dashboard.routes.benchmark_actions import benchmark_actions_router
+from monika.interfaces.dashboard.routes.custom_backtest import custom_backtest_router
 from monika.interfaces.dashboard.routes.common import (
     ClosePositionRequest,
     CrystallizeSkillRequest,
@@ -55,10 +57,12 @@ all_routers = [
     observability_router,
     websocket_router,
     backtest_router,
+    custom_backtest_router,
     memory_router,
     intelligence_router,
     plugins_router,
     benchmark_router,
+    benchmark_actions_router,
     mcp_router,
     uploads_router,
 ]
@@ -74,15 +78,14 @@ __all__ = [
     "websocket_router",
     "trace_search_router",
     "backtest_router",
+    "custom_backtest_router",
     "memory_router",
     "intelligence_router",
     "plugins_router",
     "benchmark_router",
+    "benchmark_actions_router",
     "mcp_router",
     "uploads_router",
-    "backtest_router",
-    "memory_router",
-    "intelligence_router",
     "all_routers",
     "get_container",
     "resolve_container_dependency",

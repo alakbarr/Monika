@@ -306,4 +306,69 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('Journey 7: Strategy Studio Visual/Python validation & Benchmark Lab smoke', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const adminToken = readLocalAdminToken();
+    await page.goto('/?tab=strategy_backtest');
+
+    // Open Strategy Studio & authenticate via header New Order modal or AuthModal
+    await page.getByRole('button', { name: /STRATEGY STUDIO/i }).click();
+    await expect(page.getByText('STRATEGY STUDIO WORKBENCH')).toBeVisible({ timeout: 10_000 });
+
+    // Export Visual -> Python & test fail-closed AST frame escape block
+    await page.getByLabel('Strategy Name').fill('E2E Golden Pulse');
+    await page.getByRole('button', { name: 'EXPORT TO PYTHON' }).click();
+    await expect(page.getByLabel('Python Strategy Code')).toBeVisible({ timeout: 10_000 });
+
+    const codeEditor = page.getByLabel('Python Strategy Code');
+    await codeEditor.fill('def evaluate(bars, indicators):\n    return bars.gi_frame\n');
+    await page.getByRole('button', { name: 'VALIDATE SANDBOX AST' }).click();
+    await expect(page.getByText(/Disallowed attribute 'gi_frame'/i)).toBeVisible({ timeout: 10_000 });
+
+    // Restore clean code, validate, save, reload, verify persistence, and delete
+    await codeEditor.fill('def evaluate(bars, indicators):\n    return None\n');
+    await page.getByRole('button', { name: 'VALIDATE SANDBOX AST' }).click();
+    await expect(page.getByText(/AST sandbox security/i)).toBeVisible({ timeout: 10_000 });
+
+    // Create & delete via REST with admin token + verify in UI
+    const createRes = await page.request.post('/api/v1/backtest/strategies', {
+      headers: { 'X-API-Key': adminToken },
+      data: {
+        name: 'E2E Saved Strat',
+        mode: 'python',
+        symbol: 'XAUUSD',
+        timeframe: 'H1',
+        python_code: 'def evaluate(bars, indicators):\n    return None\n',
+      },
+    });
+    expect(createRes.ok()).toBe(true);
+    const createdJson = await createRes.json();
+    const stratId = createdJson.strategy.id;
+
+    await page.reload();
+    await page.getByRole('button', { name: /STRATEGY STUDIO/i }).click();
+    await expect(page.getByText('E2E Saved Strat')).toBeVisible({ timeout: 10_000 });
+
+    const delRes = await page.request.delete(`/api/v1/backtest/strategies/${encodeURIComponent(stratId)}`, {
+      headers: { 'X-API-Key': adminToken },
+    });
+    expect(delRes.ok()).toBe(true);
+
+    // Navigate to LLM Benchmark Lab
+    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
+    await nav.getByRole('button', { name: /V\. Lab/i }).click();
+    await nav.getByRole('button', { name: 'LLM Benchmark' }).click();
+    await expect(page.getByText('SELECT TASK ROLE TO EVALUATE')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('AGENT GROUP:')).toBeVisible({ timeout: 10_000 });
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

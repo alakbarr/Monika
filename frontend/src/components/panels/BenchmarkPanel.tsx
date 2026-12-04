@@ -1,14 +1,17 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../../lib/api';
 import type {
+  AgentGroupItem,
   BenchmarkComparisonItem,
   BenchmarkLeaderboardItem,
+  BenchmarkQuadrantResponse,
   BenchmarkRunDetailResponse,
   BenchmarkRunItem,
   BenchmarkTaskItem,
 } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
 import { StatusIndicator } from '../ui/StatusIndicator';
+import { BenchmarkQuadrantCard } from './benchmark/BenchmarkQuadrantCard';
 import { BenchmarkTaskWizard } from './benchmark/BenchmarkTaskWizard';
 import { BenchmarkComparisonTable } from './benchmark/BenchmarkComparisonTable';
 import {
@@ -44,8 +47,38 @@ export const BenchmarkPanel: React.FC = () => {
   const [runDetail, setRunDetail] = useState<BenchmarkRunDetailResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<BenchmarkLeaderboardItem[]>([]);
   const [loadingRun, setLoadingRun] = useState<boolean>(false);
+  const [agentGroups, setAgentGroups] = useState<AgentGroupItem[]>([]);
+  const [selectedGroup, setSelectedGroup] = useState<string>('all');
+  const [quadrantData, setQuadrantData] = useState<BenchmarkQuadrantResponse | null>(null);
+  const [applyingModel, setApplyingModel] = useState<string | null>(null);
 
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const handleApplyWinner = useCallback(async (taskRole: string, modelId: string) => {
+    setApplyingModel(modelId);
+    try {
+      const res = await api.benchmarkApplyWinner({
+        task_role: taskRole,
+        model_id: modelId,
+        reason: `Promoted ${modelId} from LLM Benchmark Lab`,
+      });
+      setStatusMsg(res.message || `Assigned ${modelId} to ${taskRole}.`);
+    } catch (err) {
+      setStatusMsg(`Apply failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setApplyingModel(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    api.agentsHierarchy?.().then((res) => setAgentGroups(res?.groups || [])).catch(() => null);
+  }, []);
+
+  useEffect(() => {
+    if (selectedRunId !== null) {
+      api.benchmarkQuadrant?.(selectedRunId).then(setQuadrantData).catch(() => setQuadrantData(null));
+    }
+  }, [selectedRunId]);
 
   const loadMetadata = useCallback(async () => {
     try {
@@ -229,6 +262,9 @@ export const BenchmarkPanel: React.FC = () => {
             setSelectedCategory={setSelectedCategory}
             selectedTask={selectedTask}
             setSelectedTask={setSelectedTask}
+            agentGroups={agentGroups}
+            selectedGroup={selectedGroup}
+            setSelectedGroup={setSelectedGroup}
             selectedModels={selectedModels}
             onResetModels={() => setSelectedModels([])}
             onToggleModel={toggleModel}
@@ -266,7 +302,10 @@ export const BenchmarkPanel: React.FC = () => {
             taskComparisons={taskComparisons}
             loadingComparisons={loadingComparisons}
             onSelectDetail={setViewDetailModal}
+            onApplyWinner={handleApplyWinner}
+            applyingModel={applyingModel}
           />
+          <BenchmarkQuadrantCard quadrant={quadrantData} />
         </>
       )}
 

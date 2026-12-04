@@ -258,12 +258,15 @@ export interface BacktestRunItem {
 }
 
 export interface BacktestRunRequest {
+  custom_strategy_id?: string | null;
   days?: number;
   decision_mode?: string | null;
   initial_equity?: number;
   mode?: string;
   step_hours?: number;
   strategy_profile?: string | null;
+  symbol?: string | null;
+  timeframe?: string | null;
 }
 
 export interface BacktestRunsResponse {
@@ -299,6 +302,12 @@ export interface BatchCloseRequest {
   reason?: string;
   symbol?: string | null;
   tickets?: number[];
+}
+
+export interface BenchmarkApplyWinnerRequest {
+  model_id: string;
+  reason?: string | null;
+  task_role: string;
 }
 
 export interface BenchmarkCompareResponse {
@@ -791,6 +800,18 @@ export interface CrystallizedSkillsResponse {
   total?: number;
 }
 
+export interface CustomBacktestAnalyticsResponse {
+  cscv_pbo?: Record<string, unknown>;
+  custom_strategy_id?: string | null;
+  custom_strategy_name?: string | null;
+  equity_curve?: Record<string, unknown>[];
+  monte_carlo?: Record<string, unknown>;
+  run_id: number;
+  symbol?: string | null;
+  tearsheet?: Record<string, unknown>;
+  timeframe?: string | null;
+}
+
 export interface CustomModelCreateRequest {
   api_key_env?: string | null;
   base_url?: string | null;
@@ -806,6 +827,49 @@ export interface CustomModelCreateRequest {
   supports_caching?: boolean;
   supports_tool_calling?: boolean;
   supports_vision?: boolean;
+}
+
+export interface CustomStrategiesListResponse {
+  strategies?: CustomStrategyItem[];
+}
+
+export interface CustomStrategyDeleteResponse {
+  status?: string;
+  strategy_id: string;
+}
+
+export interface CustomStrategyItem {
+  compiled_code?: string | null;
+  created_at?: string | null;
+  created_by?: string;
+  description?: string | null;
+  id: string;
+  is_active?: boolean;
+  last_backtest_run_id?: number | null;
+  last_validation_error?: string | null;
+  last_validation_status?: string;
+  mode?: string;
+  name: string;
+  python_code?: string | null;
+  symbol?: string;
+  timeframe?: string;
+  updated_at?: string | null;
+  visual_rules?: Record<string, unknown> | null;
+}
+
+export interface CustomStrategyMutationResponse {
+  status?: string;
+  strategy: CustomStrategyItem;
+}
+
+export interface CustomStrategyUpsertRequest {
+  description?: string | null;
+  mode?: string;
+  name: string;
+  python_code?: string | null;
+  symbol?: string;
+  timeframe?: string;
+  visual_rules?: Record<string, unknown> | null;
 }
 
 export interface CycleLineageResponse {
@@ -1085,6 +1149,19 @@ export interface HealthStatusResponse {
   status?: string;
   timestamp?: string;
   uptime_seconds?: number;
+}
+
+export interface IndicatorCatalogItem {
+  category: string;
+  default_key: string;
+  description?: string;
+  id: string;
+  label: string;
+  params?: Record<string, Record<string, unknown>>;
+}
+
+export interface IndicatorCatalogResponse {
+  indicators?: IndicatorCatalogItem[];
 }
 
 export interface LLMQuotaPoolSummary {
@@ -1886,6 +1963,26 @@ export interface SteerRequest {
   symbols?: string[] | null;
 }
 
+export interface StrategyAiDraftRequest {
+  mode?: string;
+  prompt: string;
+  symbol?: string;
+  timeframe?: string;
+}
+
+export interface StrategyAiDraftResponse {
+  description: string;
+  mode: string;
+  model_used?: string;
+  name: string;
+  python_code: string;
+  symbol: string;
+  timeframe: string;
+  valid: boolean;
+  validation_error?: string | null;
+  visual_rules?: Record<string, unknown> | null;
+}
+
 export interface StrategyProfileSelectRequest {
   clear_max_risk_usd_cap?: boolean;
   decision_mode?: string | null;
@@ -1947,6 +2044,19 @@ export interface StrategyToggleResponse {
   reloaded?: boolean;
   status?: string;
   strategy_id: string;
+}
+
+export interface StrategyValidateRequest {
+  mode?: string;
+  python_code?: string | null;
+  strategy_id?: string | null;
+  visual_rules?: Record<string, unknown> | null;
+}
+
+export interface StrategyValidateResponse {
+  compiled_code?: string | null;
+  error?: string | null;
+  valid: boolean;
 }
 
 export interface StructureBreakItem {
@@ -2459,6 +2569,9 @@ export interface ApiOperations {
   'GET /api/v1/auth/role': {
     response: AuthRoleResponse;
   };
+  'GET /api/v1/backtest/indicators': {
+    response: IndicatorCatalogResponse;
+  };
   'POST /api/v1/backtest/run': {
     request: BacktestRunRequest;
     response: BacktestTriggerResponse;
@@ -2479,6 +2592,59 @@ export interface ApiOperations {
       offset?: number;
     };
     response: BacktestRunDetailsResponse;
+  };
+  'GET /api/v1/backtest/runs/{run_id}/analytics': {
+    params: {
+      run_id: number;
+    };
+    response: CustomBacktestAnalyticsResponse;
+  };
+  'GET /api/v1/backtest/strategies': {
+    query?: {
+      active_only?: boolean;
+    };
+    response: CustomStrategiesListResponse;
+  };
+  'POST /api/v1/backtest/strategies': {
+    request: CustomStrategyUpsertRequest;
+    response: CustomStrategyMutationResponse;
+  };
+  'POST /api/v1/backtest/strategies/ai-draft': {
+    request: StrategyAiDraftRequest;
+    response: StrategyAiDraftResponse;
+  };
+  'POST /api/v1/backtest/strategies/validate': {
+    request: StrategyValidateRequest;
+    response: StrategyValidateResponse;
+  };
+  'DELETE /api/v1/backtest/strategies/{strategy_id}': {
+    params: {
+      strategy_id: string;
+    };
+    response: CustomStrategyDeleteResponse;
+  };
+  'GET /api/v1/backtest/strategies/{strategy_id}': {
+    params: {
+      strategy_id: string;
+    };
+    response: CustomStrategyItem;
+  };
+  'PUT /api/v1/backtest/strategies/{strategy_id}': {
+    params: {
+      strategy_id: string;
+    };
+    request: CustomStrategyUpsertRequest;
+    response: CustomStrategyMutationResponse;
+  };
+  'POST /api/v1/backtest/strategies/{strategy_id}/export-python': {
+    params: {
+      strategy_id: string;
+    };
+    response: StrategyValidateResponse;
+  };
+  'POST /api/v1/benchmark/apply-winner': {
+    request: BenchmarkApplyWinnerRequest;
+    response: TaskRoleUpdateResponse;
   };
   'GET /api/v1/benchmark/compare': {
     query: {
@@ -3439,6 +3605,10 @@ export interface ApiEndpoints {
     summary: 'Get Auth Role';
     response: AuthRoleResponse;
   };
+  'GET /api/v1/backtest/indicators': {
+    summary: 'List Backtest Indicators';
+    response: IndicatorCatalogResponse;
+  };
   'POST /api/v1/backtest/run': {
     summary: 'Trigger Backtest Run';
     response: BacktestTriggerResponse;
@@ -3450,6 +3620,46 @@ export interface ApiEndpoints {
   'GET /api/v1/backtest/runs/{run_id}': {
     summary: 'Get Backtest Run Details';
     response: BacktestRunDetailsResponse;
+  };
+  'GET /api/v1/backtest/runs/{run_id}/analytics': {
+    summary: 'Get Backtest Run Analytics';
+    response: CustomBacktestAnalyticsResponse;
+  };
+  'GET /api/v1/backtest/strategies': {
+    summary: 'List Custom Strategies';
+    response: CustomStrategiesListResponse;
+  };
+  'POST /api/v1/backtest/strategies': {
+    summary: 'Create Custom Strategy';
+    response: CustomStrategyMutationResponse;
+  };
+  'POST /api/v1/backtest/strategies/ai-draft': {
+    summary: 'Ai Draft Custom Strategy';
+    response: StrategyAiDraftResponse;
+  };
+  'POST /api/v1/backtest/strategies/validate': {
+    summary: 'Validate Custom Strategy';
+    response: StrategyValidateResponse;
+  };
+  'DELETE /api/v1/backtest/strategies/{strategy_id}': {
+    summary: 'Delete Custom Strategy';
+    response: CustomStrategyDeleteResponse;
+  };
+  'GET /api/v1/backtest/strategies/{strategy_id}': {
+    summary: 'Get Custom Strategy';
+    response: CustomStrategyItem;
+  };
+  'PUT /api/v1/backtest/strategies/{strategy_id}': {
+    summary: 'Update Custom Strategy';
+    response: CustomStrategyMutationResponse;
+  };
+  'POST /api/v1/backtest/strategies/{strategy_id}/export-python': {
+    summary: 'Export Visual Strategy To Python';
+    response: StrategyValidateResponse;
+  };
+  'POST /api/v1/benchmark/apply-winner': {
+    summary: 'Apply Benchmark Winner';
+    response: TaskRoleUpdateResponse;
   };
   'GET /api/v1/benchmark/compare': {
     summary: 'Compare Task Benchmarks';

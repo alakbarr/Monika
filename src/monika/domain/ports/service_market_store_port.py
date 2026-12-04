@@ -197,6 +197,71 @@ class ServiceBenchmarkStorePort(Protocol):
         tx_opener: Optional[object] = None,
     ) -> Optional[dict[str, object]]: ...
 
+    async def list_custom_strategies(
+        self,
+        *,
+        active_only: bool = False,
+        tx_opener: Optional[object] = None,
+    ) -> list[dict[str, object]]: ...
+
+    async def get_custom_strategy(
+        self,
+        strategy_id: str,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]: ...
+
+    async def create_custom_strategy(
+        self,
+        payload: Mapping[str, object],
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> dict[str, object]: ...
+
+    async def update_custom_strategy(
+        self,
+        strategy_id: str,
+        payload: Mapping[str, object],
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]: ...
+
+    async def delete_custom_strategy(
+        self,
+        strategy_id: str,
+        *,
+        tx_opener: Optional[object] = None,
+    ) -> bool: ...
+
+    async def update_custom_strategy_validation(
+        self,
+        strategy_id: str,
+        *,
+        status: str,
+        error: Optional[str] = None,
+        compiled_code: Optional[str] = None,
+        tx_opener: Optional[object] = None,
+    ) -> Optional[dict[str, object]]: ...
+
+    async def save_custom_backtest_result(
+        self,
+        *,
+        strategy_id: str,
+        start_date: datetime,
+        end_date: datetime,
+        step_hours: int,
+        initial_equity: float,
+        final_equity: float,
+        total_trades: int,
+        win_rate: float,
+        profit_factor: float,
+        sharpe_ratio: float,
+        max_drawdown_pct: float,
+        settings_snapshot: Mapping[str, object],
+        trades: Sequence[Mapping[str, object]],
+        tx_opener: Optional[object] = None,
+    ) -> int: ...
+
     def get_runtime_model_registry_bundle(self) -> dict[str, object]:
         """Return runtime candidate model registry callables and constants."""
         ...

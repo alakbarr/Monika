@@ -125,6 +125,7 @@ from monika.infrastructure.database.domain_models.trading import (
     TradingStateLog,
     VALID_ORDER_TRANSITIONS,
 )
+from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
 from monika.infrastructure.database.domain_models.workspace import ChartDrawing
 
 __all__ = [
@@ -235,4 +236,5 @@ __all__ = [
     "mirrored_update_columns",
     # Workspace
     "ChartDrawing",
+    "CustomStrategy",
 ]
