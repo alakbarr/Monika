@@ -131,6 +131,7 @@ from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
 from monika.application.scheduler.position_guardian import PositionGuardian  # noqa: E402
 from monika.core.config.settings import load_settings  # noqa: E402
 from monika.core.container import ServiceContainer, get_container  # noqa: E402
+from monika.core.primitives import clock  # noqa: E402
 from monika.core.security.estop import disarm_estop  # noqa: E402
 from monika.core.security.http_auth import LocalAdminTokenManager  # noqa: E402
 from monika.domain.indicators.technical import TechnicalIndicatorCalculator  # noqa: E402
@@ -218,7 +219,7 @@ def _build_ohlcv_df(
 
 async def _seed_initial_db_state() -> None:
     """Populate fresh WAL SQLite DB with realistic baseline market, indicator, risk, and brief telemetry."""
-    now = datetime.now(UTC)
+    now = clock.now()
     calc = TechnicalIndicatorCalculator()
     async with db_mod.get_write_session() as session:
         session.add(VIXData(date=now - timedelta(minutes=15), close=16.5))
@@ -347,6 +348,10 @@ async def _bootstrap_and_serve() -> None:
     port = int(os.environ.get("MONIKA_E2E_PORT", "18765"))
     settings = load_settings(os.environ["SETTINGS_PATH"])
 
+    real_now = datetime.now(UTC)
+    days_until_wed = (2 - real_now.weekday()) % 7 or 7
+    e2e_weekday_now = (real_now + timedelta(days=days_until_wed)).replace(hour=14, minute=0, second=0, microsecond=0)
+    clock.set_simulated_now(e2e_weekday_now)
     await db_mod.close_db()
     await db_mod.init_db()
     await _seed_initial_db_state()
@@ -369,7 +374,7 @@ async def _bootstrap_and_serve() -> None:
         strategy_id="smc_fvg",
         symbol="EURUSD",
         timeframe="H1",
-        data_window_end=datetime.now(UTC).date().isoformat(),
+        data_window_end=clock.now().date().isoformat(),
         gross_return=1.4,
         total_trades=120,
         avg_position_size=1.0,
@@ -400,7 +405,7 @@ async def _bootstrap_and_serve() -> None:
         atr_slippage_pips=0.5,
         settings=settings,
     )
-    now = datetime.now(UTC)
+    now = clock.now()
     broker.set_tick("EURUSD", bid=1.08494, ask=1.08506, timestamp=now)
     broker.set_tick("GBPUSD", bid=1.26992, ask=1.27008, timestamp=now)
     broker.set_tick("USDJPY", bid=154.993, ask=155.007, timestamp=now)

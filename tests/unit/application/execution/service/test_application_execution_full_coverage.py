@@ -21,6 +21,7 @@ from monika.application.execution.service import (
     position_synchronizer as ps_mod,
     risk_evaluator as re_mod,
 )
+from monika.core.primitives import clock
 from monika.domain.entities.order_status import OrderStatus
 from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.database import db as database_db
@@ -135,8 +136,15 @@ class _FaultySessionProxy:
             yield self
 
 
+@pytest.fixture
+def weekday_clock():
+    """Keep RiskGate weekday/session guards deterministic even when CI runs on weekends."""
+    with clock.simulated_clock(datetime(2026, 6, 3, 14, 0, tzinfo=UTC)):
+        yield
+
+
 async def _seed_market_context(session: Any, symbol: str = "EURUSD", price: float = 1.1000) -> None:
-    now = datetime.now(UTC)
+    now = clock.now()
     for tf in ("M15", "H1", "H4"):
         session.add(
             PriceOHLCV(
@@ -2163,7 +2171,7 @@ async def test_analysis_executor_preflight_submission_full_coverage(bound_db: An
 
 
 @pytest.mark.asyncio
-async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_db: Any) -> None:
+async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_db: Any, weekday_clock: None) -> None:
     from monika.application.execution.effect_gate import AbortRequested, EffectGate
     from monika.application.execution.execution_service import ExecutionService
     import monika.application.execution.service.order_executor as oe_mod
@@ -2193,8 +2201,8 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
             get_account_info=AsyncMock(return_value={"equity": 10000.0}),
             place_order=AsyncMock(return_value={"success": True, "ticket": 8001, "price": 1.1000}),
             close_position=AsyncMock(return_value={"success": True}),
-            get_current_price=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            get_current_price=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         ),
         dry_run=True,
     )
@@ -2339,7 +2347,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
         svc.rate_throttler = types.SimpleNamespace(wait_and_acquire=AsyncMock())
         svc.effect_gate = types.SimpleNamespace(admit=AsyncMock(side_effect=AbortRequested("abort leg1")))
         svc.broker_adapter = types.SimpleNamespace(
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()})
         )
         assert (await svc.execute_paired_analyses(bound_db, p_an, h_an, "pg_123456", 10000.0))["success"] is False
         await _clear_active_db_state(bound_db)
@@ -2458,7 +2466,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
     svc.dry_run = False
     svc.broker_adapter = None
     svc.mt5.get_current_price = AsyncMock(
-        side_effect=[{"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}, {"bid": 1.1000, "ask": 1.1500}]
+        side_effect=[{"bid": 1.1000, "ask": 1.1002, "time": clock.now()}, {"bid": 1.1000, "ask": 1.1500}]
     )
     assert (
         await svc.execute_preplanned_order(
@@ -2467,7 +2475,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
     ).executed is False
 
     svc.mt5.get_current_price = AsyncMock(
-        side_effect=[{"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}, RuntimeError("sp err")]
+        side_effect=[{"bid": 1.1000, "ask": 1.1002, "time": clock.now()}, RuntimeError("sp err")]
     )
     svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
     assert (
@@ -2480,7 +2488,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
     ).executed is False
 
     svc.dry_run = True
-    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()})
     svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
     with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)):
         assert (
@@ -2584,7 +2592,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
 
         svc.rate_throttler = None
         svc.broker_adapter = types.SimpleNamespace(
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()})
         )
         svc.effect_gate = types.SimpleNamespace(admit=AsyncMock(side_effect=AbortRequested("abort preplanned")))
         assert (
@@ -2598,7 +2606,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
 
         svc.effect_gate = EffectGate()
         svc.broker_adapter = types.SimpleNamespace(
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
             submit_order=AsyncMock(return_value={"success": False, "error": "requote", "retcode": 10004}),
         )
         bound_db.add(
@@ -2615,7 +2623,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
                 stop_loss=1.0950,
                 take_profit=1.1100,
                 rationale="Preplanned ok.",
-                generated_at=datetime.now(UTC),
+                generated_at=clock.now(),
             )
         )
         await bound_db.commit()
@@ -2720,7 +2728,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
         executed_lots=None,
         mt5_error="err",
         position_id=None,
-        timestamp=datetime.now(UTC),
+        timestamp=clock.now(),
         elapsed_ms=5,
     )
     res_exec_fail = ExecutionResult(**{**res_unapproved.__dict__, "risk_approved": True, "executed": False})
@@ -2807,7 +2815,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
 
 @pytest.mark.asyncio
 async def test_application_execution_remaining_143_lines_coverage(
-    bound_db: Any, monkeypatch: pytest.MonkeyPatch
+    bound_db: Any, monkeypatch: pytest.MonkeyPatch, weekday_clock: None
 ) -> None:
     """Close the final remaining branches across monika.application.execution using real SQLite and real RiskGate."""
     from monika.application.agent.estop import disarm_estop
@@ -2855,8 +2863,8 @@ async def test_application_execution_remaining_143_lines_coverage(
             get_account_info=AsyncMock(return_value={"equity": 10000.0}),
             place_order=AsyncMock(return_value={"success": True, "ticket": 8001, "price": 1.1000}),
             close_position=AsyncMock(return_value={"success": True, "profit": 10.0}),
-            get_current_price=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            get_current_price=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         ),
         dry_run=True,
     )
@@ -2923,7 +2931,7 @@ async def test_application_execution_remaining_143_lines_coverage(
             PriceOHLCV(
                 symbol="EURUSD",
                 timeframe="M15",
-                timestamp=datetime.now(UTC) + timedelta(minutes=1),
+                timestamp=clock.now() + timedelta(minutes=1),
                 open=1.0990,
                 high=1.1000,
                 low=1.0980,
@@ -2953,7 +2961,7 @@ async def test_application_execution_remaining_143_lines_coverage(
                 take_profit=1.0900,
                 direction="sell",
                 risk_pct=1.0,
-                opened_at=datetime.now(UTC) - timedelta(hours=1),
+                opened_at=clock.now() - timedelta(hours=1),
                 status="open",
             ),
             PaperTradeRecord(
@@ -2992,7 +3000,7 @@ async def test_application_execution_remaining_143_lines_coverage(
             take_profit=1.0900,
             direction="sell",
             risk_pct=1.0,
-            opened_at=datetime.now(UTC) - timedelta(hours=1),
+            opened_at=clock.now() - timedelta(hours=1),
             status="open",
         )
     )
@@ -3042,7 +3050,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         assert r_kelly_neg == 0.0
 
     # 4. position_synchronizer.py: closed_positions comment variants, _handle_stop_loss_hit non-pause, bad params_json reconcile
-    now_dt = datetime.now(UTC)
+    now_dt = clock.now()
     bound_db.add(
         AssetAnalysis(id=550, symbol="EURUSD", decision="buy", confidence=0.8, generated_at=now_dt - timedelta(hours=2))
     )
@@ -3155,7 +3163,7 @@ async def test_application_execution_remaining_143_lines_coverage(
             "take_profit": 1.1100,
             "take_profit_1": 1.1100,
             "entry_zone": {"price": 1.1000, "order_type": "market"},
-            "generated_at": datetime.now(UTC),
+            "generated_at": clock.now(),
             "rationale": "post-release bullish setup. Strong momentum.",
             "key_evidence": '["ev1"]',
             "confluence_factors_json": None,
@@ -3201,8 +3209,8 @@ async def test_application_execution_remaining_143_lines_coverage(
     svc.settings["paper_trading"]["enabled"] = True
     svc.settings["trading"]["paper_trading"]["enabled"] = True
     svc.broker_adapter = None
-    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
-    brief_ok = FundamentalBrief(generated_at=datetime.now(UTC) - timedelta(minutes=5))
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()})
+    brief_ok = FundamentalBrief(generated_at=clock.now() - timedelta(minutes=5))
     bound_db.add(brief_ok)
     await bound_db.commit()
 
@@ -3237,7 +3245,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     svc.mt5.ensure_connected = AsyncMock(return_value=True)
 
     svc.broker_adapter = None
-    svc.mt5.get_current_price = AsyncMock(side_effect=[{"bid": 150.00, "ask": 150.02, "time": datetime.now(UTC)}, None])
+    svc.mt5.get_current_price = AsyncMock(side_effect=[{"bid": 150.00, "ask": 150.02, "time": clock.now()}, None])
     with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)):
         await svc._validate_analysis_preflight(
             bound_db,
@@ -3252,7 +3260,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         )
 
     svc.mt5.get_current_price = AsyncMock(
-        side_effect=[{"bid": 150.00, "ask": 150.02, "time": datetime.now(UTC)}, RuntimeError("spread fetch err")]
+        side_effect=[{"bid": 150.00, "ask": 150.02, "time": clock.now()}, RuntimeError("spread fetch err")]
     )
     with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_bad)):
         await svc._validate_analysis_preflight(
@@ -3267,7 +3275,7 @@ async def test_application_execution_remaining_143_lines_coverage(
             account_equity=10000.0,
         )
 
-    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()})
     svc.mt5.get_account_info = AsyncMock(return_value={"equity": 0.0})
     r_zero_eq, _ = await svc._validate_analysis_preflight(
         bound_db, _mk_an(entry_zone={"price": "invalid_float"}), account_equity=None
@@ -3288,7 +3296,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     # 6. analysis_submission.py: broker_adapter=None, partial fill + bad atr/biases/add_all/dl/traj/commit errs, orphan mt5 close
     await _clear_active_db_state(bound_db)
     ctx_sub = PreflightContext(
-        start=datetime.now(UTC),
+        start=clock.now(),
         symbol="EURUSD",
         decision="buy",
         sizing=sizing_ok,
@@ -3409,7 +3417,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     svc.settings["trading"]["force_live_override"] = True
     svc.rate_throttler = None
     svc.broker_adapter = types.SimpleNamespace(
-        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         submit_order=AsyncMock(
             side_effect=[{"success": True, "ticket": 8101, "price": 1.1000}, {"success": False, "error": "leg2 fail"}]
         ),
@@ -3437,7 +3445,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     svc.settings["paper_trading"]["enabled"] = True
     svc.settings["trading"]["paper_trading"]["enabled"] = True
     svc.broker_adapter = types.SimpleNamespace(
-        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         submit_order=AsyncMock(return_value={"success": True, "ticket": 8102, "price": 1.1000}),
         close_position=AsyncMock(return_value={"success": True, "error": None}),
     )
@@ -3496,7 +3504,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         )
     ).executed is False
 
-    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)})
+    svc.mt5.get_current_price = AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()})
     assert (
         await svc.execute_preplanned_order(
             bound_db, "EURUSD", {"decision": "buy", "stop_loss": 1.1050, "take_profit": 1.1100}
@@ -3585,7 +3593,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     await _clear_active_db_state(bound_db)
 
     svc.broker_adapter = types.SimpleNamespace(
-        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         submit_order=AsyncMock(return_value={"success": False, "error": "broker rej"}),
     )
     svc.effect_gate = EffectGate()
@@ -3616,7 +3624,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     await _clear_active_db_state(bound_db)
 
     svc.broker_adapter = types.SimpleNamespace(
-        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         submit_order=AsyncMock(
             return_value={
                 "success": True,
@@ -3704,7 +3712,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         executed_lots=0.10,
         mt5_error=None,
         position_id=1,
-        timestamp=datetime.now(UTC),
+        timestamp=clock.now(),
         elapsed_ms=5,
     )
     with (
@@ -3753,7 +3761,7 @@ async def test_application_execution_remaining_143_lines_coverage(
 
         svc.dry_run = True
         svc.broker_adapter = types.SimpleNamespace(
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
             submit_order=AsyncMock(side_effect=[_leg1_coro(), _leg2_coro()]),
         )
         with patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)):
@@ -3769,7 +3777,7 @@ async def test_application_execution_remaining_143_lines_coverage(
         svc.settings["trading"]["force_live_override"] = True
         svc.mt5 = None
         svc.broker_adapter = types.SimpleNamespace(
-            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+            get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
             submit_order=AsyncMock(
                 side_effect=[
                     {"success": True, "ticket": 9502, "price": 1.1000},

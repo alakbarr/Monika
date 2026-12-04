@@ -290,7 +290,7 @@ class CandleRingBuffer:
     @staticmethod
     def _normalize_timestamp(ts: Union[int, float, datetime, str]) -> int:
         if isinstance(ts, (int, float)):
-            if not math.isfinite(ts) or ts <= 0:
+            if not math.isfinite(ts) or ts < 1:
                 raise ValueError(f"Invalid numeric candle timestamp: {ts!r}")
             return int(ts)
         if isinstance(ts, datetime):

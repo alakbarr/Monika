@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.agent.monitors import paper_trade_monitor
+from monika.core.primitives import clock
 from monika.application.execution.service.multi_account_adapter import MultiAccountBrokerAdapter
 from monika.application.services import terminal_workspace_service as tws_mod
 from monika.application.services import trading_service_pending as tsp_mod
@@ -100,11 +101,18 @@ def _build_test_risk_gate(settings: dict[str, Any] | None = None) -> RiskGate:
     return RiskGate(settings=cfg, data_provider=repo)
 
 
+@pytest.fixture
+def weekday_clock():
+    """Keep RiskGate weekday/session guards deterministic even when CI runs on weekends."""
+    with clock.simulated_clock(datetime(2026, 6, 3, 14, 0, tzinfo=timezone.utc)):
+        yield
+
+
 async def _seed_healthy_market_db(
     db_session: AsyncSession, symbol: str = "EURUSD", entry_price: float = 1.0900
 ) -> AssetAnalysis:
     """Seed fresh OHLCV, indicators, news, DXY/VIX, yields, and AssetAnalysis for real RiskGate checks."""
-    now = datetime.now(timezone.utc)
+    now = clock.now()
     db_session.add(VIXData(date=now - timedelta(days=2), close=15.5))
     db_session.add(DXYData(date=now - timedelta(days=2), close=99.5))
     db_session.add(TreasuryYield(tenor="10Y_REAL", yield_percent=1.6, date=now - timedelta(days=2)))
@@ -419,6 +427,7 @@ async def test_chart_drawings_and_workspace_service(db_session: AsyncSession) ->
 async def test_pending_orders_stacking_risk_heat_modify_cancel_and_fill(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
+    weekday_clock: None,
 ) -> None:
     monkeypatch.setenv("MONIKA_ORDER_SIGNING_SECRET", "fase4-unit-pending-secret")
     await _seed_healthy_market_db(db_session, "EURUSD", entry_price=1.0900)

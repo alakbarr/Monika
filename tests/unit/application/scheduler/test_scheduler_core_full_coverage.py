@@ -1920,7 +1920,10 @@ async def test_graph_cycle_scheduler_helpers_and_maintenance(core_ports, monkeyp
         [SimpleNamespace(is_active=True, consumed_at=None, consumed_by_cycle_id=None)],
         [SimpleNamespace(is_active=True)],
     )
-    summary_res = await sched.run_once(forced=False)
+    import monika.core.primitives.clock as _clock_mod
+
+    with _clock_mod.simulated_clock(datetime(2026, 6, 3, 14, 0, tzinfo=timezone.utc)):
+        summary_res = await sched.run_once(forced=False)
     assert "elapsed_total_s" in summary_res
 
     # Additional _graph_cycle_maintenance branch sweep

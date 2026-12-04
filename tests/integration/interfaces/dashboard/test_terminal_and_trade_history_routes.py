@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.primitives import clock
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.database.models import (
     AssetAnalysis,
@@ -25,6 +26,13 @@ from monika.infrastructure.database.models import (
 )
 from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 from monika.interfaces.dashboard.api import app, set_dashboard_dependencies
+
+
+@pytest.fixture(autouse=True)
+def _freeze_weekday_market_clock():
+    """Keep RiskGate weekday/session guards deterministic even when CI runs on weekends."""
+    with clock.simulated_clock(datetime(2026, 6, 3, 14, 0, tzinfo=timezone.utc)):
+        yield
 
 
 @pytest.fixture
@@ -112,7 +120,7 @@ async def test_chart_drawings_routes_crud_and_rbac(operator_client: AsyncClient)
 
 @pytest.mark.asyncio
 async def test_pending_orders_routes_e2e(operator_client: AsyncClient, db_session: AsyncSession) -> None:
-    now = datetime.now(timezone.utc)
+    now = clock.now()
     db_session.add_all(
         [
             VIXData(date=now - timedelta(days=2), close=15.5),

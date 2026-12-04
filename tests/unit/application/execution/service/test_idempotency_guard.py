@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from monika.application.execution.execution_service import ExecutionService
+from monika.core.primitives import clock
 from monika.domain.risk.trade_proposal import TradeProposal
 from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.brokers.idempotency_guard import (
@@ -43,8 +44,15 @@ def bound_db_session(db_session, monkeypatch: pytest.MonkeyPatch):
     return db_session
 
 
+@pytest.fixture(autouse=True)
+def _freeze_weekday_market_clock():
+    """Keep RiskGate weekday/session guards deterministic even when CI runs on weekends."""
+    with clock.simulated_clock(datetime(2026, 6, 3, 14, 0, tzinfo=UTC)):
+        yield
+
+
 async def _seed_real_risk_context(session, symbol: str = "EURUSD") -> AssetAnalysis:
-    now = datetime.now(UTC)
+    now = clock.now()
     for tf in ("M15", "H1", "H4", "D1"):
         session.add(
             PriceOHLCV(

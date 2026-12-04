@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import select
 
 from monika.application.agent.estop import arm_estop, disarm_estop
+from monika.core.primitives import clock
 from monika.application.execution.broker_registry import (
     BrokerAdapterRegistry,
     get_active_broker,
@@ -99,8 +100,15 @@ def bound_db(db_session, monkeypatch: pytest.MonkeyPatch):
     return db_session
 
 
+@pytest.fixture
+def weekday_clock():
+    """Keep RiskGate weekday/session guards deterministic even when CI runs on weekends."""
+    with clock.simulated_clock(datetime(2026, 6, 3, 14, 0, tzinfo=UTC)):
+        yield
+
+
 async def _seed_market_context(session: Any, symbol: str = "EURUSD") -> AssetAnalysis:
-    now = datetime.now(UTC)
+    now = clock.now()
     for tf in ("M15", "H1", "H4", "D1"):
         session.add(
             PriceOHLCV(
@@ -144,8 +152,10 @@ async def _seed_market_context(session: Any, symbol: str = "EURUSD") -> AssetAna
         )
     )
     eod_prev = now - timedelta(days=1)
-    session.add(DXYData(date=eod_prev, close=104.0))
-    session.add(TreasuryYield(tenor="10Y_REAL", yield_percent=1.8, date=eod_prev))
+    if not await session.scalar(select(DXYData)):
+        session.add(DXYData(date=eod_prev, close=104.0))
+    if not await session.scalar(select(TreasuryYield)):
+        session.add(TreasuryYield(tenor="10Y_REAL", yield_percent=1.8, date=eod_prev))
     an = AssetAnalysis(
         symbol=symbol,
         decision="buy",
@@ -1592,12 +1602,12 @@ async def test_position_sync_breakeven_and_emergency_100pct(
 
 
 @pytest.mark.asyncio
-async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatch, weekday_clock: None) -> None:
     """Cover remaining branches in analysis_executor, analysis_preflight, _checks, _sizing, analysis_submission, _order_builder."""
     import monika.application.execution.execution_service as exec_svc_mod
 
     an = await _seed_market_context(bound_db, symbol="EURUSD")
-    brief = FundamentalBrief(generated_at=datetime.now(UTC) - timedelta(hours=20))
+    brief = FundamentalBrief(generated_at=clock.now() - timedelta(hours=20))
     bound_db.add(brief)
     await bound_db.commit()
 
@@ -1629,7 +1639,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         stop_loss=1.0950,
         take_profit=1.1100,
         price_at_analysis=1.1000,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     an_meta._trade_meta = {"trailing_override": {"mode": "atr"}}
     bound_db.add(an_meta)
@@ -1654,7 +1664,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         executed_lots=0.1,
         mt5_error=None,
         position_id=None,
-        timestamp=datetime.now(UTC),
+        timestamp=clock.now(),
         elapsed_ms=0.0,
     )
     svc.execute_tranche_order = AsyncMock(return_value={"single_execution": True, "result": res_single})
@@ -1690,7 +1700,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     svc.settings["trading"]["paper_trading"] = {"enabled": False, "min_paper_trades_before_live": 0}
     svc.settings["trading"]["force_live_override"] = True
     svc.settings["trading"]["strategy_profile"] = "profile_a_conservative"
-    old_naive = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
+    old_naive = clock.now().replace(tzinfo=None) - timedelta(hours=2)
     r_prof_stale, _ = await svc._validate_analysis_preflight(
         bound_db,
         AssetAnalysis(
@@ -1720,7 +1730,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     r_brief_stale, _ = await svc._validate_analysis_preflight(
         bound_db,
         AssetAnalysis(
-            id=9103, symbol="EURUSD", decision="buy", confidence=0.85, brief_id=brief.id, generated_at=datetime.now(UTC)
+            id=9103, symbol="EURUSD", decision="buy", confidence=0.85, brief_id=brief.id, generated_at=clock.now()
         ),
     )
     assert r_brief_stale is not None and "stale_fundamental_brief" in r_brief_stale.risk_checks_failed
@@ -1728,11 +1738,11 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     # fresh brief + check_magnitude_based_staleness=False + upcoming post_release event (use GBPUSD outside RiskGate 15m window, inside preflight 30m window)
     await _seed_market_context(bound_db, symbol="GBPUSD")
     sim.set_tick("GBPUSD", bid=1.2500, ask=1.2502)
-    fresh_brief = FundamentalBrief(generated_at=datetime.now(UTC) - timedelta(minutes=1))
+    fresh_brief = FundamentalBrief(generated_at=clock.now() - timedelta(minutes=1))
     bound_db.add(fresh_brief)
     bound_db.add(
         EconomicCalendar(
-            currency="GBP", event_name="BOE Rate", impact="high", event_time=datetime.now(UTC) - timedelta(minutes=20)
+            currency="GBP", event_name="BOE Rate", impact="high", event_time=clock.now() - timedelta(minutes=20)
         )
     )
     await bound_db.commit()
@@ -1757,7 +1767,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
                 take_profit=1.2600,
                 price_at_analysis=1.2500,
                 rationale="post-release breakout momentum",
-                generated_at=datetime.now(UTC),
+                generated_at=clock.now(),
             )
             attach_quant_scorecard(
                 an_post,
@@ -1795,7 +1805,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
             decision="buy",
             confidence=0.85,
             brief_id=fresh_brief.id,
-            generated_at=datetime.now(UTC),
+            generated_at=clock.now(),
         ),
     )
     assert r_b_err is not None and "brief_age_check_error" in r_b_err.risk_checks_failed
@@ -1806,7 +1816,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     svc.settings["trading"]["force_live_override"] = True
     wide_mt5 = SimpleNamespace(
         ensure_connected=AsyncMock(return_value=True),
-        get_current_price=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1500, "time": datetime.now(UTC)}),
+        get_current_price=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1500, "time": clock.now()}),
     )
     svc.mt5 = wide_mt5
     svc.broker_adapter = MT5LiveAdapter(wide_mt5, settings=svc.settings, dry_run=False, service=svc)
@@ -1820,7 +1830,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
             entry_zone='{"price": 1.1000}',
             stop_loss=1.0950,
             take_profit=1.1100,
-            generated_at=datetime.now(UTC),
+            generated_at=clock.now(),
         ),
         account_equity=10000.0,
     )
@@ -1835,43 +1845,44 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     svc.broker_adapter = SimpleNamespace(
         get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "fetched_at": time.time() - 500.0})
     )
-    r_st_px, _ = await svc._validate_analysis_preflight(
-        bound_db,
-        AssetAnalysis(
-            id=9107,
-            symbol="EURUSD",
-            decision="buy",
-            confidence=0.85,
-            entry_zone='"not_a_dict"',
-            generated_at=datetime.now(UTC),
-        ),
-    )
-    assert r_st_px is not None and "stale_price_data" in r_st_px.risk_checks_failed
-    r_bad_ez, _ = await svc._validate_analysis_preflight(
-        bound_db,
-        AssetAnalysis(
-            id=91071,
-            symbol="EURUSD",
-            decision="buy",
-            confidence=0.85,
-            entry_zone="{bad_json",
-            generated_at=datetime.now(UTC),
-        ),
-    )
-    assert r_bad_ez is not None and "stale_price_data" in r_bad_ez.risk_checks_failed
-    an_nonstr_ez = AssetAnalysis(
-        id=91072, symbol="EURUSD", decision="buy", confidence=0.85, generated_at=datetime.now(UTC)
-    )
-    bound_db.add(an_nonstr_ez)
-    await bound_db.commit()
-    bound_db.expunge(an_nonstr_ez)
-    an_nonstr_ez.entry_zone = 12345
-    assert (await svc._validate_analysis_preflight(bound_db, an_nonstr_ez))[0] is not None
+    with clock.simulated_clock(None):
+        r_st_px, _ = await svc._validate_analysis_preflight(
+            bound_db,
+            AssetAnalysis(
+                id=9107,
+                symbol="EURUSD",
+                decision="buy",
+                confidence=0.85,
+                entry_zone='"not_a_dict"',
+                generated_at=datetime.now(UTC),
+            ),
+        )
+        assert r_st_px is not None and "stale_price_data" in r_st_px.risk_checks_failed
+        r_bad_ez, _ = await svc._validate_analysis_preflight(
+            bound_db,
+            AssetAnalysis(
+                id=91071,
+                symbol="EURUSD",
+                decision="buy",
+                confidence=0.85,
+                entry_zone="{bad_json",
+                generated_at=datetime.now(UTC),
+            ),
+        )
+        assert r_bad_ez is not None and "stale_price_data" in r_bad_ez.risk_checks_failed
+        an_nonstr_ez = AssetAnalysis(
+            id=91072, symbol="EURUSD", decision="buy", confidence=0.85, generated_at=datetime.now(UTC)
+        )
+        bound_db.add(an_nonstr_ez)
+        await bound_db.commit()
+        bound_db.expunge(an_nonstr_ez)
+        an_nonstr_ez.entry_zone = 12345
+        assert (await svc._validate_analysis_preflight(bound_db, an_nonstr_ez))[0] is not None
 
     # Equity CFD AAPL.US with and without atr + limit without drift
     aapl_an = await _seed_market_context(bound_db, symbol="AAPL.US")
     svc.broker_adapter = SimpleNamespace(
-        get_tick=AsyncMock(return_value={"bid": 200.0, "ask": 200.02, "time": datetime.now(UTC)}),
+        get_tick=AsyncMock(return_value={"bid": 200.0, "ask": 200.02, "time": clock.now()}),
         get_account_info=AsyncMock(return_value={"equity": 10000.0}),
     )
     aapl_an.entry_zone = '{"price": 180.0, "order_type": "limit"}'
@@ -1898,7 +1909,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     # Empty settings fallback + trading.paper_trading.initial_balance + connors_rsi2_equity + asia_brk_metals
     svc_empty = ExecutionService(settings={}, mt5_client=sim, broker_adapter=sim, dry_run=True)
     svc_empty.broker_adapter = SimpleNamespace(
-        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": datetime.now(UTC)}),
+        get_tick=AsyncMock(return_value={"bid": 1.1000, "ask": 1.1002, "time": clock.now()}),
         get_account_info=AsyncMock(return_value={"equity": None}),
     )
     an_empty = AssetAnalysis(
@@ -1910,7 +1921,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         priced_in_score=2,
         stop_loss=1.0950,
         take_profit=1.1100,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     await svc_empty._validate_analysis_preflight(bound_db, an_empty, account_equity=None)
     svc_tp_bal = ExecutionService(
@@ -1935,7 +1946,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         decision_source="quant_strategy",
         stop_loss=1.0950,
         take_profit=1.1100,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     await svc._validate_analysis_preflight(bound_db, an_connors, account_equity=10000.0)
 
@@ -1960,7 +1971,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         decision_source="concordant",
         stop_loss=1.0950,
         take_profit=1.1100,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     with patch(
         "monika.application.analysis.calculators.unified_threshold_calculator.compute_unified_confluence_threshold",
@@ -1984,7 +1995,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         decision_source="llm",
         stop_loss=1.0950,
         take_profit=1.1100,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     with patch(
         "monika.application.analysis.validators.confluence_verifier.verify_confluence",
@@ -2026,7 +2037,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     svc.settings["trading"]["risk"]["correlation_limit"] = 10
     svc.settings["trading"]["risk"]["group_position_limits"] = {"USD_MAJORS": 20}
     ctx_lim = PreflightContext(
-        start=datetime.now(UTC),
+        start=clock.now(),
         symbol="EURUSD",
         decision="buy",
         sizing=_make_sizing(lots=0.20),
@@ -2052,7 +2063,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         source_strategy_id="ap_h1",
         stop_loss=1.0950,
         take_profit=1.1100,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     an_hyb.key_evidence = '["ev1", "ev2"]'
     an_hyb._trade_meta = {"trailing_override": {"skip_trade_plan": True}}
@@ -2089,7 +2100,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         source_strategy_id="ap_h2",
         stop_loss=1.0950,
         take_profit=1.1100,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     bound_db.add(an_hyb2)
     await bound_db.commit()
@@ -2122,7 +2133,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         invalidation_condition="Close below 1.0950 support",
         decision_source="llm",
         source_strategy_id="ap_to",
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     bound_db.add(an_to)
     await bound_db.commit()
@@ -2226,7 +2237,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
         decision_source="llm",
         stop_loss=150.5,
         take_profit=149.0,
-        generated_at=datetime.now(UTC),
+        generated_at=clock.now(),
     )
     bound_db.add(an_mkt)
     await bound_db.commit()
@@ -3090,7 +3101,7 @@ async def test_risk_evaluator_default_get_session_100pct(db_session: Any, monkey
 
 
 @pytest.mark.asyncio
-async def test_execution_remaining_11_microgaps_100pct(bound_db: Any) -> None:
+async def test_execution_remaining_11_microgaps_100pct(bound_db: Any, weekday_clock: None) -> None:
     """Close final 11 micro-gaps across application/execution with real SQLite + RiskGate."""
     from datetime import UTC, datetime, timedelta
     import json
@@ -3129,7 +3140,7 @@ async def test_execution_remaining_11_microgaps_100pct(bound_db: Any) -> None:
         SqlAlchemyExecutionSyncStoreRepository,
     )
 
-    now = datetime.now(UTC)
+    now = clock.now()
     for sym, px in (("EURUSD", 1.10), ("GBPUSD", 1.25)):
         for tf in ("M15", "H1", "H4"):
             bound_db.add(

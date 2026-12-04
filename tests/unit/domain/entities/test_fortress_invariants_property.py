@@ -198,7 +198,7 @@ def test_hypothesis_candle_ring_buffer_invariants(
 
     is_finite_positive_prices = all(math.isfinite(p) and p > 0 for p in (open_p, high_p, low_p, close_p))
     is_finite_volume = math.isfinite(volume) and volume >= 0
-    is_valid_ts = math.isfinite(timestamp) and timestamp > 0
+    is_valid_ts = math.isfinite(timestamp) and timestamp >= 1.0
 
     valid = is_finite_positive_prices and is_finite_volume and is_valid_ts
 
