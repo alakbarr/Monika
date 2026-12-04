@@ -134,7 +134,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
           onClose={onClose}
         />
 
-        <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--color-rule-soft)', background: 'var(--color-canvas)' }}>
+        <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--color-rule-soft)', background: 'var(--color-canvas)', flexShrink: 0 }}>
           <div className="ws-seg-group" style={{ display: 'flex', width: '100%' }}>
             {tabButton('overlays', <Layers size={13} />, 'Overlays', counts.overlaysCount)}
             {tabButton('oscillators', <Activity size={13} />, 'Oscillators', counts.oscillatorsCount)}
@@ -145,18 +145,18 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
 
         <div
           style={{
+            flex: 1,
+            minHeight: 0,
             padding: '16px 18px',
             overflowY: 'auto',
-            maxHeight: 'calc(90vh - 210px)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
           }}
         >
-          {activeTab === 'overlays' && <OverlaysTab activeConfig={activeConfig} commitConfig={commitConfig} />}
-          {activeTab === 'oscillators' && <OscillatorsTab activeConfig={activeConfig} commitConfig={commitConfig} />}
-          {activeTab === 'smc' && <SmcTab activeConfig={activeConfig} commitConfig={commitConfig} />}
-          {activeTab === 'execution' && <ExecutionTab activeConfig={activeConfig} commitConfig={commitConfig} />}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {activeTab === 'overlays' && <OverlaysTab activeConfig={activeConfig} commitConfig={commitConfig} />}
+            {activeTab === 'oscillators' && <OscillatorsTab activeConfig={activeConfig} commitConfig={commitConfig} />}
+            {activeTab === 'smc' && <SmcTab activeConfig={activeConfig} commitConfig={commitConfig} />}
+            {activeTab === 'execution' && <ExecutionTab activeConfig={activeConfig} commitConfig={commitConfig} />}
+          </div>
         </div>
 
         <div
@@ -168,6 +168,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '12px',
+            flexShrink: 0,
           }}
         >
           <div

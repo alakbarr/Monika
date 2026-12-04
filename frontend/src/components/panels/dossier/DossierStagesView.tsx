@@ -156,14 +156,12 @@ export const DossierStagesView: React.FC<DossierStagesViewProps> = ({
               style={{
                 fontSize: '12.5px',
                 lineHeight: 1.6,
-                maxHeight: '360px',
-                overflowY: 'auto',
               }}
             >
               <span style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '6px', fontWeight: 600 }}>
                 Macro Brief Summary &amp; Systemic Narrative
               </span>
-              <div style={{ color: 'var(--color-ink)', fontFamily: 'var(--font-sans)', lineHeight: 1.65 }}>
+              <div className="ws-dossier-md" style={{ color: 'var(--color-ink)', fontFamily: 'var(--font-sans)', lineHeight: 1.65 }}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{cleanDisplayText(s1.summary)}</ReactMarkdown>
               </div>
             </div>

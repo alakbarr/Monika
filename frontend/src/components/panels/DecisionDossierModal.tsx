@@ -131,7 +131,7 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
       aria-modal="true"
       aria-label="Decision Dossier Modal"
       className="retro-modal-scrim"
-      style={{ zIndex: 1000, padding: '16px' }}
+      style={{ zIndex: 10000, padding: '16px' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div
@@ -151,7 +151,7 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
       >
         <div
           className="ws-section-head"
-          style={{ background: 'var(--color-well)', padding: '12px 18px' }}
+          style={{ background: 'var(--color-well)', padding: '12px 18px', flexShrink: 0 }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <Terminal size={15} style={{ color: 'var(--color-ink)' }} />
@@ -220,6 +220,7 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
               borderBottom: '1px solid var(--color-rule-soft)',
               background: 'var(--color-canvas)',
               overflowX: 'auto',
+              flexShrink: 0,
             }}
           >
             <div className="ws-seg-group" style={{ width: 'max-content' }}>
@@ -249,45 +250,46 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
         )}
 
         <div
+          data-testid="dossier-scroll-body"
           style={{
-            padding: '16px 18px',
+            flex: 1,
+            minHeight: 0,
             overflowY: 'auto',
-            maxHeight: 'calc(90vh - 155px)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '14px',
-            background: 'var(--color-bg, var(--color-well))',
+            padding: '16px 18px',
+            background: 'var(--color-well)',
           }}
         >
-          {loading && (
-            <div style={{ padding: '44px 0', textAlign: 'center', color: 'var(--color-ink-muted)' }}>
-              <p style={{ fontSize: '12.5px', margin: 0 }}>
-                Synthesizing decision lineage and reconstructing audit trail...
-              </p>
-            </div>
-          )}
-
-          {error && !loading && (
-            <div
-              style={{
-                background: 'var(--color-loss-bg)',
-                border: '1px solid var(--color-loss-border)',
-                borderRadius: '10px',
-                padding: '12px 14px',
-                color: 'var(--color-loss)',
-              }}
-            >
-              <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                <AlertTriangle size={15} />
-                <span>Dossier Retrieval Error</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {loading && (
+              <div style={{ padding: '44px 0', textAlign: 'center', color: 'var(--color-ink-muted)' }}>
+                <p style={{ fontSize: '12.5px', margin: 0 }}>
+                  Synthesizing decision lineage and reconstructing audit trail...
+                </p>
               </div>
-              <div style={{ fontSize: '12.5px' }}>{error}</div>
-            </div>
-          )}
+            )}
 
-          {dossier && !loading && (
-            <DossierStagesView dossier={dossier} activeTab={activeTab} s1={s1} s2={s2} s3={s3} s4={s4} s5={s5} />
-          )}
+            {error && !loading && (
+              <div
+                style={{
+                  background: 'var(--color-loss-bg)',
+                  border: '1px solid var(--color-loss-border)',
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  color: 'var(--color-loss)',
+                }}
+              >
+                <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                  <AlertTriangle size={15} />
+                  <span>Dossier Retrieval Error</span>
+                </div>
+                <div style={{ fontSize: '12.5px' }}>{error}</div>
+              </div>
+            )}
+
+            {dossier && !loading && (
+              <DossierStagesView dossier={dossier} activeTab={activeTab} s1={s1} s2={s2} s3={s3} s4={s4} s5={s5} />
+            )}
+          </div>
         </div>
 
         <div
@@ -297,6 +299,7 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
             borderBottom: 'none',
             background: 'var(--color-well)',
             padding: '10px 18px',
+            flexShrink: 0,
           }}
         >
           <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>

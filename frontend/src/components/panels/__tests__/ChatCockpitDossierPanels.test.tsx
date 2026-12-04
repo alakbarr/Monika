@@ -600,6 +600,10 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
       await Promise.resolve();
     });
     expect(screen.getByText('BUY (88%)')).toBeInTheDocument();
+    const scrollBody = screen.getByTestId('dossier-scroll-body');
+    expect(scrollBody.style.overflowY).toBe('auto');
+    expect(scrollBody.style.minHeight).toBe('0');
+    expect(scrollBody.style.display).not.toBe('flex');
     expect(screen.getByText(/8\/10/)).toBeInTheDocument();
     expect(screen.getByText(/35\/100/)).toBeInTheDocument();
     expect(screen.getByText('DEBATE MODIFIED')).toBeInTheDocument();
