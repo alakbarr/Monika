@@ -22,6 +22,7 @@ export const TIMEFRAME_SECONDS: Record<string, number> = {
   H4: 14400,
   D1: 86400,
   W1: 604800,
+  MN1: 2592000,
 };
 
 export const CHART_PRESETS: Record<ChartPresetId, ChartWorkspaceConfig> =
@@ -66,7 +67,7 @@ export function normalizeChartWorkspaceConfig(
   const overlaysRaw: Partial<ChartOverlaysConfig> = raw.overlays || {};
   const oscillatorsRaw: Partial<ChartOscillatorsConfig> = raw.oscillators || {};
 
-  return {
+  const normalized: ChartWorkspaceConfig = {
     preset_id: raw.preset_id || fallback.preset_id,
     timeframe: raw.timeframe || fallback.timeframe,
     vision_sync_enabled:
@@ -198,6 +199,68 @@ export function normalizeChartWorkspaceConfig(
       },
     },
   };
+
+  if (typeof raw.pane_count === 'number' && Number.isFinite(raw.pane_count)) {
+    const clamped = Math.max(1, Math.min(3, Math.trunc(raw.pane_count)));
+    normalized.pane_count = clamped as 1 | 2 | 3;
+  }
+  if (Array.isArray(raw.pane_oscillators)) {
+    const cleaned = raw.pane_oscillators
+      .map((item) => String(item).trim())
+      .filter((item) => item.length > 0)
+      .slice(0, 2);
+    normalized.pane_oscillators = cleaned;
+  }
+
+  return normalized;
+}
+
+export function resolveChartPanes(config: ChartWorkspaceConfig): {
+  paneCount: 1 | 2 | 3;
+  activeOscillators: string[];
+} {
+  const osc = config.oscillators;
+  const enabledList: string[] = [];
+  if (osc.volume?.enabled) enabledList.push('volume');
+  if (osc.rsi?.enabled) enabledList.push('rsi');
+  if (osc.macd?.enabled) enabledList.push('macd');
+  if (osc.stochastic?.enabled) enabledList.push('stochastic');
+  if (osc.adx?.enabled) enabledList.push('adx');
+  if (osc.atr?.enabled) enabledList.push('atr');
+  if (osc.cvd_volatility?.enabled) enabledList.push('cvd');
+
+  if (config.pane_count === undefined && config.pane_oscillators === undefined) {
+    const derivedCount: 1 | 2 | 3 =
+      enabledList.length === 0 ? 1 : enabledList.length === 1 ? 2 : 3;
+    return { paneCount: derivedCount, activeOscillators: enabledList };
+  }
+
+  const paneCount: 1 | 2 | 3 =
+    config.pane_count === 1 || config.pane_count === 2 || config.pane_count === 3
+      ? config.pane_count
+      : enabledList.length === 0
+        ? 1
+        : enabledList.length === 1
+          ? 2
+          : 3;
+
+  const targetOscCount = paneCount - 1;
+  if (targetOscCount === 0) {
+    return { paneCount: 1, activeOscillators: [] };
+  }
+
+  const baseOrder = Array.isArray(config.pane_oscillators) && config.pane_oscillators.length > 0
+    ? [...config.pane_oscillators]
+    : [...enabledList];
+  const fallbackPool = ['volume', 'rsi', 'macd', 'stochastic', 'adx', 'atr', 'cvd'];
+  const selected: string[] = [];
+  for (const id of [...baseOrder, ...enabledList, ...fallbackPool]) {
+    if (!selected.includes(id)) {
+      selected.push(id);
+    }
+    if (selected.length >= targetOscCount) break;
+  }
+  return { paneCount, activeOscillators: selected.slice(0, targetOscCount) };
 }
 
 export function countActiveIndicators(config: ChartWorkspaceConfig): {

@@ -2,9 +2,11 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
   CHART_PRESETS,
   DEFAULT_CHART_WORKSPACE_CONFIG,
+  TIMEFRAME_SECONDS,
   countActiveIndicators,
   mergeRealtimeTickIntoCandles,
   normalizeChartWorkspaceConfig,
+  resolveChartPanes,
   type ClientCandle,
 } from '../chartWorkspaceHelpers';
 import type { ChartWorkspaceConfig } from '../../types/ui';
@@ -264,5 +266,57 @@ describe('chartWorkspaceHelpers', () => {
 
     const noTsAppended = mergeRealtimeTickIntoCandles(appended, 2025, undefined, 'M15');
     expect(noTsAppended[noTsAppended.length - 1].time).toBe(1700035200);
+    expect(TIMEFRAME_SECONDS.MN1).toBe(2592000);
+  });
+
+  it('normalizes optional pane_count/pane_oscillators and resolves 1/2/3 panes deterministically', () => {
+    const normalized = normalizeChartWorkspaceConfig({
+      pane_count: 5 as unknown as 1,
+      pane_oscillators: ['rsi', '', 'macd', 'atr'],
+    });
+    expect(normalized.pane_count).toBe(3);
+    expect(normalized.pane_oscillators).toEqual(['rsi', 'macd']);
+
+    const noneEnabled: ChartWorkspaceConfig = structuredClone(DEFAULT_CHART_WORKSPACE_CONFIG);
+    noneEnabled.oscillators.volume.enabled = false;
+    noneEnabled.oscillators.rsi.enabled = false;
+    expect(resolveChartPanes(noneEnabled)).toEqual({ paneCount: 1, activeOscillators: [] });
+
+    const oneEnabled: ChartWorkspaceConfig = structuredClone(noneEnabled);
+    oneEnabled.oscillators.atr.enabled = true;
+    expect(resolveChartPanes(oneEnabled)).toEqual({ paneCount: 2, activeOscillators: ['atr'] });
+
+    const explicitOne: ChartWorkspaceConfig = { ...noneEnabled, pane_count: 1, pane_oscillators: ['rsi'] };
+    expect(resolveChartPanes(explicitOne)).toEqual({ paneCount: 1, activeOscillators: [] });
+
+    const explicitTwoFallback: ChartWorkspaceConfig = { ...oneEnabled, pane_count: 2 };
+    expect(resolveChartPanes(explicitTwoFallback)).toEqual({ paneCount: 2, activeOscillators: ['atr'] });
+
+    const explicitTwoZeroEnabled: ChartWorkspaceConfig = { ...noneEnabled, pane_count: 2 };
+    expect(resolveChartPanes(explicitTwoZeroEnabled)).toEqual({ paneCount: 2, activeOscillators: ['volume'] });
+
+    const implicitWithPaneOscOnly: ChartWorkspaceConfig = { ...noneEnabled, pane_oscillators: ['cvd'] };
+    expect(resolveChartPanes(implicitWithPaneOscOnly)).toEqual({ paneCount: 1, activeOscillators: [] });
+
+    const implicitOneWithPaneOscOnly: ChartWorkspaceConfig = { ...oneEnabled, pane_oscillators: ['cvd'] };
+    expect(resolveChartPanes(implicitOneWithPaneOscOnly)).toEqual({ paneCount: 2, activeOscillators: ['cvd'] });
+
+    const explicitThreeWithCustom: ChartWorkspaceConfig = {
+      ...oneEnabled,
+      pane_count: 3,
+      pane_oscillators: ['macd', 'stochastic'],
+    };
+    expect(resolveChartPanes(explicitThreeWithCustom)).toEqual({
+      paneCount: 3,
+      activeOscillators: ['macd', 'stochastic'],
+    });
+
+    const twoEnabledWithOscOnly: ChartWorkspaceConfig = structuredClone(oneEnabled);
+    twoEnabledWithOscOnly.oscillators.rsi.enabled = true;
+    twoEnabledWithOscOnly.pane_oscillators = ['macd'];
+    expect(resolveChartPanes(twoEnabledWithOscOnly)).toEqual({
+      paneCount: 3,
+      activeOscillators: ['macd', 'rsi'],
+    });
   });
 });

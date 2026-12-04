@@ -4,8 +4,12 @@ import { useDashboardStore } from '../store/dashboardStore';
 import { api, clearStoredToken, setStoredToken } from '../lib/api';
 
 // Mock heavy lazy-loaded panels only when testing App routing shells, keeping real App, ErrorBoundary, AuthModal, etc.
-vi.mock('../components/charts/CandlestickChart', () => ({
-  CandlestickChart: () => <div data-testid="mock-candlestick">Chart</div>,
+vi.mock('../components/panels/TerminalWorkspace', () => ({
+  TerminalWorkspace: () => <div data-testid="mock-terminal-workspace">TerminalWorkspace</div>,
+}));
+
+vi.mock('../components/panels/ClosedTradesHistoryPanel', () => ({
+  ClosedTradesHistoryPanel: () => <div data-testid="mock-trade-history">ClosedTradesHistory</div>,
 }));
 
 vi.mock('../components/panels/TerminalPanel', () => ({
@@ -211,8 +215,7 @@ describe('App & main.tsx', () => {
     expect(fetchAllSpy).toHaveBeenCalled();
 
     fireEvent.keyDown(window, { key: 'c' });
-    await waitFor(() => expect(screen.getByTestId('mock-candlestick')).toBeInTheDocument());
-    expect(screen.getByTestId('mock-positions')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('mock-terminal-workspace')).toBeInTheDocument());
 
     fireEvent.keyDown(window, { key: '2' });
     await waitFor(() => expect(screen.getByTestId('mock-brief')).toBeInTheDocument());
@@ -295,8 +298,9 @@ describe('App & main.tsx', () => {
       ['fedwatch', 'mock-fedwatch'],
       ['sentiment', 'mock-sentiment'],
       ['calendar_cot', 'mock-calendar-cot'],
-      ['trading_terminal', 'mock-candlestick'],
+      ['trading_terminal', 'mock-terminal-workspace'],
       ['performance_metrics', 'mock-performance'],
+      ['trade_history', 'mock-trade-history'],
       ['strategy_backtest', 'mock-backtest'],
       ['llm_benchmark', 'mock-benchmark'],
       ['settings_trade_risk', 'mock-config'],

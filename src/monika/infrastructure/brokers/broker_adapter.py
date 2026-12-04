@@ -130,6 +130,18 @@ class BrokerAdapter(BrokerPort, MarketDataPort, ABC):
         """Cancel a pending/in-flight order."""
         pass
 
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[Any] = None,
+    ) -> dict:
+        """Modify pending order terms on broker adapter (fail-closed default)."""
+        return {"success": False, "error": "modify_pending_order not supported by adapter"}
+
     @abstractmethod
     async def get_orders(self, symbol: Optional[str] = None) -> List[dict]:
         """Return list of all active pending orders."""

@@ -84,11 +84,12 @@ export const WORKSPACES: WorkspaceItem[] = [
     code: 'PRF',
     keyNum: '4',
     label: 'Performance',
-    subtitle: 'Graduation Gate, Attribution & Rolling Expectancy',
+    subtitle: 'Graduation Gate, Attribution & Closed Trade Archive',
     icon: WaxSealDeskIcon,
     defaultTab: 'performance_metrics',
     subTabs: [
       { id: 'performance_metrics', label: 'Performance Metrics' },
+      { id: 'trade_history', label: 'Trade History' },
     ],
   },
   {

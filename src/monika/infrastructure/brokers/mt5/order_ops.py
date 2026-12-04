@@ -37,6 +37,7 @@ def _place_order(
     max_spread_multiplier: Optional[float] = None,
     broker_utc_offset_seconds: int = 0,
     max_spread_points: Optional[float] = None,
+    expiration_utc: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """
     Execute a trade request on MT5.
@@ -228,6 +229,16 @@ def _place_order(
         safe_comment = (comment or "")[:31]
 
     req_price = _normalize(float(order_price)) if action == mt5.TRADE_ACTION_PENDING else float(order_price)
+    type_time = mt5.ORDER_TIME_GTC
+    exp_ts: Optional[int] = None
+    if action == mt5.TRADE_ACTION_PENDING and expiration_utc is not None:
+        exp_utc = (
+            expiration_utc.astimezone(timezone.utc)
+            if expiration_utc.tzinfo is not None
+            else expiration_utc.replace(tzinfo=timezone.utc)
+        )
+        type_time = getattr(mt5, "ORDER_TIME_SPECIFIED", 2)
+        exp_ts = int(_to_mt5_server_dt(exp_utc, int(broker_utc_offset_seconds or 0)).timestamp())
     request = {
         "action": action,
         "symbol": resolved_symbol,
@@ -237,11 +248,13 @@ def _place_order(
         "sl": _normalize(sl) if sl else 0.0,
         "tp": _normalize(tp) if tp else 0.0,
         "comment": safe_comment[:31],
-        "type_time": mt5.ORDER_TIME_GTC,
+        "type_time": type_time,
         "type_filling": fill_type,
         "magic": 20250101,  # EA magic number to identify AI-placed orders
         "deviation": 20,  # Max price deviation in points for market orders
     }
+    if exp_ts is not None:
+        request["expiration"] = exp_ts
 
     # Pre-flight order_check validation
     try:

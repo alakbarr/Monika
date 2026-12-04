@@ -505,6 +505,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         symbol: str | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: str | None = None,
     ) -> tuple[bool, str]:
         """Pastikan batas maksimal posisi terbuka global dan per-leg belum terlewati."""
         max_concurrent = int(getattr(self._host(), "max_concurrent", 5))
@@ -536,6 +537,14 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         )
         count = int(snap.get("open_count") or 0)
         pending_count = int(snap.get("pending_count") or 0)
+        pending_ids = snap.get("pending_order_ids")
+        if (
+            exclude_order_id
+            and isinstance(pending_ids, (list, set, tuple))
+            and str(exclude_order_id) in {str(pid) for pid in pending_ids}
+            and pending_count > 0
+        ):
+            pending_count -= 1
         total_exposure = count + pending_count
 
         if total_exposure >= max_concurrent:
@@ -567,6 +576,8 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         direction: str | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: str | None = None,
+        allow_manual_pending: bool = False,
     ) -> tuple[bool, str]:
         """Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, slot) atau opposite direction saat netting."""
         req_dir = str(direction).lower().strip() if direction else None
@@ -624,10 +635,21 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             session=session,
         )
 
+        raw_pending_rows = list(snap.get("pending_rows") or [])
+        filtered_pending_rows = []
+        for row in raw_pending_rows:
+            if isinstance(row, (tuple, list)):
+                rid = str(row[0]) if len(row) > 0 else ""
+                if exclude_order_id and rid == str(exclude_order_id):
+                    continue
+                r_dir = str(row[2]).lower().strip() if len(row) > 2 and row[2] else None
+                r_dec = str(row[3]).lower().strip() if len(row) > 3 and row[3] else None
+                if allow_manual_pending and r_dec == "manual" and req_dir and r_dir == req_dir:
+                    continue
+            filtered_pending_rows.append(row)
+
         ok_ov, reason_ov = check_index_overlap_policy(
-            list(snap.get("pending_rows") or [])
-            + list(snap.get("paper_rows") or [])
-            + list(snap.get("existing_rows") or []),
+            filtered_pending_rows + list(snap.get("paper_rows") or []) + list(snap.get("existing_rows") or []),
             symbol=symbol,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
@@ -638,7 +660,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             return False, reason_ov
 
         pending_order = find_conflicting_exposure_row(
-            snap.get("pending_rows") or [],
+            filtered_pending_rows,
             req_slot=req_slot,
             req_direction=req_dir,
             allow_hedging=allow_hedging,

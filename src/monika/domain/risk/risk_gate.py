@@ -385,6 +385,7 @@ class RiskGate:
         symbol: str | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: str | None = None,
     ) -> tuple[bool, str]:
         return await self.execution_checks.check_max_positions(
             session,
@@ -393,6 +394,7 @@ class RiskGate:
             symbol=symbol,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
+            exclude_order_id=exclude_order_id,
         )
 
     async def _check_no_duplicate(
@@ -405,6 +407,8 @@ class RiskGate:
         direction: str | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: str | None = None,
+        allow_manual_pending: bool = False,
     ) -> tuple[bool, str]:
         return await self.execution_checks.check_no_duplicate(
             session,
@@ -415,6 +419,8 @@ class RiskGate:
             direction=direction,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
+            exclude_order_id=exclude_order_id,
+            allow_manual_pending=allow_manual_pending,
         )
 
     async def _check_post_loss_cooldown(
@@ -475,6 +481,7 @@ class RiskGate:
         account_equity: float | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: Any | None = None,
     ) -> tuple[bool, str]:
         return await self.portfolio_checks.check_correlation_exposure(
             session,
@@ -489,6 +496,7 @@ class RiskGate:
             account_equity=account_equity,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
+            exclude_order_id=exclude_order_id,
         )
 
     async def _check_correlation(
@@ -504,6 +512,7 @@ class RiskGate:
         account_equity: float | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: Any | None = None,
     ) -> tuple[bool, str]:
         return await self.portfolio_checks.check_correlation(
             session,
@@ -517,6 +526,7 @@ class RiskGate:
             account_equity=account_equity,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
+            exclude_order_id=exclude_order_id,
         )
 
     async def _get_dynamic_correlation(

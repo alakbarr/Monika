@@ -90,6 +90,13 @@ export async function apiGet<T>(endpoint: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export async function apiGetText(endpoint: string): Promise<string> {
+  const res = await fetch(`${BASE}${endpoint}`, { headers: getHeaders(), credentials: 'same-origin' });
+  notifyAuthErrorIfNeeded(res.status);
+  if (!res.ok) throw new ApiError(`API ${endpoint}: ${res.status}`, res.status);
+  return res.text();
+}
+
 async function apiRequest<T>(
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   endpoint: string,

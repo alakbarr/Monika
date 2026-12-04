@@ -34,6 +34,18 @@ class BrokerPort(Protocol):
         """Cancel a pending/in-flight order."""
         ...
 
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Modify trigger price, SL, TP, or expiration of an active pending order."""
+        ...
+
     async def get_orders(self, symbol: Optional[str] = None) -> Sequence[Dict[str, Any]]:
         """Return list of active pending orders."""
         ...

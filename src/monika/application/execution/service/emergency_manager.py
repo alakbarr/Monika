@@ -530,6 +530,13 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                                 if hasattr(self, "mt5") and hasattr(self.mt5, "sync_positions_from_mt5"):
                                     await self.mt5.sync_positions_from_mt5(temp_session)
 
+                                if hasattr(sync_store, "cancel_pending_orders_on_kill"):
+                                    await sync_store.cancel_pending_orders_on_kill(
+                                        reason=reason,
+                                        is_paper=True if getattr(self, "dry_run", False) else None,
+                                        tx=temp_session,
+                                    )
+
                                 # Close all open paper/dry-run positions in DB
                                 open_db_positions = await sync_store.list_open_positions(tx=temp_session)
 

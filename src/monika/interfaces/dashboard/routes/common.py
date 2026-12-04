@@ -324,10 +324,14 @@ class BatchCloseRequest(BaseModel):
 class ManualOrderPreviewRequest(BaseModel):
     symbol: str = Field(..., min_length=1, description="Trading instrument symbol")
     direction: str = Field(default="buy", description="'buy' or 'sell'")
+    order_type: str = Field(
+        default="market", description="'market', 'buy_limit', 'sell_limit', 'buy_stop', or 'sell_stop'"
+    )
     entry_price: Optional[float] = Field(default=None, description="Entry price (or current market price)")
     price: Optional[float] = Field(default=None, description="Alias for entry_price")
     sl: Optional[float] = Field(default=None, description="Stop loss price")
     tp: Optional[float] = Field(default=None, description="Take profit price")
+    expiration_utc: Optional[str] = Field(default=None, description="Optional ISO-8601 UTC GTD expiration timestamp")
     risk_percent: Optional[float] = Field(default=None, ge=0.1, le=5.0, description="Risk percentage override")
     fixed_lots: Optional[float] = Field(default=None, gt=0.0, description="Fixed lots override")
     volume: Optional[float] = Field(default=None, gt=0.0, description="Alias for fixed_lots")
@@ -337,17 +341,41 @@ class ManualOrderSubmitRequest(BaseModel):
     symbol: str = Field(..., min_length=1)
     direction: str = Field(default="buy", description="'buy' or 'sell'")
     order_type: str = Field(
-        default="buy", description="'buy', 'sell', 'buy_limit', 'sell_limit', 'buy_stop', 'sell_stop'"
+        default="buy", description="'buy', 'sell', 'market', 'buy_limit', 'sell_limit', 'buy_stop', 'sell_stop'"
     )
     lots: Optional[float] = Field(default=None, gt=0.0, description="Order volume in lots")
     volume: Optional[float] = Field(default=None, gt=0.0, description="Order volume alias")
     price: Optional[float] = Field(default=None, description="Order execution/limit/stop price")
     sl: Optional[float] = Field(default=None, description="Stop loss price")
     tp: Optional[float] = Field(default=None, description="Take profit price")
+    expiration_utc: Optional[str] = Field(default=None, description="Optional ISO-8601 UTC GTD expiration timestamp")
     comment: str = Field(default="Manual:Dashboard", description="Order comment")
     is_paper: Optional[bool] = Field(default=None, description="Explicit paper trading toggle")
     preview_token: Optional[str] = Field(default=None, description="HMAC preview confirmation token")
     token_expires_at: Optional[float] = Field(default=None, description="Preview token expiration epoch seconds")
+
+
+class ChartDrawingCreateRequest(BaseModel):
+    timeframe: str = Field(default="H1", min_length=2, max_length=8)
+    drawing_type: str = Field(..., min_length=1, max_length=32)
+    points: List[Dict[str, Any]] = Field(..., min_length=1)
+    style: Optional[Dict[str, Any]] = None
+    label: Optional[str] = Field(default=None, max_length=200)
+
+
+class ChartDrawingUpdateRequest(BaseModel):
+    points: Optional[List[Dict[str, Any]]] = None
+    style: Optional[Dict[str, Any]] = None
+    label: Optional[str] = Field(default=None, max_length=200)
+    timeframe: Optional[str] = Field(default=None, max_length=8)
+
+
+class PendingOrderModifyRequest(BaseModel):
+    trigger_price: Optional[float] = Field(default=None, gt=0.0)
+    sl: Optional[float] = Field(default=None, gt=0.0)
+    tp: Optional[float] = Field(default=None, gt=0.0)
+    expiration_utc: Optional[str] = None
+    clear_expiration: bool = False
 
 
 class DeprecateSkillRequest(BaseModel):
@@ -373,6 +401,9 @@ BulkBreakevenRequest.model_rebuild()
 BatchCloseRequest.model_rebuild()
 ManualOrderPreviewRequest.model_rebuild()
 ManualOrderSubmitRequest.model_rebuild()
+ChartDrawingCreateRequest.model_rebuild()
+ChartDrawingUpdateRequest.model_rebuild()
+PendingOrderModifyRequest.model_rebuild()
 DeprecateSkillRequest.model_rebuild()
 CrystallizeSkillRequest.model_rebuild()
 HarnessCycleRequest.model_rebuild()

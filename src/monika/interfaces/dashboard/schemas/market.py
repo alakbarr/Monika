@@ -331,3 +331,28 @@ class TwitterFeedResponse(BaseSchema):
     offset: int = 0
     handles: List[str] = Field(default_factory=list)
     session_health: TwitterSessionHealth
+
+
+class ChartDrawingItem(BaseSchema):
+    id: str
+    symbol: str
+    timeframe: str
+    drawing_type: str
+    points: List[Dict[str, Any]] = Field(default_factory=list)
+    style: Dict[str, Any] = Field(default_factory=dict)
+    label: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class ChartDrawingListResponse(BaseSchema):
+    symbol: str
+    timeframe: Optional[str] = None
+    items: List[ChartDrawingItem] = Field(default_factory=list)
+
+
+class ChartDrawingMutationResponse(BaseSchema):
+    status: str = "ok"
+    drawing: Optional[ChartDrawingItem] = None
+    deleted: Optional[bool] = None
+    id: Optional[str] = None

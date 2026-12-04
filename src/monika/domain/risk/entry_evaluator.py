@@ -40,6 +40,42 @@ def build_entry_checks(
     decision_source: Any,
 ) -> list[tuple[str, Any]]:
     """Assemble all pre-execution risk check coroutines via RiskGate delegation hooks."""
+    excl_id_raw = sizing.metadata.get("exclude_order_id") if sizing and isinstance(sizing.metadata, dict) else None
+    excl_order_id = str(excl_id_raw) if excl_id_raw else None
+    manual_pending_flag = (
+        bool(sizing.metadata.get("manual_pending")) if sizing and isinstance(sizing.metadata, dict) else False
+    )
+    max_pos_kwargs: dict[str, Any] = {
+        "simulated_positions": simulated_positions,
+        "is_paper": effective_is_paper,
+        "symbol": symbol,
+        "source_strategy_id": effective_slot,
+        "decision_source": decision_source,
+    }
+    no_dup_kwargs: dict[str, Any] = {
+        "simulated_positions": simulated_positions,
+        "pair_group_id": effective_pair_group,
+        "is_paper": effective_is_paper,
+        "direction": direction,
+        "source_strategy_id": effective_slot,
+        "decision_source": decision_source,
+    }
+    corr_kwargs: dict[str, Any] = {
+        "simulated_positions": simulated_positions,
+        "as_of": as_of,
+        "volume": getattr(sizing, "recommended_lots", getattr(sizing, "lot_size", None)) if sizing else None,
+        "is_paper": effective_is_paper,
+        "sizing": sizing,
+        "account_equity": equity,
+        "source_strategy_id": effective_slot,
+        "decision_source": decision_source,
+    }
+    if excl_order_id is not None:
+        max_pos_kwargs["exclude_order_id"] = excl_order_id
+        no_dup_kwargs["exclude_order_id"] = excl_order_id
+        corr_kwargs["exclude_order_id"] = excl_order_id
+    if manual_pending_flag:
+        no_dup_kwargs["allow_manual_pending"] = True
     checks: list[tuple[str, Any]] = [
         (
             "daily_trade_count",
@@ -67,27 +103,11 @@ def build_entry_checks(
         ),
         (
             "max_concurrent_positions",
-            gate._check_max_positions(
-                session,
-                simulated_positions=simulated_positions,
-                is_paper=effective_is_paper,
-                symbol=symbol,
-                source_strategy_id=effective_slot,
-                decision_source=decision_source,
-            ),
+            gate._check_max_positions(session, **max_pos_kwargs),
         ),
         (
             "no_duplicate_symbol",
-            gate._check_no_duplicate(
-                session,
-                symbol,
-                simulated_positions=simulated_positions,
-                pair_group_id=effective_pair_group,
-                is_paper=effective_is_paper,
-                direction=direction,
-                source_strategy_id=effective_slot,
-                decision_source=decision_source,
-            ),
+            gate._check_no_duplicate(session, symbol, **no_dup_kwargs),
         ),
         (
             "portfolio_heat",
@@ -118,14 +138,7 @@ def build_entry_checks(
                 session,
                 symbol,
                 direction,
-                simulated_positions=simulated_positions,
-                as_of=as_of,
-                volume=getattr(sizing, "recommended_lots", getattr(sizing, "lot_size", None)) if sizing else None,
-                is_paper=effective_is_paper,
-                sizing=sizing,
-                account_equity=equity,
-                source_strategy_id=effective_slot,
-                decision_source=decision_source,
+                **corr_kwargs,
             ),
         ),
         (

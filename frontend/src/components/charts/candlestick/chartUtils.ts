@@ -25,7 +25,7 @@ export interface HudData {
 }
 
 export const POPULAR_SYMBOLS = ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'XAUUSD', 'BTCUSD'];
-export const TIMEFRAMES = ['M5', 'M15', 'M30', 'H1', 'H4', 'D1'];
+export const TIMEFRAMES = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN1'];
 
 export const PRESET_BUTTONS: Array<{ id: ChartPresetId; label: string }> = [
   { id: 'smc_institutional', label: 'SMC Institutional' },

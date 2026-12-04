@@ -93,11 +93,21 @@ export interface ChartOscillatorsConfig {
   cvd_volatility: { enabled: boolean; mode: 'cvd' | 'yz_vol' | 'ac1' | 'yang_zhang'; window: number };
 }
 
+export interface DraftOrderOverlay {
+  entry?: number | null;
+  sl?: number | null;
+  tp?: number | null;
+  direction?: 'BUY' | 'SELL';
+  orderType?: string;
+}
+
 export interface ChartWorkspaceConfig {
   preset_id: ChartPresetId;
   timeframe: string;
   vision_sync_enabled: boolean;
   scope?: 'global' | 'symbol';
+  pane_count?: 1 | 2 | 3;
+  pane_oscillators?: string[];
   symbol?: string;
   overlays: ChartOverlaysConfig;
   oscillators: ChartOscillatorsConfig;

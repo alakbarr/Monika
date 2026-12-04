@@ -134,6 +134,12 @@ async def submit_order(adapter: Any, order: Any, **kwargs: Any) -> dict[str, Any
             transmit=not has_children,
             order_ref=req.client_order_id or "",
         )
+        exp_utc = kwargs.get("expiration_utc") or getattr(order, "expiration_utc", None)
+        if exp_utc is not None and ib_order_type in ("LMT", "STP"):
+            parent_order.tif = "GTD"
+            parent_order.goodTillDate = (
+                exp_utc.strftime("%Y%m%d %H:%M:%S UTC") if hasattr(exp_utc, "strftime") else str(exp_utc)
+            )
         parent_trade = adapter._ib.placeOrder(contract, parent_order)
         parent_id = int(getattr(parent_trade.order, "orderId", 0) or 0)
         bracket_ids: list[int] = [parent_id] if parent_id > 0 else []
@@ -224,9 +230,17 @@ async def submit_order(adapter: Any, order: Any, **kwargs: Any) -> dict[str, Any
             "success": True,
             "ticket": ticket,
             "price": fill_price,
-            "executed_volume": executed_lots if ib_order_type == "MKT" else (executed_lots or q_volume),
+            "executed_volume": executed_lots
+            if (ib_order_type == "MKT" or (status_str in _ibkr._ACCEPTED_PENDING_STATUSES and executed_lots == 0.0))
+            else (executed_lots or q_volume),
             "slippage_pips": slippage_pips,
-            "status": status_str,
+            "status": "pending"
+            if (
+                ib_order_type in ("LMT", "STP")
+                and status_str in _ibkr._ACCEPTED_PENDING_STATUSES
+                and executed_lots == 0.0
+            )
+            else status_str,
             "bracket_order_ids": bracket_ids,
             "error": None,
         }
@@ -240,6 +254,85 @@ async def submit_order(adapter: Any, order: Any, **kwargs: Any) -> dict[str, Any
             "slippage_pips": 0.0,
             "error": str(e),
         }
+
+
+async def modify_pending_order(
+    adapter: Any,
+    ticket_or_id: Any,
+    *,
+    price: Optional[float] = None,
+    sl: Optional[float] = None,
+    tp: Optional[float] = None,
+    expiration_utc: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Modify price, expiration, or child SL/TP brackets on an open IBKR pending order."""
+    from monika.infrastructure.brokers import ibkr_adapter as _ibkr
+
+    if not await adapter.is_connected() or adapter._ib is None:
+        return {"success": False, "error": "IBKR disconnected"}
+    try:
+        target_key = str(ticket_or_id).strip()
+        target_int: int | None = int(target_key) if target_key.lstrip("-").isdigit() else None
+        parent_trade = None
+        for trade in adapter._ib.openTrades():
+            ord_obj = getattr(trade, "order", None)
+            if ord_obj is None:
+                continue
+            oid = getattr(ord_obj, "orderId", None)
+            pid = getattr(ord_obj, "permId", None)
+            ref = str(getattr(ord_obj, "orderRef", "") or "")
+            if (target_int is not None and (oid == target_int or pid == target_int)) or (ref and ref == target_key):
+                parent_trade = trade
+                break
+        if parent_trade is None:
+            return {"success": False, "error": f"IBKR pending order {ticket_or_id} not found"}
+
+        p_ord = parent_trade.order
+        if price is not None:
+            otype = str(getattr(p_ord, "orderType", "") or "").upper()
+            if otype == "STP":
+                p_ord.auxPrice = float(price)
+            else:
+                p_ord.lmtPrice = float(price)
+        if expiration_utc is not None:
+            p_ord.tif = "GTD"
+            p_ord.goodTillDate = (
+                expiration_utc.strftime("%Y%m%d %H:%M:%S UTC")
+                if hasattr(expiration_utc, "strftime")
+                else str(expiration_utc)
+            )
+        adapter._ib.placeOrder(parent_trade.contract, p_ord)
+
+        parent_ref = str(getattr(p_ord, "orderRef", "") or "")
+        parent_oid = getattr(p_ord, "orderId", None)
+        for child_trade in adapter._ib.openTrades():
+            c_ord = getattr(child_trade, "order", None)
+            if c_ord is None or c_ord is p_ord:
+                continue
+            c_ref = str(getattr(c_ord, "orderRef", "") or "")
+            is_child = getattr(c_ord, "parentId", None) == parent_oid or (
+                parent_ref and c_ref.startswith(f"{parent_ref}:")
+            )
+            if not is_child:
+                continue
+            c_type = str(getattr(c_ord, "orderType", "") or "").upper()
+            if sl is not None and c_type == "STP":
+                c_ord.auxPrice = float(sl)
+                adapter._ib.placeOrder(child_trade.contract, c_ord)
+            elif tp is not None and c_type == "LMT":
+                c_ord.lmtPrice = float(tp)
+                adapter._ib.placeOrder(child_trade.contract, c_ord)
+
+        return {
+            "success": True,
+            "ticket": int(getattr(p_ord, "permId", 0) or parent_oid or 0) or ticket_or_id,
+            "price": price,
+            "sl": sl,
+            "tp": tp,
+        }
+    except Exception as e:
+        _ibkr.logger.error("[IBKR] Modify pending order failed for %s: %s", ticket_or_id, e)
+        return {"success": False, "error": str(e)}
 
 
 async def cancel_order(adapter: Any, client_order_id: str) -> bool:

@@ -321,6 +321,34 @@ class MultiAccountBrokerAdapter:
             results.append(await slave.cancel_order(client_order_id))
         return any(results)
 
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Modify pending order on master and replicate term changes to slave accounts."""
+        master = self._ensure_master()
+        master_res = await master.modify_pending_order(
+            ticket_or_id,
+            price=price,
+            sl=sl,
+            tp=tp,
+            expiration_utc=expiration_utc,
+        )
+        for slave in self.slaves.values():
+            await slave.modify_pending_order(
+                ticket_or_id,
+                price=price,
+                sl=sl,
+                tp=tp,
+                expiration_utc=expiration_utc,
+            )
+        return dict(master_res)
+
     async def get_orders(self, symbol: Optional[str] = None) -> List[dict]:
         """Return aggregated active orders across all accounts."""
         master = self._ensure_master()

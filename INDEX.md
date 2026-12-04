@@ -1063,6 +1063,13 @@
   - `get_event_bus() -> EventBus`: Retrieve global default EventBus instance.
   - `reset_event_bus() -> EventBus`: Reset and clear global default EventBus instance.
 
+#### `fedwatch_calendar.py` - *FedWatch meeting date normalization, deduplication, and chronological sorting helpers.*
+- **Path**: [`src/monika/core/primitives/fedwatch_calendar.py`](src/monika/core/primitives/fedwatch_calendar.py)
+- **Top-Level Functions**:
+  - `parse_fedwatch_meeting_date(raw_value: object) -> tuple[Optional[date], Optional[date], str]`: Parse a CME FedWatch meeting label into ``(exact_date, sort_date, canonical_key)``.
+  - `deduplicate_and_sort_fedwatch_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]`: Deduplicate by latest ``fetched_at`` per meeting, drop expired days, and sort ascending.
+  - `deduplicate_cb_expectation_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]`: Deduplicate central bank rate expectation rows keeping the freshest snapshot per bank/meeting.
+
 #### `file_lock.py` - *Cross-platform advisory file lock guard (Windows msvcrt / POSIX OFD or flock).*
 - **Path**: [`src/monika/core/primitives/file_lock.py`](src/monika/core/primitives/file_lock.py)
 - **Classes**:
@@ -4239,6 +4246,16 @@
   - `register_benchmark_repository_port_factory(factory: Any) -> None`
   - `get_benchmark_repository_port(session: Any) -> Optional[BenchmarkRepositoryPort]`
 
+#### `brief_data_hub_port.py` - *Domain port for Fase 3 Brief & Data Hub queries (News, Twitter, Unified Signals).*
+- **Path**: [`src/monika/domain/ports/brief_data_hub_port.py`](src/monika/domain/ports/brief_data_hub_port.py)
+- **Classes**:
+  - `class BriefDataHubStorePort(Protocol)`: Persistence queries backing Workspace II (Brief & Data Hub).
+    - `async list_news_feed() -> tuple[list[dict[str, object]], int, list[str]]`
+    - `async get_news_item_by_id(news_id: int) -> Optional[dict[str, object]]`
+    - `async save_news_full_content(news_id: int) -> bool`
+    - `async list_twitter_feed() -> tuple[list[dict[str, object]], int, list[str]]`
+    - `async list_unified_signals_bundle() -> dict[str, object]`
+
 #### `broker_gateway_port.py` - *Canonical Domain Port #2: Broker Gateway Port.*
 - **Path**: [`src/monika/domain/ports/broker_gateway_port.py`](src/monika/domain/ports/broker_gateway_port.py)
 - **Classes**:
@@ -4348,6 +4365,7 @@
     - `async get_spread(symbol: str) -> Dict[str, Any]` - *Fetch spread snapshot (keys: symbol, spread_points, spread, bid, ask, spread_cost).*
     - `async submit_order(order: Any) -> Dict[str, Any]` - *Submit an order for execution.*
     - `async cancel_order(client_order_id: str) -> bool` - *Cancel a pending/in-flight order.*
+    - `async modify_pending_order(ticket_or_id: Any) -> Dict[str, Any]` - *Modify trigger price, SL, TP, or expiration of an active pending order.*
     - `async get_orders(symbol: Optional[str]) -> Sequence[Dict[str, Any]]` - *Return list of active pending orders.*
     - `async get_positions() -> Sequence[Dict[str, Any]]` - *Return list of all open positions.*
     - `async get_account_info() -> Dict[str, Any]` - *Return account financial status (balance, equity, margin, free_margin, leverage).*
@@ -4409,6 +4427,7 @@
     - `async count_today_sl_hits() -> int` - *Return combined count of paper and live SL-hit exits since `today_start`.*
     - `async list_inflight_orders() -> list[OrderRecordView]` - *List all Order rows stuck in INTENT_COMMITTED or SUBMITTED status.*
     - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool` - *Create and flush a reconciled Position if none exists for `broker_ticket`; returns True if created.*
+    - `async cancel_pending_orders_on_kill() -> int` - *Cancel active pending Order rows in persistence during Cancel-Before-Flatten.*
 
 #### `graph_runtime_port.py` - *Typed Domain Runtime Port for LangGraph Trading & Reactive Workflows*
 - **Path**: [`src/monika/domain/ports/graph_runtime_port.py`](src/monika/domain/ports/graph_runtime_port.py)
@@ -5834,7 +5853,7 @@
   - `async compute_portfolio_correlation_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]`: Menghitung matriks korelasi penuh N x N antar instrumen portofolio aktif.
   - `resolve_group_position_limits(settings: dict[str, Any] | None) -> dict[str, int]`: Return profile-aware per-sector concurrent position caps from config/defaults.
   - `check_single_proposal_concentration(symbol: str, direction: str, open_positions: list[Any], ...) -> tuple[bool, str]`: Enforce systemic net-USD and sector/group position limits for one candidate trade.
-  - `async fetch_open_exposure_positions(session: Any | None, is_paper: bool | None, exclude_order_id: int | None) -> list[Any]`: Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) via RiskRepositoryPort.
+  - `async fetch_open_exposure_positions(session: Any | None, is_paper: bool | None, exclude_order_id: Any | None) -> list[Any]`: Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) via RiskRepositoryPort.
   - `async filter_correlated_proposals(session: Any | None, actionable_trades: list, threshold: float, ...) -> tuple[list, list]`: Menyaring proposal trade yang berkorelasi tinggi atau menumpuk risiko sistemik USD agregat,
 
 #### `portfolio_optimizer.py` - *Portfolio Optimization Engine for MetaTrader 5 Multi-Asset Portfolios.*
@@ -7318,6 +7337,7 @@
 #### `paper_trade_monitor.py` - *File: src/monika/application/agent/monitors/paper_trade_monitor.py*
 - **Path**: [`src/monika/application/agent/monitors/paper_trade_monitor.py`](src/monika/application/agent/monitors/paper_trade_monitor.py)
 - **Top-Level Functions**:
+  - `async evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]`: Evaluate active manual paper pending orders against latest cached M15 bars.
   - `async run_paper_trade_monitor(agent: Any) -> None`: Dedicated loop to monitor and close paper trades based on price action.
 
 #### `process_guardian.py` - *Multi-Process Guardian & Emergency Kill Supervisor.*
@@ -11806,6 +11826,7 @@
     - `async get_tick(symbol: str) -> dict` - *Fetch tick quote from the master account adapter.*
     - `async submit_order(order: Any) -> dict` - *Execute order on master account, then replicate proportionally across all slaves.*
     - `async cancel_order(client_order_id: str) -> bool` - *Cancel order across master and all slave accounts.*
+    - `async modify_pending_order(ticket_or_id: Any) -> Dict[str, Any]` - *Modify pending order on master and replicate term changes to slave accounts.*
     - `async get_orders(symbol: Optional[str]) -> List[dict]` - *Return aggregated active orders across all accounts.*
     - `async get_positions() -> List[dict]` - *Return aggregated open positions across master and slaves.*
     - `async get_account_info() -> dict` - *Return consolidated multi-account financial summary and per-account breakdown.*
@@ -13245,6 +13266,19 @@
     - `prepare_run_params() -> Dict[str, Any]`
     - `async execute_benchmark() -> None`
 
+#### `brief_data_hub_service.py` - *Application service backing Workspace II (Brief & Data Hub: News, Twitter, Unified Signals).*
+- **Path**: [`src/monika/application/services/brief_data_hub_service.py`](src/monika/application/services/brief_data_hub_service.py)
+- **Classes**:
+  - `class NewsFetchRateLimitError(RuntimeError)`: Raised when on-demand article full-content fetching exceeds configured rate budget.
+  - `class BriefDataHubService`: Facade for News Feed, On-Demand Article Fetch, Twitter Feed, and Unified Signals.
+    - `async get_news_feed() -> Dict[str, Any]`
+    - `async fetch_news_full_content(news_id: int) -> Optional[Dict[str, Any]]`
+    - `async get_twitter_feed() -> Dict[str, Any]`
+    - `async get_unified_signals() -> Dict[str, Any]`
+- **Top-Level Functions**:
+  - `reset_news_fetch_rate_limiter() -> None`: Reset the module-level news fetch rate limiter (for deterministic testing).
+  - `inspect_twitter_session_health() -> Dict[str, Any]`: Inspect X/Twitter Playwright cookie session presence & quarantine without reading cookie secrets.
+
 #### `cli_runtime_service.py` - *Application runtime facade for CLI commands, TUI dashboard data sync, and setup wizard.*
 - **Path**: [`src/monika/application/services/cli_runtime_service.py`](src/monika/application/services/cli_runtime_service.py)
 - **Classes**:
@@ -13659,8 +13693,8 @@
 - **Classes**:
   - `class TradingService`: Canonical Application Service orchestrating order placement and safety.
     - `__init__() -> None`
-    - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str` - *Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.*
-    - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.*
+    - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str` - *Generate HMAC-SHA256 signature bound to full order parameters.*
+    - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool` - *Verify validity, non-expiration, and full cryptographic integrity of confirmation token.*
     - `async preview_manual_order(session: Any, symbol: str, action: str, ...) -> OrderPreviewResult`
     - `async submit_order(session: Any, symbol: str, action: str, ...) -> TradeExecutionResult` - *Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN*
     - `async close_position(session: Union[Any, UnitOfWorkPort], ticket: int, reason: str, ...) -> bool`
@@ -13697,8 +13731,11 @@
   - `class OrderPreviewResult`: Pre-trade verification calculation with time-limited confirmation token.
   - `class TradeExecutionResult`: Execution outcome from broker adapter or paper emulator.
 - **Top-Level Functions**:
-  - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str`: Generate HMAC-SHA256 signature bound to full 7-tuple order parameters.
-  - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool`: Verify validity, non-expiration, and full 7-tuple integrity of confirmation token.
+  - `normalize_manual_order_type(order_type: Optional[str], action: Optional[str]) -> tuple[str, str]`: Normalize manual order_type and side into canonical ``(order_type, BUY|SELL)``.
+  - `parse_expiration_utc(raw_expiration: Optional[str]) -> Optional[datetime]`: Parse an ISO-8601 expiration timestamp to timezone-aware UTC datetime, failing closed.
+  - `validate_pending_geometry() -> tuple[Optional[datetime], Optional[str]]`: Validate pending trigger, bracket geometry, market-side placement, and GTD expiration.
+  - `generate_preview_token(symbol: str, action: str, volume: float, ...) -> str`: Generate HMAC-SHA256 signature bound to order parameters (including order_type & GTD expiration).
+  - `verify_preview_token(token: str, symbol: str, action: str, ...) -> bool`: Verify validity, non-expiration, and cryptographic parameter integrity of confirmation token.
   - `async preview_manual_order(session: Any, symbol: str, action: str, ...) -> OrderPreviewResult`: Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and
   - `async execute_live_broker_order() -> TradeExecutionResult`: Execute live order through broker_adapter with strict fail-closed assertions.
 
@@ -14399,6 +14436,7 @@
 - **Path**: [`src/monika/infrastructure/brokers/_ibkr_execution_helpers.py`](src/monika/infrastructure/brokers/_ibkr_execution_helpers.py)
 - **Top-Level Functions**:
   - `async submit_order(adapter: Any, order: Any) -> dict[str, Any]`: Submit order with fail-closed bracket SL enforcement, lot quantization, and real fill wait.
+  - `async modify_pending_order(adapter: Any, ticket_or_id: Any) -> dict[str, Any]`: Modify price, expiration, or child SL/TP brackets on an open IBKR pending order.
   - `async cancel_order(adapter: Any, client_order_id: str) -> bool`: Cancel an active order by numeric orderId/permId or client_order_id orderRef.
   - `async get_orders(adapter: Any, symbol: Optional[str]) -> list[dict[str, Any]]`: Return list of active pending orders.
   - `async get_positions(adapter: Any) -> list[dict[str, Any]]`: Return open positions with cross-process deterministic positive tickets.
@@ -14423,6 +14461,7 @@
     - `async get_order_book(symbol: str) -> Dict[str, Any]` - *Retrieve current order book depth / market liquidity.*
     - `async submit_order(order: Any) -> dict` - *Submit an order for execution.*
     - `async cancel_order(client_order_id: str) -> bool` - *Cancel a pending/in-flight order.*
+    - `async modify_pending_order(ticket_or_id: Any) -> dict` - *Modify pending order terms on broker adapter (fail-closed default).*
     - `async get_orders(symbol: Optional[str]) -> List[dict]` - *Return list of all active pending orders.*
     - `async get_positions() -> List[dict]` - *Return list of all open positions.*
     - `async get_account_info() -> dict` - *Return account financial status.*
@@ -14463,6 +14502,7 @@
     - `async get_tick(symbol: str) -> dict[str, Any]` - *Fetch latest tick quote with bounded subscription lifecycle and strict quote validation.*
     - `async submit_order(order: Any) -> dict[str, Any]`
     - `async cancel_order(client_order_id: str) -> bool`
+    - `async modify_pending_order(ticket_or_id: Any) -> dict[str, Any]`
     - `async get_orders(symbol: Optional[str]) -> list[dict[str, Any]]`
     - `async get_positions() -> list[dict[str, Any]]`
     - `async get_account_info() -> dict[str, Any]`
@@ -14560,6 +14600,7 @@
     - `async get_spread(symbol: str) -> dict`
     - `async get_bars(symbol: str, timeframe: str, count: int) -> Any` - *Retrieve historical OHLCV price bars from MT5 client.*
     - `async submit_order(order: Any) -> dict`
+    - `async modify_pending_order(ticket_or_id: Any) -> dict[str, Any]`
     - `async cancel_order(client_order_id: Any) -> bool`
     - `async get_orders(symbol: Optional[str]) -> List[dict]`
     - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
@@ -14631,8 +14672,9 @@
     - `reset(balance: Optional[float]) -> None` - *Reset adapter state to avoid memory growth and allow fresh backtests.*
     - `set_tick(symbol: str, bid: float, ask: float, ...)` - *Manually inject price tick into simulation and check pending orders.*
     - `async get_tick(symbol: str) -> dict`
-    - `check_pending_orders(symbol: Optional[str]) -> List[dict]` - *Check and fill any pending LIMIT or STOP orders whose price conditions are met.*
+    - `check_pending_orders(symbol: Optional[str]) -> List[dict]` - *Check and fill or expire any pending LIMIT/STOP orders against current ticks.*
     - `async submit_order(order: Any) -> dict`
+    - `async modify_pending_order(ticket_or_id: Any) -> dict`
     - `async cancel_order(client_order_id: Any) -> bool`
     - `async get_orders(symbol: Optional[str]) -> List[dict]` - *Return list of active pending orders.*
     - `async get_positions() -> List[dict]`
@@ -14777,6 +14819,7 @@
     - `async emergency_close_all(comment: str) -> dict[str, Any]` - *Emergency liquidate all positions (Priority 0).*
     - `async kill_switch(comment: str) -> dict[str, Any]` - *Emergency kill-switch: liquidate all positions and disconnect (Priority 0).*
     - `async modify_order(ticket: int, sl: Optional[float], tp: Optional[float]) -> dict[str, Any]` - *Alias for modify_position (Priority 0).*
+    - `async modify_pending_order(ticket_or_id: Any) -> dict[str, Any]` - *Modify an active MT5 pending order via TRADE_ACTION_MODIFY.*
     - `async capture_chart_screenshot(symbol: str, timeframe: str, width: int, ...) -> dict[str, Any]` - *Takes an on-demand screenshot of the active MT5 chart window via mt5.chart_screenshot().*
     - `get_chart_objects(symbol: str) -> dict[str, Any]` - *Reads exported user chart objects from shared MT5 FILE_COMMON (Q151).*
     - `async sync_positions_from_mt5(session: AsyncSession) -> dict[str, Any]` - *Sinkronkan posisi terbuka dari MT5 ke DB lokal (perbarui status DB yang sudah tertutup di MT5).*
@@ -15944,6 +15987,12 @@
   - `upgrade() -> None`
   - `downgrade() -> None`
 
+#### `0005_news_full_content_and_twitter_meta.py` - *Add full_content and metadata_json columns to news_items.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0005_news_full_content_and_twitter_meta.py`](src/monika/infrastructure/database/migrations/versions/0005_news_full_content_and_twitter_meta.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`
+  - `downgrade() -> None`
+
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
 #### `__init__.py` - *Monika Database Repositories.*
@@ -16281,6 +16330,16 @@
     - `async save_benchmark_result(payload: Dict[str, Any]) -> None`
     - `async get_benchmark_results(run_id: str, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
 
+#### `brief_data_hub_repository.py` - *SQLAlchemy repository backing `BriefDataHubStorePort` (Workspace II Brief & Data Hub).*
+- **Path**: [`src/monika/infrastructure/database/repositories/brief_data_hub_repository.py`](src/monika/infrastructure/database/repositories/brief_data_hub_repository.py)
+- **Classes**:
+  - `class SqlAlchemyBriefDataHubRepository`: SQLAlchemy adapter for News feed, Full-Content caching, Twitter feed, and Unified Signals.
+    - `async list_news_feed() -> tuple[list[dict[str, object]], int, list[str]]`
+    - `async get_news_item_by_id(news_id: int) -> Optional[dict[str, object]]`
+    - `async save_news_full_content(news_id: int) -> bool`
+    - `async list_twitter_feed() -> tuple[list[dict[str, object]], int, list[str]]`
+    - `async list_unified_signals_bundle() -> dict[str, object]`
+
 #### `calibration_validation_repository.py` - *SQLAlchemy repository implementing `CalibrationValidationStorePort`.*
 - **Path**: [`src/monika/infrastructure/database/repositories/calibration_validation_repository.py`](src/monika/infrastructure/database/repositories/calibration_validation_repository.py)
 - **Classes**:
@@ -16367,6 +16426,7 @@
     - `async count_today_sl_hits() -> int`
     - `async list_inflight_orders() -> list[OrderRecordView]`
     - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool`
+    - `async cancel_pending_orders_on_kill() -> int`
 
 #### `graph_repository.py` - *SQLAlchemy Concrete Repository for GraphStorePort (PR R3.5 Slice D2).*
 - **Path**: [`src/monika/infrastructure/database/repositories/graph_repository.py`](src/monika/infrastructure/database/repositories/graph_repository.py)
@@ -19618,6 +19678,9 @@
   - `class BatchCloseRequest(BaseModel)`
   - `class ManualOrderPreviewRequest(BaseModel)`
   - `class ManualOrderSubmitRequest(BaseModel)`
+  - `class ChartDrawingCreateRequest(BaseModel)`
+  - `class ChartDrawingUpdateRequest(BaseModel)`
+  - `class PendingOrderModifyRequest(BaseModel)`
   - `class DeprecateSkillRequest(BaseModel)`
   - `class CrystallizeSkillRequest(BaseModel)`
   - `class HarnessCycleRequest(BaseModel)`
@@ -19853,6 +19916,10 @@
   - `async save_chart_workspace_config(payload: ChartConfigSaveRequest, request: Request, session: Any) -> dict[str, Any]`: Save or update chart workspace configuration at global or per-symbol scope.
   - `async delete_chart_workspace_override(symbol: str, request: Request, session: Any) -> dict[str, Any]`: Remove symbol-specific chart workspace layout override to revert to global layout.
   - `async get_chart_workspace(symbol: str, request: Request, timeframe: Optional[str], ...) -> dict[str, Any]`: Unified institutional chart workspace payload combining candles, technical indicator series,
+  - `async list_chart_drawings(symbol: str, request: Request, timeframe: Optional[str], ...) -> dict[str, Any]`: List persisted chart drawings for a symbol (optionally filtered by timeframe).
+  - `async create_chart_drawing(symbol: str, payload: ChartDrawingCreateRequest, request: Request, ...)`: Persist a new technical chart drawing (trendline, horizontal, ray, rect, fib, text).
+  - `async update_chart_drawing(drawing_id: str, payload: ChartDrawingUpdateRequest, request: Request, ...)`: Update anchor points, style, label, or timeframe of an existing chart drawing.
+  - `async delete_chart_drawing(drawing_id: str, request: Request, session: Any)`: Delete a persisted chart drawing by ID.
 
 #### `orders.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/orders.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/orders.py)
@@ -19860,6 +19927,9 @@
   - `async get_orders(limit: int, action: Optional[str])`: Audit trail percobaan order (sukses & gagal/tolak).
   - `async preview_manual_order(payload: ManualOrderPreviewRequest, request: Request, container: ServiceContainer)`: Preview manual order metrics via TradingService (Decimal + InstrumentSpec + RiskGate + HMAC token).
   - `async submit_manual_order(payload: ManualOrderSubmitRequest, request: Request, container: ServiceContainer)`: Execute a manual trade order via TradingService with HMAC token, Paper shield, and RiskGate.
+  - `async list_pending_orders(request: Request, symbol: Optional[str], is_paper: Optional[bool])`: List resting limit and stop pending orders across manual and strategy sources.
+  - `async modify_pending_order(ticket: str, payload: PendingOrderModifyRequest, request: Request, ...)`: Modify trigger price, SL/TP, or GTD expiration of an active pending order with full RiskGate re-check.
+  - `async cancel_pending_order(ticket: str, request: Request, reason: str, ...)`: Cancel an active pending order on broker (when live) and mark CANCELLED in ledger.
 
 #### `overview.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/overview.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/overview.py)
@@ -19882,6 +19952,8 @@
   - `async action_trailing_override(ticket: int, payload: TrailingOverrideRequest, request: Request)`: Set dynamic or static trailing stop override per position ticket.
   - `async action_close_batch(payload: BatchCloseRequest, request: Request, container: ServiceContainer)`: Close multiple positions selectively in a single batch request.
   - `async modify_position(ticket: int, payload: ModifyPositionRequest, request: Request, ...)`: Modify Stop Loss and Take Profit levels of an active position (monotonic SL guard + tick rounding).
+  - `async get_closed_trade_history(request: Request, symbol: Optional[str], mode: str, ...)`: Unified non-duplicated closed trade history across Live Position and PaperTradeRecord ledgers.
+  - `async export_closed_trade_history_csv(request: Request, symbol: Optional[str], mode: str, ...)`: Download formula-safe CSV export of filtered closed trade history.
 
 #### `risk.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py)
@@ -20054,6 +20126,9 @@
   - `class TwitterFeedItem(BaseSchema)`
   - `class TwitterSessionHealth(BaseSchema)`
   - `class TwitterFeedResponse(BaseSchema)`
+  - `class ChartDrawingItem(BaseSchema)`
+  - `class ChartDrawingListResponse(BaseSchema)`
+  - `class ChartDrawingMutationResponse(BaseSchema)`
 
 #### `memory.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/memory.py`](src/monika/interfaces/dashboard/schemas/memory.py)
@@ -20173,6 +20248,11 @@
   - `class UnifiedSignalItem(BaseSchema)`
   - `class UnifiedSignalsSummary(BaseSchema)`
   - `class UnifiedSignalsResponse(BaseSchema)`
+  - `class PendingOrderItem(BaseSchema)`
+  - `class PendingOrdersResponse(BaseSchema)`
+  - `class PendingOrderMutationResponse(BaseSchema)`
+  - `class TradeHistoryItem(BaseSchema)`
+  - `class TradeHistoryResponse(BaseSchema)`
 
 ### Folder: `src/monika/interfaces/gateway` <a id="folder-srcmonikainterfacesgateway"></a>
 

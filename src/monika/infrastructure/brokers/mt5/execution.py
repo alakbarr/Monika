@@ -16,6 +16,7 @@ from monika.infrastructure.database.models import Position
 
 from .base import MT5ClientBase
 from .constants import PRIORITY_CRITICAL, PRIORITY_STANDARD, logger
+from ._pending_ops import _modify_pending_order
 from .order_ops import (
     _cancel_order,
     _close_position,
@@ -58,6 +59,7 @@ class MT5ExecutionComponent(MT5ClientBase):
         comment: str = "AIAgent",
         order_type: str = "market",
         max_spread_multiplier: Optional[float] = None,
+        expiration_utc: Optional[datetime] = None,
     ) -> dict[str, Any]:
         """Ajukan order baru (market, limit, atau stop) ke MT5."""
         if not await self.ensure_connected():
@@ -108,6 +110,8 @@ class MT5ExecutionComponent(MT5ClientBase):
                 order_type,
                 max_spread_multiplier,
                 broker_offset,
+                None,
+                expiration_utc,
                 priority=PRIORITY_CRITICAL,
                 timeout=3.0,
             )
@@ -523,6 +527,31 @@ class MT5ExecutionComponent(MT5ClientBase):
     ) -> dict[str, Any]:
         """Alias for modify_position (Priority 0)."""
         return await self.modify_position(ticket=ticket, sl=sl, tp=tp)
+
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        """Modify an active MT5 pending order via TRADE_ACTION_MODIFY."""
+        if not await self.ensure_connected():
+            return {"success": False, "error": "MT5 disconnected", "retcode": -1}
+        broker_offset = await self._safe_broker_offset()
+        return await self._run(
+            _modify_pending_order,
+            ticket_or_id,
+            price,
+            sl,
+            tp,
+            expiration_utc,
+            broker_offset,
+            priority=PRIORITY_CRITICAL,
+            timeout=3.0,
+        )
 
     async def capture_chart_screenshot(
         self,

@@ -11,6 +11,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
       ok: true,
       status: 200,
       json: async () => ({ ok: true }),
+      text: async () => 'symbol,mode\nEURUSD,paper\n',
     });
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -247,6 +248,36 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await api.deleteChartConfigOverride('XAU/USD');
     await api.marketChartWorkspace('EURUSD');
     await api.marketChartWorkspace('EUR/USD', 'M15', 300);
+    await api.pendingOrders();
+    await api.pendingOrders({ symbol: 'EURUSD', is_paper: true });
+    await api.modifyPendingOrder(701, { trigger_price: 1.09, sl: 1.08, tp: 1.11 });
+    await api.cancelPendingOrder(701);
+    await api.cancelPendingOrder(701, 'Changed mind');
+    await api.marketDrawings('EUR/USD');
+    await api.marketDrawings('EUR/USD', 'H4');
+    await api.createMarketDrawing('EUR/USD', { drawing_type: 'horizontal', points: [{ time: 1, price: 1.09 }] });
+    await api.updateMarketDrawing('d/1', { label: 'Support' });
+    await api.deleteMarketDrawing('d/1');
+    await api.tradeHistory();
+    await api.tradeHistory({
+      symbol: 'EURUSD',
+      mode: 'paper',
+      source: 'ai',
+      strategy_id: 'smc',
+      date_from: '2026-01-01',
+      date_to: '2026-01-31',
+      limit: 50,
+      offset: 25,
+    });
+    await api.exportTradeHistoryCsv();
+    await api.exportTradeHistoryCsv({
+      symbol: 'EURUSD',
+      mode: 'live',
+      source: 'quant',
+      strategy_id: 'ibs',
+      date_from: '2026-01-01',
+      date_to: '2026-01-31',
+    });
 
     const calledUrls = fetchMock.mock.calls.map((c) => c[0]);
     expect(calledUrls).toContain('/api/v1/observability/graph-state');
@@ -264,5 +295,8 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     expect(calledUrls).toContain('/api/v1/benchmark/leaderboard?run_id=9');
     expect(calledUrls).toContain('/api/v1/analysis/decision-dossier/102%2Fa?ticket=888');
     expect(calledUrls).toContain('/api/v1/market/chart-workspace/EUR%2FUSD?count=300&timeframe=M15');
+    expect(calledUrls).toContain('/api/v1/orders/pending?symbol=EURUSD&is_paper=true');
+    expect(calledUrls).toContain('/api/v1/market/drawings/EUR%2FUSD?timeframe=H4');
+    expect(calledUrls).toContain('/api/v1/trades/history/export?symbol=EURUSD&mode=live&source=quant&strategy_id=ibs&date_from=2026-01-01&date_to=2026-01-31');
   });
 });

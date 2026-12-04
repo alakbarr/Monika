@@ -198,17 +198,21 @@ class MT5LiveAdapter(BrokerAdapter):
 
         cid = (order.client_order_id or getattr(order, "id", None) or "UNKNOWN")[:8]
         comment = kwargs.get("comment", f"ORD#{cid}")
-        res = await self.mt5.place_order(
-            symbol=order.symbol,
-            direction=order.direction.lower(),
-            volume=order.requested_volume,
-            price=order.requested_price,
-            sl=kwargs.get("sl"),
-            tp=kwargs.get("tp"),
-            comment=comment,
-            order_type=order.order_type.lower(),
-            max_spread_multiplier=max_spread_mult,
-        )
+        place_kwargs: dict[str, Any] = {
+            "symbol": order.symbol,
+            "direction": order.direction.lower(),
+            "volume": order.requested_volume,
+            "price": order.requested_price,
+            "sl": kwargs.get("sl") if kwargs.get("sl") is not None else getattr(order, "stop_loss", None),
+            "tp": kwargs.get("tp") if kwargs.get("tp") is not None else getattr(order, "take_profit", None),
+            "comment": comment,
+            "order_type": order.order_type.lower(),
+            "max_spread_multiplier": max_spread_mult,
+        }
+        exp_utc = kwargs.get("expiration_utc") or getattr(order, "expiration_utc", None)
+        if exp_utc is not None:
+            place_kwargs["expiration_utc"] = exp_utc
+        res = await self.mt5.place_order(**place_kwargs)
 
         success = bool(res.get("success", False))
         ticket = res.get("ticket")
@@ -241,6 +245,27 @@ class MT5LiveAdapter(BrokerAdapter):
             "status": status,
             "error": res.get("error"),
         }
+
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        if self.dry_run:
+            return {"success": True, "ticket": ticket_or_id, "price": price, "sl": sl, "tp": tp}
+        if hasattr(self.mt5, "modify_pending_order"):
+            return await self.mt5.modify_pending_order(
+                ticket_or_id,
+                price=price,
+                sl=sl,
+                tp=tp,
+                expiration_utc=expiration_utc,
+            )
+        return {"success": False, "error": "modify_pending_order unsupported by active mt5 client"}
 
     async def cancel_order(self, client_order_id: Any) -> bool:
         logger.info(f"[MT5LiveAdapter] Cancel order requested for {client_order_id}")

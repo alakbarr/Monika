@@ -267,18 +267,34 @@ class SimulatedBrokerAdapter(BrokerAdapter):
             "error": None,
         }
 
+    @staticmethod
+    def _normalize_pending_kind(order_type: str) -> str:
+        up = (order_type or "MARKET").upper().strip()
+        if up in ("LIMIT", "BUY_LIMIT", "SELL_LIMIT"):
+            return "LIMIT"
+        if up in ("STOP", "BUY_STOP", "SELL_STOP"):
+            return "STOP"
+        return up
+
     def check_pending_orders(self, symbol: Optional[str] = None) -> List[dict]:
-        """Check and fill any pending LIMIT or STOP orders whose price conditions are met."""
+        """Check and fill or expire any pending LIMIT/STOP orders against current ticks."""
         filled_results = []
         to_remove = []
+        now_utc = clock.now()
         for client_id, pending_order in list(self.pending_orders.items()):
             if symbol and pending_order.symbol.upper() != symbol.upper():
+                continue
+            kw = self.pending_order_kwargs.get(client_id, {})
+            exp_dt = getattr(pending_order, "expiration_utc", None) or kw.get("expiration_utc")
+            if exp_dt is not None and now_utc >= exp_dt:
+                pending_order.status = OrderStatus.EXPIRED
+                to_remove.append(client_id)
                 continue
             tick = self.current_prices.get(pending_order.symbol)
             if not tick:
                 continue
 
-            order_type = (pending_order.order_type or "MARKET").upper()
+            order_type = self._normalize_pending_kind(pending_order.order_type or "MARKET")
             direction = (pending_order.direction or "").lower().strip()
             req_price = pending_order.requested_price
 
@@ -319,6 +335,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         return filled_results
 
     async def submit_order(self, order: Any, **kwargs) -> dict:
+        raw_expiration = kwargs.get("expiration_utc") or getattr(order, "expiration_utc", None)
         order = normalize_order_request(order)
         if self.fill_latency_ms > 0:
             await asyncio.sleep(self.fill_latency_ms / 1000.0)
@@ -347,7 +364,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         symbol = order.symbol
         tick = await self.get_tick(symbol)
 
-        order_type = (order.order_type or "MARKET").upper()
+        order_type = self._normalize_pending_kind(order.order_type or "MARKET")
         req_price = order.requested_price
 
         is_pending = False
@@ -367,7 +384,10 @@ class SimulatedBrokerAdapter(BrokerAdapter):
             self._next_ticket += 1
             order.mt5_ticket = ticket
             self.pending_orders[order.client_order_id] = order
-            self.pending_order_kwargs[order.client_order_id] = dict(kwargs)
+            saved_kw = dict(kwargs)
+            if raw_expiration is not None and "expiration_utc" not in saved_kw:
+                saved_kw["expiration_utc"] = raw_expiration
+            self.pending_order_kwargs[order.client_order_id] = saved_kw
             logger.info(
                 f"[SimulatedBrokerAdapter] Placed PENDING {order_type} #{order.client_order_id}: "
                 f"{direction.upper()} {order.requested_volume} lots {symbol} @ {req_price:.5f} (ticket: {ticket})"
@@ -383,6 +403,53 @@ class SimulatedBrokerAdapter(BrokerAdapter):
             }
 
         return self._fill_order_internal(order, tick, **kwargs)
+
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[Any] = None,
+    ) -> dict:
+        key = str(ticket_or_id)
+        target = self.pending_orders.get(key)
+        if target is None:
+            for cand in self.pending_orders.values():
+                if str(getattr(cand, "mt5_ticket", "")) == key or getattr(cand, "client_order_id", "") == key:
+                    target = cand
+                    break
+        if target is None:
+            return {"success": False, "error": f"Pending order {ticket_or_id} not found"}
+        cid = str(getattr(target, "client_order_id", None) or key)
+        kw = self.pending_order_kwargs.setdefault(cid, {})
+        if price is not None:
+            if hasattr(target, "price"):
+                setattr(target, "price", float(price))
+            else:
+                target.requested_price = float(price)
+        if sl is not None:
+            if hasattr(target, "sl"):
+                setattr(target, "sl", float(sl))
+            else:
+                target.stop_loss = float(sl)
+            kw["sl"] = float(sl)
+        if tp is not None:
+            if hasattr(target, "tp"):
+                setattr(target, "tp", float(tp))
+            else:
+                target.take_profit = float(tp)
+            kw["tp"] = float(tp)
+        if expiration_utc is not None:
+            kw["expiration_utc"] = expiration_utc
+        return {
+            "success": True,
+            "ticket": getattr(target, "mt5_ticket", None),
+            "price": getattr(target, "requested_price", getattr(target, "price", None)),
+            "sl": getattr(target, "sl", getattr(target, "stop_loss", None)),
+            "tp": getattr(target, "tp", getattr(target, "take_profit", None)),
+        }
 
     async def cancel_order(self, client_order_id: Any) -> bool:
         cid_str = str(client_order_id)

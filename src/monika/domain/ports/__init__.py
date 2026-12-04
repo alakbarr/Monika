@@ -175,6 +175,7 @@ from monika.domain.ports.risk_ports import (
     register_timesfm_alpha_calculator,
     register_unified_threshold_calculator,
 )
+from monika.domain.ports.terminal_store_port import TerminalStorePort
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
 
 __all__ = [
@@ -203,6 +204,7 @@ __all__ = [
     "RiskPortRegistry",
     "RiskRepositoryPort",
     "SystemConfigRepositoryPort",
+    "TerminalStorePort",
     "TradeProposalRepositoryPort",
     "UnitOfWorkPort",
     "UserPreferenceRepositoryPort",

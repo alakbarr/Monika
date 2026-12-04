@@ -239,4 +239,71 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('Journey 6: Pro Chart panes, persistent drawing, Pending Limit modify/cancel, and Closed Trade History + CSV', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const adminToken = readLocalAdminToken();
+    await page.goto('/?tab=trading_terminal');
+
+    // Unlock docked Order Desk via AuthModal button
+    const unlockBtn = page.getByRole('button', { name: 'UNLOCK ORDER DESK' });
+    await expect(unlockBtn).toBeVisible({ timeout: 10_000 });
+    await unlockBtn.click();
+    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
+    await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
+    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
+
+    // 1. Verify Pro Chart 1 / 2 / 3 pane buttons and persisted Drawing API roundtrip
+    await page.getByRole('button', { name: /1 · FULL CHART/i }).click();
+    await page.getByRole('button', { name: /3 · CHART \+ 2 IND/i }).click();
+    const drawCreate = await page.request.post('/api/v1/market/drawings/EURUSD', {
+      headers: { 'X-API-Key': adminToken },
+      data: { drawing_type: 'horizontal', timeframe: 'H4', label: 'E2E Sup', points: [{ time: 1732204800, price: 1.081 }] },
+    });
+    expect(drawCreate.ok()).toBe(true);
+    await page.reload();
+    await expect(page.getByText('OBJECTS: 1')).toBeVisible({ timeout: 10_000 });
+
+    // 2. Place a Pending BUY_LIMIT order via docked Order Ticket, Modify it, then Cancel it
+    await page.getByLabel('Order Execution Type').selectOption('limit');
+    await page.getByPlaceholder('Required Trigger').fill('1.08300');
+    await page.getByPlaceholder('Optional SL').fill('1.08000');
+    await page.getByPlaceholder('Optional TP').fill('1.09200');
+    const pendingSubmit = page.getByRole('button', { name: /SUBMIT BUY LIMIT 0\.1 LOTS/i });
+    await expect(pendingSubmit).toBeEnabled({ timeout: 10_000 });
+    await pendingSubmit.click();
+    await expect(page.getByText(/Pending BUY_LIMIT placed!/i)).toBeVisible({ timeout: 10_000 });
+
+    await page.getByRole('button', { name: /PENDING ORDERS \(1\)/i }).click();
+    await expect(page.getByText('BUY_LIMIT', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /MODIFY/i }).first().click();
+    await page.getByLabel('Modify Trigger Price').fill('1.08250');
+    await page.getByRole('button', { name: /SAVE & RE-VALIDATE/i }).click();
+    await expect(page.getByRole('button', { name: /CANCEL/i }).first()).toBeVisible();
+    await page.getByRole('button', { name: /CANCEL/i }).first().click();
+    await expect(page.getByRole('button', { name: /PENDING ORDERS \(0\)/i })).toBeVisible({ timeout: 10_000 });
+
+    // 3. Navigate to IV. Performance -> Trade History & verify API + CSV endpoint
+    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
+    await nav.getByRole('button', { name: /IV\. Performance/i }).click();
+    await nav.getByRole('button', { name: 'Trade History' }).click();
+    await expect(page.getByRole('heading', { name: /Closed Trade History/i })).toBeVisible({ timeout: 10_000 });
+
+    const csvRes = await page.request.get('/api/v1/trades/history/export', {
+      headers: { 'X-API-Key': adminToken },
+    });
+    expect(csvRes.status()).toBe(200);
+    expect(csvRes.headers()['content-type']).toContain('text/csv');
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

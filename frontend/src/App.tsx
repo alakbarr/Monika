@@ -12,7 +12,6 @@ import { ManualOrderDrawer } from './components/ui/ManualOrderDrawer';
 import { AuthModal } from './components/ui/AuthModal';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Skeleton } from './components/ui/Skeleton';
-import { PositionsTable } from './components/panels/PositionsTable';
 import { MacroBriefPanel } from './components/panels/MacroBriefPanel';
 import { PerformancePanel } from './components/panels/PerformancePanel';
 import { EdgeMetricsPanel } from './components/panels/EdgeMetricsPanel';
@@ -26,8 +25,11 @@ import { useWebSocket } from './hooks/useWebSocket';
 import { usePolling } from './hooks/usePolling';
 import './App.css';
 
-const CandlestickChart = React.lazy(() =>
-  import('./components/charts/CandlestickChart').then((m) => ({ default: m.CandlestickChart }))
+const TerminalWorkspace = React.lazy(() =>
+  import('./components/panels/TerminalWorkspace').then((m) => ({ default: m.TerminalWorkspace }))
+);
+const ClosedTradesHistoryPanel = React.lazy(() =>
+  import('./components/panels/ClosedTradesHistoryPanel').then((m) => ({ default: m.ClosedTradesHistoryPanel }))
 );
 const GraphVisualizerPanel = React.lazy(() =>
   import('./components/panels/GraphVisualizerPanel').then((m) => ({ default: m.GraphVisualizerPanel }))
@@ -91,7 +93,7 @@ const SubAgentsWorkspace = React.lazy(() =>
 );
 
 const App: React.FC = () => {
-  const { activeTab, setActiveTab, setTheme, brief, selectedSymbol, fetchAll, setAgentSheetOpen } =
+  const { activeTab, setActiveTab, setTheme, brief, fetchAll, setAgentSheetOpen } =
     useDashboardStore();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
@@ -250,16 +252,9 @@ const App: React.FC = () => {
 
             {/* Workspace 3: Terminal */}
             {activeTab === 'trading_terminal' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                  <span className="section-kicker">MULTI-PANE CHART WORKSTATION &amp; ACTIVE ORDER LEDGER</span>
-                  <button type="button" onClick={handleOpenManualOrder} className="editorial-btn editorial-btn-primary">
-                    OPEN ORDER TICKET
-                  </button>
-                </div>
-                <CandlestickChart initialSymbol={selectedSymbol || 'EURUSD'} height={540} />
-                <PositionsTable />
-              </div>
+              <Suspense fallback={<Skeleton height="540px" />}>
+                <TerminalWorkspace />
+              </Suspense>
             )}
 
             {/* Workspace 4: Performance */}
@@ -268,6 +263,11 @@ const App: React.FC = () => {
                 <PerformancePanel />
                 <EdgeMetricsPanel />
               </div>
+            )}
+            {activeTab === 'trade_history' && (
+              <Suspense fallback={<Skeleton height="400px" />}>
+                <ClosedTradesHistoryPanel />
+              </Suspense>
             )}
 
             {/* Workspace 5: Lab */}

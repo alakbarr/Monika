@@ -136,7 +136,7 @@ def check_single_proposal_concentration(
 async def fetch_open_exposure_positions(
     session: Any | None,
     is_paper: bool | None = None,
-    exclude_order_id: int | None = None,
+    exclude_order_id: Any | None = None,
 ) -> list[Any]:
     """Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) via RiskRepositoryPort."""
     if session is None:

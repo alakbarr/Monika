@@ -29,6 +29,7 @@ from monika.application.services.trading_service_actions import (
     resume_trading as _act_resume_trading,
     set_trailing_override as _act_set_trailing_override,
 )
+from monika.application.services.trading_service_pending import submit_manual_pending_order
 from monika.application.services.trading_service_preview import (
     OrderPreviewResult,
     TradeExecutionResult,
@@ -36,6 +37,8 @@ from monika.application.services.trading_service_preview import (
     _LoopBoundOrderLock,
     _resolve_latest_analysis as _prev_resolve_latest_analysis,
     generate_preview_token as _prev_generate_preview_token,
+    normalize_manual_order_type,
+    parse_expiration_utc,
     preview_manual_order as _prev_preview_manual_order,
     verify_preview_token as _prev_verify_preview_token,
 )
@@ -105,8 +108,10 @@ class TradingService:
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
         is_live: bool = False,
+        order_type: str = "market",
+        expiration_utc: Optional[str] = None,
     ) -> str:
-        """Generate HMAC-SHA256 signature bound to full 7-tuple order parameters."""
+        """Generate HMAC-SHA256 signature bound to full order parameters."""
         return _prev_generate_preview_token(
             cls,
             symbol=symbol,
@@ -117,6 +122,8 @@ class TradingService:
             stop_loss=stop_loss,
             take_profit=take_profit,
             is_live=is_live,
+            order_type=order_type,
+            expiration_utc=expiration_utc,
         )
 
     @classmethod
@@ -131,8 +138,10 @@ class TradingService:
         price: Optional[float] = None,
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
+        order_type: str = "market",
+        expiration_utc: Optional[str] = None,
     ) -> bool:
-        """Verify validity, non-expiration, and full 7-tuple integrity of confirmation token."""
+        """Verify validity, non-expiration, and full cryptographic integrity of confirmation token."""
         return _prev_verify_preview_token(
             cls,
             token=token,
@@ -144,6 +153,8 @@ class TradingService:
             price=price,
             stop_loss=stop_loss,
             take_profit=take_profit,
+            order_type=order_type,
+            expiration_utc=expiration_utc,
         )
 
     @staticmethod
@@ -163,6 +174,9 @@ class TradingService:
         is_paper: bool = True,
         broker_adapter: Any = None,
         risk_gate: Any = None,
+        order_type: str = "market",
+        expiration_utc: Optional[str] = None,
+        exclude_order_id: Optional[str] = None,
     ) -> OrderPreviewResult:
         return await _prev_preview_manual_order(
             cls,
@@ -176,6 +190,9 @@ class TradingService:
             is_paper=is_paper,
             broker_adapter=broker_adapter,
             risk_gate=risk_gate,
+            order_type=order_type,
+            expiration_utc=expiration_utc,
+            exclude_order_id=exclude_order_id,
         )
 
     @classmethod
@@ -195,13 +212,25 @@ class TradingService:
         broker_adapter: Any = None,
         risk_gate: Any = None,
         require_preview_token: bool = False,
+        order_type: str = "market",
+        expiration_utc: Optional[str] = None,
     ) -> TradeExecutionResult:
         """
         Execute an order after verifying pre-trade confirmation token, Decimal ROUND_DOWN
         volume quantization, and Mechanical Fortress RiskGate parameters.
         """
         sym = symbol.strip().upper().replace("/", "")
-        act = action.strip().upper()
+        try:
+            norm_otype, act = normalize_manual_order_type(order_type, action)
+        except ValueError as type_err:
+            return TradeExecutionResult(
+                success=False,
+                symbol=sym,
+                action=(action or "").strip().upper(),
+                volume=volume,
+                is_paper=is_paper,
+                error_message=f"Rejected: {type_err}",
+            )
 
         async with cls._get_order_lock():
             now = datetime.now(timezone.utc)
@@ -260,21 +289,39 @@ class TradingService:
                     error_message="Missing required pre-trade preview confirmation token.",
                 )
             if preview_token or token_expires_at:
-                if (
-                    not preview_token
-                    or not token_expires_at
-                    or not cls.verify_preview_token(
-                        preview_token,
-                        sym,
-                        act,
-                        volume,
-                        token_expires_at,
-                        is_live=not is_paper,
-                        price=entry_price,
-                        stop_loss=stop_loss,
-                        take_profit=take_profit,
-                    )
-                ):
+                token_valid = bool(preview_token and token_expires_at) and cls.verify_preview_token(
+                    preview_token or "",
+                    sym,
+                    act,
+                    volume,
+                    token_expires_at or 0.0,
+                    is_live=not is_paper,
+                    price=entry_price,
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                    order_type=norm_otype,
+                    expiration_utc=expiration_utc,
+                )
+                if not token_valid and expiration_utc is not None and preview_token and token_expires_at:
+                    try:
+                        parsed_exp = parse_expiration_utc(expiration_utc)
+                        if parsed_exp is not None:
+                            token_valid = cls.verify_preview_token(
+                                preview_token,
+                                sym,
+                                act,
+                                volume,
+                                token_expires_at,
+                                is_live=not is_paper,
+                                price=entry_price,
+                                stop_loss=stop_loss,
+                                take_profit=take_profit,
+                                order_type=norm_otype,
+                                expiration_utc=parsed_exp.isoformat(),
+                            )
+                    except ValueError:
+                        token_valid = False
+                if not token_valid:
                     return TradeExecutionResult(
                         success=False,
                         symbol=sym,
@@ -282,6 +329,27 @@ class TradingService:
                         volume=volume,
                         error_message="Invalid or expired pre-trade confirmation token.",
                     )
+
+            # 3b. Manual pending orders (buy_limit / sell_limit / buy_stop / sell_stop)
+            if norm_otype != "market":
+                latest_analysis = await cls._resolve_latest_analysis(session, sym)
+                return await submit_manual_pending_order(
+                    session=session,
+                    sym=sym,
+                    act=act,
+                    norm_otype=norm_otype,
+                    volume=volume,
+                    trigger_price=entry_price,
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                    expiration_utc=expiration_utc,
+                    is_paper=is_paper,
+                    actor=actor,
+                    broker_adapter=broker_adapter,
+                    risk_gate=risk_gate,
+                    latest_analysis=latest_analysis,
+                    next_ticket_fn=cls._next_sim_ticket,
+                )
 
             # 3. Enforce Mechanical Fortress: RiskGate validation for ALL orders (Live & Paper)
             if stop_loss is None or stop_loss <= 0.0:
@@ -314,7 +382,7 @@ class TradingService:
                         volume=volume,
                         error_message=f"BUY geometry violation: TP ({tp_val}) must be > Entry ({entry_price})",
                     )
-            elif act == "SELL":
+            else:
                 if stop_loss <= entry_price:
                     return TradeExecutionResult(
                         success=False,

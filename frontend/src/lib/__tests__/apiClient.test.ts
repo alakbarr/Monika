@@ -4,6 +4,7 @@ import {
   ApiError,
   apiDel,
   apiGet,
+  apiGetText,
   apiPatch,
   apiPost,
   apiPut,
@@ -207,6 +208,23 @@ describe('apiClient token storage and HTTP helpers', () => {
 
     await expect(apiPatch('/role/chat_fast', { primary: 'gemini-flash' })).resolves.toEqual({ patched: true });
     await expect(apiPatch('/role/chat_fast')).resolves.toEqual({ patched: false });
+  });
+
+  it('apiGetText returns text payload and dispatches auth error events on HTTP failure', async () => {
+    const authListener = vi.fn();
+    window.addEventListener('dashboard-auth-error', authListener);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => 'id,symbol\n1,EURUSD\n' })
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({ ok: false, status: 500 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiGetText('/trades/history/export')).resolves.toContain('EURUSD');
+    await expect(apiGetText('/trades/history/export')).rejects.toThrow('API /trades/history/export: 401');
+    await expect(apiGetText('/trades/history/export')).rejects.toThrow('API /trades/history/export: 500');
+    expect(authListener).toHaveBeenCalledTimes(1);
+    window.removeEventListener('dashboard-auth-error', authListener);
   });
 
   it('ensureLocalSessionToken short-circuits when token exists and handles local-session responses', async () => {

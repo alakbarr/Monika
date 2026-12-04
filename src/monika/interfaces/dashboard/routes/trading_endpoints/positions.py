@@ -8,12 +8,14 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime, timezone
+import io
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from monika.application.services.dashboard_trading_service import DashboardTradingService
+from monika.application.services.terminal_workspace_service import TerminalWorkspaceService
 from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
@@ -28,7 +30,7 @@ from monika.interfaces.dashboard.routes.common import (
     resolve_container_dependency,
     resolve_dashboard_container,
 )
-from monika.interfaces.dashboard.schemas import PositionItem, TradingActionResponse
+from monika.interfaces.dashboard.schemas import PositionItem, TradeHistoryResponse, TradingActionResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Positions")
 
@@ -235,3 +237,62 @@ async def modify_position(
         {"ticket": ticket, "sl": payload.sl, "tp": payload.tp, "timestamp": datetime.now(timezone.utc).isoformat()},
     )
     return {"status": "success", "result": res}
+
+
+@positions_router.get("/api/v1/trades/history", response_model=TradeHistoryResponse, tags=["Positions"])
+@require_role(Role.VIEWER)
+async def get_closed_trade_history(
+    request: Request,
+    symbol: Optional[str] = Query(default=None),
+    mode: str = Query(default="all", description="all | paper | live"),
+    source: str = Query(default="all", description="all | ai | quant | manual"),
+    strategy_id: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None),
+    date_to: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    """Unified non-duplicated closed trade history across Live Position and PaperTradeRecord ledgers."""
+    try:
+        return await TerminalWorkspaceService.get_trade_history(
+            symbol=symbol,
+            mode=mode,
+            source=source,
+            strategy_id=strategy_id,
+            date_from=date_from,
+            date_to=date_to,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"status": "rejected", "message": f"Invalid filter: {exc}"})
+
+
+@positions_router.get("/api/v1/trades/history/export", response_class=StreamingResponse, tags=["Positions"])
+@require_role(Role.VIEWER)
+async def export_closed_trade_history_csv(
+    request: Request,
+    symbol: Optional[str] = Query(default=None),
+    mode: str = Query(default="all", description="all | paper | live"),
+    source: str = Query(default="all", description="all | ai | quant | manual"),
+    strategy_id: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None),
+    date_to: Optional[str] = Query(default=None),
+):
+    """Download formula-safe CSV export of filtered closed trade history."""
+    try:
+        csv_body = await TerminalWorkspaceService.export_trade_history_csv(
+            symbol=symbol,
+            mode=mode,
+            source=source,
+            strategy_id=strategy_id,
+            date_from=date_from,
+            date_to=date_to,
+        )
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"status": "rejected", "message": f"Invalid filter: {exc}"})
+    return StreamingResponse(
+        io.BytesIO(csv_body.encode("utf-8")),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="monika_trade_history.csv"'},
+    )

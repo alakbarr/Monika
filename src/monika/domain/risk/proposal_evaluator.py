@@ -331,6 +331,7 @@ async def evaluate_trade_proposal(
         recommended_lots=proposal.lot_size,
         rr_ratio=rr,
         is_valid=True,
+        metadata=dict(p_meta) if isinstance(p_meta, dict) else {},
     )
 
     return await gate.evaluate(

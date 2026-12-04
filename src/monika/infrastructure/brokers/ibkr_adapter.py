@@ -35,6 +35,7 @@ from monika.infrastructure.brokers._ibkr_execution_helpers import (
     get_account_info as _get_account_info_helper,
     get_orders as _get_orders_helper,
     get_positions as _get_positions_helper,
+    modify_pending_order as _modify_pending_order_helper,
     submit_order as _submit_order_helper,
 )
 from monika.infrastructure.brokers.broker_adapter import (
@@ -495,6 +496,24 @@ class IBKRBrokerAdapter(BrokerAdapter):
 
     async def cancel_order(self, client_order_id: str) -> bool:
         return await _cancel_order_helper(self, client_order_id)
+
+    async def modify_pending_order(
+        self,
+        ticket_or_id: Any,
+        *,
+        price: Optional[float] = None,
+        sl: Optional[float] = None,
+        tp: Optional[float] = None,
+        expiration_utc: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        return await _modify_pending_order_helper(
+            self,
+            ticket_or_id,
+            price=price,
+            sl=sl,
+            tp=tp,
+            expiration_utc=expiration_utc,
+        )
 
     async def get_orders(self, symbol: Optional[str] = None) -> list[dict[str, Any]]:
         return await _get_orders_helper(self, symbol=symbol)

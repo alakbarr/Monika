@@ -1,4 +1,4 @@
-import { apiDel, apiGet, apiPatch, apiPost, apiPut, ensureLocalSessionToken } from './apiClient';
+import { apiDel, apiGet, apiGetText, apiPatch, apiPost, apiPut, ensureLocalSessionToken } from './apiClient';
 import { coreAndTradingApi } from './apiCore';
 import type {
   AgentGroupChatRequest,
@@ -30,6 +30,10 @@ import type {
   ChartConfigBundleResponse,
   ChartConfigDeleteResponse,
   ChartConfigSaveResponse,
+  ChartDrawingCreateRequest,
+  ChartDrawingListResponse,
+  ChartDrawingMutationResponse,
+  ChartDrawingUpdateRequest,
   ChartWorkspaceResponse,
   ClassifiedNewsItem,
   ConfigSettingsResponse,
@@ -55,6 +59,9 @@ import type {
   NewsFeedResponse,
   NewsFetchFullResponse,
   OrderLogItem,
+  PendingOrderModifyRequest,
+  PendingOrderMutationResponse,
+  PendingOrdersResponse,
   PlaybookHistoryEntry,
   PlaybookRollbackResponse,
   PlaybookRuleItem,
@@ -85,6 +92,7 @@ import type {
   ToolLatenciesResponse,
   TraceSearchResponse,
   TraceTreeResponse,
+  TradeHistoryResponse,
   TradingActionResponse,
   TrajectoriesResponse,
   TwitterFeedResponse,
@@ -253,8 +261,16 @@ export const api = {
     apiGet<BenchmarkCompareResponse>(`/benchmark/compare?task_id=${encodeURIComponent(taskId)}&limit=${limit}`),
   marketCandles: (symbol: string, timeframe = 'H4', count = 150) =>
     apiGet<MarketCandlesResponse>(`/market/candles/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}&count=${count}`),
-  previewManualOrder: (req: { symbol: string; direction: 'buy' | 'sell' | 'BUY' | 'SELL'; volume?: number; price?: number; sl?: number; tp?: number }) =>
-    apiPost<ManualOrderPreviewResponse>('/orders/preview', req),
+  previewManualOrder: (req: {
+    symbol: string;
+    direction: 'buy' | 'sell' | 'BUY' | 'SELL';
+    volume?: number;
+    price?: number;
+    sl?: number;
+    tp?: number;
+    order_type?: string;
+    expiration_utc?: string | null;
+  }) => apiPost<ManualOrderPreviewResponse>('/orders/preview', req),
   submitManualOrder: (req: {
     symbol: string;
     direction: 'buy' | 'sell' | 'BUY' | 'SELL';
@@ -264,10 +280,74 @@ export const api = {
     tp?: number;
     comment?: string;
     order_type?: string;
+    expiration_utc?: string | null;
     is_paper?: boolean;
     preview_token?: string;
     token_expires_at?: number;
   }) => apiPost<ManualOrderSubmitResponse>('/orders/submit', req),
+  pendingOrders: (params?: { symbol?: string; is_paper?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.symbol) qs.set('symbol', params.symbol);
+    if (params?.is_paper !== undefined) qs.set('is_paper', String(params.is_paper));
+    const suffix = qs.toString();
+    return apiGet<PendingOrdersResponse>(`/orders/pending${suffix ? `?${suffix}` : ''}`);
+  },
+  modifyPendingOrder: (ticket: number | string, req: PendingOrderModifyRequest) =>
+    apiPut<PendingOrderMutationResponse>(`/orders/pending/${encodeURIComponent(String(ticket))}`, req),
+  cancelPendingOrder: (ticket: number | string, reason?: string) => {
+    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+    return apiDel<PendingOrderMutationResponse>(`/orders/pending/${encodeURIComponent(String(ticket))}${qs}`);
+  },
+  marketDrawings: (symbol: string, timeframe?: string) => {
+    const qs = timeframe ? `?timeframe=${encodeURIComponent(timeframe)}` : '';
+    return apiGet<ChartDrawingListResponse>(`/market/drawings/${encodeURIComponent(symbol)}${qs}`);
+  },
+  createMarketDrawing: (symbol: string, req: ChartDrawingCreateRequest) =>
+    apiPost<ChartDrawingMutationResponse>(`/market/drawings/${encodeURIComponent(symbol)}`, req),
+  updateMarketDrawing: (drawingId: string, req: ChartDrawingUpdateRequest) =>
+    apiPut<ChartDrawingMutationResponse>(`/market/drawings/${encodeURIComponent(drawingId)}`, req),
+  deleteMarketDrawing: (drawingId: string) =>
+    apiDel<ChartDrawingMutationResponse>(`/market/drawings/${encodeURIComponent(drawingId)}`),
+  tradeHistory: (params?: {
+    symbol?: string;
+    mode?: string;
+    source?: string;
+    strategy_id?: string;
+    date_from?: string;
+    date_to?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.symbol) qs.set('symbol', params.symbol);
+    if (params?.mode) qs.set('mode', params.mode);
+    if (params?.source) qs.set('source', params.source);
+    if (params?.strategy_id) qs.set('strategy_id', params.strategy_id);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+    const suffix = qs.toString();
+    return apiGet<TradeHistoryResponse>(`/trades/history${suffix ? `?${suffix}` : ''}`);
+  },
+  exportTradeHistoryCsv: (params?: {
+    symbol?: string;
+    mode?: string;
+    source?: string;
+    strategy_id?: string;
+    date_from?: string;
+    date_to?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.symbol) qs.set('symbol', params.symbol);
+    if (params?.mode) qs.set('mode', params.mode);
+    if (params?.source) qs.set('source', params.source);
+    if (params?.strategy_id) qs.set('strategy_id', params.strategy_id);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    const suffix = qs.toString();
+    return apiGetText(`/trades/history/export${suffix ? `?${suffix}` : ''}`);
+  },
   closeBatchPositions: (req: { symbol?: string; tickets?: number[]; close_all?: boolean; filter_type?: string; reason?: string }) =>
     apiPost<TradingActionResponse>('/actions/close-batch', req),
   decisionDossier: (analysisId: number | string, ticket?: number) =>

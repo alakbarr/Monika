@@ -125,6 +125,7 @@ from monika.infrastructure.database.domain_models.trading import (
     TradingStateLog,
     VALID_ORDER_TRANSITIONS,
 )
+from monika.infrastructure.database.domain_models.workspace import ChartDrawing
 
 __all__ = [
     # Base
@@ -232,4 +233,6 @@ __all__ = [
     "to_safe_decimal",
     "enrich_numeric_mirror_dict",
     "mirrored_update_columns",
+    # Workspace
+    "ChartDrawing",
 ]

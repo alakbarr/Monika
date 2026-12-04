@@ -545,6 +545,46 @@ export interface ChartConfigSaveResponse {
   symbol?: string | null;
 }
 
+export interface ChartDrawingCreateRequest {
+  drawing_type: string;
+  label?: string | null;
+  points: Record<string, unknown>[];
+  style?: Record<string, unknown> | null;
+  timeframe?: string;
+}
+
+export interface ChartDrawingItem {
+  created_at?: string | null;
+  drawing_type: string;
+  id: string;
+  label?: string | null;
+  points?: Record<string, unknown>[];
+  style?: Record<string, unknown>;
+  symbol: string;
+  timeframe: string;
+  updated_at?: string | null;
+}
+
+export interface ChartDrawingListResponse {
+  items?: ChartDrawingItem[];
+  symbol: string;
+  timeframe?: string | null;
+}
+
+export interface ChartDrawingMutationResponse {
+  deleted?: boolean | null;
+  drawing?: ChartDrawingItem | null;
+  id?: string | null;
+  status?: string;
+}
+
+export interface ChartDrawingUpdateRequest {
+  label?: string | null;
+  points?: Record<string, unknown>[] | null;
+  style?: Record<string, unknown> | null;
+  timeframe?: string | null;
+}
+
 export interface ChartStructurePayload {
   breaks?: StructureBreakItem[];
   fair_value_gaps?: FVGItem[];
@@ -1123,7 +1163,9 @@ export interface MT5SignalsResponse {
 export interface ManualOrderPreviewRequest {
   direction?: string;
   entry_price?: number | null;
+  expiration_utc?: string | null;
   fixed_lots?: number | null;
+  order_type?: string;
   price?: number | null;
   risk_percent?: number | null;
   sl?: number | null;
@@ -1137,9 +1179,11 @@ export interface ManualOrderPreviewResponse {
   entry_price: number;
   estimated_reward_usd?: number | null;
   estimated_risk_usd?: number | null;
+  expiration_utc?: string | null;
   expires_at?: number | null;
   is_paper?: boolean;
   margin_required?: number | null;
+  order_type?: string;
   preview_token?: string | null;
   risk_gate_allowed?: boolean;
   risk_gate_reason?: string | null;
@@ -1155,6 +1199,7 @@ export interface ManualOrderPreviewResponse {
 export interface ManualOrderSubmitRequest {
   comment?: string;
   direction?: string;
+  expiration_utc?: string | null;
   is_paper?: boolean | null;
   lots?: number | null;
   order_type?: string;
@@ -1428,6 +1473,45 @@ export interface PaperTradingStatsResponse {
   win_rate_market_pct?: number;
   win_rate_pct?: number;
   wins?: number;
+}
+
+export interface PendingOrderItem {
+  client_order_id: string;
+  created_at?: string | null;
+  decision_source?: string | null;
+  direction: string;
+  expiration_utc?: string | null;
+  id: string;
+  is_paper?: boolean;
+  order_type: string;
+  sl?: number | null;
+  source_strategy_id?: string | null;
+  status: string;
+  symbol: string;
+  ticket?: number | null;
+  tp?: number | null;
+  trigger_price: number;
+  updated_at?: string | null;
+  volume: number;
+}
+
+export interface PendingOrderModifyRequest {
+  clear_expiration?: boolean;
+  expiration_utc?: string | null;
+  sl?: number | null;
+  tp?: number | null;
+  trigger_price?: number | null;
+}
+
+export interface PendingOrderMutationResponse {
+  message?: string | null;
+  order?: PendingOrderItem | null;
+  status?: string;
+}
+
+export interface PendingOrdersResponse {
+  items?: PendingOrderItem[];
+  total?: number;
 }
 
 export interface PingResponse {
@@ -2015,6 +2099,41 @@ export interface TracesResponse {
   total?: number;
 }
 
+export interface TradeHistoryItem {
+  analysis_id?: number | null;
+  closed_at?: string | null;
+  decision_source?: string | null;
+  direction: string;
+  entry_price?: number | null;
+  exit_price?: number | null;
+  exit_reason?: string | null;
+  holding_hours?: number | null;
+  id: string;
+  mae_pips?: number | null;
+  mfe_pips?: number | null;
+  mode: string;
+  opened_at?: string | null;
+  pnl_pct?: number | null;
+  pnl_usd?: number | null;
+  record_type: string;
+  reflection_id?: number | null;
+  sl?: number | null;
+  slippage_pips?: number | null;
+  source_category: string;
+  strategy_id?: string | null;
+  symbol: string;
+  ticket?: number | null;
+  tp?: number | null;
+  volume?: number | null;
+}
+
+export interface TradeHistoryResponse {
+  items?: TradeHistoryItem[];
+  limit?: number;
+  offset?: number;
+  total?: number;
+}
+
 export interface TradeTriggerItem {
   asset_analysis_id?: number | null;
   condition?: unknown | null;
@@ -2554,6 +2673,35 @@ export interface ApiOperations {
     };
     response: COTReportItem[];
   };
+  'DELETE /api/v1/market/drawings/{drawing_id}': {
+    params: {
+      drawing_id: string;
+    };
+    response: ChartDrawingMutationResponse;
+  };
+  'PUT /api/v1/market/drawings/{drawing_id}': {
+    params: {
+      drawing_id: string;
+    };
+    request: ChartDrawingUpdateRequest;
+    response: ChartDrawingMutationResponse;
+  };
+  'GET /api/v1/market/drawings/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    query?: {
+      timeframe?: string | null;
+    };
+    response: ChartDrawingListResponse;
+  };
+  'POST /api/v1/market/drawings/{symbol}': {
+    params: {
+      symbol: string;
+    };
+    request: ChartDrawingCreateRequest;
+    response: ChartDrawingMutationResponse;
+  };
   'GET /api/v1/market/fear-greed': {
     response: FearGreedResponse;
   };
@@ -2774,6 +2922,29 @@ export interface ApiOperations {
       limit?: number;
     };
     response: OrderLogItem[];
+  };
+  'GET /api/v1/orders/pending': {
+    query?: {
+      is_paper?: boolean | null;
+      symbol?: string | null;
+    };
+    response: PendingOrdersResponse;
+  };
+  'DELETE /api/v1/orders/pending/{ticket}': {
+    params: {
+      ticket: string;
+    };
+    query?: {
+      reason?: string;
+    };
+    response: PendingOrderMutationResponse;
+  };
+  'PUT /api/v1/orders/pending/{ticket}': {
+    params: {
+      ticket: string;
+    };
+    request: PendingOrderModifyRequest;
+    response: PendingOrderMutationResponse;
   };
   'POST /api/v1/orders/preview': {
     request: ManualOrderPreviewRequest;
@@ -3059,6 +3230,30 @@ export interface ApiOperations {
       trace_id: string;
     };
     response: TraceTreeResponse;
+  };
+  'GET /api/v1/trades/history': {
+    query?: {
+      date_from?: string | null;
+      date_to?: string | null;
+      limit?: number;
+      mode?: string;
+      offset?: number;
+      source?: string;
+      strategy_id?: string | null;
+      symbol?: string | null;
+    };
+    response: TradeHistoryResponse;
+  };
+  'GET /api/v1/trades/history/export': {
+    query?: {
+      date_from?: string | null;
+      date_to?: string | null;
+      mode?: string;
+      source?: string;
+      strategy_id?: string | null;
+      symbol?: string | null;
+    };
+    response: unknown;
   };
   'GET /api/v1/triggers': {
     query?: {
@@ -3424,6 +3619,22 @@ export interface ApiEndpoints {
     summary: 'Get Cot Reports';
     response: COTReportItem[];
   };
+  'DELETE /api/v1/market/drawings/{drawing_id}': {
+    summary: 'Delete Chart Drawing';
+    response: ChartDrawingMutationResponse;
+  };
+  'PUT /api/v1/market/drawings/{drawing_id}': {
+    summary: 'Update Chart Drawing';
+    response: ChartDrawingMutationResponse;
+  };
+  'GET /api/v1/market/drawings/{symbol}': {
+    summary: 'List Chart Drawings';
+    response: ChartDrawingListResponse;
+  };
+  'POST /api/v1/market/drawings/{symbol}': {
+    summary: 'Create Chart Drawing';
+    response: ChartDrawingMutationResponse;
+  };
   'GET /api/v1/market/fear-greed': {
     summary: 'Get Market Fear Greed';
     response: FearGreedResponse;
@@ -3563,6 +3774,18 @@ export interface ApiEndpoints {
   'GET /api/v1/orders': {
     summary: 'Get Orders';
     response: OrderLogItem[];
+  };
+  'GET /api/v1/orders/pending': {
+    summary: 'List Pending Orders';
+    response: PendingOrdersResponse;
+  };
+  'DELETE /api/v1/orders/pending/{ticket}': {
+    summary: 'Cancel Pending Order';
+    response: PendingOrderMutationResponse;
+  };
+  'PUT /api/v1/orders/pending/{ticket}': {
+    summary: 'Modify Pending Order';
+    response: PendingOrderMutationResponse;
   };
   'POST /api/v1/orders/preview': {
     summary: 'Preview Manual Order';
@@ -3775,6 +3998,14 @@ export interface ApiEndpoints {
   'GET /api/v1/traces/{trace_id}': {
     summary: 'Get Trace Tree';
     response: TraceTreeResponse;
+  };
+  'GET /api/v1/trades/history': {
+    summary: 'Get Closed Trade History';
+    response: TradeHistoryResponse;
+  };
+  'GET /api/v1/trades/history/export': {
+    summary: 'Export Closed Trade History Csv';
+    response: unknown;
   };
   'GET /api/v1/triggers': {
     summary: 'Get Trade Triggers';

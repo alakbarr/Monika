@@ -258,4 +258,14 @@ def normalize_chart_workspace_config(raw: Optional[dict[str, Any]] = None) -> di
 
     _normalize_overlays(raw.get("overlays"), config)
     _normalize_oscillators(raw.get("oscillators"), config)
+    raw_pc = raw.get("pane_count")
+    if isinstance(raw_pc, (int, float)) and not isinstance(raw_pc, bool):
+        config["pane_count"] = max(1, min(3, int(raw_pc)))
+    elif isinstance(raw_pc, str) and raw_pc.strip().isdigit():
+        config["pane_count"] = max(1, min(3, int(raw_pc.strip())))
+    if "pane_oscillators" in raw and isinstance(raw["pane_oscillators"], (list, tuple)):
+        allowed_osc = {"volume", "rsi", "macd", "stochastic", "adx", "atr", "cvd"}
+        cleaned_slots = [str(s).lower() for s in raw["pane_oscillators"] if str(s).lower() in allowed_osc][:2]
+        if cleaned_slots:
+            config["pane_oscillators"] = cleaned_slots
     return config

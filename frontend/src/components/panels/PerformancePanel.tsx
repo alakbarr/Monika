@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { WinRateGauge } from '../charts/WinRateGauge';
@@ -7,12 +7,31 @@ import { DecisionDistChart } from '../charts/DecisionDistribution';
 import { EquityChart } from '../charts/EquityChart';
 import { Skeleton } from '../ui/Skeleton';
 import { useDashboardStore } from '../../store/dashboardStore';
+import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
+import type { QuantTearsheetResponse } from '../../types/openapi';
 import { PaperGraduationCard } from './performance/PaperGraduationCard';
 import { PerformanceBySymbolTable } from './performance/PerformanceBySymbolTable';
+import { QuantTearsheetCard } from './performance/QuantTearsheetCard';
 
 export const PerformancePanel: React.FC = () => {
   const { paperStats, factorAnalysis, decisionDist, overview, loading } = useDashboardStore();
+  const [tearsheet, setTearsheet] = useState<QuantTearsheetResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .tearsheetLatest()
+      .then((res) => {
+        if (active) setTearsheet(res);
+      })
+      .catch(() => {
+        if (active) setTearsheet(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [paperStats?.total_trades]);
 
   const verifiedPaperBaseEquity =
     overview?.account_balance != null && overview.account_balance > 0 ? overview.account_balance : 100;
@@ -113,6 +132,8 @@ export const PerformancePanel: React.FC = () => {
         edgePassed={edgePassed}
         isGraduated={isGraduated}
       />
+
+      <QuantTearsheetCard tearsheet={tearsheet} />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 1fr) 2fr', gap: '20px' }}>
         <Card title="OVERALL WIN RATE" variant="green">

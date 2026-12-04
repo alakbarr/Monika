@@ -9,13 +9,17 @@ import logging
 from typing import Any, AsyncGenerator, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from monika.application.services.market_workspace_service import MarketWorkspaceService
 from monika.application.services.onboarding_service import OnboardingService
+from monika.application.services.terminal_workspace_service import TerminalWorkspaceService
 from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
+    ChartDrawingCreateRequest,
+    ChartDrawingUpdateRequest,
     get_dashboard_dependency,
     resolve_container_dependency,
     resolve_dashboard_container,
@@ -25,6 +29,8 @@ from monika.interfaces.dashboard.schemas import (
     ChartConfigDeleteResponse,
     ChartConfigSaveRequest,
     ChartConfigSaveResponse,
+    ChartDrawingListResponse,
+    ChartDrawingMutationResponse,
     ChartWorkspaceResponse,
     MarketCandlesResponse,
     MarketStructureResponse,
@@ -177,3 +183,97 @@ async def get_chart_workspace(
         from monika.core.security.log_redactor import redact_sensitive_text
 
         raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
+
+
+@market_data_router.get(
+    "/api/v1/market/drawings/{symbol}",
+    response_model=ChartDrawingListResponse,
+    tags=["Market Data"],
+)
+@require_role(Role.VIEWER)
+async def list_chart_drawings(
+    symbol: str,
+    request: Request,
+    timeframe: Optional[str] = Query(default=None, description="Optional timeframe filter e.g. H1"),
+    session: Any = _DB_SESSION,
+) -> dict[str, Any]:
+    """List persisted chart drawings for a symbol (optionally filtered by timeframe)."""
+    return await TerminalWorkspaceService.list_drawings(symbol, timeframe=timeframe, session=session)
+
+
+@market_data_router.post(
+    "/api/v1/market/drawings/{symbol}",
+    response_model=ChartDrawingMutationResponse,
+    tags=["Market Data"],
+)
+@require_role(Role.OPERATOR)
+async def create_chart_drawing(
+    symbol: str,
+    payload: ChartDrawingCreateRequest,
+    request: Request,
+    session: Any = _DB_SESSION,
+):
+    """Persist a new technical chart drawing (trendline, horizontal, ray, rect, fib, text)."""
+    try:
+        drawing = await TerminalWorkspaceService.create_drawing(
+            symbol=symbol,
+            timeframe=payload.timeframe,
+            drawing_type=payload.drawing_type,
+            points=payload.points,
+            style=payload.style,
+            label=payload.label,
+            session=session,
+        )
+        await session.commit()
+        return {"status": "ok", "drawing": drawing}
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"status": "rejected", "message": str(exc)})
+
+
+@market_data_router.put(
+    "/api/v1/market/drawings/{drawing_id}",
+    response_model=ChartDrawingMutationResponse,
+    tags=["Market Data"],
+)
+@require_role(Role.OPERATOR)
+async def update_chart_drawing(
+    drawing_id: str,
+    payload: ChartDrawingUpdateRequest,
+    request: Request,
+    session: Any = _DB_SESSION,
+):
+    """Update anchor points, style, label, or timeframe of an existing chart drawing."""
+    try:
+        drawing = await TerminalWorkspaceService.update_drawing(
+            drawing_id,
+            points=payload.points,
+            style=payload.style,
+            label=payload.label,
+            timeframe=payload.timeframe,
+            session=session,
+        )
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"status": "rejected", "message": str(exc)})
+    if drawing is None:
+        return JSONResponse(status_code=404, content={"status": "error", "message": f"Drawing {drawing_id} not found."})
+    await session.commit()
+    return {"status": "ok", "drawing": drawing}
+
+
+@market_data_router.delete(
+    "/api/v1/market/drawings/{drawing_id}",
+    response_model=ChartDrawingMutationResponse,
+    tags=["Market Data"],
+)
+@require_role(Role.OPERATOR)
+async def delete_chart_drawing(
+    drawing_id: str,
+    request: Request,
+    session: Any = _DB_SESSION,
+):
+    """Delete a persisted chart drawing by ID."""
+    deleted = await TerminalWorkspaceService.delete_drawing(drawing_id, session=session)
+    if not deleted:
+        return JSONResponse(status_code=404, content={"status": "error", "message": f"Drawing {drawing_id} not found."})
+    await session.commit()
+    return {"status": "ok", "deleted": True, "id": drawing_id}

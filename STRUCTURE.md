@@ -882,6 +882,7 @@ Monika/
 │       │   │   ├── agent_runtime_service.py
 │       │   │   ├── backtest_service.py
 │       │   │   ├── benchmark_query_service.py
+│       │   │   ├── brief_data_hub_service.py
 │       │   │   ├── cli_runtime_service.py
 │       │   │   ├── config_management_service.py
 │       │   │   ├── dashboard_analysis_service.py
@@ -1075,6 +1076,7 @@ Monika/
 │       │   │   ├── currency_tags.py
 │       │   │   ├── decision_primitives.py
 │       │   │   ├── event_bus.py
+│       │   │   ├── fedwatch_calendar.py
 │       │   │   ├── file_lock.py
 │       │   │   ├── memory_guard.py
 │       │   │   ├── prompt_primitives.py
@@ -1527,6 +1529,7 @@ Monika/
 │       │   │   ├── auth_mcp_port.py
 │       │   │   ├── backtest_port.py
 │       │   │   ├── benchmark_repository.py
+│       │   │   ├── brief_data_hub_port.py
 │       │   │   ├── broker_gateway_port.py
 │       │   │   ├── calibration_validation_store_port.py
 │       │   │   ├── delivery_ledger_port.py
@@ -1797,6 +1800,7 @@ Monika/
 │       │   │   │   │   ├── 0002_scraper_perf_indexes.py
 │       │   │   │   │   ├── 0003_position_exit_columns.py
 │       │   │   │   │   ├── 0004_agent_rooms_memories_skills.py
+│       │   │   │   │   ├── 0005_news_full_content_and_twitter_meta.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -1827,6 +1831,7 @@ Monika/
 │       │   │   │   ├── asset_analysis_repository.py
 │       │   │   │   ├── backtest_repository.py
 │       │   │   │   ├── benchmark_repository.py
+│       │   │   │   ├── brief_data_hub_repository.py
 │       │   │   │   ├── calibration_validation_repository.py
 │       │   │   │   ├── delivery_ledger_repo.py
 │       │   │   │   ├── execution_order_store_repository.py
@@ -2362,6 +2367,7 @@ Monika/
 │   │   │   │   │   ├── ChatCockpitDossierPanels.test.tsx
 │   │   │   │   │   ├── CoreFeedAnalysisEdgeBrief.test.tsx
 │   │   │   │   │   ├── Fase2Workspace1.test.tsx
+│   │   │   │   │   ├── Fase3BriefDataHub.test.tsx
 │   │   │   │   │   ├── GraphVisualizerPanel.test.tsx
 │   │   │   │   │   ├── MarketPerfPanels.test.tsx
 │   │   │   │   │   ├── ObservabilityPanel.test.tsx
@@ -2377,6 +2383,15 @@ Monika/
 │   │   │   │   │   └── BenchmarkTaskWizard.tsx
 │   │   │   │   ├── brief/
 │   │   │   │   │   └── MacroBriefSections.tsx
+│   │   │   │   ├── brief_data/
+│   │   │   │   │   ├── AssetAnalysisWorkspace.tsx
+│   │   │   │   │   ├── CalendarCotWorkspace.tsx
+│   │   │   │   │   ├── FedWatchWorkspace.tsx
+│   │   │   │   │   ├── NewsFeedWorkspace.tsx
+│   │   │   │   │   ├── SentimentWorkspace.tsx
+│   │   │   │   │   ├── TradeSignalWorkspace.tsx
+│   │   │   │   │   ├── TwitterFeedWorkspace.tsx
+│   │   │   │   │   └── VixWorkspace.tsx
 │   │   │   │   ├── chat/
 │   │   │   │   │   ├── ChatApprovalCard.tsx
 │   │   │   │   │   └── chatApprovalHelpers.ts
@@ -3362,6 +3377,7 @@ Monika/
 │   │   │   ├── services/
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
+│   │   │   │   ├── test_fase3_brief_data_hub.py
 │   │   │   │   ├── test_order_flow_engine.py
 │   │   │   │   ├── test_performance_and_vectorization.py
 │   │   │   │   ├── test_portfolio_service.py
@@ -4231,4 +4247,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 445 | **Total Tracked Files**: 3755
+**Total Tracked Directories**: 446 | **Total Tracked Files**: 3770

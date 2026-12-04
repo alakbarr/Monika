@@ -2,11 +2,55 @@ import { createSeriesMarkers, type ISeriesApi, type Time } from 'lightweight-cha
 import type { getChartPalette } from '../../../theme/tokens';
 import type { ChartPivotPoints, ClientCandle } from '../../../lib/chartWorkspaceHelpers';
 import type { ChartStructurePayload, MarketStructureResponse } from '../../../types/openapi';
-import type { ActivePositionOverlay, AiProposalOverlay, ChartWorkspaceConfig } from '../../../types/ui';
+import type { ActivePositionOverlay, AiProposalOverlay, ChartWorkspaceConfig, DraftOrderOverlay } from '../../../types/ui';
 import { computeVisibleVolumeProfile } from './chartUtils';
 
 type ChartPalette = ReturnType<typeof getChartPalette>;
 type CandlePriceLine = ReturnType<ISeriesApi<'Candlestick'>['createPriceLine']>;
+
+export function renderDraftOrderLines(
+  candleSeries: ISeriesApi<'Candlestick'>,
+  draftOrderOverlay: DraftOrderOverlay | null | undefined,
+  palette: ChartPalette
+): CandlePriceLine[] {
+  const created: CandlePriceLine[] = [];
+  if (!draftOrderOverlay) return created;
+  const dirTag = draftOrderOverlay.direction || 'ORDER';
+  if (typeof draftOrderOverlay.entry === 'number' && draftOrderOverlay.entry > 0) {
+    created.push(
+      candleSeries.createPriceLine({
+        price: draftOrderOverlay.entry,
+        color: palette.aiEntry,
+        lineWidth: 2,
+        lineStyle: 2,
+        title: `DRAFT ${dirTag}${draftOrderOverlay.orderType ? ` (${draftOrderOverlay.orderType.toUpperCase()})` : ''}`,
+      })
+    );
+  }
+  if (typeof draftOrderOverlay.sl === 'number' && draftOrderOverlay.sl > 0) {
+    created.push(
+      candleSeries.createPriceLine({
+        price: draftOrderOverlay.sl,
+        color: palette.posSl,
+        lineWidth: 1,
+        lineStyle: 2,
+        title: `DRAFT ${dirTag} SL`,
+      })
+    );
+  }
+  if (typeof draftOrderOverlay.tp === 'number' && draftOrderOverlay.tp > 0) {
+    created.push(
+      candleSeries.createPriceLine({
+        price: draftOrderOverlay.tp,
+        color: palette.posTp,
+        lineWidth: 1,
+        lineStyle: 2,
+        title: `DRAFT ${dirTag} TP`,
+      })
+    );
+  }
+  return created;
+}
 
 export function renderPriceLinesAndMarkers(params: {
   candleSeries: ISeriesApi<'Candlestick'>;
@@ -16,6 +60,7 @@ export function renderPriceLinesAndMarkers(params: {
   structureData: ChartStructurePayload | MarketStructureResponse | null;
   activePositions: ActivePositionOverlay[];
   latestAiProposal: AiProposalOverlay | null;
+  draftOrderOverlay?: DraftOrderOverlay | null;
   symbol: string;
   palette: ChartPalette;
 }): CandlePriceLine[] {
@@ -27,6 +72,7 @@ export function renderPriceLinesAndMarkers(params: {
     structureData,
     activePositions,
     latestAiProposal,
+    draftOrderOverlay,
     symbol,
     palette,
   } = params;
@@ -201,6 +247,8 @@ export function renderPriceLinesAndMarkers(params: {
       }
     }
   }
+
+  created.push(...renderDraftOrderLines(candleSeries, draftOrderOverlay, palette));
 
   return created;
 }

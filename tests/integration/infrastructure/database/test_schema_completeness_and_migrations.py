@@ -68,8 +68,10 @@ def test_alembic_migration_chain_continuity():
 
     # Trace linear chain from consolidated root to latest head
     root_rev = "0001_initial_schema"
-    head_rev = "0005_news_full_content_and_twitter_meta"
-    assert len(nodes) == 5, f"Expected 5 migrations (0001 -> 0002 -> 0003 -> 0004 -> 0005), found {len(nodes)}: {nodes}"
+    head_rev = "0006_chart_drawings_and_pending_orders"
+    assert len(nodes) == 6, (
+        f"Expected 6 migrations (0001 -> 0002 -> 0003 -> 0004 -> 0005 -> 0006), found {len(nodes)}: {nodes}"
+    )
     assert root_rev in nodes, f"Root revision {root_rev} not found"
     assert head_rev in nodes, f"Head revision {head_rev} not found"
     assert nodes[root_rev]["down"] is None, "Root down_revision must be None"
@@ -151,7 +153,7 @@ def test_schema_completeness_all_models(tmp_path):
             assert fk_errors == [], f"PRAGMA foreign_key_check failed: {fk_errors}"
 
             ver = raw_conn.execute("SELECT version_num FROM alembic_version").fetchone()
-            assert ver is not None and ver[0] == "0005_news_full_content_and_twitter_meta"
+            assert ver is not None and ver[0] == "0006_chart_drawings_and_pending_orders"
 
             # Verify 64-bit ticket storage (> 2**32) and PARTIALLY_FILLED partial unique index enforcement
             raw_conn.execute(
@@ -412,6 +414,32 @@ async def test_multi_strategy_scoped_unique_indexes_on_orders_and_positions():
         with pytest.raises(IntegrityError):
             await session.commit()
         await session.rollback()
+
+        # Multiple manual pending orders on the same symbol+paper -> ALLOWED
+        m1 = Order(
+            symbol="EURUSD",
+            order_type="BUY_LIMIT",
+            direction="BUY",
+            requested_price=1.0800,
+            requested_volume=0.1,
+            stop_loss=1.0750,
+            take_profit=1.0950,
+            is_paper=True,
+            decision_source="manual",
+        )
+        m2 = Order(
+            symbol="EURUSD",
+            order_type="BUY_LIMIT",
+            direction="BUY",
+            requested_price=1.0760,
+            requested_volume=0.1,
+            stop_loss=1.0710,
+            take_profit=1.0900,
+            is_paper=True,
+            decision_source="manual",
+        )
+        session.add_all([m1, m2])
+        await session.commit()
 
         # Exact duplicate open position (same symbol, same is_paper, same strategy) -> REJECTED
         p_dup = Position(

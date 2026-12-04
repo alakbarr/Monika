@@ -16,14 +16,18 @@ import {
 } from 'lightweight-charts';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { getChartPalette } from '../../theme/tokens';
-import { countActiveIndicators, type ClientCandle } from '../../lib/chartWorkspaceHelpers';
+import { countActiveIndicators, resolveChartPanes, TIMEFRAME_SECONDS, type ClientCandle } from '../../lib/chartWorkspaceHelpers';
+import type { DraftOrderOverlay } from '../../types/ui';
 import { IndicatorStudioPopover } from './IndicatorStudioPopover';
 import { POPULAR_SYMBOLS, type HudData, type HudItem } from './candlestick/chartUtils';
 import { ChartControlsToolbar } from './candlestick/ChartControlsToolbar';
+import { ChartPaneControlsBar } from './candlestick/ChartPaneControlsBar';
+import { DrawingToolbar } from './drawings/DrawingToolbar';
+import { useChartDrawings } from './drawings/useChartDrawings';
 import { ChartHud } from './candlestick/ChartHud';
 import { ChartStatusBar } from './candlestick/ChartStatusBar';
 import { renderOverlaySeries } from './candlestick/renderOverlaySeries';
-import { renderPriceLinesAndMarkers } from './candlestick/renderPriceLines';
+import { renderPriceLinesAndMarkers, renderDraftOrderLines } from './candlestick/renderPriceLines';
 import { renderOscillatorPanes, type OscillatorPaneId } from './candlestick/renderOscillatorPanes';
 import { useChartWorkspaceData } from './candlestick/useChartWorkspaceData';
 
@@ -32,6 +36,7 @@ interface CandlestickChartProps {
   initialTimeframe?: string;
   height?: number;
   className?: string;
+  draftOrderOverlay?: DraftOrderOverlay | null;
 }
 
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({
@@ -39,11 +44,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   initialTimeframe = 'H4',
   height = 520,
   className,
+  draftOrderOverlay = null,
 }) => {
   const [chartContainerEl, setChartContainerEl] = useState<HTMLDivElement | null>(null);
   const chartInstanceRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLinesRef = useRef<Array<ReturnType<ISeriesApi<'Candlestick'>['createPriceLine']>>>([]);
+  const draftLinesRef = useRef<Array<ReturnType<ISeriesApi<'Candlestick'>['createPriceLine']>>>([]);
   const candlesRef = useRef<ClientCandle[]>([]);
   const prevRangeRef = useRef<ReturnType<ReturnType<IChartApi['timeScale']>['getVisibleLogicalRange']> | null>(null);
 
@@ -99,18 +106,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const timeframe = activeConfig.timeframe || initialTimeframe || 'H4';
   const activeIndicatorsCount = useMemo(() => countActiveIndicators(activeConfig), [activeConfig]);
 
-  const activeOscillatorList = useMemo(() => {
-    const list: OscillatorPaneId[] = [];
-    const osc = activeConfig.oscillators;
-    if (osc.volume?.enabled) list.push('volume');
-    if (osc.rsi?.enabled) list.push('rsi');
-    if (osc.macd?.enabled) list.push('macd');
-    if (osc.stochastic?.enabled) list.push('stochastic');
-    if (osc.adx?.enabled) list.push('adx');
-    if (osc.atr?.enabled) list.push('atr');
-    if (osc.cvd_volatility?.enabled) list.push('cvd');
-    return list;
-  }, [activeConfig.oscillators]);
+  const { paneCount, activeOscillators: resolvedOscillators } = useMemo(
+    () => resolveChartPanes(activeConfig),
+    [activeConfig]
+  );
+  const activeOscillatorList = useMemo(
+    () => resolvedOscillators as OscillatorPaneId[],
+    [resolvedOscillators]
+  );
+  const paneOscillatorSelections = useMemo(
+    () =>
+      activeConfig.pane_oscillators && activeConfig.pane_oscillators.length > 0
+        ? activeConfig.pane_oscillators
+        : resolvedOscillators.length > 0
+          ? resolvedOscillators
+          : ['volume', 'rsi'],
+    [activeConfig.pane_oscillators, resolvedOscillators]
+  );
+  const drawings = useChartDrawings(symbol, timeframe);
+  const { primitive: drawingsPrimitive, handleChartCoordinateClick } = drawings;
 
   const {
     loading,
@@ -205,6 +219,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       );
     }
 
+    candleSeries.attachPrimitive?.(drawingsPrimitive);
+
     renderOverlaySeries(chart, activeConfig.overlays, serverSeries, palette);
     priceLinesRef.current = renderPriceLinesAndMarkers({
       candleSeries,
@@ -276,6 +292,32 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     };
     chart.subscribeCrosshairMove(handleCrosshair);
 
+    const handleChartClick = (param: MouseEventParams) => {
+      if (!param.point) {
+        void handleChartCoordinateClick(null, null);
+        return;
+      }
+      const rawPrice = candleSeries.coordinateToPrice?.(param.point.y);
+      const timeScale = chart.timeScale();
+      let timeSec: number | null = typeof param.time === 'number' ? Number(param.time) : null;
+      if (timeSec === null) {
+        const mapped = timeScale.coordinateToTime?.(param.point.x);
+        if (typeof mapped === 'number') {
+          timeSec = Number(mapped);
+        } else if (candles.length > 0) {
+          const lastTime = candles[candles.length - 1].time;
+          const stepSec = TIMEFRAME_SECONDS[timeframe] || 14400;
+          timeSec = lastTime + stepSec;
+        }
+      }
+      const chartPoint =
+        typeof rawPrice === 'number' && Number.isFinite(rawPrice) && timeSec !== null
+          ? { time: timeSec, price: rawPrice }
+          : null;
+      void handleChartCoordinateClick(chartPoint, { x: param.point.x, y: param.point.y });
+    };
+    chart.subscribeClick?.(handleChartClick);
+
     const handleResize = () => {
       if (container && chartInstanceRef.current) {
         const newTotalHeight = isFullscreen
@@ -291,6 +333,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       prevRangeRef.current = chart.timeScale().getVisibleLogicalRange();
       resizeObserver.disconnect();
       chart.unsubscribeCrosshairMove(handleCrosshair);
+      chart.unsubscribeClick?.(handleChartClick);
+      try {
+        candleSeries.detachPrimitive?.(drawingsPrimitive);
+      } catch {
+        // ignore
+      }
       clearPriceLines();
       try {
         chart.remove();
@@ -316,7 +364,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     symbol,
     timeframe,
     clearPriceLines,
+    drawingsPrimitive,
+    handleChartCoordinateClick,
   ]);
+
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    draftLinesRef.current = renderDraftOrderLines(series, draftOrderOverlay, palette);
+    return () => {
+      for (const pl of draftLinesRef.current) {
+        try {
+          series.removePriceLine(pl);
+        } catch {
+          // ignore
+        }
+      }
+      draftLinesRef.current = [];
+    };
+  }, [draftOrderOverlay, palette, candles, activeConfig, chartContainerEl]);
 
   const displaySymbols = useMemo(() => {
     const norm = symbol.toUpperCase();
@@ -351,6 +417,46 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       { ...activeConfig, vision_sync_enabled: !activeConfig.vision_sync_enabled },
       isSymbolPinned ? 'symbol' : 'global'
     );
+
+  const commitOscillatorSlots = (nextCount: 1 | 2 | 3, nextSlots: string[]) => {
+    const nextOsc = structuredClone(activeConfig.oscillators);
+    const activeSlice = nextSlots.slice(0, nextCount - 1);
+    for (const id of activeSlice) {
+      if (id === 'volume') nextOsc.volume.enabled = true;
+      else if (id === 'rsi') nextOsc.rsi.enabled = true;
+      else if (id === 'macd') nextOsc.macd.enabled = true;
+      else if (id === 'stochastic') nextOsc.stochastic.enabled = true;
+      else if (id === 'adx') nextOsc.adx.enabled = true;
+      else if (id === 'atr') nextOsc.atr.enabled = true;
+      else if (id === 'cvd') nextOsc.cvd_volatility.enabled = true;
+    }
+    void saveChartWorkspaceConfig(
+      symbol,
+      {
+        ...activeConfig,
+        preset_id: 'custom',
+        pane_count: nextCount,
+        pane_oscillators: activeSlice,
+        oscillators: nextOsc,
+      },
+      isSymbolPinned ? 'symbol' : 'global'
+    );
+  };
+
+  const handleChangePaneCount = (nextCount: 1 | 2 | 3) => {
+    const slot0 = paneOscillatorSelections[0];
+    const slot1 = paneOscillatorSelections[1] || (slot0 === 'rsi' ? 'macd' : 'rsi');
+    commitOscillatorSlots(nextCount, [slot0, slot1]);
+  };
+
+  const handleChangePaneOscillator = (slotIdx: 0 | 1, oscId: OscillatorPaneId) => {
+    const updated = [...paneOscillatorSelections];
+    while (updated.length < 2) {
+      updated.push(updated[0] === 'rsi' ? 'macd' : 'rsi');
+    }
+    updated[slotIdx] = oscId;
+    commitOscillatorSlots(paneCount, updated);
+  };
 
   const totalChartHeight = isFullscreen
     ? Math.max(560, window.innerHeight - 190)
@@ -398,6 +504,38 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         onToggleVisionSync={handleToggleVisionSync}
         onToggleFullscreen={() => setIsFullscreen((v) => !v)}
       />
+      <ChartPaneControlsBar
+        paneCount={paneCount}
+        paneOscillators={paneOscillatorSelections}
+        onChangePaneCount={handleChangePaneCount}
+        onChangePaneOscillator={handleChangePaneOscillator}
+      />
+      <DrawingToolbar
+        activeTool={drawings.activeTool}
+        onSelectTool={drawings.handleSelectTool}
+        selectedDrawingId={drawings.selectedDrawingId}
+        draftPointCount={drawings.draftPoints.length}
+        drawingCount={drawings.drawings.length}
+        textDraftLabel={drawings.textDraftLabel}
+        onTextDraftLabelChange={drawings.setTextDraftLabel}
+        onDeleteSelected={() => void drawings.handleDeleteSelected()}
+        onClearAll={() => void drawings.handleClearAll()}
+        busy={drawings.busy}
+      />
+      {drawings.drawingError && (
+        <div
+          role="status"
+          style={{
+            padding: '6px 12px',
+            fontSize: '11px',
+            color: 'var(--color-loss)',
+            background: 'var(--color-loss-bg)',
+            borderBottom: '1px solid var(--color-loss)',
+          }}
+        >
+          Drawing sync error: {drawings.drawingError}
+        </div>
+      )}
       <div style={{ width: '100%', position: 'relative', borderRadius: '2px', overflow: 'hidden', background: palette.background }}>
         {!loading && (source === 'unavailable' || fetchError || candles.length === 0) && (
           <div

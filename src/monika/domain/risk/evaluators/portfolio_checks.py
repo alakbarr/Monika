@@ -343,6 +343,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         account_equity: float | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: Any | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit."""
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol
@@ -359,7 +360,9 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             if simulated_positions is not None:
                 open_positions = simulated_positions
             else:
-                open_positions = await fetch_open_exposure_positions(session, is_paper=is_paper)
+                open_positions = await fetch_open_exposure_positions(
+                    session, is_paper=is_paper, exclude_order_id=exclude_order_id
+                )
 
         open_positions = scope_entries_to_engine_leg(
             list(open_positions),
@@ -509,6 +512,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         account_equity: float | None = None,
         source_strategy_id: str | None = None,
         decision_source: str | None = None,
+        exclude_order_id: Any | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang."""
         return await self.check_correlation_exposure(
@@ -523,6 +527,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             account_equity=account_equity,
             source_strategy_id=source_strategy_id,
             decision_source=decision_source,
+            exclude_order_id=exclude_order_id,
         )
 
     async def get_dynamic_correlation(
@@ -587,6 +592,17 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                 return False, "Portfolio heat unverifiable: RiskDataProvider unavailable (fail-closed)"
             is_paper_mode = self._resolve_is_paper(is_paper)
             open_positions = await repo.get_open_positions_detailed(is_paper=is_paper_mode, session=session)
+            excl_id = str((getattr(proposed_sizing, "metadata", None) or {}).get("exclude_order_id") or "")
+            if hasattr(repo, "get_active_exposure_snapshot"):
+                snap = await repo.get_active_exposure_snapshot("", is_paper=is_paper_mode, session=session)
+                if isinstance(snap, dict) and isinstance(snap.get("pending_heat_orders"), list):
+                    extra_pending = [
+                        p
+                        for p in snap["pending_heat_orders"]
+                        if not excl_id or str(p.get("order_id") or p.get("id") or "") != excl_id
+                    ]
+                    if extra_pending:
+                        open_positions = list(open_positions) + extra_pending
 
         sizer = self._get_sizer()
 

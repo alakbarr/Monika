@@ -82,6 +82,8 @@ class OrderLogItem(BaseSchema):
 class ManualOrderPreviewResponse(BaseSchema):
     symbol: str
     direction: str
+    order_type: str = "market"
+    expiration_utc: Optional[str] = None
     entry_price: float
     sl: Optional[float] = None
     tp: Optional[float] = None
@@ -341,3 +343,69 @@ class UnifiedSignalsResponse(BaseSchema):
     quant_signals: List[UnifiedSignalItem] = Field(default_factory=list)
     concordant_signals: List[UnifiedSignalItem] = Field(default_factory=list)
     summary: UnifiedSignalsSummary
+
+
+class PendingOrderItem(BaseSchema):
+    id: str
+    client_order_id: str
+    ticket: Optional[int] = None
+    symbol: str
+    order_type: str
+    direction: str
+    trigger_price: float
+    volume: float
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+    expiration_utc: Optional[str] = None
+    status: str
+    is_paper: bool = True
+    decision_source: Optional[str] = None
+    source_strategy_id: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class PendingOrdersResponse(BaseSchema):
+    items: List[PendingOrderItem] = Field(default_factory=list)
+    total: int = 0
+
+
+class PendingOrderMutationResponse(BaseSchema):
+    status: str = "ok"
+    order: Optional[PendingOrderItem] = None
+    message: Optional[str] = None
+
+
+class TradeHistoryItem(BaseSchema):
+    id: str
+    record_type: str
+    ticket: Optional[int] = None
+    analysis_id: Optional[int] = None
+    reflection_id: Optional[int] = None
+    symbol: str
+    direction: str
+    mode: str
+    source_category: str
+    decision_source: Optional[str] = None
+    strategy_id: Optional[str] = None
+    volume: Optional[float] = None
+    entry_price: Optional[float] = None
+    exit_price: Optional[float] = None
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+    pnl_usd: Optional[float] = None
+    pnl_pct: Optional[float] = None
+    exit_reason: Optional[str] = None
+    holding_hours: Optional[float] = None
+    mae_pips: Optional[float] = None
+    mfe_pips: Optional[float] = None
+    slippage_pips: Optional[float] = None
+    opened_at: Optional[str] = None
+    closed_at: Optional[str] = None
+
+
+class TradeHistoryResponse(BaseSchema):
+    items: List[TradeHistoryItem] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 50
+    offset: int = 0

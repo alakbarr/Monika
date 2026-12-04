@@ -461,6 +461,16 @@ class ExecutionSyncStorePort(Protocol):
         """Create and flush a reconciled Position if none exists for `broker_ticket`; returns True if created."""
         ...
 
+    async def cancel_pending_orders_on_kill(
+        self,
+        *,
+        reason: str,
+        is_paper: Optional[bool] = None,
+        tx: Optional[object] = None,
+    ) -> int:
+        """Cancel active pending Order rows in persistence during Cancel-Before-Flatten."""
+        ...
+
 
 __all__ = [
     "AnalysisGateProxy",

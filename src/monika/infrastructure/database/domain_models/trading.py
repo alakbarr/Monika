@@ -122,6 +122,9 @@ class Order(Base):
     slippage_pips: Mapped[float] = mapped_column(Float, default=0.0)
     requested_volume: Mapped[float] = mapped_column(Float, nullable=False)
     filled_volume: Mapped[float] = mapped_column(Float, default=0.0)
+    stop_loss: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    take_profit: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    expiration_utc: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Numeric expanded columns (Phase 5 dual-read)
     requested_price_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
@@ -155,11 +158,13 @@ class Order(Base):
             unique=True,
             postgresql_where=text(
                 "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', 'partially_filled', "
-                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED', 'PARTIALLY_FILLED')"
+                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED', 'PARTIALLY_FILLED') "
+                "AND (decision_source IS NULL OR decision_source <> 'manual')"
             ),
             sqlite_where=text(
                 "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', 'partially_filled', "
-                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED', 'PARTIALLY_FILLED')"
+                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED', 'PARTIALLY_FILLED') "
+                "AND (decision_source IS NULL OR decision_source <> 'manual')"
             ),
         ),
     )

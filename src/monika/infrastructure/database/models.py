@@ -32,6 +32,7 @@ from monika.infrastructure.database.domain_models import (
     BenchmarkResult,
     BenchmarkRun,
     BondYieldData,
+    ChartDrawing,
     NUMERIC_MIRROR_REGISTRY,
     enrich_numeric_mirror_dict,
     mirrored_update_columns,
@@ -123,6 +124,7 @@ import monika.infrastructure.database.domain_models.news as _news_mod
 import monika.infrastructure.database.domain_models.numeric_sync as _numeric_sync_mod
 import monika.infrastructure.database.domain_models.system as _system_mod
 import monika.infrastructure.database.domain_models.trading as _trading_mod
+import monika.infrastructure.database.domain_models.workspace as _workspace_mod
 
 __all__ = [
     # Base
@@ -230,4 +232,6 @@ __all__ = [
     "to_safe_decimal",
     "enrich_numeric_mirror_dict",
     "mirrored_update_columns",
+    # Workspace
+    "ChartDrawing",
 ]

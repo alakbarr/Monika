@@ -478,6 +478,8 @@ class DashboardTradingService:
         is_paper: bool,
         mt5_client: Any = None,
         risk_gate: Any = None,
+        order_type: str = "market",
+        expiration_utc: Optional[str] = None,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         from monika.application.services.trading_service import TradingService
@@ -494,10 +496,14 @@ class DashboardTradingService:
                 is_paper=is_paper,
                 broker_adapter=mt5_client,
                 risk_gate=risk_gate,
+                order_type=order_type,
+                expiration_utc=expiration_utc,
             )
         return {
             "symbol": preview.symbol,
             "direction": preview.action.lower(),
+            "order_type": getattr(preview, "order_type", order_type),
+            "expiration_utc": getattr(preview, "expiration_utc", expiration_utc),
             "entry_price": preview.entry_price,
             "sl": preview.stop_loss,
             "tp": preview.take_profit,
@@ -527,6 +533,8 @@ class DashboardTradingService:
         is_paper: bool,
         preview_token: str,
         token_expires_at: Optional[float],
+        order_type: str = "market",
+        expiration_utc: Optional[str] = None,
         mt5_client: Any = None,
         risk_gate: Any = None,
         session_factory: Optional[Callable[[], Any]] = None,
@@ -549,6 +557,8 @@ class DashboardTradingService:
                 broker_adapter=mt5_client,
                 risk_gate=risk_gate,
                 require_preview_token=True,
+                order_type=order_type,
+                expiration_utc=expiration_utc,
             )
 
     @staticmethod

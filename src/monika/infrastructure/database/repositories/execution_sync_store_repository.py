@@ -282,5 +282,37 @@ class SqlAlchemyExecutionSyncStoreRepository(ExecutionSyncStorePort):
             logging.getLogger("monika.suppressed").debug("suppressed")
         return True
 
+    async def cancel_pending_orders_on_kill(
+        self,
+        *,
+        reason: str,
+        is_paper: Optional[bool] = None,
+        tx: Optional[object] = None,
+    ) -> int:
+        from monika.infrastructure.database.models import Order, OrderStatus
+
+        session: Any = tx
+        if session is None:
+            return 0
+        stmt = select(Order).where(
+            Order.status.in_(
+                (
+                    OrderStatus.PENDING_SUBMIT,
+                    OrderStatus.INTENT_COMMITTED,
+                    OrderStatus.SUBMITTED,
+                    OrderStatus.ACCEPTED,
+                )
+            )
+        )
+        if is_paper is not None:
+            stmt = stmt.where(Order.is_paper == is_paper)
+        rows = (await session.execute(stmt)).scalars().all()
+        cancelled = 0
+        for row in rows:
+            evt = row.transition_to(OrderStatus.CANCELLED, reason=f"KillSwitch Cancel-Before-Flatten: {reason}")
+            session.add(evt)
+            cancelled += 1
+        return cancelled
+
 
 __all__ = ["SqlAlchemyExecutionSyncStoreRepository"]

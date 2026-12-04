@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import inspect
 import logging
 import math
 import os
@@ -20,9 +21,9 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 from weakref import WeakKeyDictionary
 
 from monika.application.bootstrap import resolve_port
@@ -55,6 +56,8 @@ class OrderPreviewResult:
     tp_distance_pips: Optional[float] = None
     risk_gate_allowed: bool = False
     risk_gate_reason: str = "RiskGate unavailable; orders rejected by default"
+    order_type: str = "market"
+    expiration_utc: Optional[str] = None
 
 
 @dataclass
@@ -123,6 +126,135 @@ def _get_signing_key(cls, is_live: bool = False) -> bytes:
     return secret.encode("utf-8")
 
 
+def normalize_manual_order_type(
+    order_type: Optional[str],
+    action: Optional[str] = None,
+    *,
+    allow_wait: bool = False,
+) -> tuple[str, str]:
+    """Normalize manual order_type and side into canonical ``(order_type, BUY|SELL)``."""
+    raw_type = (order_type or "").strip().lower()
+    raw_act = (action or "").strip().upper()
+    if raw_type in ("", "market"):
+        if raw_act not in ("BUY", "SELL"):
+            if allow_wait and raw_act:
+                return "market", raw_act
+            raise ValueError(f"Invalid direction '{action}' for market order")
+        return "market", raw_act
+    if raw_type in ("buy", "sell"):
+        return "market", raw_type.upper()
+    if raw_type in ("buy_limit", "buy_stop"):
+        return raw_type, "BUY"
+    if raw_type in ("sell_limit", "sell_stop"):
+        return raw_type, "SELL"
+    if raw_type in ("limit", "stop"):
+        if raw_act not in ("BUY", "SELL"):
+            raise ValueError(f"Explicit buy/sell direction required for order_type='{raw_type}'")
+        return f"{raw_act.lower()}_{raw_type}", raw_act
+    raise ValueError(f"Unsupported manual order_type: '{order_type}'")
+
+
+def parse_expiration_utc(raw_expiration: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO-8601 expiration timestamp to timezone-aware UTC datetime, failing closed."""
+    if raw_expiration is None or not str(raw_expiration).strip():
+        return None
+    text = str(raw_expiration).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError as err:
+        raise ValueError(f"Invalid expiration_utc timestamp '{raw_expiration}': {err}") from err
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    if dt <= datetime.now(timezone.utc):
+        raise ValueError("Pending order expiration_utc must be strictly in the future (UTC).")
+    return dt
+
+
+def validate_pending_geometry(
+    *,
+    order_type: str,
+    direction: str,
+    trigger_price: float,
+    stop_loss: Optional[float],
+    take_profit: Optional[float] = None,
+    market_quote: Optional[Mapping[str, Any]] = None,
+    expiration_utc: Optional[str] = None,
+) -> tuple[Optional[datetime], Optional[str]]:
+    """Validate pending trigger, bracket geometry, market-side placement, and GTD expiration."""
+    try:
+        exp_dt = parse_expiration_utc(expiration_utc)
+    except ValueError as err:
+        return None, str(err)
+
+    norm_otype, norm_dir = normalize_manual_order_type(order_type, direction)
+    if not math.isfinite(float(trigger_price)) or float(trigger_price) <= 0.0:
+        return exp_dt, f"Trigger price must be finite and > 0 (got {trigger_price!r})."
+    if stop_loss is None or not math.isfinite(float(stop_loss)) or float(stop_loss) <= 0.0:
+        return exp_dt, "Order requires a strictly positive stop_loss for risk protection."
+
+    tp_val = (
+        0.0
+        if (take_profit is None or not math.isfinite(float(take_profit)) or float(take_profit) <= 0.0)
+        else float(take_profit)
+    )
+    if norm_dir == "BUY":
+        if float(stop_loss) >= float(trigger_price):
+            return exp_dt, f"BUY geometry violation: SL ({stop_loss}) must be < Entry ({trigger_price})"
+        if tp_val > 0.0 and tp_val <= float(trigger_price):
+            return exp_dt, f"BUY geometry violation: TP ({tp_val}) must be > Entry ({trigger_price})"
+    else:
+        if float(stop_loss) <= float(trigger_price):
+            return exp_dt, f"SELL geometry violation: SL ({stop_loss}) must be > Entry ({trigger_price})"
+        if tp_val > 0.0 and tp_val >= float(trigger_price):
+            return exp_dt, f"SELL geometry violation: TP ({tp_val}) must be < Entry ({trigger_price})"
+
+    if norm_otype != "market" and isinstance(market_quote, Mapping):
+        raw_bid = market_quote.get("bid")
+        raw_ask = market_quote.get("ask")
+        bid = float(raw_bid) if raw_bid is not None and math.isfinite(float(raw_bid)) and float(raw_bid) > 0.0 else None
+        ask = float(raw_ask) if raw_ask is not None and math.isfinite(float(raw_ask)) and float(raw_ask) > 0.0 else None
+        if norm_otype == "buy_limit" and ask is not None and float(trigger_price) >= ask:
+            return exp_dt, f"BUY_LIMIT trigger ({trigger_price}) must sit below current Ask ({ask})."
+        if norm_otype == "sell_limit" and bid is not None and float(trigger_price) <= bid:
+            return exp_dt, f"SELL_LIMIT trigger ({trigger_price}) must sit above current Bid ({bid})."
+        if norm_otype == "buy_stop" and ask is not None and float(trigger_price) <= ask:
+            return exp_dt, f"BUY_STOP trigger ({trigger_price}) must sit above current Ask ({ask})."
+        if norm_otype == "sell_stop" and bid is not None and float(trigger_price) >= bid:
+            return exp_dt, f"SELL_STOP trigger ({trigger_price}) must sit below current Bid ({bid})."
+
+    return exp_dt, None
+
+
+def _build_token_components(
+    symbol: str,
+    action: str,
+    volume: float,
+    expires_at: float,
+    price: Optional[float],
+    stop_loss: Optional[float],
+    take_profit: Optional[float],
+    order_type: str = "market",
+    expiration_utc: Optional[str] = None,
+) -> list[str]:
+    norm_otype, norm_act = normalize_manual_order_type(order_type, action, allow_wait=True)
+    components = [
+        symbol,
+        norm_act,
+        str(volume),
+        str(expires_at),
+        "" if price is None else str(price),
+        "" if stop_loss is None else str(stop_loss),
+        "" if take_profit is None else str(take_profit),
+    ]
+    if norm_otype != "market" or expiration_utc is not None:
+        components.extend([norm_otype, "" if expiration_utc is None else str(expiration_utc)])
+    return components
+
+
 def generate_preview_token(
     cls,
     symbol: str,
@@ -133,17 +265,21 @@ def generate_preview_token(
     stop_loss: Optional[float] = None,
     take_profit: Optional[float] = None,
     is_live: bool = False,
+    order_type: str = "market",
+    expiration_utc: Optional[str] = None,
 ) -> str:
-    """Generate HMAC-SHA256 signature bound to full 7-tuple order parameters."""
-    components = [
+    """Generate HMAC-SHA256 signature bound to order parameters (including order_type & GTD expiration)."""
+    components = _build_token_components(
         symbol,
         action,
-        str(volume),
-        str(expires_at),
-        "" if price is None else str(price),
-        "" if stop_loss is None else str(stop_loss),
-        "" if take_profit is None else str(take_profit),
-    ]
+        volume,
+        expires_at,
+        price,
+        stop_loss,
+        take_profit,
+        order_type=order_type,
+        expiration_utc=expiration_utc,
+    )
     payload = ":".join(components).encode()
     key = cls._get_signing_key(is_live=is_live)
     return hmac.new(key, payload, hashlib.sha256).hexdigest()
@@ -160,24 +296,28 @@ def verify_preview_token(
     price: Optional[float] = None,
     stop_loss: Optional[float] = None,
     take_profit: Optional[float] = None,
+    order_type: str = "market",
+    expiration_utc: Optional[str] = None,
 ) -> bool:
-    """Verify validity, non-expiration, and full 7-tuple integrity of confirmation token."""
+    """Verify validity, non-expiration, and cryptographic parameter integrity of confirmation token."""
     if time.time() > expires_at:
         return False
     try:
         key = cls._get_signing_key(is_live=is_live)
+        components = _build_token_components(
+            symbol,
+            action,
+            volume,
+            expires_at,
+            price,
+            stop_loss,
+            take_profit,
+            order_type=order_type,
+            expiration_utc=expiration_utc,
+        )
     except ValueError:
         return False
 
-    components = [
-        symbol,
-        action,
-        str(volume),
-        str(expires_at),
-        "" if price is None else str(price),
-        "" if stop_loss is None else str(stop_loss),
-        "" if take_profit is None else str(take_profit),
-    ]
     expected_extended = hmac.new(key, ":".join(components).encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(token, expected_extended)
 
@@ -203,13 +343,16 @@ async def preview_manual_order(
     is_paper: bool = True,
     broker_adapter: Any = None,
     risk_gate: Any = None,
+    order_type: str = "market",
+    expiration_utc: Optional[str] = None,
+    exclude_order_id: Optional[str] = None,
 ) -> OrderPreviewResult:
     """
     Calculate margin requirements, Decimal risk/reward ratios, RiskGate check, and
     generate a signed preview confirmation token with a 60-second TTL.
     """
     sym = symbol.strip().upper().replace("/", "")
-    act = action.strip().upper()
+    norm_otype, act = normalize_manual_order_type(order_type, action, allow_wait=True)
     if not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
         raise ValueError(f"Invalid entry_price for {sym}: {entry_price}")
 
@@ -292,23 +435,61 @@ async def preview_manual_order(
     # Full RiskGate evaluation (never just is_trading_paused!)
     gate_allowed = False
     gate_reason = "RiskGate unavailable; orders rejected by default"
+    live_quote: Optional[dict[str, Any]] = None
+    if norm_otype != "market" and broker_adapter is not None:
+        quote_fn = getattr(broker_adapter, "get_current_price", None) or getattr(broker_adapter, "get_tick", None)
+        if callable(quote_fn):
+            try:
+                async with asyncio.timeout(3.0):
+                    raw_q = quote_fn(sym)
+                    q_res = await raw_q if inspect.isawaitable(raw_q) else raw_q
+                if isinstance(q_res, Mapping):
+                    live_quote = dict(q_res)
+            except Exception:
+                live_quote = None
+
+    exp_dt: Optional[datetime] = None
+    geom_err: Optional[str] = None
+    if norm_otype != "market":
+        exp_dt, geom_err = validate_pending_geometry(
+            order_type=norm_otype,
+            direction=act,
+            trigger_price=float(entry_price),
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            market_quote=live_quote,
+            expiration_utc=expiration_utc,
+        )
+    elif expiration_utc is not None:
+        exp_dt = parse_expiration_utc(expiration_utc)
+    canonical_exp = exp_dt.isoformat() if exp_dt is not None else expiration_utc
+
     if risk_gate is not None:
-        if stop_loss is None or stop_loss <= 0.0:
+        if geom_err is not None:
             gate_allowed = False
-            gate_reason = "Order requires a strictly positive stop_loss for risk protection."
+            gate_reason = geom_err
         else:
             try:
                 prop_dir = "BUY" if act == "BUY" else ("SELL" if act == "SELL" else "WAIT")
                 tp_val = 0.0 if (take_profit is None or take_profit <= 0.0) else float(take_profit)
+                p_meta: dict[str, Any] = {
+                    "source": "TradingService.preview_manual_order",
+                    "manual_operator": True,
+                    "order_type": norm_otype,
+                    "manual_pending": norm_otype != "market",
+                    "decision_source": "manual",
+                }
+                if exclude_order_id:
+                    p_meta["exclude_order_id"] = exclude_order_id
                 proposal = TradeProposal(
                     symbol=sym,
                     direction=prop_dir,
                     entry_price=float(entry_price),
-                    stop_loss=float(stop_loss),
+                    stop_loss=0.0 if (stop_loss is None or stop_loss <= 0.0) else float(stop_loss),
                     take_profit=tp_val,
                     lot_size=quant_vol,
                     allow_open_tp=(tp_val == 0.0),
-                    metadata={"source": "TradingService.preview_manual_order", "manual_operator": True},
+                    metadata=p_meta,
                 )
                 resolved_eq: Optional[float] = None
                 if is_paper:
@@ -358,6 +539,8 @@ async def preview_manual_order(
         stop_loss=stop_loss,
         take_profit=take_profit,
         is_live=not is_paper,
+        order_type=norm_otype,
+        expiration_utc=canonical_exp,
     )
 
     return OrderPreviewResult(
@@ -378,6 +561,8 @@ async def preview_manual_order(
         tp_distance_pips=tp_pips,
         risk_gate_allowed=gate_allowed,
         risk_gate_reason=gate_reason,
+        order_type=norm_otype,
+        expiration_utc=canonical_exp,
     )
 
 
