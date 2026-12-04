@@ -1,6 +1,4 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
 import { fmt } from '../../../lib/formatters';
 import type { TokenPerTurnCostResponse, TokenSummaryResponse } from '../../../types/openapi';
 import { Layers, DollarSign, Zap, Clock } from 'lucide-react';
@@ -23,161 +21,155 @@ export const TokenSummaryCardsRow: React.FC<TokenSummaryCardsRowProps> = ({
   budgetTier,
 }) => (
   <>
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-      <Card>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'var(--font-precision)' }}>Est. Total Cost ({hours}h)</div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-brass)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 600 }}>Est. Total Cost ({hours}h)</div>
+            <div className="tabular-nums" style={{ fontSize: '21px', fontWeight: 700, color: 'var(--color-warn)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
               ${(summary?.total_cost_usd || 0).toFixed(4)}
             </div>
           </div>
-          <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-brass)' }}>
-            <DollarSign size={18} />
-          </div>
+          <DollarSign size={16} color="var(--color-warn)" />
         </div>
-        <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
+        <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
           {fmt.num(summary?.total_calls || 0, 0)} total LLM calls
         </div>
-      </Card>
+      </div>
 
-      <Card>
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'var(--font-precision)' }}>Prompt Cache Hit Rate</div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: (summary?.cache_hit_rate_pct || 0) >= 70 ? 'var(--color-profit)' : 'var(--color-brass)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 600 }}>Prompt Cache Hit Rate</div>
+            <div className="tabular-nums" style={{ fontSize: '21px', fontWeight: 700, color: (summary?.cache_hit_rate_pct || 0) >= 70 ? 'var(--color-gain)' : 'var(--color-warn)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
               {(summary?.cache_hit_rate_pct || 0).toFixed(1)}%
             </div>
           </div>
-          <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-profit)' }}>
-            <Zap size={18} />
-          </div>
+          <Zap size={16} color="var(--color-gain)" />
         </div>
-        <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
+        <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
           {fmt.num(summary?.cached_tokens || 0, 0)} cached tokens
         </div>
-      </Card>
+      </div>
 
-      <Card>
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'var(--font-precision)' }}>Total Tokens ({hours}h)</div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 600 }}>Total Tokens ({hours}h)</div>
+            <div className="tabular-nums" style={{ fontSize: '21px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
               {fmt.num(summary?.total_tokens || 0, 0)}
             </div>
           </div>
-          <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink-muted)' }}>
-            <Layers size={18} />
-          </div>
+          <Layers size={16} color="var(--color-ink-muted)" />
         </div>
-        <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
+        <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
           Thinking: {fmt.num(summary?.thinking_tokens || 0, 0)} ({(summary?.thinking_pct_of_output || 0).toFixed(1)}% output)
         </div>
-      </Card>
+      </div>
 
-      <Card>
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'var(--font-precision)' }}>Avg Latency &amp; Health</div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 600 }}>Avg Latency &amp; Health</div>
+            <div className="tabular-nums" style={{ fontSize: '21px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
               {(summary?.avg_latency_ms || 0).toFixed(0)} ms
             </div>
           </div>
-          <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-brass)' }}>
-            <Clock size={18} />
-          </div>
+          <Clock size={16} color="var(--color-warn)" />
         </div>
-        <div style={{ display: 'flex', gap: '8px', fontSize: '12px', marginTop: '8px', alignItems: 'center', fontFamily: 'var(--font-precision)' }}>
-          <span style={{ color: 'var(--color-profit)' }}>✓ {summary?.success_count || 0}</span>
-          <span style={{ color: 'var(--color-brass)' }}>⤾ {summary?.fallback_count || 0} fb</span>
+        <div style={{ display: 'flex', gap: '8px', fontSize: '11.5px', marginTop: '6px', alignItems: 'center', fontFamily: 'var(--font-mono)' }}>
+          <span style={{ color: 'var(--color-gain)' }}>✓ {summary?.success_count || 0}</span>
+          <span style={{ color: 'var(--color-warn)' }}>⤾ {summary?.fallback_count || 0} fb</span>
           {(summary?.error_count || 0) > 0 && <span style={{ color: 'var(--color-loss)' }}>✗ {summary?.error_count} err</span>}
         </div>
-      </Card>
+      </div>
 
-      <Card>
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'var(--font-precision)' }}>Context Window Headroom</div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: contextTracker?.utilization_pct !== undefined && 100 - Number(contextTracker.utilization_pct) < 20 ? 'var(--color-loss)' : 'var(--color-profit)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 600 }}>Context Window Headroom</div>
+            <div className="tabular-nums" style={{ fontSize: '21px', fontWeight: 700, color: contextTracker?.utilization_pct !== undefined && 100 - Number(contextTracker.utilization_pct) < 20 ? 'var(--color-loss)' : 'var(--color-gain)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
               {contextTracker?.utilization_pct != null ? `${Math.max(0, 100 - Number(contextTracker.utilization_pct)).toFixed(1)}%` : '—'}
             </div>
           </div>
-          <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-profit)' }}>
-            <Layers size={18} />
-          </div>
+          <Layers size={16} color="var(--color-gain)" />
         </div>
         <div style={{ marginTop: '8px' }}>
-          <div style={{ height: '6px', width: '100%', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
+          <div style={{ height: '6px', width: '100%', background: 'var(--color-well)', border: '1px solid var(--color-rule-soft)', borderRadius: '999px', overflow: 'hidden' }}>
             <div
               style={{
                 width: contextTracker?.utilization_pct != null ? `${Math.min(100, Math.max(0, 100 - Number(contextTracker.utilization_pct)))}%` : '0%',
                 height: '100%',
-                background: contextTracker?.utilization_pct != null && 100 - Number(contextTracker.utilization_pct) < 20 ? 'var(--color-loss)' : 'var(--color-profit)',
+                background: contextTracker?.utilization_pct != null && 100 - Number(contextTracker.utilization_pct) < 20 ? 'var(--color-loss)' : 'var(--color-gain)',
               }}
             />
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
+          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
             {contextTracker ? `${fmt.num(Number(contextTracker.used_tokens ?? 0), 0)} / ${fmt.num(Number(contextTracker.max_context_window ?? 0), 0)} tok (${String(contextTracker.model || 'active')})` : 'UNVERIFIED — telemetry offline'}
           </div>
         </div>
-      </Card>
+      </div>
 
-      <Card>
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'var(--font-precision)' }}>Avg Turn Cost ({hours}h)</div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 600 }}>Avg Turn Cost ({hours}h)</div>
+            <div className="tabular-nums" style={{ fontSize: '21px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
               ${(turnCost?.avg_cost_per_turn_usd || 0).toFixed(4)}
             </div>
           </div>
-          <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-brass)' }}>
-            <DollarSign size={18} />
-          </div>
+          <DollarSign size={16} color="var(--color-warn)" />
         </div>
-        <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
+        <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
           {fmt.num(turnCost?.total_turns || 0, 0)} turns across {fmt.num(turnCost?.cycle_count || 0, 0)} cycles
         </div>
-      </Card>
+      </div>
     </div>
 
-    <div className="ledger-card" style={{ padding: '16px 20px', background: 'var(--color-surface-card)', borderRadius: '2px', border: '1px solid var(--color-border)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+    <div className="ws-surface">
+      <div className="ws-section-head">
         <div>
-          <div style={{ fontSize: '13px', fontWeight: 'bold', textTransform: 'uppercase', fontFamily: 'var(--font-precision)' }}>Subsystem Quota Budgets &amp; Dynamic Degradation</div>
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '2px' }}>Enforced token allocation thresholds across agent execution stages.</div>
+          <span className="ws-section-title">Subsystem Quota Budgets &amp; Dynamic Degradation</span>
+          <div className="ws-section-sub">Enforced token allocation thresholds across agent execution stages.</div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-muted)' }}>DEGRADATION TIER:</span>
-          <Badge variant={budgetTier === 'NORMAL' ? 'profit' : budgetTier === 'DEGRADED' ? 'loss' : 'warn'}>{budgetTier}</Badge>
+        <div className="ws-toolbar-group">
+          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>DEGRADATION TIER:</span>
+          <span className={`ws-pill ${budgetTier === 'NORMAL' ? 'ws-pill--gain' : budgetTier === 'DEGRADED' ? 'ws-pill--loss' : 'ws-pill--warn'}`}>
+            {budgetTier}
+          </span>
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
-        {[
-          { name: 'Stage 1 Macro', targetPct: 20, key: 'stage1' },
-          { name: 'Stage 2 Asset Analysis', targetPct: 45, key: 'stage2' },
-          { name: 'Debate Arbitration', targetPct: 15, key: 'debate' },
-          { name: 'Schedulers & Guardians', targetPct: 10, key: 'scheduler' },
-          { name: 'Reserve / Buffer', targetPct: 10, key: 'reserve' },
-        ].map((quota) => {
-          const subMatch = subsystems.find((s) => s.subsystem.toLowerCase().includes(quota.key));
-          const actualPct = subMatch ? subMatch.pct_tokens : 0;
-          const isOver = actualPct > quota.targetPct;
-          return (
-            <div key={quota.key} style={{ padding: '10px 12px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 'bold' }}>
-                <span>{quota.name}</span>
-                <span style={{ color: isOver ? 'var(--color-loss)' : 'var(--color-profit)' }}>{actualPct}% / {quota.targetPct}%</span>
+      <div className="ws-section-body">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+          {[
+            { name: 'Stage 1 Macro', targetPct: 20, key: 'stage1' },
+            { name: 'Stage 2 Asset Analysis', targetPct: 45, key: 'stage2' },
+            { name: 'Debate Arbitration', targetPct: 15, key: 'debate' },
+            { name: 'Schedulers & Guardians', targetPct: 10, key: 'scheduler' },
+            { name: 'Reserve / Buffer', targetPct: 10, key: 'reserve' },
+          ].map((quota) => {
+            const subMatch = subsystems.find((s) => s.subsystem.toLowerCase().includes(quota.key));
+            const actualPct = subMatch ? subMatch.pct_tokens : 0;
+            const isOver = actualPct > quota.targetPct;
+            return (
+              <div key={quota.key} className="ws-mini-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700, gap: '6px' }}>
+                  <span>{quota.name}</span>
+                  <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: isOver ? 'var(--color-loss)' : 'var(--color-gain)' }}>
+                    {actualPct}% / {quota.targetPct}%
+                  </span>
+                </div>
+                <div style={{ height: '5px', width: '100%', background: 'var(--color-canvas)', borderRadius: '999px', overflow: 'hidden', marginTop: '8px' }}>
+                  <div style={{ height: '100%', width: `${Math.min(100, (actualPct / quota.targetPct) * 100)}%`, background: isOver ? 'var(--color-loss)' : 'var(--color-warn)' }} />
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '5px' }}>
+                  {isOver ? `⚠ Exceeds budget by +${(actualPct - quota.targetPct).toFixed(1)}%` : `✓ Within ${quota.targetPct}% quota limit`}
+                </div>
               </div>
-              <div style={{ height: '5px', width: '100%', background: 'var(--color-paper-dark)', borderRadius: '2px', overflow: 'hidden', marginTop: '8px' }}>
-                <div style={{ height: '100%', width: `${Math.min(100, (actualPct / quota.targetPct) * 100)}%`, background: isOver ? 'var(--color-loss)' : 'var(--color-brass)' }} />
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px' }}>
-                {isOver ? `⚠ Exceeds budget by +${(actualPct - quota.targetPct).toFixed(1)}%` : `✓ Within ${quota.targetPct}% quota limit`}
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </div>
   </>

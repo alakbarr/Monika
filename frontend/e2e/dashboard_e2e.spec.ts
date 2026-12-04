@@ -408,7 +408,6 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
     const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
     await dockNav.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByText(/VI\. SETTINGS & MASKED CREDENTIAL VAULT/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/ROLE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
 
     // Tab 1: Trade & Risk (Restricted Asset add/remove & Spread Multiplier UI)
@@ -419,7 +418,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await page.getByLabel('Unrestrict USDJPY').click();
 
     // Tab 2: App (Audio toggle, Safe-Mode downgrade keeping Emergency Halt enabled, Elevate with Admin token)
-    await page.getByRole('tab', { name: 'App' }).click();
+    await subNav.getByRole('button', { name: 'App', exact: true }).click();
     await expect(page.getByText(/TACTILE AUDIO ENGINE/i)).toBeVisible();
     await page.getByRole('button', { name: /^(ACTIVE|MUTED)$/i }).click();
 
@@ -433,20 +432,20 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(page.getByText(/EFFECTIVE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
 
     // Tab 3: LLM
-    await page.getByRole('tab', { name: 'LLM' }).click();
+    await subNav.getByRole('button', { name: 'LLM', exact: true }).click();
     await expect(page.getByText(/AGENT TASK ROLE ROUTING BY GROUP/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/CUSTOM MODEL CATALOG & LIVE PROBE/i)).toBeVisible();
 
     // Tab 4: Budget
-    await page.getByRole('tab', { name: 'Budget' }).click();
+    await subNav.getByRole('button', { name: 'Budget', exact: true }).click();
     await expect(page.getByText(/LLM BUDGET CIRCUIT BREAKER & RATE LIMITERS/i)).toBeVisible({ timeout: 10_000 });
 
     // Tab 5: Plugins & MCP
-    await page.getByRole('tab', { name: 'Plugins & MCP' }).click();
+    await subNav.getByRole('button', { name: 'Plugins & MCP', exact: true }).click();
     await expect(page.getByText(/MCP CLIENT SERVERS & INBOUND SSE SERVER/i)).toBeVisible({ timeout: 10_000 });
 
     // Tab 6: Credential
-    await page.getByRole('tab', { name: 'Credential' }).click();
+    await subNav.getByRole('button', { name: 'Credential', exact: true }).click();
     await expect(page.getByText(/MASKED ENV CREDENTIAL VAULT/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/PLAYWRIGHT COOKIE SESSIONS/i)).toBeVisible();
 

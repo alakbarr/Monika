@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SettingsWorkspace } from '../panels/SettingsWorkspace';
 import { TradeRiskSettingsTab } from '../panels/settings/TradeRiskSettingsTab';
 import { LlmSettingsTab } from '../panels/settings/LlmSettingsTab';
-import { SymbolsConfigSection } from '../panels/config/SymbolsLlmPaperRawSections';
+import { ConfigDiffModal } from '../panels/config/ConfigDiffModal';
+import { PaperConfigSection, RawConfigSection, SymbolsConfigSection } from '../panels/config/SymbolsLlmPaperRawSections';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { api } from '../../lib/api';
 import { sounds } from '../../lib/soundEffects';
@@ -331,7 +332,9 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     await screen.findByText(/ROLE: ADMIN/i);
 
     // Tab 2: App (Theme, Timezone, SoundEngine, Auth Modal trigger, Safe Mode Downgrade & Elevate)
-    fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_app');
+    });
     fireEvent.click(screen.getByRole('button', { name: /CONFIGURE API KEY/i }));
     expect(onOpenAuthModal).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'GRAPHITE DARK' }));
@@ -361,7 +364,9 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     expect(await screen.findByText('Admin session restored.')).toBeInTheDocument();
 
     // Tab 3: LLM
-    fireEvent.click(screen.getByRole('tab', { name: 'LLM' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_llm');
+    });
     expect(await screen.findByText(/AGENT TASK ROLE ROUTING BY GROUP/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Primary model for chat_fast'), { target: { value: 'gpt-6' } });
     fireEvent.change(screen.getByLabelText('Fallback 1 for chat_fast'), { target: { value: 'gpt-6' } });
@@ -386,7 +391,9 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     fireEvent.click(screen.getByLabelText('Delete model gpt-6'));
 
     // Tab 4: Budget
-    fireEvent.click(screen.getByRole('tab', { name: 'Budget' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_budget');
+    });
     expect(await screen.findByText(/LLM BUDGET CIRCUIT BREAKER/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('gemini max concurrent'), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: /SAVE BUDGET & LIMITS/i }));
@@ -395,7 +402,9 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     expect(await screen.findByText('Cleared pause')).toBeInTheDocument();
 
     // Tab 5: Plugins & MCP
-    fireEvent.click(screen.getByRole('tab', { name: 'Plugins & MCP' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_plugins_mcp');
+    });
     expect(await screen.findByText(/sqlite_srv/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'TEST' }));
     expect(await screen.findByText(/1 tools: q/i)).toBeInTheDocument();
@@ -407,7 +416,9 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     fireEvent.click(screen.getByLabelText('Delete MCP sqlite_srv'));
 
     // Tab 6: Credential Vault
-    fireEvent.click(screen.getByRole('tab', { name: 'Credential' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_credential');
+    });
     expect(await screen.findByText(/MASKED ENV CREDENTIAL VAULT/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Secret value for GEMINI_API_KEY'), { target: { value: 'AIzaUpdatedSecret' } });
     fireEvent.click(screen.getByRole('button', { name: 'SAVE UPDATED CREDENTIALS' }));
@@ -439,10 +450,14 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     render(<SettingsWorkspace initialTab="settings_budget" />);
     expect(screen.getByText(/Budget & Rate-Limiter editing requires Admin privileges/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Plugins & MCP' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_plugins_mcp');
+    });
     expect(screen.getByText(/MCP Client Server management requires Admin role/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Credential' }));
+    act(() => {
+      useDashboardStore.getState().setActiveTab('settings_credential');
+    });
     expect(screen.getByText(/Credential & Cookie Vault is restricted to authenticated Admin sessions/i)).toBeInTheDocument();
   });
 
@@ -873,4 +888,173 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     expect(await screen.findByText('Uploaded tw2.json.')).toBeInTheDocument();
     vCred2.unmount();
   }, 20_000);
+
+  it('covers WS6 regressions: typo fix, Raw YAML viewer subtitle, Diff modal backdrop/scroll, 24+ model search/cap, >6 budget providers collapse, MCP & Vault search/empty/quarantine catches', async () => {
+    // 1. AppPreferencesTab typo fix
+    const appRender = render(<SettingsWorkspace initialTab="settings_app" />);
+    expect(screen.getByText('SAFE-MODE DOWNGRADE-ONLY RBAC GOVERNANCE')).toBeInTheDocument();
+    expect(screen.queryByText(/DOWNGADE/)).not.toBeInTheDocument();
+    appRender.unmount();
+
+    // 2. RawConfigSection read-only YAML subtitle & ConfigDiffModal backdrop + scroll invariants
+    const diffCloseSpy = vi.fn();
+    const { rerender: rerenderDiff, unmount: unmountDiff } = render(
+      <div>
+        <RawConfigSection isAdmin={false} rawViewMode="yaml" setRawViewMode={vi.fn()} rawYaml="a: 1" schema={null} />
+        <PaperConfigSection isAdmin={false} getFieldValue={(_p, fb) => fb} updateField={vi.fn()} onRequestDisablePaper={vi.fn()} />
+        <ConfigDiffModal
+          isOpen={true}
+          onClose={diffCloseSpy}
+          onConfirm={vi.fn()}
+          saving={false}
+          diffItems={[{ path: 'trading.risk.max_positions', oldVal: 5, newVal: 10 }]}
+          targetConfig={{ trading: {} }}
+        />
+      </div>
+    );
+    expect(screen.getByText('Direct read-only inspection of the active configuration file.')).toBeInTheDocument();
+    const diffScroll = screen.getByTestId('config-diff-scroll-body');
+    expect(diffScroll.style.overflowY).toBe('auto');
+    expect(diffScroll.style.minHeight).toBe('0');
+    fireEvent.click(diffScroll);
+    expect(diffCloseSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(diffCloseSpy).toHaveBeenCalledTimes(1);
+
+    rerenderDiff(
+      <ConfigDiffModal
+        isOpen={true}
+        onClose={diffCloseSpy}
+        onConfirm={vi.fn()}
+        saving={true}
+        diffItems={[]}
+        targetConfig={{}}
+      />
+    );
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(diffCloseSpy).toHaveBeenCalledTimes(1);
+    unmountDiff();
+
+    // 3. LlmSettingsTab >24 model cap, Show All / Show Less, provider/search filter, role search
+    const manyModels = Array.from({ length: 28 }, (_, i) => ({
+      model_id: `model-${String(i + 1).padStart(2, '0')}`,
+      provider: i === 0 ? undefined : i % 2 === 0 ? 'openai' : 'anthropic',
+      in_use_by: [],
+    }));
+    vi.spyOn(api, 'configModels').mockResolvedValue({
+      providers: ['openai', 'anthropic'],
+      models: manyModels,
+    } as never);
+    vi.spyOn(api, 'agentsHierarchy').mockResolvedValue({
+      groups: [
+        {
+          group_id: 'macro',
+          label: 'Macro Group',
+          lead: { role: 'stage1_fundamental', primary_model: 'model-01' },
+          subagents: [{ role: 'stage1_escalation', primary_model: 'model-02' }],
+        },
+      ],
+    } as never);
+
+    const llmReg = render(<LlmSettingsTab />);
+    expect(await screen.findByText('Showing 24 of 28 models')).toBeInTheDocument();
+    expect(screen.queryByTitle('model-28')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show All (28)' }));
+    expect(screen.getByTitle('model-28')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show Less (24)' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Search catalog models'), { target: { value: 'model-28' } });
+    expect(screen.getByTitle('model-28')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter catalog provider'), { target: { value: 'openai' } });
+    expect(screen.getByText('No catalog models match the current filter.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search catalog models'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Filter catalog provider'), { target: { value: 'all' } });
+
+    const roleSearch = screen.getByLabelText('Filter routing roles');
+    fireEvent.change(roleSearch, { target: { value: 'escalation' } });
+    expect(screen.getByText('stage1_escalation')).toBeInTheDocument();
+    expect(screen.queryByText('stage1_fundamental')).not.toBeInTheDocument();
+    fireEvent.change(roleSearch, { target: { value: 'nonexistent-role-xyz' } });
+    expect(screen.queryByText('Macro Group')).not.toBeInTheDocument();
+    llmReg.unmount();
+
+    // 4. BudgetSettingsTab >6 providers default collapse & expand + quota warn/loss tones
+    vi.spyOn(api, 'tokensSummary').mockResolvedValue({ total_tokens: 0, estimated_cost_usd: 0, error_count: 0 } as never);
+    vi.spyOn(api, 'tokensRoles').mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api, 'tokensSubsystems').mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api, 'tokensSymbols').mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api, 'tokensRecent').mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api, 'tokenContextTracker').mockResolvedValue({} as never);
+    vi.spyOn(api, 'tokenPerTurnCost').mockResolvedValue({ cycles: [] } as never);
+    vi.spyOn(api, 'budgetAndLimits').mockResolvedValue({
+      enforce: true,
+      daily_budget_usd: 3,
+      weekly_budget_usd: 18,
+      monthly_budget_usd: 60,
+      daily_token_budget: 0,
+      provider_rate_limits: {
+        p1: { max_concurrent_per_key: 2 },
+        p2: { max_concurrent_per_key: 2 },
+        p3: { max_concurrent_per_key: 2 },
+        p4: { max_concurrent_per_key: 2 },
+        p5: { max_concurrent_per_key: 2 },
+        p6: { max_concurrent_per_key: 2 },
+        p7: { max_concurrent_per_key: 2 },
+      },
+    } as never);
+
+    act(() => {
+      useDashboardStore.setState({
+        llmQuota: {
+          slots: {
+            slot_zero: { remaining: 0, max_rpd: 100 },
+            slot_low: { remaining: 5, max_rpd: 100 },
+          },
+        } as never,
+      });
+    });
+
+    const budReg = render(<SettingsWorkspace initialTab="settings_budget" />);
+    const toggleProvBtn = await screen.findByRole('button', { name: /Provider Concurrency Limits \(7\)/i });
+    expect(toggleProvBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByLabelText('p7 max concurrent')).not.toBeInTheDocument();
+    fireEvent.click(toggleProvBtn);
+    expect(toggleProvBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('p7 max concurrent')).toBeInTheDocument();
+    expect(screen.getByText('slot_zero: 0/100 RPD').className).toContain('ws-pill--loss');
+    expect(screen.getByText('slot_low: 5/100 RPD').className).toContain('ws-pill--warn');
+    budReg.unmount();
+
+    // 5. PluginsMcpSettingsTab empty MCP servers + CredentialVaultTab env search, empty cookies, CLEAR QUARANTINE ok & error catches
+    vi.spyOn(api, 'mcpClients').mockResolvedValue({ servers: [] } as never);
+    vi.spyOn(api, 'mcpTools').mockResolvedValue({ tools: [], count: 0 } as never);
+    vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [] } as never);
+    vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ catalog: [] } as never);
+    const mcpReg = render(<SettingsWorkspace initialTab="settings_plugins_mcp" />);
+    expect(await screen.findByText('No MCP client servers configured yet.')).toBeInTheDocument();
+    mcpReg.unmount();
+
+    vi.spyOn(api, 'credentialEnvs').mockResolvedValue({
+      items: [{ key: 'OPENAI_API_KEY', category: 'llm', is_set: false, source: 'unset', masked_preview: '' }],
+    } as never);
+    vi.spyOn(api, 'cookieSessions').mockResolvedValue({ twitter_health: { status: 'healthy' }, sessions: [] } as never);
+    vi.spyOn(api, 'clearTwitterQuarantine')
+      .mockResolvedValueOnce({ status: 'success' } as never)
+      .mockRejectedValueOnce(new Error('Quarantine unlock denied'))
+      .mockRejectedValueOnce('raw quarantine err');
+
+    const credReg = render(<SettingsWorkspace initialTab="settings_credential" />);
+    expect(await screen.findByText('No Playwright browser cookie sessions stored yet.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search credential keys'), { target: { value: 'NONEXISTENT' } });
+    expect(screen.getByText('No credential keys match the selected category or search filter.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'CLEAR QUARANTINE' }));
+    expect(await screen.findByText('Twitter quarantine cleared.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'CLEAR QUARANTINE' }));
+    expect(await screen.findByText('Quarantine unlock denied')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'CLEAR QUARANTINE' }));
+    expect(await screen.findByText('Failed clearing Twitter quarantine.')).toBeInTheDocument();
+    credReg.unmount();
+  });
 });

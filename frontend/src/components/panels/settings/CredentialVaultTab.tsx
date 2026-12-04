@@ -1,7 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { TypewriterButton } from '../../ui/TypewriterButton';
 import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import type { CookieSessionItem, CredentialEnvItem } from '../../../types/openapi';
@@ -12,6 +9,7 @@ export const CredentialVaultTab: React.FC = () => {
   const [envItems, setEnvItems] = useState<CredentialEnvItem[]>([]);
   const [envEdits, setEnvEdits] = useState<Record<string, string>>({});
   const [catFilter, setCatFilter] = useState('all');
+  const [envSearch, setEnvSearch] = useState('');
   const [sessions, setSessions] = useState<CookieSessionItem[]>([]);
   const [twHealth, setTwHealth] = useState<Record<string, unknown>>({});
   const [cookieForm, setCookieForm] = useState({
@@ -39,11 +37,11 @@ export const CredentialVaultTab: React.FC = () => {
 
   if (!isAdmin) {
     return (
-      <Card>
-        <div style={{ fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+      <div className="ws-surface">
+        <div className="ws-section-body" style={{ fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
           Credential &amp; Cookie Vault is restricted to authenticated Admin sessions (blocked during Operator/Viewer Safe Mode).
         </div>
-      </Card>
+      </div>
     );
   }
 
@@ -94,24 +92,66 @@ export const CredentialVaultTab: React.FC = () => {
     }
   };
 
-  const visibleEnvs = envItems.filter((item) => catFilter === 'all' || item.category === catFilter);
+  const handleClearQuarantine = async () => {
+    setFeedback(null);
+    try {
+      const res = await api.clearTwitterQuarantine();
+      setFeedback({ type: 'ok', msg: res.message || 'Twitter quarantine cleared.' });
+      await loadVault();
+    } catch (err) {
+      setFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Failed clearing Twitter quarantine.' });
+    }
+  };
+
+  const normalizedEnvSearch = envSearch.trim().toLowerCase();
+  const visibleEnvs = envItems.filter((item) => {
+    const matchesCat = catFilter === 'all' || item.category === catFilter;
+    const matchesQuery = !normalizedEnvSearch || item.key.toLowerCase().includes(normalizedEnvSearch);
+    return matchesCat && matchesQuery;
+  });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {feedback && (
-        <div role="status" style={{ padding: '10px 14px', border: `1px solid ${feedback.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`, fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+        <div
+          role="status"
+          style={{
+            padding: '10px 14px',
+            borderRadius: '10px',
+            border: `1px solid ${feedback.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            background: feedback.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            color: feedback.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: '12px',
+          }}
+        >
           {feedback.msg}
         </div>
       )}
 
-      <Card
-        header={
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>
-              <KeyRound size={15} color="var(--color-brass)" />
-              <span>MASKED ENV CREDENTIAL VAULT (.ENV)</span>
-            </div>
-            <select aria-label="Filter credential category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <KeyRound size={14} color="var(--color-warn)" />
+            <span className="ws-section-title">MASKED ENV CREDENTIAL VAULT (.ENV)</span>
+          </div>
+          <div className="ws-toolbar-group">
+            <input
+              type="search"
+              aria-label="Search credential keys"
+              placeholder="Filter keys..."
+              value={envSearch}
+              onChange={(e) => setEnvSearch(e.target.value)}
+              className="ws-field-control"
+              style={{ width: '165px', fontFamily: 'var(--font-mono)' }}
+            />
+            <select
+              aria-label="Filter credential category"
+              value={catFilter}
+              onChange={(e) => setCatFilter(e.target.value)}
+              className="ws-field-control"
+              style={{ fontFamily: 'var(--font-mono)' }}
+            >
               <option value="all">ALL CATEGORIES</option>
               <option value="llm">LLM</option>
               <option value="broker">BROKER</option>
@@ -120,66 +160,86 @@ export const CredentialVaultTab: React.FC = () => {
               <option value="social_workspace">SOCIAL &amp; WORKSPACE</option>
             </select>
           </div>
-        }
-      >
-        <form onSubmit={handleSaveEnvs} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '8px' }}>
-            {visibleEnvs.map((item) => (
-              <div key={item.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', padding: '8px 10px', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700 }}>{item.key}</div>
-                  <div style={{ fontSize: '10px', color: 'var(--color-ink-muted)' }}>
-                    {item.category} · {item.is_set ? `SET (${item.masked_preview})` : 'UNSET'}
-                  </div>
-                </div>
-                <input
-                  aria-label={`Secret value for ${item.key}`}
-                  type="password"
-                  placeholder={item.is_set ? item.masked_preview || '********' : 'Enter value'}
-                  value={envEdits[item.key] || ''}
-                  onChange={(e) => setEnvEdits({ ...envEdits, [item.key]: e.target.value })}
-                  style={{ width: '130px', padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}
-                />
-                {item.is_set && (
-                  <button type="button" aria-label={`Clear ${item.key}`} onClick={() => handleDeleteEnv(item.key)} style={{ background: 'transparent', border: '1px solid var(--color-rule)', color: 'var(--color-loss)', cursor: 'pointer', padding: '4px 6px' }}>
-                    <Trash2 size={11} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <div>
-            <TypewriterButton type="submit" size="sm" variant="primary">SAVE UPDATED CREDENTIALS</TypewriterButton>
-          </div>
-        </form>
-      </Card>
+        </div>
 
-      <Card
-        header={
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>
-              <Cookie size={15} color="var(--color-brass)" />
-              <span>PLAYWRIGHT COOKIE SESSIONS (TWITTER / TRADINGVIEW)</span>
+        <div className="ws-section-body">
+          <form onSubmit={handleSaveEnvs} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {visibleEnvs.length === 0 ? (
+              <div style={{ padding: '16px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>
+                No credential keys match the selected category or search filter.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '8px' }}>
+                {visibleEnvs.map((item) => (
+                  <div
+                    key={item.key}
+                    className="ws-mini-card"
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '8px 10px' }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', fontWeight: 700, color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.key}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                        {item.category} · {item.is_set ? `SET (${item.masked_preview})` : 'UNSET'}
+                      </div>
+                    </div>
+                    <input
+                      aria-label={`Secret value for ${item.key}`}
+                      type="password"
+                      placeholder={item.is_set ? item.masked_preview || '********' : 'Enter value'}
+                      value={envEdits[item.key] || ''}
+                      onChange={(e) => setEnvEdits({ ...envEdits, [item.key]: e.target.value })}
+                      className="ws-field-control"
+                      style={{ width: '132px', background: 'var(--color-canvas)', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}
+                    />
+                    {item.is_set && (
+                      <button
+                        type="button"
+                        aria-label={`Clear ${item.key}`}
+                        onClick={() => handleDeleteEnv(item.key)}
+                        className="ws-icon-btn"
+                        style={{ color: 'var(--color-loss)' }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <button type="submit" className="ws-btn-primary">SAVE UPDATED CREDENTIALS</button>
             </div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <Badge variant={twHealth.status === 'healthy' ? 'profit' : 'warn'}>
-                X/TWITTER: {String(twHealth.status || 'unknown').toUpperCase()}
-              </Badge>
-              <TypewriterButton size="sm" onClick={() => api.clearTwitterQuarantine().then(() => loadVault())}>
-                CLEAR QUARANTINE
-              </TypewriterButton>
-            </div>
+          </form>
+        </div>
+      </div>
+
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Cookie size={14} color="var(--color-warn)" />
+            <span className="ws-section-title">PLAYWRIGHT COOKIE SESSIONS (TWITTER / TRADINGVIEW)</span>
           </div>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="ws-toolbar-group">
+            <span className={`ws-pill ${twHealth.status === 'healthy' ? 'ws-pill--gain' : 'ws-pill--warn'}`} style={{ fontFamily: 'var(--font-mono)' }}>
+              X/TWITTER: {String(twHealth.status || 'unknown').toUpperCase()}
+            </span>
+            <button type="button" className="ws-btn-subtle" onClick={handleClearQuarantine}>
+              CLEAR QUARANTINE
+            </button>
+          </div>
+        </div>
+
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <form onSubmit={handleUploadCookie} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
                 aria-label="Cookie platform"
                 value={cookieForm.platform}
                 onChange={(e) => setCookieForm({ ...cookieForm, platform: e.target.value as 'twitter' | 'tradingview' })}
-                style={{ padding: '6px 8px', fontSize: '12px' }}
+                className="ws-field-control"
               >
                 <option value="twitter">Twitter / X</option>
                 <option value="tradingview">TradingView</option>
@@ -190,10 +250,11 @@ export const CredentialVaultTab: React.FC = () => {
                   placeholder="Account slug (e.g. primary)"
                   value={cookieForm.name}
                   onChange={(e) => setCookieForm({ ...cookieForm, name: e.target.value })}
-                  style={{ padding: '6px 8px', fontSize: '12px' }}
+                  className="ws-field-control"
+                  style={{ width: '190px', fontFamily: 'var(--font-mono)' }}
                 />
               )}
-              <TypewriterButton type="submit" size="sm" variant="primary">STORE COOKIE SESSION</TypewriterButton>
+              <button type="submit" className="ws-btn-primary">STORE COOKIE SESSION</button>
             </div>
             <textarea
               aria-label="Cookies JSON payload"
@@ -201,46 +262,59 @@ export const CredentialVaultTab: React.FC = () => {
               placeholder='Paste JSON cookies array or {"auth_token":"...","ct0":"..."}'
               value={cookieForm.cookiesText}
               onChange={(e) => setCookieForm({ ...cookieForm, cookiesText: e.target.value })}
-              style={{ width: '100%', padding: '8px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}
+              className="ws-field-control ws-field-control--full"
+              style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}
             />
           </form>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {sessions.map((s) => (
-              <div key={s.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                <div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>{s.name} ({s.platform})</div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                    {s.cookie_count ?? 0} cookies · {(s.domains || []).join(', ') || 'no domains'} · {s.quarantined ? 'QUARANTINED' : 'ACTIVE'}
+          {sessions.length === 0 ? (
+            <div style={{ padding: '14px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)', borderTop: '1px solid var(--color-rule-soft)' }}>
+              No Playwright browser cookie sessions stored yet.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {sessions.map((s) => (
+                <div
+                  key={s.name}
+                  className="ws-mini-card"
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', gap: '8px' }}
+                >
+                  <div>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)' }}>{s.name} ({s.platform})</div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                      {s.cookie_count ?? 0} cookies · {(s.domains || []).join(', ') || 'no domains'} · {s.quarantined ? 'QUARANTINED' : 'ACTIVE'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="ws-btn-subtle"
+                      onClick={async () => {
+                        const res = await api.testCookieSession(s.name);
+                        setFeedback({ type: res.ok ? 'ok' : 'err', msg: res.message || s.name });
+                      }}
+                    >
+                      <Zap size={11} /> TEST
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete cookie ${s.name}`}
+                      onClick={async () => {
+                        await api.deleteCookieSession(s.name);
+                        await loadVault();
+                      }}
+                      className="ws-icon-btn"
+                      style={{ color: 'var(--color-loss)' }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <TypewriterButton
-                    size="sm"
-                    onClick={async () => {
-                      const res = await api.testCookieSession(s.name);
-                      setFeedback({ type: res.ok ? 'ok' : 'err', msg: res.message || s.name });
-                    }}
-                  >
-                    <Zap size={11} /> TEST
-                  </TypewriterButton>
-                  <button
-                    type="button"
-                    aria-label={`Delete cookie ${s.name}`}
-                    onClick={async () => {
-                      await api.deleteCookieSession(s.name);
-                      await loadVault();
-                    }}
-                    style={{ background: 'transparent', border: '1px solid var(--color-rule)', color: 'var(--color-loss)', cursor: 'pointer', padding: '4px 6px' }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

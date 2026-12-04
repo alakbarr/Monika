@@ -1,6 +1,4 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
 import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../../types/openapi';
 
 interface StrategyProfileGovernanceCardProps {
@@ -72,51 +70,30 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
   };
 
   return (
-    <Card className="ledger-card" padding="16px">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '10px',
-          marginBottom: '12px',
-        }}
-      >
+    <div className="ws-surface">
+      <div className="ws-section-head">
         <div>
-          <div
-            style={{
-              fontSize: '11px',
-              fontFamily: 'var(--font-mono)',
-              color: 'var(--color-brass)',
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em',
-            }}
-          >
-            QUANT STRATEGY PROFILE GOVERNANCE
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '2px' }}>
+          <span className="ws-section-title">QUANT STRATEGY PROFILE GOVERNANCE</span>
+          <div className="ws-section-sub">
             Select a calibrated multi-asset profile or individual strategies. Changes stage into Diff Preview without altering Paper/Live state.
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Badge variant={paperEnabled ? 'neutral' : 'loss'} size="sm">
+        <div className="ws-toolbar-group">
+          <span
+            className={`ws-pill ${paperEnabled ? '' : 'ws-pill--loss'}`}
+            style={{ fontFamily: 'var(--font-mono)' }}
+          >
             {paperEnabled ? 'MODE: PAPER SAFE' : 'MODE: LIVE BROKER'}
-          </Badge>
+          </span>
           <select
             aria-label="Decision Mode"
             disabled={!isAdmin}
             value={currentMode}
             onChange={(e) => updateField(['trading', 'decision_mode'], e.target.value)}
+            className="ws-field-control"
             style={{
-              padding: '4px 10px',
-              borderRadius: '2px',
-              border: '1px solid var(--color-border)',
-              background: 'var(--color-surface)',
-              color: 'var(--color-ink)',
               fontFamily: 'var(--font-mono)',
-              fontSize: '11px',
+              fontSize: '11.5px',
               cursor: isAdmin ? 'pointer' : 'not-allowed',
             }}
           >
@@ -127,76 +104,75 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
         </div>
       </div>
 
-      {profilesInfo?.profiles && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginBottom: '12px' }}>
-          {profilesInfo.profiles.map((prof) => {
-            const selected = currentProfile === prof.profile_id;
-            const isRec =
-              prof.profile_id === 'hybrid_macro_council' ||
-              prof.profile_id === 'hybrid_optimal' ||
-              prof.profile_id === 'profile_b_optimal';
+      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        {profilesInfo?.profiles && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
+            {profilesInfo.profiles.map((prof) => {
+              const selected = currentProfile === prof.profile_id;
+              const isRec =
+                prof.profile_id === 'hybrid_macro_council' ||
+                prof.profile_id === 'hybrid_optimal' ||
+                prof.profile_id === 'profile_b_optimal';
+              return (
+                <button
+                  key={prof.profile_id}
+                  type="button"
+                  disabled={!isAdmin}
+                  onClick={() => stageProfile(prof)}
+                  className={`ws-mini-card ${selected ? 'ws-mini-card--active' : ''}`}
+                  style={{
+                    textAlign: 'left',
+                    cursor: isAdmin ? 'pointer' : 'not-allowed',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
+                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-ink)' }}>{prof.short_name}</span>
+                    {isRec && (
+                      <span className="ws-pill ws-pill--gain">
+                        Recommended
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', lineHeight: 1.45 }}>
+                    {prof.expected_trades_per_year}/yr · WR {prof.expected_win_rate_pct} · {prof.expected_cagr_pct} CAGR · DD {prof.expected_max_dd_pct}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '12px' }}>
+          {CORE_STRATEGIES.map((st) => {
+            const enabled = Boolean(
+              getFieldValue(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], currentMode !== 'ai_only'),
+            );
             return (
-              <button
-                key={prof.profile_id}
-                type="button"
-                disabled={!isAdmin}
-                onClick={() => stageProfile(prof)}
+              <label
+                key={st.id}
+                className="ws-switch"
                 style={{
-                  textAlign: 'left',
-                  padding: '12px',
-                  borderRadius: '2px',
-                  background: selected ? 'var(--color-surface-card)' : 'var(--color-surface)',
-                  border: `1px solid ${selected ? 'var(--color-brass)' : 'var(--color-rule)'}`,
-                  borderLeft: selected ? '3px solid var(--color-brass)' : '1px solid var(--color-rule)',
-                  cursor: isAdmin ? 'pointer' : 'not-allowed',
+                  fontSize: '11.5px',
+                  fontFamily: 'var(--font-mono)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)' }}>{prof.short_name}</span>
-                  {isRec && (
-                    <Badge variant="profit" size="sm">
-                      Recommended
-                    </Badge>
-                  )}
-                </div>
-                <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
-                  {prof.expected_trades_per_year}/yr · WR {prof.expected_win_rate_pct} · {prof.expected_cagr_pct} CAGR · DD {prof.expected_max_dd_pct}
-                </div>
-              </button>
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={enabled}
+                  onChange={(e) => updateField(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], e.target.checked)}
+                />
+                <span className="ws-switch-track" aria-hidden="true" />
+                <span>{st.title}</span>
+              </label>
             );
           })}
         </div>
-      )}
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', borderTop: '1px solid var(--color-rule)', paddingTop: '10px' }}>
-        {CORE_STRATEGIES.map((st) => {
-          const enabled = Boolean(
-            getFieldValue(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], currentMode !== 'ai_only'),
-          );
-          return (
-            <label
-              key={st.id}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '11px',
-                fontFamily: 'var(--font-mono)',
-                color: 'var(--color-ink)',
-                cursor: isAdmin ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={enabled}
-                onChange={(e) => updateField(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], e.target.checked)}
-              />
-              {st.title}
-            </label>
-          );
-        })}
       </div>
-    </Card>
+    </div>
   );
 };

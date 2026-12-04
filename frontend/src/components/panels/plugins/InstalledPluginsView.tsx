@@ -25,27 +25,29 @@ export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
   onUninstall,
 }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', background: 'var(--color-paper)', padding: '10px 14px', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-card)' }}>
+    <div className="ws-surface" style={{ padding: '10px 14px', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
       <input
         type="text"
         placeholder="Search plugins by name, id, description..."
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
-        style={{ flex: '1 1 250px', padding: '6px 12px', fontFamily: 'var(--font-precision)', fontSize: '0.85rem', border: '1px solid var(--color-rule)', borderRadius: '4px', background: 'var(--color-paper-raised)', color: 'var(--color-ink)' }}
+        className="ws-field-control"
+        style={{ flex: '1 1 250px', fontFamily: 'var(--font-mono)' }}
       />
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <span style={{ fontFamily: 'var(--font-precision)', fontSize: '0.82rem', color: 'var(--color-ink-soft)' }}>Category:</span>
+      <div className="ws-toolbar-group">
+        <span style={{ fontSize: '12px', color: 'var(--color-ink-muted)' }}>Category:</span>
         <select
           value={selectedCategory}
           onChange={(e) => setSelectedCategory(e.target.value)}
-          style={{ padding: '6px 10px', fontFamily: 'var(--font-precision)', fontSize: '0.82rem', border: '1px solid var(--color-rule)', borderRadius: '4px', background: 'var(--color-paper-raised)', color: 'var(--color-ink)' }}
+          className="ws-field-control"
+          style={{ fontFamily: 'var(--font-mono)' }}
         >
           {categories.map((c) => <option key={c} value={c}>{c.toUpperCase()}</option>)}
         </select>
       </div>
     </div>
 
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '14px' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '12px' }}>
       {plugins.map((plugin) => {
         const isPending = actionPendingId === plugin.id;
         const isActive = plugin.enabled;
@@ -54,69 +56,55 @@ export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
         return (
           <div
             key={plugin.id}
-            className="win-window ledger-card"
+            className="ws-surface"
             style={{
-              background: 'var(--color-paper-raised)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-card)',
-              padding: '16px',
+              padding: '15px 16px',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
               gap: '12px',
-              boxShadow: 'var(--shadow-card)',
-              opacity: isActive ? 1 : 0.72,
+              opacity: isActive ? 1 : 0.78,
               transition: 'opacity 0.2s ease',
             }}
           >
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                 <div>
-                  <div style={{ fontFamily: 'var(--font-heading)', fontSize: '1rem', fontWeight: 700, color: 'var(--color-ink)' }}>{plugin.name}</div>
-                  <div style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: '0.78rem', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-ink)' }}>{plugin.name}</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '2px' }}>
                     id: {plugin.id} • v{plugin.version}
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-                  <span
-                    style={{
-                      fontFamily: 'var(--font-mono, monospace)',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      padding: '2px 8px',
-                      borderRadius: '3px',
-                      background: isDegraded ? 'var(--color-warn-dim)' : isActive ? 'var(--color-profit-dim)' : 'var(--color-paper-subtle)',
-                      color: isDegraded ? 'var(--color-text-warn)' : isActive ? 'var(--color-text-profit)' : 'var(--color-ink-soft)',
-                      border: `1px solid ${isDegraded ? 'var(--color-warn)' : isActive ? 'var(--color-profit)' : 'var(--color-rule)'}`,
-                    }}
-                  >
+                  <span className={`ws-pill ${isDegraded ? 'ws-pill--warn' : isActive ? 'ws-pill--gain' : ''}`} style={{ fontFamily: 'var(--font-mono)' }}>
                     {isDegraded ? 'DEGRADED' : isActive ? 'ACTIVE' : 'DISABLED'}
                   </span>
-                  <span style={{ fontFamily: 'var(--font-precision)', fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase' }}>
                     {plugin.category} • {plugin.origin}
                   </span>
                 </div>
               </div>
 
-              <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.84rem', color: 'var(--color-ink)', marginTop: '10px', lineHeight: 1.4 }}>
+              <div style={{ fontSize: '12.5px', color: 'var(--color-ink-secondary)', marginTop: '10px', lineHeight: 1.45 }}>
                 {plugin.description || 'No description provided.'}
               </div>
 
               {plugin.status_message && (
-                <div style={{ marginTop: '8px', padding: '6px 8px', borderRadius: '4px', background: 'var(--color-warn-dim)', border: '1px solid var(--color-warn)', fontFamily: 'var(--font-mono, monospace)', fontSize: '11px', color: 'var(--color-text-warn)' }}>
+                <div style={{ marginTop: '8px', padding: '7px 10px', borderRadius: '8px', background: 'var(--color-warn-bg)', border: '1px solid var(--color-warn-border)', fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-warn)' }}>
                   {plugin.status_message}
                 </div>
               )}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-rule)', paddingTop: '10px', marginTop: '4px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '10px' }}>
+              <div>
                 {plugin.can_uninstall && (
                   <button
                     type="button"
                     onClick={() => onUninstall(plugin.id)}
                     disabled={isPending}
-                    style={{ fontFamily: 'var(--font-precision)', fontSize: '11px', padding: '3px 8px', background: 'var(--color-loss-dim)', color: 'var(--color-text-loss)', border: '1px solid var(--color-loss)', borderRadius: '3px', cursor: 'pointer' }}
+                    className="ws-btn-subtle"
+                    style={{ borderColor: 'var(--color-loss-border)', background: 'var(--color-loss-bg)', color: 'var(--color-loss)' }}
                   >
                     Uninstall
                   </button>
@@ -127,20 +115,12 @@ export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
                 type="button"
                 onClick={() => onToggle(plugin)}
                 disabled={isPending || !plugin.can_toggle}
+                className="ws-btn-subtle"
                 style={{
-                  fontFamily: 'var(--font-heading)',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  padding: '6px 14px',
-                  borderRadius: '4px',
-                  cursor: plugin.can_toggle && !isPending ? 'pointer' : 'not-allowed',
-                  background: isActive ? 'var(--color-profit)' : 'var(--color-paper)',
-                  color: isActive ? 'var(--color-paper-raised)' : 'var(--color-ink-soft)',
-                  border: `1px solid ${isActive ? 'var(--color-profit)' : 'var(--color-rule)'}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  transition: 'all 0.15s ease',
+                  borderColor: isActive ? 'var(--color-gain-border)' : 'var(--color-rule-soft)',
+                  background: isActive ? 'var(--color-gain-bg)' : 'var(--color-canvas)',
+                  color: isActive ? 'var(--color-gain)' : 'var(--color-ink-muted)',
+                  fontWeight: 600,
                 }}
                 title={!plugin.can_toggle ? 'Core invariant cannot be toggled off' : 'Click to toggle ON/OFF'}
               >

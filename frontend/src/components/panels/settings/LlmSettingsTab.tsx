@@ -1,7 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { TypewriterButton } from '../../ui/TypewriterButton';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import type {
@@ -24,6 +21,8 @@ interface RoleDraft {
   thinking: string;
 }
 
+const CATALOG_INITIAL_CAP = 24;
+
 export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded }) => {
   const isAdmin = useDashboardStore((s) => s.userRole) === 'admin';
   const [models, setModels] = useState<ModelCatalogEntryItem[]>([]);
@@ -35,6 +34,11 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
   const [probingModel, setProbingModel] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<ModelTestResponse | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+
+  const [roleSearch, setRoleSearch] = useState('');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogProvider, setCatalogProvider] = useState('all');
+  const [showAllModels, setShowAllModels] = useState(false);
 
   const [newModel, setNewModel] = useState({
     model_id: '',
@@ -173,8 +177,36 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
     }
   };
 
+  const distinctCatalogProviders = useMemo(
+    () => Array.from(new Set(models.map((m) => m.provider).filter((p): p is string => Boolean(p)))).sort(),
+    [models],
+  );
+
+  const normalizedRoleQuery = roleSearch.trim().toLowerCase();
+  const normalizedCatalogQuery = catalogSearch.trim().toLowerCase();
+
+  const filteredCatalog = useMemo(
+    () =>
+      models.filter((m) => {
+        const prov = m.provider || '';
+        const matchesProv = catalogProvider === 'all' || prov === catalogProvider;
+        const matchesQuery =
+          !normalizedCatalogQuery ||
+          m.model_id.toLowerCase().includes(normalizedCatalogQuery) ||
+          prov.toLowerCase().includes(normalizedCatalogQuery);
+        return matchesProv && matchesQuery;
+      }),
+    [models, catalogProvider, normalizedCatalogQuery],
+  );
+
+  const isCatalogFiltered = Boolean(normalizedCatalogQuery) || catalogProvider !== 'all';
+  const displayedCatalog =
+    !isCatalogFiltered && !showAllModels && filteredCatalog.length > CATALOG_INITIAL_CAP
+      ? filteredCatalog.slice(0, CATALOG_INITIAL_CAP)
+      : filteredCatalog;
+
   if (loading) {
-    return <div style={{ padding: '16px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>Loading LLM Catalog &amp; Task Roles...</div>;
+    return <div style={{ padding: '16px', fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--color-ink-muted)' }}>Loading LLM Catalog &amp; Task Roles...</div>;
   }
 
   return (
@@ -184,9 +216,10 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
           role="status"
           style={{
             padding: '10px 14px',
-            borderRadius: '2px',
-            border: `1px solid ${feedback.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`,
-            color: feedback.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)',
+            borderRadius: '10px',
+            border: `1px solid ${feedback.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            background: feedback.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            color: feedback.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
             fontFamily: 'var(--font-mono)',
             fontSize: '12px',
           }}
@@ -199,8 +232,10 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
         <div
           style={{
             padding: '10px 14px',
-            border: `1px solid ${probeResult.ok ? 'var(--color-profit)' : 'var(--color-loss)'}`,
-            borderRadius: '2px',
+            border: `1px solid ${probeResult.ok ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            background: probeResult.ok ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            color: probeResult.ok ? 'var(--color-gain)' : 'var(--color-loss)',
+            borderRadius: '10px',
             fontFamily: 'var(--font-mono)',
             fontSize: '12px',
           }}
@@ -209,149 +244,293 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
         </div>
       )}
 
-      <Card
-        header={
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>
-            <Cpu size={15} color="var(--color-brass)" />
-            <span>AGENT TASK ROLE ROUTING BY GROUP</span>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Cpu size={14} color="var(--color-warn)" />
+            <span className="ws-section-title">AGENT TASK ROLE ROUTING BY GROUP</span>
           </div>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <input
+            type="search"
+            aria-label="Filter routing roles"
+            placeholder="Filter roles..."
+            value={roleSearch}
+            onChange={(e) => setRoleSearch(e.target.value)}
+            className="ws-field-control"
+            style={{ width: '190px', fontFamily: 'var(--font-mono)' }}
+          />
+        </div>
+
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {groups.map((grp) => {
             const members: AgentRoleMetaItem[] = [
               ...(grp.lead ? [grp.lead] : []),
               ...(grp.subagents || []),
-            ];
+            ].filter((m) => {
+              if (!normalizedRoleQuery) return true;
+              const rKey = (m.effective_config_role || m.role).toLowerCase();
+              return rKey.includes(normalizedRoleQuery) || grp.label.toLowerCase().includes(normalizedRoleQuery);
+            });
+
+            if (normalizedRoleQuery && members.length === 0) {
+              return null;
+            }
+
             return (
-              <div key={grp.group_id} style={{ border: '1px solid var(--color-rule)', borderRadius: '2px', padding: '12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <strong style={{ fontSize: '13px', fontFamily: 'var(--font-mono)' }}>{grp.label}</strong>
-                  <Badge variant="neutral" size="sm">{members.length} ROLES</Badge>
+              <div
+                key={grp.group_id}
+                style={{
+                  border: '1px solid var(--color-rule-soft)',
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  background: 'var(--color-well)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <strong style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-ink)' }}>{grp.label}</strong>
+                  <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>{members.length} ROLES</span>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {members.map((m) => {
-                    const rKey = m.effective_config_role || m.role;
-                    const draft = roleDrafts[rKey] || { primary: '', fallback_1: '', temperature: '0', max_tokens: '8192', thinking: '' };
-                    return (
-                      <div key={m.role} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 1.3fr) minmax(150px, 1.4fr) minmax(140px, 1.2fr) 70px 88px 90px auto', gap: '6px', alignItems: 'center' }}>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700 }}>{rKey}</span>
-                        <select
-                          aria-label={`Primary model for ${rKey}`}
-                          disabled={!isAdmin}
-                          value={draft.primary}
-                          onChange={(e) => updateDraft(rKey, { primary: e.target.value })}
-                          style={{ padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
-                        >
-                          <option value="">(unchanged)</option>
-                          {models.map((mod) => (
-                            <option key={mod.model_id} value={mod.model_id}>{mod.model_id}</option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label={`Fallback 1 for ${rKey}`}
-                          disabled={!isAdmin}
-                          value={draft.fallback_1}
-                          onChange={(e) => updateDraft(rKey, { fallback_1: e.target.value })}
-                          style={{ padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
-                        >
-                          <option value="">No fallback override</option>
-                          {models.map((mod) => (
-                            <option key={mod.model_id} value={mod.model_id}>{mod.model_id}</option>
-                          ))}
-                        </select>
-                        <input
-                          aria-label={`Temp for ${rKey}`}
-                          disabled={!isAdmin}
-                          type="number"
-                          step={0.1}
-                          value={draft.temperature}
-                          onChange={(e) => updateDraft(rKey, { temperature: e.target.value })}
-                          style={{ padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
-                        />
-                        <input
-                          aria-label={`Max tokens for ${rKey}`}
-                          disabled={!isAdmin}
-                          type="number"
-                          step={512}
-                          value={draft.max_tokens}
-                          onChange={(e) => updateDraft(rKey, { max_tokens: e.target.value })}
-                          style={{ padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
-                        />
-                        <input
-                          aria-label={`Thinking for ${rKey}`}
-                          disabled={!isAdmin}
-                          placeholder="thinking"
-                          value={draft.thinking}
-                          onChange={(e) => updateDraft(rKey, { thinking: e.target.value })}
-                          style={{ padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
-                        />
-                        <TypewriterButton size="sm" disabled={!isAdmin || busyRole === rKey} onClick={() => handleSaveRole(rKey)}>
-                          {busyRole === rKey ? '...' : 'APPLY'}
-                        </TypewriterButton>
-                      </div>
-                    );
-                  })}
-                </div>
+
+                {members.length > 0 && (
+                  <div style={{ overflowX: 'auto' }}>
+                    <div
+                      className="ws-llm-role-grid"
+                      style={{
+                        paddingBottom: '6px',
+                        marginBottom: '8px',
+                        borderBottom: '1px solid var(--color-rule-soft)',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        color: 'var(--color-ink-muted)',
+                      }}
+                    >
+                      <span>Role</span>
+                      <span>Primary Model</span>
+                      <span>Fallback 1</span>
+                      <span>Temp</span>
+                      <span>Max Tokens</span>
+                      <span>Thinking</span>
+                      <span>Action</span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {members.map((m) => {
+                        const rKey = m.effective_config_role || m.role;
+                        const draft = roleDrafts[rKey] || { primary: '', fallback_1: '', temperature: '0', max_tokens: '8192', thinking: '' };
+                        return (
+                          <div key={m.role} className="ws-llm-role-grid">
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', fontWeight: 700, color: 'var(--color-ink)' }}>{rKey}</span>
+                            <select
+                              aria-label={`Primary model for ${rKey}`}
+                              disabled={!isAdmin}
+                              value={draft.primary}
+                              onChange={(e) => updateDraft(rKey, { primary: e.target.value })}
+                              className="ws-field-control ws-field-control--full"
+                              style={{ background: 'var(--color-canvas)', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}
+                            >
+                              <option value="">(unchanged)</option>
+                              {models.map((mod) => (
+                                <option key={mod.model_id} value={mod.model_id}>{mod.model_id}</option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label={`Fallback 1 for ${rKey}`}
+                              disabled={!isAdmin}
+                              value={draft.fallback_1}
+                              onChange={(e) => updateDraft(rKey, { fallback_1: e.target.value })}
+                              className="ws-field-control ws-field-control--full"
+                              style={{ background: 'var(--color-canvas)', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}
+                            >
+                              <option value="">No fallback override</option>
+                              {models.map((mod) => (
+                                <option key={mod.model_id} value={mod.model_id}>{mod.model_id}</option>
+                              ))}
+                            </select>
+                            <input
+                              aria-label={`Temp for ${rKey}`}
+                              disabled={!isAdmin}
+                              type="number"
+                              step={0.1}
+                              value={draft.temperature}
+                              onChange={(e) => updateDraft(rKey, { temperature: e.target.value })}
+                              className="ws-field-control ws-field-control--full tabular-nums"
+                              style={{ background: 'var(--color-canvas)', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}
+                            />
+                            <input
+                              aria-label={`Max tokens for ${rKey}`}
+                              disabled={!isAdmin}
+                              type="number"
+                              step={512}
+                              value={draft.max_tokens}
+                              onChange={(e) => updateDraft(rKey, { max_tokens: e.target.value })}
+                              className="ws-field-control ws-field-control--full tabular-nums"
+                              style={{ background: 'var(--color-canvas)', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}
+                            />
+                            <input
+                              aria-label={`Thinking for ${rKey}`}
+                              disabled={!isAdmin}
+                              placeholder="thinking"
+                              value={draft.thinking}
+                              onChange={(e) => updateDraft(rKey, { thinking: e.target.value })}
+                              className="ws-field-control ws-field-control--full"
+                              style={{ background: 'var(--color-canvas)', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}
+                            />
+                            <button
+                              type="button"
+                              className="ws-btn-subtle"
+                              disabled={!isAdmin || busyRole === rKey}
+                              onClick={() => handleSaveRole(rKey)}
+                              style={{ justifyContent: 'center' }}
+                            >
+                              {busyRole === rKey ? '...' : 'APPLY'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
-      </Card>
+      </div>
 
-      <Card
-        header={
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>
-              <Plus size={15} color="var(--color-brass)" />
-              <span>CUSTOM MODEL CATALOG &amp; LIVE PROBE ({models.length} MODELS)</span>
-            </div>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Plus size={14} color="var(--color-warn)" />
+            <span className="ws-section-title">CUSTOM MODEL CATALOG &amp; LIVE PROBE ({models.length} MODELS)</span>
           </div>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {models.length > 0 && (
+            <div className="ws-toolbar-group">
+              <input
+                type="search"
+                aria-label="Search catalog models"
+                placeholder="Search models..."
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                className="ws-field-control"
+                style={{ width: '180px', fontFamily: 'var(--font-mono)' }}
+              />
+              <select
+                aria-label="Filter catalog provider"
+                value={catalogProvider}
+                onChange={(e) => setCatalogProvider(e.target.value)}
+                className="ws-field-control"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              >
+                <option value="all">All Providers ({distinctCatalogProviders.length})</option>
+                {distinctCatalogProviders.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {isAdmin && (
-            <form onSubmit={handleAddModel} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', alignItems: 'end' }}>
-              <input placeholder="Model ID (e.g. gpt-6-custom)" value={newModel.model_id} onChange={(e) => setNewModel({ ...newModel, model_id: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)' }} />
-              <select aria-label="Custom model provider" value={newModel.provider} onChange={(e) => setNewModel({ ...newModel, provider: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
+            <form onSubmit={handleAddModel} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '8px', alignItems: 'center' }}>
+              <input
+                placeholder="Model ID (e.g. gpt-6-custom)"
+                value={newModel.model_id}
+                onChange={(e) => setNewModel({ ...newModel, model_id: e.target.value })}
+                className="ws-field-control ws-field-control--full"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              />
+              <select
+                aria-label="Custom model provider"
+                value={newModel.provider}
+                onChange={(e) => setNewModel({ ...newModel, provider: e.target.value })}
+                className="ws-field-control ws-field-control--full"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              >
                 {(providers.length ? providers : ['openrouter', 'openai', 'anthropic', 'gemini', 'groq', 'deepseek']).map((p) => (
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
-              <input placeholder="Wire model_name" value={newModel.model_name} onChange={(e) => setNewModel({ ...newModel, model_name: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)' }} />
-              <input placeholder="Base URL (optional)" value={newModel.base_url} onChange={(e) => setNewModel({ ...newModel, base_url: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)' }} />
-              <input placeholder="API key env (e.g. CUSTOM_KEY)" value={newModel.api_key_env} onChange={(e) => setNewModel({ ...newModel, api_key_env: e.target.value })} style={{ padding: '6px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)' }} />
-              <TypewriterButton type="submit" size="sm" variant="primary">REGISTER MODEL</TypewriterButton>
+              <input
+                placeholder="Wire model_name"
+                value={newModel.model_name}
+                onChange={(e) => setNewModel({ ...newModel, model_name: e.target.value })}
+                className="ws-field-control ws-field-control--full"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              />
+              <input
+                placeholder="Base URL (optional)"
+                value={newModel.base_url}
+                onChange={(e) => setNewModel({ ...newModel, base_url: e.target.value })}
+                className="ws-field-control ws-field-control--full"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              />
+              <input
+                placeholder="API key env (e.g. CUSTOM_KEY)"
+                value={newModel.api_key_env}
+                onChange={(e) => setNewModel({ ...newModel, api_key_env: e.target.value })}
+                className="ws-field-control ws-field-control--full"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              />
+              <button type="submit" className="ws-btn-primary">REGISTER MODEL</button>
             </form>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
-            {models.map((m) => (
-              <div key={m.model_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', border: '1px solid var(--color-rule)', borderRadius: '2px', background: 'var(--color-surface)' }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.model_id}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{m.provider} · roles: {(m.in_use_by || []).length}</div>
-                </div>
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  <TypewriterButton size="sm" disabled={!isAdmin || probingModel === m.model_id} onClick={() => handleProbeModel(m.model_id)}>
-                    <Zap size={11} /> TEST
-                  </TypewriterButton>
-                  {isAdmin && (
+          {displayedCatalog.length === 0 && models.length > 0 ? (
+            <div style={{ padding: '16px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>
+              No catalog models match the current filter.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
+              {displayedCatalog.map((m) => (
+                <div
+                  key={m.model_id}
+                  className="ws-mini-card"
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.model_id}>
+                      {m.model_id}
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{m.provider} · roles: {(m.in_use_by || []).length}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'center' }}>
                     <button
                       type="button"
-                      aria-label={`Delete model ${m.model_id}`}
-                      onClick={() => handleDeleteModel(m.model_id)}
-                      style={{ background: 'transparent', border: '1px solid var(--color-rule)', color: 'var(--color-loss)', cursor: 'pointer', padding: '4px 6px' }}
+                      className="ws-btn-subtle"
+                      disabled={!isAdmin || probingModel === m.model_id}
+                      onClick={() => handleProbeModel(m.model_id)}
                     >
-                      <Trash2 size={12} />
+                      <Zap size={11} /> TEST
                     </button>
-                  )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        aria-label={`Delete model ${m.model_id}`}
+                        onClick={() => handleDeleteModel(m.model_id)}
+                        className="ws-icon-btn"
+                        style={{ color: 'var(--color-loss)' }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
+
+          {!isCatalogFiltered && filteredCatalog.length > CATALOG_INITIAL_CAP && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid var(--color-rule-soft)' }}>
+              <span style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                Showing {displayedCatalog.length} of {filteredCatalog.length} models
+              </span>
+              <button type="button" className="ws-btn-subtle" onClick={() => setShowAllModels((v) => !v)}>
+                {showAllModels ? `Show Less (${CATALOG_INITIAL_CAP})` : `Show All (${filteredCatalog.length})`}
+              </button>
+            </div>
+          )}
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

@@ -22,42 +22,39 @@ const NumericParamGridSection: React.FC<NumericParamGridSectionProps> = ({
   defaultUnitSpace = false,
   extraCard,
 }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-    <div style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: '16px' }}>
-      <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 6px 0', letterSpacing: '0.02em' }}>
+  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div style={{ borderBottom: '1px solid var(--color-rule-soft)', paddingBottom: '12px' }}>
+      <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 4px 0' }}>
         {title}
       </h3>
       <p style={{ fontSize: '12px', color: 'var(--color-ink-muted)', margin: 0 }}>{subtitle}</p>
     </div>
 
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '12px' }}>
       {params.map((param) => {
         const val = Number(getFieldValue(param.key, param.defaultVal));
         return (
           <div
             key={param.key.join('.')}
+            className="ws-mini-card"
             style={{
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              padding: '14px 16px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: '2px',
+              padding: '13px 15px',
               gap: '12px',
-              boxShadow: 'var(--shadow-card)',
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-ink)', textTransform: 'uppercase', letterSpacing: '0.04em', fontFamily: 'var(--font-precision)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-ink)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   {param.label}
                 </label>
-                <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-ink-muted)', background: 'var(--color-desktop)', padding: '2px 6px', borderRadius: '2px', border: '1px solid var(--color-rule)', whiteSpace: 'nowrap' }}>
+                <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
                   {param.rangeText}
                 </span>
               </div>
-              <p style={{ fontSize: '11px', color: 'var(--color-ink-muted)', margin: 0, lineHeight: 1.4 }}>{param.description}</p>
+              <p style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', margin: 0, lineHeight: 1.4 }}>{param.description}</p>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: 'auto' }}>
@@ -72,26 +69,19 @@ const NumericParamGridSection: React.FC<NumericParamGridSectionProps> = ({
                   const parsed = param.isInteger ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
                   updateField(param.key, isNaN(parsed) ? param.defaultVal : parsed);
                 }}
+                className="ws-field-control tabular-nums"
                 style={{
-                  width: '120px',
-                  height: '32px',
-                  padding: '4px 10px',
-                  borderRadius: '2px',
-                  background: isAdmin ? 'var(--color-paper)' : 'var(--color-paper-raised)',
-                  border: '1px solid var(--color-rule)',
-                  color: isAdmin ? 'var(--color-ink)' : 'var(--color-ink-muted)',
-                  fontFamily: 'var(--font-mono, monospace)',
+                  width: '112px',
+                  background: 'var(--color-canvas)',
+                  fontFamily: 'var(--font-mono)',
                   fontSize: '13px',
                   fontWeight: 600,
                   textAlign: 'right',
-                  fontVariantNumeric: 'tabular-nums',
-                  outline: 'none',
-                  boxSizing: 'border-box',
                   cursor: isAdmin ? 'text' : 'not-allowed',
                   flexShrink: 0,
                 }}
               />
-              <span style={{ height: '32px', minWidth: '46px', padding: '0 8px', boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-desktop)', border: '1px solid var(--color-rule)', borderRadius: '2px', fontFamily: 'var(--font-mono, monospace)', fontSize: '11px', fontWeight: 700, color: 'var(--color-brass)', letterSpacing: '0.04em', userSelect: 'none', flexShrink: 0 }}>
+              <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)', minWidth: '40px', justifyContent: 'center' }}>
                 {param.unit}
               </span>
               <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginLeft: 'auto', whiteSpace: 'nowrap' }}>
@@ -128,40 +118,38 @@ export const RiskConfigSection: React.FC<SectionBaseProps> = ({ isAdmin, getFiel
       extraCard={
         <div
           key="trading.risk.max_risk_amount_usd"
+          className="ws-mini-card"
           style={{
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            padding: '14px 16px',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-rule)',
-            borderRadius: '2px',
+            padding: '13px 15px',
             gap: '12px',
-            boxShadow: 'var(--shadow-card)',
           }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-ink)', textTransform: 'uppercase', letterSpacing: '0.04em', fontFamily: 'var(--font-precision)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
+              <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-ink)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Max Risk Cap (USD)
               </label>
-              <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-ink-muted)', background: 'var(--color-desktop)', padding: '2px 6px', borderRadius: '2px', border: '1px solid var(--color-rule)', whiteSpace: 'nowrap' }}>
+              <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
                 {isUncapped ? 'null (Pure % Compounding)' : '$10 – $50,000'}
               </span>
             </div>
-            <p style={{ fontSize: '11px', color: 'var(--color-ink-muted)', margin: 0, lineHeight: 1.4 }}>
+            <p style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', margin: 0, lineHeight: 1.4 }}>
               Hard USD ceiling per trade. Leave uncapped (null) for pure percentage compounding guarded by margin headroom.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: 'auto', flexWrap: 'wrap' }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', cursor: isAdmin ? 'pointer' : 'not-allowed' }}>
+            <label className="ws-switch" style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}>
               <input
                 type="checkbox"
                 disabled={!isAdmin}
                 checked={isUncapped}
                 onChange={(e) => updateField(['trading', 'risk', 'max_risk_amount_usd'], e.target.checked ? null : 1000)}
               />
-              Uncapped (null)
+              <span className="ws-switch-track" aria-hidden="true" />
+              <span>Uncapped (null)</span>
             </label>
             {!isUncapped && (
               <input
@@ -175,7 +163,15 @@ export const RiskConfigSection: React.FC<SectionBaseProps> = ({ isAdmin, getFiel
                   const parsed = parseFloat(e.target.value);
                   updateField(['trading', 'risk', 'max_risk_amount_usd'], isNaN(parsed) ? 1000 : parsed);
                 }}
-                style={{ width: '120px', height: '32px', padding: '4px 10px', borderRadius: '2px', background: isAdmin ? 'var(--color-paper)' : 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', color: isAdmin ? 'var(--color-ink)' : 'var(--color-ink-muted)', fontFamily: 'var(--font-mono, monospace)', fontSize: '13px', fontWeight: 600, textAlign: 'right' }}
+                className="ws-field-control tabular-nums"
+                style={{
+                  width: '112px',
+                  background: 'var(--color-canvas)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  textAlign: 'right',
+                }}
               />
             )}
           </div>

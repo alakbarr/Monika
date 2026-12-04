@@ -125,26 +125,45 @@ export const PluginManagerPanel: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div className="liquid-glass-panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', borderLeft: '3px solid var(--color-brass)' }}>
-        <div>
-          <span className="editorial-kicker">I. MODULAR EXTENSION HARNESS &amp; LIFECYCLE</span>
-          <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-title-lg)', fontWeight: 400, letterSpacing: '-0.02em', color: 'var(--color-ink)', margin: '2px 0 0 0' }}>
+      <div className="ws-toolbar">
+        <div className="ws-toolbar-group">
+          <span className="ws-section-title" style={{ fontSize: '14px' }}>
             Plugin Marketplace &amp; Harness Host
-          </h2>
+          </span>
+          <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+            Active: <strong style={{ color: 'var(--color-gain)' }}>{activeCount}</strong>/{plugins.length}
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ fontFamily: 'var(--font-precision)', fontSize: '0.85rem', padding: '6px 12px', borderRadius: '4px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-            Active: <strong style={{ color: 'var(--color-ledger-green)' }}>{activeCount}</strong> / {plugins.length}
+        <div className="ws-toolbar-group">
+          <div className="ws-seg-group">
+            {([
+              ['installed', `Installed Plugins (${plugins.length})`],
+              ['marketplace', `Marketplace Catalog (${catalog.length})`],
+              ['custom', 'Custom Local (pip)'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  sounds.playClick('typewriter');
+                  setActiveSubView(key);
+                }}
+                className={`ws-seg-btn ${activeSubView === key ? 'ws-seg-btn--active' : ''}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
+
           <button
+            type="button"
             onClick={() => {
               sounds.playClick('typewriter');
               loadData();
             }}
             disabled={loading}
-            className="win-btn"
-            style={{ fontFamily: 'var(--font-precision)', fontSize: '0.82rem', padding: '6px 14px', cursor: loading ? 'not-allowed' : 'pointer' }}
+            className="ws-btn-subtle"
           >
             {loading ? 'Refreshing...' : 'Refresh'}
           </button>
@@ -152,45 +171,31 @@ export const PluginManagerPanel: React.FC = () => {
       </div>
 
       {statusBanner && (
-        <div style={{ padding: '10px 14px', borderRadius: '4px', background: statusBanner.type === 'ok' ? 'var(--color-profit-bg)' : 'var(--color-loss-bg)', color: statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)', border: `1px solid ${statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', fontFamily: 'var(--font-precision)' }}>
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: '10px',
+            background: statusBanner.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            color: statusBanner.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+            border: `1px solid ${statusBanner.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '12px',
+            fontFamily: 'var(--font-mono)',
+          }}
+        >
           <span>{statusBanner.message}</span>
-          <button type="button" aria-label="Dismiss status message" onClick={() => setStatusBanner(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, minWidth: '24px', minHeight: '24px' }}>✕</button>
+          <button
+            type="button"
+            aria-label="Dismiss status message"
+            onClick={() => setStatusBanner(null)}
+            style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700, minWidth: '24px', minHeight: '24px' }}
+          >
+            ✕
+          </button>
         </div>
       )}
-
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--color-rule)', paddingBottom: '2px' }}>
-        {([
-          ['installed', `Installed Plugins (${plugins.length})`],
-          ['marketplace', `Marketplace Catalog (${catalog.length})`],
-          ['custom', 'Custom Local (pip)'],
-        ] as const).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => {
-              sounds.playClick('typewriter');
-              setActiveSubView(key);
-            }}
-            className={`tab-btn ${activeSubView === key ? 'active' : ''}`}
-            style={{
-              fontFamily: 'var(--font-heading)',
-              fontSize: '0.9rem',
-              padding: '6px 18px',
-              minHeight: '28px',
-              color: activeSubView === key ? 'var(--text-primary)' : 'var(--text-secondary)',
-              background: activeSubView === key ? 'var(--bg-surface)' : 'var(--bg-elevated)',
-              border: '1px solid var(--border-default)',
-              borderBottom: activeSubView === key ? '1px solid var(--bg-surface)' : '1px solid var(--border-default)',
-              borderTopLeftRadius: '4px',
-              borderTopRightRadius: '4px',
-              cursor: 'pointer',
-              fontWeight: activeSubView === key ? 700 : 500,
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
 
       {activeSubView === 'installed' && (
         <InstalledPluginsView

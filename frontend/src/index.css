@@ -1443,6 +1443,11 @@ tr[aria-selected="true"] {
   border-color: var(--color-rule-strong);
 }
 
+.ws-field-control:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 .ws-field-control--full {
   width: 100%;
 }
@@ -1530,12 +1535,33 @@ textarea.ws-field-control {
   align-items: center;
 }
 
+.ws-settings-split {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ws-llm-role-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.3fr) minmax(175px, 1.5fr) minmax(150px, 1.3fr) 72px 92px 96px 74px;
+  gap: 8px;
+  align-items: center;
+  min-width: 820px;
+}
+
+.ws-switch:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 @media (max-width: 960px) {
   .ws-lab-split,
   .ws-lab-studio-grid,
   .ws-lab-metrics-grid,
   .ws-lab-history-grid,
-  .ws-lab-quadrant-grid {
+  .ws-lab-quadrant-grid,
+  .ws-settings-split {
     grid-template-columns: 1fr;
   }
 }

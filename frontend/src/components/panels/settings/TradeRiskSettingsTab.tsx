@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { Card } from '../../ui/Card';
 import { Skeleton } from '../../ui/Skeleton';
 import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
@@ -257,34 +256,26 @@ export const TradeRiskSettingsTab: React.FC = () => {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '10px',
-            padding: '12px 16px',
-            borderRadius: '2px',
-            border: `1px solid ${feedback.type === 'success' ? 'var(--color-profit)' : 'var(--color-loss)'}`,
+            padding: '10px 14px',
+            borderRadius: '10px',
+            border: `1px solid ${feedback.type === 'success' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
             background: feedback.type === 'success' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
-            color: feedback.type === 'success' ? 'var(--color-profit)' : 'var(--color-loss)',
+            color: feedback.type === 'success' ? 'var(--color-gain)' : 'var(--color-loss)',
             fontSize: '12px',
-            fontFamily: 'var(--font-precision)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {feedback.type === 'success' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
             <span>{feedback.message}</span>
           </div>
           {feedback.type === 'error' && (
             <button
               type="button"
               onClick={loadConfig}
+              className="ws-btn-subtle"
               style={{
-                padding: '4px 10px',
-                background: 'transparent',
-                border: '1px solid var(--color-loss)',
-                borderRadius: '2px',
+                borderColor: 'var(--color-loss-border)',
                 color: 'var(--color-loss)',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                textTransform: 'uppercase',
               }}
             >
               Retry
@@ -301,8 +292,8 @@ export const TradeRiskSettingsTab: React.FC = () => {
         setConfig={setConfig}
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: '16px', alignItems: 'start' }}>
-        <Card className="ledger-card" padding="12px">
+      <div className="ws-settings-split">
+        <div className="ws-sidebar-pane">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             {[
               { id: 'risk', label: 'Risk Management', icon: Shield, desc: 'Drawdown, limits & sizing' },
@@ -317,52 +308,49 @@ export const TradeRiskSettingsTab: React.FC = () => {
               return (
                 <button
                   key={sec.id}
+                  type="button"
                   onClick={() => setActiveSection(sec.id as ConfigSectionType)}
+                  className={`ws-sidebar-item ${active ? 'ws-sidebar-item--active' : ''}`}
                   style={{
-                    display: 'flex',
+                    flexDirection: 'row',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '10px 12px',
-                    borderRadius: '2px',
-                    background: active ? 'var(--color-surface-card)' : 'transparent',
-                    border: `1px solid ${active ? 'var(--color-brass)' : 'transparent'}`,
-                    borderLeft: active ? '3px solid var(--color-brass)' : '1px solid transparent',
-                    color: active ? 'var(--color-brass)' : 'var(--color-ink-muted)',
-                    cursor: 'pointer',
-                    textAlign: 'left',
+                    gap: '8px',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <Icon size={16} />
-                    <div>
-                      <div style={{ fontWeight: active ? 700 : 500, fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                    <Icon size={15} style={{ flexShrink: 0, color: active ? 'var(--color-ink)' : 'var(--color-ink-muted)' }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: active ? 700 : 500, fontSize: '12px', color: 'var(--color-ink)' }}>
                         {sec.label}
                       </div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>
+                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
                         {sec.desc}
                       </div>
                     </div>
                   </div>
-                  <ChevronRight size={12} style={{ opacity: active ? 1 : 0.4 }} />
+                  <ChevronRight size={12} style={{ opacity: active ? 1 : 0.35, flexShrink: 0 }} />
                 </button>
               );
             })}
           </div>
-        </Card>
+        </div>
 
-        <Card className="ledger-card" padding="20px">
-          <ConfigSection
-            activeSection={activeSection}
-            isAdmin={isAdmin}
-            getFieldValue={getFieldValue}
-            updateField={updateField}
-            rawViewMode={rawViewMode}
-            setRawViewMode={setRawViewMode}
-            rawYaml={rawYaml}
-            setRawYaml={setRawYaml}
-            schema={schema}
-          />
-        </Card>
+        <div className="ws-surface">
+          <div className="ws-section-body" style={{ padding: '18px 20px' }}>
+            <ConfigSection
+              activeSection={activeSection}
+              isAdmin={isAdmin}
+              getFieldValue={getFieldValue}
+              updateField={updateField}
+              rawViewMode={rawViewMode}
+              setRawViewMode={setRawViewMode}
+              rawYaml={rawYaml}
+              setRawYaml={setRawYaml}
+              schema={schema}
+            />
+          </div>
+        </div>
       </div>
 
       <ConfigDiffModal

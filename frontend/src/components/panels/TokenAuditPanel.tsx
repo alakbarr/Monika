@@ -125,25 +125,24 @@ export const TokenAuditPanel: React.FC = () => {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div className="liquid-glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', flexWrap: 'wrap', gap: '12px', borderLeft: '3px solid var(--color-brass)' }}>
-        <div>
-          <span className="editorial-kicker">I. COMPUTE ECONOMICS &amp; KV-CACHE EFFICIENCY</span>
-          <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-title-lg)', fontWeight: 400, margin: '2px 0 0 0', color: 'var(--color-ink)', letterSpacing: '-0.02em' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ws-toolbar">
+        <div className="ws-toolbar-group">
+          <span className="ws-section-title" style={{ fontSize: '14px' }}>
             Token Consumption &amp; Expenditure Ledger
-          </h2>
+          </span>
+          <span className="ws-section-sub">Compute economics &amp; KV-cache efficiency</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minHeight: '30px', boxSizing: 'border-box', background: 'var(--color-surface)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-rule)' }}>
+        <div className="ws-toolbar-group">
+          <div className="ws-seg-group">
             {[{ label: '6H', val: 6 }, { label: '24H', val: 24 }, { label: '7D', val: 168 }, { label: '30D', val: 720 }].map((t) => (
               <button
                 key={t.val}
                 type="button"
                 aria-label={`Filter token ledger to last ${t.label}`}
                 onClick={() => setHours(t.val)}
-                className="typewriter-btn"
-                style={{ minWidth: '28px', minHeight: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '2px 10px', background: hours === t.val ? 'var(--color-brass)' : 'transparent', color: hours === t.val ? 'var(--color-on-inverted)' : 'var(--color-ink)', border: 'none', borderRadius: '1px', fontSize: '11px', fontWeight: hours === t.val ? 700 : 500, cursor: 'pointer', fontFamily: 'var(--font-precision)' }}
+                className={`ws-seg-btn ${hours === t.val ? 'ws-seg-btn--active' : ''}`}
               >
                 {t.label}
               </button>
@@ -151,13 +150,13 @@ export const TokenAuditPanel: React.FC = () => {
           </div>
 
           <button
+            type="button"
             onClick={() => fetchData(true)}
             disabled={refreshing}
-            className="typewriter-btn"
-            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', height: '28px', boxSizing: 'border-box', padding: '0 12px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', color: 'var(--color-ink)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', cursor: refreshing ? 'not-allowed' : 'pointer', fontFamily: 'var(--font-precision)' }}
+            className="ws-btn-subtle"
           >
             <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-            {refreshing ? 'REFRESHING...' : 'REFRESH'}
+            <span>{refreshing ? 'REFRESHING...' : 'REFRESH'}</span>
           </button>
         </div>
       </div>
