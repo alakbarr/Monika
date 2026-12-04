@@ -36,6 +36,7 @@ describe('Interactive UI components & MarkdownRenderer coverage', () => {
 
   it('AnalogDial covers valid/invalid values, equal min/max, dangerZone standard & inverted arcs, label & empty unit', () => {
     render(<AnalogDial value={80} min={0} max={100} label="Exposure" unit="%" dangerZone={25} />);
+    render(<AnalogDial value={60} min={0} max={100} dangerZone={45} dangerInverted />);
     render(<AnalogDial value={20} min={0} max={100} dangerZone={75} dangerInverted unit="" />);
     render(<AnalogDial value={90} min={0} max={100} dangerZone={80} dangerInverted unit="pts" />);
     render(<AnalogDial value={10} min={10} max={10} dangerZone={10} />);

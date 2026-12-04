@@ -1,6 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '../ui/Card';
-import { Badge } from '../ui/Badge';
 import { WinRateGauge } from '../charts/WinRateGauge';
 import { FactorHeatmap } from '../charts/FactorHeatmap';
 import { DecisionDistChart } from '../charts/DecisionDistribution';
@@ -58,10 +56,10 @@ export const PerformancePanel: React.FC = () => {
     return (
       <div style={{ display: 'grid', gap: '16px' }}>
         {[1, 2, 3].map((i) => (
-          <div key={i} className="ledger-card" style={{ padding: '24px', height: '200px' }}>
+          <div key={i} className="ws-surface" style={{ padding: '20px', height: '180px' }}>
             <Skeleton height="20px" width="40%" />
             <div style={{ height: '16px' }} />
-            <Skeleton height="140px" />
+            <Skeleton height="120px" />
           </div>
         ))}
       </div>
@@ -80,46 +78,11 @@ export const PerformancePanel: React.FC = () => {
   const edgePassed = hasEdge;
   const isGraduated = tradesPassed && winRatePassed && edgePassed;
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div
-        className="liquid-glass-panel"
-        style={{
-          padding: '16px 20px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-          borderLeft: `3px solid ${isGraduated ? 'var(--color-profit)' : 'var(--color-brass)'}`,
-        }}
-      >
-        <div>
-          <span className="editorial-kicker">I. PAPER TRADING GRADUATION &amp; QUANTITATIVE EDGE</span>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 'var(--text-title-lg)',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            Out-of-Sample Validation &amp; Factor Attribution
-          </h2>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <Badge variant={!paperStats ? 'neutral' : isGraduated ? 'profit' : 'warn'}>
-            {!paperStats
-              ? 'UNVERIFIED — TELEMETRY OFFLINE'
-              : isGraduated
-                ? 'GRADUATION READY (55%+ WR & 50+ TRADES)'
-                : `LOCKED (${Math.max(0, targetTrades - totalTrades)} TRADES REMAINING)`}
-          </Badge>
-        </div>
-      </div>
+  const lastEquity = equityPoints.length > 0 ? equityPoints[equityPoints.length - 1].equity : verifiedPaperBaseEquity;
+  const equityReturnPct = ((lastEquity - verifiedPaperBaseEquity) / verifiedPaperBaseEquity) * 100;
 
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <PaperGraduationCard
         paperStats={paperStats}
         totalTrades={totalTrades}
@@ -135,40 +98,52 @@ export const PerformancePanel: React.FC = () => {
 
       <QuantTearsheetCard tearsheet={tearsheet} />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 1fr) 2fr', gap: '20px' }}>
-        <Card title="OVERALL WIN RATE" variant="green">
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(250px, 280px) minmax(0, 1fr)', gap: '16px' }}>
+        <div className="ws-surface" style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="ws-section-head">
+            <span className="ws-section-title">Overall Win Rate</span>
+            {paperStats && (
+              <span className={`ws-pill ${winRate >= targetWinRate ? 'ws-pill--gain' : winRate >= 45 ? 'ws-pill--warn' : 'ws-pill--loss'}`}>
+                {winRate >= targetWinRate ? 'Above Target' : 'Below Target'}
+              </span>
+            )}
+          </div>
           <div
             style={{
+              flex: 1,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '12px 0',
-              minHeight: '180px',
-              width: '100%',
+              padding: '18px 16px',
             }}
           >
             {paperStats ? (
-              <WinRateGauge winRate={paperStats.win_rate_pct ?? 0} />
+              <>
+                <WinRateGauge winRate={paperStats.win_rate_pct ?? 0} />
+                <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
+                  Target benchmark ≥ {targetWinRate.toFixed(1)}%
+                </div>
+              </>
             ) : (
-              <div style={{ color: 'var(--color-ink-muted)', padding: '40px', fontFamily: 'var(--font-precision)' }}>
+              <div style={{ color: 'var(--color-ink-muted)', padding: '40px', fontSize: '12px' }}>
                 No data
               </div>
             )}
           </div>
-        </Card>
+        </div>
 
-        <Card title="PAPER TRADING PERFORMANCE & AUDIT LEDGER" variant="green">
+        <div className="ws-surface" style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="ws-section-head">
+            <span className="ws-section-title">Paper Trading Audit Ledger</span>
+            <span className="ws-section-sub">Market-exit statistics</span>
+          </div>
           {paperStats ? (
             <div
               style={{
+                flex: 1,
                 display: 'grid',
-                gridTemplateColumns: 'repeat(4, 1fr)',
-                gap: '1px',
-                background: 'var(--color-rule)',
-                borderRadius: '2px',
-                overflow: 'hidden',
-                border: '1px solid var(--color-rule)',
+                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
               }}
             >
               {[
@@ -176,47 +151,38 @@ export const PerformancePanel: React.FC = () => {
                 {
                   label: 'Win Rate',
                   value: fmt.pct(paperStats.win_rate_pct ?? 0),
-                  color: (paperStats.win_rate_pct ?? 0) >= 45 ? 'var(--color-profit)' : 'var(--color-loss)',
+                  color: (paperStats.win_rate_pct ?? 0) >= 45 ? 'var(--color-gain)' : 'var(--color-loss)',
                 },
-                { label: 'Avg Win', value: fmt.pct(paperStats.avg_win_pct, true), color: 'var(--color-profit)' },
+                { label: 'Avg Win', value: fmt.pct(paperStats.avg_win_pct, true), color: 'var(--color-gain)' },
                 { label: 'Avg Loss', value: fmt.pct(-(paperStats.avg_loss_pct ?? 0), true), color: 'var(--color-loss)' },
                 { label: 'Avg R:R', value: paperStats.avg_rr_achieved != null ? paperStats.avg_rr_achieved.toFixed(2) : '0.00' },
                 {
                   label: 'Expectancy',
                   value: fmt.r(paperStats.expectancy_per_trade_R),
-                  color: paperStats.has_positive_edge ? 'var(--color-profit)' : 'var(--color-loss)',
+                  color: paperStats.has_positive_edge ? 'var(--color-gain)' : 'var(--color-loss)',
                 },
                 { label: 'Avg Win Hold', value: fmt.hours(paperStats.avg_win_hold_hours) },
                 { label: 'Avg Loss Hold', value: fmt.hours(paperStats.avg_loss_hold_hours) },
-              ].map(({ label, value, color }) => (
+              ].map(({ label, value, color }, idx) => (
                 <div
                   key={label}
                   style={{
-                    background: 'var(--color-surface-card)',
                     padding: '14px 16px',
+                    borderRight: (idx + 1) % 4 === 0 ? 'none' : '1px solid var(--color-rule-soft)',
+                    borderBottom: idx < 4 ? '1px solid var(--color-rule-soft)' : 'none',
                     display: 'flex',
                     flexDirection: 'column',
+                    justifyContent: 'center',
                     gap: '4px',
                   }}
                 >
+                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{label}</div>
                   <div
+                    className="tabular-nums"
                     style={{
-                      fontSize: 'var(--text-xs)',
-                      color: 'var(--color-ink-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                      fontWeight: 'var(--weight-medium)',
-                      fontFamily: 'var(--font-precision)',
-                    }}
-                  >
-                    {label}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 'var(--text-title-sm)',
-                      fontWeight: 'var(--weight-bold)',
-                      fontFamily: 'var(--font-precision)',
-                      fontVariantNumeric: 'tabular-nums',
+                      fontSize: '16px',
+                      fontWeight: 700,
+                      fontFamily: 'var(--font-mono)',
                       color: color || 'var(--color-ink)',
                     }}
                   >
@@ -226,24 +192,34 @@ export const PerformancePanel: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div style={{ color: 'var(--color-ink-muted)', fontSize: 'var(--text-body-sm)', padding: '20px', fontFamily: 'var(--font-precision)' }}>
+            <div style={{ color: 'var(--color-ink-muted)', fontSize: '12px', padding: '24px' }}>
               No paper trading data available.
             </div>
           )}
-        </Card>
+        </div>
       </div>
 
       {equityPoints.length > 1 && (
-        <Card
-          title={`OUT-OF-SAMPLE SIMULATED EQUITY CURVE (LAST 20 PAPER TRADES · ${
-            overview?.account_balance != null && overview.account_balance > 0 ? 'VERIFIED ACCOUNT BASE' : 'NORMALIZED INDEX BASE 100.0'
-          })`}
-          variant="green"
-        >
-          <div style={{ padding: '8px 0' }}>
-            <EquityChart data={equityPoints} startEquity={verifiedPaperBaseEquity} height={140} />
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className="ws-section-title">Out-of-Sample Simulated Equity Curve</span>
+              <span className="ws-section-sub">
+                Last 20 paper trades ·{' '}
+                {overview?.account_balance != null && overview.account_balance > 0 ? 'Verified account base' : 'Normalized index base 100.0'}
+              </span>
+            </div>
+            <span
+              className={`ws-pill ${equityReturnPct >= 0 ? 'ws-pill--gain' : 'ws-pill--loss'}`}
+              style={{ fontFamily: 'var(--font-mono)' }}
+            >
+              {fmt.usd(verifiedPaperBaseEquity, false, 0)} → {fmt.usd(lastEquity, false, 0)} ({fmt.pct(equityReturnPct, true)})
+            </span>
           </div>
-        </Card>
+          <div className="ws-section-body" style={{ padding: '12px 16px 8px' }}>
+            <EquityChart data={equityPoints} startEquity={verifiedPaperBaseEquity} height={175} />
+          </div>
+        </div>
       )}
 
       {paperStats?.by_symbol && (
@@ -253,75 +229,67 @@ export const PerformancePanel: React.FC = () => {
       )}
 
       {factorAnalysis && !factorAnalysis.insufficient_data && factorAnalysis.factor_effectiveness && (
-        <Card
-          title={`CONFLUENCE FACTOR EFFECTIVENESS (${factorAnalysis.total_trades_analyzed} Trades · ${factorAnalysis.days_analyzed}d)`}
-          variant="green"
-        >
-          <FactorHeatmap
-            data={
-              factorAnalysis.factor_effectiveness as Record<
-                string,
-                { win_rate: number; total: number; wins: number; assessment: string; p_value?: number; significant?: boolean }
-              >
-            }
-          />
-        </Card>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Confluence Factor Effectiveness</span>
+            <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+              {factorAnalysis.total_trades_analyzed} Trades · {factorAnalysis.days_analyzed}d
+            </span>
+          </div>
+          <div className="ws-section-body">
+            <FactorHeatmap
+              data={
+                factorAnalysis.factor_effectiveness as Record<
+                  string,
+                  { win_rate: number; total: number; wins: number; assessment: string; p_value?: number; significant?: boolean }
+                >
+              }
+            />
+          </div>
+        </div>
       )}
 
       {decisionDist && (
-        <Card title="TRADING DECISION DISTRIBUTION (30D)" variant="green">
-          <DecisionDistChart data={decisionDist} />
-          {paperStats?.session_buckets && (
-            <div style={{ marginTop: '28px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '12px' }}>
-              {Object.entries(paperStats.session_buckets as Record<string, { total: number; wins: number; label: string }>)
-                .filter(([, d]) => d.total >= 2)
-                .map(([key, data]) => {
-                  const wr = (data.wins / data.total) * 100;
-                  return (
-                    <div
-                      key={key}
-                      style={{
-                        background: 'var(--color-surface)',
-                        borderRadius: '2px',
-                        padding: '14px',
-                        border: '1px solid var(--color-rule)',
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontSize: 'var(--text-xs)',
-                          color: 'var(--color-ink-muted)',
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.05em',
-                          marginBottom: '6px',
-                          lineHeight: 1.3,
-                          fontWeight: 'var(--weight-semibold)',
-                          fontFamily: 'var(--font-precision)',
-                        }}
-                      >
-                        {data.label}
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Trading Decision Distribution</span>
+            <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>30D</span>
+          </div>
+          <div className="ws-section-body">
+            <DecisionDistChart data={decisionDist} />
+            {paperStats?.session_buckets && (
+              <div style={{ marginTop: '20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '10px' }}>
+                {Object.entries(paperStats.session_buckets as Record<string, { total: number; wins: number; label: string }>)
+                  .filter(([, d]) => d.total >= 2)
+                  .map(([key, data]) => {
+                    const wr = (data.wins / data.total) * 100;
+                    return (
+                      <div key={key} className="ws-mini-card">
+                        <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px', lineHeight: 1.3 }}>
+                          {data.label}
+                        </div>
+                        <div
+                          className="tabular-nums"
+                          style={{
+                            fontFamily: 'var(--font-mono)',
+                            fontWeight: 700,
+                            fontSize: '16px',
+                            color: wr >= 55 ? 'var(--color-gain)' : wr >= 44 ? 'var(--color-warn)' : 'var(--color-loss)',
+                            marginBottom: '2px',
+                          }}
+                        >
+                          {wr.toFixed(0)}%
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                          {data.wins}W / {data.total} trades
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          fontFamily: 'var(--font-precision)',
-                          fontVariantNumeric: 'tabular-nums',
-                          fontWeight: 'var(--weight-bold)',
-                          fontSize: 'var(--text-title-sm)',
-                          color: wr >= 55 ? 'var(--color-profit)' : wr >= 44 ? 'var(--color-brass)' : 'var(--color-loss)',
-                          marginBottom: '4px',
-                        }}
-                      >
-                        {wr.toFixed(0)}%
-                      </div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
-                        {data.wins}W / {data.total} trades
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-        </Card>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

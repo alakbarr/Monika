@@ -1,6 +1,4 @@
 import React from 'react';
-import { Card } from '../ui/Card';
-import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
@@ -9,14 +7,23 @@ import { AlertTriangle } from 'lucide-react';
 export const EdgeMetricsPanel: React.FC = () => {
   const { edgeMetrics, loading } = useDashboardStore();
 
-  if (loading) return (<Card><Skeleton height="200px" /></Card>);
-  if (!edgeMetrics) return (
-    <Card>
-      <div style={{ textAlign: 'center', color: 'var(--color-ink-muted)', padding: '48px', fontSize: 'var(--text-body-sm)', fontFamily: 'var(--font-precision)' }}>
-        No edge metrics available.
+  if (loading) {
+    return (
+      <div className="ws-surface" style={{ padding: '16px' }}>
+        <Skeleton height="180px" />
       </div>
-    </Card>
-  );
+    );
+  }
+
+  if (!edgeMetrics) {
+    return (
+      <div className="ws-surface">
+        <div style={{ textAlign: 'center', color: 'var(--color-ink-muted)', padding: '36px', fontSize: '12px' }}>
+          No edge metrics available.
+        </div>
+      </div>
+    );
+  }
 
   const periods = ['7d', '14d', '30d'] as const;
 
@@ -24,21 +31,22 @@ export const EdgeMetricsPanel: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {edgeMetrics.alert && (
         <div
+          className="ws-mini-card"
           style={{
-            background: 'var(--color-paper-raised)',
-            border: '1px solid var(--color-loss)',
-            padding: '14px 18px',
+            background: 'var(--color-loss-bg)',
+            borderColor: 'var(--color-loss-border)',
+            padding: '12px 16px',
             display: 'flex',
             alignItems: 'center',
-            gap: '14px',
+            gap: '12px',
           }}
         >
-          <AlertTriangle color="var(--color-loss)" size={18} />
+          <AlertTriangle color="var(--color-loss)" size={17} />
           <div>
-            <div className="editorial-kicker" style={{ color: 'var(--color-loss)' }}>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-loss)' }}>
               WARNING — NEGATIVE EXPECTANCY DEFICIT
             </div>
-            <div style={{ fontSize: '12px', color: 'var(--color-ink-soft)', marginTop: '3px', lineHeight: 1.4 }}>
+            <div style={{ fontSize: '12px', color: 'var(--color-ink-secondary)', marginTop: '2px', lineHeight: 1.4 }}>
               Expectancy is negative across recent evaluation periods. Review analysis and arbitration quality.
             </div>
           </div>
@@ -49,36 +57,25 @@ export const EdgeMetricsPanel: React.FC = () => {
         className="edge-periods-grid"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: '16px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: '14px',
         }}
       >
-        {periods.map((period, idx) => {
+        {periods.map((period) => {
           const data = edgeMetrics.edge_metrics?.[period];
-          const roman = idx === 0 ? 'I' : idx === 1 ? 'II' : 'III';
           if (!data) {
             return (
-              <div
-                key={period}
-                className="editorial-section swiss-crosshair"
-                style={{
-                  padding: '18px',
-                  border: '1px solid var(--color-rule)',
-                  background: 'var(--color-paper-raised)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                }}
-              >
-                <div className="editorial-kicker">
-                  {roman}. EVALUATION WINDOW — {period.toUpperCase()}
+              <div key={period} className="ws-surface">
+                <div className="ws-section-head">
+                  <span className="ws-section-title">Rolling Window · {period.toUpperCase()}</span>
                 </div>
-                <div style={{ color: 'var(--color-ink-soft)', padding: '24px 8px', textAlign: 'center', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
-                  — No closed trades archived for window {period} —
+                <div style={{ color: 'var(--color-ink-muted)', padding: '24px 16px', textAlign: 'center', fontSize: '12px' }}>
+                  No closed trades archived for {period}.
                 </div>
               </div>
             );
           }
+
           const m = data as {
             insufficient_data?: boolean;
             is_profitable?: boolean;
@@ -92,77 +89,75 @@ export const EdgeMetricsPanel: React.FC = () => {
           const isProfitable = Boolean(m.is_profitable);
           const winRatePct = Number(m.win_rate_pct ?? 0);
           const expR = Number(m.expectancy_per_trade_R ?? 0);
+          const expColor = expR > 0 ? 'var(--color-gain)' : expR < 0 ? 'var(--color-loss)' : 'var(--color-ink-muted)';
 
           return (
-            <div
-              key={period}
-              className="editorial-section swiss-crosshair"
-              style={{
-                border: '1px solid var(--color-rule)',
-                borderTop: isProfitable && !isInsuff ? '2px solid var(--color-ledger-green)' : '1px solid var(--color-rule)',
-                padding: '18px',
-                display: 'flex',
-                flexDirection: 'column',
-                background: 'var(--color-paper-raised)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
-                <span className="editorial-kicker">
-                  {roman}. ROLLING WINDOW — {period.toUpperCase()}
-                </span>
+            <div key={period} className="ws-surface">
+              <div className="ws-section-head">
+                <span className="ws-section-title">Rolling Window · {period.toUpperCase()}</span>
                 {!isInsuff && (
-                  <Badge variant={isProfitable ? 'profit' : 'loss'}>
-                    {isProfitable ? 'PROFITABLE EDGE' : 'NO EDGE'}
-                  </Badge>
+                  <span className={`ws-pill ${isProfitable ? 'ws-pill--gain' : 'ws-pill--loss'}`}>
+                    {isProfitable ? 'Profitable Edge' : 'No Edge'}
+                  </span>
                 )}
               </div>
 
               {isInsuff ? (
-                <div style={{ color: 'var(--color-ink-muted)', fontSize: '12px', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontStyle: 'italic', fontFamily: 'var(--font-precision)', padding: '24px 0' }}>
+                <div style={{ color: 'var(--color-ink-muted)', fontSize: '12px', textAlign: 'center', fontStyle: 'italic', padding: '28px 16px' }}>
                   Insufficient data recorded (Min. 5 trades)
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingBottom: '10px', borderBottom: '1px solid var(--color-rule)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <span className="editorial-kicker">WIN RATE</span>
+                <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ paddingBottom: '10px', borderBottom: '1px solid var(--color-rule-soft)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '6px' }}>
+                      <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>Win Rate</span>
                       <span
                         className="tabular-nums"
                         style={{
-                          fontFamily: 'var(--font-display)',
-                          fontSize: '26px',
-                          color: winRatePct >= 55 ? 'var(--color-profit)' : winRatePct >= 44 ? 'var(--color-ink)' : 'var(--color-loss)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '21px',
+                          fontWeight: 700,
+                          color: winRatePct >= 55 ? 'var(--color-gain)' : winRatePct >= 44 ? 'var(--color-warn)' : 'var(--color-loss)',
                         }}
                       >
                         {winRatePct.toFixed(1)}%
                       </span>
                     </div>
-                    <div style={{ width: '100%', height: '3px', background: 'var(--color-rule)', overflow: 'hidden' }}>
+                    <div style={{ width: '100%', height: '6px', background: 'var(--color-well)', border: '1px solid var(--color-rule-soft)', borderRadius: '999px', overflow: 'hidden' }}>
                       <div
                         style={{
                           height: '100%',
+                          borderRadius: '999px',
                           width: `${Math.min(100, Math.max(0, winRatePct))}%`,
-                          background: winRatePct >= 55 ? 'var(--color-profit)' : winRatePct >= 44 ? 'var(--color-brass)' : 'var(--color-loss)',
+                          background: winRatePct >= 55 ? 'var(--color-gain)' : winRatePct >= 44 ? 'var(--color-warn)' : 'var(--color-loss)',
                         }}
                       />
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--color-rule)' }}>
-                    <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Expectancy</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: expR >= 0 ? 'var(--color-profit)' : 'var(--color-loss)' }}>{fmt.r(expR)}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                    <span style={{ color: 'var(--color-ink-muted)' }}>Expectancy</span>
+                    <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: expColor }}>
+                      {fmt.r(expR)}
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--color-rule)' }}>
-                    <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Avg R:R</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{Number(m.avg_rr_achieved ?? 0).toFixed(2)}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                    <span style={{ color: 'var(--color-ink-muted)' }}>Avg R:R</span>
+                    <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>
+                      {Number(m.avg_rr_achieved ?? 0).toFixed(2)}
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid var(--color-rule)' }}>
-                    <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Trades</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{Number(m.total_trades ?? 0)}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                    <span style={{ color: 'var(--color-ink-muted)' }}>Trades</span>
+                    <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>
+                      {Number(m.total_trades ?? 0)}
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '12px', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>Avg Hold</span>
-                    <span style={{ fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums', color: 'var(--color-ink)' }}>{fmt.hours(Number(m.avg_holding_hours ?? 0))}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                    <span style={{ color: 'var(--color-ink-muted)' }}>Avg Hold</span>
+                    <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>
+                      {fmt.hours(Number(m.avg_holding_hours ?? 0))}
+                    </span>
                   </div>
                 </div>
               )}
@@ -171,23 +166,39 @@ export const EdgeMetricsPanel: React.FC = () => {
         })}
       </div>
 
-      {/* Quantitative Protocol Guide */}
-      <Card title="QUANTITATIVE PROTOCOL — STATISTICAL EDGE & EXPECTANCY MANDATE">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', fontSize: '12px', color: 'var(--color-ink)' }}>
-          <div style={{ borderLeft: '1px solid var(--color-ledger-green)', paddingLeft: '12px' }}>
-            <div className="editorial-kicker" style={{ color: 'var(--color-ledger-green)', marginBottom: '4px' }}>I. BENCHMARK WIN RATE (≥ 50%)</div>
-            <div style={{ color: 'var(--color-ink-soft)', lineHeight: 1.5 }}>Minimum win rate required to maintain statistical edge across FX and commodities markets.</div>
-          </div>
-          <div style={{ borderLeft: '1px solid var(--color-ink)', paddingLeft: '12px' }}>
-            <div className="editorial-kicker" style={{ marginBottom: '4px' }}>II. EXPECTANCY R (&gt; +0.20 R)</div>
-            <div style={{ color: 'var(--color-ink-soft)', lineHeight: 1.5 }}>Formula: (WR × Avg Win R) - (LR × Avg Loss R). Computes mathematical expectancy per unit of risk.</div>
-          </div>
-          <div style={{ borderLeft: '1px solid var(--color-brass)', paddingLeft: '12px' }}>
-            <div className="editorial-kicker" style={{ color: 'var(--color-brass)', marginBottom: '4px' }}>III. RISK GATE MITIGATION</div>
-            <div style={{ color: 'var(--color-ink-soft)', lineHeight: 1.5 }}>When 14-day rolling expectancy falls below zero, the risk gate engages capital protection protocols and reduces position sizing.</div>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">Quantitative Edge Mandate</span>
+        </div>
+        <div className="ws-section-body">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', fontSize: '12px' }}>
+            <div className="ws-mini-card">
+              <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--color-gain)', marginBottom: '3px' }}>
+                Benchmark Win Rate (≥ 50%)
+              </div>
+              <div style={{ color: 'var(--color-ink-muted)', lineHeight: 1.5 }}>
+                Minimum win rate required to maintain statistical edge across FX and commodities markets.
+              </div>
+            </div>
+            <div className="ws-mini-card">
+              <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--color-ink)', marginBottom: '3px' }}>
+                Expectancy R (&gt; +0.20R)
+              </div>
+              <div style={{ color: 'var(--color-ink-muted)', lineHeight: 1.5 }}>
+                Formula: (WR × Avg Win R) - (LR × Avg Loss R). Computes mathematical expectancy per unit of risk.
+              </div>
+            </div>
+            <div className="ws-mini-card">
+              <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--color-warn)', marginBottom: '3px' }}>
+                RiskGate Auto-Mitigation
+              </div>
+              <div style={{ color: 'var(--color-ink-muted)', lineHeight: 1.5 }}>
+                When 14-day rolling expectancy falls below zero, RiskGate engages capital protection and reduces sizing.
+              </div>
+            </div>
           </div>
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

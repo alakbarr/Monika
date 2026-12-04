@@ -269,9 +269,9 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     });
     rerender(<EdgeMetricsPanel />);
     expect(screen.getByText(/WARNING — NEGATIVE EXPECTANCY DEFICIT/i)).toBeInTheDocument();
-    expect(screen.getByText('PROFITABLE EDGE')).toBeInTheDocument();
-    expect(screen.getByText('NO EDGE')).toBeInTheDocument();
-    expect(screen.getByText('— No closed trades archived for window 30d —')).toBeInTheDocument();
+    expect(screen.getByText('Profitable Edge')).toBeInTheDocument();
+    expect(screen.getByText('No Edge')).toBeInTheDocument();
+    expect(screen.getByText('No closed trades archived for 30d.')).toBeInTheDocument();
 
     // Insufficient data & mid-tier winRate (44..54%) + missing optional numbers
     act(() => {

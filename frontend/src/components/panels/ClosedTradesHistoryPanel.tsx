@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card } from '../ui/Card';
-import { Badge } from '../ui/Badge';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { EmptyState } from '../ui/EmptyState';
 import { DecisionDossierModal } from './DecisionDossierModal';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
+import { humanizeSlug } from '../../lib/editorialFormatters';
 import type { TradeHistoryItem } from '../../types/openapi';
 import { ChevronLeft, ChevronRight, Download, FileText, RefreshCw } from 'lucide-react';
 
@@ -20,6 +18,38 @@ function triggerCsvDownload(csvContent: string, filename: string): void {
   anchor.click();
   URL.revokeObjectURL(url);
 }
+
+const getExitReasonMeta = (reason?: string | null): { label: string; tone: string } | null => {
+  if (!reason) return null;
+  const norm = reason.toLowerCase();
+  if (norm === 'tp' || norm === 'tp_hit') return { label: 'TP Hit', tone: 'ws-pill--gain' };
+  if (norm === 'sl' || norm === 'sl_hit') return { label: 'SL Hit', tone: 'ws-pill--loss' };
+  if (norm === 'data_healing') return { label: 'Data Healing', tone: 'ws-pill--warn' };
+  return { label: humanizeSlug(reason), tone: '' };
+};
+
+const getSignedColor = (val: number): string =>
+  Math.abs(val) < 0.005 ? 'var(--color-ink-muted)' : val > 0 ? 'var(--color-gain)' : 'var(--color-loss)';
+
+const fieldLabelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: '11px',
+  fontWeight: 500,
+  color: 'var(--color-ink-muted)',
+  marginBottom: '4px',
+};
+
+const filterControlStyle: React.CSSProperties = {
+  width: '100%',
+  height: '30px',
+  padding: '0 9px',
+  background: 'var(--color-canvas)',
+  border: '1px solid var(--color-rule-soft)',
+  borderRadius: '8px',
+  color: 'var(--color-ink)',
+  fontSize: '12px',
+  boxSizing: 'border-box',
+};
 
 export const ClosedTradesHistoryPanel: React.FC = () => {
   const [items, setItems] = useState<TradeHistoryItem[]>([]);
@@ -102,55 +132,67 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div
-        className="liquid-glass-panel"
-        style={{
-          padding: '16px 20px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '12px',
-          borderLeft: '3px solid var(--color-brass)',
-        }}
-      >
-        <div>
-          <span className="editorial-kicker">II. CLOSED EXECUTION ARCHIVE &amp; RECONCILIATION</span>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 'var(--text-title-lg)',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-            }}
-          >
-            Closed Trade History ({total})
-          </h2>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h2
+              className="ws-section-title"
+              style={{ margin: 0, fontSize: '14px' }}
+            >
+              Closed Trade History ({total})
+            </h2>
+            <span className="ws-section-sub">Closed MT5 &amp; Paper execution archive</span>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="ws-icon-btn"
+              disabled={loading}
+              aria-label="REFRESH"
+              title="Refresh closed trade history"
+              onClick={() => void fetchHistory(offset)}
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportCsv()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                height: '30px',
+                padding: '0 12px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'var(--color-ink)',
+                color: 'var(--color-on-inverted)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: exporting ? 'not-allowed' : 'pointer',
+                opacity: exporting ? 0.6 : 1,
+              }}
+            >
+              <Download size={12} /> {exporting ? 'EXPORTING...' : 'EXPORT CSV'}
+            </button>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <TypewriterButton size="sm" variant="secondary" disabled={loading} onClick={() => void fetchHistory(offset)}>
-            <RefreshCw size={12} /> {loading ? 'LOADING...' : 'REFRESH'}
-          </TypewriterButton>
-          <TypewriterButton size="sm" variant="primary" disabled={exporting} onClick={() => void handleExportCsv()}>
-            <Download size={12} /> {exporting ? 'EXPORTING...' : 'EXPORT CSV'}
-          </TypewriterButton>
-        </div>
-      </div>
-
-      <Card>
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-            gap: '10px',
-            marginBottom: '14px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
+            gap: '8px',
+            padding: '12px 16px',
+            background: 'var(--color-well)',
+            borderBottom: '1px solid var(--color-rule-soft)',
             alignItems: 'end',
           }}
         >
           <label style={{ fontSize: '11px' }}>
-            <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>MODE</span>
+            <span style={fieldLabelStyle}>Mode</span>
             <select
               aria-label="Filter Mode"
               value={mode}
@@ -158,7 +200,7 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 setMode(e.target.value);
                 setOffset(0);
               }}
-              style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={filterControlStyle}
             >
               <option value="all">All Modes</option>
               <option value="paper">Paper Only</option>
@@ -167,7 +209,7 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
           </label>
 
           <label style={{ fontSize: '11px' }}>
-            <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>SOURCE</span>
+            <span style={fieldLabelStyle}>Source</span>
             <select
               aria-label="Filter Source"
               value={source}
@@ -175,7 +217,7 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 setSource(e.target.value);
                 setOffset(0);
               }}
-              style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={filterControlStyle}
             >
               <option value="all">All Sources</option>
               <option value="ai">AI Engine</option>
@@ -185,7 +227,7 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
           </label>
 
           <label style={{ fontSize: '11px' }}>
-            <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>SYMBOL</span>
+            <span style={fieldLabelStyle}>Symbol</span>
             <input
               type="text"
               aria-label="Filter Symbol"
@@ -195,12 +237,12 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 setSymbol(e.target.value);
                 setOffset(0);
               }}
-              style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={filterControlStyle}
             />
           </label>
 
           <label style={{ fontSize: '11px' }}>
-            <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>STRATEGY ID</span>
+            <span style={fieldLabelStyle}>Strategy ID</span>
             <input
               type="text"
               aria-label="Filter Strategy ID"
@@ -210,12 +252,12 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 setStrategyId(e.target.value);
                 setOffset(0);
               }}
-              style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={filterControlStyle}
             />
           </label>
 
           <label style={{ fontSize: '11px' }}>
-            <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>FROM</span>
+            <span style={fieldLabelStyle}>From</span>
             <input
               type="date"
               aria-label="Date From"
@@ -224,12 +266,12 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 setDateFrom(e.target.value);
                 setOffset(0);
               }}
-              style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={filterControlStyle}
             />
           </label>
 
           <label style={{ fontSize: '11px' }}>
-            <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>TO</span>
+            <span style={fieldLabelStyle}>To</span>
             <input
               type="date"
               aria-label="Date To"
@@ -238,22 +280,28 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 setDateTo(e.target.value);
                 setOffset(0);
               }}
-              style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={filterControlStyle}
             />
           </label>
 
-          <TypewriterButton size="sm" variant="secondary" onClick={handleResetFilters}>
+          <button
+            type="button"
+            className="ws-btn-subtle"
+            style={{ height: '30px', justifyContent: 'center' }}
+            onClick={handleResetFilters}
+          >
             RESET FILTERS
-          </TypewriterButton>
+          </button>
         </div>
 
         {error && (
           <div
             role="alert"
             style={{
-              marginBottom: '12px',
+              margin: '12px 16px 0',
               padding: '8px 12px',
-              border: '1px solid var(--color-loss)',
+              borderRadius: '8px',
+              border: '1px solid var(--color-loss-border)',
               color: 'var(--color-loss)',
               background: 'var(--color-loss-bg)',
               fontSize: '12px',
@@ -264,24 +312,26 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
         )}
 
         {items.length === 0 ? (
-          <EmptyState
-            title="No archived closed trades match filters"
-            message="Closed MT5 and Paper executions are unified here without duplicate counting."
-          />
+          <div style={{ padding: '16px' }}>
+            <EmptyState
+              title="No archived closed trades match filters"
+              message="Closed MT5 and Paper executions are unified here without duplicate counting."
+            />
+          </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+            <table className="ws-clean-table">
               <thead>
                 <tr>
-                  <th scope="col">Symbol</th>
-                  <th scope="col">Mode / Source</th>
-                  <th scope="col">Side</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Symbol</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Mode / Source</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Side</th>
                   <th scope="col" style={{ textAlign: 'right' }}>Lots</th>
                   <th scope="col" style={{ textAlign: 'right' }}>Entry → Exit</th>
-                  <th scope="col" style={{ textAlign: 'right' }}>PnL (USD / %)</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>PnL</th>
                   <th scope="col" style={{ textAlign: 'right' }}>MAE / MFE</th>
-                  <th scope="col">Exit Reason</th>
-                  <th scope="col">Closed</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Exit Reason</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Closed (UTC)</th>
                   <th scope="col" style={{ textAlign: 'right' }}>Audit</th>
                 </tr>
               </thead>
@@ -289,58 +339,79 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                 {items.map((row) => {
                   const pnlUsd = row.pnl_usd;
                   const pnlPct = row.pnl_pct;
-                  const pnlColor =
-                    pnlUsd != null
-                      ? pnlUsd >= 0
-                        ? 'var(--color-profit)'
-                        : 'var(--color-loss)'
-                      : pnlPct != null
-                        ? pnlPct >= 0
-                          ? 'var(--color-profit)'
-                          : 'var(--color-loss)'
-                        : 'var(--color-ink-muted)';
+                  const exitMeta = getExitReasonMeta(row.exit_reason);
+
                   return (
                     <tr key={row.id}>
                       <td>
-                        <strong>{row.symbol}</strong>
+                        <strong style={{ fontFamily: 'var(--font-mono)' }}>{row.symbol}</strong>
                         {row.strategy_id && (
-                          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{row.strategy_id}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                            {row.strategy_id}
+                          </div>
                         )}
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                          <Badge variant={row.mode === 'live' ? 'active' : 'warn'}>
+                          <span className={`ws-pill ${row.mode === 'live' ? 'ws-pill--info' : 'ws-pill--warn'}`}>
                             {row.mode.toUpperCase()}
-                          </Badge>
-                          <Badge variant="neutral">{row.source_category.toUpperCase()}</Badge>
+                          </span>
+                          <span className="ws-pill">{row.source_category.toUpperCase()}</span>
                         </div>
                       </td>
                       <td>
-                        <Badge variant={row.direction.toUpperCase() === 'BUY' ? 'profit' : 'loss'}>
+                        <span className={`ws-pill ${row.direction.toUpperCase() === 'BUY' ? 'ws-pill--gain' : 'ws-pill--loss'}`}>
                           {row.direction.toUpperCase()}
-                        </Badge>
+                        </span>
                       </td>
-                      <td style={{ textAlign: 'right' }}>{row.volume ?? '—'}</td>
-                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-precision)', fontSize: '11px' }}>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                        {row.volume ?? '—'}
+                      </td>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}>
                         {fmt.price(row.entry_price, row.symbol)}
                         {' → '}
                         {fmt.price(row.exit_price, row.symbol)}
                       </td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, fontFamily: 'var(--font-precision)', color: pnlColor }}>
-                        <div>{fmt.usd(pnlUsd, false, 2)}</div>
-                        <div style={{ fontSize: '11px' }}>{fmt.pct(pnlPct, false, 2)}</div>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                        {pnlUsd == null && pnlPct == null ? (
+                          <span style={{ color: 'var(--color-ink-muted)', fontWeight: 500 }}>—</span>
+                        ) : (
+                          <>
+                            {pnlUsd != null && (
+                              <div style={{ color: getSignedColor(pnlUsd) }}>
+                                {fmt.usd(pnlUsd, false, 2)}
+                              </div>
+                            )}
+                            {pnlPct != null && (
+                              <div
+                                style={{
+                                  fontSize: pnlUsd != null ? '11px' : '12px',
+                                  color: getSignedColor(pnlPct),
+                                }}
+                              >
+                                {fmt.pct(pnlPct, Math.abs(pnlPct) >= 0.005, 2)}
+                              </div>
+                            )}
+                          </>
+                        )}
                       </td>
-                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-precision)', fontSize: '11px' }}>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>
                         {fmt.num(row.mae_pips, 1)} / {fmt.num(row.mfe_pips, 1)}
                       </td>
-                      <td style={{ fontSize: '11px' }}>{row.exit_reason || '—'}</td>
-                      <td style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                        {row.closed_at ? new Date(row.closed_at).toISOString().slice(0, 16) : '—'}
+                      <td>
+                        {exitMeta ? (
+                          <span className={`ws-pill ${exitMeta.tone}`}>{exitMeta.label}</span>
+                        ) : (
+                          <span style={{ color: 'var(--color-ink-muted)' }}>—</span>
+                        )}
+                      </td>
+                      <td style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                        {row.closed_at ? new Date(row.closed_at).toISOString().slice(0, 16).replace('T', ' ') : '—'}
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        <TypewriterButton
-                          size="sm"
-                          variant="secondary"
+                        <button
+                          type="button"
+                          className="ws-btn-subtle"
                           onClick={() =>
                             setDossierTarget({
                               analysisId: row.analysis_id,
@@ -350,7 +421,7 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
                           }
                         >
                           <FileText size={11} /> DOSSIER
-                        </TypewriterButton>
+                        </button>
                       </td>
                     </tr>
                   );
@@ -361,40 +432,36 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
         )}
 
         <div
+          className="ws-section-head"
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginTop: '12px',
-            paddingTop: '10px',
-            borderTop: '1px solid var(--color-rule)',
-            fontSize: '11px',
-            fontFamily: 'var(--font-precision)',
+            borderTop: '1px solid var(--color-rule-soft)',
+            borderBottom: 'none',
+            background: 'var(--color-well)',
           }}
         >
-          <span>
+          <span style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
             Page {pageNum} of {totalPages} ({total} total)
           </span>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <TypewriterButton
-              size="sm"
-              variant="secondary"
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button
+              type="button"
+              className="ws-btn-subtle"
               disabled={offset <= 0 || loading}
               onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
             >
               <ChevronLeft size={12} /> PREV
-            </TypewriterButton>
-            <TypewriterButton
-              size="sm"
-              variant="secondary"
+            </button>
+            <button
+              type="button"
+              className="ws-btn-subtle"
               disabled={offset + PAGE_SIZE >= total || loading}
               onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
             >
               NEXT <ChevronRight size={12} />
-            </TypewriterButton>
+            </button>
           </div>
         </div>
-      </Card>
+      </div>
 
       <DecisionDossierModal
         isOpen={Boolean(dossierTarget)}

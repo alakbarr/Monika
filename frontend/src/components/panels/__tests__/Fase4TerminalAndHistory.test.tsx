@@ -512,6 +512,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
             exit_price: 1.27,
             pnl_usd: -40,
             pnl_pct: null,
+            exit_reason: 'sl_hit',
             source_category: 'manual',
             closed_at: '2026-12-02T10:00:00Z',
           },
@@ -521,8 +522,9 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
             mode: 'paper',
             symbol: 'USDJPY',
             direction: 'buy',
-            pnl_usd: null,
+            pnl_usd: 0,
             pnl_pct: 1.5,
+            exit_reason: 'data_healing',
             source_category: 'ai',
           },
           {
@@ -533,6 +535,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
             direction: 'buy',
             pnl_usd: null,
             pnl_pct: null,
+            exit_reason: 'closed',
             source_category: 'manual',
           },
         ],
@@ -561,6 +564,10 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
     // Fail-closed null PnL never fakes $0.00; profit & loss values render cleanly
     expect(screen.getByText('$50.00')).toBeInTheDocument();
     expect(screen.getByText('−$40.00')).toBeInTheDocument();
+    expect(screen.getByText('$0.00')).toBeInTheDocument();
+    expect(screen.getByText('TP Hit')).toBeInTheDocument();
+    expect(screen.getByText('SL Hit')).toBeInTheDocument();
+    expect(screen.getByText('Data Healing')).toBeInTheDocument();
 
     // Open Dossier & close
     fireEvent.click(screen.getAllByRole('button', { name: /DOSSIER/i })[0]);
@@ -653,5 +660,33 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
     );
     expect(screen.getByText('−$800.00')).toBeInTheDocument();
     expect(screen.getByText('−8.50%')).toBeInTheDocument();
+
+    render(
+      <QuantTearsheetCard
+        tearsheet={{
+          annualized_return_pct: 0,
+          annualized_sharpe: 0,
+          annualized_sortino: 0,
+          calmar_ratio: 0,
+          current_drawdown_pct: 0,
+          expectancy_r: 0,
+          expectancy_usd: 0,
+          final_equity: 10000,
+          gain_to_pain_ratio: 0,
+          generated_at: '2026-12-03T00:00:00Z',
+          initial_equity: 10000,
+          losing_trades: 0,
+          max_drawdown_pct: 0,
+          payoff_ratio: 0,
+          profit_factor: 1.0,
+          total_net_pnl: 0,
+          total_return_pct: 0,
+          total_trades: 0,
+          win_rate_pct: 0,
+          winning_trades: 0,
+        }}
+      />
+    );
+    expect(screen.getByText('$0.00')).toBeInTheDocument();
   });
 });

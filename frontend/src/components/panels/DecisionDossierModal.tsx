@@ -1,12 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import type { DecisionDossierResponse } from '../../types/openapi';
-import { WindowFrame } from '../ui/WindowFrame';
-import { FileText, Download, Check, AlertTriangle, Terminal } from 'lucide-react';
-import {
-  DossierStagesView,
-} from './dossier/DossierStagesView';
-import { badgeStyle } from './dossier/dossierStyles';
+import { FileText, Download, Check, AlertTriangle, Terminal, X } from 'lucide-react';
+import { DossierStagesView } from './dossier/DossierStagesView';
 import type {
   DossierStage1,
   DossierStage2,
@@ -138,47 +134,95 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
       style={{ zIndex: 1000, padding: '16px' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div style={{ width: '100%', maxWidth: '960px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
-        <WindowFrame
-          title={
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 700 }}>DECISION AUDIT DOSSIER</span>
-              {dossier && (
-                <>
-                  <span style={badgeStyle('var(--color-paper-raised)', 'var(--color-ink)')}>{dossier.symbol}</span>
-                  <span
-                    style={badgeStyle(
-                      dossier.decision === 'buy' ? 'var(--color-profit-bg)' : dossier.decision === 'sell' ? 'var(--color-loss-bg)' : 'var(--color-warn-dim)',
-                      dossier.decision === 'buy' ? 'var(--color-text-profit)' : dossier.decision === 'sell' ? 'var(--color-text-loss)' : 'var(--color-text-warn)'
-                    )}
-                  >
-                    {dossier.decision.toUpperCase()} ({dossier.confidence}%)
-                  </span>
-                </>
-              )}
-            </div>
-          }
-          icon={<Terminal size={14} />}
-          variant="blue"
-          onClose={onClose}
-          padding="0"
-          actions={
-            dossier ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <button type="button" onClick={() => handleCopyReceipt(dossier)} className="win-btn" style={{ padding: '2px 8px', fontSize: 'var(--text-caption)', display: 'flex', alignItems: 'center', gap: '4px' }} title="Copy receipt summary to clipboard">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: '940px',
+          maxHeight: '90vh',
+          background: 'var(--color-canvas)',
+          border: '1px solid var(--color-rule)',
+          borderRadius: '14px',
+          boxShadow: '0 24px 56px rgba(0, 0, 0, 0.30)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          className="ws-section-head"
+          style={{ background: 'var(--color-well)', padding: '12px 18px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <Terminal size={15} style={{ color: 'var(--color-ink)' }} />
+            <span className="ws-section-title" style={{ fontSize: '13px', letterSpacing: '0.02em' }}>
+              DECISION AUDIT DOSSIER
+            </span>
+            {dossier && (
+              <>
+                <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>{dossier.symbol}</span>
+                <span
+                  className={`ws-pill ${
+                    dossier.decision === 'buy'
+                      ? 'ws-pill--gain'
+                      : dossier.decision === 'sell'
+                        ? 'ws-pill--loss'
+                        : 'ws-pill--warn'
+                  }`}
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {dossier.decision.toUpperCase()} ({dossier.confidence}%)
+                </span>
+              </>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            {dossier && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleCopyReceipt(dossier)}
+                  className="ws-btn-subtle"
+                  title="Copy receipt summary to clipboard"
+                >
                   {copied ? <Check size={12} /> : <FileText size={12} />}
                   <span>{copied ? 'COPIED' : 'RECEIPT'}</span>
                 </button>
-                <button type="button" onClick={() => handleExportJson(dossier)} className="win-btn" style={{ padding: '2px 8px', fontSize: 'var(--text-caption)', display: 'flex', alignItems: 'center', gap: '4px' }} title="Export raw JSON dossier">
+                <button
+                  type="button"
+                  onClick={() => handleExportJson(dossier)}
+                  className="ws-btn-subtle"
+                  title="Export raw JSON dossier"
+                >
                   <Download size={12} />
                   <span>JSON</span>
                 </button>
-              </div>
-            ) : undefined
-          }
-        >
-          {dossier && (
-            <div style={{ display: 'flex', gap: '4px', padding: '8px 16px', background: 'var(--color-paper)', borderBottom: '1px solid var(--color-rule)', overflowX: 'auto' }}>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close"
+              aria-label="Close Decision Dossier"
+              className="ws-icon-btn"
+              style={{ width: '28px', height: '28px', minWidth: '28px', minHeight: '28px' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+
+        {dossier && (
+          <div
+            style={{
+              padding: '9px 18px',
+              borderBottom: '1px solid var(--color-rule-soft)',
+              background: 'var(--color-canvas)',
+              overflowX: 'auto',
+            }}
+          >
+            <div className="ws-seg-group" style={{ width: 'max-content' }}>
               {[
                 { id: 'all', label: 'ALL STAGES' },
                 { id: 'stage1', label: '1. MACRO REALITY' },
@@ -193,53 +237,89 @@ Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                    className="win-btn"
-                    style={{
-                      padding: '4px 10px',
-                      fontSize: 'var(--text-caption)',
-                      fontFamily: 'var(--font-precision)',
-                      fontWeight: isActive ? 700 : 400,
-                      background: isActive ? 'var(--color-win-blue)' : 'var(--color-paper-raised)',
-                      color: isActive ? 'var(--color-on-win-blue)' : 'var(--color-ink)',
-                      border: '1px solid var(--color-rule)',
-                      boxShadow: isActive ? 'none' : 'var(--shadow-btn)',
-                      transform: isActive ? 'translate(1px, 1px)' : 'none',
-                    }}
+                    className={`ws-seg-btn ${isActive ? 'ws-seg-btn--active' : ''}`}
+                    style={{ height: '26px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}
                   >
                     {tab.label}
                   </button>
                 );
               })}
             </div>
+          </div>
+        )}
+
+        <div
+          style={{
+            padding: '16px 18px',
+            overflowY: 'auto',
+            maxHeight: 'calc(90vh - 155px)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+            background: 'var(--color-bg, var(--color-well))',
+          }}
+        >
+          {loading && (
+            <div style={{ padding: '44px 0', textAlign: 'center', color: 'var(--color-ink-muted)' }}>
+              <p style={{ fontSize: '12.5px', margin: 0 }}>
+                Synthesizing decision lineage and reconstructing audit trail...
+              </p>
+            </div>
           )}
 
-          <div style={{ padding: '16px', overflowY: 'auto', maxHeight: 'calc(90vh - 120px)', display: 'flex', flexDirection: 'column', gap: '16px', background: 'var(--color-paper-raised)' }}>
-            {loading && (
-              <div style={{ padding: '48px 0', textAlign: 'center', color: 'var(--color-ink-soft)' }}>
-                <p style={{ fontFamily: 'var(--font-precision)', fontSize: 'var(--text-body-sm)' }}>
-                  Synthesizing decision lineage and reconstructing audit trail...
-                </p>
+          {error && !loading && (
+            <div
+              style={{
+                background: 'var(--color-loss-bg)',
+                border: '1px solid var(--color-loss-border)',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                color: 'var(--color-loss)',
+              }}
+            >
+              <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                <AlertTriangle size={15} />
+                <span>Dossier Retrieval Error</span>
               </div>
-            )}
+              <div style={{ fontSize: '12.5px' }}>{error}</div>
+            </div>
+          )}
 
-            {error && !loading && (
-              <div style={{ background: 'var(--color-loss-bg)', border: '1px solid var(--color-ledger-red)', borderRadius: 'var(--radius-sm)', padding: '12px 14px', boxShadow: 'var(--shadow-card)', color: 'var(--color-text-loss)' }}>
-                <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                  <AlertTriangle size={16} />
-                  <span>Dossier Retrieval Error</span>
-                </div>
-                <div style={{ fontSize: 'var(--text-body-sm)' }}>{error}</div>
-              </div>
-            )}
+          {dossier && !loading && (
+            <DossierStagesView dossier={dossier} activeTab={activeTab} s1={s1} s2={s2} s3={s3} s4={s4} s5={s5} />
+          )}
+        </div>
 
-            {dossier && !loading && <DossierStagesView dossier={dossier} activeTab={activeTab} s1={s1} s2={s2} s3={s3} s4={s4} s5={s5} />}
-          </div>
-
-          <div style={{ padding: '10px 16px', borderTop: '1px solid var(--color-rule)', background: 'var(--color-paper)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', color: 'var(--color-ink-soft)' }}>
-            <span>DETERMINISTIC AUDIT STANDARD §7.2 | MONIKA FORTRESS</span>
-            <button type="button" onClick={onClose} className="win-btn" style={{ padding: '4px 14px', fontSize: 'var(--text-body-sm)' }}>Close</button>
-          </div>
-        </WindowFrame>
+        <div
+          className="ws-section-head"
+          style={{
+            borderTop: '1px solid var(--color-rule-soft)',
+            borderBottom: 'none',
+            background: 'var(--color-well)',
+            padding: '10px 18px',
+          }}
+        >
+          <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+            DETERMINISTIC AUDIT STANDARD §7.2 · MONIKA FORTRESS
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              height: '30px',
+              padding: '0 16px',
+              borderRadius: '8px',
+              border: 'none',
+              background: 'var(--color-ink)',
+              color: 'var(--color-on-inverted)',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Close
+          </button>
+        </div>
       </div>
     </div>
   );

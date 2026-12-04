@@ -600,8 +600,8 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
       await Promise.resolve();
     });
     expect(screen.getByText('BUY (88%)')).toBeInTheDocument();
-    expect(screen.getByText('8/10')).toBeInTheDocument();
-    expect(screen.getByText('35/100')).toBeInTheDocument();
+    expect(screen.getByText(/8\/10/)).toBeInTheDocument();
+    expect(screen.getByText(/35\/100/)).toBeInTheDocument();
     expect(screen.getByText('DEBATE MODIFIED')).toBeInTheDocument();
     expect(screen.getByText('SUPPRESSED')).toBeInTheDocument();
     expect(screen.getByText('✓ SHA-256 VALID')).toBeInTheDocument();
@@ -662,8 +662,8 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
       await Promise.resolve();
     });
     expect(screen.getByText('SELL (55%)')).toBeInTheDocument();
-    expect(screen.getByText('72/100')).toBeInTheDocument();
-    expect(screen.getByText('4/10')).toBeInTheDocument();
+    expect(screen.getByText(/72\/100/)).toBeInTheDocument();
+    expect(screen.getByText(/4\/10/)).toBeInTheDocument();
     expect(screen.getByText('1.0950 Break')).toBeInTheDocument();
     expect(screen.getByText('✕ INTEGRITY COMPROMISED')).toBeInTheDocument();
 
@@ -724,16 +724,17 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     expect(screen.getByText(/No live broker position executed/i)).toBeInTheDocument();
     expect(screen.getByText(/8-AGENT MACRO COUNCIL GROUNDING/i)).toBeInTheDocument();
 
-    // Also exercise empty/non-council specialist_biases early return + fallback scorecard defaults
+    // Also exercise empty/non-council specialist_biases early return + fallback scorecard defaults & Stage 5 flat $0 PnL
     dossierSpy.mockResolvedValueOnce({
       analysis_id: 46,
       symbol: 'EURJPY',
       decision: 'buy',
       confidence: 80,
       stage2_tactical: {
-        macro_council_scorecard: {},
+        macro_council_scorecard: { rr_ratio: 'N/A' },
         specialist_biases: { grounding: {} },
       },
+      stage5_execution: { integrity_valid: true, position: { ticket: 1, entry_price: 150, slippage_pips: 0, pnl: 0 } },
     } as never);
     rerender(<DecisionDossierModal isOpen={true} onClose={onClose} analysisId={46} />);
     await act(async () => {

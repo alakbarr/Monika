@@ -179,21 +179,21 @@ describe('PerformancePanel and performance subcomponents', () => {
   it('renders loading skeletons when loading is true', () => {
     resetStore({ loading: true });
     const { container } = render(<PerformancePanel />);
-    expect(container.querySelectorAll('.ledger-card')).toHaveLength(3);
-    expect(screen.queryByText(/Out-of-Sample Validation/i)).not.toBeInTheDocument();
+    expect(container.querySelectorAll('.ws-surface')).toHaveLength(3);
+    expect(screen.queryByText(/Paper Trading Graduation Gate/i)).not.toBeInTheDocument();
   });
 
   it('renders fail-closed offline state when paperStats, factorAnalysis, and decisionDist are null', () => {
     resetStore({ loading: false, paperStats: null, overview: { account_balance: 0 } });
     render(<PerformancePanel />);
 
-    expect(screen.getByText('UNVERIFIED — TELEMETRY OFFLINE')).toBeInTheDocument();
+    expect(screen.getByText('UNVERIFIED')).toBeInTheDocument();
     expect(screen.getByText('No data')).toBeInTheDocument();
     expect(screen.getByText('No paper trading data available.')).toBeInTheDocument();
     expect(screen.getByText('LOCKED')).toBeInTheDocument();
-    expect(screen.getByText(/0 \/ 50 Completed Trades \(0%\)/i)).toBeInTheDocument();
-    expect(screen.queryByText(/PERFORMANCE BY ASSET/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/TRADING DECISION DISTRIBUTION/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Completed Trades/)).toBeInTheDocument();
+    expect(screen.queryByText(/Performance by Asset/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Trading Decision Distribution/i)).not.toBeInTheDocument();
   });
 
   it('renders locked graduation state, optional fallbacks, equity curve with normalized base, and filtered session buckets', () => {
@@ -235,10 +235,10 @@ describe('PerformancePanel and performance subcomponents', () => {
     render(<PerformancePanel />);
 
     expect(screen.getByText('LOCKED (38 TRADES REMAINING)')).toBeInTheDocument();
-    expect(screen.getByText(/NORMALIZED INDEX BASE 100\.0/)).toBeInTheDocument();
+    expect(screen.getByText(/Normalized index base 100\.0/i)).toBeInTheDocument();
     expect(screen.getByText('0.00')).toBeInTheDocument();
-    expect(screen.queryByText(/PERFORMANCE BY ASSET/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/CONFLUENCE FACTOR EFFECTIVENESS/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Performance by Asset/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Confluence Factor Effectiveness/i)).not.toBeInTheDocument();
 
     expect(screen.queryByText('Ignored Bucket')).not.toBeInTheDocument();
     expect(screen.getByText('London Session')).toBeInTheDocument();
@@ -265,6 +265,7 @@ describe('PerformancePanel and performance subcomponents', () => {
         recent_20: [{ symbol: 'XAUUSD', exit_reason: 'tp_hit', pnl_pct: 2.5 }],
         by_symbol: {
           EURUSD: { trades: 20, wins: 12, win_rate: 60, pnl_pct: 5.2 },
+          AUDUSD: { trades: 0, wins: 0, win_rate: 0, pnl_pct: 1.5 },
           GBPUSD: { trades: 20, wins: 10, win_rate: 50, pnl_pct: 0 },
           USDJPY: { trades: 20, wins: 7, win_rate: 35, pnl_pct: -2.1 },
         },
@@ -288,14 +289,16 @@ describe('PerformancePanel and performance subcomponents', () => {
     expect(screen.getByText('GRADUATION READY (55%+ WR & 50+ TRADES)')).toBeInTheDocument();
     expect(screen.getByText('UNLOCKED')).toBeInTheDocument();
     expect(screen.getByText('2.33')).toBeInTheDocument();
-    expect(screen.getByText(/VERIFIED ACCOUNT BASE/)).toBeInTheDocument();
-    expect(screen.getByText(/PERFORMANCE BY ASSET \/ SYMBOL/i)).toBeInTheDocument();
-    expect(screen.getByText(/CONFLUENCE FACTOR EFFECTIVENESS \(60 Trades · 30d\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Verified account base/i)).toBeInTheDocument();
+    expect(screen.getByText(/Performance by Asset \/ Symbol/i)).toBeInTheDocument();
+    expect(screen.getByText(/60 Trades · 30d/)).toBeInTheDocument();
+    expect(screen.getByText(/\(non-TP\/SL exit\)/i)).toBeInTheDocument();
 
     const rows = screen.getAllByRole('row');
     expect(within(rows[1]).getByText('EURUSD')).toBeInTheDocument();
-    expect(within(rows[2]).getByText('GBPUSD')).toBeInTheDocument();
-    expect(within(rows[3]).getByText('USDJPY')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('AUDUSD')).toBeInTheDocument();
+    expect(within(rows[3]).getByText('GBPUSD')).toBeInTheDocument();
+    expect(within(rows[4]).getByText('USDJPY')).toBeInTheDocument();
   });
 
   it('handles missing optional paperStats fields via nullish fallbacks and empty symbol table', () => {
@@ -316,7 +319,26 @@ describe('PerformancePanel and performance subcomponents', () => {
 
     const { container } = render(<PerformancePanel />);
     expect(screen.getByText('LOCKED (50 TRADES REMAINING)')).toBeInTheDocument();
-    expect(screen.queryByText(/OUT-OF-SAMPLE SIMULATED EQUITY CURVE/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Out-of-Sample Simulated Equity Curve/i)).not.toBeInTheDocument();
+
+    // Exercise mid-tier winRate (45..54.9%) + negative equity curve return
+    resetStore({
+      overview: { account_balance: 10000 },
+      paperStats: {
+        total_trades: 10,
+        win_rate_pct: 50,
+        has_positive_edge: false,
+        avg_win_pct: 1.0,
+        avg_loss_pct: 1.5,
+        avg_rr_achieved: 0.67,
+        expectancy_per_trade_R: -0.1,
+        avg_win_hold_hours: 2.0,
+        avg_loss_hold_hours: 3.0,
+        recent_20: [{ symbol: 'BTCUSD', exit_reason: 'sl_hit', pnl_pct: -2.5 }],
+      } as never,
+    });
+    render(<PerformancePanel />);
+    expect(screen.getAllByText(/9,750/).length).toBeGreaterThanOrEqual(1);
 
     const emptySymbolTable = render(<PerformanceBySymbolTable bySymbol={{}} />);
     expect(emptySymbolTable.container).toBeEmptyDOMElement();

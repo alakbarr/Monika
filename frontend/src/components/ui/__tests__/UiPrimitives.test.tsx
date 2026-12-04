@@ -155,11 +155,17 @@ describe('UI primitives comprehensive coverage', () => {
           evidence_cited: [],
           key_levels: [],
           falsification_triggers: [],
+          empty_tw_tags: [],
+          empty_rk_note: '',
+          empty_undef: undefined,
+          empty_null: null,
         }}
       />,
     );
     expect(screen.getByText(/Risk Severity: 7\/10/)).toBeInTheDocument();
     expect(screen.getByText('Liquidity tightening')).toBeInTheDocument();
+    expect(screen.queryByText(/Empty Tw Tags/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Empty Rk Note/i)).not.toBeInTheDocument();
 
     render(<StructuredThesisView type="bull" content={{ thesis: 'Scoreless narrative object.' }} />);
     expect(screen.getByText('Scoreless narrative object.')).toBeInTheDocument();

@@ -5,6 +5,19 @@ import { TrendingUp, TrendingDown, AlertTriangle, Layers, Activity } from 'lucid
 
 const REDUNDANT_THESIS_KEYS = new Set(['symbol', 'side', 'direction']);
 
+const formatExtraEntryValue = (v: unknown): string => {
+  if (v === null || v === undefined) return '';
+  if (Array.isArray(v)) {
+    return parseCleanList(v).join(', ');
+  }
+  if (typeof v === 'object') {
+    return Object.entries(v as Record<string, unknown>)
+      .map(([sk, sv]) => `${humanizeSlug(sk)}: ${cleanDisplayText(sv)}`)
+      .join(' · ');
+  }
+  return cleanDisplayText(v);
+};
+
 export const StructuredThesisView: React.FC<{
   content: unknown;
   type: 'bull' | 'bear';
@@ -32,7 +45,7 @@ export const StructuredThesisView: React.FC<{
   let sl: string | null = null;
   let tp: string | null = null;
   let rr: string | null = null;
-  let extraEntries: [string, unknown][] = [];
+  let extraEntries: Array<{ key: string; formatted: string }> = [];
 
   if (obj) {
     mainNarrative = cleanDisplayText(obj.bull_thesis || obj.bear_dissent || obj.thesis || obj.summary || obj.claim || obj.argument || obj.core_thesis || '');
@@ -51,7 +64,10 @@ export const StructuredThesisView: React.FC<{
       'strength_score', 'risk_severity', 'evidence_cited', 'key_points', 'key_levels', 'falsification_triggers',
       'proposed_entry', 'proposed_sl', 'proposed_tp', 'rr_ratio',
     ]);
-    extraEntries = Object.entries(obj).filter(([k]) => !knownKeys.has(k) && !REDUNDANT_THESIS_KEYS.has(k));
+    extraEntries = Object.entries(obj)
+      .filter(([k]) => !knownKeys.has(k) && !REDUNDANT_THESIS_KEYS.has(k))
+      .map(([key, v]) => ({ key, formatted: formatExtraEntryValue(v) }))
+      .filter((item) => item.formatted !== '');
   } else {
     mainNarrative = cleanDisplayText(content);
   }
@@ -149,17 +165,11 @@ export const StructuredThesisView: React.FC<{
 
       {extraEntries.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '8px' }}>
-          {extraEntries.map(([k, v]) => (
-            <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-sans)' }}>{humanizeSlug(k)}</span>
+          {extraEntries.map(({ key, formatted }) => (
+            <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-sans)' }}>{humanizeSlug(key)}</span>
               <span style={{ fontSize: '12px', color: 'var(--color-ink-secondary)', lineHeight: 1.5 }}>
-                {Array.isArray(v)
-                  ? parseCleanList(v).join(', ')
-                  : v !== null && typeof v === 'object'
-                    ? Object.entries(v as Record<string, unknown>)
-                        .map(([sk, sv]) => `${humanizeSlug(sk)}: ${cleanDisplayText(sv)}`)
-                        .join(' · ')
-                    : cleanDisplayText(v)}
+                {formatted}
               </span>
             </div>
           ))}

@@ -32,20 +32,32 @@ vi.mock('recharts', () => {
         </g>
       );
     },
-    Area: () => <g data-testid="recharts-area" />,
-    XAxis: ({ tickFormatter }: { tickFormatter?: (v: string) => string }) => (
+    Area: ({ dot }: { dot?: React.ReactElement }) => {
+      const data = React.useContext(RechartsDataCtx);
+      const DotComp = dot?.type as React.FC<{ cx?: number; cy?: number; payload?: unknown }> | undefined;
+      return (
+        <g data-testid="recharts-area">
+          {data.map((row, idx) => (
+            DotComp ? <DotComp key={idx} cx={10 + idx * 10} cy={20 + idx * 10} payload={row} /> : null
+          ))}
+          {DotComp && <DotComp cx={40} cy={40} payload={{}} />}
+        </g>
+      );
+    },
+    XAxis: ({ tickFormatter }: { tickFormatter?: (v: unknown) => string }) => (
       <g data-testid="xaxis">
         <text>
-          {tickFormatter ? `${tickFormatter('2026-11-24')}|${tickFormatter('not-a-date')}|${tickFormatter(null as never)}` : null}
+          {tickFormatter ? `${tickFormatter(0)}|${tickFormatter(1)}|${tickFormatter('2026-11-24')}|${tickFormatter('not-a-date')}|${tickFormatter(null as never)}` : null}
         </text>
       </g>
     ),
-    YAxis: ({ domain }: { domain?: ((d: [number, number]) => [number, number]) | [number, number] }) => (
+    YAxis: ({ domain, tickFormatter }: { domain?: ((d: [number, number]) => [number, number]) | [number, number]; tickFormatter?: (v: number) => string }) => (
       <g data-testid="yaxis">
         <text>
           {typeof domain === 'function'
             ? JSON.stringify([domain([NaN, NaN]), domain([10000, 10000]), domain([9500, 10500])])
             : JSON.stringify(domain)}
+          {tickFormatter ? `|${tickFormatter(NaN)}|${tickFormatter(500)}|${tickFormatter(10500)}` : ''}
         </text>
       </g>
     ),
@@ -121,11 +133,13 @@ describe('Charts, gauges, and FactorHeatmap coverage', () => {
         data={[
           { index: 0, equity: 10250, symbol: 'EURUSD', exit_reason: 'tp_hit' },
           { index: 1, equity: 9900, exit_reason: 'sl_hit' },
+          { index: 2, equity: 9900, exit_reason: 'manual_close' },
         ]}
       />,
     );
     expect(screen.getByText('$10250.00')).toBeInTheDocument();
-    expect(screen.getByText(/TRADE #1 — EURUSD/)).toBeInTheDocument();
+    expect(screen.getByText('Baseline · EURUSD')).toBeInTheDocument();
+    expect(screen.getByText('Trade #1')).toBeInTheDocument();
 
     render(
       <EquityChart
@@ -161,10 +175,13 @@ describe('Charts, gauges, and FactorHeatmap coverage', () => {
     render(<VixSparkline data={[{ date: '2026-11-24', close: Infinity } as never]} />);
   });
 
-  it('WinRateGauge renders AnalogDial with WIN RATE label', () => {
+  it('WinRateGauge renders SVG Donut Ring across gain/warn/loss/zero/NaN states', () => {
     render(<WinRateGauge winRate={64.2} />);
     expect(screen.getByText('WIN RATE')).toBeInTheDocument();
     expect(screen.getByText('64.2')).toBeInTheDocument();
+    render(<WinRateGauge winRate={48.0} />);
+    render(<WinRateGauge winRate={0} />);
+    render(<WinRateGauge winRate={Number.NaN} />);
   });
 
   it('FactorHeatmap covers matrix & ranked list modes, significance filtering, static fallback badge, and IC/assessment tones', () => {
@@ -210,5 +227,7 @@ describe('Charts, gauges, and FactorHeatmap coverage', () => {
 
     rerender(<FactorHeatmap data={undefined as never} isLive={false} />);
     expect(screen.getByText(/STATIC BASELINE ESTIMATE/i)).toBeInTheDocument();
+    expect(screen.getByText(/No confluence factor attribution recorded/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /2D MATRIX/i })).not.toBeInTheDocument();
   });
 });

@@ -29,6 +29,12 @@ const FACTOR_LABELS: Record<string, string> = {
   session_prime: 'London / NY Prime Session',
 };
 
+const getAssessmentTone = (assessment: string): string => {
+  if (assessment === 'STRONG_PREDICTOR') return 'ws-pill--gain';
+  if (assessment === 'NEGATIVE_PREDICTOR') return 'ws-pill--loss';
+  return 'ws-pill--warn';
+};
+
 export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) => {
   const [viewMode, setViewMode] = useState<'matrix' | 'list'>('matrix');
   const [filterSignificantOnly, setFilterSignificantOnly] = useState<boolean>(false);
@@ -43,160 +49,121 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) =>
   });
 
   const sorted = [...filtered].sort(([, a], [, b]) => {
-    const wrA = (a.win_rate <= 1 && a.total > 0) ? a.win_rate * 100 : a.win_rate;
-    const wrB = (b.win_rate <= 1 && b.total > 0) ? b.win_rate * 100 : b.win_rate;
+    const wrA = a.win_rate <= 1 && a.total > 0 ? a.win_rate * 100 : a.win_rate;
+    const wrB = b.win_rate <= 1 && b.total > 0 ? b.win_rate * 100 : b.win_rate;
     return wrB - wrA;
   });
 
-  // Calculate approximate Information Coefficient (IC) from win rate
   const computeIC = (winRatePct: number): number => {
-    // Normal binary classification IC approximation: 2 * (WR - 0.5)
     const p = winRatePct / 100;
     return Math.max(-1, Math.min(1, 2 * (p - 0.5)));
   };
 
-  const isStaticFallback = isLive === false || (isLive === undefined && rawEntries.length > 0 && rawEntries.every(([, s]) => s.total === 0));
+  const isStaticFallback =
+    isLive === false || (isLive === undefined && rawEntries.length > 0 && rawEntries.every(([, s]) => s.total === 0));
+
+  if (rawEntries.length === 0) {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '8px',
+          fontSize: '12px',
+          color: 'var(--color-ink-muted)',
+        }}
+      >
+        <span>No confluence factor attribution recorded for current sample yet.</span>
+        {isStaticFallback && (
+          <span className="ws-pill ws-pill--warn" style={{ fontFamily: 'var(--font-mono)' }}>
+            [ STATIC BASELINE ESTIMATE — NOT LIVE ROLLING CORRELATION ]
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontFamily: 'var(--font-precision)' }}>
-      {/* View Switcher, Fallback Badge & Filter Controls */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary, var(--color-ink-soft))', textTransform: 'uppercase' }}>
-              FACTOR VIEW:
-            </span>
-            <div style={{ display: 'inline-flex', border: '1px solid var(--border-default, var(--color-rule))', borderRadius: '2px', overflow: 'hidden' }}>
-              <button
-                type="button"
-                onClick={() => { sounds.playClick('toggle'); setViewMode('matrix'); }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3px 8px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-precision)',
-                  fontWeight: viewMode === 'matrix' ? 800 : 500,
-                  background: viewMode === 'matrix' ? 'var(--color-win-yellow)' : 'var(--bg-elevated, var(--color-paper-raised))',
-                  color: viewMode === 'matrix' ? 'var(--color-on-win-yellow)' : 'var(--text-secondary, var(--color-ink-soft))',
-                  border: 'none',
-                  borderRight: '1px solid var(--border-default, var(--color-rule))',
-                  cursor: 'pointer',
-                }}
-              >
-                <LayoutGrid size={12} /> 2D MATRIX
-              </button>
-              <button
-                type="button"
-                onClick={() => { sounds.playClick('toggle'); setViewMode('list'); }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  padding: '3px 8px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-precision)',
-                  fontWeight: viewMode === 'list' ? 800 : 500,
-                  background: viewMode === 'list' ? 'var(--color-win-yellow)' : 'var(--bg-elevated, var(--color-paper-raised))',
-                  color: viewMode === 'list' ? 'var(--color-on-win-yellow)' : 'var(--text-secondary, var(--color-ink-soft))',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <ListFilter size={12} /> RANKED LIST
-              </button>
-            </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div className="ws-toolbar">
+        <div className="ws-toolbar-group">
+          <div className="ws-seg-group" style={{ padding: '2px' }}>
+            <button
+              type="button"
+              onClick={() => { sounds.playClick('toggle'); setViewMode('matrix'); }}
+              className={`ws-seg-btn ${viewMode === 'matrix' ? 'ws-seg-btn--active' : ''}`}
+              style={{ height: '24px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px' }}
+            >
+              <LayoutGrid size={12} /> 2D MATRIX
+            </button>
+            <button
+              type="button"
+              onClick={() => { sounds.playClick('toggle'); setViewMode('list'); }}
+              className={`ws-seg-btn ${viewMode === 'list' ? 'ws-seg-btn--active' : ''}`}
+              style={{ height: '24px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px' }}
+            >
+              <ListFilter size={12} /> RANKED LIST
+            </button>
           </div>
 
-          {/* Static Baseline Fallback Badge */}
           {isStaticFallback && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontWeight: 700,
-                fontFamily: 'var(--font-precision)',
-                letterSpacing: '0.04em',
-                background: 'color-mix(in srgb, var(--color-warn) 12%, var(--bg-surface, var(--color-paper)))',
-                border: '1px solid var(--color-brass)',
-                color: 'var(--color-brass)',
-                borderRadius: '2px',
-              }}
-            >
+            <span className="ws-pill ws-pill--warn" style={{ fontFamily: 'var(--font-mono)' }}>
               [ STATIC BASELINE ESTIMATE — NOT LIVE ROLLING CORRELATION ]
             </span>
           )}
         </div>
 
-        {/* Significance filter toggle */}
         <button
           type="button"
           onClick={() => {
             sounds.playClick('toggle');
             setFilterSignificantOnly(!filterSignificantOnly);
           }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '5px',
-            padding: '3px 9px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-precision)',
-            fontWeight: filterSignificantOnly ? 800 : 600,
-            background: filterSignificantOnly
-              ? 'color-mix(in srgb, var(--color-brass) 18%, var(--bg-surface, var(--color-paper)))'
-              : 'var(--bg-elevated, var(--color-paper))',
-            color: filterSignificantOnly ? 'var(--text-primary, var(--color-ink))' : 'var(--text-secondary, var(--color-ink-soft))',
-            border: `1px solid ${filterSignificantOnly ? 'var(--color-brass)' : 'var(--border-default, var(--color-rule))'}`,
-            borderRadius: '2px',
-            cursor: 'pointer',
-          }}
+          className={`ws-chip ${filterSignificantOnly ? 'ws-chip--active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
         >
-          <Sparkles size={12} color={filterSignificantOnly ? 'var(--color-brass)' : 'var(--text-secondary, var(--color-ink-soft))'} />
-          {filterSignificantOnly ? 'SHOWING SIGNIFICANT ONLY (FDR)' : 'ALL FACTORS'}
+          <Sparkles size={12} />
+          <span>{filterSignificantOnly ? 'SHOWING SIGNIFICANT ONLY (FDR)' : 'ALL FACTORS'}</span>
         </button>
       </div>
 
       {sorted.length === 0 ? (
-        <div style={{ padding: '16px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12px' }}>
+        <div style={{ padding: '14px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12px' }}>
           No factors matching filter criteria.
         </div>
       ) : viewMode === 'matrix' ? (
-        /* 2D Matrix Heatmap View */
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))',
             gap: '10px',
           }}
         >
           {sorted.map(([factor, stats]) => {
-            const winRatePct = (stats.win_rate <= 1 && stats.total > 0) ? stats.win_rate * 100 : stats.win_rate;
+            const winRatePct = stats.win_rate <= 1 && stats.total > 0 ? stats.win_rate * 100 : stats.win_rate;
             const ic = computeIC(winRatePct);
             const isHigh = winRatePct >= 55;
             const isLow = winRatePct < 45;
 
-            // Background heat styling with theme-aware CSS variables for Light & Dark mode contrast
             const bgHeat = isHigh
-              ? 'color-mix(in srgb, var(--color-profit) 12%, var(--bg-surface, var(--color-paper)))'
+              ? 'var(--color-gain-bg)'
               : isLow
-              ? 'color-mix(in srgb, var(--color-loss) 12%, var(--bg-surface, var(--color-paper)))'
-              : 'color-mix(in srgb, var(--color-warn) 8%, var(--bg-surface, var(--color-paper)))';
+                ? 'var(--color-loss-bg)'
+                : 'var(--color-warn-bg)';
 
             const borderColor = isHigh
-              ? 'var(--color-profit)'
+              ? 'var(--color-gain-border)'
               : isLow
-              ? 'var(--color-loss)'
-              : 'var(--border-default, var(--color-rule))';
+                ? 'var(--color-loss-border)'
+                : 'var(--color-warn-border)';
 
             const textBadgeColor = isHigh
-              ? 'var(--color-profit)'
+              ? 'var(--color-gain)'
               : isLow
-              ? 'var(--color-loss)'
-              : 'var(--color-warn)';
+                ? 'var(--color-loss)'
+                : 'var(--color-warn)';
 
             return (
               <div
@@ -204,48 +171,46 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) =>
                 style={{
                   background: bgHeat,
                   border: `1px solid ${borderColor}`,
-                  borderRadius: '2px',
-                  padding: '10px',
+                  borderRadius: '10px',
+                  padding: '11px 12px',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
                   gap: '8px',
-                  boxShadow: '1px 1px 0 var(--color-rule)',
-                  position: 'relative',
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-ink)', lineHeight: '1.2' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px', marginBottom: '3px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-ink)', lineHeight: 1.3 }}>
                       {FACTOR_LABELS[factor] || factor}
                     </span>
                     {stats.significant && (
                       <span title="Statistically significant via Benjamini-Hochberg FDR test" style={{ cursor: 'help' }}>
-                        <Sparkles size={12} color="var(--color-brass)" />
+                        <Sparkles size={12} color="var(--color-warn)" />
                       </span>
                     )}
                   </div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>
-                    ALPHA CODE: <code>{factor}</code>
+                  <div style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                    <code>{factor}</code>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderTop: '1px dashed var(--color-rule)', paddingTop: '6px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '6px' }}>
                   <div>
-                    <span className="tabular-nums" style={{ fontSize: '18px', fontWeight: 900, color: textBadgeColor }}>
+                    <span className="tabular-nums" style={{ fontSize: '18px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: textBadgeColor }}>
                       {winRatePct.toFixed(1)}%
                     </span>
-                    <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', display: 'block' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', display: 'block', fontFamily: 'var(--font-mono)' }}>
                       {stats.wins}/{stats.total} trades
                     </span>
                   </div>
 
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 800, color: ic >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
+                  <div style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: ic >= 0 ? 'var(--color-gain)' : 'var(--color-loss)' }}>
                       IC: {ic >= 0 ? `+${ic.toFixed(2)}` : ic.toFixed(2)}
                     </div>
                     {stats.p_value != null && (
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                      <div style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)' }}>
                         p={stats.p_value.toFixed(3)}
                       </div>
                     )}
@@ -253,33 +218,8 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) =>
                 </div>
 
                 {stats.assessment && (
-                  <div style={{ marginTop: '2px' }}>
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        padding: '1px 5px',
-                        borderRadius: '2px',
-                        fontWeight: 700,
-                        background: stats.assessment === 'STRONG_PREDICTOR'
-                          ? 'color-mix(in srgb, var(--color-profit) 16%, var(--bg-surface, var(--color-paper)))'
-                          : stats.assessment === 'NEGATIVE_PREDICTOR'
-                          ? 'color-mix(in srgb, var(--color-loss) 16%, var(--bg-surface, var(--color-paper)))'
-                          : 'color-mix(in srgb, var(--color-warn) 14%, var(--bg-surface, var(--color-paper)))',
-                        color: stats.assessment === 'STRONG_PREDICTOR'
-                          ? 'var(--color-profit)'
-                          : stats.assessment === 'NEGATIVE_PREDICTOR'
-                          ? 'var(--color-loss)'
-                          : 'var(--color-warn)',
-                        border: `1px solid ${
-                          stats.assessment === 'STRONG_PREDICTOR'
-                            ? 'var(--color-profit)'
-                            : stats.assessment === 'NEGATIVE_PREDICTOR'
-                            ? 'var(--color-loss)'
-                            : 'var(--color-warn)'
-                        }`,
-                        display: 'inline-block',
-                      }}
-                    >
+                  <div>
+                    <span className={`ws-pill ${getAssessmentTone(stats.assessment)}`} style={{ fontSize: '10px' }}>
                       {stats.assessment.replace('_', ' ')}
                     </span>
                   </div>
@@ -289,18 +229,17 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) =>
           })}
         </div>
       ) : (
-        /* 1D Ranked List View */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {sorted.map(([factor, stats]) => {
-            const winRatePct = (stats.win_rate <= 1 && stats.total > 0) ? stats.win_rate * 100 : stats.win_rate;
+            const winRatePct = stats.win_rate <= 1 && stats.total > 0 ? stats.win_rate * 100 : stats.win_rate;
             const ic = computeIC(winRatePct);
             const isHigh = winRatePct >= 55;
             const isMed = winRatePct >= 45;
             const color = isHigh
-              ? 'var(--color-profit)'
+              ? 'var(--color-gain)'
               : isMed
-              ? 'var(--color-warn)'
-              : 'var(--color-loss)';
+                ? 'var(--color-warn)'
+                : 'var(--color-loss)';
             const barWidth = `${Math.min(100, Math.max(0, winRatePct))}%`;
 
             return (
@@ -310,73 +249,34 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) =>
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    marginBottom: '3px',
+                    marginBottom: '4px',
+                    gap: '8px',
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <span
-                    style={{
-                      fontSize: 'var(--text-xs)',
-                      color: 'var(--text-primary, var(--color-ink))',
-                      fontWeight: 'var(--weight-bold)',
-                      display: 'flex',
-                      alignItems: 'center',
-                    }}
-                  >
+                  <span style={{ fontSize: '12px', color: 'var(--color-ink)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                     {FACTOR_LABELS[factor] || factor}
                     {stats.assessment && (
-                      <span
-                        style={{
-                          marginLeft: '8px',
-                          fontSize: '11px',
-                          padding: '1px 5px',
-                          borderRadius: '2px',
-                          fontWeight: 700,
-                          background: stats.assessment === 'STRONG_PREDICTOR'
-                            ? 'color-mix(in srgb, var(--color-profit) 16%, var(--bg-surface, var(--color-paper)))'
-                            : stats.assessment === 'NEGATIVE_PREDICTOR'
-                            ? 'color-mix(in srgb, var(--color-loss) 16%, var(--bg-surface, var(--color-paper)))'
-                            : 'color-mix(in srgb, var(--color-warn) 14%, var(--bg-surface, var(--color-paper)))',
-                          color: stats.assessment === 'STRONG_PREDICTOR'
-                            ? 'var(--color-profit)'
-                            : stats.assessment === 'NEGATIVE_PREDICTOR'
-                            ? 'var(--color-loss)'
-                            : 'var(--color-warn)',
-                          border: `1px solid ${
-                            stats.assessment === 'STRONG_PREDICTOR'
-                              ? 'var(--color-profit)'
-                              : stats.assessment === 'NEGATIVE_PREDICTOR'
-                              ? 'var(--color-loss)'
-                              : 'var(--color-warn)'
-                          }`,
-                        }}
-                      >
+                      <span className={`ws-pill ${getAssessmentTone(stats.assessment)}`} style={{ fontSize: '10px' }}>
                         {stats.assessment.replace('_', ' ')}
                       </span>
                     )}
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontFamily: 'var(--font-mono)' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
                       IC: {ic >= 0 ? `+${ic.toFixed(2)}` : ic.toFixed(2)}
                     </span>
-                    <span
-                      className="tabular-nums"
-                      style={{
-                        fontSize: 'var(--text-xs)',
-                        color,
-                        fontWeight: 'var(--weight-bold)',
-                      }}
-                    >
+                    <span className="tabular-nums" style={{ fontSize: '12px', color, fontWeight: 700 }}>
                       {winRatePct.toFixed(1)}% ({stats.wins}/{stats.total})
                     </span>
                   </div>
                 </div>
-                {/* Bar track */}
                 <div
                   style={{
                     height: '6px',
-                    background: 'var(--color-paper)',
-                    border: '1px solid var(--color-rule)',
-                    borderRadius: 'var(--radius-card)',
+                    background: 'var(--color-well)',
+                    border: '1px solid var(--color-rule-soft)',
+                    borderRadius: '999px',
                     overflow: 'hidden',
                   }}
                 >
@@ -385,6 +285,7 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) =>
                       height: '100%',
                       width: barWidth,
                       background: color,
+                      borderRadius: '999px',
                       transition: 'width 200ms ease-out',
                     }}
                   />
