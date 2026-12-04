@@ -1,6 +1,4 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Badge } from '../ui/Badge';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
 import type {
   BacktestRunDetailsResponse,
@@ -169,28 +167,38 @@ export const BacktestPanel: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-precision)' }}>
-      <div className="liquid-glass-panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', flexWrap: 'wrap', gap: '12px', borderLeft: '3px solid var(--color-brass)' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span className="editorial-kicker">I. QUANTITATIVE SIMULATION LAB · ZERO LOOK-AHEAD REPLAY</span>
-            <Badge variant="warn" size="sm">[ HISTORICAL SANDBOX SIMULATION ]</Badge>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-sans)' }}>
+      <div className="ws-toolbar">
+        <div className="ws-toolbar-group">
+          <div className="ws-seg-group">
+            <button
+              type="button"
+              aria-pressed={labTab === 'runs'}
+              className={`ws-seg-btn ${labTab === 'runs' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setLabTab('runs')}
+            >
+              SYSTEM BACKTEST &amp; RUNS
+            </button>
+            <button
+              type="button"
+              aria-pressed={labTab === 'studio'}
+              className={`ws-seg-btn ${labTab === 'studio' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setLabTab('studio')}
+            >
+              STRATEGY STUDIO ({customStrategies.length})
+            </button>
           </div>
-          <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-title-lg)', fontWeight: 400, margin: '2px 0 0 0', color: 'var(--color-ink)', letterSpacing: '-0.02em' }}>
-            Point-in-Time Historical Replay Engine
-          </h2>
+          <span className="ws-pill ws-pill--warn">Historical Sandbox · Zero Look-Ahead</span>
         </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <TypewriterButton size="sm" variant={labTab === 'runs' ? 'primary' : 'secondary'} onClick={() => setLabTab('runs')}>
-            SYSTEM BACKTEST &amp; RUNS
-          </TypewriterButton>
-          <TypewriterButton size="sm" variant={labTab === 'studio' ? 'primary' : 'secondary'} onClick={() => setLabTab('studio')}>
-            STRATEGY STUDIO ({customStrategies.length})
-          </TypewriterButton>
-          <TypewriterButton size="sm" onClick={() => fetchRuns()} disabled={loading}>
-            <RotateCw size={12} className={loading ? 'animate-spin' : ''} /> REFRESH RUNS
-          </TypewriterButton>
-        </div>
+
+        <button
+          type="button"
+          className="ws-btn-subtle"
+          onClick={() => fetchRuns()}
+          disabled={loading}
+        >
+          <RotateCw size={12} className={loading ? 'animate-spin' : ''} /> REFRESH RUNS
+        </button>
       </div>
 
       {labTab === 'studio' ? (

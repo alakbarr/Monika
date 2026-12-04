@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { api } from '../../../lib/api';
-import { Badge } from '../../ui/Badge';
-import { Card } from '../../ui/Card';
-import { TypewriterButton } from '../../ui/TypewriterButton';
 import type { CustomStrategyItem, IndicatorCatalogItem } from '../../../types/openapi';
 
 export interface VisualRuleCondition {
@@ -73,6 +71,8 @@ const DEFAULT_VISUAL_RULES: VisualRulesDraft = {
   },
 };
 
+const BASE_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'US100', 'BTCUSD'];
+const TIMEFRAMES = ['M15', 'H1', 'H4', 'D1'];
 const OPERATORS: VisualRuleCondition['op'][] = ['<', '<=', '>', '>=', '==', 'crosses_above', 'crosses_below'];
 
 interface CustomStrategyStudioProps {
@@ -102,6 +102,11 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
   const [initialEquity, setInitialEquity] = useState(10000);
   const [busy, setBusy] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const symbolOptions = useMemo(
+    () => (BASE_SYMBOLS.includes(symbol) ? BASE_SYMBOLS : [...BASE_SYMBOLS, symbol]),
+    [symbol]
+  );
 
   const indicatorOptions = useMemo(
     () =>
@@ -317,17 +322,17 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
   };
 
   const renderRuleList = (side: 'long_rules' | 'short_rules', label: string) => (
-    <div style={{ border: '1px solid var(--color-rule-soft)', borderRadius: '4px', padding: '10px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-        <strong style={{ fontSize: 'var(--text-xs)' }}>{label}</strong>
-        <TypewriterButton variant="secondary" onClick={() => addRule(side)}>
+    <div style={{ border: '1px solid var(--color-rule-soft)', borderRadius: '10px', padding: '12px', background: 'var(--color-well)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
+        <strong style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--color-ink)' }}>{label}</strong>
+        <button type="button" className="ws-btn-subtle" onClick={() => addRule(side)} style={{ whiteSpace: 'nowrap' }}>
           + ADD CONDITION
-        </TypewriterButton>
+        </button>
       </div>
       {visualRules[side].length === 0 ? (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>No rules configured on this side.</div>
+        <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)' }}>No rules configured on this side.</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {visualRules[side].map((rule) => {
             const rightIsConst = rule.right.type === 'constant';
             const leftMeta = indicatorOptions.find((i) => i.id === rule.left.indicator);
@@ -336,6 +341,7 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
               <div key={rule.id} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                 <select
                   aria-label={`${label} left indicator`}
+                  className="ws-field-control"
                   value={rule.left.indicator}
                   onChange={(e) =>
                     updateRule(side, rule.id, (r) => ({ ...r, left: { indicator: e.target.value, params: {} } }))
@@ -350,6 +356,7 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
                 {hasPeriod && (
                   <input
                     type="number"
+                    className="ws-field-control tabular-nums"
                     min={2}
                     max={300}
                     aria-label="Left period"
@@ -365,6 +372,7 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
                 )}
                 <select
                   aria-label={`${label} operator`}
+                  className="ws-field-control"
                   value={rule.op}
                   onChange={(e) =>
                     updateRule(side, rule.id, (r) => ({ ...r, op: e.target.value as VisualRuleCondition['op'] }))
@@ -378,6 +386,7 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
                 </select>
                 <select
                   aria-label={`${label} target type`}
+                  className="ws-field-control"
                   value={rightIsConst ? 'constant' : 'indicator'}
                   onChange={(e) =>
                     updateRule(side, rule.id, (r) => ({
@@ -395,6 +404,7 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
                 {rightIsConst ? (
                   <input
                     type="number"
+                    className="ws-field-control tabular-nums"
                     step="any"
                     aria-label={`${label} constant value`}
                     value={(rule.right as { type: 'constant'; value: number }).value}
@@ -409,6 +419,7 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
                 ) : (
                   <select
                     aria-label={`${label} right indicator`}
+                    className="ws-field-control"
                     value={(rule.right as { type: 'indicator'; indicator: string }).indicator}
                     onChange={(e) =>
                       updateRule(side, rule.id, (r) => ({
@@ -426,11 +437,13 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
                 )}
                 <button
                   type="button"
+                  className="ws-icon-btn"
                   aria-label={`Remove rule ${rule.id}`}
+                  title="Remove condition"
                   onClick={() => removeRule(side, rule.id)}
-                  style={{ border: '1px solid var(--color-rule)', background: 'transparent', cursor: 'pointer', padding: '2px 6px' }}
+                  style={{ color: 'var(--color-loss)' }}
                 >
-                  ✕
+                  <Trash2 size={12} />
                 </button>
               </div>
             );
@@ -441,244 +454,311 @@ export const CustomStrategyStudio: React.FC<CustomStrategyStudioProps> = ({
   );
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 'var(--space-md)', alignItems: 'start' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
-        <Card title="CUSTOM STRATEGIES">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)' }}>{strategies.length} saved definitions</span>
-            <div style={{ display: 'flex', gap: '4px' }}>
-              <TypewriterButton variant="secondary" onClick={() => resetNewStrategy('visual')}>
+    <div className="ws-lab-studio-grid">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">CUSTOM STRATEGIES</span>
+            <span className="ws-section-sub" style={{ fontFamily: 'var(--font-mono)' }}>{strategies.length} saved</span>
+          </div>
+
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                className="ws-btn-subtle"
+                onClick={() => resetNewStrategy('visual')}
+                style={{ flex: 1, justifyContent: 'center', whiteSpace: 'nowrap' }}
+              >
                 + VISUAL
-              </TypewriterButton>
-              <TypewriterButton variant="secondary" onClick={() => resetNewStrategy('python')}>
+              </button>
+              <button
+                type="button"
+                className="ws-btn-subtle"
+                onClick={() => resetNewStrategy('python')}
+                style={{ flex: 1, justifyContent: 'center', whiteSpace: 'nowrap' }}
+              >
                 + PYTHON
-              </TypewriterButton>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {strategies.length === 0 ? (
+                <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', lineHeight: 1.45 }}>
+                  No custom strategies saved yet. Draft with AI or build rules on the right.
+                </div>
+              ) : (
+                strategies.map((s) => (
+                  <div
+                    key={s.id}
+                    className={`ws-sidebar-item ${selectedId === s.id ? 'ws-sidebar-item--active' : ''}`}
+                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => loadStrategyIntoEditor(s)}
+                      style={{ textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', flex: 1, padding: 0, color: 'var(--color-ink)', minWidth: 0 }}
+                    >
+                      <div style={{ fontWeight: 600, fontSize: '12.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.name}
+                      </div>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                        {(s.mode || 'visual').toUpperCase()} · {s.symbol} {s.timeframe}
+                      </div>
+                    </button>
+                    <span className={`ws-pill ${s.last_validation_status === 'valid' ? 'ws-pill--gain' : 'ws-pill--warn'}`}>
+                      {(s.last_validation_status || 'unvalidated').toUpperCase()}
+                    </span>
+                    <button
+                      type="button"
+                      className="ws-icon-btn"
+                      aria-label={`Delete ${s.name}`}
+                      title={`Delete ${s.name}`}
+                      onClick={() => handleDelete(s.id)}
+                      style={{ color: 'var(--color-loss)', borderColor: 'transparent', background: 'transparent' }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {strategies.length === 0 ? (
-              <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink-soft)' }}>
-                No custom strategies saved yet. Draft with AI or build rules on the right.
-              </div>
-            ) : (
-              strategies.map((s) => (
-                <div
-                  key={s.id}
-                  style={{
-                    padding: '8px',
-                    borderRadius: '4px',
-                    border: selectedId === s.id ? '1px solid var(--color-ink)' : '1px solid var(--color-rule-soft)',
-                    background: selectedId === s.id ? 'var(--color-paper-highlight)' : 'var(--color-paper)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => loadStrategyIntoEditor(s)}
-                    style={{ textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', flex: 1, padding: 0 }}
-                  >
-                    <div style={{ fontWeight: 700, fontSize: 'var(--text-body-sm)' }}>{s.name}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
-                      {(s.mode || 'visual').toUpperCase()} · {s.symbol} {s.timeframe}
-                    </div>
-                  </button>
-                  <Badge variant={s.last_validation_status === 'valid' ? 'active' : 'warn'}>
-                    {(s.last_validation_status || 'unvalidated').toUpperCase()}
-                  </Badge>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${s.name}`}
-                    onClick={() => handleDelete(s.id)}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-loss)' }}
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
+        </div>
 
-        <Card title="AI STRATEGY COPILOT">
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', marginBottom: '6px' }}>
-            Generate causal strategies verified by AST sandbox
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">AI STRATEGY COPILOT</span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>
+              Generate causal strategies verified by AST sandbox
+            </div>
             <textarea
               aria-label="AI Strategy Prompt"
+              className="ws-field-control ws-field-control--full"
               rows={3}
               placeholder="e.g., Build an SMC BOS + RSI < 35 XAUUSD pullback strategy with 1.5x ATR stop..."
               value={aiPrompt}
               onChange={(e) => setAiPrompt(e.target.value)}
-              style={{ width: '100%', fontFamily: 'var(--font-sans)', padding: '6px' }}
             />
-            <TypewriterButton disabled={aiLoading} onClick={handleAiDraft}>
+            <button type="button" className="ws-btn-subtle" disabled={aiLoading} onClick={handleAiDraft} style={{ justifyContent: 'center' }}>
               {aiLoading ? 'DRAFTING...' : 'GENERATE AI DRAFT'}
-            </TypewriterButton>
+            </button>
           </div>
-        </Card>
+        </div>
       </div>
 
-      <Card title="STRATEGY STUDIO WORKBENCH">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)' }}>
-            {mode === 'visual' ? 'Zero-Lookahead Visual Rule Compiler' : 'Confined Win32/Subprocess Python Evaluator'}
-          </span>
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <TypewriterButton variant={mode === 'visual' ? 'primary' : 'secondary'} onClick={() => setMode('visual')}>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <div>
+            <span className="ws-section-title">STRATEGY STUDIO WORKBENCH</span>
+            <div className="ws-section-sub">
+              {mode === 'visual' ? 'Zero-Lookahead Visual Rule Compiler' : 'Confined Win32/Subprocess Python Evaluator'}
+            </div>
+          </div>
+          <div className="ws-seg-group">
+            <button
+              type="button"
+              className={`ws-seg-btn ${mode === 'visual' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setMode('visual')}
+            >
               VISUAL BUILDER
-            </TypewriterButton>
-            <TypewriterButton variant={mode === 'python' ? 'primary' : 'secondary'} onClick={() => setMode('python')}>
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${mode === 'python' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setMode('python')}
+            >
               PYTHON CODE
-            </TypewriterButton>
+            </button>
           </div>
         </div>
-        {statusBanner && (
+
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {statusBanner && (
+            <div
+              style={{
+                padding: '9px 12px',
+                borderRadius: '8px',
+                border: `1px solid ${statusBanner.kind === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+                background: statusBanner.kind === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+                color: statusBanner.kind === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+                fontSize: '12px',
+              }}
+            >
+              {statusBanner.text}
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 2fr) minmax(105px, 1fr) minmax(85px, 1fr)', gap: '8px' }}>
+            <input
+              aria-label="Strategy Name"
+              className="ws-field-control ws-field-control--full"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Strategy Name"
+            />
+            <select
+              aria-label="Strategy Symbol"
+              className="ws-field-control ws-field-control--full"
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value)}
+            >
+              {symbolOptions.map((sym) => (
+                <option key={sym} value={sym}>
+                  {sym}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Strategy Timeframe"
+              className="ws-field-control ws-field-control--full"
+              value={timeframe}
+              onChange={(e) => setTimeframe(e.target.value)}
+            >
+              {TIMEFRAMES.map((tf) => (
+                <option key={tf} value={tf}>
+                  {tf}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {mode === 'visual' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                  <span>LOGIC:</span>
+                  <select
+                    aria-label="Entry Logic Combinator"
+                    className="ws-field-control"
+                    value={visualRules.entry_logic}
+                    onChange={(e) =>
+                      setVisualRules((prev) => ({ ...prev, entry_logic: e.target.value === 'ANY' ? 'ANY' : 'ALL' }))
+                    }
+                  >
+                    <option value="ALL">ALL CONDITIONS (AND)</option>
+                    <option value="ANY">ANY CONDITION (OR)</option>
+                  </select>
+                </label>
+
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                  <span>SL ATR MULT:</span>
+                  <input
+                    type="number"
+                    className="ws-field-control tabular-nums"
+                    step="0.1"
+                    aria-label="SL ATR Multiplier"
+                    value={visualRules.risk.sl_atr_mult}
+                    onChange={(e) =>
+                      setVisualRules((prev) => ({
+                        ...prev,
+                        risk: { ...prev.risk, sl_atr_mult: Number(e.target.value) || 1.5 },
+                      }))
+                    }
+                    style={{ width: '64px' }}
+                  />
+                </label>
+
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                  <span>TP ATR MULT:</span>
+                  <input
+                    type="number"
+                    className="ws-field-control tabular-nums"
+                    step="0.1"
+                    aria-label="TP ATR Multiplier"
+                    value={visualRules.risk.tp_atr_mult}
+                    onChange={(e) =>
+                      setVisualRules((prev) => ({
+                        ...prev,
+                        risk: { ...prev.risk, tp_atr_mult: Number(e.target.value) || 3.0 },
+                      }))
+                    }
+                    style={{ width: '64px' }}
+                  />
+                </label>
+
+                <button type="button" className="ws-btn-subtle" disabled={busy} onClick={handleExportToPython}>
+                  EXPORT TO PYTHON
+                </button>
+              </div>
+
+              {renderRuleList('long_rules', 'LONG ENTRY CONDITIONS')}
+              {renderRuleList('short_rules', 'SHORT ENTRY CONDITIONS')}
+            </div>
+          ) : (
+            <div>
+              <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginBottom: '6px' }}>
+                Contract: <code>def evaluate(bars, indicators):</code> — strictly synchronous causal prefix slice, read-only NumPy, AST-enforced zero frame/IO escapes.
+              </div>
+              <textarea
+                aria-label="Python Strategy Code"
+                className="ws-field-control ws-field-control--full"
+                rows={13}
+                value={pythonCode}
+                onChange={(e) => setPythonCode(e.target.value)}
+                style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}
+              />
+            </div>
+          )}
+
           <div
             style={{
-              padding: '8px 12px',
-              marginBottom: '10px',
-              borderRadius: '4px',
-              border: `1px solid ${statusBanner.kind === 'ok' ? 'var(--color-moss)' : 'var(--color-loss)'}`,
-              background: statusBanner.kind === 'ok' ? 'var(--color-moss-subtle)' : 'var(--color-coral-subtle)',
-              fontSize: 'var(--text-body-sm)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '10px',
+              paddingTop: '12px',
+              borderTop: '1px solid var(--color-rule-soft)',
             }}
           >
-            {statusBanner.text}
-          </div>
-        )}
-
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '8px', marginBottom: '12px' }}>
-          <input
-            aria-label="Strategy Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Strategy Name"
-          />
-          <select aria-label="Strategy Symbol" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-            {['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'US100', 'BTCUSD'].map((sym) => (
-              <option key={sym} value={sym}>
-                {sym}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Strategy Timeframe" value={timeframe} onChange={(e) => setTimeframe(e.target.value)}>
-            {['M15', 'H1', 'H4', 'D1'].map((tf) => (
-              <option key={tf} value={tf}>
-                {tf}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {mode === 'visual' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
-                LOGIC:{' '}
-                <select
-                  aria-label="Entry Logic Combinator"
-                  value={visualRules.entry_logic}
-                  onChange={(e) =>
-                    setVisualRules((prev) => ({ ...prev, entry_logic: e.target.value === 'ANY' ? 'ANY' : 'ALL' }))
-                  }
-                >
-                  <option value="ALL">ALL CONDITIONS (AND)</option>
-                  <option value="ANY">ANY CONDITION (OR)</option>
-                </select>
-              </label>
-              <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
-                SL ATR MULT:{' '}
-                <input
-                  type="number"
-                  step="0.1"
-                  aria-label="SL ATR Multiplier"
-                  value={visualRules.risk.sl_atr_mult}
-                  onChange={(e) =>
-                    setVisualRules((prev) => ({
-                      ...prev,
-                      risk: { ...prev.risk, sl_atr_mult: Number(e.target.value) || 1.5 },
-                    }))
-                  }
-                  style={{ width: '60px' }}
-                />
-              </label>
-              <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
-                TP ATR MULT:{' '}
-                <input
-                  type="number"
-                  step="0.1"
-                  aria-label="TP ATR Multiplier"
-                  value={visualRules.risk.tp_atr_mult}
-                  onChange={(e) =>
-                    setVisualRules((prev) => ({
-                      ...prev,
-                      risk: { ...prev.risk, tp_atr_mult: Number(e.target.value) || 3.0 },
-                    }))
-                  }
-                  style={{ width: '60px' }}
-                />
-              </label>
-              <TypewriterButton variant="secondary" disabled={busy} onClick={handleExportToPython}>
-                EXPORT TO PYTHON
-              </TypewriterButton>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="ws-btn-subtle" disabled={busy} onClick={handleValidate}>
+                VALIDATE SANDBOX AST
+              </button>
+              <button type="button" className="ws-btn-subtle" disabled={busy} onClick={handleSave}>
+                SAVE STRATEGY
+              </button>
             </div>
 
-            {renderRuleList('long_rules', 'LONG ENTRY CONDITIONS')}
-            {renderRuleList('short_rules', 'SHORT ENTRY CONDITIONS')}
-          </div>
-        ) : (
-          <div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '6px' }}>
-              Contract: <code>def evaluate(bars, indicators):</code> — strictly synchronous causal prefix slice, read-only NumPy, AST-enforced zero frame/IO escapes.
-            </div>
-            <textarea
-              aria-label="Python Strategy Code"
-              rows={13}
-              value={pythonCode}
-              onChange={(e) => setPythonCode(e.target.value)}
-              style={{ width: '100%', fontFamily: 'var(--font-precision)', fontSize: 'var(--text-body-sm)', padding: '8px' }}
-            />
-          </div>
-        )}
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>
+                <span>Days</span>
+                <input
+                  type="number"
+                  className="ws-field-control tabular-nums"
+                  aria-label="Custom Backtest Days"
+                  min={5}
+                  max={365}
+                  value={backtestDays}
+                  onChange={(e) => setBacktestDays(Number(e.target.value) || 90)}
+                  style={{ width: '68px' }}
+                />
+              </label>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--color-rule-soft)' }}>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <TypewriterButton variant="secondary" disabled={busy} onClick={handleValidate}>
-              VALIDATE SANDBOX AST
-            </TypewriterButton>
-            <TypewriterButton variant="secondary" disabled={busy} onClick={handleSave}>
-              SAVE STRATEGY
-            </TypewriterButton>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <input
-              type="number"
-              aria-label="Custom Backtest Days"
-              min={5}
-              max={365}
-              value={backtestDays}
-              onChange={(e) => setBacktestDays(Number(e.target.value) || 90)}
-              style={{ width: '68px' }}
-            />
-            <input
-              type="number"
-              aria-label="Custom Backtest Initial Equity"
-              min={100}
-              step={100}
-              value={initialEquity}
-              onChange={(e) => setInitialEquity(Number(e.target.value) || 10000)}
-              style={{ width: '88px' }}
-            />
-            <TypewriterButton disabled={busy} onClick={handleRunCustomBacktest}>
-              {busy ? 'QUEUING...' : 'RUN CUSTOM BACKTEST'}
-            </TypewriterButton>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>
+                <span>Equity ($)</span>
+                <input
+                  type="number"
+                  className="ws-field-control tabular-nums"
+                  aria-label="Custom Backtest Initial Equity"
+                  min={100}
+                  step={100}
+                  value={initialEquity}
+                  onChange={(e) => setInitialEquity(Number(e.target.value) || 10000)}
+                  style={{ width: '88px' }}
+                />
+              </label>
+
+              <button type="button" className="ws-btn-primary" disabled={busy} onClick={handleRunCustomBacktest}>
+                {busy ? 'QUEUING...' : 'RUN CUSTOM BACKTEST'}
+              </button>
+            </div>
           </div>
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

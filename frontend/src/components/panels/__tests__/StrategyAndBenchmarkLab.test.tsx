@@ -4,8 +4,12 @@ import { api } from '../../../lib/api';
 import { BacktestPanel } from '../BacktestPanel';
 import { BenchmarkPanel } from '../BenchmarkPanel';
 import { BacktestAnalyticsStrip } from '../backtest/BacktestAnalyticsStrip';
+import { BacktestMetricsAndTradesView } from '../backtest/BacktestMetricsAndTradesView';
 import { CustomStrategyStudio } from '../backtest/CustomStrategyStudio';
+import { BenchmarkComparisonTable } from '../benchmark/BenchmarkComparisonTable';
+import { BenchmarkLeaderboardTab, BenchmarkRunHistoryTab, BenchmarkDetailModal } from '../benchmark/BenchmarkLeaderboardAndRuns';
 import { BenchmarkQuadrantCard } from '../benchmark/BenchmarkQuadrantCard';
+import { BenchmarkTaskWizard } from '../benchmark/BenchmarkTaskWizard';
 
 describe('Fase 5 Lab: StrategyBacktestLab & LlmBenchmarkLab 100% coverage', () => {
   beforeEach(() => {
@@ -438,5 +442,285 @@ describe('Fase 5 Lab: StrategyBacktestLab & LlmBenchmarkLab 100% coverage', () =
     expect(await screen.findByText('Assigned gemini-4-hydrogen-high to stage1_fundamental.')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Assign Role'));
     expect(applySpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('covers WS5 Lab UI regressions: signed metrics, custom symbol preservation, wizard filter sync/search/collapse, modal scroll & Esc, empty states', () => {
+    // 1. BacktestMetricsAndTradesView dynamic color on negative, zero, NaN, and positive Sortino / Expectancy
+    const { unmount: unmountMetrics } = render(
+      <BacktestMetricsAndTradesView
+        selectedRunId={91}
+        detailsLoading={false}
+        equityCurve={[
+          { index: 0, equity: 10000, symbol: 'START' },
+          { index: 1, equity: 9850, symbol: 'XAUUSD', exit_reason: 'SL' },
+        ]}
+        runDetails={{
+          run: { id: 91, mode: 'full', initial_equity: 10000, final_equity: 9850 },
+          trades_count: 1,
+          trades: [
+            {
+              id: 1,
+              symbol: 'XAUUSD',
+              direction: 'sell',
+              entry_price: 2650,
+              exit_price: 2665,
+              entry_time: null,
+              exit_time: null,
+              pnl_pct: -1.5,
+              pnl_pips: -15.0,
+              executed_lots: 0.1,
+              exit_reason: 'SL',
+              rationale: '',
+            },
+          ],
+        } as never}
+        quantMetrics={{
+          sortino: '-1.25',
+          calmar: '0.00',
+          cvar95: '-2.10%',
+          wilsonLow: '10.0',
+          wilsonHigh: '60.0',
+          payoffRatio: '0.50',
+          expectancy: '0.00%',
+        }}
+      />
+    );
+    const sortinoVal = screen.getByText('-1.25');
+    expect(sortinoVal.style.color).toBe('var(--color-loss)');
+    const zeroExpVal = screen.getByText('0.00%');
+    expect(zeroExpVal.style.color).toBe('var(--color-ink)');
+    unmountMetrics();
+
+    // 2. CustomStrategyStudio preserves symbols outside default list and labels Days/Equity controls
+    const customSymStrat = {
+      id: 'strat_us500',
+      name: 'Index Fade',
+      mode: 'visual',
+      symbol: 'US500',
+      timeframe: 'H1',
+      visual_rules: {
+        entry_logic: 'ALL',
+        long_rules: [],
+        short_rules: [],
+        risk: { sl_mode: 'atr', sl_atr_mult: 1.5, tp_atr_mult: 3.0, sl_pct: 1.0, tp_pct: 2.0, risk_per_trade_pct: 1.0, max_holding_bars: 48 },
+      },
+      last_validation_status: 'valid',
+    };
+    const { unmount: unmountStudio } = render(
+      <CustomStrategyStudio
+        indicators={[]}
+        strategies={[customSymStrat]}
+        onRefreshStrategies={vi.fn().mockResolvedValue(undefined)}
+        onCustomBacktestQueued={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText('Index Fade'));
+    expect(screen.getByLabelText('Strategy Symbol')).toHaveValue('US500');
+    expect(screen.getByText('Days')).toBeInTheDocument();
+    expect(screen.getByText('Equity ($)')).toBeInTheDocument();
+    unmountStudio();
+
+    // 3. BenchmarkTaskWizard: auto-sync task on filter mismatch, conflict reset, smart >12 collapse, search, expand/collapse all, chip removal
+    const bigGemini = Array.from({ length: 14 }, (_, i) => `gemini-4-tier-${i + 1}`);
+    const bigOther = Array.from({ length: 13 }, (_, i) => `other-llm-${i + 1}`);
+    const setCategorySpy = vi.fn();
+    const setGroupSpy = vi.fn();
+    const setTaskSpy = vi.fn();
+    const toggleModelSpy = vi.fn();
+    const setExpandedSpy = vi.fn();
+
+    const wizardBaseProps = {
+      tasks: [
+        { id: 'stage1_fundamental', category: 'macro', mode: 'agent' },
+        { id: 'stage3_bull_case', category: 'debate', mode: 'agent' },
+      ],
+      categories: ['macro', 'debate'],
+      candidateList: ['claude-4', ...bigGemini, ...bigOther],
+      agentGroups: [
+        {
+          group_id: 'macro',
+          label: 'Macro Agent',
+          description: 'Macro',
+          lead: { role: 'stage1_fundamental', display_name: 'Macro Lead', group_id: 'macro', is_lead: true, is_core: true, is_fast_reflex: false, description: '' },
+          subagents: [],
+        },
+        {
+          group_id: 'debate',
+          label: 'Debate Desk',
+          description: 'Debate',
+          lead: { role: 'stage3_bull_case', display_name: 'Bull', group_id: 'debate', is_lead: true, is_core: true, is_fast_reflex: false, description: '' },
+        },
+      ],
+      selectedCategory: 'debate',
+      setSelectedCategory: setCategorySpy,
+      selectedTask: 'stage1_fundamental',
+      setSelectedTask: setTaskSpy,
+      selectedGroup: 'all',
+      setSelectedGroup: setGroupSpy,
+      selectedModels: ['claude-4'],
+      onResetModels: vi.fn(),
+      onToggleModel: toggleModelSpy,
+      customModelInput: '',
+      setCustomModelInput: vi.fn(),
+      onAddCustomModel: vi.fn(),
+      expandedFamilies: {},
+      setExpandedFamilies: setExpandedSpy,
+      selectedProvider: 'direct',
+      setSelectedProvider: vi.fn(),
+      useFixtures: true,
+      setUseFixtures: vi.fn(),
+      concurrency: 4,
+      setConcurrency: vi.fn(),
+      isExecuting: false,
+      onStartBenchmark: vi.fn(),
+    };
+
+    const { rerender: rerenderWizard, unmount: unmountWizard } = render(<BenchmarkTaskWizard {...wizardBaseProps} />);
+    expect(setTaskSpy).toHaveBeenCalledWith('stage3_bull_case');
+
+    // Large unselected family starts collapsed while small/selected starts expanded
+    const geminiToggle = screen.getByText(/GOOGLE GEMINI \(0\/14\)/).closest('button')!;
+    expect(geminiToggle).toHaveAttribute('aria-expanded', 'false');
+    const anthropicToggle = screen.getByText(/ANTHROPIC \(1\/1\)/).closest('button')!;
+    expect(anthropicToggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Expand All expands collapsed families
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(setExpandedSpy).toHaveBeenCalledWith({
+      Anthropic: true,
+      'Google Gemini': true,
+      'Other Registered Models': true,
+    });
+
+    // When all expanded, Collapse All collapses all
+    rerenderWizard(
+      <BenchmarkTaskWizard
+        {...wizardBaseProps}
+        selectedTask="stage3_bull_case"
+        expandedFamilies={{ Anthropic: true, 'Google Gemini': true, 'Other Registered Models': true }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse All' }));
+    expect(setExpandedSpy).toHaveBeenLastCalledWith({
+      Anthropic: false,
+      'Google Gemini': false,
+      'Other Registered Models': false,
+    });
+
+    // Selected model removable chip
+    fireEvent.click(screen.getByLabelText('Remove selected model claude-4'));
+    expect(toggleModelSpy).toHaveBeenCalledWith('claude-4');
+
+    // Model search filtering (hit & no-match)
+    const searchInput = screen.getByLabelText('Filter candidate models');
+    fireEvent.change(searchInput, { target: { value: 'tier-12' } });
+    expect(screen.getByText('gemini-4-tier-12')).toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: 'nonexistent-model-xyz' } });
+    expect(screen.getByText(/No candidate models matched "nonexistent-model-xyz"/)).toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: '' } });
+
+    // Conflicting category + agent group shows empty fallback & Reset Filters restores both
+    rerenderWizard(
+      <BenchmarkTaskWizard
+        {...wizardBaseProps}
+        selectedCategory="debate"
+        selectedGroup="macro"
+        selectedTask="stage1_fundamental"
+      />
+    );
+    expect(screen.getByText('No task roles match selected category and agent group')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Filters' }));
+    expect(setCategorySpy).toHaveBeenCalledWith('all');
+    expect(setGroupSpy).toHaveBeenCalledWith('all');
+    unmountWizard();
+
+    // 4. Empty states + Token partial null + Modal scroll/backdrop/Esc + Quadrant >8 more
+    const { unmount: unmountRest } = render(
+      <div>
+        <BenchmarkLeaderboardTab leaderboard={[]} />
+        <BenchmarkRunHistoryTab
+          runs={[]}
+          selectedRunId={null}
+          runDetail={null}
+          loadingRun={false}
+          onSelectRun={vi.fn()}
+        />
+        <BenchmarkComparisonTable
+          selectedTask="stage1_fundamental"
+          loadingComparisons={false}
+          onSelectDetail={vi.fn()}
+          taskComparisons={[
+            {
+              id: 501,
+              task_id: 'stage1_fundamental',
+              model_name: 'partial-tokens-model',
+              provider_route: 'direct',
+              score: 0.82,
+              latency_s: 1.0,
+              cost_usd_no_cache: 0.001,
+              cost_usd_with_cache: 0.0005,
+              input_tokens: 150,
+              output_tokens: null,
+              error: null,
+            },
+          ]}
+        />
+        <BenchmarkQuadrantCard
+          quadrant={{
+            run_id: 99,
+            points: Array.from({ length: 10 }, (_, idx) => ({
+              model_name: `model-${idx + 1}`,
+              task_id: 'stage1_fundamental',
+              cost_usd: 0.001 * (idx + 1),
+              overall_score: 0.8,
+              latency_s: 1.0,
+              is_error: false,
+            })),
+          }}
+        />
+      </div>
+    );
+    expect(screen.getByText('No Leaderboard Rankings Yet')).toBeInTheDocument();
+    expect(screen.getByText('No Benchmark Runs')).toBeInTheDocument();
+    expect(screen.getByText('150 / 0')).toBeInTheDocument();
+    expect(screen.getByText('+2 more evaluations')).toBeInTheDocument();
+    unmountRest();
+
+    // 5. BenchmarkDetailModal scroll-body invariants + backdrop & Escape handling
+    const onCloseSpy = vi.fn();
+    render(
+      <BenchmarkDetailModal
+        detail={{
+          id: 1,
+          task_id: 'stage1_fundamental',
+          model_name: 'gemini-4-hydrogen-high',
+          provider_route: 'direct',
+          score: 0.9,
+          latency_s: 1.1,
+          cost_usd_no_cache: 0.002,
+          cost_usd_with_cache: 0.001,
+          input_tokens: 1000,
+          output_tokens: 200,
+          error: null,
+        }}
+        onClose={onCloseSpy}
+      />
+    );
+    const scrollBody = screen.getByTestId('benchmark-detail-scroll-body');
+    expect(scrollBody.style.overflowY).toBe('auto');
+    expect(scrollBody.style.minHeight).toBe('0');
+    expect(scrollBody.style.display).not.toBe('flex');
+
+    fireEvent.click(scrollBody);
+    expect(onCloseSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'a' });
+    expect(onCloseSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(onCloseSpy).toHaveBeenCalledTimes(2);
   });
 });

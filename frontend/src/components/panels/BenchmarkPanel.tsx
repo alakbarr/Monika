@@ -207,50 +207,58 @@ export const BenchmarkPanel: React.FC = () => {
     }
   };
 
+  const isStatusError = Boolean(
+    statusMsg && (statusMsg.startsWith('Error:') || statusMsg.startsWith('Apply failed:'))
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div className="liquid-glass-panel" style={{ padding: '16px 20px', borderLeft: '3px solid var(--color-brass)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-          <div>
-            <span className="editorial-kicker">I. EMPIRICAL MODEL EVALUATION &amp; ROUTING LAB</span>
-            <h2 style={{ margin: '2px 0 0 0', fontSize: 'var(--text-title-lg)', fontFamily: 'var(--font-display)', fontWeight: 400, letterSpacing: '-0.02em', color: 'var(--color-ink)' }}>
-              LLM Role Benchmark &amp; Model Comparison Lab
-            </h2>
-          </div>
-
-          <div style={{ display: 'flex', gap: '6px' }}>
-            {([
-              ['task_compare', 'Per-Role Lab'],
-              ['global_leaderboard', 'Global Leaderboard'],
-              ['run_history', 'Run History'],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                onClick={() => setActiveTab(key)}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: '4px',
-                  fontSize: 'var(--text-body-sm)',
-                  fontWeight: 'bold',
-                  cursor: 'pointer',
-                  border: '1px solid var(--color-rule)',
-                  background: activeTab === key ? 'var(--color-moss)' : 'var(--color-paper)',
-                  color: activeTab === key ? 'var(--color-paper-raised)' : 'var(--color-ink)',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-sans)' }}>
+      <div className="ws-toolbar">
+        <div className="ws-seg-group">
+          {([
+            ['task_compare', 'Per-Role Lab'],
+            ['global_leaderboard', 'Global Leaderboard'],
+            ['run_history', 'Run History'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={activeTab === key}
+              className={`ws-seg-btn ${activeTab === key ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setActiveTab(key)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-
-        {statusMsg && (
-          <div style={{ padding: '10px 14px', marginTop: '12px', background: 'var(--color-accent-subtle)', border: '1px solid var(--color-rule)', borderRadius: '4px', fontSize: 'var(--text-body-sm)', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{statusMsg}</span>
-            <button onClick={() => setStatusMsg(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}>✕</button>
-          </div>
-        )}
       </div>
+
+      {statusMsg && (
+        <div
+          style={{
+            padding: '10px 14px',
+            background: isStatusError ? 'var(--color-loss-bg)' : 'var(--color-gain-bg)',
+            border: `1px solid ${isStatusError ? 'var(--color-loss-border)' : 'var(--color-gain-border)'}`,
+            color: isStatusError ? 'var(--color-loss)' : 'var(--color-gain)',
+            borderRadius: '10px',
+            fontSize: '12px',
+            fontWeight: 600,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '10px',
+          }}
+        >
+          <span>{statusMsg}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMsg(null)}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700, color: 'inherit' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {activeTab === 'task_compare' && (
         <>
@@ -284,12 +292,24 @@ export const BenchmarkPanel: React.FC = () => {
           />
 
           {liveProgress && (
-            <div style={{ padding: '12px 18px', background: 'var(--color-moss-subtle)', border: '1px solid var(--color-moss)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div
+              className="ws-surface"
+              style={{
+                padding: '12px 16px',
+                background: 'var(--color-gain-bg)',
+                borderColor: 'var(--color-gain-border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}
+            >
               <div>
-                <strong style={{ fontSize: 'var(--text-body-md)' }}>
+                <strong style={{ fontSize: '13px', color: 'var(--color-ink)' }}>
                   Benchmark Execution in Progress... — Evaluating: {liveProgress.activeModel}
                 </strong>
-                <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
+                <div style={{ fontSize: '12px', color: 'var(--color-ink-secondary)', marginTop: '2px' }}>
                   Task: <strong>{selectedTask}</strong> · Router: <strong>{selectedProvider.toUpperCase()}</strong> · Models: {selectedModels.join(', ')}
                 </div>
               </div>

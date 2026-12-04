@@ -1425,6 +1425,121 @@ tr[aria-selected="true"] {
   outline-offset: 2px;
 }
 
+.ws-field-control {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--color-well);
+  border: 1px solid var(--color-rule-soft);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+
+.ws-field-control:focus {
+  border-color: var(--color-rule-strong);
+}
+
+.ws-field-control--full {
+  width: 100%;
+}
+
+textarea.ws-field-control {
+  height: auto;
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+
+.ws-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-on-inverted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 120ms ease;
+}
+
+.ws-btn-primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.ws-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  color: var(--color-on-inverted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.ws-lab-split {
+  display: grid;
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ws-lab-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ws-lab-metrics-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.ws-lab-history-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.ws-lab-quadrant-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 260px;
+  gap: 14px;
+  align-items: center;
+}
+
+@media (max-width: 960px) {
+  .ws-lab-split,
+  .ws-lab-studio-grid,
+  .ws-lab-metrics-grid,
+  .ws-lab-history-grid,
+  .ws-lab-quadrant-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ==============================================================================
    MODAL SCRIM & XTERM OVERRIDES
    ============================================================================== */
