@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
-import { WindowFrame } from '../ui/WindowFrame';
 import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { TelegraphDeskIcon } from '../ui/Icons';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
-
 import { EmptyState } from '../ui/EmptyState';
 
 const FILTER_TABS = ['all', 'trading', 'analysis', 'risk', 'system'];
@@ -50,95 +48,57 @@ export const ActivityFeed: React.FC = () => {
   };
 
   return (
-    <WindowFrame
-      title="DISPATCH TELEGRAPH LOG"
-      icon={<TelegraphDeskIcon size={18} />}
-      variant="yellow"
-      style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
-      bodyStyle={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, padding: 0 }}
-      toolbar={
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '8px', overflowX: 'auto' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <div style={{ display: 'flex', gap: '4px' }}>
-              {FILTER_TABS.map((tab) => {
-                const isActive = filter === tab;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setFilter(tab)}
-                    className="typewriter-btn"
-                    style={{
-                      padding: '3px 8px',
-                      fontSize: '11px',
-                      fontFamily: 'var(--font-precision)',
-                      fontWeight: isActive ? 800 : 600,
-                      background: isActive ? 'var(--color-win-yellow)' : 'var(--color-paper-raised)',
-                      color: isActive ? 'var(--color-on-win-yellow)' : 'var(--color-ink)',
-                      border: '1px solid var(--color-rule)',
-                      borderRadius: 'var(--radius-sm)',
-                      boxShadow: isActive ? 'none' : '1px 1px 0 var(--color-rule)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {tab.toUpperCase()}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Stream Pause / Resume Control (WCAG 2.2.2 / UX-007) */}
-            <button
-              type="button"
-              onClick={togglePause}
-              aria-label={isPaused ? "Resume live telegraph dispatches" : "Pause live telegraph stream to read dispatches"}
-              style={{
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontFamily: 'var(--font-precision)',
-                fontWeight: 800,
-                background: isPaused ? 'var(--color-win-yellow)' : 'var(--color-paper-raised)',
-                color: isPaused ? 'var(--color-on-win-yellow)' : 'var(--color-ink)',
-                border: '1px solid var(--color-rule)',
-                borderRadius: 'var(--radius-sm)',
-                boxShadow: '1px 1px 0 var(--color-rule)',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-              }}
-              title="Pause or resume live incoming dispatch stream (WCAG 2.2.2)"
-            >
-              {isPaused ? `RESUME (${pendingCount > 0 ? `+${pendingCount}` : 'LIVE'})` : 'PAUSE'}
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            {isPaused && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  fontFamily: 'var(--font-precision)',
-                  color: 'var(--color-on-win-yellow)',
-                  background: 'var(--color-win-yellow)',
-                  padding: '1px 6px',
-                  borderRadius: 'var(--radius-xs)',
-                  border: '1px solid var(--color-rule)',
-                }}
-              >
-                STREAM FROZEN
-              </span>
-            )}
-            <Badge variant="neutral">
-              {displayedRecords.length} RECORDS {filtered.length > 200 ? `(OF ${filtered.length})` : ''}
-            </Badge>
-          </div>
+    <section className="ws-surface" style={{ display: 'flex', flexDirection: 'column' }}>
+      <div className="ws-section-head">
+        <span className="ws-section-title">
+          <TelegraphDeskIcon size={16} />
+          <span>DISPATCH TELEGRAPH LOG</span>
+        </span>
+        <div className="ws-toolbar-group">
+          {isPaused && <span className="ws-pill ws-pill--warn">STREAM FROZEN</span>}
+          <Badge variant="neutral" dot={false}>
+            {displayedRecords.length} RECORDS {filtered.length > 200 ? `(OF ${filtered.length})` : ''}
+          </Badge>
         </div>
-      }
-      padding="0"
-    >
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0', fontFamily: 'var(--font-precision)', minHeight: '300px' }}>
+      </div>
+
+      <div
+        className="ws-toolbar"
+        style={{
+          padding: '10px 16px',
+          borderBottom: '1px solid var(--color-rule-soft)',
+          background: 'var(--color-well)',
+        }}
+      >
+        <div className="ws-seg-group" style={{ flexWrap: 'wrap' }}>
+          {FILTER_TABS.map((tab) => {
+            const isActive = filter === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={`ws-seg-btn ${isActive ? 'ws-seg-btn--active' : ''}`}
+              >
+                {tab.toUpperCase()}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Stream Pause / Resume Control (WCAG 2.2.2 / UX-007) */}
+        <button
+          type="button"
+          onClick={togglePause}
+          aria-label={isPaused ? 'Resume live telegraph dispatches' : 'Pause live telegraph stream to read dispatches'}
+          className={`ws-btn-subtle ${isPaused ? 'ws-btn-subtle--active' : ''}`}
+          title="Pause or resume live incoming dispatch stream (WCAG 2.2.2)"
+        >
+          {isPaused ? `RESUME (${pendingCount > 0 ? `+${pendingCount}` : 'LIVE'})` : 'PAUSE'}
+        </button>
+      </div>
+
+      <div style={{ maxHeight: '420px', overflowY: 'auto', fontFamily: 'var(--font-sans)' }}>
         {loading ? (
           <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {[1, 2, 3, 4].map((i) => (
@@ -157,7 +117,7 @@ export const ActivityFeed: React.FC = () => {
           ))
         )}
       </div>
-    </WindowFrame>
+    </section>
   );
 };
 
@@ -176,41 +136,32 @@ const ActivityRow: React.FC<{ item: { id: number; timestamp?: string | null; cat
         display: 'flex',
         gap: '12px',
         padding: '10px 16px',
-        borderBottom: '1px solid var(--color-rule)',
-        background: idx % 2 === 1 ? 'var(--color-surface-hover)' : 'transparent',
+        borderBottom: '1px solid var(--color-rule-soft)',
+        background: idx % 2 === 1 ? 'var(--color-well)' : 'transparent',
       }}
     >
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Badge variant={badgeVariant} size="sm">
+            <Badge variant={badgeVariant} size="sm" dot={false}>
               {item.category}
             </Badge>
             {json && (
               <button
                 type="button"
                 onClick={() => setShowJson(!showJson)}
-                style={{
-                  padding: '1px 5px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-precision)',
-                  fontWeight: 800,
-                  background: showJson ? 'var(--color-win-yellow)' : 'var(--color-paper)',
-                  color: showJson ? 'var(--color-on-win-yellow)' : 'var(--color-ink-soft)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '2px',
-                  cursor: 'pointer',
-                }}
+                className={`ws-btn-subtle ${showJson ? 'ws-btn-subtle--active' : ''}`}
+                style={{ minHeight: '22px', padding: '1px 7px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}
               >
                 {showJson ? 'HIDE RAW' : 'PAYLOAD'}
               </button>
             )}
           </div>
-          <span className="tabular-nums" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
+          <span className="tabular-nums" style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
             {fmt.time(item.timestamp)}
           </span>
         </div>
-        <p style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.5, margin: 0, wordBreak: 'break-word' }}>
+        <p style={{ fontSize: '12.5px', color: 'var(--color-ink)', lineHeight: 1.5, margin: 0, wordBreak: 'break-word' }}>
           {text}
         </p>
         {showJson && json && (
@@ -218,11 +169,12 @@ const ActivityRow: React.FC<{ item: { id: number; timestamp?: string | null; cat
             style={{
               marginTop: '8px',
               padding: '8px 10px',
-              background: 'var(--color-paper-sunken)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-sm)',
+              background: 'var(--color-well-sunken)',
+              border: '1px solid var(--color-rule-soft)',
+              borderRadius: '8px',
               fontSize: '11px',
-              lineHeight: 1.4,
+              fontFamily: 'var(--font-mono)',
+              lineHeight: 1.45,
               overflowX: 'auto',
               maxHeight: '180px',
               color: 'var(--color-ink)',

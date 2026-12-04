@@ -77,15 +77,15 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
   const getKindColor = (kind: string) => {
     switch (kind.toLowerCase()) {
       case 'cycle':
-        return 'var(--color-win-salmon)';
+        return 'var(--color-loss)';
       case 'node':
-        return 'var(--color-win-blue)';
+        return 'var(--color-info)';
       case 'llm':
-        return 'var(--color-win-yellow)';
+        return 'var(--color-warn)';
       case 'tool':
-        return 'var(--color-win-green)';
+        return 'var(--color-gain)';
       default:
-        return 'var(--color-win-gray)';
+        return 'var(--color-ink-muted)';
     }
   };
 
@@ -94,24 +94,27 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
         <button
           type="button"
+          className="ws-btn-subtle"
           onClick={() => setShowJson(!showJson)}
-          style={{
-            padding: '3px 10px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-precision)',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-rule)',
-            color: 'var(--color-ink)',
-            borderRadius: '2px',
-            cursor: 'pointer',
-          }}
         >
           {showJson ? 'SWITCH TO WATERFALL' : 'VIEW RAW JSON'}
         </button>
       </div>
 
       {showJson ? (
-        <pre style={{ background: 'var(--color-surface)', padding: '12px', borderRadius: '2px', fontSize: '11px', overflowX: 'auto', maxHeight: '350px' }}>
+        <pre
+          style={{
+            margin: 0,
+            background: 'var(--color-well-sunken)',
+            border: '1px solid var(--color-rule-soft)',
+            padding: '12px',
+            borderRadius: '8px',
+            fontSize: '11px',
+            fontFamily: 'var(--font-mono)',
+            overflowX: 'auto',
+            maxHeight: '350px',
+          }}
+        >
           <code>{JSON.stringify(data, null, 2)}</code>
         </pre>
       ) : flatSpans.length === 0 ? (
@@ -119,7 +122,14 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
           No span nodes found in trace tree.
         </div>
       ) : (
-        <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px', padding: '12px', maxHeight: '380px', overflowY: 'auto' }}>
+        <div
+          className="ws-mini-card"
+          style={{
+            padding: '12px',
+            maxHeight: '380px',
+            overflowY: 'auto',
+          }}
+        >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {flatSpans.map((span) => {
               const relStart = span.start > 0 && minTime < Infinity ? Math.max(0, span.start - minTime) : 0;
@@ -136,24 +146,26 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
                     display: 'flex',
                     alignItems: 'center',
                     gap: '12px',
-                    padding: '4px 6px',
-                    borderRadius: '2px',
-                    background: isSelected ? 'var(--color-surface-active, rgba(232, 185, 74, 0.08))' : 'transparent',
+                    padding: '5px 8px',
+                    borderRadius: '6px',
+                    background: isSelected ? 'var(--color-well-hover)' : 'var(--color-canvas)',
+                    border: `1px solid ${isSelected ? 'var(--color-rule-strong)' : 'transparent'}`,
                     cursor: 'pointer',
                     fontSize: '11px',
-                    fontFamily: 'var(--font-precision)',
+                    fontFamily: 'var(--font-mono)',
                   }}
                 >
                   <div style={{ width: '240px', minWidth: '240px', display: 'flex', alignItems: 'center', gap: '6px', paddingLeft: `${span.depth * 14}px`, overflow: 'hidden' }}>
                     <span
                       style={{
-                        padding: '1px 4px',
-                        fontSize: '11px',
+                        padding: '1px 5px',
+                        fontSize: '10px',
                         fontWeight: 700,
-                        borderRadius: '2px',
-                        background: barColor,
-                        color: 'var(--color-ink)',
+                        borderRadius: '4px',
+                        border: `1px solid ${barColor}`,
+                        color: barColor,
                         textTransform: 'uppercase',
+                        flexShrink: 0,
                       }}
                     >
                       {span.kind}
@@ -163,7 +175,7 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
                     </span>
                   </div>
 
-                  <div style={{ flex: 1, height: '14px', background: 'rgba(255, 255, 255, 0.03)', borderRadius: '2px', position: 'relative', overflow: 'hidden' }}>
+                  <div style={{ flex: 1, height: '12px', background: 'var(--color-well-hover)', borderRadius: '999px', position: 'relative', overflow: 'hidden' }}>
                     <div
                       style={{
                         position: 'absolute',
@@ -171,15 +183,15 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
                         width: `${Math.min(100 - leftPct, widthPct)}%`,
                         height: '100%',
                         background: barColor,
-                        opacity: 0.85,
-                        borderRadius: '2px',
+                        opacity: 0.9,
+                        borderRadius: '999px',
                         transition: 'width 0.2s ease',
                       }}
                       title={`${span.name} (${span.duration.toFixed(1)}ms)`}
                     />
                   </div>
 
-                  <div style={{ width: '110px', minWidth: '110px', textAlign: 'right', color: 'var(--color-ink-muted)', fontSize: '11px' }}>
+                  <div className="tabular-nums" style={{ width: '110px', minWidth: '110px', textAlign: 'right', color: 'var(--color-ink-muted)', fontSize: '11px' }}>
                     <span style={{ fontWeight: 600, color: 'var(--color-ink)' }}>
                       {span.duration < 1000 ? `${span.duration.toFixed(0)}ms` : `${(span.duration / 1000).toFixed(2)}s`}
                     </span>
@@ -195,7 +207,7 @@ export const TraceWaterfallTimeline: React.FC<{ data: unknown }> = ({ data }) =>
           </div>
 
           {selectedSpan && (
-            <div style={{ marginTop: '12px', padding: '10px', borderTop: '1px solid var(--color-rule)', background: 'var(--color-paper-raised)', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
+            <div style={{ marginTop: '12px', padding: '10px 12px', borderTop: '1px solid var(--color-rule-soft)', background: 'var(--color-canvas)', borderRadius: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
               <div style={{ fontWeight: 700, color: 'var(--color-ink)', marginBottom: '6px' }}>
                 Span: {selectedSpan.name} [{selectedSpan.kind}] — Duration: {selectedSpan.duration}ms
               </div>

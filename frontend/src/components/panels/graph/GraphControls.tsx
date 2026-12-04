@@ -23,53 +23,25 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
   onToggleAutoFit,
 }) => {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+    <div className="ws-toolbar-group">
       {/* Layout Mode Switcher */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          background: 'var(--color-paper)',
-          border: '1px solid var(--color-rule)',
-        }}
-      >
+      <div className="ws-seg-group">
         <button
+          type="button"
           onClick={() => onChangeLayoutMode('compact')}
           title="Compact Architectural Schematic"
-          style={{
-            background: layoutMode === 'compact' ? 'var(--color-ink)' : 'transparent',
-            color: layoutMode === 'compact' ? 'var(--color-paper)' : 'var(--color-ink-soft)',
-            border: 'none',
-            borderRight: '1px solid var(--color-rule)',
-            padding: '5px 10px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '5px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-precision)',
-            fontWeight: 600,
-          }}
+          className={`ws-seg-btn ${layoutMode === 'compact' ? 'ws-seg-btn--active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
         >
           <LayoutGrid size={12} />
           <span>COMPACT</span>
         </button>
         <button
+          type="button"
           onClick={() => onChangeLayoutMode('wide')}
           title="Linear Architectural Flow"
-          style={{
-            background: layoutMode === 'wide' ? 'var(--color-ink)' : 'transparent',
-            color: layoutMode === 'wide' ? 'var(--color-paper)' : 'var(--color-ink-soft)',
-            border: 'none',
-            padding: '5px 10px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '5px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-precision)',
-            fontWeight: 600,
-          }}
+          className={`ws-seg-btn ${layoutMode === 'wide' ? 'ws-seg-btn--active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
         >
           <StretchHorizontal size={12} />
           <span>LINEAR</span>
@@ -77,31 +49,13 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
       </div>
 
       {/* Auto-Fit Toggle & Viewport Controls */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          background: 'var(--color-paper)',
-          border: '1px solid var(--color-rule)',
-        }}
-      >
+      <div className="ws-seg-group">
         <button
+          type="button"
           onClick={onToggleAutoFit}
           title={autoFit ? 'Auto-Fit Enabled' : 'Auto-Fit Disabled'}
-          style={{
-            background: autoFit ? 'var(--color-ink)' : 'transparent',
-            color: autoFit ? 'var(--color-paper)' : 'var(--color-ink-soft)',
-            border: 'none',
-            borderRight: '1px solid var(--color-rule)',
-            padding: '5px 10px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '5px',
-            fontSize: '11px',
-            fontFamily: 'var(--font-precision)',
-            fontWeight: 600,
-          }}
+          className={`ws-seg-btn ${autoFit ? 'ws-seg-btn--active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
         >
           <Maximize2 size={12} />
           <span>{autoFit ? 'AUTO-FIT' : 'FIT'}</span>
@@ -111,19 +65,8 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
           onClick={() => onZoom(1.15)}
           title="Zoom In"
           aria-label="Zoom In"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            borderRight: '1px solid var(--color-rule)',
-            color: 'var(--color-ink)',
-            padding: '5px 8px',
-            minWidth: '28px',
-            minHeight: '26px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
+          className="ws-seg-btn"
+          style={{ padding: '0 8px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <ZoomIn size={13} />
         </button>
@@ -132,19 +75,8 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
           onClick={() => onZoom(0.85)}
           title="Zoom Out"
           aria-label="Zoom Out"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            borderRight: '1px solid var(--color-rule)',
-            color: 'var(--color-ink)',
-            padding: '5px 8px',
-            minWidth: '28px',
-            minHeight: '26px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
+          className="ws-seg-btn"
+          style={{ padding: '0 8px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <ZoomOut size={13} />
         </button>
@@ -153,18 +85,8 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
           onClick={onReset}
           title="Reset Viewport"
           aria-label="Reset Viewport"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--color-ink)',
-            padding: '5px 8px',
-            minWidth: '28px',
-            minHeight: '26px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
+          className="ws-seg-btn"
+          style={{ padding: '0 8px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <RotateCcw size={13} />
         </button>
@@ -172,12 +94,13 @@ export const GraphControls: React.FC<GraphControlsProps> = ({
 
       {/* Run Cycle Action Button */}
       <button
+        type="button"
         onClick={onTriggerCycle}
         disabled={triggering}
-        className="editorial-btn editorial-btn--accent"
+        className="ws-btn-primary"
       >
         <Play size={11} fill="currentColor" />
-        {triggering ? 'DISPATCHING...' : 'RUN CYCLE'}
+        <span>{triggering ? 'DISPATCHING...' : 'RUN CYCLE'}</span>
       </button>
     </div>
   );

@@ -1,5 +1,4 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { CheckCircle, XCircle } from 'lucide-react';
 import type { CorrelationMatrixResponse, RiskScorecardResponse } from '../../../types/openapi';
@@ -10,6 +9,7 @@ interface RiskScorecardAndMatrixRowProps {
   scorecard: RiskScorecardResponse | null;
   correlation: CorrelationMatrixResponse | null;
   scorecardLoading: boolean;
+  activeSymbols?: string[];
 }
 
 export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps> = ({
@@ -18,40 +18,45 @@ export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps>
   scorecard,
   correlation,
   scorecardLoading,
-}) => (
-  <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '20px' }}>
-    <Card title={`22-POINT DETERMINISTIC RISK GATE SCORECARD · ${scorecardSymbol}`} variant="salmon">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-muted)' }}>SYMBOL:</span>
-            {['EURUSD', 'GBPUSD', 'USDJPY', 'XAUUSD', 'BTCUSD'].map((s) => (
-              <button
-                key={s}
-                type="button"
-                className="touch-target-expand"
-                onClick={() => setScorecardSymbol(s)}
-                style={{
-                  padding: '4px 9px',
-                  minHeight: '24px',
-                  background: scorecardSymbol === s ? 'var(--color-ink)' : 'transparent',
-                  color: scorecardSymbol === s ? 'var(--color-on-inverted)' : 'var(--color-ink)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: 'var(--radius-xs)',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
+  activeSymbols = [],
+}) => {
+  const symbolChoices = Array.from(
+    new Set([
+      'EURUSD',
+      'GBPUSD',
+      'USDJPY',
+      'XAUUSD',
+      'BTCUSD',
+      ...activeSymbols,
+      ...(correlation?.symbols ?? []),
+    ])
+  );
+
+  const checkEntries = scorecard?.checks
+    ? Object.entries(scorecard.checks)
+        .map(([checkName, rawCheckVal]) => {
+          const checkVal = (rawCheckVal ?? {}) as { passed?: boolean; reason?: string };
+          return {
+            checkName,
+            passed: Boolean(checkVal.passed),
+            reason: checkVal.reason || '',
+          };
+        })
+        .sort((a, b) => Number(a.passed) - Number(b.passed))
+    : null;
+
+  return (
+    <div className="ws-sys-2col--wide-left">
+      <section className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">
+            {scorecard?.total_checks ?? 22}-POINT DETERMINISTIC RISK GATE SCORECARD · {scorecardSymbol}
+          </span>
           {scorecard && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
+            <div className="ws-toolbar-group">
+              <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
                 Pass Rate:{' '}
-                <strong>
+                <strong style={{ color: 'var(--color-ink)' }}>
                   {scorecard.passed_count ?? 0}/{scorecard.total_checks ?? 0} (
                   {scorecard.pass_rate_pct != null ? `${scorecard.pass_rate_pct}%` : 'UNVERIFIED'})
                 </strong>
@@ -66,98 +71,160 @@ export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps>
           )}
         </div>
 
-        {scorecard && scorecard.checks ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '8px', maxHeight: '340px', overflowY: 'auto' }}>
-            {Object.entries(scorecard.checks).map(([checkName, rawCheckVal]) => {
-              const checkVal = (rawCheckVal ?? {}) as { passed?: boolean; reason?: string };
-              return (
-                <div key={checkName} style={{ padding: '6px 8px', background: 'var(--color-paper)', border: `1px solid ${checkVal.passed ? 'var(--color-rule)' : 'var(--color-loss)'}`, borderRadius: '2px', fontSize: '11px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
-                    <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>{checkName}</span>
-                    {checkVal.passed ? (
-                      <span style={{ color: 'var(--color-ledger-green)', display: 'flex', alignItems: 'center', gap: '2px' }}><CheckCircle size={12} /> PASS</span>
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="ws-toolbar-group">
+            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>SYMBOL:</span>
+            {symbolChoices.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`ws-chip ${scorecardSymbol === s ? 'ws-chip--active' : ''}`}
+                onClick={() => setScorecardSymbol(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+
+          {checkEntries ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '8px', maxHeight: '360px', overflowY: 'auto', paddingRight: '2px' }}>
+              {checkEntries.map(({ checkName, passed, reason }) => (
+                <div
+                  key={checkName}
+                  style={{
+                    padding: '8px 10px',
+                    background: passed ? 'var(--color-well)' : 'var(--color-loss-bg)',
+                    border: `1px solid ${passed ? 'var(--color-rule-soft)' : 'var(--color-loss-border)'}`,
+                    borderRadius: '8px',
+                    fontSize: '11.5px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px', gap: '6px' }}>
+                    <span style={{ fontWeight: 600, fontFamily: 'var(--font-mono)', color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {checkName}
+                    </span>
+                    {passed ? (
+                      <span style={{ color: 'var(--color-gain)', display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 600, fontSize: '11px', flexShrink: 0 }}>
+                        <CheckCircle size={12} /> PASS
+                      </span>
                     ) : (
-                      <span style={{ color: 'var(--color-ledger-red)', display: 'flex', alignItems: 'center', gap: '2px' }}><XCircle size={12} /> FAIL</span>
+                      <span style={{ color: 'var(--color-loss)', display: 'inline-flex', alignItems: 'center', gap: '3px', fontWeight: 700, fontSize: '11px', flexShrink: 0 }}>
+                        <XCircle size={12} /> FAIL
+                      </span>
                     )}
                   </div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={checkVal.reason || ''}>
-                    {checkVal.reason || ''}
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      color: passed ? 'var(--color-ink-muted)' : 'var(--color-loss)',
+                      fontFamily: 'var(--font-mono)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                    title={reason}
+                  >
+                    {reason}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div style={{ color: 'var(--color-ink-soft)', textAlign: 'center', padding: '16px', fontSize: '12px' }}>
-            {scorecardLoading ? 'Evaluating 22-point deterministic rules...' : 'Scorecard unavailable'}
-          </div>
-        )}
-      </div>
-    </Card>
-
-    <Card title="PORTFOLIO CORRELATION & COVARIANCE HEATMAP" variant="yellow">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {correlation && Array.isArray(correlation.symbols) ? (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px' }}>
-              <span>Portfolio Heat: <strong className="tabular-nums">{correlation.portfolio_heat != null ? correlation.portfolio_heat.toFixed(2) : '—'}</strong></span>
-              <Badge variant={correlation.status === 'normal' ? 'profit' : 'warn'} size="sm">
-                {(correlation.status || 'unverified').toUpperCase()}
-              </Badge>
+              ))}
             </div>
-
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'center' }}>
-                <thead>
-                  <tr>
-                    <th style={{ textAlign: 'left', padding: '4px' }}>SYM</th>
-                    {correlation.symbols.map((s) => <th key={s} style={{ padding: '4px' }}>{s}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {correlation.symbols.map((rSym, _rIdx, corrSymbols) => (
-                    <tr key={rSym} style={{ borderBottom: '1px solid var(--color-rule)' }}>
-                      <td style={{ textAlign: 'left', padding: '4px', fontWeight: 'bold' }}>{rSym}</td>
-                      {corrSymbols.map((cSym) => {
-                        const val = correlation.matrix?.[rSym]?.[cSym] ?? 0;
-                        const isSelf = rSym === cSym;
-                        const isHigh = Math.abs(val) >= 0.65;
-                        const isMed = Math.abs(val) >= 0.4;
-                        const bg = isSelf ? 'transparent' : isHigh ? 'rgba(239, 68, 68, 0.2)' : isMed ? 'rgba(234, 179, 8, 0.15)' : 'transparent';
-                        const color = isSelf ? 'var(--color-ink-muted)' : isHigh ? 'var(--color-ledger-red)' : isMed ? 'var(--color-brass)' : 'var(--color-ink)';
-                        return (
-                          <td key={cSym} style={{ padding: '4px', background: bg, color, fontWeight: isHigh ? 'bold' : 'normal' }}>
-                            {isSelf ? '1.0' : Number(val).toFixed(2)}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          ) : (
+            <div style={{ color: 'var(--color-ink-muted)', textAlign: 'center', padding: '18px', fontSize: '12px' }}>
+              {scorecardLoading ? 'Evaluating 22-point deterministic rules...' : 'Scorecard unavailable'}
             </div>
+          )}
+        </div>
+      </section>
 
-            {Array.isArray(correlation.correlated_pairs) && correlation.correlated_pairs.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
-                <span style={{ fontWeight: 'bold', color: 'var(--color-brass)' }}>CORRELATED RISK PAIRS</span>
-                {correlation.correlated_pairs.slice(0, 3).map((rawCp, idx) => {
-                  const cp = rawCp as { pair?: string; correlation?: number };
-                  return (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 4px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                      <span>{cp.pair ?? '—'}</span>
-                      <span className="tabular-nums" style={{ color: 'var(--color-ledger-red)', fontWeight: 'bold' }}>r = {Number(cp.correlation ?? 0).toFixed(2)}</span>
-                    </div>
-                  );
-                })}
+      <section className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">PORTFOLIO CORRELATION &amp; COVARIANCE HEATMAP</span>
+          {correlation && (
+            <Badge variant={correlation.status === 'normal' ? 'profit' : 'warn'} size="sm">
+              {(correlation.status || 'unverified').toUpperCase()}
+            </Badge>
+          )}
+        </div>
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {correlation && Array.isArray(correlation.symbols) ? (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                <span style={{ color: 'var(--color-ink-muted)' }}>
+                  Portfolio Heat:{' '}
+                  <strong className="tabular-nums" style={{ color: 'var(--color-ink)', fontFamily: 'var(--font-mono)' }}>
+                    {correlation.portfolio_heat != null ? correlation.portfolio_heat.toFixed(2) : '—'}
+                  </strong>
+                </span>
               </div>
-            )}
-          </>
-        ) : (
-          <div style={{ color: 'var(--color-ink-soft)', textAlign: 'center', padding: '16px', fontSize: '12px' }}>
-            {scorecardLoading ? 'Loading correlation matrix...' : 'Correlation matrix unavailable (UNVERIFIED)'}
-          </div>
-        )}
-      </div>
-    </Card>
-  </div>
-);
+
+              <div style={{ overflowX: 'auto', border: '1px solid var(--color-rule-soft)', borderRadius: '8px' }}>
+                <table className="ws-clean-table" style={{ fontSize: '11px', textAlign: 'center' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: 'left', padding: '7px 8px' }}>SYM</th>
+                      {correlation.symbols.map((s) => (
+                        <th key={s} style={{ padding: '7px 6px' }}>{s}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {correlation.symbols.map((rSym, _rIdx, corrSymbols) => (
+                      <tr key={rSym}>
+                        <td style={{ textAlign: 'left', padding: '7px 8px', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{rSym}</td>
+                        {corrSymbols.map((cSym) => {
+                          const val = correlation.matrix?.[rSym]?.[cSym] ?? 0;
+                          const isSelf = rSym === cSym;
+                          const isHigh = Math.abs(val) >= 0.65;
+                          const isMed = Math.abs(val) >= 0.4;
+                          const bg = isSelf ? 'transparent' : isHigh ? 'var(--color-loss-bg)' : isMed ? 'var(--color-warn-bg)' : 'transparent';
+                          const color = isSelf ? 'var(--color-ink-muted)' : isHigh ? 'var(--color-loss)' : isMed ? 'var(--color-warn)' : 'var(--color-ink)';
+                          return (
+                            <td
+                              key={cSym}
+                              className="tabular-nums"
+                              style={{ padding: '7px 6px', background: bg, color, fontFamily: 'var(--font-mono)', fontWeight: isHigh ? 700 : 500 }}
+                            >
+                              {isSelf ? '1.0' : Number(val).toFixed(2)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {Array.isArray(correlation.correlated_pairs) && correlation.correlated_pairs.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11.5px' }}>
+                  <span style={{ fontWeight: 600, fontSize: '11px', color: 'var(--color-warn)', fontFamily: 'var(--font-mono)' }}>
+                    CORRELATED RISK PAIRS
+                  </span>
+                  {correlation.correlated_pairs.slice(0, 3).map((rawCp, idx) => {
+                    const cp = rawCp as { pair?: string; correlation?: number };
+                    return (
+                      <div
+                        key={idx}
+                        className="ws-mini-card"
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px' }}
+                      >
+                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{cp.pair ?? '—'}</span>
+                        <span className="tabular-nums" style={{ color: 'var(--color-loss)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                          r = {Number(cp.correlation ?? 0).toFixed(2)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ color: 'var(--color-ink-muted)', textAlign: 'center', padding: '18px', fontSize: '12px' }}>
+              {scorecardLoading ? 'Loading correlation matrix...' : 'Correlation matrix unavailable (UNVERIFIED)'}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};

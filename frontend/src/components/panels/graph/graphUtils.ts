@@ -131,7 +131,7 @@ export const STAGE_ZONES_COMPACT: StageZoneSpec[] = [
     id: 'stage-5',
     title: 'STAGE V · EXECUTION',
     subtitle: 'MT5 SOCKET DISPATCH',
-    x: 1256,
+    x: 1286,
     y: 28,
     width: 228,
     height: 436,
@@ -147,7 +147,7 @@ export const COMPACT_POSITIONS: Record<string, { x: number; y: number }> = {
   debate_judge: { x: 768, y: 207 },
   reflection: { x: 1018, y: 78 },
   risk_gate: { x: 1018, y: 336 },
-  execution: { x: 1268, y: 336 },
+  execution: { x: 1298, y: 336 },
 };
 
 export const WIDE_POSITIONS: Record<string, { x: number; y: number }> = {

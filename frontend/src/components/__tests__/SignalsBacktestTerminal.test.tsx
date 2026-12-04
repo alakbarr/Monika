@@ -16,6 +16,7 @@ const terminalMocks = vi.hoisted(() => ({
     rows: number;
     writeln: ReturnType<typeof vi.fn>;
     write: ReturnType<typeof vi.fn>;
+    clear: ReturnType<typeof vi.fn>;
     refresh: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
   } | null,
@@ -31,6 +32,7 @@ vi.mock('@xterm/xterm', () => ({
     open = vi.fn();
     writeln = vi.fn();
     write = vi.fn();
+    clear = vi.fn();
     onData = vi.fn((cb: (data: string) => void) => {
       terminalMocks.onDataCb = cb;
     });
@@ -523,7 +525,30 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
       const { unmount: unmountDark } = render(<TerminalPanel />);
       await waitFor(() => expect(MockTermWs.instances).toHaveLength(2));
       MockTermWs.instances[1].readyState = MockTermWs.CLOSED;
+
+      // Test CLEAR and RECONNECT buttons + post-unmount event safety (isCancelled === true)
+      fireEvent.click(screen.getByRole('button', { name: 'CLEAR' }));
+      expect(terminalMocks.lastTerm?.clear).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        MockTermWs.instances[1].onopen?.();
+      });
+      expect(screen.getByText('CONNECTED')).toBeInTheDocument();
+      act(() => {
+        MockTermWs.instances[1].onclose?.({ code: 1000, reason: '' });
+      });
+      expect(screen.getByText('DISCONNECTED')).toBeInTheDocument();
+
+      ticketSpy.mockResolvedValueOnce({ role: 'admin', ticket: 'term-reconn' } as never);
+      fireEvent.click(screen.getByRole('button', { name: 'RECONNECT' }));
+      await waitFor(() => expect(MockTermWs.instances).toHaveLength(3));
+      expect(MockTermWs.instances[2].url).toBe('wss://127.0.0.1:8000/ws/terminal?ticket=term-reconn');
+
+      const wsReconn = MockTermWs.instances[2];
       unmountDark();
+      act(() => {
+        wsReconn.onerror?.();
+      });
       expect(MockTermWs.instances[1].close).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: origLoc });

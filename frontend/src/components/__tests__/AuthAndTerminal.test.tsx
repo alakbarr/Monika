@@ -19,6 +19,7 @@ vi.mock('@xterm/xterm', () => ({
     open = vi.fn();
     writeln = mockTermWriteln;
     write = vi.fn();
+    clear = vi.fn();
     onData = vi.fn();
     refresh = vi.fn();
     dispose = vi.fn();

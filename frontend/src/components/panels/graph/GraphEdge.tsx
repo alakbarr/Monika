@@ -126,10 +126,11 @@ export const GraphEdge: React.FC<GraphEdgeProps> = ({
       {edgeBadge && (
         <g transform={`translate(${midX}, ${midY + badgeOffsetY})`}>
           <rect
-            x={-26}
+            x={-24}
             y={-7.5}
-            width={52}
+            width={48}
             height={15}
+            rx={3}
             fill="var(--color-paper-raised)"
             stroke={strokeColor}
             strokeWidth={0.85}
@@ -140,9 +141,9 @@ export const GraphEdge: React.FC<GraphEdgeProps> = ({
             y={3}
             textAnchor="middle"
             fill={isDone ? 'var(--color-ink)' : 'var(--color-ink-muted)'}
-            fontSize="8"
+            fontSize="7.5"
             fontWeight="600"
-            letterSpacing="0.06em"
+            letterSpacing="0.04em"
             fontFamily="var(--font-precision)"
           >
             {edgeBadge}

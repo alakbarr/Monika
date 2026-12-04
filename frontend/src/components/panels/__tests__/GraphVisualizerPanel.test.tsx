@@ -114,6 +114,7 @@ function makeFullGraphState(overrides?: Partial<GraphStateResponse>): GraphState
     available_cycles: [
       { cycle_id: 'cyc-200', label: 'Cycle 200', status: 'completed' },
       { cycle_id: 'cyc-201', status: 'running' },
+      { cycle_id: 'cyc-standby', label: 'Pipeline Standby (Ready)', status: 'idle' },
     ],
     available_symbols: ['EURUSD', 'XAUUSD'],
     nodes,
@@ -247,6 +248,7 @@ describe('GraphVisualizerPanel & graph subcomponents', () => {
 
     expect(traceSpy).toHaveBeenCalledWith('cyc-200');
     expect(screen.getByText('LangGraph 5-Stage Architectural Pipeline')).toBeInTheDocument();
+    expect(screen.getByText('Pipeline Standby (Ready) · idle')).toBeInTheDocument();
     expect(screen.getByText('LangGraphCycle')).toBeInTheDocument();
     expect(screen.getAllByText('Prefetch Data').length).toBeGreaterThan(0);
     expect(screen.getByText('NODE ID: prefetch_data')).toBeInTheDocument();

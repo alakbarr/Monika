@@ -624,6 +624,31 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     expect(screen.getByText('500%')).toBeInTheDocument();
     expect(screen.getByText('OPEN')).toBeInTheDocument();
 
+    rerenderRiskProto(
+      <RiskProtocolsAndGuardianRow
+        isTelemetryOffline={false}
+        isPaused={false}
+        maxRiskPerTrade={1.5}
+        maxDailyDrawdown={5}
+        dailyDrawdownPct={0}
+        maxPositions={17}
+        openPositionsCount={2}
+        consecutiveLosses={0}
+        maxConsecutiveLosses={3}
+        avgSpread={null}
+        avgRR={null}
+        riskState={{
+          daily_pnl: 0,
+          current_drawdown: 0,
+          margin_level_pct: 0,
+          is_weekend: false,
+          date: '2026-12-04',
+        } as never}
+      />,
+    );
+    expect(screen.getByText('0%')).toBeInTheDocument();
+    expect(screen.getByText(/Hard Stop 5.0%/)).toBeInTheDocument();
+
     // RiskScorecardAndMatrixRow: loading vs unverified null vs CAUTION (75%) vs BLOCKED (<70%) vs null pass_rate
     const setSym = vi.fn();
     const { rerender: rerenderScore } = render(

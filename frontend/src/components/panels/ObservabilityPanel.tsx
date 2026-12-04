@@ -1,9 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { Zap, Search, RotateCw, ShieldCheck, FileText } from 'lucide-react';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
 import type { SlowLlmSpanItem, CycleLineageResponse } from '../../types/openapi';
 import type { TraceSpanItem, TradeTrajectoryItem } from '../../types/ui';
@@ -21,6 +19,7 @@ export const ObservabilityPanel: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
 
   const [traces, setTraces] = useState<TraceSpanItem[]>([]);
+  const [tracesLoaded, setTracesLoaded] = useState<boolean>(false);
   const [slowLlm, setSlowLlm] = useState<SlowLlmSpanItem[]>([]);
   const [tracesLoading, setTracesLoading] = useState<boolean>(false);
   const [filterKind, setFilterKind] = useState<string>('');
@@ -32,6 +31,7 @@ export const ObservabilityPanel: React.FC = () => {
   const [traceTreeData, setTraceTreeData] = useState<unknown | null>(null);
 
   const [trajectories, setTrajectories] = useState<TradeTrajectoryItem[]>([]);
+  const [trajectoriesLoaded, setTrajectoriesLoaded] = useState<boolean>(false);
   const [trajLoading, setTrajLoading] = useState<boolean>(false);
   const [selectedTraj, setSelectedTraj] = useState<TradeTrajectoryItem | null>(null);
 
@@ -99,6 +99,7 @@ export const ObservabilityPanel: React.FC = () => {
     } catch (err) {
       console.error('Failed to fetch traces:', err);
     } finally {
+      setTracesLoaded(true);
       setTracesLoading(false);
     }
   }, [filterKind, filterStatus, filterMinDuration, filterProvider, filterModel]);
@@ -115,6 +116,7 @@ export const ObservabilityPanel: React.FC = () => {
     } catch (err) {
       console.error('Failed to load trajectories:', err);
     } finally {
+      setTrajectoriesLoaded(true);
       setTrajLoading(false);
     }
   }, [selectedTraj]);
@@ -161,81 +163,116 @@ export const ObservabilityPanel: React.FC = () => {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        <Card><Skeleton height="200px" /></Card>
-        <Card><Skeleton height="200px" /></Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <section className="ws-surface">
+          <div className="ws-section-body"><Skeleton height="200px" /></div>
+        </section>
+        <section className="ws-surface">
+          <div className="ws-section-body"><Skeleton height="200px" /></div>
+        </section>
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-precision)' }}>
-      <div
-        className="liquid-glass-panel"
-        style={{
-          padding: '16px 20px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-          borderLeft: '3px solid var(--color-brass)',
-        }}
-      >
-        <div>
-          <span className="editorial-kicker">
-            I. TELEMETRY WATERFALL &amp; CRYPTOGRAPHIC LINEAGE
-          </span>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 'var(--text-title-lg)',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            Span Telemetry, Trade Trajectories &amp; SHA-256 Provenance
-          </h2>
-        </div>
-        <Badge variant="neutral">CRYPTOGRAPHIC AUDIT CHAIN</Badge>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-rule)', paddingBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <TypewriterButton size="sm" variant={activeTab === 'overview' ? 'primary' : 'secondary'} onClick={() => setActiveTab('overview')}>
-            <Zap size={12} /> METRICS &amp; PLAYBOOKS
-          </TypewriterButton>
-          <TypewriterButton size="sm" variant={activeTab === 'traces' ? 'primary' : 'secondary'} onClick={() => setActiveTab('traces')}>
-            <Search size={12} /> TRACE INSPECTOR ({traces.length})
-          </TypewriterButton>
-          <TypewriterButton size="sm" variant={activeTab === 'trajectories' ? 'primary' : 'secondary'} onClick={() => setActiveTab('trajectories')}>
-            <FileText size={12} /> TRAJECTORY BROWSER ({trajectories.length})
-          </TypewriterButton>
-          <TypewriterButton size="sm" variant={activeTab === 'lineage' ? 'primary' : 'secondary'} onClick={() => setActiveTab('lineage')}>
-            <ShieldCheck size={12} /> DECISION LINEAGE &amp; SHA-256
-          </TypewriterButton>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-sans)' }}>
+      <section className="ws-surface">
+        <div className="ws-section-head" style={{ padding: '14px 18px' }}>
+          <div style={{ minWidth: 0 }}>
+            <span
+              style={{
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.06em',
+                color: 'var(--color-ink-muted)',
+              }}
+            >
+              I. TELEMETRY WATERFALL &amp; CRYPTOGRAPHIC LINEAGE
+            </span>
+            <h2
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontSize: '21px',
+                fontWeight: 600,
+                margin: '2px 0 0 0',
+                color: 'var(--color-ink)',
+                letterSpacing: '-0.015em',
+              }}
+            >
+              Span Telemetry, Trade Trajectories &amp; SHA-256 Provenance
+            </h2>
+          </div>
+          <Badge variant="neutral" dot={false}>CRYPTOGRAPHIC AUDIT CHAIN</Badge>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px' }}>
-          {activeTab === 'traces' && (
-            <TypewriterButton size="sm" onClick={fetchTraces} disabled={tracesLoading}>
-              <RotateCw size={12} className={tracesLoading ? 'animate-spin' : ''} /> REFRESH TRACES
-            </TypewriterButton>
-          )}
-          {activeTab === 'trajectories' && (
-            <TypewriterButton size="sm" onClick={fetchTrajectories} disabled={trajLoading}>
-              <RotateCw size={12} className={trajLoading ? 'animate-spin' : ''} /> REFRESH TRAJECTORIES
-            </TypewriterButton>
-          )}
-          {activeTab === 'lineage' && (
-            <TypewriterButton size="sm" onClick={() => fetchLineage(lineageCycleId, selectedSeq || undefined)} disabled={lineageLoading}>
-              <RotateCw size={12} className={lineageLoading ? 'animate-spin' : ''} /> REFRESH LINEAGE
-            </TypewriterButton>
-          )}
+        <div className="ws-section-body ws-toolbar" style={{ padding: '10px 18px' }}>
+          <div className="ws-seg-group" style={{ flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`ws-seg-btn ${activeTab === 'overview' ? 'ws-seg-btn--active' : ''}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              onClick={() => setActiveTab('overview')}
+            >
+              <Zap size={12} />
+              <span>METRICS &amp; PLAYBOOKS</span>
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${activeTab === 'traces' ? 'ws-seg-btn--active' : ''}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              onClick={() => setActiveTab('traces')}
+            >
+              <Search size={12} />
+              <span>{tracesLoaded ? `TRACE INSPECTOR (${traces.length})` : 'TRACE INSPECTOR'}</span>
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${activeTab === 'trajectories' ? 'ws-seg-btn--active' : ''}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              onClick={() => setActiveTab('trajectories')}
+            >
+              <FileText size={12} />
+              <span>{trajectoriesLoaded ? `TRAJECTORY BROWSER (${trajectories.length})` : 'TRAJECTORY BROWSER'}</span>
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${activeTab === 'lineage' ? 'ws-seg-btn--active' : ''}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              onClick={() => setActiveTab('lineage')}
+            >
+              <ShieldCheck size={12} />
+              <span>DECISION LINEAGE &amp; SHA-256</span>
+            </button>
+          </div>
+
+          <div className="ws-toolbar-group">
+            {activeTab === 'traces' && (
+              <button type="button" className="ws-btn-subtle" onClick={fetchTraces} disabled={tracesLoading}>
+                <RotateCw size={12} className={tracesLoading ? 'animate-spin' : ''} />
+                <span>REFRESH TRACES</span>
+              </button>
+            )}
+            {activeTab === 'trajectories' && (
+              <button type="button" className="ws-btn-subtle" onClick={fetchTrajectories} disabled={trajLoading}>
+                <RotateCw size={12} className={trajLoading ? 'animate-spin' : ''} />
+                <span>REFRESH TRAJECTORIES</span>
+              </button>
+            )}
+            {activeTab === 'lineage' && (
+              <button
+                type="button"
+                className="ws-btn-subtle"
+                onClick={() => fetchLineage(lineageCycleId, selectedSeq || undefined)}
+                disabled={lineageLoading}
+              >
+                <RotateCw size={12} className={lineageLoading ? 'animate-spin' : ''} />
+                <span>REFRESH LINEAGE</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      </section>
 
       {activeTab === 'traces' ? (
         <TraceInspectorTab

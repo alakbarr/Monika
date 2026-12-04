@@ -2,6 +2,7 @@ import React from 'react';
 import { Loader2, Compass, Sparkles } from 'lucide-react';
 import type { GraphCycleItem, GraphStateResponse } from '../../../types/openapi';
 import { GraphControls } from './GraphControls';
+import { Badge } from '../../ui/Badge';
 
 interface GraphHeaderToolbarProps {
   graphData: GraphStateResponse | null;
@@ -41,72 +42,103 @@ export const GraphHeaderToolbar: React.FC<GraphHeaderToolbarProps> = ({
   triggerMsg,
 }) => (
   <>
-    <div
-      className="editorial-section swiss-crosshair"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        background: 'var(--color-paper-raised)',
-        padding: '14px 18px',
-        border: '1px solid var(--color-rule)',
-        flexWrap: 'wrap',
-        gap: '12px',
-      }}
-    >
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span className="editorial-kicker">I. ARCHITECTURAL TOPOLOGY</span>
-          {graphData && (
+    <section className="ws-surface">
+      <div className="ws-section-head" style={{ padding: '14px 18px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span
               style={{
+                fontFamily: 'var(--font-mono)',
                 fontSize: '11px',
-                fontFamily: 'var(--font-precision)',
                 fontWeight: 600,
-                padding: '1px 6px',
                 letterSpacing: '0.06em',
-                color:
-                  graphData.status === 'completed'
-                    ? 'var(--color-ledger-green)'
-                    : graphData.status === 'running'
-                      ? 'var(--color-brass)'
-                      : 'var(--color-ink-muted)',
-                border: `1px solid ${
-                  graphData.status === 'completed'
-                    ? 'var(--color-ledger-green)'
-                    : graphData.status === 'running'
-                      ? 'var(--color-brass)'
-                      : 'var(--color-rule)'
-                }`,
+                color: 'var(--color-ink-muted)',
               }}
             >
-              {graphData.status?.toUpperCase() || 'IDLE'}
+              I. ARCHITECTURAL TOPOLOGY
             </span>
-          )}
+            {graphData && (
+              <Badge
+                variant={
+                  graphData.status === 'completed'
+                    ? 'profit'
+                    : graphData.status === 'running'
+                      ? 'warn'
+                      : 'neutral'
+                }
+                size="sm"
+                dot={false}
+              >
+                {graphData.status?.toUpperCase() || 'IDLE'}
+              </Badge>
+            )}
+          </div>
+          <h2
+            style={{
+              fontFamily: 'var(--font-display)',
+              fontSize: '21px',
+              fontWeight: 600,
+              margin: 0,
+              color: 'var(--color-ink)',
+              letterSpacing: '-0.015em',
+            }}
+          >
+            LangGraph 5-Stage Architectural Pipeline
+          </h2>
         </div>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '22px', fontWeight: 400, margin: '2px 0 0 0', color: 'var(--color-ink)' }}>
-          LangGraph 5-Stage Architectural Pipeline
-        </h2>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: 8, flexWrap: 'wrap' }}>
-          <span className="editorial-kicker">CYCLE</span>
+        {graphData && (
+          <div className="ws-kpi-strip" style={{ display: 'inline-flex', width: 'auto', borderRadius: '9px' }}>
+            <div className="ws-kpi-cell" style={{ padding: '7px 14px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>DURATION</span>
+              <span className="ws-kpi-val tabular-nums" style={{ fontSize: '14px' }}>
+                {((graphData.total_duration_ms ?? 0) / 1000).toFixed(2)}s
+              </span>
+            </div>
+            <div className="ws-kpi-cell" style={{ padding: '7px 14px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>TOKENS</span>
+              <span className="ws-kpi-val tabular-nums" style={{ fontSize: '14px' }}>
+                {((graphData.total_tokens?.total ?? 0) / 1000).toFixed(1)}k
+              </span>
+            </div>
+            <div className="ws-kpi-cell" style={{ padding: '7px 14px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>EST. COST</span>
+              <span className="ws-kpi-val tabular-nums" style={{ fontSize: '14px', color: 'var(--color-gain)' }}>
+                ${(graphData.total_tokens?.cost_usd ?? 0).toFixed(4)}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="ws-section-body ws-toolbar" style={{ padding: '10px 18px' }}>
+        <div className="ws-toolbar-group">
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>CYCLE</span>
           <select
+            className="ws-select"
             value={selectedCycle}
             onChange={(e) => onSelectCycle(e.target.value)}
-            style={{ background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', padding: '3px 8px', fontSize: '11px', fontFamily: 'var(--font-precision)', cursor: 'pointer', outline: 'none' }}
           >
-            {(graphData?.available_cycles || []).map((c: GraphCycleItem) => (
-              <option key={c.cycle_id} value={c.cycle_id}>
-                {c.label || c.cycle_id} ({c.status})
-              </option>
-            ))}
+            {(graphData?.available_cycles || []).map((c: GraphCycleItem) => {
+              const rawLabel = c.label || c.cycle_id;
+              const displayLabel = /\([^)]+\)\s*$/.test(rawLabel)
+                ? `${rawLabel} · ${c.status}`
+                : `${rawLabel} (${c.status})`;
+              return (
+                <option key={c.cycle_id} value={c.cycle_id}>
+                  {displayLabel}
+                </option>
+              );
+            })}
           </select>
 
-          <span className="editorial-kicker" style={{ marginLeft: '6px' }}>INSTRUMENT</span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', marginLeft: '4px' }}>
+            INSTRUMENT
+          </span>
           <select
+            className="ws-select"
             value={selectedSymbol}
             onChange={(e) => onSelectSymbol(e.target.value)}
-            style={{ background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', padding: '3px 8px', fontSize: '11px', fontFamily: 'var(--font-precision)', cursor: 'pointer', outline: 'none' }}
           >
             <option value="">ALL ASSETS (AGGREGATE)</option>
             {(graphData?.available_symbols || []).map((sym: string) => (
@@ -114,55 +146,48 @@ export const GraphHeaderToolbar: React.FC<GraphHeaderToolbarProps> = ({
             ))}
           </select>
 
-          {loading && <Loader2 size={13} color="var(--color-ink-muted)" style={{ animation: 'spin 1s linear infinite' }} />}
+          {loading && <Loader2 size={14} color="var(--color-ink-muted)" style={{ animation: 'spin 1s linear infinite' }} />}
+        </div>
+
+        <div className="ws-toolbar-group">
+          <button
+            type="button"
+            onClick={onOpenSteer}
+            title="Inject operator directive into current or next cycle"
+            className="ws-btn-subtle"
+          >
+            <Compass size={13} />
+            <span>STEER DIRECTIVE</span>
+          </button>
+          <GraphControls
+            onZoom={onZoom}
+            onReset={onReset}
+            onTriggerCycle={onTriggerCycle}
+            triggering={triggering}
+            layoutMode={layoutMode}
+            onChangeLayoutMode={onChangeLayoutMode}
+            autoFit={autoFit}
+            onToggleAutoFit={onToggleAutoFit}
+          />
         </div>
       </div>
-
-      {graphData && (
-        <div style={{ display: 'flex', alignItems: 'center', border: '1px solid var(--color-rule)', background: 'var(--color-paper)' }}>
-          <div style={{ padding: '6px 12px', borderRight: '1px solid var(--color-rule)' }}>
-            <span className="editorial-kicker" style={{ display: 'block' }}>DURATION</span>
-            <span className="tabular-nums" style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--font-precision)', color: 'var(--color-ink)' }}>
-              {((graphData.total_duration_ms ?? 0) / 1000).toFixed(2)}s
-            </span>
-          </div>
-          <div style={{ padding: '6px 12px', borderRight: '1px solid var(--color-rule)' }}>
-            <span className="editorial-kicker" style={{ display: 'block' }}>TOKENS</span>
-            <span className="tabular-nums" style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--font-precision)', color: 'var(--color-ink)' }}>
-              {((graphData.total_tokens?.total ?? 0) / 1000).toFixed(1)}k
-            </span>
-          </div>
-          <div style={{ padding: '6px 12px' }}>
-            <span className="editorial-kicker" style={{ display: 'block' }}>EST. COST</span>
-            <span className="tabular-nums" style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'var(--font-precision)', color: 'var(--color-ledger-green)' }}>
-              ${(graphData.total_tokens?.cost_usd ?? 0).toFixed(4)}
-            </span>
-          </div>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <button onClick={onOpenSteer} title="Inject operator directive into current or next cycle" className="editorial-btn editorial-btn--ghost">
-          <Compass size={13} />
-          <span>STEER DIRECTIVE</span>
-        </button>
-        <GraphControls
-          onZoom={onZoom}
-          onReset={onReset}
-          onTriggerCycle={onTriggerCycle}
-          triggering={triggering}
-          layoutMode={layoutMode}
-          onChangeLayoutMode={onChangeLayoutMode}
-          autoFit={autoFit}
-          onToggleAutoFit={onToggleAutoFit}
-        />
-      </div>
-    </div>
+    </section>
 
     {triggerMsg && (
-      <div style={{ padding: '8px 14px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule-strong)', color: 'var(--color-ink)', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-precision)' }}>
-        <Sparkles size={14} color="var(--color-accent)" />
-        {triggerMsg}
+      <div
+        className="ws-surface"
+        style={{
+          padding: '10px 14px',
+          color: 'var(--color-ink)',
+          fontSize: '12px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          fontFamily: 'var(--font-mono)',
+        }}
+      >
+        <Sparkles size={14} color="var(--color-warn)" />
+        <span>{triggerMsg}</span>
       </div>
     )}
   </>

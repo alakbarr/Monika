@@ -185,6 +185,8 @@ describe('ObservabilityPanel & observability subcomponents', () => {
     await waitFor(() => {
       expect(screen.getByText('PROMPT CACHE EFFICIENCY & HIT RATE LEDGER')).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: 'TRACE INSPECTOR' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'TRAJECTORY BROWSER' })).toBeInTheDocument();
 
     expect(screen.getByText('84.5%')).toBeInTheDocument();
     expect(screen.getByText('cyc-100')).toBeInTheDocument();
@@ -252,6 +254,8 @@ describe('ObservabilityPanel & observability subcomponents', () => {
     await waitFor(() => {
       expect(screen.getByText('PROMPT CACHE EFFICIENCY & HIT RATE LEDGER')).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: 'TRACE INSPECTOR' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'TRAJECTORY BROWSER' })).toBeInTheDocument();
     expect(errSpy).toHaveBeenCalledWith('Failed to load observability data:', expect.any(Error));
 
     act(() => {

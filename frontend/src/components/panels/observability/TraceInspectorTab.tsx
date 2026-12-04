@@ -1,8 +1,6 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { Skeleton } from '../../ui/Skeleton';
-import { TypewriterButton } from '../../ui/TypewriterButton';
 import { AlertTriangle, Eye } from 'lucide-react';
 import type { SlowLlmSpanItem } from '../../../types/openapi';
 import type { TraceSpanItem } from '../../../types/ui';
@@ -50,173 +48,187 @@ export const TraceInspectorTab: React.FC<TraceInspectorTabProps> = ({
   onInspectTrace,
 }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-    <Card header={<span>TRACE SPAN SEARCH &amp; FILTER</span>}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
-        <div>
-          <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>SPAN KIND</label>
-          <select
-            value={filterKind}
-            onChange={(e) => setFilterKind(e.target.value)}
-            style={{ width: '100%', padding: '6px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', marginTop: '4px' }}
-          >
-            <option value="">All Kinds</option>
-            <option value="llm">LLM Calls</option>
-            <option value="tool">Tool Handlers</option>
-            <option value="node">Graph Nodes</option>
-            <option value="cycle">Cycle</option>
-          </select>
-        </div>
+    <section className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">TRACE SPAN SEARCH &amp; FILTER</span>
+      </div>
+      <div className="ws-section-body">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>SPAN KIND</label>
+            <select
+              className="ws-field-control ws-field-control--full"
+              value={filterKind}
+              onChange={(e) => setFilterKind(e.target.value)}
+            >
+              <option value="">All Kinds</option>
+              <option value="llm">LLM Calls</option>
+              <option value="tool">Tool Handlers</option>
+              <option value="node">Graph Nodes</option>
+              <option value="cycle">Cycle</option>
+            </select>
+          </div>
 
-        <div>
-          <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>STATUS</label>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            style={{ width: '100%', padding: '6px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', marginTop: '4px' }}
-          >
-            <option value="">All Statuses</option>
-            <option value="OK">OK Only</option>
-            <option value="ERROR">Errors Only</option>
-          </select>
-        </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>STATUS</label>
+            <select
+              className="ws-field-control ws-field-control--full"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+            >
+              <option value="">All Statuses</option>
+              <option value="OK">OK Only</option>
+              <option value="ERROR">Errors Only</option>
+            </select>
+          </div>
 
-        <div>
-          <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>MIN DURATION (MS)</label>
-          <input
-            type="number"
-            placeholder="e.g. 5000"
-            value={filterMinDuration}
-            onChange={(e) => setFilterMinDuration(e.target.value)}
-            onBlur={fetchTraces}
-            style={{ width: '100%', padding: '6px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', marginTop: '4px' }}
-          />
-        </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>MIN DURATION (MS)</label>
+            <input
+              type="number"
+              className="ws-field-control ws-field-control--full"
+              placeholder="e.g. 5000"
+              value={filterMinDuration}
+              onChange={(e) => setFilterMinDuration(e.target.value)}
+              onBlur={fetchTraces}
+            />
+          </div>
 
-        <div>
-          <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>PROVIDER</label>
-          <select
-            value={filterProvider}
-            onChange={(e) => setFilterProvider(e.target.value)}
-            style={{ width: '100%', padding: '6px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', marginTop: '4px' }}
-          >
-            <option value="">All Providers</option>
-            <option value="gemini">Gemini</option>
-            <option value="anthropic">Anthropic</option>
-            <option value="openai">OpenAI</option>
-            <option value="groq">Groq</option>
-            <option value="openrouter">OpenRouter</option>
-          </select>
-        </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>PROVIDER</label>
+            <select
+              className="ws-field-control ws-field-control--full"
+              value={filterProvider}
+              onChange={(e) => setFilterProvider(e.target.value)}
+            >
+              <option value="">All Providers</option>
+              <option value="gemini">Gemini</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+              <option value="openrouter">OpenRouter</option>
+            </select>
+          </div>
 
-        <div>
-          <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>MODEL</label>
-          <input
-            type="text"
-            placeholder="e.g. flash, claude"
-            value={filterModel}
-            onChange={(e) => setFilterModel(e.target.value)}
-            onBlur={fetchTraces}
-            style={{ width: '100%', padding: '6px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', marginTop: '4px' }}
-          />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>MODEL</label>
+            <input
+              type="text"
+              className="ws-field-control ws-field-control--full"
+              placeholder="e.g. flash, claude"
+              value={filterModel}
+              onChange={(e) => setFilterModel(e.target.value)}
+              onBlur={fetchTraces}
+            />
+          </div>
         </div>
       </div>
-    </Card>
+    </section>
 
     {slowLlm.length > 0 && (
-      <Card
-        variant="yellow"
-        header={
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <AlertTriangle size={14} color="var(--color-brass)" />
+      <section className="ws-surface" style={{ borderColor: 'var(--color-warn-border)' }}>
+        <div className="ws-section-head">
+          <span className="ws-section-title">
+            <AlertTriangle size={14} color="var(--color-warn)" />
             <span>SLOW LLM INVOCATION ALERTS (&gt;15s) — {slowLlm.length} SPANS</span>
-          </div>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          </span>
+        </div>
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {slowLlm.map((s, idx) => (
-            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', borderRadius: '2px', fontSize: 'var(--text-xs)' }}>
+            <div
+              key={idx}
+              className="ws-mini-card"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}
+            >
               <div>
-                <div style={{ fontWeight: 800 }}>{s.name}</div>
-                <div style={{ color: 'var(--color-ink-soft)' }}>
+                <div style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{s.name}</div>
+                <div style={{ color: 'var(--color-ink-secondary)', fontSize: '11.5px', marginTop: '2px' }}>
                   {s.provider} / {s.model} {s.cycle_id ? `· Cycle: ${s.cycle_id}` : ''}
                 </div>
               </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontWeight: 800, color: 'var(--color-loss)' }}>{((s.duration_ms ?? 0) / 1000).toFixed(1)}s</div>
-                {s.cost_usd != null && <div style={{ color: 'var(--color-ink-soft)' }}>${s.cost_usd.toFixed(4)}</div>}
+              <div className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                <div style={{ fontWeight: 700, color: 'var(--color-loss)' }}>{((s.duration_ms ?? 0) / 1000).toFixed(1)}s</div>
+                {s.cost_usd != null && <div style={{ color: 'var(--color-ink-muted)', fontSize: '11px' }}>${s.cost_usd.toFixed(4)}</div>}
               </div>
             </div>
           ))}
         </div>
-      </Card>
+      </section>
     )}
 
-    <Card header={<span>TRACE SPANS ({traces.length})</span>}>
-      {tracesLoading ? (
-        <Skeleton height="160px" />
-      ) : traces.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '24px', color: 'var(--color-ink-muted)' }}>
-          No trace spans found matching current filters.
-        </div>
-      ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-xs)' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--color-rule)', textAlign: 'left', color: 'var(--color-ink-muted)' }}>
-                <th style={{ padding: '6px' }}>NAME / SPAN</th>
-                <th style={{ padding: '6px' }}>KIND</th>
-                <th style={{ padding: '6px' }}>DURATION</th>
-                <th style={{ padding: '6px' }}>STATUS</th>
-                <th style={{ padding: '6px' }}>START TIME</th>
-                <th style={{ padding: '6px' }}>ACTION</th>
-              </tr>
-            </thead>
-            <tbody>
-              {traces.map((span) => {
-                const isErr = span.status === 'ERROR';
-                return (
-                  <tr key={span.span_id} style={{ borderBottom: '1px solid var(--color-rule)' }}>
-                    <td style={{ padding: '6px' }}>
-                      <div style={{ fontWeight: 700 }}>{span.name}</div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>{span.span_id}</div>
-                    </td>
-                    <td style={{ padding: '6px' }}>
-                      <Badge variant="neutral">{span.kind.toUpperCase()}</Badge>
-                    </td>
-                    <td style={{ padding: '6px', fontWeight: 700 }}>
-                      {span.duration_ms >= 1000 ? `${(span.duration_ms / 1000).toFixed(2)}s` : `${Math.round(span.duration_ms)}ms`}
-                    </td>
-                    <td style={{ padding: '6px' }}>
-                      <Badge variant={isErr ? 'warn' : 'active'}>{span.status}</Badge>
-                    </td>
-                    <td style={{ padding: '6px', color: 'var(--color-ink-soft)' }}>
-                      {span.start_time ? span.start_time.slice(11, 19) : '—'}
-                    </td>
-                    <td style={{ padding: '6px' }}>
-                      <TypewriterButton size="sm" onClick={() => onInspectTrace(span.trace_id)}>
-                        <Eye size={10} /> Inspect
-                      </TypewriterButton>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
+    <section className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">TRACE SPANS ({traces.length})</span>
+      </div>
+      <div className="ws-section-body" style={{ padding: tracesLoading || traces.length === 0 ? '16px' : 0 }}>
+        {tracesLoading ? (
+          <Skeleton height="160px" />
+        ) : traces.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '16px', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
+            No trace spans found matching current filters.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table className="ws-clean-table" style={{ fontSize: '12px' }}>
+              <thead>
+                <tr style={{ textAlign: 'left' }}>
+                  <th>NAME / SPAN</th>
+                  <th>KIND</th>
+                  <th>DURATION</th>
+                  <th>STATUS</th>
+                  <th>START TIME</th>
+                  <th style={{ textAlign: 'right' }}>ACTION</th>
+                </tr>
+              </thead>
+              <tbody>
+                {traces.map((span) => {
+                  const isErr = span.status === 'ERROR';
+                  return (
+                    <tr key={span.span_id}>
+                      <td>
+                        <div style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}>{span.name}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>{span.span_id}</div>
+                      </td>
+                      <td>
+                        <Badge variant="neutral" dot={false}>{span.kind.toUpperCase()}</Badge>
+                      </td>
+                      <td className="tabular-nums" style={{ fontWeight: 600, fontFamily: 'var(--font-mono)' }}>
+                        {span.duration_ms >= 1000 ? `${(span.duration_ms / 1000).toFixed(2)}s` : `${Math.round(span.duration_ms)}ms`}
+                      </td>
+                      <td>
+                        <Badge variant={isErr ? 'error' : 'active'}>{span.status}</Badge>
+                      </td>
+                      <td className="tabular-nums" style={{ color: 'var(--color-ink-secondary)', fontFamily: 'var(--font-mono)' }}>
+                        {span.start_time ? span.start_time.slice(11, 19) : '—'}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <button type="button" className="ws-btn-subtle" onClick={() => onInspectTrace(span.trace_id)}>
+                          <Eye size={11} />
+                          <span>Inspect</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
 
     {selectedTraceId && (
-      <Card
-        header={
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>TRACE HIERARCHY TREE — {selectedTraceId}</span>
-            <TypewriterButton size="sm" onClick={() => setSelectedTraceId(null)}>✕ Close</TypewriterButton>
-          </div>
-        }
-      >
-        <TraceWaterfallTimeline data={traceTreeData || { trace_id: selectedTraceId, status: 'loading...' }} />
-      </Card>
+      <section className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">TRACE HIERARCHY TREE — {selectedTraceId}</span>
+          <button type="button" className="ws-btn-subtle" onClick={() => setSelectedTraceId(null)}>
+            ✕ Close
+          </button>
+        </div>
+        <div className="ws-section-body">
+          <TraceWaterfallTimeline data={traceTreeData || { trace_id: selectedTraceId, status: 'loading...' }} />
+        </div>
+      </section>
     )}
   </div>
 );

@@ -48,7 +48,7 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
         y="0"
         width={nodeWidth}
         height={nodeHeight}
-        rx="0"
+        rx="4"
         fill="var(--color-paper-raised)"
         stroke={
           isSelected
@@ -71,7 +71,7 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
           y="3"
           width={nodeWidth - 6}
           height={nodeHeight - 6}
-          rx="0"
+          rx="3"
           fill="none"
           stroke="var(--color-brass)"
           strokeWidth="0.75"
@@ -125,15 +125,18 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
         >
           {/* Stage Kicker + Status */}
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', marginBottom: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '4px', minWidth: 0 }}>
               <span
                 style={{
-                  fontSize: '11px',
-                  letterSpacing: '0.04em',
+                  fontSize: '9.5px',
+                  letterSpacing: '0.02em',
                   color: isFortressGate ? 'var(--color-brass)' : 'var(--color-ink-muted)',
-                  fontWeight: isFortressGate ? 600 : 400,
+                  fontWeight: isFortressGate ? 600 : 500,
                   textTransform: 'uppercase',
                   whiteSpace: 'nowrap',
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
                 {stageKicker}
@@ -142,19 +145,21 @@ export const GraphNodeComponent: React.FC<GraphNodeProps> = ({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '11px',
+                  gap: '3px',
+                  fontSize: '9.5px',
                   fontWeight: 600,
                   textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
+                  letterSpacing: '0.02em',
                   color: statusColor,
                   whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 <span
                   style={{
                     width: 5,
                     height: 5,
+                    borderRadius: '50%',
                     backgroundColor: statusColor,
                     display: 'inline-block',
                   }}

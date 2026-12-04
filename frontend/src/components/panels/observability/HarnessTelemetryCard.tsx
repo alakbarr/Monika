@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
-import { TypewriterButton } from '../../ui/TypewriterButton';
 import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import type { HarnessCycleResponse, HarnessLibraryResponse, HarnessTreeResponse } from '../../../types/openapi';
@@ -42,58 +40,67 @@ export const HarnessTelemetryCard: React.FC = () => {
   };
 
   return (
-    <Card
-      header={
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-precision)', fontWeight: 700, fontSize: 'var(--text-body-md)' }}>
-            <Cpu size={17} color="var(--color-brass)" />
-            <span>RECURSIVE HARNESS TELEMETRY (8-COMPONENT TREE)</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Badge variant={tree?.status === 'ok' ? 'profit' : 'neutral'}>
-              {tree?.total_components ?? 0} COMPONENTS · {library?.total_domains ?? 0} DOMAINS
-            </Badge>
-            <TypewriterButton size="sm" disabled={!canRunCycle || busy} onClick={handleRunCycle}>
-              <RotateCw size={12} /> {busy ? 'RUNNING...' : 'RUN HARNESS CYCLE'}
-            </TypewriterButton>
-          </div>
+    <section className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">
+          <Cpu size={16} color="var(--color-warn)" />
+          <span>RECURSIVE HARNESS TELEMETRY (8-COMPONENT TREE)</span>
+        </span>
+        <div className="ws-toolbar-group">
+          <Badge variant={tree?.status === 'ok' ? 'profit' : 'neutral'} dot={false}>
+            {tree?.total_components ?? 0} COMPONENTS · {library?.total_domains ?? 0} DOMAINS
+          </Badge>
+          <button type="button" className="ws-btn-subtle" disabled={!canRunCycle || busy} onClick={handleRunCycle}>
+            <RotateCw size={12} className={busy ? 'animate-spin' : ''} />
+            <span>{busy ? 'RUNNING...' : 'RUN HARNESS CYCLE'}</span>
+          </button>
         </div>
-      }
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
-          <div style={{ padding: '10px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>SURFACE</div>
-            <div style={{ fontSize: '14px', fontWeight: 700 }}>{tree?.surface_name || 'monika_agent'}</div>
+      </div>
+
+      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="ws-kpi-strip">
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label" style={{ fontFamily: 'var(--font-mono)' }}>SURFACE</span>
+            <span className="ws-kpi-val" style={{ fontSize: '14px' }}>{tree?.surface_name || 'monika_agent'}</span>
           </div>
-          <div style={{ padding: '10px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>ALWAYS-ON CHARS</div>
-            <div style={{ fontSize: '14px', fontWeight: 700 }}>
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label" style={{ fontFamily: 'var(--font-mono)' }}>ALWAYS-ON CHARS</span>
+            <span className="ws-kpi-val tabular-nums" style={{ fontSize: '14px' }}>
               {tree?.always_on_chars ?? 0} / {tree?.always_on_max_chars ?? 0}
-            </div>
+            </span>
           </div>
-          <div style={{ padding: '10px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-            <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>PROPOSAL LIBRARY</div>
-            <div style={{ fontSize: '14px', fontWeight: 700 }}>{library?.total_domains ?? 0} domains tracked</div>
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label" style={{ fontFamily: 'var(--font-mono)' }}>PROPOSAL LIBRARY</span>
+            <span className="ws-kpi-val" style={{ fontSize: '14px' }}>{library?.total_domains ?? 0} domains tracked</span>
           </div>
         </div>
 
         {tree?.components && tree.components.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             {tree.components.slice(0, 8).map((comp, idx) => (
-              <Badge key={`hc-${idx}`} variant="neutral" size="sm">
+              <span key={`hc-${idx}`} className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
                 {String(comp.name || comp.id || `component_${idx + 1}`)}
-              </Badge>
+              </span>
             ))}
           </div>
         )}
 
         {lastCycle && (
-          <div style={{ padding: '10px 12px', background: 'var(--color-gain-bg)', border: '1px solid var(--color-profit)', borderRadius: '2px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
+          <div
+            style={{
+              padding: '10px 12px',
+              background: 'var(--color-gain-bg)',
+              border: '1px solid var(--color-gain-border)',
+              borderRadius: '8px',
+              fontSize: '12px',
+              fontFamily: 'var(--font-mono)',
+              color: 'var(--color-ink)',
+            }}
+          >
             Run #{lastCycle.run_id} ({lastCycle.domain}) → {lastCycle.chosen_candidate} · Score {Number(lastCycle.composite_score ?? 0).toFixed(3)} · Modified: {lastCycle.was_modified ? 'YES' : 'NO'}
           </div>
         )}
       </div>
-    </Card>
+    </section>
   );
 };

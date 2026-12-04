@@ -1,5 +1,4 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { fmt } from '../../../lib/formatters';
 import type { AnalysisQualityRealtimeResponse, SSVPHealthResponse } from '../../../types/openapi';
@@ -12,48 +11,27 @@ interface SystemQualityCardProps {
 export const SystemQualityCard: React.FC<SystemQualityCardProps> = ({ analysisQuality }) => {
   if (!analysisQuality) return null;
 
+  const dist = analysisQuality.confluence_score_distribution ?? { high: 0, medium: 0, low: 0 };
+  const total = (dist.high ?? 0) + (dist.medium ?? 0) + (dist.low ?? 0);
+
   return (
-    <Card
-      header={
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%' }}>
-          <div
-            style={{
-              fontSize: 'var(--text-caption)',
-              fontWeight: 'var(--weight-bold)',
-              color: 'var(--color-ink-muted)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.1em',
-              fontFamily: 'var(--font-precision)',
-            }}
-          >
-            ANALYSIS QUALITY METRICS (7D)
-          </div>
-          {analysisQuality.alert && <AlertTriangle size={16} color="var(--color-brass)" />}
-        </div>
-      }
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: '12px',
-            background: 'var(--color-surface)',
-            padding: '16px',
-            borderRadius: '2px',
-            border: '1px solid var(--color-rule)',
-          }}
-        >
+    <section className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">ANALYSIS QUALITY METRICS (7D)</span>
+        {analysisQuality.alert && <AlertTriangle size={15} color="var(--color-warn)" />}
+      </div>
+      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div className="ws-sys-kpi-2x2">
           {[
             {
               label: 'Compliance',
               value: fmt.pct(analysisQuality.compliance_rate_pct ?? 0),
-              color: (analysisQuality.compliance_rate_pct ?? 0) >= 90 ? 'var(--color-profit)' : 'var(--color-brass)',
+              color: (analysisQuality.compliance_rate_pct ?? 0) >= 90 ? 'var(--color-gain)' : 'var(--color-warn)',
             },
             {
               label: 'Win Rate',
               value: analysisQuality.win_rate_pct != null ? fmt.pct(analysisQuality.win_rate_pct) : '—',
-              color: (analysisQuality.win_rate_pct ?? 0) >= 45 ? 'var(--color-profit)' : 'var(--color-loss)',
+              color: (analysisQuality.win_rate_pct ?? 0) >= 45 ? 'var(--color-gain)' : 'var(--color-loss)',
             },
             {
               label: 'Confluence',
@@ -66,24 +44,14 @@ export const SystemQualityCard: React.FC<SystemQualityCardProps> = ({ analysisQu
               color: 'var(--color-ink)',
             },
           ].map(({ label, value, color }) => (
-            <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div key={label} className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span className="ws-kpi-label" style={{ textTransform: 'uppercase' }}>{label}</span>
               <span
+                className="tabular-nums"
                 style={{
-                  fontSize: 'var(--text-xs)',
-                  color: 'var(--color-ink-muted)',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  fontFamily: 'var(--font-precision)',
-                }}
-              >
-                {label}
-              </span>
-              <span
-                style={{
-                  fontFamily: 'var(--font-precision)',
-                  fontVariantNumeric: 'tabular-nums',
-                  fontWeight: 'var(--weight-bold)',
-                  fontSize: 'var(--text-title-sm)',
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 700,
+                  fontSize: '17px',
                   color,
                 }}
               >
@@ -96,13 +64,13 @@ export const SystemQualityCard: React.FC<SystemQualityCardProps> = ({ analysisQu
         <div>
           <div
             style={{
-              fontSize: 'var(--text-xs)',
+              fontSize: '11px',
               color: 'var(--color-ink-muted)',
               textTransform: 'uppercase',
               letterSpacing: '0.05em',
               marginBottom: '8px',
-              fontWeight: 'var(--weight-bold)',
-              fontFamily: 'var(--font-precision)',
+              fontWeight: 600,
+              fontFamily: 'var(--font-mono)',
             }}
           >
             CONFLUENCE TIER DISTRIBUTION
@@ -113,48 +81,49 @@ export const SystemQualityCard: React.FC<SystemQualityCardProps> = ({ analysisQu
               gap: '2px',
               alignItems: 'center',
               height: '8px',
-              borderRadius: '2px',
+              borderRadius: '999px',
               overflow: 'hidden',
-              border: '1px solid var(--color-rule)',
+              background: 'var(--color-well)',
+              border: '1px solid var(--color-rule-soft)',
             }}
           >
-            {(['high', 'medium', 'low'] as const).map((tier) => {
-              const dist = analysisQuality.confluence_score_distribution ?? { high: 0, medium: 0, low: 0 };
-              const total = (dist.high ?? 0) + (dist.medium ?? 0) + (dist.low ?? 0);
-              const pct = total > 0 ? ((dist[tier] ?? 0) / total) * 100 : 0;
-              const colors = {
-                high: 'var(--color-profit)',
-                medium: 'var(--color-brass)',
-                low: 'var(--color-loss)',
-              };
-              return (
-                <div
-                  key={tier}
-                  style={{ width: `${pct || 1}%`, height: '100%', background: colors[tier] }}
-                  title={`${tier}: ${dist[tier] ?? 0} (${pct.toFixed(0)}%)`}
-                />
-              );
-            })}
+            {total > 0 &&
+              (['high', 'medium', 'low'] as const).map((tier) => {
+                const count = dist[tier] ?? 0;
+                if (count <= 0) return null;
+                const pct = (count / total) * 100;
+                const colors = {
+                  high: 'var(--color-gain)',
+                  medium: 'var(--color-warn)',
+                  low: 'var(--color-loss)',
+                };
+                return (
+                  <div
+                    key={tier}
+                    style={{ width: `${pct}%`, height: '100%', background: colors[tier] }}
+                    title={`${tier}: ${count} (${pct.toFixed(0)}%)`}
+                  />
+                );
+              })}
           </div>
           <div
+            className="tabular-nums"
             style={{
               display: 'flex',
               justifyContent: 'space-between',
-              fontSize: 'var(--text-xs)',
-              color: 'var(--color-ink-muted)',
+              fontSize: '11.5px',
               marginTop: '8px',
-              fontFamily: 'var(--font-precision)',
-              fontVariantNumeric: 'tabular-nums',
-              fontWeight: 'var(--weight-bold)',
+              fontFamily: 'var(--font-mono)',
+              fontWeight: 600,
             }}
           >
-            <span style={{ color: 'var(--color-profit)' }}>High: {analysisQuality.confluence_score_distribution?.high ?? 0}</span>
-            <span style={{ color: 'var(--color-brass)' }}>Med: {analysisQuality.confluence_score_distribution?.medium ?? 0}</span>
-            <span style={{ color: 'var(--color-loss)' }}>Low: {analysisQuality.confluence_score_distribution?.low ?? 0}</span>
+            <span style={{ color: 'var(--color-gain)' }}>High: {dist.high ?? 0}</span>
+            <span style={{ color: 'var(--color-warn)' }}>Med: {dist.medium ?? 0}</span>
+            <span style={{ color: 'var(--color-loss)' }}>Low: {dist.low ?? 0}</span>
           </div>
         </div>
       </div>
-    </Card>
+    </section>
   );
 };
 
@@ -169,58 +138,31 @@ export const SsvpHealthCard: React.FC<SsvpHealthCardProps> = ({ ssvpHealth }) =>
   const inf = (ssvpHealth.inflation ?? {}) as { detected?: boolean };
 
   return (
-    <Card
-      header={
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-          <div
-            style={{
-              fontSize: 'var(--text-caption)',
-              fontWeight: 'var(--weight-bold)',
-              color: 'var(--color-ink-muted)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.1em',
-              fontFamily: 'var(--font-precision)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <ShieldCheck size={16} color="var(--color-profit)" />
-            <span>SSVP & CDS CALIBRATION TELEMETRY</span>
-          </div>
-          <Badge variant={ssvpHealth.status === 'healthy' ? 'profit' : 'warn'}>
-            {(ssvpHealth.status || 'degraded').toUpperCase()}
-          </Badge>
-        </div>
-      }
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: '12px',
-            background: 'var(--color-surface)',
-            padding: '16px',
-            borderRadius: '2px',
-            border: '1px solid var(--color-rule)',
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', textTransform: 'uppercase', fontFamily: 'var(--font-precision)' }}>
-              CDS Predictive Signal
-            </span>
+    <section className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">
+          <ShieldCheck size={15} color="var(--color-gain)" />
+          <span>SSVP &amp; CDS CALIBRATION TELEMETRY</span>
+        </span>
+        <Badge variant={ssvpHealth.status === 'healthy' ? 'profit' : 'warn'} dot={false}>
+          {(ssvpHealth.status || 'degraded').toUpperCase()}
+        </Badge>
+      </div>
+      <div className="ws-section-body">
+        <div className="ws-sys-kpi-2x2">
+          <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <span className="ws-kpi-label" style={{ textTransform: 'uppercase' }}>CDS Predictive Signal</span>
             <span
               style={{
-                fontFamily: 'var(--font-precision)',
-                fontWeight: 'var(--weight-bold)',
-                fontSize: 'var(--text-body)',
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                fontSize: '12.5px',
                 color:
                   cal.result?.is_cds_predictive === true
-                    ? 'var(--color-profit)'
+                    ? 'var(--color-gain)'
                     : cal.result?.is_cds_predictive === false
                       ? 'var(--color-loss)'
-                      : 'var(--color-brass)',
+                      : 'var(--color-warn)',
               }}
             >
               {cal.result?.is_cds_predictive === true
@@ -230,39 +172,33 @@ export const SsvpHealthCard: React.FC<SsvpHealthCardProps> = ({ ssvpHealth }) =>
                   : 'UNVERIFIED'}
             </span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', textTransform: 'uppercase', fontFamily: 'var(--font-precision)' }}>
-              CDS Threshold
-            </span>
-            <span style={{ fontFamily: 'var(--font-precision)', fontWeight: 'var(--weight-bold)', fontSize: 'var(--text-body)', color: 'var(--color-ink)' }}>
+          <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <span className="ws-kpi-label" style={{ textTransform: 'uppercase' }}>CDS Threshold</span>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '13.5px', color: 'var(--color-ink)' }}>
               {cal.calibrated_threshold != null ? `${cal.calibrated_threshold.toFixed(2)}` : 'UNVERIFIED'}
             </span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', textTransform: 'uppercase', fontFamily: 'var(--font-precision)' }}>
-              Score Inflation
-            </span>
+          <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <span className="ws-kpi-label" style={{ textTransform: 'uppercase' }}>Score Inflation</span>
             <span
               style={{
-                fontFamily: 'var(--font-precision)',
-                fontWeight: 'var(--weight-bold)',
-                fontSize: 'var(--text-body)',
-                color: inf.detected === true ? 'var(--color-loss)' : inf.detected === false ? 'var(--color-profit)' : 'var(--color-brass)',
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                fontSize: '12.5px',
+                color: inf.detected === true ? 'var(--color-loss)' : inf.detected === false ? 'var(--color-gain)' : 'var(--color-warn)',
               }}
             >
               {inf.detected === true ? 'INFLATION DETECTED' : inf.detected === false ? 'NORMAL / UNBIASED' : 'UNVERIFIED'}
             </span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', textTransform: 'uppercase', fontFamily: 'var(--font-precision)' }}>
-              Telemetry Updated
-            </span>
-            <span style={{ fontFamily: 'var(--font-precision)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)' }}>
+          <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <span className="ws-kpi-label" style={{ textTransform: 'uppercase' }}>Telemetry Updated</span>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
               {new Date(ssvpHealth.timestamp).toLocaleTimeString()}
             </span>
           </div>
         </div>
       </div>
-    </Card>
+    </section>
   );
 };

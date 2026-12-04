@@ -266,7 +266,7 @@ const App: React.FC = () => {
             {activeTab === 'sys_risk_monitor' && <RiskPanel />}
             {activeTab === 'sys_dag' && <GraphVisualizerPanel />}
             {activeTab === 'sys_observability' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 <ObservabilityPanel />
                 <ActivityFeed />
               </div>

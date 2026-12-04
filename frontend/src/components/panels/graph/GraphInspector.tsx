@@ -25,37 +25,34 @@ export const GraphInspector: React.FC<GraphInspectorProps> = ({
   cycleTokens,
 }) => {
   return (
-    <div
-      className="editorial-section swiss-crosshair"
+    <aside
+      className="ws-surface"
       style={{
         display: 'flex',
         flexDirection: 'column',
-        overflow: 'hidden',
-        border: '1px solid var(--color-rule)',
-        background: 'var(--color-paper-raised)',
+        height: '100%',
+        minHeight: 0,
       }}
     >
       {/* Inspector Header */}
       <div
+        className="ws-section-head"
         style={{
-          padding: '14px 16px',
-          borderBottom: '1px solid var(--color-rule)',
-          display: 'flex',
+          padding: '12px 14px',
           alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          background: 'var(--color-paper)',
+          flexWrap: 'nowrap',
         }}
       >
-        <div>
-          <div className="editorial-kicker">
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px', fontWeight: 600, color: 'var(--color-ink-muted)', letterSpacing: '0.05em' }}>
             {getStageKicker(selectedNode.id, selectedNode.stage)}
           </div>
           <h3
             style={{
               margin: '2px 0 0 0',
               fontFamily: 'var(--font-display)',
-              fontSize: '20px',
-              fontWeight: 400,
+              fontSize: '18px',
+              fontWeight: 600,
               color: 'var(--color-ink)',
             }}
           >
@@ -66,7 +63,7 @@ export const GraphInspector: React.FC<GraphInspectorProps> = ({
               fontSize: '11px',
               color: 'var(--color-ink-muted)',
               marginTop: 2,
-              fontFamily: 'var(--font-precision)',
+              fontFamily: 'var(--font-mono)',
             }}
           >
             NODE ID: {selectedNode.id}
@@ -74,10 +71,11 @@ export const GraphInspector: React.FC<GraphInspectorProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={onClose}
-          className="editorial-btn editorial-btn--ghost"
-          style={{ padding: '4px 8px' }}
+          className="ws-icon-btn"
           title="Close Inspector"
+          aria-label="Close Inspector"
         >
           <X size={14} />
         </button>
@@ -86,282 +84,249 @@ export const GraphInspector: React.FC<GraphInspectorProps> = ({
       {/* Inspector Body Scroll */}
       <div
         style={{
-          padding: '16px',
+          padding: '14px',
           overflowY: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '16px',
           flex: 1,
+          minHeight: 0,
         }}
       >
-        {/* Status & Timing Metrics */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            borderTop: '1px solid var(--color-rule)',
-            borderLeft: '1px solid var(--color-rule)',
-          }}
-        >
-          <div
-            style={{
-              padding: '10px 12px',
-              background: 'var(--color-paper)',
-              borderRight: '1px solid var(--color-rule)',
-              borderBottom: '1px solid var(--color-rule)',
-            }}
-          >
-            <span className="editorial-kicker">STATUS</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', paddingBottom: '8px' }}>
+          {/* Status & Timing Metrics */}
+          <div className="ws-sys-kpi-2x2">
+            <div className="ws-mini-card" style={{ padding: '9px 11px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>STATUS</span>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  marginTop: 3,
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: getStatusColor(selectedNode.status as 'done' | 'running' | 'pending' | 'failed' | 'skipped'),
+                  textTransform: 'uppercase',
+                  fontFamily: 'var(--font-mono)',
+                }}
+              >
+                {selectedNode.status === 'done' && <CheckCircle2 size={13} />}
+                {selectedNode.status === 'running' && <Clock size={13} />}
+                {selectedNode.status === 'failed' && <AlertCircle size={13} />}
+                {selectedNode.status === 'skipped' && <Activity size={13} />}
+                <span>{selectedNode.status}</span>
+              </div>
+            </div>
+
+            <div className="ws-mini-card" style={{ padding: '9px 11px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>DURATION</span>
+              <div
+                className="tabular-nums"
+                style={{
+                  marginTop: 3,
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--color-ink)',
+                }}
+              >
+                {selectedNode.status === 'skipped' ? 'BYPASSED' : `${((selectedNode.duration_ms ?? 0) / 1000).toFixed(2)}s`}
+              </div>
+            </div>
+
+            <div className="ws-mini-card" style={{ padding: '9px 11px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>TOKENS (IN/OUT)</span>
+              <div
+                className="tabular-nums"
+                style={{
+                  marginTop: 3,
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  fontFamily: 'var(--font-mono)',
+                  color: (selectedNode.tokens?.total ?? 0) > 0 ? 'var(--color-ink)' : 'var(--color-ink-secondary)',
+                }}
+              >
+                {(selectedNode.tokens?.total ?? 0) > 0 ? (
+                  `${selectedNode.tokens?.input ?? 0} / ${selectedNode.tokens?.output ?? 0}`
+                ) : selectedNode.id === 'execution' ? (
+                  <span style={{ fontSize: '11px' }}>0 (Deterministic MT5)</span>
+                ) : selectedNode.id === 'risk_gate' ? (
+                  <span style={{ fontSize: '11px' }}>0 (Rule-Based Fortress)</span>
+                ) : selectedNode.status === 'skipped' ? (
+                  <span style={{ fontSize: '11px' }}>0 (Skipped)</span>
+                ) : (
+                  '0 / 0'
+                )}
+              </div>
+            </div>
+
+            <div className="ws-mini-card" style={{ padding: '9px 11px' }}>
+              <span className="ws-kpi-label" style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>EST. COST</span>
+              <div
+                className="tabular-nums"
+                style={{
+                  marginTop: 3,
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--color-gain)',
+                }}
+              >
+                ${(selectedNode.tokens?.cost_usd ?? 0).toFixed(4)}
+              </div>
+            </div>
+          </div>
+
+          {/* Error Alert if Failed */}
+          {selectedNode.error && (
+            <div
+              style={{
+                padding: '10px 12px',
+                background: 'var(--color-loss-bg)',
+                border: '1px solid var(--color-loss-border)',
+                borderRadius: '8px',
+                color: 'var(--color-loss)',
+                fontSize: '11.5px',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+              }}
+            >
+              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              <div>
+                <strong style={{ textTransform: 'uppercase' }}>Node Execution Error:</strong>
+                <div style={{ marginTop: 4, fontFamily: 'var(--font-mono)' }}>
+                  {selectedNode.error}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Input Summary Section */}
+          <div>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+              INPUT SUMMARY
+            </span>
+            <div
+              className="ws-mini-card"
+              style={{
+                marginTop: 6,
+                fontSize: '12px',
+                color: 'var(--color-ink)',
+                fontFamily: 'var(--font-mono)',
+                lineHeight: 1.5,
+              }}
+            >
+              {selectedNode.input_summary || 'Standard pipeline state inputs'}
+            </div>
+          </div>
+
+          {/* Output Decision / Payload Section */}
+          <div>
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                marginTop: 4,
-                fontSize: '12px',
-                fontWeight: 600,
-                color: getStatusColor(selectedNode.status as 'done' | 'running' | 'pending' | 'failed' | 'skipped'),
-                textTransform: 'uppercase',
-                fontFamily: 'var(--font-precision)',
+                justifyContent: 'space-between',
+                marginBottom: 6,
               }}
             >
-              {selectedNode.status === 'done' && <CheckCircle2 size={13} />}
-              {selectedNode.status === 'running' && <Clock size={13} />}
-              {selectedNode.status === 'failed' && <AlertCircle size={13} />}
-              {selectedNode.status === 'skipped' && <Activity size={13} />}
-              {selectedNode.status}
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '10px 12px',
-              background: 'var(--color-paper)',
-              borderRight: '1px solid var(--color-rule)',
-              borderBottom: '1px solid var(--color-rule)',
-            }}
-          >
-            <span className="editorial-kicker">DURATION</span>
-            <div
-              className="tabular-nums"
-              style={{
-                marginTop: 4,
-                fontSize: '12px',
-                fontWeight: 600,
-                fontFamily: 'var(--font-precision)',
-                color: 'var(--color-ink)',
-              }}
-            >
-              {selectedNode.status === 'skipped' ? 'BYPASSED' : `${((selectedNode.duration_ms ?? 0) / 1000).toFixed(2)}s`}
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '10px 12px',
-              background: 'var(--color-paper)',
-              borderRight: '1px solid var(--color-rule)',
-              borderBottom: '1px solid var(--color-rule)',
-            }}
-          >
-            <span className="editorial-kicker">TOKENS (IN / OUT)</span>
-            <div
-              className="tabular-nums"
-              style={{
-                marginTop: 4,
-                fontSize: '12px',
-                fontWeight: 600,
-                fontFamily: 'var(--font-precision)',
-                color: (selectedNode.tokens?.total ?? 0) > 0 ? 'var(--color-ink)' : 'var(--color-ink-soft)',
-              }}
-            >
-              {(selectedNode.tokens?.total ?? 0) > 0 ? (
-                `${selectedNode.tokens?.input ?? 0} / ${selectedNode.tokens?.output ?? 0}`
-              ) : selectedNode.id === 'execution' ? (
-                <span style={{ fontSize: '11px' }}>0 (Deterministic MT5)</span>
-              ) : selectedNode.id === 'risk_gate' ? (
-                <span style={{ fontSize: '11px' }}>0 (Rule-Based Fortress)</span>
-              ) : selectedNode.status === 'skipped' ? (
-                <span style={{ fontSize: '11px' }}>0 (Skipped)</span>
-              ) : (
-                '0 / 0'
-              )}
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '10px 12px',
-              background: 'var(--color-paper)',
-              borderRight: '1px solid var(--color-rule)',
-              borderBottom: '1px solid var(--color-rule)',
-            }}
-          >
-            <span className="editorial-kicker">EST. COST</span>
-            <div
-              className="tabular-nums"
-              style={{
-                marginTop: 4,
-                fontSize: '12px',
-                fontWeight: 600,
-                fontFamily: 'var(--font-precision)',
-                color: 'var(--color-ledger-green)',
-              }}
-            >
-              ${(selectedNode.tokens?.cost_usd ?? 0).toFixed(4)}
-            </div>
-          </div>
-        </div>
-
-        {/* Error Alert if Failed */}
-        {selectedNode.error && (
-          <div
-            style={{
-              padding: '12px 14px',
-              background: 'var(--color-loss-bg)',
-              border: '1px solid var(--color-ledger-red)',
-              color: 'var(--color-ledger-red)',
-              fontSize: '11px',
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: '8px',
-            }}
-          >
-            <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div>
-              <strong style={{ textTransform: 'uppercase' }}>Node Execution Error:</strong>
-              <div style={{ marginTop: 4, fontFamily: 'var(--font-precision)' }}>
-                {selectedNode.error}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Input Summary Section */}
-        <div>
-          <span className="editorial-kicker">INPUT SUMMARY</span>
-          <div
-            style={{
-              marginTop: 6,
-              padding: '12px',
-              background: 'var(--color-paper)',
-              border: '1px solid var(--color-rule)',
-              fontSize: '12px',
-              color: 'var(--color-ink)',
-              fontFamily: 'var(--font-precision)',
-              lineHeight: 1.5,
-            }}
-          >
-            {selectedNode.input_summary || 'Standard pipeline state inputs'}
-          </div>
-        </div>
-
-        {/* Output Decision / Payload Section */}
-        <div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 6,
-            }}
-          >
-            <span className="editorial-kicker">OUTPUT DECISION PAYLOAD</span>
-            <button
-              onClick={onCopyPayload}
-              disabled={!selectedNode.output_payload}
-              className="editorial-btn editorial-btn--ghost"
-              style={{ padding: '2px 8px', fontSize: '11px' }}
-            >
-              {copied ? <Check size={11} /> : <Copy size={11} />}
-              {copied ? 'COPIED' : 'COPY JSON'}
-            </button>
-          </div>
-
-          <div
-            style={{
-              background: 'var(--color-paper)',
-              border: '1px solid var(--color-rule)',
-              padding: '12px',
-              maxHeight: '220px',
-              overflowY: 'auto',
-            }}
-          >
-            <pre
-              style={{
-                margin: 0,
-                fontSize: '11px',
-                fontFamily: 'var(--font-precision)',
-                color: 'var(--color-ink)',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-all',
-                lineHeight: 1.5,
-              }}
-            >
-              {selectedNode.output_payload
-                ? JSON.stringify(selectedNode.output_payload, null, 2)
-                : selectedNode.status === 'skipped'
-                ? `Node execution bypassed: ${selectedNode.input_summary}`
-                : selectedNode.status === 'pending'
-                ? 'Node has not executed yet in this cycle (Pending upstream step completion)'
-                : 'No output payload recorded for this node'}
-            </pre>
-          </div>
-        </div>
-
-        {/* Cycle Telemetry Summary */}
-        {cycleTrace && (
-          <div style={{ borderTop: '1px solid var(--color-rule)', paddingTop: '14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-              <Activity size={13} color="var(--color-ink-muted)" />
-              <span className="editorial-kicker">
-                CYCLE TRACE TELEMETRY — {cycleTrace.cycle_id || 'ACTIVE'}
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                OUTPUT DECISION PAYLOAD
               </span>
+              <button
+                type="button"
+                onClick={onCopyPayload}
+                disabled={!selectedNode.output_payload}
+                className="ws-btn-subtle"
+                style={{ fontSize: '11px', padding: '2px 8px' }}
+              >
+                {copied ? <Check size={11} /> : <Copy size={11} />}
+                <span>{copied ? 'COPIED' : 'COPY JSON'}</span>
+              </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
-              <div style={{ background: 'var(--color-paper)', padding: '6px 8px', border: '1px solid var(--color-rule)' }}>
-                <span style={{ color: 'var(--color-ink-soft)' }}>Spans: </span>
-                <strong style={{ color: 'var(--color-ink)' }}>
-                  {cycleTrace.spans?.length ??
-                    (cycleTrace.summary?.span_count != null ? String(cycleTrace.summary.span_count) : '—')}
-                </strong>
-              </div>
-              <div style={{ background: 'var(--color-paper)', padding: '6px 8px', border: '1px solid var(--color-rule)' }}>
-                <span style={{ color: 'var(--color-ink-soft)' }}>Root: </span>
-                <strong style={{ color: 'var(--color-ink)' }}>
-                  {cycleTrace.summary?.root_name != null ? String(cycleTrace.summary.root_name) : 'Workflow'}
-                </strong>
-              </div>
-            </div>
-          </div>
-        )}
 
-        {/* Cycle Token Cost Attribution */}
-        {cycleTokens && (
-          <div style={{ borderTop: '1px solid var(--color-rule)', paddingTop: '14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-              <Coins size={13} color="var(--color-ledger-green)" />
-              <span className="editorial-kicker">
-                CYCLE TOKEN ATTRIBUTION
-              </span>
-            </div>
-            <div style={{ background: 'var(--color-paper)', padding: '8px', border: '1px solid var(--color-rule)', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
-              {cycleTokens.total_cost_usd != null && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <span style={{ color: 'var(--color-ink-soft)' }}>Cycle Cost:</span>
-                  <strong style={{ color: 'var(--color-ledger-green)' }}>${Number(cycleTokens.total_cost_usd).toFixed(4)}</strong>
-                </div>
-              )}
-              {cycleTokens.total_tokens != null && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--color-ink-soft)' }}>Total Tokens:</span>
-                  <strong style={{ color: 'var(--color-ink)' }}>{Number(cycleTokens.total_tokens).toLocaleString()}</strong>
-                </div>
-              )}
+            <div
+              className="ws-mini-card"
+              style={{
+                maxHeight: '220px',
+                overflowY: 'auto',
+              }}
+            >
+              <pre
+                style={{
+                  margin: 0,
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--color-ink)',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-all',
+                  lineHeight: 1.5,
+                }}
+              >
+                {selectedNode.output_payload
+                  ? JSON.stringify(selectedNode.output_payload, null, 2)
+                  : selectedNode.status === 'skipped'
+                    ? `Node execution bypassed: ${selectedNode.input_summary}`
+                    : selectedNode.status === 'pending'
+                      ? 'Node has not executed yet in this cycle (Pending upstream step completion)'
+                      : 'No output payload recorded for this node'}
+              </pre>
             </div>
           </div>
-        )}
+
+          {/* Cycle Telemetry Summary */}
+          {cycleTrace && (
+            <div style={{ borderTop: '1px solid var(--color-rule-soft)', paddingTop: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
+                <Activity size={13} color="var(--color-ink-muted)" />
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                  CYCLE TRACE TELEMETRY — {cycleTrace.cycle_id || 'ACTIVE'}
+                </span>
+              </div>
+              <div className="ws-sys-kpi-2x2" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                <div className="ws-mini-card" style={{ padding: '7px 9px' }}>
+                  <span style={{ color: 'var(--color-ink-muted)' }}>Spans: </span>
+                  <strong style={{ color: 'var(--color-ink)' }}>
+                    {cycleTrace.spans?.length ??
+                      (cycleTrace.summary?.span_count != null ? String(cycleTrace.summary.span_count) : '—')}
+                  </strong>
+                </div>
+                <div className="ws-mini-card" style={{ padding: '7px 9px' }}>
+                  <span style={{ color: 'var(--color-ink-muted)' }}>Root: </span>
+                  <strong style={{ color: 'var(--color-ink)' }}>
+                    {cycleTrace.summary?.root_name != null ? String(cycleTrace.summary.root_name) : 'Workflow'}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Cycle Token Cost Attribution */}
+          {cycleTokens && (
+            <div style={{ borderTop: '1px solid var(--color-rule-soft)', paddingTop: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
+                <Coins size={13} color="var(--color-gain)" />
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+                  CYCLE TOKEN ATTRIBUTION
+                </span>
+              </div>
+              <div className="ws-mini-card" style={{ padding: '9px 11px', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}>
+                {cycleTokens.total_cost_usd != null && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <span style={{ color: 'var(--color-ink-muted)' }}>Cycle Cost:</span>
+                    <strong style={{ color: 'var(--color-gain)' }}>${Number(cycleTokens.total_cost_usd).toFixed(4)}</strong>
+                  </div>
+                )}
+                {cycleTokens.total_tokens != null && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--color-ink-muted)' }}>Total Tokens:</span>
+                    <strong style={{ color: 'var(--color-ink)' }}>{Number(cycleTokens.total_tokens).toLocaleString()}</strong>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </aside>
   );
 };

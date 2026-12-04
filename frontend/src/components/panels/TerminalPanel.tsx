@@ -1,12 +1,22 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import { RotateCw, Trash2, Terminal as TerminalIcon } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME_ADJUSTED } from '../../theme/tokens';
 
 const TERMINAL_SCROLLBACK_LINES = 500;
+
+type PtySessionState = 'connecting' | 'connected' | 'disconnected' | 'blocked';
+
+const PTY_STATUS_META: Record<PtySessionState, { label: string; badgeClass: string }> = {
+  connecting: { label: 'CONNECTING', badgeClass: 'ws-pill ws-pill--warn' },
+  connected: { label: 'CONNECTED', badgeClass: 'ws-pill ws-pill--gain' },
+  disconnected: { label: 'DISCONNECTED', badgeClass: 'ws-pill ws-pill--loss' },
+  blocked: { label: 'BLOCKED', badgeClass: 'ws-pill ws-pill--loss' },
+};
 
 interface TerminalPanelProps {
   className?: string;
@@ -20,11 +30,11 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
   const wsRef = useRef<WebSocket | null>(null);
   const { theme } = useDashboardStore();
   const isLight = theme === 'light';
+  const [sessionState, setSessionState] = useState<PtySessionState>('connecting');
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   useEffect(() => {
     const container = containerRef.current!;
-    let isCancelled = false;
-
     const initialIsLight = useDashboardStore.getState().theme === 'light';
     const term = new Terminal({
       cursorBlink: true,
@@ -47,6 +57,45 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
     termRef.current = term;
     fitAddonRef.current = fitAddon;
 
+    term.onData((data) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(data);
+      }
+    });
+
+    const handleResize = () => {
+      try {
+        fitAddon.fit();
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
+      } catch {}
+    };
+
+    window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(() => {
+      handleResize();
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', handleResize);
+      fitAddonRef.current = null;
+      termRef.current = null;
+      term.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    const term = termRef.current!;
+    const fitAddon = fitAddonRef.current!;
+    let isCancelled = false;
+
+    setSessionState('connecting');
+    const setSafeState = (next: PtySessionState) => {
+      if (!isCancelled) setSessionState(next);
+    };
     term.writeln('\x1b[1;33mMonika Institutional PTY Terminal Bridge\x1b[0m');
     term.writeln('Authenticating and connecting to terminal socket...\r\n');
 
@@ -55,16 +104,19 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       try {
         const ticketRes = await api.createWsTicket();
         if (ticketRes?.role && ticketRes.role.toLowerCase() !== 'admin') {
+          setSafeState('blocked');
           term.writeln('\x1b[33m[RBAC] Terminal shell requires ADMIN role (configure DASHBOARD_API_KEY).\x1b[0m\r\n');
           return;
         }
         if (ticketRes?.ticket) {
           authParam = `?ticket=${encodeURIComponent(ticketRes.ticket)}`;
         } else {
+          setSafeState('blocked');
           term.writeln('\x1b[33m[AUTH] Ephemeral WebSocket ticket unavailable.\x1b[0m\r\n');
           return;
         }
       } catch {
+        setSafeState('blocked');
         term.writeln('\x1b[31m[AUTH] Could not acquire ephemeral WebSocket ticket for terminal.\x1b[0m\r\n');
         return;
       }
@@ -79,6 +131,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        setSafeState('connected');
         term.writeln('\x1b[1;32m[CONNECTED] OS Terminal Subprocess Ready.\x1b[0m\r\n');
         try {
           fitAddon.fit();
@@ -91,60 +144,37 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       };
 
       ws.onerror = () => {
+        setSafeState('disconnected');
         term.writeln('\r\n\x1b[1;31m[ERROR] Terminal connection interrupted.\x1b[0m');
       };
 
       ws.onclose = (event) => {
         if (event.code === 1008 && (event.reason || '').toLowerCase().includes('disabled')) {
+          setSafeState('blocked');
           term.writeln(
             '\r\n\x1b[1;33m[WEB PTY DISABLED] Interactive Web PTY is disabled by default for security (MONIKA_ENABLE_WEB_PTY=false).\x1b[0m'
           );
           term.writeln('\x1b[33mUse System -> Live Logs or CLI for read-only diagnostics.\x1b[0m');
         } else if (event.code === 1008) {
+          setSafeState('blocked');
           term.writeln('\r\n\x1b[1;31m[ACCESS DENIED] Admin role required to access terminal shell.\x1b[0m');
         } else {
+          setSafeState('disconnected');
           term.writeln('\r\n\x1b[1;33m[DISCONNECTED] Terminal session closed.\x1b[0m');
         }
       };
-
-      term.onData((data) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(data);
-        }
-      });
     };
 
     initWs();
 
-    const handleResize = () => {
-      try {
-        fitAddon.fit();
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-        }
-      } catch {}
-    };
-
-    window.addEventListener('resize', handleResize);
-
-    const resizeObserver = new ResizeObserver(() => {
-      handleResize();
-    });
-    resizeObserver.observe(container);
-
     return () => {
       isCancelled = true;
-      resizeObserver.disconnect();
-      window.removeEventListener('resize', handleResize);
       if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
         wsRef.current.close();
       }
       wsRef.current = null;
-      fitAddonRef.current = null;
-      termRef.current = null;
-      term.dispose();
     };
-  }, []);
+  }, [reconnectNonce]);
 
   useEffect(() => {
     if (termRef.current) {
@@ -155,65 +185,58 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
     }
   }, [isLight]);
 
+  const statusMeta = PTY_STATUS_META[sessionState];
+
   return (
     <section
-      className={`editorial-section ${className ?? ''}`.trim()}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: '520px',
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
-        borderRadius: '2px',
-        overflow: 'hidden',
-        ...style,
-      }}
+      className={`ws-surface ws-sys-pty-surface ${className ?? ''}`.trim()}
+      style={style}
     >
-      <div
-        style={{
-          padding: '8px 14px',
-          background: 'var(--color-surface-well)',
-          borderBottom: '1px solid var(--color-border)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontFamily: 'var(--font-mono)',
-          fontSize: '11px',
-          fontWeight: 600,
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
-          color: 'var(--color-ink)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span>SYSTEM TERMINAL PTY</span>
-          <span
-            style={{
-              padding: '2px 8px',
-              borderRadius: '2px',
-              background: 'var(--color-loss-bg)',
-              color: 'var(--color-loss)',
-              border: '1px solid var(--color-loss)',
-              fontSize: '11px',
-              fontWeight: 700,
-              letterSpacing: '0.04em',
-            }}
-          >
+      <div className="ws-section-head">
+        <div className="ws-toolbar-group">
+          <span className="ws-section-title" style={{ fontFamily: 'var(--font-mono)' }}>
+            <TerminalIcon size={15} color="var(--color-ink-muted)" />
+            <span>SYSTEM TERMINAL PTY</span>
+          </span>
+          <span className="ws-pill ws-pill--loss" style={{ fontFamily: 'var(--font-mono)' }}>
             [ HOST PTY SHELL — COMMANDS EXECUTE ON LOCAL MACHINE ]
           </span>
         </div>
-        <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
-          DIRECT OS SHELL SUBPROCESS
-        </span>
+
+        <div className="ws-toolbar-group">
+          <span className={statusMeta.badgeClass} style={{ fontFamily: 'var(--font-mono)' }}>
+            {statusMeta.label}
+          </span>
+          <button
+            type="button"
+            className="ws-btn-subtle"
+            onClick={() => termRef.current!.clear()}
+            title="Clear terminal screen buffer"
+          >
+            <Trash2 size={12} />
+            <span>CLEAR</span>
+          </button>
+          <button
+            type="button"
+            className="ws-btn-subtle"
+            onClick={() => setReconnectNonce((n) => n + 1)}
+            disabled={sessionState === 'connecting'}
+            title="Re-authenticate and reconnect terminal session"
+          >
+            <RotateCw size={12} />
+            <span>RECONNECT</span>
+          </button>
+        </div>
       </div>
+
       <div
         ref={containerRef}
         style={{
           flex: 1,
-          padding: '10px',
+          minHeight: 0,
+          padding: '10px 14px',
           overflow: 'hidden',
-          background: isLight ? 'var(--color-surface-well)' : 'var(--color-console-bg)',
+          background: isLight ? 'var(--color-canvas)' : 'var(--color-console-bg)',
         }}
       />
     </section>

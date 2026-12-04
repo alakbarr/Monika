@@ -1,14 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { VuMeter } from '../ui/VuMeter';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { sounds } from '../../lib/soundEffects';
 import { api } from '../../lib/api';
 import type { RiskScorecardResponse, CorrelationMatrixResponse } from '../../types/openapi';
-import { Power } from 'lucide-react';
+import { Power, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { RiskProtocolsAndGuardianRow } from './risk/RiskProtocolsAndGuardianRow';
 import { RiskScorecardAndMatrixRow } from './risk/RiskScorecardAndMatrixRow';
 
@@ -51,6 +49,9 @@ export const RiskPanel: React.FC = () => {
 
   const isTelemetryOffline = !riskState || !overview;
   const openPositions = positions.filter((p) => p.status === 'open');
+  const openSymbols = Array.from(
+    new Set(openPositions.map((p) => p.symbol).filter((s): s is string => Boolean(s)))
+  );
   const maxRiskPerTrade = riskState?.max_risk_pct ?? 1.0;
   const totalOpenRiskPct = riskState?.total_open_risk_pct ?? openPositions.length * maxRiskPerTrade;
   const dailyDrawdownPct = Math.abs(riskState?.daily_pnl_pct ?? overview?.daily_pnl_pct ?? 0.0);
@@ -99,110 +100,164 @@ export const RiskPanel: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', fontFamily: 'var(--font-precision)' }}>
-      <div
-        className="liquid-glass-panel swiss-crosshair"
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-sans)' }}>
+      {/* Hero Control Strip */}
+      <section
+        className="ws-surface"
         style={{
-          padding: '18px 22px',
-          background: isPaused ? 'var(--color-loss-dim)' : 'var(--color-glass-surface)',
-          border: `1px solid ${isPaused ? 'var(--color-ledger-red)' : 'var(--color-glass-border)'}`,
-          borderRadius: 'var(--radius-card)',
-          boxShadow: 'var(--shadow-glass-panel)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '16px',
+          borderColor: isPaused ? 'var(--color-loss)' : undefined,
+          background: isPaused ? 'var(--color-loss-bg)' : undefined,
         }}
       >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-            <span className="editorial-kicker">I. MECHANICAL FORTRESS &amp; CIRCUIT BREAKERS</span>
-            <Badge variant={isPaused ? 'error' : isTelemetryOffline ? 'warn' : 'profit'}>
-              {isPaused ? 'CIRCUIT TRIPPED · HALTED' : isTelemetryOffline ? 'TELEMETRY OFFLINE · RISK UNVERIFIED' : 'GUARDIAN ARMED · NOMINAL'}
-            </Badge>
+        <div className="ws-section-head" style={{ padding: '14px 18px', borderBottom: 'none' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: '1 1 320px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  letterSpacing: '0.06em',
+                  color: 'var(--color-ink-muted)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                I. MECHANICAL FORTRESS &amp; CIRCUIT BREAKERS
+              </span>
+              <Badge variant={isPaused ? 'error' : isTelemetryOffline ? 'warn' : 'profit'}>
+                {isPaused ? 'CIRCUIT TRIPPED · HALTED' : isTelemetryOffline ? 'TELEMETRY OFFLINE · RISK UNVERIFIED' : 'GUARDIAN ARMED · NOMINAL'}
+              </Badge>
+            </div>
+            <h2
+              style={{
+                margin: 0,
+                fontFamily: 'var(--font-display)',
+                fontSize: '21px',
+                fontWeight: 600,
+                color: 'var(--color-ink)',
+                letterSpacing: '-0.015em',
+              }}
+            >
+              Autonomous Risk Gate &amp; Exposure Surveillance
+            </h2>
+            <div className="ws-section-sub">
+              {isPaused
+                ? overview?.pause_reason || 'Order execution halted by emergency risk mitigation protocol.'
+                : 'All deterministic risk gates (VaR, Consecutive Drawdown, Slippage, Margin) enforcing fail-closed protection.'}
+            </div>
           </div>
-          <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '24px', fontWeight: 400, color: 'var(--color-ink)' }}>
-            Autonomous Risk Gate &amp; Exposure Surveillance
-          </h2>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginTop: 4 }}>
-            {isPaused
-              ? overview?.pause_reason || 'Order execution halted by emergency risk mitigation protocol.'
-              : 'All deterministic risk gates (VaR, Consecutive Drawdown, Slippage, Margin) enforcing fail-closed protection.'}
-          </div>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {isPaused && (
-            <TypewriterButton
-              variant="primary"
+          <div className="ws-toolbar-group" style={{ flexShrink: 0 }}>
+            {isPaused && (
+              <button
+                type="button"
+                className="ws-btn-primary"
+                onClick={() => {
+                  sounds.playClick('toggle');
+                  setShowResumeConfirm(true);
+                }}
+                disabled={toggling}
+              >
+                <Power size={14} />
+                <span>RESUME TRADING</span>
+              </button>
+            )}
+            <button
+              id="risk-emergency-halt-btn"
+              type="button"
+              className="ws-btn-danger"
               onClick={() => {
                 sounds.playClick('toggle');
-                setShowResumeConfirm(true);
+                setShowKillConfirm(true);
               }}
               disabled={toggling}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 18px', fontSize: '12px' }}
             >
-              <Power size={15} />
-              RESUME TRADING
-            </TypewriterButton>
-          )}
-          <TypewriterButton
-            id="risk-emergency-halt-btn"
-            variant="danger"
-            onClick={() => {
-              sounds.playClick('toggle');
-              setShowKillConfirm(true);
-            }}
-            disabled={toggling}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 18px', fontSize: '12px' }}
-          >
-            <Power size={15} />
-            EMERGENCY HALT
-          </TypewriterButton>
+              <Power size={14} />
+              <span>EMERGENCY HALT</span>
+            </button>
+          </div>
         </div>
-      </div>
+      </section>
 
       {isTelemetryOffline && (
-        <div role="alert" style={{ padding: '12px 16px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid var(--color-ledger-red)', borderRadius: 'var(--radius-card)', color: 'var(--color-ledger-red)', fontWeight: 700, fontSize: '12px', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div
+          role="alert"
+          className="ws-surface"
+          style={{
+            padding: '11px 16px',
+            background: 'var(--color-loss-bg)',
+            borderColor: 'var(--color-loss-border)',
+            color: 'var(--color-loss)',
+            fontFamily: 'var(--font-mono)',
+            fontWeight: 700,
+            fontSize: '12px',
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <ShieldAlert size={15} />
           <span>■ TELEMETRY OFFLINE — RISK UNVERIFIED</span>
         </div>
       )}
 
       {toggleMsg && (
-        <div role={toggleMsg.type === 'err' ? 'alert' : 'status'} style={{ padding: '10px 14px', background: toggleMsg.type === 'err' ? 'var(--color-loss-bg)' : 'var(--color-paper)', border: `1px solid ${toggleMsg.type === 'err' ? 'var(--color-ledger-red)' : 'var(--color-win-yellow)'}`, borderRadius: 'var(--radius-sm)', fontSize: 'var(--text-xs)', fontWeight: toggleMsg.type === 'err' ? 700 : 400, color: toggleMsg.type === 'err' ? 'var(--color-ledger-red)' : 'var(--color-ink)' }}>
-          {toggleMsg.type === 'err' ? '■ ' : 'ℹ '}
-          {toggleMsg.text}
+        <div
+          role={toggleMsg.type === 'err' ? 'alert' : 'status'}
+          className="ws-surface"
+          style={{
+            padding: '10px 14px',
+            background: toggleMsg.type === 'err' ? 'var(--color-loss-bg)' : 'var(--color-gain-bg)',
+            borderColor: toggleMsg.type === 'err' ? 'var(--color-loss-border)' : 'var(--color-gain-border)',
+            fontSize: '12px',
+            fontFamily: 'var(--font-sans)',
+            fontWeight: 600,
+            color: toggleMsg.type === 'err' ? 'var(--color-loss)' : 'var(--color-gain)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          {toggleMsg.type === 'err' ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}
+          <span>{toggleMsg.text}</span>
         </div>
       )}
 
-      <Card title="ANALOG BAROMETERS & PORTFOLIO EXPOSURE METRICS" variant="coral">
-        {isTelemetryOffline ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', padding: '10px 0', width: '100%' }}>
-            {[
-              { label: 'PORTFOLIO HEAT', val: '—', sub: 'UNVERIFIED' },
-              { label: 'DAILY DRAWDOWN', val: '—', sub: 'UNVERIFIED' },
-              { label: 'MARGIN LEVEL', val: '—', sub: 'UNVERIFIED' },
-              { label: 'KELLY FRACTION', val: '—', sub: 'UNVERIFIED' },
-            ].map((m) => (
-              <div key={m.label} style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '14px 16px', border: '1px solid var(--color-rule)', background: 'var(--color-canvas)', fontFamily: 'var(--font-mono)' }}>
-                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{m.label}</span>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-                  <span className="tabular-nums" style={{ fontSize: 'var(--text-title-md)', fontWeight: 700, color: 'var(--color-warn)' }}>{m.val}</span>
-                  <Badge variant="warn" size="sm">{m.sub}</Badge>
+      {/* Analog Barometers & Portfolio Exposure Metrics */}
+      <section className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">ANALOG BAROMETERS &amp; PORTFOLIO EXPOSURE METRICS</span>
+          <span className="ws-section-sub">Real-time fail-closed exposure ceilings</span>
+        </div>
+        <div className="ws-section-body">
+          {isTelemetryOffline ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+              {[
+                { label: 'PORTFOLIO HEAT', val: '—', sub: 'UNVERIFIED' },
+                { label: 'DAILY DRAWDOWN', val: '—', sub: 'UNVERIFIED' },
+                { label: 'MARGIN LEVEL', val: '—', sub: 'UNVERIFIED' },
+                { label: 'KELLY FRACTION', val: '—', sub: 'UNVERIFIED' },
+              ].map((m) => (
+                <div key={m.label} className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontFamily: 'var(--font-mono)' }}>
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>{m.label}</span>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+                    <span className="tabular-nums" style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-warn)' }}>{m.val}</span>
+                    <Badge variant="warn" size="sm">{m.sub}</Badge>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'center', flexWrap: 'wrap', gap: '20px', padding: '10px 0' }}>
-            <VuMeter label="PORTFOLIO HEAT" value={totalOpenRiskPct} min={0} max={10} unit="%" warnThreshold={5.0} critThreshold={7.5} width={180} />
-            <VuMeter label="DAILY DRAWDOWN" value={dailyDrawdownPct} min={0} max={5} unit="%" warnThreshold={2.0} critThreshold={3.0} width={180} />
-            <VuMeter label="MARGIN USAGE" value={marginUsagePct} min={0} max={100} unit="%" warnThreshold={60} critThreshold={80} width={180} />
-            <VuMeter label="VOLATILITY (VIX)" value={overview?.vix} min={10} max={40} unit=" pts" warnThreshold={20} critThreshold={30} width={180} />
-          </div>
-        )}
-      </Card>
+              ))}
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+              <VuMeter label="PORTFOLIO HEAT" value={totalOpenRiskPct} min={0} max={10} unit="%" warnThreshold={5.0} critThreshold={7.5} width={180} />
+              <VuMeter label="DAILY DRAWDOWN" value={dailyDrawdownPct} min={0} max={5} unit="%" warnThreshold={2.0} critThreshold={3.0} width={180} />
+              <VuMeter label="MARGIN USAGE" value={marginUsagePct} min={0} max={100} unit="%" warnThreshold={60} critThreshold={80} width={180} />
+              <VuMeter label="VOLATILITY (VIX)" value={overview?.vix} min={10} max={40} unit=" pts" warnThreshold={20} critThreshold={30} width={180} />
+            </div>
+          )}
+        </div>
+      </section>
 
       <RiskProtocolsAndGuardianRow
         isTelemetryOffline={isTelemetryOffline}
@@ -225,6 +280,7 @@ export const RiskPanel: React.FC = () => {
         scorecard={scorecard}
         correlation={correlation}
         scorecardLoading={scorecardLoading}
+        activeSymbols={openSymbols}
       />
 
       <ConfirmModal

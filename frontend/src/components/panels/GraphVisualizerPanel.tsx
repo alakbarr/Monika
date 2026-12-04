@@ -87,7 +87,7 @@ export const GraphVisualizerPanel: React.FC = () => {
     if (mode === 'compact') {
       minX = Math.min(minX, 12);
       minY = Math.min(minY, 24);
-      maxX = Math.max(maxX, 1490);
+      maxX = Math.max(maxX, 1520);
       maxY = Math.max(maxY, 470);
     }
 
@@ -227,7 +227,7 @@ export const GraphVisualizerPanel: React.FC = () => {
   const selectedNode = (graphData?.nodes ?? []).find((n: GraphNode) => n.id === selectedNodeId) || null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', height: '100%' }}>
       <GraphHeaderToolbar
         graphData={graphData}
         loading={loading}
@@ -254,7 +254,7 @@ export const GraphVisualizerPanel: React.FC = () => {
         triggerMsg={triggerMsg}
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: selectedNode ? '1fr 336px' : '1fr', gap: '14px', height: '450px', transition: 'all 0.2s ease-out' }}>
+      <div className={selectedNode ? 'ws-sys-dag-grid' : 'ws-sys-dag-grid--solo'}>
         <GraphCanvasSvg
           containerRef={containerRef}
           graphData={graphData}
