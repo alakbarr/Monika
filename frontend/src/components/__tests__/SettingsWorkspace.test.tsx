@@ -326,11 +326,14 @@ describe('SettingsWorkspace & All 6 Modular Tabs', () => {
     vi.spyOn(api, 'clearTwitterQuarantine').mockResolvedValue({ status: 'success', message: 'Cleared quarantine' } as never);
     vi.spyOn(api, 'deleteCookieSession').mockResolvedValue({ status: 'success', message: 'Deleted cookie' } as never);
 
-    render(<SettingsWorkspace />);
+    const onOpenAuthModal = vi.fn();
+    render(<SettingsWorkspace onOpenAuthModal={onOpenAuthModal} />);
     await screen.findByText(/ROLE: ADMIN/i);
 
-    // Tab 2: App (Theme, Timezone, SoundEngine, Safe Mode Downgrade & Elevate)
+    // Tab 2: App (Theme, Timezone, SoundEngine, Auth Modal trigger, Safe Mode Downgrade & Elevate)
     fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+    fireEvent.click(screen.getByRole('button', { name: /CONFIGURE API KEY/i }));
+    expect(onOpenAuthModal).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'GRAPHITE DARK' }));
     expect(useDashboardStore.getState().theme).toBe('dark');
     fireEvent.click(screen.getByRole('button', { name: 'LOCAL' }));

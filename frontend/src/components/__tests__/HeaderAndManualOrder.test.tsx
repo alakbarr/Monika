@@ -17,15 +17,14 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     vi.restoreAllMocks();
   });
 
-  it('Header covers sound toggle, clock tick, PAUSED vs HALTED badges, resume/kill success & errors, and optional callbacks', async () => {
+  it('Header covers clock timezone tooltip, floating PnL & positions, PAUSED vs HALTED badges, resume/kill/pause success & errors', async () => {
     vi.useFakeTimers();
     const fetchAllMock = vi.fn().mockResolvedValue(undefined);
     const ensureSpy = vi.spyOn(api, 'ensureLocalSession').mockResolvedValue(true);
     const killSpy = vi.spyOn(api, 'emergencyKill');
     const pauseSpy = vi.spyOn(api, 'pauseTrading');
     const resumeSpy = vi.spyOn(api, 'resumeTrading');
-    vi.spyOn(sounds, 'toggleMute').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    const playClickSpy = vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
+    vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
     vi.spyOn(sounds, 'playAlert').mockImplementation(() => {});
 
     useDashboardStore.setState({
@@ -41,30 +40,46 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
       positions: undefined as unknown as [],
       wsConnected: false,
       userRole: null,
+      timeZoneDisplay: 'UTC',
       fetchAll: fetchAllMock as unknown as () => Promise<void>,
     });
 
     const { rerender } = render(<Header />);
 
-    // Clock tick updates UTC clock
+    // Sound, Role, and Theme controls are no longer rendered in Header
+    expect(screen.queryByRole('button', { name: /sound/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /switch to (light|dark)/i })).not.toBeInTheDocument();
+
+    // Clock ticks without 'UTC' text suffix and carries timezone tooltip
     act(() => {
       vi.advanceTimersByTime(1000);
     });
+    expect(screen.queryByText(/\bUTC\b/)).not.toBeInTheDocument();
+    expect(screen.getByText('2 POS')).toBeInTheDocument();
+    expect(screen.getByText('MT5')).toBeInTheDocument();
 
-    // Sound toggle: unmute plays click, mute does not
-    fireEvent.click(screen.getByRole('button', { name: /sound/i }));
-    expect(playClickSpy).toHaveBeenCalledWith('toggle');
-    fireEvent.click(screen.getByRole('button', { name: /sound/i }));
+    // Switch clock to LOCAL timezone (both resolved tz and empty fallback)
+    act(() => {
+      useDashboardStore.setState({ timeZoneDisplay: 'LOCAL' });
+      rerender(<Header />);
+    });
+    const origDtf = Intl.DateTimeFormat;
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat').mockReturnValue({
+      resolvedOptions: () => ({ timeZone: '' }),
+    } as never);
+    rerender(<Header />);
+    dtfSpy.mockRestore();
+    void origDtf;
 
-    // PAUSED badge & RESUME modal cancel + error + success
+    // PAUSED badge & icon-only Resume button modal cancel + error + success
     expect(screen.getByText('⏸ PAUSED')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'RESUME' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume Trading' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(/Resume Autonomous Trading/i)).not.toBeInTheDocument();
 
     resumeSpy.mockRejectedValueOnce(new Error('Resume blocked'));
-    fireEvent.click(screen.getByRole('button', { name: 'RESUME' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resume Trading' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Resume Trading' })[1]);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -77,8 +92,8 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
 
     // Non-Error resume failure
     resumeSpy.mockRejectedValueOnce('non-err-resume');
-    fireEvent.click(screen.getByRole('button', { name: 'RESUME' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resume Trading' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Resume Trading' })[1]);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -87,8 +102,8 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
 
     // Resume success
     resumeSpy.mockResolvedValueOnce({ status: 'ok' } as never);
-    fireEvent.click(screen.getByRole('button', { name: 'RESUME' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resume Trading' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Resume Trading' })[1]);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -96,11 +111,11 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     expect(fetchAllMock).toHaveBeenCalled();
 
     // Kill modal cancel, non-Error kill failure, and kill success
-    fireEvent.click(screen.getByRole('button', { name: /EMERGENCY HALT/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Emergency Halt/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     killSpy.mockRejectedValueOnce('raw kill err');
-    fireEvent.click(screen.getByRole('button', { name: /EMERGENCY HALT/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Emergency Halt/i }));
     fireEvent.click(screen.getByRole('button', { name: /Liquidate & Halt Now/i }));
     await act(async () => {
       await Promise.resolve();
@@ -109,7 +124,7 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/EMERGENCY HALT FAILED: Backend unreachable/i);
 
     killSpy.mockResolvedValueOnce({ status: 'ok' } as never);
-    fireEvent.click(screen.getByRole('button', { name: /EMERGENCY HALT/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Emergency Halt/i }));
     fireEvent.click(screen.getByRole('button', { name: /Liquidate & Halt Now/i }));
     await act(async () => {
       await Promise.resolve();
@@ -117,44 +132,63 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     });
     expect(ensureSpy).toHaveBeenCalled();
 
-    // HALTED badge + RESUME TRADING button + riskState fallback when overview is null
+    // HALTED badge + icon-only Resume button + riskState balance fallback with open positions
     act(() => {
       useDashboardStore.setState({
         overview: null,
-        riskState: { trading_paused: true, reason: 'Emergency kill switch triggered' } as never,
-        positions: [{ id: 1, status: 'open' }] as never,
+        riskState: { trading_paused: true, reason: 'Emergency kill switch triggered', account_balance: 10000 } as never,
+        positions: [
+          { id: 1, status: 'open', floating_pnl: 125 },
+          { id: 2, status: 'open', pnl: 25 },
+          { id: 3, status: 'open' },
+        ] as never,
       });
       rerender(
         <Header
           onOpenMobileNav={vi.fn()}
-          onOpenAuthModal={vi.fn()}
           onOpenManualOrder={vi.fn()}
         />,
       );
     });
     expect(screen.getByText('■ HALTED')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'RESUME TRADING' }));
+    expect(screen.getByText('3 POS')).toBeInTheDocument();
+    expect(screen.getByText('+1.50%')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume Trading' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    // Neither overview nor riskState defines trading_paused -> PAUSE button visible; test cancel, Error, non-Error, success
+    // overview.account_balance + negative floating PnL -> Pause button visible; test cancel, Error, non-Error, success
     act(() => {
       useDashboardStore.setState({
-        overview: { account_equity: 12500, daily_pnl: -120, drawdown_pct: -0.96 } as never,
+        overview: { account_equity: 12500, account_balance: 12500, daily_pnl: -120 } as never,
+        riskState: {} as never,
+        positions: [{ id: 1, status: 'open', floating_pnl: -120 }] as never,
+      });
+      rerender(<Header />);
+    });
+    expect(screen.getByText('$12,500.00')).toBeInTheDocument();
+    expect(screen.queryByText(/^EQ /)).not.toBeInTheDocument();
+    expect(screen.getByText('1 POS')).toBeInTheDocument();
+    expect(screen.getByText('-0.96%')).toBeInTheDocument();
+
+    // Displayed equity fallback when neither overview nor riskState provides account_balance
+    act(() => {
+      useDashboardStore.setState({
+        overview: { account_equity: 10000 } as never,
         riskState: {} as never,
         positions: [] as never,
       });
       rerender(<Header />);
     });
-    expect(screen.getByText(/EQ \$12,500\.00/)).toBeInTheDocument();
-    expect(screen.getByText(/DD -0\.96%/)).toBeInTheDocument();
+    expect(screen.getByText('0 POS')).toBeInTheDocument();
+    expect(screen.getByText('0.00%')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(/Pause Autonomous Trading/i)).not.toBeInTheDocument();
 
     pauseSpy.mockRejectedValueOnce(new Error('Pause denied'));
-    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pause Trading' })[1]);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -162,8 +196,8 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('PAUSE TRADING FAILED: Pause denied');
 
     pauseSpy.mockRejectedValueOnce('raw-pause-err');
-    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pause Trading' })[1]);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -171,8 +205,8 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('PAUSE TRADING FAILED: Unable to pause trading.');
 
     pauseSpy.mockResolvedValueOnce({ status: 'ok' } as never);
-    fireEvent.click(screen.getByRole('button', { name: 'PAUSE' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pause Trading' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pause Trading' })[1]);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -189,6 +223,7 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
       rerender(<Header />);
     });
     expect(screen.queryByText('⏸ PAUSED')).not.toBeInTheDocument();
+    expect(screen.getByText('UNVERIFIED')).toBeInTheDocument();
   });
 
   it('ManualOrderDrawer covers closed state, SELL, symbol pills, SL/TP pip calculators, submit error/success, Escape, and timer cleanup', async () => {

@@ -35,7 +35,6 @@ function resetStoreState() {
     lastRefresh: null,
     selectedSymbol: null,
     activeTab: 'overview',
-    agentSheetOpen: false,
     wsConnected: false,
     userRole: null,
     theme: 'light',
@@ -89,7 +88,7 @@ describe('dashboardStore', () => {
     }
   });
 
-  it('updates theme, timezone, tab, agentSheet, selectedSymbol, and wsConnected', () => {
+  it('updates theme, timezone, tab, selectedSymbol, and wsConnected', () => {
     const store = useDashboardStore.getState();
 
     store.setTheme('dark');
@@ -104,11 +103,6 @@ describe('dashboardStore', () => {
     store.setActiveTab('atelier');
     expect(useDashboardStore.getState().activeTab).toBe('settings_trade_risk');
     expect(window.location.search).toContain('tab=settings_trade_risk');
-
-    store.setAgentSheetOpen(true);
-    expect(useDashboardStore.getState().agentSheetOpen).toBe(true);
-    store.toggleAgentSheet();
-    expect(useDashboardStore.getState().agentSheetOpen).toBe(false);
 
     store.setSelectedSymbol('XAUUSD');
     expect(useDashboardStore.getState().selectedSymbol).toBe('XAUUSD');

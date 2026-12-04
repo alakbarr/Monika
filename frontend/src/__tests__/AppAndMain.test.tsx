@@ -111,7 +111,16 @@ vi.mock('../components/panels/BenchmarkPanel', () => ({
 }));
 
 vi.mock('../components/panels/SettingsWorkspace', () => ({
-  SettingsWorkspace: () => <div data-testid="mock-settings">SettingsWorkspace</div>,
+  SettingsWorkspace: ({ onOpenAuthModal }: { onOpenAuthModal?: () => void }) => (
+    <div data-testid="mock-settings">
+      SettingsWorkspace
+      {onOpenAuthModal && (
+        <button type="button" onClick={onOpenAuthModal}>
+          Mock Open Auth
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 vi.mock('../components/panels/SystemPanel', () => ({
@@ -168,7 +177,6 @@ describe('App & main.tsx', () => {
       paperStats: { total_trades: 0 } as never,
       userRole: 'admin',
       fetchAll: fetchAllSpy as unknown as () => Promise<void>,
-      setAgentSheetOpen: vi.fn(),
     });
   });
 
@@ -263,8 +271,12 @@ describe('App & main.tsx', () => {
     });
     expect(screen.queryByRole('dialog', { name: /monika security/i })).not.toBeInTheDocument();
 
-    // Header role button opens AuthModal directly
-    fireEvent.click(screen.getByRole('button', { name: /admin/i }));
+    // Settings auth callback opens AuthModal directly
+    act(() => {
+      useDashboardStore.setState({ activeTab: 'settings_app' });
+    });
+    expect(await screen.findByTestId('mock-settings')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mock Open Auth' }));
     expect(screen.getByRole('dialog', { name: /monika security/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close authentication modal/i }));
 
@@ -314,9 +326,6 @@ describe('App & main.tsx', () => {
       });
       await waitFor(() => expect(screen.getByTestId(testId)).toBeInTheDocument());
     }
-
-    fireEvent.click(screen.getByRole('button', { name: /OPEN IN FLOATING DOCK SHEET/i }));
-    expect(useDashboardStore.getState().setAgentSheetOpen).toHaveBeenCalledWith(true);
 
     // BootSequence / shortcuts close button
     fireEvent.keyDown(window, { key: '?' });

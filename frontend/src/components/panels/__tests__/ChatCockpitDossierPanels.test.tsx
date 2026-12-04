@@ -205,9 +205,9 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
 
     render(<AgentChatPanel />);
     expect(fetchRoleMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('DISCONNECTED')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Connecting to trading desk gateway/i)).toBeDisabled();
-    expect(screen.getAllByText(/VIEWER/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('OFFLINE')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Connecting...')).toBeDisabled();
+    expect(screen.queryByText(/^VIEWER$/i)).not.toBeInTheDocument();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -218,11 +218,19 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     });
     expect(screen.getByText('ONLINE')).toBeInTheDocument();
 
-    // Test router tier selector before and after tier_models arrive
-    const tierSelect = screen.getByRole('combobox');
-    fireEvent.change(tierSelect, { target: { value: 'fast' } });
-    expect(tierSelect).toHaveAttribute('title', 'Active Model: Configured via settings.yaml');
-    fireEvent.change(tierSelect, { target: { value: 'auto' } });
+    // Test Model selector before and after tier_models arrive (Light, Medium, Complex, Auto)
+    const modelSelect = screen.getByRole('combobox', { name: 'Model' });
+    expect(screen.getByRole('option', { name: 'Auto' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Light' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Medium' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Complex' })).toBeInTheDocument();
+    expect(screen.queryByText(/MONIKA QUANTITATIVE/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/PROTOCOL: WS\/JSON-RPC/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Monika Autonomous Trading Desk Console/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /CLEAR/i })).not.toBeInTheDocument();
+
+    fireEvent.change(modelSelect, { target: { value: 'fast' } });
+    fireEvent.change(modelSelect, { target: { value: 'auto' } });
 
     act(() => {
       ws.onmessage?.({
@@ -238,17 +246,17 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
           },
         }),
       });
-      // Empty history shows starter prompt grid
       ws.onmessage?.({ data: JSON.stringify({ type: 'history', seq: 2, messages: [] }) });
     });
-    expect(screen.getByText(/SESSION: dash:operator:11223344/)).toBeInTheDocument();
 
-    fireEvent.change(tierSelect, { target: { value: 'fast' } });
-    expect(screen.getByText('ACTIVE: gemini-flash')).toBeInTheDocument();
-    fireEvent.change(tierSelect, { target: { value: 'medium' } });
-    expect(screen.getByText('ACTIVE: gemini-med')).toBeInTheDocument();
-    fireEvent.change(tierSelect, { target: { value: 'deep' } });
-    expect(screen.getByText('ACTIVE: gemini-pro')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Light · gemini-flash' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Medium · gemini-med' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Complex · gemini-pro' })).toBeInTheDocument();
+
+    fireEvent.change(modelSelect, { target: { value: 'fast' } });
+    fireEvent.change(modelSelect, { target: { value: 'medium' } });
+    fireEvent.change(modelSelect, { target: { value: 'complex' } });
+
     act(() => {
       ws.onmessage?.({
         data: JSON.stringify({
@@ -263,9 +271,10 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
         }),
       });
     });
-    expect(screen.getByText('ACTIVE: gemini-deep-canonical')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Complex · gemini-deep-canonical' })).toBeInTheDocument();
 
-    const textarea = screen.getByLabelText(/Enter trading instruction/i) as HTMLTextAreaElement;
+    const textarea = screen.getByLabelText('Ask me anything') as HTMLTextAreaElement;
+    expect(textarea).toHaveAttribute('placeholder', 'Ask me anything');
 
     // Blank guard on Enter, Shift+Enter ignored, normal Enter dispatches
     fireEvent.change(textarea, { target: { value: '   ' } });
@@ -277,14 +286,14 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     expect(ws.send).not.toHaveBeenCalled();
 
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'message', text: 'Inspect XAUUSD liquidity', model: 'deep' }));
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'message', text: 'Inspect XAUUSD liquidity', model: 'complex' }));
     expect(textarea.value).toBe('');
 
-    // While isProcessing=true: Enter in textarea hits !isProcessing early return; HALT button interrupts
+    // While isProcessing=true: Enter in textarea hits !isProcessing early return; icon-only Stop button interrupts
     fireEvent.change(textarea, { target: { value: 'Ignored during processing' } });
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
-    expect(screen.getByRole('button', { name: /HALT/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /HALT/i }));
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'interrupt' }));
 
     // Emit active tool events + streaming delta + complete (with & without tools_used) + system error
@@ -393,18 +402,8 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     fireEvent.click(screen.getByRole('button', { name: /EXPAND ORDER LADDER/i }));
     fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button')[0]);
 
-    // Clear transcript disabled for viewer, enabled for operator/admin; New Session starts fresh socket
-    act(() => {
-      useDashboardStore.setState({ userRole: 'viewer' });
-    });
-    expect(screen.getByRole('button', { name: 'CLEAR' })).toBeDisabled();
-    act(() => {
-      useDashboardStore.setState({ userRole: 'operator' });
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'CLEAR' }));
-    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'reset_session' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'NEW SESSION' }));
+    // New Session starts fresh socket cleanly (CLEAR button removed)
+    fireEvent.click(screen.getByRole('button', { name: 'New Session' }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });

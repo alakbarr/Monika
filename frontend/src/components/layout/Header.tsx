@@ -1,55 +1,44 @@
 import React, { useState, useEffect } from 'react';
 import { useDashboardStore, deriveExecutionMode } from '../../store/dashboardStore';
 import { useCockpitEquity } from '../panels/cockpit/useCockpitEquity';
-import { ThemeToggle } from '../ui/ThemeToggle';
-import { AudioToggleIcon } from '../ui/Icons';
 import { MonikaInfiniteIcon } from '../ui/MonikaInfiniteIcon';
 import { sounds } from '../../lib/soundEffects';
 import { api } from '../../lib/api';
-import { Menu, KeyRound, Plus, OctagonAlert, Pause, Play } from 'lucide-react';
+import { Menu, Plus, OctagonAlert, Pause, Play } from 'lucide-react';
 import { HeaderTelemetryStrip, HeaderActionModals } from './header/HeaderTelemetryAndModals';
 
 interface HeaderProps {
   onOpenMobileNav?: () => void;
-  onOpenAuthModal?: () => void;
   onOpenManualOrder?: () => void;
 }
 
+const pad2 = (value: number): string => String(value).padStart(2, '0');
+
 export const Header: React.FC<HeaderProps> = ({
   onOpenMobileNav,
-  onOpenAuthModal,
   onOpenManualOrder,
 }) => {
-  const { overview, health, wsConnected, riskState, paperStats, userRole, positions, fetchAll } = useDashboardStore();
-  const [utcNow, setUtcNow] = useState<Date>(() => new Date());
-  const [soundMuted, setSoundMuted] = useState<boolean>(() => sounds.getMuted());
+  const { overview, health, wsConnected, riskState, paperStats, positions, timeZoneDisplay, fetchAll } =
+    useDashboardStore();
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
   const [killModalOpen, setKillModalOpen] = useState(false);
   const [pauseModalOpen, setPauseModalOpen] = useState(false);
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const { hasVerifiedEquity, displayedEquity, dailyPnl } = useCockpitEquity(
+  const { hasVerifiedEquity, displayedEquity } = useCockpitEquity(
     overview,
     paperStats,
     riskState,
     positions,
     null,
   );
-  const dailyDrawdownPct = overview?.drawdown_pct ?? overview?.daily_pnl_pct ?? null;
 
   useEffect(() => {
-    const timer = setInterval(() => setUtcNow(new Date()), 1000);
+    const timer = setInterval(() => setClockNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
-
-  useEffect(() => sounds.subscribe((s) => setSoundMuted(s.muted)), []);
-
-  const handleToggleSound = () => {
-    const nextMuted = sounds.toggleMute();
-    setSoundMuted(nextMuted);
-    if (!nextMuted) sounds.playClick('toggle');
-  };
 
   const isLiveMode = deriveExecutionMode(overview, riskState) === 'LIVE';
   const isPaper = !isLiveMode;
@@ -64,8 +53,23 @@ export const Header: React.FC<HeaderProps> = ({
       pauseReason.toLowerCase().includes('emergency') ||
       overview?.agent_status === 'error');
 
+  const openPositions = (positions ?? []).filter((p) => p.status === 'open');
   const openPositionsCount =
-    positions?.filter((p) => p.status === 'open').length ?? overview?.open_positions_count ?? 0;
+    positions != null ? openPositions.length : (overview?.open_positions_count ?? 0);
+  const floatingPnlUsd = openPositions.reduce(
+    (acc, p) => acc + (p.floating_pnl ?? p.pnl ?? 0),
+    0,
+  );
+  const baseBalance =
+    overview?.account_balance != null && overview.account_balance > 0
+      ? overview.account_balance
+      : riskState?.account_balance != null && riskState.account_balance > 0
+        ? riskState.account_balance
+        : displayedEquity > 0
+          ? displayedEquity
+          : 0;
+  const floatingPnlPct =
+    hasVerifiedEquity && baseBalance > 0 ? (floatingPnlUsd / baseBalance) * 100 : null;
 
   const confirmEmergencyKill = async () => {
     setKillModalOpen(false);
@@ -120,7 +124,16 @@ export const Header: React.FC<HeaderProps> = ({
     }
   };
 
-  const utcTimeStr = utcNow.toISOString().slice(11, 19) + ' UTC';
+  const isLocalTz = timeZoneDisplay === 'LOCAL';
+  const clockTimeStr = isLocalTz
+    ? `${pad2(clockNow.getHours())}:${pad2(clockNow.getMinutes())}:${pad2(clockNow.getSeconds())}`
+    : clockNow.toISOString().slice(11, 19);
+  const localTzName = isLocalTz
+    ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'
+    : 'UTC';
+  const clockTooltip = isLocalTz
+    ? `Timezone: Local (${localTzName})`
+    : 'Timezone: UTC (Coordinated Universal Time)';
 
   return (
     <>
@@ -145,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
           gap: '10px 16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
           {onOpenMobileNav && (
             <button
               id="mobile-nav-toggle"
@@ -156,24 +169,25 @@ export const Header: React.FC<HeaderProps> = ({
                 display: 'none',
                 alignItems: 'center',
                 justifyContent: 'center',
-                width: '32px',
-                height: '32px',
+                width: '30px',
+                height: '30px',
                 background: 'transparent',
                 border: '1px solid var(--color-rule)',
+                borderRadius: 'var(--radius-sm)',
                 color: 'var(--color-ink)',
                 cursor: 'pointer',
               }}
             >
-              <Menu size={16} />
+              <Menu size={15} />
             </button>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <MonikaInfiniteIcon size={20} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+            <MonikaInfiniteIcon size={19} />
             <span
               style={{
                 fontFamily: 'var(--font-editorial)',
-                fontSize: '21px',
+                fontSize: '20px',
                 color: 'var(--color-ink)',
                 letterSpacing: '-0.02em',
                 lineHeight: 1,
@@ -186,9 +200,11 @@ export const Header: React.FC<HeaderProps> = ({
           <span aria-hidden="true" style={{ color: 'var(--color-ink-muted)', userSelect: 'none' }}>/</span>
 
           <div
-            className={`monika-mode-pill ${isPaper ? 'monika-mode-pill--paper' : 'monika-mode-pill--live'}`}
-            title={
-              isPaper ? `Paper Trading Active — Graduation Gate: ${totalPaperTrades}/50 Trades` : 'LIVE MARKET EXECUTION ACTIVE'
+            className={`monika-mode-pill monika-tooltip ${isPaper ? 'monika-mode-pill--paper' : 'monika-mode-pill--live'}`}
+            data-tooltip={
+              isPaper
+                ? `Paper Trading Active — Graduation Gate: ${totalPaperTrades}/50 Trades`
+                : 'LIVE MARKET EXECUTION ACTIVE'
             }
           >
             <span
@@ -227,6 +243,7 @@ export const Header: React.FC<HeaderProps> = ({
                 color: 'var(--color-warn)',
                 background: 'var(--color-warn-bg)',
                 border: '1px solid var(--color-warn-border)',
+                borderRadius: 'var(--radius-xs)',
                 letterSpacing: '0.06em',
               }}
             >
@@ -247,6 +264,7 @@ export const Header: React.FC<HeaderProps> = ({
                 color: 'var(--color-loss)',
                 background: 'var(--color-loss-bg)',
                 border: '1px solid var(--color-loss-border)',
+                borderRadius: 'var(--radius-xs)',
                 letterSpacing: '0.06em',
               }}
             >
@@ -258,85 +276,25 @@ export const Header: React.FC<HeaderProps> = ({
         <HeaderTelemetryStrip
           health={health}
           wsConnected={wsConnected}
-          utcTimeStr={utcTimeStr}
+          clockTimeStr={clockTimeStr}
+          clockTooltip={clockTooltip}
           hasVerifiedEquity={hasVerifiedEquity}
           displayedEquity={displayedEquity}
-          dailyPnl={dailyPnl}
-          dailyDrawdownPct={dailyDrawdownPct}
+          openPositionsCount={openPositionsCount}
+          floatingPnlUsd={floatingPnlUsd}
+          floatingPnlPct={floatingPnlPct}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            title={soundMuted ? 'Unmute acoustic feedback' : 'Mute acoustic feedback'}
-            aria-label={soundMuted ? 'Unmute sound' : 'Mute sound'}
-            style={{
-              height: '28px',
-              width: '28px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'transparent',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-xs)',
-              color: 'var(--color-ink-muted)',
-              cursor: 'pointer',
-            }}
-          >
-            <AudioToggleIcon size={14} muted={soundMuted} />
-          </button>
-
-          {onOpenAuthModal && (
-            <button
-              type="button"
-              onClick={onOpenAuthModal}
-              title={`Authenticated Role: ${(userRole || 'viewer').toUpperCase()} — Click to configure API key`}
-              style={{
-                height: '28px',
-                minHeight: '24px',
-                padding: '0 9px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                background: 'transparent',
-                border: '1px solid var(--color-rule)',
-                borderRadius: 'var(--radius-xs)',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-                color: 'var(--color-ink-secondary)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                cursor: 'pointer',
-              }}
-            >
-              <KeyRound size={12} />
-              <span>{userRole || 'viewer'}</span>
-            </button>
-          )}
-
-          <ThemeToggle />
-
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
           {onOpenManualOrder && (
             <button
               type="button"
               onClick={onOpenManualOrder}
-              className="editorial-btn"
-              style={{
-                height: '28px',
-                minHeight: '24px',
-                padding: '0 11px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-              }}
+              aria-label="New Order"
+              data-tooltip="New Order"
+              className="editorial-btn header-icon-btn monika-tooltip"
             >
-              <Plus size={13} />
-              <span>NEW ORDER</span>
+              <Plus size={15} />
             </button>
           )}
 
@@ -346,73 +304,24 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               disabled={actionBusy}
               onClick={() => setPauseModalOpen(true)}
-              className="editorial-btn"
-              style={{
-                height: '28px',
-                minHeight: '24px',
-                padding: '0 10px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-                letterSpacing: '0.04em',
-                cursor: 'pointer',
-              }}
+              aria-label="Pause Trading"
+              data-tooltip="Pause Trading"
+              className="editorial-btn header-icon-btn monika-tooltip"
             >
-              <Pause size={12} />
-              <span>PAUSE</span>
+              <Pause size={14} />
             </button>
           )}
 
-          {isPaused && !isKilled && (
+          {isPaused && (
             <button
               type="button"
               disabled={actionBusy}
               onClick={() => setResumeModalOpen(true)}
-              className="editorial-btn editorial-btn-primary"
-              style={{
-                height: '28px',
-                minHeight: '24px',
-                padding: '0 10px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-                letterSpacing: '0.04em',
-                cursor: 'pointer',
-              }}
+              aria-label="Resume Trading"
+              data-tooltip="Resume Trading"
+              className="editorial-btn editorial-btn-primary header-icon-btn monika-tooltip"
             >
-              <Play size={12} />
-              <span>RESUME</span>
-            </button>
-          )}
-
-          {isKilled && (
-            <button
-              type="button"
-              disabled={actionBusy}
-              onClick={() => setResumeModalOpen(true)}
-              className="editorial-btn editorial-btn-primary"
-              style={{
-                height: '28px',
-                minHeight: '24px',
-                padding: '0 10px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-                letterSpacing: '0.04em',
-                cursor: 'pointer',
-              }}
-            >
-              <Play size={12} />
-              <span>RESUME TRADING</span>
+              <Play size={14} />
             </button>
           )}
 
@@ -421,23 +330,11 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             disabled={actionBusy}
             onClick={() => setKillModalOpen(true)}
-            className="editorial-btn editorial-btn-danger"
-            style={{
-              height: '28px',
-              minHeight: '24px',
-              padding: '0 12px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '11px',
-              fontWeight: 600,
-              letterSpacing: '0.06em',
-              cursor: 'pointer',
-            }}
+            aria-label="Emergency Halt"
+            data-tooltip="Emergency Halt — Liquidate & Stop"
+            className="editorial-btn editorial-btn-danger header-icon-btn monika-tooltip monika-tooltip--right"
           >
-            <OctagonAlert size={13} />
-            <span>EMERGENCY HALT</span>
+            <OctagonAlert size={15} />
           </button>
         </div>
       </header>

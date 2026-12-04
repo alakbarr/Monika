@@ -87,7 +87,7 @@ const SubAgentsWorkspace = React.lazy(() =>
 );
 
 const App: React.FC = () => {
-  const { activeTab, setActiveTab, setTheme, brief, fetchAll, setAgentSheetOpen } =
+  const { activeTab, setActiveTab, setTheme, brief, fetchAll } =
     useDashboardStore();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
@@ -193,7 +193,6 @@ const App: React.FC = () => {
 
       <Header
         onOpenMobileNav={() => setMobileNavOpen(true)}
-        onOpenAuthModal={() => setAuthModalOpen(true)}
         onOpenManualOrder={handleOpenManualOrder}
       />
       <MobileNavDrawer
@@ -217,17 +216,7 @@ const App: React.FC = () => {
             }
           >
             {/* Workspace 1: Chat */}
-            {activeTab === 'chat' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="section-kicker">MONIKA ORCHESTRATOR · INTERACTIVE COMMAND DESK</span>
-                  <button type="button" onClick={() => setAgentSheetOpen(true)} className="editorial-btn">
-                    OPEN IN FLOATING DOCK SHEET
-                  </button>
-                </div>
-                <AgentChatPanel />
-              </div>
-            )}
+            {activeTab === 'chat' && <AgentChatPanel />}
             {activeTab === 'sessions' && <SessionBrowserPanel />}
             {activeTab === 'subagents' && <SubAgentsWorkspace />}
             {activeTab === 'memories' && <MemoryBrowserPanel />}
@@ -269,7 +258,9 @@ const App: React.FC = () => {
             {activeTab === 'llm_benchmark' && <BenchmarkPanel />}
 
             {/* Workspace 6: Settings */}
-            {activeTab.startsWith('settings_') && <SettingsWorkspace />}
+            {activeTab.startsWith('settings_') && (
+              <SettingsWorkspace onOpenAuthModal={() => setAuthModalOpen(true)} />
+            )}
 
             {/* Workspace 7: System & Observability */}
             {activeTab === 'sys_risk_monitor' && <RiskPanel />}

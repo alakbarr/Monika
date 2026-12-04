@@ -5,21 +5,25 @@ import type { HealthStatusResponse } from '../../../types/openapi';
 interface HeaderTelemetryStripProps {
   health: HealthStatusResponse | null;
   wsConnected: boolean;
-  utcTimeStr: string;
+  clockTimeStr: string;
+  clockTooltip: string;
   hasVerifiedEquity: boolean;
   displayedEquity: number;
-  dailyPnl: number;
-  dailyDrawdownPct: number | null;
+  openPositionsCount: number;
+  floatingPnlUsd: number;
+  floatingPnlPct: number | null;
 }
 
 export const HeaderTelemetryStrip: React.FC<HeaderTelemetryStripProps> = ({
   health,
   wsConnected,
-  utcTimeStr,
+  clockTimeStr,
+  clockTooltip,
   hasVerifiedEquity,
   displayedEquity,
-  dailyPnl,
-  dailyDrawdownPct,
+  openPositionsCount,
+  floatingPnlUsd,
+  floatingPnlPct,
 }) => {
   const equityLabel = hasVerifiedEquity
     ? `${displayedEquity < 0 ? '-' : ''}$${Math.abs(displayedEquity).toLocaleString('en-US', {
@@ -28,8 +32,29 @@ export const HeaderTelemetryStrip: React.FC<HeaderTelemetryStripProps> = ({
       })}`
     : 'UNVERIFIED';
 
-  const ddColor =
-    dailyPnl < 0 ? 'var(--color-loss)' : dailyPnl > 0 ? 'var(--color-gain)' : 'var(--color-ink-secondary)';
+  const normalizedFloatingPct =
+    floatingPnlPct !== null && Math.abs(floatingPnlPct) < 0.005 ? 0 : floatingPnlPct;
+  const floatingPctLabel =
+    normalizedFloatingPct !== null
+      ? `${normalizedFloatingPct > 0 ? '+' : ''}${normalizedFloatingPct.toFixed(2)}%`
+      : null;
+  const floatingPnlColor =
+    normalizedFloatingPct !== null && normalizedFloatingPct < 0
+      ? 'var(--color-loss)'
+      : normalizedFloatingPct !== null && normalizedFloatingPct > 0
+        ? 'var(--color-gain)'
+        : 'var(--color-ink-muted)';
+  const floatingUsdLabel = `${floatingPnlUsd >= 0 ? '+' : '-'}$${Math.abs(floatingPnlUsd).toFixed(2)}`;
+
+  const dbEngineLabel = (() => {
+    const rec = health as unknown as Record<string, unknown> | null;
+    const rawEngine = String(rec?.db_engine ?? rec?.database_engine ?? rec?.db_type ?? '');
+    const engine = rawEngine.trim().toLowerCase();
+    if (engine.includes('sqlite')) return 'SQLITE';
+    if (engine.includes('postgres')) return 'PGSQL';
+    if (engine) return engine.toUpperCase();
+    return health?.db_connected ? 'DB' : 'PGSQL';
+  })();
 
   return (
     <div
@@ -44,76 +69,103 @@ export const HeaderTelemetryStrip: React.FC<HeaderTelemetryStripProps> = ({
         flexWrap: 'wrap',
       }}
     >
-      <span
+      <div
         className="tabular-nums header-safety-equity"
-        title={
-          hasVerifiedEquity
-            ? `Verified Account Equity · Daily P&L: ${dailyPnl >= 0 ? '+' : '-'}$${Math.abs(dailyPnl).toFixed(2)}`
-            : 'Account Equity Telemetry Offline (Fail-Closed)'
-        }
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '8px',
-          padding: '2px 8px',
+          gap: '9px',
+          padding: '3px 10px',
           background: hasVerifiedEquity ? 'var(--color-well)' : 'var(--color-loss-bg)',
           border: `1px solid ${hasVerifiedEquity ? 'var(--color-rule)' : 'var(--color-loss-border)'}`,
-          borderRadius: 'var(--radius-xs)',
+          borderRadius: '999px',
           color: hasVerifiedEquity ? 'var(--color-ink)' : 'var(--color-loss)',
           fontWeight: 600,
         }}
       >
-        <span>EQ {equityLabel}</span>
-        {hasVerifiedEquity && (
-          <span style={{ color: ddColor, borderLeft: '1px solid var(--color-rule)', paddingLeft: '8px' }}>
-            DD {dailyDrawdownPct != null ? `${dailyDrawdownPct.toFixed(2)}%` : `${dailyPnl >= 0 ? '+' : '-'}$${Math.abs(dailyPnl).toFixed(2)}`}
+        <span
+          className="monika-tooltip"
+          data-tooltip={
+            hasVerifiedEquity
+              ? 'Verified Account Equity'
+              : 'Account Equity Telemetry Offline (Fail-Closed)'
+          }
+        >
+          {equityLabel}
+        </span>
+
+        <span
+          className="monika-tooltip"
+          data-tooltip={`${openPositionsCount} Active Open Position${openPositionsCount === 1 ? '' : 's'}`}
+          style={{
+            color: openPositionsCount > 0 ? 'var(--color-ink)' : 'var(--color-ink-muted)',
+            borderLeft: '1px solid var(--color-rule)',
+            paddingLeft: '9px',
+          }}
+        >
+          {openPositionsCount} POS
+        </span>
+
+        {floatingPctLabel !== null && (
+          <span
+            className="monika-tooltip"
+            data-tooltip={`Floating P&L: ${floatingUsdLabel} (${floatingPctLabel})`}
+            style={{
+              color: floatingPnlColor,
+              borderLeft: '1px solid var(--color-rule)',
+              paddingLeft: '9px',
+            }}
+          >
+            {floatingPctLabel}
           </span>
         )}
-      </span>
+      </div>
 
-      <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+      <span
+        className="header-status-cluster monika-tooltip"
+        data-tooltip={health?.mt5_connected ? 'MT5 Connected' : 'MT5 Disconnected'}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+      >
         <span
           style={{
             color: health?.mt5_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-            fontSize: '11px',
+            fontSize: '10px',
             lineHeight: 1,
           }}
           aria-hidden="true"
         >
           {health?.mt5_connected ? '●' : '○'}
         </span>
-        <span>MT5 {health?.mt5_connected ? 'SYNC' : 'OFFLINE'}</span>
+        <span>MT5</span>
       </span>
 
-      <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+      <span
+        className="header-status-cluster monika-tooltip"
+        data-tooltip={health?.db_connected ? `${dbEngineLabel} Connected` : `${dbEngineLabel} Disconnected`}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+      >
         <span
           style={{
             color: health?.db_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-            fontSize: '11px',
+            fontSize: '10px',
             lineHeight: 1,
           }}
           aria-hidden="true"
         >
           {health?.db_connected ? '●' : '○'}
         </span>
-        <span>
-          {(() => {
-            const rec = health as unknown as Record<string, unknown> | null;
-            const rawEngine = String(rec?.db_engine ?? rec?.database_engine ?? rec?.db_type ?? '');
-            const engine = rawEngine.trim().toLowerCase();
-            if (engine.includes('sqlite')) return 'SQLITE';
-            if (engine.includes('postgres')) return 'PGSQL';
-            if (engine) return engine.toUpperCase();
-            return health?.db_connected ? 'DB' : 'PGSQL';
-          })()}
-        </span>
+        <span>{dbEngineLabel}</span>
       </span>
 
-      <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+      <span
+        className="header-status-cluster monika-tooltip"
+        data-tooltip={wsConnected ? 'WebSocket Live Stream' : 'HTTP Polling Mode'}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+      >
         <span
           style={{
             color: wsConnected ? 'var(--color-gain)' : 'var(--color-warn)',
-            fontSize: '11px',
+            fontSize: '10px',
             lineHeight: 1,
           }}
           aria-hidden="true"
@@ -123,8 +175,12 @@ export const HeaderTelemetryStrip: React.FC<HeaderTelemetryStripProps> = ({
         <span>{wsConnected ? 'STREAM' : 'POLL'}</span>
       </span>
 
-      <span className="tabular-nums header-clock" style={{ color: 'var(--color-ink-secondary)', fontSize: '11px' }}>
-        {utcTimeStr}
+      <span
+        className="tabular-nums header-clock monika-tooltip monika-tooltip--right"
+        data-tooltip={clockTooltip}
+        style={{ color: 'var(--color-ink-secondary)', fontSize: '11px', cursor: 'default' }}
+      >
+        {clockTimeStr}
       </span>
     </div>
   );

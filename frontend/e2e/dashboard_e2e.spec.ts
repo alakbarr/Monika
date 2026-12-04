@@ -29,10 +29,11 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(header.getByText('PAPER')).toBeVisible();
     await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
     await expect(header.getByText('STREAM')).toBeVisible({ timeout: 10_000 });
-    await expect(header.getByRole('button', { name: 'NEW ORDER', exact: true })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'New Order', exact: true })).toBeVisible();
     await expect(page.locator('#pause-trading-btn')).toBeVisible();
     await expect(page.locator('#emergency-halt-btn')).toBeVisible();
-    await expect(page.getByText(/Monika Quantitative Research Desk/i)).toBeVisible();
+    await expect(header.getByText('MT5', { exact: true })).toBeVisible();
+    await expect(page.getByPlaceholder('Ask me anything')).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -47,54 +48,55 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.goto('/');
-    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
-    await expect(nav).toBeVisible();
+    const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
+    const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
+    await expect(dockNav).toBeVisible();
 
-    await nav.getByRole('button', { name: /II\. Brief & Data/i }).click();
-    await nav.getByRole('button', { name: 'Trade Signals' }).click();
+    await dockNav.getByRole('button', { name: 'Brief & Data' }).click();
+    await subNav.getByRole('button', { name: 'Trade Signals' }).click();
     await expect(page.getByRole('main')).toContainText(/signal|trigger/i);
 
-    await nav.getByRole('button', { name: 'News' }).click();
+    await subNav.getByRole('button', { name: 'News' }).click();
     await expect(page.getByRole('main')).toContainText(/RSS & NEWS FEED/i);
 
-    await nav.getByRole('button', { name: 'Twitter' }).click();
+    await subNav.getByRole('button', { name: 'Twitter' }).click();
     await expect(page.getByRole('main')).toContainText(/TWITTER MACRO STREAM/i);
 
-    await nav.getByRole('button', { name: 'VIX' }).click();
+    await subNav.getByRole('button', { name: 'VIX' }).click();
     await expect(page.getByRole('main')).toContainText(/EURUSD|VIX/i);
 
-    await nav.getByRole('button', { name: 'CME FedWatch' }).click();
+    await subNav.getByRole('button', { name: 'CME FedWatch' }).click();
     await expect(page.getByRole('main')).toContainText(/FEDWATCH|FOMC/i);
 
-    await nav.getByRole('button', { name: 'Sentiment' }).click();
+    await subNav.getByRole('button', { name: 'Sentiment' }).click();
     await expect(page.getByRole('main')).toContainText(/SENTIMENT|FEAR & GREED/i);
 
-    await nav.getByRole('button', { name: 'Calendar & COT' }).click();
+    await subNav.getByRole('button', { name: 'Calendar & COT' }).click();
     await expect(page.getByRole('main')).toContainText(/CALENDAR|COT/i);
 
-    await nav.getByRole('button', { name: /III\. Terminal/i }).click();
+    await dockNav.getByRole('button', { name: 'Terminal' }).click();
     await expect(page.getByRole('main')).toContainText(/POSITION LEDGER/i);
 
-    await nav.getByRole('button', { name: /IV\. Performance/i }).click();
+    await dockNav.getByRole('button', { name: 'Performance' }).click();
     await expect(page.getByRole('main')).toContainText(/performance|graduation|equity|paper/i);
 
-    await nav.getByRole('button', { name: /V\. Lab/i }).click();
+    await dockNav.getByRole('button', { name: 'Lab' }).click();
     await expect(page.getByRole('main')).toContainText(/backtest/i);
 
-    await nav.getByRole('button', { name: /VI\. Settings/i }).click();
+    await dockNav.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByRole('main')).toContainText(/configuration|paper_trading|risk/i);
 
-    await nav.getByRole('button', { name: /VII\. System/i }).click();
+    await dockNav.getByRole('button', { name: 'System' }).click();
     await expect(page.getByRole('main')).toContainText(/mechanical fortress|risk|drawdown/i);
 
-    await nav.getByRole('button', { name: 'Pipeline DAG' }).click();
+    await subNav.getByRole('button', { name: 'Pipeline DAG' }).click();
     await expect(page.getByRole('main')).toContainText(/pipeline|graph|steer/i);
 
-    await nav.getByRole('button', { name: 'Traces & Activity' }).click();
+    await subNav.getByRole('button', { name: 'Traces & Activity' }).click();
     await expect(page.getByRole('main')).toContainText(/trace|observability|lineage|activity/i);
 
-    await nav.getByRole('button', { name: /I\. Chat/i }).click();
-    await expect(page.getByRole('main')).toContainText(/Monika Quantitative Research Desk/i);
+    await dockNav.getByRole('button', { name: 'Chat' }).click();
+    await expect(page.getByPlaceholder('Ask me anything')).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -112,7 +114,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
 
     await page.goto('/?tab=trading_terminal');
     const header = page.locator('header.liquid-glass-chrome');
-    await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
+    await header.getByRole('button', { name: 'New Order', exact: true }).click();
 
     const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
     await expect(authDialog).toBeVisible();
@@ -165,7 +167,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await killModal.getByRole('button', { name: 'Liquidate & Halt Now' }).click();
 
     await expect(header.getByText('■ HALTED')).toBeVisible({ timeout: 10_000 });
-    const resumeBtn = header.getByRole('button', { name: 'RESUME TRADING' });
+    const resumeBtn = header.getByRole('button', { name: 'Resume Trading' });
     await expect(resumeBtn).toBeVisible();
 
     const haltedRiskRes = await page.request.get('/api/v1/risk');
@@ -223,7 +225,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     // 4. UI Manual Order with invalid BUY geometry (SL above current entry) blocks submission
     await page.goto('/?tab=trading_terminal');
     const header = page.locator('header.liquid-glass-chrome');
-    await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
+    await header.getByRole('button', { name: 'New Order', exact: true }).click();
 
     const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
     await authDialog.locator('#dashboard-api-key-input').fill(readLocalAdminToken());
@@ -291,10 +293,11 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await page.getByRole('button', { name: /CANCEL/i }).first().click();
     await expect(page.getByRole('button', { name: /PENDING ORDERS \(0\)/i })).toBeVisible({ timeout: 10_000 });
 
-    // 3. Navigate to IV. Performance -> Trade History & verify API + CSV endpoint
-    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
-    await nav.getByRole('button', { name: /IV\. Performance/i }).click();
-    await nav.getByRole('button', { name: 'Trade History' }).click();
+    // 3. Navigate to Performance -> Trade History & verify API + CSV endpoint
+    const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
+    const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
+    await dockNav.getByRole('button', { name: 'Performance' }).click();
+    await subNav.getByRole('button', { name: 'Trade History' }).click();
     await expect(page.getByRole('heading', { name: /Closed Trade History/i })).toBeVisible({ timeout: 10_000 });
 
     const csvRes = await page.request.get('/api/v1/trades/history/export', {
@@ -362,9 +365,10 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     expect(delRes.ok()).toBe(true);
 
     // Navigate to LLM Benchmark Lab
-    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
-    await nav.getByRole('button', { name: /V\. Lab/i }).click();
-    await nav.getByRole('button', { name: 'LLM Benchmark' }).click();
+    const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
+    const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
+    await dockNav.getByRole('button', { name: 'Lab' }).click();
+    await subNav.getByRole('button', { name: 'LLM Benchmark' }).click();
     await expect(page.getByText('SELECT TASK ROLE TO EVALUATE')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('AGENT GROUP:')).toBeVisible({ timeout: 10_000 });
 
@@ -387,7 +391,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     // Authenticate first via NEW ORDER modal (avoids initial unauthenticated 401 console noise on Admin Settings)
     await page.goto('/?tab=chat_main');
     const header = page.locator('header.liquid-glass-chrome');
-    await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
+    await header.getByRole('button', { name: 'New Order', exact: true }).click();
     const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
     await expect(authDialog).toBeVisible();
     await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
@@ -395,9 +399,10 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(page.getByText('Manual Order Ticket')).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('Escape');
 
-    // Navigate to VI. Settings via Workspace Navigation
-    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
-    await nav.getByRole('button', { name: /VI\. Settings/i }).click();
+    // Navigate to Settings via Floating Bottom Dock
+    const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
+    const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
+    await dockNav.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByText(/VI\. SETTINGS & MASKED CREDENTIAL VAULT/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/ROLE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
 
@@ -441,8 +446,8 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(page.getByText(/PLAYWRIGHT COOKIE SESSIONS/i)).toBeVisible();
 
     // Workspace VII: Harness Telemetry card
-    await nav.getByRole('button', { name: /VII\. System/i }).click();
-    await nav.getByRole('button', { name: 'Traces & Activity' }).click();
+    await dockNav.getByRole('button', { name: 'System' }).click();
+    await subNav.getByRole('button', { name: 'Traces & Activity' }).click();
     await expect(page.getByText(/RECURSIVE HARNESS TELEMETRY/i)).toBeVisible({ timeout: 10_000 });
 
     expect(consoleErrors).toEqual([]);

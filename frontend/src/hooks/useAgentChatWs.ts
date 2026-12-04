@@ -54,24 +54,8 @@ const writeStoredSessionId = (sid: string | null): void => {
   }
 };
 
-const DEFAULT_WELCOME: ChatMessage = {
-  id: 'welcome',
-  role: 'assistant',
-  text: `### Monika Autonomous Trading Desk Console
-
-Welcome to the interactive execution and research console. Ready to assist with live desk operations:
-
-• **Market Analysis**: Evaluate instruments (e.g., *"analyze XAUUSD"* or *"evaluate EURUSD"*).
-• **Portfolio & Positions**: Review open tickets, pending triggers, and account equity.
-• **Risk Governance**: Audit daily drawdown thresholds, portfolio heat, and RiskGate compliance.
-• **Macro & Catalyst Research**: Inspect economic calendar releases and cross-asset sentiment.
-
-Enter an analytical query or execution directive below to begin.`,
-  timestamp: new Date().toISOString(),
-};
-
 export function useAgentChatWs() {
-  const [messages, setMessages] = useState<ChatMessage[]>([DEFAULT_WELCOME]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [activeToolEvents, setActiveToolEvents] = useState<ChatToolEvent[]>([]);
@@ -184,7 +168,7 @@ export function useAgentChatWs() {
                     if (!isMountedRef.current || sessionIdRef.current !== resolvedSid) return;
                     if (Array.isArray(rows) && rows.length > 0) {
                       setMessages((prev) =>
-                        prev.length === 1 && prev[0].id === 'welcome'
+                        prev.length === 0
                           ? rows.map((r, idx) => ({
                               id: `hist-${resolvedSid}-${idx}`,
                               role: r.role === 'user' ? 'user' : 'assistant',
@@ -401,7 +385,7 @@ export function useAgentChatWs() {
           case 'session_reset':
             setIsProcessing(false);
             setActiveToolEvents([]);
-            setMessages([DEFAULT_WELCOME]);
+            setMessages([]);
             break;
         }
       } catch (err) {
@@ -474,7 +458,7 @@ export function useAgentChatWs() {
       writeStoredSessionId(targetSid);
       setIsProcessing(false);
       setActiveToolEvents([]);
-      setMessages([DEFAULT_WELCOME]);
+      setMessages([]);
       void connect();
     };
 
@@ -546,12 +530,6 @@ export function useAgentChatWs() {
     []
   );
 
-  const clearMessages = useCallback(() => {
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({ type: 'reset_session' }));
-    }
-  }, []);
-
   const startNewSession = useCallback(() => {
     clearTimeout(reconnectTimerRef.current);
     if (pingTimerRef.current) clearInterval(pingTimerRef.current);
@@ -563,7 +541,7 @@ export function useAgentChatWs() {
     writeStoredSessionId(null);
     setIsProcessing(false);
     setActiveToolEvents([]);
-    setMessages([DEFAULT_WELCOME]);
+    setMessages([]);
     void connect();
   }, [connect]);
 
@@ -577,7 +555,6 @@ export function useAgentChatWs() {
     sendMessage,
     interrupt,
     respondApproval,
-    clearMessages,
     startNewSession,
   };
 }

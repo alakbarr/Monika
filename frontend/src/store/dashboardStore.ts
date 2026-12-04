@@ -69,7 +69,6 @@ interface DashboardState {
   lastRefresh: Date | null;
   selectedSymbol: string | null;
   activeTab: string;
-  agentSheetOpen: boolean;
   wsConnected: boolean;
   userRole: UserRole | null;
   authenticatedRole: UserRole | null;
@@ -85,8 +84,6 @@ interface DashboardState {
   enterSafeMode: (targetRole: 'viewer' | 'operator') => Promise<void>;
   elevateFromSafeMode: (payload: { token?: string; pin?: string }) => Promise<void>;
   setActiveTab: (tab: string) => void;
-  setAgentSheetOpen: (open: boolean) => void;
-  toggleAgentSheet: () => void;
   setSelectedSymbol: (symbol: string | null) => void;
   setWsConnected: (connected: boolean) => void;
   updateTickPrice: (tick: Record<string, unknown>) => void;
@@ -130,7 +127,6 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   lastRefresh: null,
   selectedSymbol: null,
   activeTab: resolveTab(typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : 'chat'),
-  agentSheetOpen: false,
   wsConnected: false,
   userRole: null,
   authenticatedRole: null,
@@ -314,8 +310,6 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     }
   },
 
-  setAgentSheetOpen: (open) => set({ agentSheetOpen: open }),
-  toggleAgentSheet: () => set((state) => ({ agentSheetOpen: !state.agentSheetOpen })),
   setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
   setWsConnected: (connected) => set({ wsConnected: connected }),
 

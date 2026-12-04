@@ -221,7 +221,7 @@ describe('useAgentChatWs', () => {
     expect(act1Msg?.pendingAction).toBeUndefined();
     expect(act1Msg?.text).toContain('[Decision: ALLOW_ONCE]');
 
-    // interrupt, interrupted, error (with & without message), session_reset, clearMessages
+    // interrupt, interrupted, error (with & without message), session_reset
     act(() => {
       result.current.interrupt();
       ws.onmessage?.({ data: JSON.stringify({ type: 'interrupted' }) });
@@ -237,12 +237,7 @@ describe('useAgentChatWs', () => {
     act(() => {
       ws.onmessage?.({ data: JSON.stringify({ type: 'session_reset' }) });
     });
-    expect(result.current.messages[0].id).toBe('welcome');
-
-    act(() => {
-      result.current.clearMessages();
-    });
-    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'reset_session' }));
+    expect(result.current.messages).toEqual([]);
 
     // Reconnect replaces existing socket (and catches close error) and sends since_seq=3
     ws.close.mockImplementationOnce(() => {
@@ -264,13 +259,12 @@ describe('useAgentChatWs', () => {
     });
     expect(result.current.wsConnected).toBe(true);
 
-    // Closed socket guards for sendMessage/interrupt/respondApproval/clearMessages
+    // Closed socket guards for sendMessage/interrupt/respondApproval
     MockChatWebSocket.instances[1].readyState = MockChatWebSocket.CLOSED;
     act(() => {
       result.current.sendMessage('ignored');
       result.current.interrupt();
       result.current.respondApproval('act-2', 'deny');
-      result.current.clearMessages();
     });
 
     unmount();
@@ -442,7 +436,7 @@ describe('useAgentChatWs', () => {
     expect(window.sessionStorage.getItem('monika.agentChat.sessionId')).toBeNull();
     const wsNew = MockChatWebSocket.instances[3];
     expect(wsNew.url).not.toContain('session_id=');
-    expect(reloaded.current.messages[0].id).toBe('welcome');
+    expect(reloaded.current.messages).toEqual([]);
 
     // Hydrate guard when user already dispatched a message before sessionMessages resolves + empty + rejected + unmounted
     unmountReloaded();

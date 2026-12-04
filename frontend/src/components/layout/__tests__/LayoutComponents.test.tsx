@@ -7,34 +7,12 @@ import { HeaderTelemetryStrip } from '../header/HeaderTelemetryAndModals';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import { sounds } from '../../../lib/soundEffects';
 
-class MockWebSocket {
-  static OPEN = 1;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onmessage: ((e: MessageEvent) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  send = vi.fn();
-  close = vi.fn();
-}
-
 describe('Layout components coverage (BreadcrumbBar, GlobalStatusBar, MobileNavDrawer, HeaderTelemetryStrip)', () => {
-  const originalWebSocket = globalThis.WebSocket;
-  const originalFetch = globalThis.fetch;
-
   beforeEach(() => {
     vi.restoreAllMocks();
-    Element.prototype.scrollIntoView = vi.fn();
-    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({}),
-    } as unknown as Response);
     vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
     useDashboardStore.setState({
       activeTab: 'chat',
-      agentSheetOpen: false,
       positions: [],
       overview: null,
       paperStats: null,
@@ -47,65 +25,57 @@ describe('Layout components coverage (BreadcrumbBar, GlobalStatusBar, MobileNavD
   });
 
   afterEach(() => {
-    globalThis.WebSocket = originalWebSocket;
-    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
-  it('BreadcrumbBar switches 7 workspaces, sub-tabs, and falls back to Workspace I for unknown activeTab', () => {
-    const { rerender } = render(<BreadcrumbBar />);
-    expect(screen.getByText('WORKSPACE I')).toBeInTheDocument();
+  it('BreadcrumbBar renders slim sub-tabs without WORKSPACE banner, hides on single-tab workspaces, and falls back to Chat', () => {
+    const { rerender, container } = render(<BreadcrumbBar />);
+    expect(screen.queryByText(/WORKSPACE I/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-current', 'page');
 
-    fireEvent.click(screen.getByRole('button', { name: /II\. Brief & Data/i }));
-    expect(useDashboardStore.getState().activeTab).toBe('macro');
+    fireEvent.click(screen.getByRole('button', { name: 'Session History' }));
+    expect(useDashboardStore.getState().activeTab).toBe('sessions');
     expect(sounds.playClick).toHaveBeenCalledWith('typewriter');
 
-    fireEvent.click(screen.getByRole('button', { name: /Trade Signals/i }));
-    expect(useDashboardStore.getState().activeTab).toBe('trade_signals');
+    // Single sub-tab workspace (Terminal) returns null
+    act(() => {
+      useDashboardStore.setState({ activeTab: 'trading_terminal' });
+      rerender(<BreadcrumbBar />);
+    });
+    expect(container.firstChild).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /VII\. System/i }));
-    expect(useDashboardStore.getState().activeTab).toBe('sys_risk_monitor');
-
+    // Unknown activeTab falls back to Workspace I sub-tabs
     act(() => {
       useDashboardStore.setState({ activeTab: 'nonexistent-tab' });
       rerender(<BreadcrumbBar />);
     });
-    expect(screen.getByText('WORKSPACE I')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Skills' })).toBeInTheDocument();
   });
 
-  it('GlobalStatusBar renders open position badge, toggles AgentChatPanel sheet, minimizes, and opens command palette', async () => {
+  it('GlobalStatusBar renders floating bottom workspace dock, switches workspaces, and triggers Command Palette', () => {
     const onOpenCommandPalette = vi.fn();
-    act(() => {
-      useDashboardStore.setState({
-        activeTab: 'unknown-tab',
-        positions: [
-          { ticket: 1, status: 'open' } as never,
-          { ticket: 2, status: 'closed' } as never,
-        ],
-        agentSheetOpen: true,
-      });
-    });
-
     const { rerender } = render(<GlobalStatusBar onOpenCommandPalette={onOpenCommandPalette} />);
-    expect(screen.getByText('1 OPEN POS')).toBeInTheDocument();
-    expect(screen.getByText(/Monika Quantitative Research Desk/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /MINIMIZE \[ESC\]/i }));
-    expect(useDashboardStore.getState().agentSheetOpen).toBe(false);
+    const dockNav = screen.getByRole('navigation', { name: 'Workspace Navigation' });
+    expect(dockNav).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-current', 'page');
 
-    fireEvent.click(screen.getByRole('button', { name: /Ask or Steer Monika/i }));
-    expect(useDashboardStore.getState().agentSheetOpen).toBe(true);
-    expect(sounds.playClick).toHaveBeenCalledWith('toggle');
+    fireEvent.click(screen.getByRole('button', { name: 'Brief & Data' }));
+    expect(useDashboardStore.getState().activeTab).toBe('macro');
+    expect(sounds.playClick).toHaveBeenCalledWith('typewriter');
+
+    fireEvent.click(screen.getByRole('button', { name: 'System' }));
+    expect(useDashboardStore.getState().activeTab).toBe('sys_risk_monitor');
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Command Palette' }));
     expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
 
+    // Unknown tab falls back cleanly & hides Command Palette button when callback omitted
     act(() => {
-      useDashboardStore.setState({ activeTab: 'chat', positions: [] });
+      useDashboardStore.setState({ activeTab: 'unknown-tab' });
       rerender(<GlobalStatusBar />);
     });
-    expect(screen.queryByText(/OPEN POS/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Monika Quantitative Research Desk/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: 'Open Command Palette' })).not.toBeInTheDocument();
   });
 
@@ -149,75 +119,90 @@ describe('Layout components coverage (BreadcrumbBar, GlobalStatusBar, MobileNavD
     expect(onClose).toHaveBeenCalledTimes(4);
   });
 
-  it('HeaderTelemetryStrip renders UNVERIFIED/equity/DD variants and DB engine states', () => {
+  it('HeaderTelemetryStrip renders equity without EQ, positions, floating PnL %, MT5 without Sync, DB engines, and clock tooltip', () => {
     const { rerender } = render(
       <HeaderTelemetryStrip
         health={null}
         wsConnected={false}
-        utcTimeStr="08:00:00"
+        clockTimeStr="08:00:00"
+        clockTooltip="Timezone: UTC (Coordinated Universal Time)"
         hasVerifiedEquity={false}
         displayedEquity={0}
-        dailyPnl={0}
-        dailyDrawdownPct={null}
+        openPositionsCount={0}
+        floatingPnlUsd={0}
+        floatingPnlPct={null}
       />,
     );
-    expect(screen.getByText('EQ UNVERIFIED')).toBeInTheDocument();
-    expect(screen.getByText('MT5 OFFLINE')).toBeInTheDocument();
+    expect(screen.getByText('UNVERIFIED')).toBeInTheDocument();
+    expect(screen.queryByText(/EQ /)).not.toBeInTheDocument();
+    expect(screen.getByText('0 POS')).toBeInTheDocument();
+    expect(screen.getByText('MT5')).toBeInTheDocument();
+    expect(screen.queryByText(/SYNC|OFFLINE/)).not.toBeInTheDocument();
     expect(screen.getByText('PGSQL')).toBeInTheDocument();
+    expect(screen.getByText('08:00:00')).toHaveAttribute('data-tooltip', 'Timezone: UTC (Coordinated Universal Time)');
 
     rerender(
       <HeaderTelemetryStrip
         health={{ status: 'ok', mt5_connected: true, db_connected: true, db_engine: 'postgresql' } as never}
         wsConnected={true}
-        utcTimeStr="08:00:01"
+        clockTimeStr="08:00:01"
+        clockTooltip="Timezone: UTC (Coordinated Universal Time)"
         hasVerifiedEquity={true}
         displayedEquity={12500.5}
-        dailyPnl={120.25}
-        dailyDrawdownPct={0.96}
+        openPositionsCount={1}
+        floatingPnlUsd={120.25}
+        floatingPnlPct={0.96}
       />,
     );
-    expect(screen.getByText('EQ $12,500.50')).toBeInTheDocument();
-    expect(screen.getByText('DD 0.96%')).toBeInTheDocument();
-    expect(screen.getByText('MT5 SYNC')).toBeInTheDocument();
+    expect(screen.getByText('$12,500.50')).toBeInTheDocument();
+    expect(screen.getByText('1 POS')).toHaveAttribute('data-tooltip', '1 Active Open Position');
+    expect(screen.getByText('+0.96%')).toHaveAttribute('data-tooltip', 'Floating P&L: +$120.25 (+0.96%)');
 
     rerender(
       <HeaderTelemetryStrip
         health={{ status: 'ok', mt5_connected: false, db_connected: true, db_engine: 'sqlite' } as never}
         wsConnected={false}
-        utcTimeStr="08:00:02"
+        clockTimeStr="08:00:02"
+        clockTooltip="Timezone: Local (Asia/Jakarta)"
         hasVerifiedEquity={true}
         displayedEquity={-150}
-        dailyPnl={-250}
-        dailyDrawdownPct={null}
+        openPositionsCount={2}
+        floatingPnlUsd={-250}
+        floatingPnlPct={-2.5}
       />,
     );
-    expect(screen.getByText('EQ -$150.00')).toBeInTheDocument();
-    expect(screen.getByText('DD -$250.00')).toBeInTheDocument();
+    expect(screen.getByText('-$150.00')).toBeInTheDocument();
+    expect(screen.getByText('2 POS')).toHaveAttribute('data-tooltip', '2 Active Open Positions');
+    expect(screen.getByText('-2.50%')).toHaveAttribute('data-tooltip', 'Floating P&L: -$250.00 (-2.50%)');
     expect(screen.getByText('SQLITE')).toBeInTheDocument();
 
     rerender(
       <HeaderTelemetryStrip
         health={{ status: 'ok', mt5_connected: true, db_connected: true, db_engine: 'mysql' } as never}
         wsConnected={true}
-        utcTimeStr="08:00:03"
+        clockTimeStr="08:00:03"
+        clockTooltip="Timezone: UTC (Coordinated Universal Time)"
         hasVerifiedEquity={true}
         displayedEquity={10000}
-        dailyPnl={0}
-        dailyDrawdownPct={null}
+        openPositionsCount={0}
+        floatingPnlUsd={0}
+        floatingPnlPct={-0.001}
       />,
     );
-    expect(screen.getByText('DD +$0.00')).toBeInTheDocument();
+    expect(screen.getByText('0.00%')).toBeInTheDocument();
     expect(screen.getByText('MYSQL')).toBeInTheDocument();
 
     rerender(
       <HeaderTelemetryStrip
         health={{ status: 'ok', mt5_connected: true, db_connected: true } as never}
         wsConnected={true}
-        utcTimeStr="08:00:04"
+        clockTimeStr="08:00:04"
+        clockTooltip="Timezone: UTC (Coordinated Universal Time)"
         hasVerifiedEquity={true}
         displayedEquity={10000}
-        dailyPnl={0}
-        dailyDrawdownPct={0}
+        openPositionsCount={0}
+        floatingPnlUsd={0}
+        floatingPnlPct={0}
       />,
     );
     expect(screen.getByText('DB')).toBeInTheDocument();

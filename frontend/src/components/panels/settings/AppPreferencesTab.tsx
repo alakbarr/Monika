@@ -4,9 +4,13 @@ import { Badge } from '../../ui/Badge';
 import { TypewriterButton } from '../../ui/TypewriterButton';
 import { sounds, type SoundCueType, type SoundSettings } from '../../../lib/soundEffects';
 import { useDashboardStore } from '../../../store/dashboardStore';
-import { Shield, Volume2, Sun, Clock } from 'lucide-react';
+import { Shield, Volume2, Sun, Clock, KeyRound } from 'lucide-react';
 
-export const AppPreferencesTab: React.FC = () => {
+interface AppPreferencesTabProps {
+  onOpenAuthModal?: () => void;
+}
+
+export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuthModal }) => {
   const {
     theme,
     setTheme,
@@ -89,6 +93,11 @@ export const AppPreferencesTab: React.FC = () => {
           </p>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {onOpenAuthModal && (
+              <TypewriterButton size="sm" onClick={onOpenAuthModal}>
+                <KeyRound size={12} /> CONFIGURE API KEY
+              </TypewriterButton>
+            )}
             {canDowngradeToOperator && (
               <TypewriterButton size="sm" disabled={roleBusy} onClick={() => handleDowngrade('operator')}>
                 SWITCH TO OPERATOR SAFE MODE

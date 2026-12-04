@@ -1,11 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Badge } from '../ui/Badge';
 import { MarkdownRenderer } from '../ui/MarkdownRenderer';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { ApprovalModal, type TradeApprovalRequest } from '../ui/ApprovalModal';
+import { MonikaInfiniteIcon } from '../ui/MonikaInfiniteIcon';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { useAgentChatWs } from '../../hooks/useAgentChatWs';
-import { Bot, User, Send, Square, Wrench } from 'lucide-react';
+import { Plus, Send, Square, Wrench } from 'lucide-react';
 import { ChatApprovalCard } from './chat/ChatApprovalCard';
 
 export const AgentChatPanel: React.FC = () => {
@@ -16,11 +15,9 @@ export const AgentChatPanel: React.FC = () => {
     isProcessing,
     activeToolEvents,
     tierModels,
-    sessionId,
     sendMessage,
     interrupt,
     respondApproval,
-    clearMessages,
     startNewSession,
   } = useAgentChatWs();
 
@@ -33,6 +30,10 @@ export const AgentChatPanel: React.FC = () => {
 
   const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
   const hasPendingApprovals = messages.some((m) => Boolean(m.pendingAction));
+
+  const lightModel = tierModels.fast || '';
+  const mediumModel = tierModels.medium || '';
+  const complexModel = tierModels.complex || tierModels.deep || '';
 
   useEffect(() => {
     if (!hasPendingApprovals) return;
@@ -48,7 +49,7 @@ export const AgentChatPanel: React.FC = () => {
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
-      const nextH = Math.min(Math.max(textareaRef.current.scrollHeight, 44), 140);
+      const nextH = Math.min(Math.max(textareaRef.current.scrollHeight, 36), 140);
       textareaRef.current.style.height = `${nextH}px`;
     }
   }, [inputText]);
@@ -70,93 +71,191 @@ export const AgentChatPanel: React.FC = () => {
 
   return (
     <div
-      className="editorial-section swiss-crosshair"
-      style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 145px)', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', overflow: 'hidden' }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: 'calc(100vh - 188px)',
+        minHeight: '420px',
+        maxWidth: '880px',
+        width: '100%',
+        margin: '0 auto',
+      }}
     >
-      <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-rule)', background: 'var(--color-paper)', userSelect: 'none', flexWrap: 'wrap', gap: '10px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div>
-            <div className="editorial-kicker">I. AGENT DISPATCH &amp; RESEARCH</div>
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: '20px', color: 'var(--color-ink)', marginTop: '2px' }}>Monika Quantitative Research Desk</div>
-          </div>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 600, padding: '2px 7px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', color: wsConnected ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)', fontFamily: 'var(--font-precision)', letterSpacing: '0.06em' }}>
-            <span style={{ width: 5, height: 5, background: wsConnected ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }} />
-            {wsConnected ? 'ONLINE' : 'DISCONNECTED'}
-          </span>
-        </div>
+      {/* Minimal Top Bar: Status Pill + Model Selector + New Session */}
+      <div
+        style={{
+          padding: '4px 0 12px 0',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          userSelect: 'none',
+          flexWrap: 'wrap',
+          gap: '10px',
+        }}
+      >
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            fontSize: '11px',
+            fontWeight: 600,
+            padding: '3px 9px',
+            borderRadius: '999px',
+            background: wsConnected ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            border: `1px solid ${wsConnected ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            color: wsConnected ? 'var(--color-gain)' : 'var(--color-loss)',
+            fontFamily: 'var(--font-mono)',
+            letterSpacing: '0.06em',
+          }}
+        >
+          <span
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: wsConnected ? 'var(--color-gain)' : 'var(--color-loss)',
+            }}
+          />
+          {wsConnected ? 'ONLINE' : 'OFFLINE'}
+        </span>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span className="editorial-kicker">ROUTER TIER</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              background: 'var(--color-well)',
+              border: '1px solid var(--color-rule)',
+              borderRadius: 'var(--radius-md)',
+              padding: '0 8px 0 10px',
+              height: '30px',
+            }}
+          >
+            <label
+              htmlFor="chat-model-tier-select"
+              style={{
+                fontSize: '11px',
+                fontWeight: 500,
+                color: 'var(--color-ink-muted)',
+                fontFamily: 'var(--font-sans)',
+              }}
+            >
+              Model
+            </label>
             <select
+              id="chat-model-tier-select"
+              aria-label="Model"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              title={
-                selectedModel === 'auto'
-                  ? 'Auto: Intent-based routing to optimal tier'
-                  : `Active Model: ${tierModels[selectedModel] || (selectedModel === 'deep' ? tierModels.complex : '') || 'Configured via settings.yaml'}`
-              }
-              style={{ height: '28px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: '11px', fontFamily: 'var(--font-precision)', padding: '0 8px', outline: 'none', cursor: 'pointer', fontWeight: 600 }}
+              style={{
+                height: '28px',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--color-ink)',
+                fontSize: '11px',
+                fontFamily: 'var(--font-mono)',
+                padding: '0 4px 0 0',
+                outline: 'none',
+                cursor: 'pointer',
+                fontWeight: 500,
+              }}
             >
-              <option value="auto">Auto (Smart Routing)</option>
-              <option value="fast">Fast / Simple{tierModels.fast ? ` · ${tierModels.fast}` : ''}</option>
-              <option value="medium">Medium{tierModels.medium ? ` · ${tierModels.medium}` : ''}</option>
-              <option value="deep">Deep / Complex{tierModels.deep || tierModels.complex ? ` · ${tierModels.deep || tierModels.complex}` : ''}</option>
+              <option value="auto">Auto</option>
+              <option value="fast">{lightModel ? `Light · ${lightModel}` : 'Light'}</option>
+              <option value="medium">{mediumModel ? `Medium · ${mediumModel}` : 'Medium'}</option>
+              <option value="complex">{complexModel ? `Complex · ${complexModel}` : 'Complex'}</option>
             </select>
-            {selectedModel !== 'auto' && (tierModels[selectedModel] || (selectedModel === 'deep' ? tierModels.complex : '')) && (
-              <span style={{ fontSize: '11px', padding: '2px 6px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)', fontWeight: 600, letterSpacing: '0.04em' }} title={`Active model assigned to ${selectedModel} tier in settings.yaml`}>
-                ACTIVE: {tierModels[selectedModel] || tierModels.complex}
-              </span>
-            )}
           </div>
-          <Badge variant={isOperatorOrAdmin ? 'active' : 'neutral'}>{(userRole || 'VIEWER').toUpperCase()}</Badge>
+
           <button
             type="button"
             onClick={startNewSession}
-            title="Start a new chat session (keeps previous history)"
-            className="editorial-btn editorial-btn--ghost"
-            style={{ padding: '4px 10px' }}
+            data-tooltip="Start a new chat session"
+            className="editorial-btn editorial-btn--ghost monika-tooltip monika-tooltip--right"
+            style={{
+              height: '30px',
+              padding: '0 11px',
+              borderRadius: 'var(--radius-md)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              fontFamily: 'var(--font-sans)',
+              fontSize: '12px',
+              fontWeight: 500,
+            }}
           >
-            NEW SESSION
-          </button>
-          <button
-            type="button"
-            onClick={clearMessages}
-            disabled={!isOperatorOrAdmin || !wsConnected || isProcessing}
-            title={isOperatorOrAdmin ? 'Clear & reset active session history' : 'Requires Operator or Admin role to reset session'}
-            className="editorial-btn editorial-btn--ghost"
-            style={{ padding: '4px 10px' }}
-          >
-            CLEAR
+            <Plus size={13} aria-hidden="true" />
+            <span>New Session</span>
           </button>
         </div>
       </div>
 
-      <div style={{ padding: '5px 16px', background: 'var(--color-paper)', borderBottom: '1px solid var(--color-rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', fontFamily: 'var(--font-precision)', color: 'var(--color-ink-muted)', letterSpacing: '0.08em', userSelect: 'none' }}>
-        <span>PROTOCOL: WS/JSON-RPC · FULL DUPLEX</span>
-        <span>CHANNEL: AI-DISPATCH-MAIN · SESSION: {sessionId || (userRole || 'VIEWER').toUpperCase()}</span>
-      </div>
+      {/* Chat Transcript Viewport */}
+      <div
+        className="telegraph-viewport"
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '18px',
+          padding: '12px 2px 18px 2px',
+        }}
+      >
+        {messages.length === 0 && activeToolEvents.length === 0 && (
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: 0.24,
+              userSelect: 'none',
+            }}
+            aria-hidden="true"
+          >
+            <MonikaInfiniteIcon size={34} />
+          </div>
+        )}
 
-      <div className="telegraph-viewport" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', padding: '18px' }}>
         {messages.map((msg) => (
-          <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start', gap: '5px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 600, color: msg.role === 'user' ? 'var(--color-ink-muted)' : 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)', letterSpacing: '0.08em' }}>
-              {msg.role === 'user' ? (<><span>OPERATOR DISPATCH</span><User size={11} /></>) : (<><Bot size={12} /><span>MONIKA QUANTITATIVE DESK</span></>)}
-            </div>
-
+          <div
+            key={msg.id}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
+            }}
+          >
             <div
               style={{
-                maxWidth: msg.role === 'user' ? '82%' : '86%',
-                padding: '14px 18px',
-                background: 'var(--color-paper-raised)',
-                border: '1px solid var(--color-rule)',
-                borderLeft: msg.role !== 'user' && msg.role !== 'system' ? '2px solid var(--color-ink)' : undefined,
-                color: 'var(--color-ink)',
+                maxWidth: msg.role === 'user' ? '76%' : '90%',
+                padding: msg.role === 'user' ? '10px 15px' : msg.role === 'system' ? '10px 14px' : '4px 2px',
+                borderRadius:
+                  msg.role === 'user'
+                    ? '16px 16px 4px 16px'
+                    : msg.role === 'system'
+                      ? 'var(--radius-md)'
+                      : undefined,
+                background:
+                  msg.role === 'user'
+                    ? 'var(--color-well)'
+                    : msg.role === 'system'
+                      ? 'var(--color-loss-bg)'
+                      : 'transparent',
+                border:
+                  msg.role === 'user'
+                    ? '1px solid var(--color-rule-soft)'
+                    : msg.role === 'system'
+                      ? '1px solid var(--color-loss-border)'
+                      : 'none',
+                color: msg.role === 'system' ? 'var(--color-loss)' : 'var(--color-ink)',
                 fontFamily: 'var(--font-sans)',
-                fontSize: '13px',
+                fontSize: '13.5px',
                 lineHeight: '1.65',
                 wordBreak: 'break-word',
-                ...(msg.role === 'system' ? { background: 'var(--color-loss-bg)', border: '1px solid var(--color-ledger-red)', color: 'var(--color-ledger-red)' } : {}),
               }}
             >
               <MarkdownRenderer content={msg.text} isStreaming={msg.isStreaming} />
@@ -175,7 +274,19 @@ export const AgentChatPanel: React.FC = () => {
               {msg.toolsUsed && msg.toolsUsed.length > 0 && (
                 <div style={{ marginTop: '10px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {msg.toolsUsed.map((t: string) => (
-                    <span key={t} style={{ fontSize: '11px', padding: '2px 8px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)', fontWeight: 600 }}>
+                    <span
+                      key={t}
+                      style={{
+                        fontSize: '11px',
+                        padding: '2px 8px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--color-well)',
+                        border: '1px solid var(--color-rule-soft)',
+                        color: 'var(--color-ink-muted)',
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 500,
+                      }}
+                    >
                       TOOL · {t}
                     </span>
                   ))}
@@ -188,9 +299,29 @@ export const AgentChatPanel: React.FC = () => {
         {activeToolEvents.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', margin: '4px 0' }}>
             {activeToolEvents.map((evt, idx) => (
-              <div key={evt.tool + idx} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-precision)', fontWeight: 600, color: evt.type === 'tool_start' ? 'var(--color-ink)' : 'var(--color-ledger-green)', background: 'var(--color-paper-raised)', padding: '6px 12px', border: '1px solid var(--color-rule)', width: 'fit-content' }}>
+              <div
+                key={evt.tool + idx}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 500,
+                  color: evt.type === 'tool_start' ? 'var(--color-ink)' : 'var(--color-gain)',
+                  background: 'var(--color-well)',
+                  padding: '6px 12px',
+                  border: '1px solid var(--color-rule)',
+                  borderRadius: 'var(--radius-md)',
+                  width: 'fit-content',
+                }}
+              >
                 <Wrench size={12} />
-                <span>{evt.type === 'tool_start' ? `Executing tool '${evt.tool}'...` : `Tool '${evt.tool}' → ${evt.summary}`}</span>
+                <span>
+                  {evt.type === 'tool_start'
+                    ? `Executing tool '${evt.tool}'...`
+                    : `Tool '${evt.tool}' → ${evt.summary}`}
+                </span>
               </div>
             ))}
           </div>
@@ -198,12 +329,23 @@ export const AgentChatPanel: React.FC = () => {
         <div ref={messagesEndRef} />
       </div>
 
-      <div style={{ padding: '12px 16px', background: 'var(--color-paper-raised)', borderTop: '1px solid var(--color-rule)', display: 'flex', gap: '12px', alignItems: 'stretch' }}>
+      {/* Minimalist Composer */}
+      <div
+        style={{
+          padding: '8px 8px 8px 16px',
+          background: 'var(--color-well)',
+          border: '1px solid var(--color-rule)',
+          borderRadius: '14px',
+          display: 'flex',
+          gap: '10px',
+          alignItems: 'flex-end',
+        }}
+      >
         <textarea
           ref={textareaRef}
           value={inputText}
           disabled={!wsConnected}
-          aria-label="Enter trading instruction or agent research query"
+          aria-label="Ask me anything"
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -211,30 +353,83 @@ export const AgentChatPanel: React.FC = () => {
               handleSendMessage();
             }
           }}
-          placeholder={wsConnected ? "Enter trade instruction or analysis query (e.g., 'analyze EURUSD')... Press Enter to dispatch" : 'Connecting to trading desk gateway...'}
-          rows={2}
-          style={{ flex: 1, padding: '10px 14px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: '12px', outline: 'none', resize: 'none', fontFamily: 'var(--font-precision)' }}
+          placeholder={wsConnected ? 'Ask me anything' : 'Connecting...'}
+          rows={1}
+          style={{
+            flex: 1,
+            padding: '7px 0',
+            background: 'transparent',
+            border: 'none',
+            color: 'var(--color-ink)',
+            fontSize: '13.5px',
+            lineHeight: '1.45',
+            outline: 'none',
+            resize: 'none',
+            fontFamily: 'var(--font-sans)',
+          }}
         />
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {isProcessing ? (
-            <TypewriterButton variant="danger" onClick={interrupt} title="Interrupt AI Execution" style={{ height: '100%' }}>
-              <Square size={13} /> HALT
-            </TypewriterButton>
-          ) : (
-            <TypewriterButton variant="primary" onClick={handleSendMessage} disabled={!inputText.trim() || !wsConnected} style={{ height: '100%' }}>
-              <Send size={13} /> DISPATCH
-            </TypewriterButton>
-          )}
-        </div>
+        {isProcessing ? (
+          <button
+            type="button"
+            onClick={interrupt}
+            aria-label="Stop response"
+            data-tooltip="Stop"
+            className="editorial-btn editorial-btn-danger monika-tooltip monika-tooltip--top monika-tooltip--right"
+            style={{
+              width: '36px',
+              height: '36px',
+              padding: 0,
+              borderRadius: '10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              cursor: 'pointer',
+            }}
+          >
+            <Square size={14} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleSendMessage}
+            disabled={!inputText.trim() || !wsConnected}
+            aria-label="Send message"
+            data-tooltip="Send (Enter)"
+            className="editorial-btn editorial-btn-primary monika-tooltip monika-tooltip--top monika-tooltip--right"
+            style={{
+              width: '36px',
+              height: '36px',
+              padding: 0,
+              borderRadius: '10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              cursor: !inputText.trim() || !wsConnected ? 'not-allowed' : 'pointer',
+            }}
+          >
+            <Send size={15} />
+          </button>
+        )}
       </div>
 
       <ApprovalModal
         isOpen={!!modalRequest}
         request={modalRequest}
-        onAllowOnce={(id) => { handleApproval(id, 'allow_once'); setModalRequest(null); }}
-        onAllowSession={(id) => { handleApproval(id, 'allow_session'); setModalRequest(null); }}
-        onDeny={(id) => { handleApproval(id, 'deny'); setModalRequest(null); }}
+        onAllowOnce={(id) => {
+          handleApproval(id, 'allow_once');
+          setModalRequest(null);
+        }}
+        onAllowSession={(id) => {
+          handleApproval(id, 'allow_session');
+          setModalRequest(null);
+        }}
+        onDeny={(id) => {
+          handleApproval(id, 'deny');
+          setModalRequest(null);
+        }}
         onClose={() => setModalRequest(null)}
       />
     </div>
