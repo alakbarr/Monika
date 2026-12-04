@@ -1424,3 +1424,54 @@ async def test_fase4a_edge_branches_full_coverage(
     await db_session.flush()
     assert (await store.list_closed_trade_history(symbol="XRPUSD", tx=db_session))[1] == 0
     assert (await store.list_closed_trade_history(strategy_id="no_match", tx=db_session))[1] == 0
+
+    from monika.domain.entities.order_status import OrderStatus
+    from monika.infrastructure.database.models import Order
+    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+
+    db_session.add_all(
+        [
+            Order(
+                id="ord_partial_cov_1",
+                client_order_id="cid_partial_cov_1",
+                symbol="NZDUSD",
+                order_type="MARKET",
+                direction="BUY",
+                requested_price=1.2500,
+                slippage_pips=0.0,
+                requested_volume=0.1,
+                filled_volume=0.05,
+                status=OrderStatus.PARTIALLY_FILLED,
+                replay_policy="never",
+                is_paper=True,
+                created_at=now,
+                updated_at=now,
+            ),
+            Order(
+                id="ord_pending_sub_cov_1",
+                client_order_id="cid_pending_sub_cov_1",
+                symbol="USDCAD",
+                order_type="BUY_LIMIT",
+                direction="BUY",
+                requested_price=1.2400,
+                stop_loss=1.2350,
+                slippage_pips=0.0,
+                requested_volume=0.1,
+                filled_volume=0.0,
+                status=OrderStatus.PENDING_SUBMIT,
+                replay_policy="never",
+                is_paper=True,
+                created_at=now,
+                updated_at=now,
+            ),
+        ]
+    )
+    await db_session.flush()
+    snap = await SqlAlchemyRiskRepository(db_session).get_active_exposure_snapshot(
+        symbol="GBPUSD",
+        is_paper=True,
+        pair_group_id=None,
+        session=db_session,
+    )
+    assert "ord_partial_cov_1" in snap["pending_order_ids"]
+    assert any(h.get("symbol") == "USDCAD" for h in snap["pending_heat_orders"])

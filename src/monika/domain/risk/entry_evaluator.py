@@ -40,11 +40,10 @@ def build_entry_checks(
     decision_source: Any,
 ) -> list[tuple[str, Any]]:
     """Assemble all pre-execution risk check coroutines via RiskGate delegation hooks."""
-    excl_id_raw = sizing.metadata.get("exclude_order_id") if sizing and isinstance(sizing.metadata, dict) else None
+    sizing_meta = getattr(sizing, "metadata", None) if sizing else None
+    excl_id_raw = sizing_meta.get("exclude_order_id") if isinstance(sizing_meta, dict) else None
     excl_order_id = str(excl_id_raw) if excl_id_raw else None
-    manual_pending_flag = (
-        bool(sizing.metadata.get("manual_pending")) if sizing and isinstance(sizing.metadata, dict) else False
-    )
+    manual_pending_flag = bool(sizing_meta.get("manual_pending")) if isinstance(sizing_meta, dict) else False
     max_pos_kwargs: dict[str, Any] = {
         "simulated_positions": simulated_positions,
         "is_paper": effective_is_paper,

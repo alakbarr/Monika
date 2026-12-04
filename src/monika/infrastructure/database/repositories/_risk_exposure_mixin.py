@@ -253,48 +253,47 @@ class _RiskExposureComponent(_RiskRepositoryBase):
             open_count_stmt = select(func.count(Position.id)).where(Position.status == "open")
         open_count = int((await session.execute(open_count_stmt)).scalar_one_or_none() or 0)
 
-        pending_count_stmt = select(Order.id).where(Order.status.in_(_ACTIVE_ORDER_STATUSES))
-        if is_paper is not None and hasattr(Order, "is_paper"):
-            pending_count_stmt = pending_count_stmt.where(Order.is_paper == is_paper)
-        pending_order_ids = [str(r) for r in (await session.execute(pending_count_stmt)).scalars().all()]
-        pending_count = len(pending_order_ids)
-
-        pending_heat_orders: List[Dict[str, Any]] = []
-        heat_stmt = select(Order).where(
-            Order.status.in_(
-                (
-                    OrderStatus.PENDING_SUBMIT,
-                    OrderStatus.INTENT_COMMITTED,
-                    OrderStatus.SUBMITTED,
-                    OrderStatus.ACCEPTED,
-                )
-            )
+        heat_statuses = (
+            OrderStatus.PENDING_SUBMIT,
+            OrderStatus.INTENT_COMMITTED,
+            OrderStatus.SUBMITTED,
+            OrderStatus.ACCEPTED,
+        )
+        pending_orders_stmt = select(Order).where(
+            Order.status.in_((*_ACTIVE_ORDER_STATUSES, OrderStatus.PENDING_SUBMIT))
         )
         if is_paper is not None and hasattr(Order, "is_paper"):
-            heat_stmt = heat_stmt.where(Order.is_paper == is_paper)
-        for p_ord in (await session.execute(heat_stmt)).scalars().all():
-            p_entry = getattr(p_ord, "requested_price", None)
-            p_sl = getattr(p_ord, "stop_loss", None)
-            p_vol = getattr(p_ord, "requested_volume", None)
-            if p_entry and p_entry > 0 and p_sl and p_sl > 0 and p_vol and p_vol > 0:
-                pending_heat_orders.append(
-                    {
-                        "id": p_ord.id,
-                        "order_id": p_ord.id,
-                        "symbol": p_ord.symbol,
-                        "direction": p_ord.direction,
-                        "entry_price": float(p_entry),
-                        "sl": float(p_sl),
-                        "stop_loss": float(p_sl),
-                        "tp": getattr(p_ord, "take_profit", None),
-                        "take_profit": getattr(p_ord, "take_profit", None),
-                        "lots": float(p_vol),
-                        "volume": float(p_vol),
-                        "source_strategy_id": getattr(p_ord, "source_strategy_id", None),
-                        "decision_source": getattr(p_ord, "decision_source", None),
-                        "is_paper": bool(getattr(p_ord, "is_paper", True)),
-                    }
-                )
+            pending_orders_stmt = pending_orders_stmt.where(Order.is_paper == is_paper)
+        pending_order_ids: List[str] = []
+        pending_heat_orders: List[Dict[str, Any]] = []
+        for p_ord in (await session.execute(pending_orders_stmt)).scalars().all():
+            p_stat = getattr(p_ord, "status", None)
+            if p_stat in _ACTIVE_ORDER_STATUSES:
+                pending_order_ids.append(str(p_ord.id))
+            if p_stat in heat_statuses:
+                p_entry = getattr(p_ord, "requested_price", None)
+                p_sl = getattr(p_ord, "stop_loss", None)
+                p_vol = getattr(p_ord, "requested_volume", None)
+                if p_entry and p_entry > 0 and p_sl and p_sl > 0 and p_vol and p_vol > 0:
+                    pending_heat_orders.append(
+                        {
+                            "id": p_ord.id,
+                            "order_id": p_ord.id,
+                            "symbol": p_ord.symbol,
+                            "direction": p_ord.direction,
+                            "entry_price": float(p_entry),
+                            "sl": float(p_sl),
+                            "stop_loss": float(p_sl),
+                            "tp": getattr(p_ord, "take_profit", None),
+                            "take_profit": getattr(p_ord, "take_profit", None),
+                            "lots": float(p_vol),
+                            "volume": float(p_vol),
+                            "source_strategy_id": getattr(p_ord, "source_strategy_id", None),
+                            "decision_source": getattr(p_ord, "decision_source", None),
+                            "is_paper": bool(getattr(p_ord, "is_paper", True)),
+                        }
+                    )
+        pending_count = len(pending_order_ids)
 
         pending_stmt = (
             select(Order.id, Order.source_strategy_id, Order.direction, Order.decision_source)
