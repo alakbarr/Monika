@@ -4,7 +4,6 @@
 // ==============================================================================
 
 import React from 'react';
-import { Badge } from '../../ui/Badge';
 import type { ActivePositionOverlay, AiProposalOverlay } from '../../../types/ui';
 
 interface ChartStatusBarProps {
@@ -27,6 +26,10 @@ export const ChartStatusBar: React.FC<ChartStatusBarProps> = ({
   activePositions,
   latestAiProposal,
 }) => {
+  const symbolPosCount = activePositions.filter(
+    (p) => p.symbol.toUpperCase() === symbol.toUpperCase()
+  ).length;
+
   return (
     <div
       style={{
@@ -35,47 +38,57 @@ export const ChartStatusBar: React.FC<ChartStatusBarProps> = ({
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: '8px',
-        borderTop: '1px solid var(--color-border)',
-        paddingTop: '8px',
-        fontSize: '11px',
-        fontFamily: 'var(--font-mono)',
+        borderTop: '1px solid var(--color-rule-soft)',
+        background: 'var(--color-well)',
+        padding: '8px 14px',
+        flexShrink: 0,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-        <span style={{ color: 'var(--color-ink-soft)', fontWeight: 700 }}>SMC TELEMETRY:</span>
-        <Badge variant="neutral" size="sm">
+        <span
+          style={{
+            color: 'var(--color-ink-muted)',
+            fontSize: '11px',
+            fontWeight: 600,
+            fontFamily: 'var(--font-sans)',
+            marginRight: '2px',
+          }}
+        >
+          SMC Telemetry
+        </span>
+        <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
           {structureData?.order_blocks?.length || 0} OBS
-        </Badge>
-        <Badge variant="neutral" size="sm">
+        </span>
+        <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
           {structureData?.fair_value_gaps?.length || 0} FVGS
-        </Badge>
-        <Badge variant="neutral" size="sm">
+        </span>
+        <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
           {structureData?.structure_breaks?.length || structureData?.breaks?.length || 0} BREAKS
-        </Badge>
+        </span>
         {structureData?.liquidity_pools && (
-          <Badge variant="neutral" size="sm">
+          <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
             {structureData.liquidity_pools.length} LIQ POOLS
-          </Badge>
+          </span>
         )}
         {structureData?.timesfm_cone && typeof structureData.timesfm_cone.drift === 'number' && (
-          <Badge variant="warn" size="sm">
+          <span className="ws-pill ws-pill--warn" style={{ fontFamily: 'var(--font-mono)' }}>
             TIMESFM {structureData.timesfm_cone.drift >= 0 ? '▲ BULL' : '▼ BEAR'} (
             {(structureData.timesfm_cone.drift * 100).toFixed(2)}%)
-          </Badge>
+          </span>
         )}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-        {activePositions.filter((p) => p.symbol.toUpperCase() === symbol.toUpperCase()).length > 0 && (
-          <Badge variant="profit" size="sm">
-            {activePositions.filter((p) => p.symbol.toUpperCase() === symbol.toUpperCase()).length} POS ACTIVE
-          </Badge>
+        {symbolPosCount > 0 && (
+          <span className="ws-pill ws-pill--gain" style={{ fontFamily: 'var(--font-mono)' }}>
+            {symbolPosCount} POS ACTIVE
+          </span>
         )}
         {latestAiProposal && latestAiProposal.symbol.toUpperCase() === symbol.toUpperCase() && (
-          <Badge variant="warn" size="sm">
+          <span className="ws-pill ws-pill--warn" style={{ fontFamily: 'var(--font-mono)' }}>
             AI {latestAiProposal.decision.toUpperCase()}
             {latestAiProposal.confidence ? ` (${(latestAiProposal.confidence * 100).toFixed(0)}%)` : ''}
-          </Badge>
+          </span>
         )}
       </div>
     </div>

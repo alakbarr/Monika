@@ -1,8 +1,5 @@
 import React, { useState } from 'react';
-import { WindowFrame } from '../ui/WindowFrame';
-import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
-import { FloppyDiskIcon } from '../ui/Icons';
 import { ManualOrderDrawer } from '../ui/ManualOrderDrawer';
 import { EmptyState } from '../ui/EmptyState';
 import { useDashboardStore } from '../../store/dashboardStore';
@@ -220,61 +217,70 @@ export const PositionsTable: React.FC = () => {
   };
 
   return (
-    <WindowFrame
-      title="POSITION LEDGER"
-      icon={<FloppyDiskIcon size={16} />}
-      toolbar={
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div style={{ display: 'inline-flex', border: '1px solid var(--color-border)', borderRadius: '2px', overflow: 'hidden' }}>
+    <div className="ws-surface">
+      <div className="ws-section-head">
+        <div className="ws-toolbar-group">
+          <span className="ws-section-title">Position Ledger</span>
+          <span className={`ws-pill ${open.length > 0 ? 'ws-pill--info' : ''}`} style={{ fontFamily: 'var(--font-mono)' }}>
+            {open.length} OPEN
+          </span>
+          {!wsConnected && (
+            <span
+              className="ws-pill ws-pill--loss"
+              title="WebSocket disconnected. Live prices and unbooked P&L show last known recorded values."
+            >
+              STALE FEED
+            </span>
+          )}
+        </div>
+
+        <div className="ws-toolbar-group">
+          <div className="ws-seg-group" style={{ padding: '2px' }}>
+            <button
+              type="button"
+              onClick={() => setShowClosed(false)}
+              className={`ws-seg-btn ${!showClosed ? 'ws-seg-btn--active' : ''}`}
+              style={{ height: '24px', padding: '0 9px', fontSize: '11.5px' }}
+            >
+              ACTIVE
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClosed(true)}
+              className={`ws-seg-btn ${showClosed ? 'ws-seg-btn--active' : ''}`}
+              style={{ height: '24px', padding: '0 9px', fontSize: '11.5px' }}
+            >
+              HISTORICAL
+            </button>
+          </div>
+
+          <div className="ws-seg-group" style={{ padding: '2px' }}>
+            {(['usd', 'pips', 'r'] as const).map((u) => (
               <button
+                key={u}
                 type="button"
-                onClick={() => setShowClosed(false)}
-                style={{ padding: '3px 10px', minHeight: '24px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: !showClosed ? 600 : 500, background: !showClosed ? 'var(--color-ink)' : 'transparent', color: !showClosed ? 'var(--color-surface)' : 'var(--color-ink-muted)', border: 'none', borderRight: '1px solid var(--color-border)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
+                aria-label={u === 'usd' ? 'Show P&L in USD' : u === 'pips' ? 'Show P&L in Pips' : 'Show P&L in R-multiples'}
+                onClick={() => {
+                  sounds.playClick('toggle');
+                  setPnlUnit(u);
+                }}
+                className={`ws-seg-btn ${pnlUnit === u ? 'ws-seg-btn--active' : ''}`}
+                style={{ height: '24px', padding: '0 9px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}
               >
-                ACTIVE
+                {u === 'usd' ? '$ USD' : u.toUpperCase()}
               </button>
-              <button
-                type="button"
-                onClick={() => setShowClosed(true)}
-                style={{ padding: '3px 10px', minHeight: '24px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: showClosed ? 600 : 500, background: showClosed ? 'var(--color-ink)' : 'transparent', color: showClosed ? 'var(--color-surface)' : 'var(--color-ink-muted)', border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
-              >
-                HISTORICAL
-              </button>
-            </div>
-
-            <div style={{ display: 'inline-flex', border: '1px solid var(--color-border)', borderRadius: '2px', overflow: 'hidden' }}>
-              {(['usd', 'pips', 'r'] as const).map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  aria-label={u === 'usd' ? 'Show P&L in USD' : u === 'pips' ? 'Show P&L in Pips' : 'Show P&L in R-multiples'}
-                  onClick={() => {
-                    sounds.playClick('toggle');
-                    setPnlUnit(u);
-                  }}
-                  style={{ padding: '4px 10px', minWidth: '28px', minHeight: '24px', fontSize: '11px', fontFamily: 'var(--font-mono)', fontWeight: pnlUnit === u ? 600 : 500, background: pnlUnit === u ? 'var(--color-ink)' : 'transparent', color: pnlUnit === u ? 'var(--color-surface)' : 'var(--color-ink-muted)', border: 'none', borderRight: u !== 'r' ? '1px solid var(--color-border)' : 'none', cursor: 'pointer', textTransform: 'uppercase', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                >
-                  {u === 'usd' ? '$ USD' : u.toUpperCase()}
-                </button>
-              ))}
-            </div>
-
-            <Badge variant={open.length > 0 ? 'active' : 'neutral'}>{open.length} OPEN</Badge>
-
-            {!wsConnected && (
-              <span
-                style={{ padding: '2px 8px', fontSize: '11px', fontWeight: 600, fontFamily: 'var(--font-mono)', background: 'var(--color-loss-soft)', color: 'var(--color-loss)', border: '1px solid var(--color-loss)', borderRadius: '2px', letterSpacing: '0.04em' }}
-                title="WebSocket disconnected. Live prices and unbooked P&L show last known recorded values."
-              >
-                STALE FEED
-              </span>
-            )}
+            ))}
           </div>
 
           {open.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <button type="button" disabled={isBulkBeRunning} onClick={handleBulkBreakeven} className="editorial-btn" style={{ padding: '4px 10px' }} title="Set Break-Even on all currently profitable positions">
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <button
+                type="button"
+                disabled={isBulkBeRunning}
+                onClick={handleBulkBreakeven}
+                className="ws-btn-subtle"
+                title="Set Break-Even on all currently profitable positions"
+              >
                 {isBulkBeRunning ? 'SETTING…' : 'BULK BE'}
               </button>
               <button
@@ -284,8 +290,12 @@ export const PositionsTable: React.FC = () => {
                   sounds.playClick('toggle');
                   setBatchCloseConfirmOpen(true);
                 }}
-                className="editorial-btn editorial-btn-danger"
-                style={{ padding: '4px 10px' }}
+                className="ws-btn-subtle"
+                style={{
+                  borderColor: 'var(--color-loss-border)',
+                  background: 'var(--color-loss-bg)',
+                  color: 'var(--color-loss)',
+                }}
                 title="Liquidate all open positions across all instruments immediately"
               >
                 {isBatchClosing ? 'CLOSING…' : 'CLOSE ALL'}
@@ -293,14 +303,23 @@ export const PositionsTable: React.FC = () => {
             </div>
           )}
         </div>
-      }
-      padding="0"
-    >
+      </div>
+
       {actionMsg && (
-        <div style={{ padding: '8px 14px', background: 'var(--color-surface-well)', borderBottom: '1px solid var(--color-border)', fontSize: '11px', color: 'var(--color-ink)', fontFamily: 'var(--font-mono)' }}>
+        <div
+          style={{
+            padding: '8px 14px',
+            background: 'var(--color-well)',
+            borderBottom: '1px solid var(--color-rule-soft)',
+            fontSize: '11.5px',
+            color: 'var(--color-ink)',
+            fontFamily: 'var(--font-mono)',
+          }}
+        >
           {actionMsg}
         </div>
       )}
+
       {loading ? (
         <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {[1, 2, 3].map((i) => <Skeleton key={i} height="36px" />)}
@@ -310,7 +329,6 @@ export const PositionsTable: React.FC = () => {
           compact
           title="LEDGER CLEAR · 0 OPEN EXPOSURE"
           message={showClosed ? 'No closed historical positions in MT5.' : 'No active market exposure in MT5 — watching target symbols.'}
-          icon={<FloppyDiskIcon size={16} />}
           actionLabel="+ NEW ORDER"
           onAction={() => {
             sounds.playClick('typewriter');
@@ -320,9 +338,15 @@ export const PositionsTable: React.FC = () => {
           style={{ minHeight: '44px', padding: '14px 18px' }}
         />
       ) : (
-        <div className="table-responsive" tabIndex={0} onKeyDown={handleTableKeyDown} aria-label="Positions ledger. Press J and K or arrow keys to navigate rows." style={{ maxHeight: '520px', overflowY: 'auto', outline: 'none' }}>
-          <table className="ledger-table">
-            <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--color-surface)' }}>
+        <div
+          className="table-responsive"
+          tabIndex={0}
+          onKeyDown={handleTableKeyDown}
+          aria-label="Positions ledger. Press J and K or arrow keys to navigate rows."
+          style={{ maxHeight: '520px', overflowY: 'auto', outline: 'none' }}
+        >
+          <table className="ws-clean-table">
+            <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
               <tr>
                 {COLUMNS.map((col) => {
                   const isSorted = sortField === col.key;
@@ -332,16 +356,35 @@ export const PositionsTable: React.FC = () => {
                       scope="col"
                       onClick={() => handleSort(col.key)}
                       aria-sort={isSorted ? (sortAsc ? 'ascending' : 'descending') : 'none'}
-                      style={{ textAlign: col.align, color: isSorted ? 'var(--color-ink)' : 'var(--color-ink-muted)', whiteSpace: 'nowrap', cursor: 'pointer', userSelect: 'none', ...(col.key === 'pnl' ? { paddingRight: '12px' } : {}) }}
+                      style={{
+                        textAlign: col.align,
+                        color: isSorted ? 'var(--color-ink)' : 'var(--color-ink-muted)',
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                        ...(col.key === 'pnl' ? { paddingRight: '12px' } : {}),
+                      }}
                       title={`Sort by ${col.label}`}
                     >
                       <span>{col.label}</span>
-                      <span style={{ marginLeft: '4px', fontSize: '11px' }}>{isSorted ? (sortAsc ? '▲' : '▼') : '▿'}</span>
+                      <span style={{ marginLeft: '4px', fontSize: '10px' }}>{isSorted ? (sortAsc ? '▲' : '▼') : '▿'}</span>
                     </th>
                   );
                 })}
                 {!showClosed && (
-                  <th scope="col" style={{ textAlign: 'right', whiteSpace: 'nowrap', position: 'sticky', right: 0, background: 'var(--bg-surface, var(--color-surface))', zIndex: 2, boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))', paddingLeft: '12px' }}>
+                  <th
+                    scope="col"
+                    style={{
+                      textAlign: 'right',
+                      whiteSpace: 'nowrap',
+                      position: 'sticky',
+                      right: 0,
+                      background: 'var(--color-well)',
+                      zIndex: 2,
+                      boxShadow: '-1px 0 0 var(--color-rule-soft)',
+                      paddingLeft: '12px',
+                    }}
+                  >
                     Execution
                   </th>
                 )}
@@ -363,25 +406,42 @@ export const PositionsTable: React.FC = () => {
                 />
               ))}
             </tbody>
-            <tfoot style={{ position: 'sticky', bottom: 0, zIndex: 8, background: 'var(--color-surface-well)', borderTop: '1px solid var(--color-border-strong)' }}>
+            <tfoot style={{ position: 'sticky', bottom: 0, zIndex: 8, background: 'var(--color-well)', borderTop: '1px solid var(--color-rule)' }}>
               <tr style={{ fontWeight: 600 }}>
-                <td style={{ padding: '10px 12px' }}>TOTAL ({displayed.length})</td>
-                <td style={{ padding: '10px 12px' }}>—</td>
-                <td className="tabular-nums" style={{ padding: '10px 12px', textAlign: 'right' }}>{fmt.lots(totalLots)}</td>
-                <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-ink-soft)' }}>—</td>
-                <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-ink-soft)' }}>—</td>
-                <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-ink-soft)' }}>—</td>
-                <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-ink-soft)' }}>—</td>
-                <td className="tabular-nums" style={{ padding: '10px 12px', textAlign: 'right', fontSize: '11px' }}>{fmt.usd(totalSwap)}</td>
-                <td className="tabular-nums" style={{ padding: '10px 12px', textAlign: 'right' }}>
-                  <span style={{ color: totalPnlUsd >= 0 ? 'var(--color-profit)' : 'var(--color-loss)' }}>
-                    {totalPnlUsd >= 0 ? '▲ +' : '▼ −'}
-                    {fmt.usd(Math.abs(totalPnlUsd))}
-                  </span>
+                <td style={{ padding: '10px 14px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>TOTAL ({displayed.length})</td>
+                <td style={{ padding: '10px 14px', color: 'var(--color-ink-muted)' }}>—</td>
+                <td className="tabular-nums" style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{fmt.lots(totalLots)}</td>
+                <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--color-ink-muted)' }}>—</td>
+                <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--color-ink-muted)' }}>—</td>
+                <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--color-ink-muted)' }}>—</td>
+                <td style={{ padding: '10px 14px', textAlign: 'right', color: 'var(--color-ink-muted)' }}>—</td>
+                <td className="tabular-nums" style={{ padding: '10px 14px', textAlign: 'right', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}>{fmt.usd(totalSwap)}</td>
+                <td className="tabular-nums" style={{ padding: '10px 14px', textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                  {Math.abs(totalPnlUsd) < 0.005 ? (
+                    <span style={{ color: 'var(--color-ink-muted)' }}>{fmt.usd(0)}</span>
+                  ) : (
+                    <span style={{ color: totalPnlUsd > 0 ? 'var(--color-gain)' : 'var(--color-loss)' }}>
+                      {totalPnlUsd > 0 ? '▲ +' : '▼ −'}
+                      {fmt.usd(Math.abs(totalPnlUsd))}
+                    </span>
+                  )}
                 </td>
-                <td style={{ padding: '10px 12px', color: 'var(--color-ink-soft)', fontSize: '11px' }}>—</td>
+                <td style={{ padding: '10px 14px', color: 'var(--color-ink-muted)', fontSize: '11px' }}>—</td>
                 {!showClosed && (
-                  <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-ink-soft)', position: 'sticky', right: 0, background: 'var(--bg-surface, var(--color-surface-well))', zIndex: 2, boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))' }}>—</td>
+                  <td
+                    style={{
+                      padding: '10px 14px',
+                      textAlign: 'right',
+                      color: 'var(--color-ink-muted)',
+                      position: 'sticky',
+                      right: 0,
+                      background: 'var(--color-well)',
+                      zIndex: 2,
+                      boxShadow: '-1px 0 0 var(--color-rule-soft)',
+                    }}
+                  >
+                    —
+                  </td>
                 )}
               </tr>
             </tfoot>
@@ -415,6 +475,6 @@ export const PositionsTable: React.FC = () => {
 
       <ManualOrderDrawer isOpen={isOrderDrawerOpen} initialSymbol={orderDrawerSymbol} onClose={() => setIsOrderDrawerOpen(false)} onOrderSuccess={fetchAll} />
       <DecisionDossierModal isOpen={Boolean(dossierPos)} onClose={() => setDossierPos(null)} analysisId={dossierPos?.analysis_id} symbol={dossierPos?.symbol} ticket={dossierPos?.mt5_ticket} />
-    </WindowFrame>
+    </div>
   );
 };

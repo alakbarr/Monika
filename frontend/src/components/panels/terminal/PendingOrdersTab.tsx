@@ -1,7 +1,4 @@
 import React, { useState } from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { TypewriterButton } from '../../ui/TypewriterButton';
 import { EmptyState } from '../../ui/EmptyState';
 import { api } from '../../../lib/api';
 import { fmt } from '../../../lib/formatters';
@@ -13,6 +10,19 @@ interface PendingOrdersTabProps {
   loading: boolean;
   onRefresh: () => Promise<void> | void;
 }
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  height: '30px',
+  padding: '0 9px',
+  background: 'var(--color-canvas)',
+  border: '1px solid var(--color-rule-soft)',
+  borderRadius: '8px',
+  color: 'var(--color-ink)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: '12px',
+  boxSizing: 'border-box',
+};
 
 export const PendingOrdersTab: React.FC<PendingOrdersTabProps> = ({
   orders,
@@ -95,31 +105,36 @@ export const PendingOrdersTab: React.FC<PendingOrdersTabProps> = ({
   };
 
   return (
-    <Card
-      header={
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>ACTIVE PENDING LIMIT / STOP ORDERS ({orders.length})</span>
-          <TypewriterButton
-            size="sm"
-            variant="secondary"
-            disabled={loading}
-            onClick={() => void onRefresh()}
-          >
-            <RefreshCw size={12} /> {loading ? 'LOADING...' : 'REFRESH'}
-          </TypewriterButton>
+    <div className="ws-surface">
+      <div className="ws-section-head">
+        <div className="ws-toolbar-group">
+          <span className="ws-section-title">Active Pending Limit / Stop Orders</span>
+          <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+            {orders.length}
+          </span>
         </div>
-      }
-    >
+        <button
+          type="button"
+          className="ws-icon-btn"
+          disabled={loading}
+          onClick={() => void onRefresh()}
+          aria-label={loading ? 'Refreshing pending orders' : 'Refresh pending orders'}
+          title="Refresh pending orders"
+        >
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+        </button>
+      </div>
+
       {feedback && (
         <div
           role="status"
           style={{
-            marginBottom: '12px',
+            margin: '12px 16px 0',
             padding: '8px 12px',
-            borderRadius: '2px',
-            border: `1px solid ${feedback.kind === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`,
-            color: feedback.kind === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)',
-            background: feedback.kind === 'ok' ? 'var(--color-profit-bg)' : 'var(--color-loss-bg)',
+            borderRadius: '8px',
+            border: `1px solid ${feedback.kind === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            color: feedback.kind === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+            background: feedback.kind === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
             fontSize: '12px',
           }}
         >
@@ -130,79 +145,94 @@ export const PendingOrdersTab: React.FC<PendingOrdersTabProps> = ({
       {editingOrder && (
         <form
           onSubmit={handleConfirmModify}
+          className="ws-mini-card"
           style={{
-            marginBottom: '16px',
-            padding: '12px',
-            background: 'var(--color-paper-sunken)',
-            border: '1px solid var(--color-brass)',
-            borderRadius: '2px',
+            margin: '14px 16px',
+            borderColor: 'var(--color-rule-strong)',
             display: 'flex',
             flexDirection: 'column',
             gap: '10px',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: '12px', fontFamily: 'var(--font-precision)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <strong style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>
               MODIFY PENDING #{editingOrder.ticket} — {editingOrder.symbol} ({editingOrder.order_type.toUpperCase()})
             </strong>
-            <TypewriterButton type="button" size="sm" variant="secondary" onClick={() => setEditingOrder(null)}>
-              CLOSE
-            </TypewriterButton>
+            <button type="button" className="ws-btn-subtle" onClick={() => setEditingOrder(null)}>
+              Close
+            </button>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
             <label style={{ fontSize: '11px' }}>
-              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>TRIGGER PRICE</span>
+              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>Trigger Price</span>
               <input
                 type="number"
                 step="0.00001"
                 aria-label="Modify Trigger Price"
                 value={editTrigger}
                 onChange={(e) => setEditTrigger(e.target.value)}
-                style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+                style={inputStyle}
               />
             </label>
             <label style={{ fontSize: '11px' }}>
-              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>STOP LOSS</span>
+              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>Stop Loss</span>
               <input
                 type="number"
                 step="0.00001"
                 aria-label="Modify Stop Loss"
                 value={editSl}
                 onChange={(e) => setEditSl(e.target.value)}
-                style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+                style={inputStyle}
               />
             </label>
             <label style={{ fontSize: '11px' }}>
-              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>TAKE PROFIT</span>
+              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>Take Profit</span>
               <input
                 type="number"
                 step="0.00001"
                 aria-label="Modify Take Profit"
                 value={editTp}
                 onChange={(e) => setEditTp(e.target.value)}
-                style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+                style={inputStyle}
               />
             </label>
             <label style={{ fontSize: '11px' }}>
-              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '3px' }}>EXPIRATION UTC</span>
+              <span style={{ display: 'block', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>Expiration UTC</span>
               <input
                 type="datetime-local"
                 aria-label="Modify Expiration UTC"
                 disabled={clearExp}
                 value={editExpiration}
                 onChange={(e) => setEditExpiration(e.target.value)}
-                style={{ width: '100%', padding: '5px 8px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+                style={inputStyle}
               />
             </label>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px' }}>
+            <label className="ws-switch" style={{ fontSize: '11.5px' }}>
               <input type="checkbox" checked={clearExp} onChange={(e) => setClearExp(e.target.checked)} />
+              <span className="ws-switch-track" />
               <span>Clear GTD Expiration (GTC)</span>
             </label>
-            <TypewriterButton type="submit" size="sm" variant="primary" disabled={busyTicket !== null}>
+            <button
+              type="submit"
+              disabled={busyTicket !== null}
+              style={{
+                height: '30px',
+                padding: '0 14px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'var(--color-ink)',
+                color: 'var(--color-on-inverted)',
+                fontFamily: 'var(--font-sans)',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                cursor: busyTicket !== null ? 'not-allowed' : 'pointer',
+                opacity: busyTicket !== null ? 0.5 : 1,
+              }}
+            >
               {busyTicket ? 'SAVING...' : 'SAVE & RE-VALIDATE'}
-            </TypewriterButton>
+            </button>
           </div>
         </form>
       )}
@@ -214,16 +244,16 @@ export const PendingOrdersTab: React.FC<PendingOrdersTabProps> = ({
         />
       ) : (
         <div style={{ overflowX: 'auto' }}>
-          <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+          <table className="ws-clean-table">
             <thead>
               <tr>
-                <th scope="col">Ticket</th>
-                <th scope="col">Instrument</th>
-                <th scope="col">Type</th>
+                <th scope="col" style={{ textAlign: 'left' }}>Ticket</th>
+                <th scope="col" style={{ textAlign: 'left' }}>Instrument</th>
+                <th scope="col" style={{ textAlign: 'left' }}>Type</th>
                 <th scope="col" style={{ textAlign: 'right' }}>Lots</th>
                 <th scope="col" style={{ textAlign: 'right' }}>Trigger</th>
                 <th scope="col" style={{ textAlign: 'right' }}>SL / TP</th>
-                <th scope="col">GTD / Status</th>
+                <th scope="col" style={{ textAlign: 'left' }}>GTD / Status</th>
                 <th scope="col" style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
@@ -233,53 +263,62 @@ export const PendingOrdersTab: React.FC<PendingOrdersTabProps> = ({
                 const isBusy = busyTicket === String(ord.ticket);
                 return (
                   <tr key={ord.id}>
-                    <td style={{ fontFamily: 'var(--font-precision)' }}>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
                       {ord.ticket ?? '—'}
                     </td>
                     <td>
-                      <strong>{ord.symbol}</strong>{' '}
-                      <Badge variant={ord.is_paper ? 'warn' : 'active'}>
-                        {ord.is_paper ? 'PAPER' : 'LIVE'}
-                      </Badge>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <strong style={{ fontFamily: 'var(--font-mono)' }}>{ord.symbol}</strong>
+                        <span className={`ws-pill ${ord.is_paper ? 'ws-pill--warn' : 'ws-pill--info'}`} style={{ fontSize: '10px', padding: '1px 6px' }}>
+                          {ord.is_paper ? 'PAPER' : 'LIVE'}
+                        </span>
+                      </div>
                     </td>
                     <td>
-                      <Badge variant={ord.direction.toUpperCase() === 'BUY' ? 'profit' : 'loss'}>
+                      <span className={`ws-pill ${ord.direction.toUpperCase() === 'BUY' ? 'ws-pill--gain' : 'ws-pill--loss'}`}>
                         {ord.order_type.toUpperCase()}
-                      </Badge>
+                      </span>
                     </td>
-                    <td style={{ textAlign: 'right' }}>{ord.volume}</td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-precision)' }}>
+                    <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                      {ord.volume}
+                    </td>
+                    <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                       {fmt.price(ord.trigger_price, ord.symbol)}
                     </td>
-                    <td style={{ textAlign: 'right', fontFamily: 'var(--font-precision)', fontSize: '11px' }}>
-                      <span>{fmt.price(ord.sl, ord.symbol)}</span>
+                    <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}>
+                      <span style={{ color: 'var(--color-loss)' }}>{fmt.price(ord.sl, ord.symbol)}</span>
                       {' / '}
-                      <span>{fmt.price(ord.tp, ord.symbol)}</span>
+                      <span style={{ color: 'var(--color-gain)' }}>{fmt.price(ord.tp, ord.symbol)}</span>
                     </td>
-                    <td style={{ fontSize: '11px' }}>
+                    <td style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}>
                       <div>{ord.status.toUpperCase()}</div>
-                      <div style={{ color: 'var(--color-ink-muted)' }}>
+                      <div style={{ color: 'var(--color-ink-muted)', fontSize: '11px' }}>
                         {ord.expiration_utc ? new Date(ord.expiration_utc).toISOString().slice(0, 16) : 'GTC'}
                       </div>
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '6px' }}>
-                        <TypewriterButton
-                          size="sm"
-                          variant="secondary"
+                        <button
+                          type="button"
+                          className="ws-btn-subtle"
                           disabled={!hasTicket || isBusy}
                           onClick={() => openModify(ord)}
                         >
                           <Edit2 size={11} /> MODIFY
-                        </TypewriterButton>
-                        <TypewriterButton
-                          size="sm"
-                          variant="danger"
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-btn-subtle"
                           disabled={!hasTicket || isBusy}
                           onClick={() => void handleCancelOrder(ord.ticket as number)}
+                          style={{
+                            borderColor: 'var(--color-loss-border)',
+                            background: 'var(--color-loss-bg)',
+                            color: 'var(--color-loss)',
+                          }}
                         >
                           <XCircle size={11} /> CANCEL
-                        </TypewriterButton>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -289,6 +328,6 @@ export const PendingOrdersTab: React.FC<PendingOrdersTabProps> = ({
           </table>
         </div>
       )}
-    </Card>
+    </div>
   );
 };

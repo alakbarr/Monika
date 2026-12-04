@@ -191,23 +191,42 @@ describe('CandlestickChart workstation integration coverage', () => {
       chartState.resizeCb?.();
     });
 
-    // Fullscreen toggle + Escape + resize in fullscreen
-    fireEvent.click(screen.getByRole('button', { name: /EXPAND/i }));
+    // Drawing toolbar starts collapsed when drawingCount === 0, toggles open/closed via Draw button
+    expect(screen.queryByText('OBJECTS: 0')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Drawing Tools' }));
+    expect(screen.getByText('OBJECTS: 0')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Drawing Tools' }));
+    expect(screen.queryByText('OBJECTS: 0')).not.toBeInTheDocument();
+
+    // Fullscreen toggle + Escape + resize in fullscreen (both clientHeight === 0 fallback and measured clientHeight > 0)
+    fireEvent.click(screen.getByRole('button', { name: 'Enter Fullscreen Workstation' }));
     act(() => {
       chartState.resizeCb?.();
     });
+    const chartCanvasHost = document.querySelector('section.ws-surface div[style*="min-height: 320px"]');
+    if (chartCanvasHost) {
+      Object.defineProperty(chartCanvasHost, 'clientHeight', { configurable: true, value: 720 });
+      act(() => {
+        chartState.resizeCb?.();
+      });
+    }
     fireEvent.keyDown(window, { key: 'a' });
     fireEvent.keyDown(window, { key: 'Escape' });
 
     // Select symbol, timeframe, preset, vision sync, refresh, and studio modal
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'GBPUSD' }));
+      fireEvent.change(screen.getByLabelText('Chart Symbol'), { target: { value: 'XAUUSD' } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Chart Symbol'), { target: { value: 'GBPUSD' } });
       await Promise.resolve();
       await Promise.resolve();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Select D1 timeframe' }));
-    fireEvent.click(screen.getByRole('button', { name: /Trend \+ Momentum/i }));
-    fireEvent.click(screen.getByRole('button', { name: /VISION \+ QUANT SYNC/i }));
+    fireEvent.change(screen.getByLabelText('Chart Preset'), { target: { value: 'trend_momentum' } });
+    fireEvent.click(screen.getByRole('button', { name: /Vision Sync/i }));
     await act(async () => {
       fireEvent.click(screen.getByTitle('Refresh Market Candles & Telemetry'));
       await Promise.resolve();
@@ -249,10 +268,10 @@ describe('CandlestickChart workstation integration coverage', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('GLOBAL')).toBeInTheDocument();
+    expect(screen.getByText('Global')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select M15 timeframe' }));
-    fireEvent.click(screen.getByRole('button', { name: /Volatility & Reversion/i }));
-    fireEvent.click(screen.getByRole('button', { name: /VISION \+ QUANT SYNC/i }));
+    fireEvent.change(screen.getByLabelText('Chart Preset'), { target: { value: 'volatility_reversion' } });
+    fireEvent.click(screen.getByRole('button', { name: /Vision Sync/i }));
 
     // Switch back to pinned USDJPY and exercise pinned-scope controls + catch blocks on unmount
     await act(async () => {
@@ -260,10 +279,10 @@ describe('CandlestickChart workstation integration coverage', () => {
       rerender(<CandlestickChart initialSymbol="" initialTimeframe="" />);
       await Promise.resolve();
     });
-    expect(screen.getByText('PINNED (USDJPY)')).toBeInTheDocument();
+    expect(screen.getByText('Pinned (USDJPY)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select M15 timeframe' }));
-    fireEvent.click(screen.getByRole('button', { name: /Volatility & Reversion/i }));
-    fireEvent.click(screen.getByRole('button', { name: /VISION SYNC OFF/i }));
+    fireEvent.change(screen.getByLabelText('Chart Preset'), { target: { value: 'volatility_reversion' } });
+    fireEvent.click(screen.getByRole('button', { name: /Vision Off/i }));
 
     chartState.throwRemove = true;
     chartState.throwRemovePriceLine = true;

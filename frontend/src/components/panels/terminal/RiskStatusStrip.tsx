@@ -1,5 +1,4 @@
 import React from 'react';
-import { Badge } from '../../ui/Badge';
 import { useDashboardStore } from '../../../store/dashboardStore';
 
 export const RiskStatusStrip: React.FC<{ pendingCount: number }> = ({ pendingCount }) => {
@@ -11,44 +10,52 @@ export const RiskStatusStrip: React.FC<{ pendingCount: number }> = ({ pendingCou
   const openRiskPct = riskState?.total_open_risk_pct ?? 0;
   const paused = overview?.trading_paused ?? riskState?.trading_paused ?? false;
   const isLiveMode = overview?.is_live === true || overview?.is_paper === false;
-  const modeLabel = isLiveMode ? 'LIVE' : 'PAPER';
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-        gap: '10px',
-        padding: '10px 14px',
-        background: 'var(--color-paper-raised)',
-        border: '1px solid var(--color-rule)',
-        borderRadius: '2px',
-        fontFamily: 'var(--font-precision)',
-        fontSize: '11px',
-      }}
-    >
-      <div>
-        <div style={{ color: 'var(--color-ink-muted)' }}>EXECUTION GATE</div>
-        <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <Badge variant={paused ? 'loss' : 'profit'}>{paused ? 'HALTED' : 'ARMED'}</Badge>
-          <Badge variant={modeLabel === 'LIVE' ? 'loss' : 'warn'}>{modeLabel}</Badge>
+    <div className="ws-kpi-strip" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
+      <div className="ws-kpi-cell" style={{ padding: '10px 16px', gap: '4px' }}>
+        <div className="ws-kpi-label">Execution Gate</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '1px' }}>
+          <span className={`ws-pill ${paused ? 'ws-pill--loss' : 'ws-pill--gain'}`}>
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                background: paused ? 'var(--color-loss)' : 'var(--color-gain)',
+              }}
+            />
+            {paused ? 'HALTED' : 'ARMED'}
+          </span>
+          {isLiveMode && <span className="ws-pill ws-pill--loss">LIVE</span>}
         </div>
       </div>
-      <div>
-        <div style={{ color: 'var(--color-ink-muted)' }}>EXPOSURE SLOTS</div>
-        <div style={{ marginTop: '3px', fontWeight: 700, color: 'var(--color-ink)' }}>
-          {openCount} Open + {pendingCount} Pending / {maxPositions} Max
+
+      <div className="ws-kpi-cell" style={{ padding: '10px 16px', gap: '3px' }}>
+        <div className="ws-kpi-label">Exposure Slots</div>
+        <div className="ws-kpi-val" style={{ fontSize: '14px' }}>
+          {openCount} Open + {pendingCount} Pending{' '}
+          <span style={{ color: 'var(--color-ink-muted)', fontWeight: 500 }}>/ {maxPositions} Max</span>
         </div>
       </div>
-      <div>
-        <div style={{ color: 'var(--color-ink-muted)' }}>DAILY DRAWDOWN</div>
-        <div style={{ marginTop: '3px', fontWeight: 700, color: ddPct >= maxDdPct * 0.8 ? 'var(--color-loss)' : 'var(--color-ink)' }}>
-          {ddPct.toFixed(2)}% / {maxDdPct.toFixed(1)}%
+
+      <div className="ws-kpi-cell" style={{ padding: '10px 16px', gap: '3px' }}>
+        <div className="ws-kpi-label">Daily Drawdown</div>
+        <div
+          className="ws-kpi-val"
+          style={{
+            fontSize: '14px',
+            color: ddPct >= maxDdPct * 0.8 ? 'var(--color-loss)' : 'var(--color-ink)',
+          }}
+        >
+          {ddPct.toFixed(2)}%{' '}
+          <span style={{ color: 'var(--color-ink-muted)', fontWeight: 500 }}>/ {maxDdPct.toFixed(1)}%</span>
         </div>
       </div>
-      <div>
-        <div style={{ color: 'var(--color-ink-muted)' }}>OPEN RISK HEAT</div>
-        <div style={{ marginTop: '3px', fontWeight: 700, color: 'var(--color-ink)' }}>
+
+      <div className="ws-kpi-cell" style={{ padding: '10px 16px', gap: '3px' }}>
+        <div className="ws-kpi-label">Open Risk Heat</div>
+        <div className="ws-kpi-val" style={{ fontSize: '14px' }}>
           {openRiskPct.toFixed(2)}%
         </div>
       </div>

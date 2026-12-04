@@ -19,7 +19,7 @@ import { getChartPalette } from '../../theme/tokens';
 import { countActiveIndicators, resolveChartPanes, TIMEFRAME_SECONDS, type ClientCandle } from '../../lib/chartWorkspaceHelpers';
 import type { DraftOrderOverlay } from '../../types/ui';
 import { IndicatorStudioPopover } from './IndicatorStudioPopover';
-import { POPULAR_SYMBOLS, type HudData, type HudItem } from './candlestick/chartUtils';
+import { getSymbolPriceFormat, POPULAR_SYMBOLS, type HudData, type HudItem } from './candlestick/chartUtils';
 import { ChartControlsToolbar } from './candlestick/ChartControlsToolbar';
 import { ChartPaneControlsBar } from './candlestick/ChartPaneControlsBar';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
@@ -68,6 +68,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const [symbol, setSymbol] = useState<string>(initialSymbol);
   const [isStudioOpen, setIsStudioOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [showDrawBar, setShowDrawBar] = useState<boolean>(false);
   const [hoveredHud, setHoveredHud] = useState<HudData | null>(null);
 
   useEffect(() => {
@@ -167,9 +168,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   useEffect(() => {
     if (!chartContainerEl) return;
     const container = chartContainerEl;
-    const totalChartHeight = isFullscreen
-      ? Math.max(560, window.innerHeight - 190)
-      : height + activeOscillatorList.length * 115;
+    const computeChartHeight = () =>
+      isFullscreen
+        ? Math.max(320, container.clientHeight || window.innerHeight - 160)
+        : height + activeOscillatorList.length * 115;
 
     const prevRange = prevRangeRef.current;
     prevRangeRef.current = null;
@@ -177,7 +179,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     const chart = createChart(container, {
       width: container.clientWidth || 800,
-      height: totalChartHeight,
+      height: computeChartHeight(),
       layout: {
         background: { type: ColorType.Solid, color: palette.background },
         textColor: palette.textColor,
@@ -208,6 +210,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         borderVisible: false,
         wickUpColor: palette.upColor,
         wickDownColor: palette.downColor,
+        priceFormat: getSymbolPriceFormat(symbol),
       },
       0
     );
@@ -320,10 +323,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     const handleResize = () => {
       if (container && chartInstanceRef.current) {
-        const newTotalHeight = isFullscreen
-          ? Math.max(560, window.innerHeight - 190)
-          : height + activeOscillatorList.length * 115;
-        chartInstanceRef.current.applyOptions({ width: container.clientWidth, height: newTotalHeight });
+        chartInstanceRef.current.applyOptions({
+          width: container.clientWidth,
+          height: computeChartHeight(),
+        });
       }
     };
     const resizeObserver = new ResizeObserver(() => handleResize());
@@ -458,28 +461,23 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     commitOscillatorSlots(paneCount, updated);
   };
 
-  const totalChartHeight = isFullscreen
-    ? Math.max(560, window.innerHeight - 190)
-    : height + activeOscillatorList.length * 115;
+  const normalChartHeight = height + activeOscillatorList.length * 115;
+  const isDrawBarVisible = showDrawBar || drawings.drawings.length > 0;
 
   return (
     <section
-      className={`editorial-section ${className ?? ''}`.trim()}
+      className={`ws-surface ${className ?? ''}`.trim()}
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: '12px',
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
-        borderRadius: '2px',
-        padding: '16px',
         position: isFullscreen ? 'fixed' : 'relative',
-        top: isFullscreen ? 0 : undefined,
-        left: isFullscreen ? 0 : undefined,
+        inset: isFullscreen ? 0 : undefined,
         width: isFullscreen ? '100vw' : undefined,
         height: isFullscreen ? '100vh' : undefined,
+        borderRadius: isFullscreen ? 0 : undefined,
+        border: isFullscreen ? 'none' : undefined,
         zIndex: isFullscreen ? 9999 : undefined,
-        overflow: isFullscreen ? 'auto' : undefined,
+        overflow: 'hidden',
         boxSizing: 'border-box',
       }}
     >
@@ -495,7 +493,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         isSymbolPinned={isSymbolPinned}
         isStudioOpen={isStudioOpen}
         isFullscreen={isFullscreen}
+        isDrawBarVisible={isDrawBarVisible}
+        drawingCount={drawings.drawings.length}
         activeIndicatorsCount={activeIndicatorsCount}
+        paneControls={
+          <ChartPaneControlsBar
+            paneCount={paneCount}
+            paneOscillators={paneOscillatorSelections}
+            onChangePaneCount={handleChangePaneCount}
+            onChangePaneOscillator={handleChangePaneOscillator}
+          />
+        }
         onSelectSymbol={handleSelectSymbol}
         onSelectTimeframe={handleSelectTimeframe}
         onRefresh={() => loadData()}
@@ -503,40 +511,49 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         onOpenStudio={() => setIsStudioOpen(true)}
         onToggleVisionSync={handleToggleVisionSync}
         onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+        onToggleDrawBar={() => setShowDrawBar((v) => !v)}
       />
-      <ChartPaneControlsBar
-        paneCount={paneCount}
-        paneOscillators={paneOscillatorSelections}
-        onChangePaneCount={handleChangePaneCount}
-        onChangePaneOscillator={handleChangePaneOscillator}
-      />
-      <DrawingToolbar
-        activeTool={drawings.activeTool}
-        onSelectTool={drawings.handleSelectTool}
-        selectedDrawingId={drawings.selectedDrawingId}
-        draftPointCount={drawings.draftPoints.length}
-        drawingCount={drawings.drawings.length}
-        textDraftLabel={drawings.textDraftLabel}
-        onTextDraftLabelChange={drawings.setTextDraftLabel}
-        onDeleteSelected={() => void drawings.handleDeleteSelected()}
-        onClearAll={() => void drawings.handleClearAll()}
-        busy={drawings.busy}
-      />
+      {isDrawBarVisible && (
+        <DrawingToolbar
+          activeTool={drawings.activeTool}
+          onSelectTool={drawings.handleSelectTool}
+          selectedDrawingId={drawings.selectedDrawingId}
+          draftPointCount={drawings.draftPoints.length}
+          drawingCount={drawings.drawings.length}
+          textDraftLabel={drawings.textDraftLabel}
+          onTextDraftLabelChange={drawings.setTextDraftLabel}
+          onDeleteSelected={() => void drawings.handleDeleteSelected()}
+          onClearAll={() => void drawings.handleClearAll()}
+          busy={drawings.busy}
+        />
+      )}
       {drawings.drawingError && (
         <div
           role="status"
           style={{
-            padding: '6px 12px',
+            padding: '6px 14px',
             fontSize: '11px',
             color: 'var(--color-loss)',
             background: 'var(--color-loss-bg)',
-            borderBottom: '1px solid var(--color-loss)',
+            borderBottom: '1px solid var(--color-loss-border)',
+            flexShrink: 0,
           }}
         >
           Drawing sync error: {drawings.drawingError}
         </div>
       )}
-      <div style={{ width: '100%', position: 'relative', borderRadius: '2px', overflow: 'hidden', background: palette.background }}>
+      <div
+        style={{
+          width: '100%',
+          position: 'relative',
+          overflow: 'hidden',
+          background: palette.background,
+          flex: isFullscreen ? 1 : undefined,
+          minHeight: isFullscreen ? 0 : undefined,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
         {!loading && (source === 'unavailable' || fetchError || candles.length === 0) && (
           <div
             role="alert"
@@ -549,13 +566,23 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               fontSize: '11px',
               fontWeight: 700,
               letterSpacing: '0.04em',
+              flexShrink: 0,
             }}
           >
             UNAVAILABLE — {fetchError ?? `No verified market candles for ${symbol} (${timeframe}).`}
           </div>
         )}
         <ChartHud activeHud={activeHud} symbol={symbol} timeframe={timeframe} palette={palette} isLight={isLight} />
-        <div ref={setChartContainerEl} style={{ width: '100%', height: `${totalChartHeight}px`, position: 'relative' }} />
+        <div
+          ref={setChartContainerEl}
+          style={{
+            width: '100%',
+            height: isFullscreen ? '100%' : `${normalChartHeight}px`,
+            flex: isFullscreen ? 1 : undefined,
+            minHeight: isFullscreen ? '320px' : undefined,
+            position: 'relative',
+          }}
+        />
       </div>
       <ChartStatusBar
         symbol={symbol}

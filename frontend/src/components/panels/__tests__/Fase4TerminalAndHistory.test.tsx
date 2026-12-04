@@ -305,7 +305,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
 
     // Reopen modify -> close button & error paths
     fireEvent.click(screen.getAllByRole('button', { name: /MODIFY/i })[0]);
-    fireEvent.click(screen.getByRole('button', { name: 'CLOSE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getAllByRole('button', { name: /MODIFY/i })[0]);
     fireEvent.click(screen.getByRole('button', { name: /SAVE & RE-VALIDATE/i }));
     expect(await screen.findByText('Modify failed')).toBeInTheDocument();
@@ -324,7 +324,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
     expect(await screen.findByText('Failed to cancel pending order.')).toBeInTheDocument();
 
     // Click enabled REFRESH before loading={true} test
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh pending orders' }));
     expect(onRefresh).toHaveBeenCalled();
 
     // Cancel with fallback message + modify with empty inputs / null fields + loading state
@@ -353,7 +353,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
         ]}
       />
     );
-    expect(screen.getByRole('button', { name: /LOADING/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Refreshing pending orders' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /MODIFY/i }));
     fireEvent.change(screen.getByLabelText('Modify Trigger Price'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: /SAVE & RE-VALIDATE/i }));
@@ -367,10 +367,10 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
       overview: { trading_paused: true, is_live: true, daily_pnl_pct: -2.8 } as never,
       riskState: { max_positions: 3, max_daily_drawdown_pct: 3.0, total_open_risk_pct: 1.5 } as never,
     });
-    const { rerender: rerenderStrip } = render(<RiskStatusStrip pendingCount={2} />);
+    const { container: stripContainer, rerender: rerenderStrip } = render(<RiskStatusStrip pendingCount={2} />);
     expect(screen.getByText('HALTED')).toBeInTheDocument();
     expect(screen.getAllByText('LIVE').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('1 Open + 2 Pending / 3 Max')).toBeInTheDocument();
+    expect(screen.getByText(/1 Open \+ 2 Pending/)).toBeInTheDocument();
 
     useDashboardStore.setState({ overview: { is_paper: false } as never });
     rerenderStrip(<RiskStatusStrip pendingCount={0} />);
@@ -379,6 +379,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
     useDashboardStore.setState({ overview: null, riskState: null, positions: [] });
     rerenderStrip(<RiskStatusStrip pendingCount={0} />);
     expect(screen.getByText('ARMED')).toBeInTheDocument();
+    expect(stripContainer.textContent).not.toContain('PAPER');
   });
 
   it('TerminalWorkspace switches ledger tabs, executes onOrderSuccess, and handles pending/audit failures gracefully', async () => {
@@ -420,7 +421,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
       vi.advanceTimersByTime(400);
       await Promise.resolve();
     });
-    expect(screen.getByText('PENDING ORDERS (1)')).toBeInTheDocument();
+    expect(screen.getByText('Pending Orders (1)')).toBeInTheDocument();
     expect(screen.getByTestId('mock-candlestick')).toBeInTheDocument();
     expect(screen.getByTestId('mock-positions-table')).toBeInTheDocument();
 
@@ -430,19 +431,19 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
       await Promise.resolve();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /PENDING ORDERS \(0\)/i }));
-    expect(screen.getByText('ACTIVE PENDING LIMIT / STOP ORDERS (0)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Pending Orders \(0\)/i }));
+    expect(screen.getByText('Active Pending Limit / Stop Orders')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh pending orders' }));
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /ORDER AUDIT LOG \(0\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Order Audit Log \(0\)/i }));
     expect(screen.getByTestId('mock-audit-card')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'ACTIVE POSITIONS' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Active Positions' }));
     expect(screen.getByTestId('mock-positions-table')).toBeInTheDocument();
     rerender(<TerminalWorkspace />);
     vi.useRealTimers();

@@ -43,6 +43,15 @@ export function formatPrice(p: number | undefined | null, sym: string): string {
   return p.toFixed(5);
 }
 
+export function getSymbolPriceFormat(sym: string): { type: 'price'; precision: number; minMove: number } {
+  const upper = sym.toUpperCase();
+  if (upper.includes('JPY')) return { type: 'price', precision: 3, minMove: 0.001 };
+  if (/XAU|XAG|BTC|ETH|XTI|XBR|US30|US500|NAS|SPX|DE30|JP225/.test(upper)) {
+    return { type: 'price', precision: 2, minMove: 0.01 };
+  }
+  return { type: 'price', precision: 5, minMove: 0.00001 };
+}
+
 export function computeVisibleVolumeProfile(candles: ClientCandle[]): { poc: number; vah: number; val: number } | null {
   if (!candles || candles.length < 5) return null;
   let minLow = Infinity;

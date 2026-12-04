@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { TypewriterButton } from './TypewriterButton';
 import { AUTH_TOKEN_CHANGED_EVENT, api, getStoredToken } from '../../lib/api';
 import { sounds } from '../../lib/soundEffects';
 import { useDashboardStore } from '../../store/dashboardStore';
@@ -21,6 +20,28 @@ export interface OrderTicketFormProps {
 
 const POPULAR_SYMBOLS = ['EURUSD', 'GBPUSD', 'USDJPY', 'XAUUSD', 'US30', 'NAS100', 'BTCUSD'];
 const LOT_PRESETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0];
+
+const fieldLabelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: '11px',
+  fontWeight: 500,
+  fontFamily: 'var(--font-sans)',
+  color: 'var(--color-ink-muted)',
+  marginBottom: '4px',
+};
+
+const fieldInputStyle: React.CSSProperties = {
+  width: '100%',
+  height: '30px',
+  padding: '0 9px',
+  background: 'var(--color-well)',
+  border: '1px solid var(--color-rule-soft)',
+  color: 'var(--color-ink)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: '12px',
+  borderRadius: '8px',
+  boxSizing: 'border-box',
+};
 
 function resolveNormalizedOrderType(
   executionMode: OrderExecutionMode,
@@ -78,6 +99,7 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
     window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, onTokenChanged);
     return () => window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, onTokenChanged);
   }, []);
+
   const normalizedOrderType = useMemo(
     () => resolveNormalizedOrderType(executionMode, direction),
     [executionMode, direction]
@@ -258,12 +280,12 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
     }
   };
 
+  const isSubmitDisabled = submitting || previewing || !canSubmit;
+
   return (
-    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
       <div>
-        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '5px' }}>
-          SYMBOL / INSTRUMENT
-        </label>
+        <label style={fieldLabelStyle}>Symbol</label>
         <input
           type="text"
           value={symbol}
@@ -272,19 +294,18 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
             setSymbol(val);
             onSelectSymbol?.(val);
           }}
-          style={{
-            width: '100%',
-            padding: '7px 10px',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-ink)',
-            fontFamily: 'var(--font-precision)',
-            fontSize: '13px',
-            borderRadius: '2px',
-          }}
+          style={{ ...fieldInputStyle, fontWeight: 700 }}
           required
         />
-        <div style={{ display: 'flex', gap: '4px', marginTop: '6px', flexWrap: 'wrap' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: '4px',
+            marginTop: '5px',
+            overflowX: 'auto',
+            scrollbarWidth: 'none',
+          }}
+        >
           {POPULAR_SYMBOLS.map((s) => (
             <button
               key={s}
@@ -294,14 +315,14 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
                 onSelectSymbol?.(s);
                 sounds.playClick('typewriter');
               }}
+              className={`ws-chip ${symbol === s ? 'ws-chip--active' : ''}`}
               style={{
-                padding: '2px 7px',
-                fontSize: '11px',
-                borderRadius: '2px',
-                border: `1px solid ${symbol === s ? 'var(--color-profit)' : 'var(--color-rule)'}`,
-                background: symbol === s ? 'var(--color-profit-bg)' : 'var(--color-paper-sunken)',
-                color: symbol === s ? 'var(--color-profit)' : 'var(--color-ink-soft)',
-                cursor: 'pointer',
+                height: '22px',
+                minHeight: '22px',
+                padding: '0 7px',
+                fontSize: '10.5px',
+                fontFamily: 'var(--font-mono)',
+                flexShrink: 0,
               }}
             >
               {s}
@@ -310,12 +331,10 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
         <div>
-          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '5px' }}>
-            DIRECTION
-          </label>
-          <div style={{ display: 'flex', gap: '6px' }}>
+          <label style={fieldLabelStyle}>Side</label>
+          <div style={{ display: 'flex', gap: '5px' }}>
             <button
               type="button"
               onClick={() => {
@@ -324,13 +343,15 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
               }}
               style={{
                 flex: 1,
-                padding: '9px',
-                borderRadius: '2px',
+                height: '32px',
+                borderRadius: '8px',
+                fontSize: '12px',
                 fontWeight: 700,
+                fontFamily: 'var(--font-sans)',
                 cursor: 'pointer',
-                border: `1px solid ${direction === 'BUY' ? 'var(--color-profit)' : 'var(--color-border)'}`,
-                background: direction === 'BUY' ? 'var(--color-profit-bg)' : 'var(--color-paper-sunken)',
-                color: direction === 'BUY' ? 'var(--color-profit)' : 'var(--color-ink-muted)',
+                border: `1px solid ${direction === 'BUY' ? 'var(--color-gain-border)' : 'var(--color-rule-soft)'}`,
+                background: direction === 'BUY' ? 'var(--color-gain-bg)' : 'var(--color-well)',
+                color: direction === 'BUY' ? 'var(--color-gain)' : 'var(--color-ink-muted)',
               }}
             >
               BUY
@@ -343,12 +364,14 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
               }}
               style={{
                 flex: 1,
-                padding: '9px',
-                borderRadius: '2px',
+                height: '32px',
+                borderRadius: '8px',
+                fontSize: '12px',
                 fontWeight: 700,
+                fontFamily: 'var(--font-sans)',
                 cursor: 'pointer',
-                border: `1px solid ${direction === 'SELL' ? 'var(--color-loss)' : 'var(--color-border)'}`,
-                background: direction === 'SELL' ? 'var(--color-loss-bg)' : 'var(--color-paper-sunken)',
+                border: `1px solid ${direction === 'SELL' ? 'var(--color-loss-border)' : 'var(--color-rule-soft)'}`,
+                background: direction === 'SELL' ? 'var(--color-loss-bg)' : 'var(--color-well)',
                 color: direction === 'SELL' ? 'var(--color-loss)' : 'var(--color-ink-muted)',
               }}
             >
@@ -358,26 +381,16 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '5px' }}>
-            EXECUTION TYPE
-          </label>
+          <label style={fieldLabelStyle}>Order Type</label>
           <select
             aria-label="Order Execution Type"
+            className="ws-select"
             value={executionMode}
             onChange={(e) => {
               setExecutionMode(e.target.value as OrderExecutionMode);
               sounds.playClick('typewriter');
             }}
-            style={{
-              width: '100%',
-              padding: '9px 8px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-ink)',
-              fontFamily: 'var(--font-precision)',
-              fontSize: '12px',
-              borderRadius: '2px',
-            }}
+            style={{ width: '100%', height: '32px', fontSize: '12px' }}
           >
             <option value="market">Market (Instant)</option>
             <option value="limit">{direction === 'BUY' ? 'Buy Limit' : 'Sell Limit'}</option>
@@ -387,9 +400,7 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
       </div>
 
       <div>
-        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '5px' }}>
-          LOT VOLUME
-        </label>
+        <label style={fieldLabelStyle}>Lot Volume</label>
         <input
           type="number"
           step="0.01"
@@ -397,19 +408,10 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
           max="50"
           value={volume}
           onChange={(e) => setVolume(Math.max(0.01, Number(e.target.value) || 0.01))}
-          style={{
-            width: '100%',
-            padding: '7px 10px',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-ink)',
-            fontFamily: 'var(--font-precision)',
-            fontSize: '13px',
-            borderRadius: '2px',
-          }}
+          style={fieldInputStyle}
           required
         />
-        <div style={{ display: 'flex', gap: '4px', marginTop: '6px' }}>
+        <div style={{ display: 'flex', gap: '4px', marginTop: '5px' }}>
           {LOT_PRESETS.map((v) => (
             <button
               key={v}
@@ -418,15 +420,15 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
                 setVolume(v);
                 sounds.playClick('typewriter');
               }}
+              className={`ws-chip ${volume === v ? 'ws-chip--active' : ''}`}
               style={{
                 flex: 1,
-                padding: '3px',
-                fontSize: '11px',
-                borderRadius: '2px',
-                border: `1px solid ${volume === v ? 'var(--color-profit)' : 'var(--color-rule)'}`,
-                background: volume === v ? 'var(--color-profit-bg)' : 'var(--color-paper-sunken)',
-                color: volume === v ? 'var(--color-profit)' : 'var(--color-ink-soft)',
-                cursor: 'pointer',
+                height: '22px',
+                minHeight: '22px',
+                padding: '0 4px',
+                fontSize: '10.5px',
+                fontFamily: 'var(--font-mono)',
+                textAlign: 'center',
               }}
             >
               {v}
@@ -435,49 +437,29 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
         <div>
-          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>
-            {isMarket ? 'ENTRY PRICE' : 'TRIGGER PRICE'}
-          </label>
+          <label style={fieldLabelStyle}>{isMarket ? 'Entry' : 'Trigger'}</label>
           <input
             type="number"
             step="0.00001"
             placeholder={isMarket ? 'Market' : 'Required Trigger'}
             value={price}
             onChange={(e) => setPrice(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '7px 8px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-ink)',
-              fontSize: '12px',
-              borderRadius: '2px',
-            }}
+            style={{ ...fieldInputStyle, padding: '0 7px', fontSize: '11.5px' }}
           />
         </div>
         <div>
-          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>
-            STOP LOSS (SL)
-          </label>
+          <label style={fieldLabelStyle}>Stop Loss</label>
           <input
             type="number"
             step="0.00001"
             placeholder="Optional SL"
             value={sl}
             onChange={(e) => setSl(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '7px 8px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-loss)',
-              fontSize: '12px',
-              borderRadius: '2px',
-            }}
+            style={{ ...fieldInputStyle, padding: '0 7px', fontSize: '11.5px', color: 'var(--color-loss)' }}
           />
-          <div style={{ display: 'flex', gap: '3px', marginTop: '4px' }}>
+          <div style={{ display: 'flex', gap: '2px', marginTop: '4px' }}>
             {[15, 20, 25, 40].map((pips) => (
               <button
                 key={pips}
@@ -485,11 +467,15 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
                 onClick={() => applyPipOffset('sl', pips)}
                 style={{
                   flex: 1,
-                  padding: '2px 0',
-                  fontSize: '11px',
-                  borderRadius: '2px',
-                  border: '1px solid var(--color-rule)',
-                  background: 'var(--color-paper-sunken)',
+                  height: '20px',
+                  minHeight: '20px',
+                  minWidth: '20px',
+                  padding: 0,
+                  fontSize: '10px',
+                  fontFamily: 'var(--font-mono)',
+                  borderRadius: '5px',
+                  border: '1px solid var(--color-rule-soft)',
+                  background: 'var(--color-well)',
                   color: 'var(--color-ink-muted)',
                   cursor: 'pointer',
                 }}
@@ -500,26 +486,16 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
           </div>
         </div>
         <div>
-          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>
-            TAKE PROFIT (TP)
-          </label>
+          <label style={fieldLabelStyle}>Take Profit</label>
           <input
             type="number"
             step="0.00001"
             placeholder="Optional TP"
             value={tp}
             onChange={(e) => setTp(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '7px 8px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-profit)',
-              fontSize: '12px',
-              borderRadius: '2px',
-            }}
+            style={{ ...fieldInputStyle, padding: '0 7px', fontSize: '11.5px', color: 'var(--color-gain)' }}
           />
-          <div style={{ display: 'flex', gap: '3px', marginTop: '4px' }}>
+          <div style={{ display: 'flex', gap: '2px', marginTop: '4px' }}>
             {[40, 60, 80, 120].map((pips) => (
               <button
                 key={pips}
@@ -527,11 +503,15 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
                 onClick={() => applyPipOffset('tp', pips)}
                 style={{
                   flex: 1,
-                  padding: '2px 0',
-                  fontSize: '11px',
-                  borderRadius: '2px',
-                  border: '1px solid var(--color-rule)',
-                  background: 'var(--color-paper-sunken)',
+                  height: '20px',
+                  minHeight: '20px',
+                  minWidth: '20px',
+                  padding: 0,
+                  fontSize: '10px',
+                  fontFamily: 'var(--font-mono)',
+                  borderRadius: '5px',
+                  border: '1px solid var(--color-rule-soft)',
+                  background: 'var(--color-well)',
                   color: 'var(--color-ink-muted)',
                   cursor: 'pointer',
                 }}
@@ -545,108 +525,100 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
 
       {!isMarket && (
         <div>
-          <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>
-            GTD EXPIRATION (UTC, OPTIONAL)
-          </label>
+          <label style={fieldLabelStyle}>GTD Expiration (UTC, Optional)</label>
           <input
             type="datetime-local"
             aria-label="GTD Expiration UTC"
             value={expirationUtc}
             onChange={(e) => setExpirationUtc(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '6px 10px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-ink)',
-              fontSize: '12px',
-              borderRadius: '2px',
-            }}
+            style={fieldInputStyle}
           />
         </div>
       )}
 
       <div>
-        <label style={{ display: 'block', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>
-          COMMENT
-        </label>
+        <label style={fieldLabelStyle}>Comment</label>
         <input
           type="text"
           value={comment}
           onChange={(e) => setComment(e.target.value)}
-          style={{
-            width: '100%',
-            padding: '7px 10px',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-ink)',
-            fontSize: '12px',
-            borderRadius: '2px',
-          }}
+          style={{ ...fieldInputStyle, fontFamily: 'var(--font-sans)' }}
         />
       </div>
 
       <div
+        className="ws-mini-card"
         style={{
-          padding: '10px',
-          borderRadius: '2px',
-          background: 'var(--color-paper-sunken)',
-          border: `1px solid ${
-            preview
-              ? preview.risk_gate_allowed
-                ? 'var(--color-profit)'
-                : 'var(--color-loss)'
-              : 'var(--color-rule)'
-          }`,
+          padding: '9px 11px',
+          borderColor: preview
+            ? preview.risk_gate_allowed
+              ? 'var(--color-gain-border)'
+              : 'var(--color-loss-border)'
+            : undefined,
+          background: preview
+            ? preview.risk_gate_allowed
+              ? 'var(--color-gain-bg)'
+              : 'var(--color-loss-bg)'
+            : 'var(--color-well)',
           fontSize: '11px',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-          <span style={{ color: 'var(--color-ink-muted)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+          <span style={{ color: 'var(--color-ink-muted)', fontWeight: 600, fontFamily: 'var(--font-mono)', fontSize: '10.5px' }}>
             RISKGATE ({normalizedOrderType.toUpperCase()})
           </span>
           {previewing ? (
-            <span style={{ color: 'var(--color-brass)' }}>Evaluating...</span>
+            <span className="ws-pill ws-pill--warn">Evaluating...</span>
           ) : preview ? (
             preview.risk_gate_allowed ? (
-              <span style={{ color: 'var(--color-profit)', fontWeight: 700 }}>APPROVED (READY)</span>
+              <span className="ws-pill ws-pill--gain">APPROVED (READY)</span>
             ) : (
-              <span style={{ color: 'var(--color-loss)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <ShieldAlert size={12} /> BLOCKED
+              <span className="ws-pill ws-pill--loss">
+                <ShieldAlert size={11} /> BLOCKED
               </span>
             )
           ) : previewAuthBlocked ? (
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('monika:auth-error'))}
+              className="ws-btn-subtle"
               style={{
-                background: 'transparent',
-                border: '1px solid var(--color-brass)',
-                color: 'var(--color-brass)',
-                padding: '1px 6px',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                borderRadius: '2px',
+                borderColor: 'var(--color-warn-border)',
+                color: 'var(--color-warn)',
+                background: 'var(--color-warn-bg)',
+                fontSize: '10.5px',
+                fontWeight: 600,
+                padding: '2px 8px',
+                minHeight: '22px',
               }}
             >
               UNLOCK ORDER DESK
             </button>
           ) : (
-            <span style={{ color: 'var(--color-ink-muted)' }}>
+            <span style={{ color: 'var(--color-ink-muted)', fontSize: '11px' }}>
               {!isMarket && !price.trim() ? 'Enter trigger price for preview' : 'Waiting input...'}
             </span>
           )}
         </div>
         {preview && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', color: 'var(--color-ink)' }}>
+          <div
+            className="tabular-nums"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr',
+              gap: '6px',
+              marginTop: '6px',
+              color: 'var(--color-ink)',
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
             <div>Risk: <b>${preview.estimated_risk_usd?.toFixed(2) ?? '0.00'}</b></div>
             <div>Reward: <b>${preview.estimated_reward_usd?.toFixed(2) ?? '0.00'}</b></div>
             <div>RR: <b>{preview.rr_ratio ? `${preview.rr_ratio}:1` : 'N/A'}</b></div>
           </div>
         )}
         {preview && !preview.risk_gate_allowed && preview.risk_gate_reason && (
-          <div style={{ marginTop: '6px', color: 'var(--color-loss)', fontSize: '11px' }}>
+          <div style={{ marginTop: '5px', color: 'var(--color-loss)', fontSize: '11px' }}>
             Reason: {preview.risk_gate_reason}
           </div>
         )}
@@ -655,56 +627,75 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
       {error && (
         <div
           style={{
-            padding: '8px 10px',
+            padding: '7px 10px',
             background: 'var(--color-loss-bg)',
-            border: '1px solid var(--color-loss)',
-            borderRadius: '2px',
+            border: '1px solid var(--color-loss-border)',
+            borderRadius: '8px',
             color: 'var(--color-loss)',
-            fontSize: '12px',
+            fontSize: '11.5px',
             display: 'flex',
             alignItems: 'center',
             gap: '6px',
           }}
         >
-          <AlertCircle size={14} /> {error}
+          <AlertCircle size={13} style={{ flexShrink: 0 }} /> {error}
         </div>
       )}
 
       {successMsg && (
         <div
           style={{
-            padding: '8px 10px',
-            background: 'var(--color-profit-bg)',
-            border: '1px solid var(--color-profit)',
-            borderRadius: '2px',
-            color: 'var(--color-profit)',
-            fontSize: '12px',
+            padding: '7px 10px',
+            background: 'var(--color-gain-bg)',
+            border: '1px solid var(--color-gain-border)',
+            borderRadius: '8px',
+            color: 'var(--color-gain)',
+            fontSize: '11.5px',
             display: 'flex',
             alignItems: 'center',
             gap: '6px',
           }}
         >
-          <CheckCircle2 size={14} /> {successMsg}
+          <CheckCircle2 size={13} style={{ flexShrink: 0 }} /> {successMsg}
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '4px' }}>
+      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '2px' }}>
         {onCancel && (
-          <TypewriterButton type="button" variant="secondary" onClick={onCancel} disabled={submitting}>
+          <button
+            type="button"
+            className="ws-btn-subtle"
+            style={{ height: '34px', padding: '0 14px', borderRadius: '8px' }}
+            onClick={onCancel}
+            disabled={submitting}
+          >
             CANCEL
-          </TypewriterButton>
+          </button>
         )}
-        <TypewriterButton
+        <button
           type="submit"
-          variant={direction === 'BUY' ? 'primary' : 'danger'}
-          disabled={submitting || previewing || !canSubmit}
+          disabled={isSubmitDisabled}
+          style={{
+            flex: onCancel ? undefined : 1,
+            height: '34px',
+            padding: '0 16px',
+            borderRadius: '8px',
+            border: 'none',
+            background: direction === 'BUY' ? 'var(--color-gain)' : 'var(--color-loss)',
+            color: '#ffffff',
+            fontFamily: 'var(--font-sans)',
+            fontSize: '12px',
+            fontWeight: 600,
+            cursor: isSubmitDisabled ? 'not-allowed' : 'pointer',
+            opacity: isSubmitDisabled ? 0.45 : 1,
+          }}
         >
           {submitting
             ? 'EXECUTING...'
             : isMarket
               ? `SUBMIT ${direction} ${volume} LOTS`
               : `SUBMIT ${direction} ${executionMode.toUpperCase()} ${volume} LOTS`}
-        </TypewriterButton>
+        </button>
       </div>
     </form>
   );

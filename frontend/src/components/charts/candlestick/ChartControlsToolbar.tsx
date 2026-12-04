@@ -1,12 +1,11 @@
 // ==============================================================================
 // File: src/components/charts/candlestick/ChartControlsToolbar.tsx
-// Description: Multi-Pane financial chart workstation controls toolbar:
-// Symbol selector, live quote/spread, timeframe selector, 1-click presets,
-// Indicator Studio trigger, AI Vision Sync, and Fullscreen toggle.
+// Description: Compact 2-row chart workstation toolbar:
+// Row 1: Symbol dropdown, live quote/spread/source, timeframes, refresh, fullscreen.
+// Row 2: Preset dropdown, Indicator Studio, Vision Sync, scope pill, pane controls, draw toggle.
 // ==============================================================================
 
 import React from 'react';
-import { Badge } from '../../ui/Badge';
 import {
   RefreshCw,
   Maximize2,
@@ -15,6 +14,7 @@ import {
   SlidersHorizontal,
   Pin,
   Globe,
+  Pencil,
 } from 'lucide-react';
 import { formatPrice, PRESET_BUTTONS, TIMEFRAMES } from './chartUtils';
 import type { ChartPresetId, ChartWorkspaceConfig } from '../../../types/ui';
@@ -31,7 +31,10 @@ interface ChartControlsToolbarProps {
   isSymbolPinned: boolean;
   isStudioOpen: boolean;
   isFullscreen: boolean;
+  isDrawBarVisible: boolean;
+  drawingCount: number;
   activeIndicatorsCount: { total: number };
+  paneControls: React.ReactNode;
   onSelectSymbol: (s: string) => void;
   onSelectTimeframe: (tf: string) => void;
   onRefresh: () => void;
@@ -39,6 +42,7 @@ interface ChartControlsToolbarProps {
   onOpenStudio: () => void;
   onToggleVisionSync: () => void;
   onToggleFullscreen: () => void;
+  onToggleDrawBar: () => void;
 }
 
 export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
@@ -53,7 +57,10 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
   isSymbolPinned,
   isStudioOpen,
   isFullscreen,
+  isDrawBarVisible,
+  drawingCount,
   activeIndicatorsCount,
+  paneControls,
   onSelectSymbol,
   onSelectTimeframe,
   onRefresh,
@@ -61,76 +68,70 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
   onOpenStudio,
   onToggleVisionSync,
   onToggleFullscreen,
+  onToggleDrawBar,
 }) => {
-  const getSourceBadge = (src: string) => {
+  const renderSourcePill = (src: string) => {
     switch (src) {
       case 'mt5':
       case 'live_broker':
-        return <Badge variant="profit" size="sm">MT5 LIVE</Badge>;
+        return (
+          <span className="ws-pill ws-pill--gain">
+            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--color-gain)' }} />
+            MT5 LIVE
+          </span>
+        );
       case 'database':
-        return <Badge variant="neutral" size="sm">DB HISTORICAL</Badge>;
+        return <span className="ws-pill">DB HISTORICAL</span>;
       case 'synthetic_preview':
-        return <Badge variant="warn" size="sm">SYNTHETIC PREVIEW</Badge>;
+        return <span className="ws-pill ws-pill--warn">SYNTHETIC PREVIEW</span>;
       case 'unavailable':
       default:
-        return <Badge variant="loss" size="sm">UNAVAILABLE</Badge>;
+        return <span className="ws-pill ws-pill--loss">UNAVAILABLE</span>;
     }
   };
 
   return (
-    <>
-      {/* ==================================================================== */}
-      {/* Row 1: Symbol Pills, Live Quote, Timeframe, Refresh                  */}
-      {/* ==================================================================== */}
+    <div style={{ flexShrink: 0 }}>
+      {/* Row 1: Symbol selector, live quote/spread/source, timeframes, refresh & expand */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '12px',
-          borderBottom: '1px solid var(--color-border)',
-          paddingBottom: '12px',
+          gap: '8px',
+          padding: '9px 14px',
+          borderBottom: '1px solid var(--color-rule-soft)',
+          background: 'var(--color-canvas)',
         }}
       >
-        {/* Symbol Pills & Live Quote */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-            {displaySymbols.map((s) => {
-              const isSelected = symbol.toUpperCase() === s;
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => onSelectSymbol(s)}
-                  className="touch-target-expand"
-                  style={{
-                    padding: '4px 8px',
-                    minHeight: '24px',
-                    borderRadius: '2px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    fontFamily: 'var(--font-mono)',
-                    border: `1px solid ${isSelected ? 'var(--color-ink)' : 'var(--color-border)'}`,
-                    background: isSelected ? 'var(--color-ink)' : 'transparent',
-                    color: isSelected ? 'var(--color-surface)' : 'var(--color-ink-muted)',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                  }}
-                >
-                  {s}
-                </button>
-              );
-            })}
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <select
+            aria-label="Chart Symbol"
+            className="ws-select"
+            value={symbol.toUpperCase()}
+            onChange={(e) => onSelectSymbol(e.target.value)}
+            style={{
+              height: '28px',
+              padding: '0 8px',
+              fontFamily: 'var(--font-mono)',
+              fontWeight: 700,
+              fontSize: '12px',
+            }}
+          >
+            {displaySymbols.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
 
           {lastPrice !== null && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
               <span
                 className="tabular-nums"
                 style={{
-                  fontSize: '17px',
+                  fontSize: '16px',
                   fontWeight: 700,
                   fontFamily: 'var(--font-mono)',
                   color: 'var(--color-ink)',
@@ -139,26 +140,17 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                 {formatPrice(lastPrice, symbol)}
               </span>
               {spreadPips !== null && (
-                <Badge variant="neutral" size="sm">
-                  SPREAD: {spreadPips.toFixed(1)} P
-                </Badge>
+                <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+                  SPREAD {spreadPips.toFixed(1)}p
+                </span>
               )}
-              {getSourceBadge(source)}
+              {renderSourcePill(source)}
             </div>
           )}
         </div>
 
-        {/* Timeframes & Refresh */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div
-            style={{
-              display: 'flex',
-              gap: '2px',
-              background: 'var(--color-surface-well)',
-              padding: '2px',
-              borderRadius: '2px',
-            }}
-          >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <div className="ws-seg-group" style={{ padding: '2px' }}>
             {TIMEFRAMES.map((tf) => {
               const isTfSelected = timeframe === tf;
               return (
@@ -167,21 +159,12 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                   type="button"
                   aria-label={`Select ${tf} timeframe`}
                   onClick={() => onSelectTimeframe(tf)}
-                  className="touch-target-expand"
+                  className={`ws-seg-btn ${isTfSelected ? 'ws-seg-btn--active' : ''}`}
                   style={{
-                    padding: '4px 8px',
-                    minHeight: '24px',
+                    height: '24px',
+                    padding: '0 7px',
                     fontSize: '11px',
-                    fontWeight: 700,
                     fontFamily: 'var(--font-mono)',
-                    borderRadius: '2px',
-                    border: 'none',
-                    background: isTfSelected ? 'var(--color-surface)' : 'transparent',
-                    color: isTfSelected ? 'var(--color-ink)' : 'var(--color-ink-muted)',
-                    cursor: 'pointer',
-                    borderBottom: isTfSelected ? '2px solid var(--color-ink)' : 'none',
-                    display: 'inline-flex',
-                    alignItems: 'center',
                   }}
                 >
                   {tf}
@@ -194,30 +177,36 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="touch-target-expand"
-            style={{
-              padding: '4px 6px',
-              minHeight: '24px',
-              minWidth: '24px',
-              borderRadius: '2px',
-              border: '1px solid var(--color-border)',
-              background: 'transparent',
-              color: 'var(--color-ink-muted)',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+            className="ws-icon-btn"
+            style={{ width: '28px', height: '28px', minWidth: '28px', minHeight: '28px' }}
+            aria-label="Refresh Market Candles & Telemetry"
             title="Refresh Market Candles & Telemetry"
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
           </button>
+
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="ws-icon-btn"
+            style={{
+              width: '28px',
+              height: '28px',
+              minWidth: '28px',
+              minHeight: '28px',
+              background: isFullscreen ? 'var(--color-ink)' : undefined,
+              color: isFullscreen ? 'var(--color-on-inverted)' : undefined,
+              borderColor: isFullscreen ? 'var(--color-ink)' : undefined,
+            }}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen Workstation'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen Workstation'}
+          >
+            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          </button>
         </div>
       </div>
 
-      {/* ==================================================================== */}
-      {/* Row 2: Workstation Controls (Presets, Studio, Vision Sync, Fullscreen)*/}
-      {/* ==================================================================== */}
+      {/* Row 2: Preset selector, Indicator Studio, Vision Sync, Scope pill, Panes & Draw toggle */}
       <div
         style={{
           display: 'flex',
@@ -225,159 +214,112 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '8px',
-          borderBottom: '1px solid var(--color-border)',
-          paddingBottom: '10px',
+          padding: '6px 14px',
+          borderBottom: '1px solid var(--color-rule-soft)',
+          background: 'var(--color-well)',
         }}
       >
-        {/* Preset Pills */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 700, marginRight: '4px' }}>
-            PRESET:
-          </span>
-          {PRESET_BUTTONS.map((p) => {
-            const isSelected = activeConfig.preset_id === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onApplyPreset(p.id)}
-                className="touch-target-expand"
-                style={{
-                  padding: '3px 8px',
-                  minHeight: '24px',
-                  fontSize: '11px',
-                  fontWeight: isSelected ? 700 : 500,
-                  fontFamily: 'var(--font-mono)',
-                  borderRadius: '2px',
-                  border: `1px solid ${isSelected ? 'var(--color-ink)' : 'var(--color-border)'}`,
-                  background: isSelected ? 'var(--color-ink)' : 'transparent',
-                  color: isSelected ? 'var(--color-surface)' : 'var(--color-ink-muted)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                }}
-                title={`Apply ${p.label} Preset`}
-              >
-                {p.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Studio Popover Toggle, Pin Scope, Vision Sync & Fullscreen */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-          {/* Pin Scope Badge */}
-          <div
+          <select
+            aria-label="Chart Preset"
+            className="ws-select"
+            value={activeConfig.preset_id}
+            onChange={(e) => onApplyPreset(e.target.value as ChartPresetId)}
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              padding: '3px 6px',
-              minHeight: '24px',
-              fontSize: '11px',
-              fontWeight: 600,
-              fontFamily: 'var(--font-mono)',
-              borderRadius: '2px',
-              border: '1px solid var(--color-border)',
-              color: isSymbolPinned ? 'var(--color-warning)' : 'var(--color-ink-muted)',
-              background: isSymbolPinned ? 'var(--color-warning-soft)' : 'transparent',
+              height: '26px',
+              padding: '0 8px',
+              fontSize: '11.5px',
+              background: 'var(--color-canvas)',
             }}
-            title={isSymbolPinned ? `This asset has a custom pinned configuration` : `Using global workspace defaults`}
           >
-            {isSymbolPinned ? <Pin size={10} /> : <Globe size={10} />}
-            <span>{isSymbolPinned ? `PINNED (${symbol})` : 'GLOBAL'}</span>
-          </div>
+            <option value="custom" disabled>
+              Custom Preset
+            </option>
+            {PRESET_BUTTONS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
 
-          {/* Indicator Studio Button */}
           <button
             type="button"
             onClick={onOpenStudio}
-            className="touch-target-expand"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '3px 8px',
-              minHeight: '24px',
-              fontSize: '11px',
-              fontWeight: 700,
-              fontFamily: 'var(--font-mono)',
-              borderRadius: '2px',
-              border: '1px solid var(--color-ink)',
-              background: isStudioOpen ? 'var(--color-ink)' : 'transparent',
-              color: isStudioOpen ? 'var(--color-surface)' : 'var(--color-ink)',
-              cursor: 'pointer',
-            }}
+            className={`ws-btn-subtle ${isStudioOpen ? 'ws-btn-subtle--active' : ''}`}
             title="Open Indicator Studio"
           >
             <SlidersHorizontal size={12} />
-            <span>INDICATORS</span>
+            <span>Indicators</span>
             <span
               style={{
-                padding: '0 4px',
-                borderRadius: '2px',
-                fontSize: '11px',
-                fontWeight: 800,
-                background: isStudioOpen ? 'var(--color-surface)' : 'var(--color-ink)',
-                color: isStudioOpen ? 'var(--color-ink)' : 'var(--color-surface)',
+                padding: '0 5px',
+                borderRadius: '999px',
+                fontSize: '10.5px',
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                background: isStudioOpen ? 'var(--color-canvas)' : 'var(--color-well)',
+                color: 'var(--color-ink)',
               }}
             >
               {activeIndicatorsCount.total}
             </span>
           </button>
 
-          {/* AI Vision Sync Toggle */}
           <button
             type="button"
             onClick={onToggleVisionSync}
-            className="touch-target-expand"
+            className="ws-btn-subtle"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '3px 8px',
-              minHeight: '24px',
-              fontSize: '11px',
-              fontWeight: 600,
-              fontFamily: 'var(--font-mono)',
-              borderRadius: '2px',
-              border: `1px solid ${activeConfig.vision_sync_enabled ? 'var(--color-profit)' : 'var(--color-border)'}`,
-              background: activeConfig.vision_sync_enabled ? 'var(--color-profit-soft)' : 'transparent',
-              color: activeConfig.vision_sync_enabled ? 'var(--color-profit)' : 'var(--color-ink-muted)',
-              cursor: 'pointer',
+              borderColor: activeConfig.vision_sync_enabled ? 'var(--color-gain-border)' : undefined,
+              background: activeConfig.vision_sync_enabled ? 'var(--color-gain-bg)' : undefined,
+              color: activeConfig.vision_sync_enabled ? 'var(--color-gain)' : 'var(--color-ink-muted)',
             }}
             title="Toggle AI Vision & Quant Telemetry Synchronization"
           >
             <Sparkles size={12} />
-            <span>{activeConfig.vision_sync_enabled ? 'VISION + QUANT SYNC' : 'VISION SYNC OFF'}</span>
+            <span>{activeConfig.vision_sync_enabled ? 'Vision Sync' : 'Vision Off'}</span>
           </button>
 
-          {/* Fullscreen Expand Button */}
+          <span
+            className={`ws-pill ${isSymbolPinned ? 'ws-pill--warn' : ''}`}
+            title={isSymbolPinned ? 'This asset has a custom pinned configuration' : 'Using global workspace defaults'}
+          >
+            {isSymbolPinned ? <Pin size={10} /> : <Globe size={10} />}
+            <span>{isSymbolPinned ? `Pinned (${symbol})` : 'Global'}</span>
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          {paneControls}
+
           <button
             type="button"
-            onClick={onToggleFullscreen}
-            className="touch-target-expand"
-            style={{
-              padding: '4px 8px',
-              minHeight: '24px',
-              borderRadius: '2px',
-              border: '1px solid var(--color-border)',
-              background: isFullscreen ? 'var(--color-ink)' : 'transparent',
-              color: isFullscreen ? 'var(--color-surface)' : 'var(--color-ink-muted)',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              fontSize: '11px',
-              fontFamily: 'var(--font-mono)',
-            }}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen Workstation'}
+            onClick={onToggleDrawBar}
+            aria-label="Toggle Drawing Tools"
+            aria-expanded={isDrawBarVisible}
+            className={`ws-btn-subtle ${isDrawBarVisible ? 'ws-btn-subtle--active' : ''}`}
+            title="Toggle Drawing Tools"
           >
-            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            <span>{isFullscreen ? 'EXIT' : 'EXPAND'}</span>
+            <Pencil size={12} />
+            <span>Draw</span>
+            {drawingCount > 0 && (
+              <span
+                style={{
+                  padding: '0 5px',
+                  borderRadius: '999px',
+                  fontSize: '10.5px',
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 700,
+                  background: 'var(--color-canvas)',
+                  color: 'var(--color-ink)',
+                }}
+              >
+                {drawingCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
-    </>
+    </div>
   );
 };

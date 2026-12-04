@@ -7,6 +7,18 @@ interface OverlaysTabProps {
   commitConfig: (mutator: (prev: ChartWorkspaceConfig) => ChartWorkspaceConfig) => void;
 }
 
+const numInputStyle: React.CSSProperties = {
+  width: '54px',
+  height: '26px',
+  padding: '0 7px',
+  fontSize: '11.5px',
+  fontFamily: 'var(--font-mono)',
+  background: 'var(--color-canvas)',
+  border: '1px solid var(--color-rule-soft)',
+  borderRadius: '7px',
+  color: 'var(--color-ink)',
+};
+
 export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitConfig }) => {
   const togglePeriodChip = (type: 'ema' | 'sma' | 'wma', period: number) => {
     commitConfig((prev) => {
@@ -21,24 +33,24 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div style={{ padding: '12px 14px', background: 'var(--color-well)', border: '1px solid var(--color-rule)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 600, color: 'var(--color-ink)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+          <label className="ws-switch" style={{ fontWeight: 600 }}>
             <input
               type="checkbox"
               checked={activeConfig.overlays.ema.enabled}
               onChange={(e) => commitConfig((p) => { p.overlays.ema.enabled = e.target.checked; return p; })}
-              style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
             />
+            <span className="ws-switch-track" />
             <span>Exponential Moving Averages (EMA)</span>
           </label>
           <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
             {activeConfig.overlays.ema.periods.join(', ') || 'None selected'}
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>Active Periods:</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', paddingLeft: '38px' }}>
+          <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Periods:</span>
           {[9, 20, 21, 50, 100, 200].map((period) => {
             const isChipActive = activeConfig.overlays.ema.periods.includes(period);
             return (
@@ -47,15 +59,14 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
                 type="button"
                 onClick={() => togglePeriodChip('ema', period)}
                 disabled={!activeConfig.overlays.ema.enabled}
+                className={`ws-chip ${isChipActive ? 'ws-chip--active' : ''}`}
                 style={{
-                  padding: '2px 8px',
-                  fontSize: '11px',
+                  height: '22px',
+                  minHeight: '22px',
+                  padding: '0 8px',
                   fontFamily: 'var(--font-mono)',
-                  border: `1px solid ${isChipActive ? 'var(--color-ink)' : 'var(--color-rule)'}`,
-                  background: isChipActive ? 'var(--color-ink)' : 'var(--color-canvas)',
-                  color: isChipActive ? 'var(--color-canvas)' : 'var(--color-ink-secondary)',
+                  opacity: activeConfig.overlays.ema.enabled ? 1 : 0.45,
                   cursor: activeConfig.overlays.ema.enabled ? 'pointer' : 'not-allowed',
-                  opacity: activeConfig.overlays.ema.enabled ? 1 : 0.5,
                 }}
               >
                 {period}
@@ -65,23 +76,23 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
         </div>
       </div>
 
-      <div style={{ padding: '12px 14px', background: 'var(--color-well)', border: '1px solid var(--color-rule)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 600, color: 'var(--color-ink)' }}>
+      <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+          <label className="ws-switch" style={{ fontWeight: 600 }}>
             <input
               type="checkbox"
               checked={activeConfig.overlays.sma.enabled}
               onChange={(e) => commitConfig((p) => { p.overlays.sma.enabled = e.target.checked; return p; })}
-              style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
             />
+            <span className="ws-switch-track" />
             <span>Simple Moving Averages (SMA)</span>
           </label>
           <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
             {activeConfig.overlays.sma.periods.join(', ') || 'None selected'}
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>Active Periods:</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', paddingLeft: '38px' }}>
+          <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Periods:</span>
           {[20, 50, 100, 200].map((period) => {
             const isChipActive = activeConfig.overlays.sma.periods.includes(period);
             return (
@@ -90,15 +101,14 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
                 type="button"
                 onClick={() => togglePeriodChip('sma', period)}
                 disabled={!activeConfig.overlays.sma.enabled}
+                className={`ws-chip ${isChipActive ? 'ws-chip--active' : ''}`}
                 style={{
-                  padding: '2px 8px',
-                  fontSize: '11px',
+                  height: '22px',
+                  minHeight: '22px',
+                  padding: '0 8px',
                   fontFamily: 'var(--font-mono)',
-                  border: `1px solid ${isChipActive ? 'var(--color-ink)' : 'var(--color-rule)'}`,
-                  background: isChipActive ? 'var(--color-ink)' : 'var(--color-canvas)',
-                  color: isChipActive ? 'var(--color-canvas)' : 'var(--color-ink-secondary)',
+                  opacity: activeConfig.overlays.sma.enabled ? 1 : 0.45,
                   cursor: activeConfig.overlays.sma.enabled ? 'pointer' : 'not-allowed',
-                  opacity: activeConfig.overlays.sma.enabled ? 1 : 0.5,
                 }}
               >
                 {period}
@@ -108,30 +118,30 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
         </div>
       </div>
 
-      <div style={{ padding: '12px 14px', background: 'var(--color-well)', border: '1px solid var(--color-rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 600, color: 'var(--color-ink)' }}>
+      <div className="ws-mini-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+        <label className="ws-switch" style={{ fontWeight: 600 }}>
           <input
             type="checkbox"
             checked={activeConfig.overlays.bollinger.enabled}
             onChange={(e) => commitConfig((p) => { p.overlays.bollinger.enabled = e.target.checked; return p; })}
-            style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
           />
+          <span className="ws-switch-track" />
           <span>Bollinger Bands (BB)</span>
         </label>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>Period:</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Period</span>
             <input
               type="number"
               min="5"
               max="200"
               value={activeConfig.overlays.bollinger.period}
               onChange={(e) => commitConfig((p) => { p.overlays.bollinger.period = Number(e.target.value) || 20; return p; })}
-              style={{ width: '50px', padding: '2px 4px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-canvas)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={numInputStyle}
             />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>StdDev:</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>StdDev</span>
             <input
               type="number"
               step="0.1"
@@ -139,40 +149,40 @@ export const OverlaysTab: React.FC<OverlaysTabProps> = ({ activeConfig, commitCo
               max="5"
               value={activeConfig.overlays.bollinger.std_dev}
               onChange={(e) => commitConfig((p) => { p.overlays.bollinger.std_dev = Number(e.target.value) || 2.0; return p; })}
-              style={{ width: '50px', padding: '2px 4px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-canvas)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={numInputStyle}
             />
           </div>
         </div>
       </div>
 
-      <div style={{ padding: '12px 14px', background: 'var(--color-well)', border: '1px solid var(--color-rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 600, color: 'var(--color-ink)' }}>
+      <div className="ws-mini-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+        <label className="ws-switch" style={{ fontWeight: 600 }}>
           <input
             type="checkbox"
             checked={activeConfig.overlays.keltner.enabled}
             onChange={(e) => commitConfig((p) => { p.overlays.keltner.enabled = e.target.checked; return p; })}
-            style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
           />
+          <span className="ws-switch-track" />
           <span>Keltner Channels (KC)</span>
         </label>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>Win:</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Win</span>
             <input
               type="number"
               value={activeConfig.overlays.keltner.window}
               onChange={(e) => commitConfig((p) => { p.overlays.keltner.window = Number(e.target.value) || 20; return p; })}
-              style={{ width: '45px', padding: '2px 4px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-canvas)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={numInputStyle}
             />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>Mult:</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Mult</span>
             <input
               type="number"
               step="0.1"
               value={activeConfig.overlays.keltner.multiplier}
               onChange={(e) => commitConfig((p) => { p.overlays.keltner.multiplier = Number(e.target.value) || 1.5; return p; })}
-              style={{ width: '45px', padding: '2px 4px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--color-canvas)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)' }}
+              style={numInputStyle}
             />
           </div>
         </div>

@@ -30,13 +30,13 @@ const TOOL_BUTTONS: ReadonlyArray<{
   short: string;
   icon: React.ReactNode;
 }> = [
-  { id: 'cursor', label: 'Cursor / Select Drawing', short: 'SEL', icon: <MousePointer size={12} /> },
-  { id: 'trendline', label: 'Trendline (2 clicks)', short: 'TREND', icon: <TrendingUp size={12} /> },
-  { id: 'horizontal', label: 'Horizontal Level (1 click)', short: 'H-LINE', icon: <Minus size={12} /> },
-  { id: 'ray', label: 'Ray (2 clicks)', short: 'RAY', icon: <MoveUpRight size={12} /> },
-  { id: 'rect', label: 'Rectangle Zone (2 clicks)', short: 'RECT', icon: <Square size={12} /> },
-  { id: 'fib', label: 'Fibonacci Retracement (2 clicks)', short: 'FIB', icon: <SlidersHorizontal size={12} /> },
-  { id: 'text', label: 'Text Annotation (1 click)', short: 'TEXT', icon: <Type size={12} /> },
+  { id: 'cursor', label: 'Cursor / Select Drawing', short: 'Select', icon: <MousePointer size={12} /> },
+  { id: 'trendline', label: 'Trendline (2 clicks)', short: 'Trend', icon: <TrendingUp size={12} /> },
+  { id: 'horizontal', label: 'Horizontal Level (1 click)', short: 'H-Line', icon: <Minus size={12} /> },
+  { id: 'ray', label: 'Ray (2 clicks)', short: 'Ray', icon: <MoveUpRight size={12} /> },
+  { id: 'rect', label: 'Rectangle Zone (2 clicks)', short: 'Rect', icon: <Square size={12} /> },
+  { id: 'fib', label: 'Fibonacci Retracement (2 clicks)', short: 'Fib', icon: <SlidersHorizontal size={12} /> },
+  { id: 'text', label: 'Text Annotation (1 click)', short: 'Text', icon: <Type size={12} /> },
 ];
 
 export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
@@ -58,71 +58,58 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
       justifyContent: 'space-between',
       flexWrap: 'wrap',
       gap: '8px',
-      padding: '6px 12px',
-      background: 'var(--color-paper-raised)',
-      borderBottom: '1px solid var(--color-rule)',
-      fontSize: '11px',
-      fontFamily: 'var(--font-precision)',
+      padding: '6px 14px',
+      background: 'var(--color-canvas)',
+      borderBottom: '1px solid var(--color-rule-soft)',
+      flexShrink: 0,
     }}
   >
-    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-      <span style={{ color: 'var(--color-ink-muted)', marginRight: '4px', fontWeight: 700 }}>
-        DRAW:
-      </span>
-      {TOOL_BUTTONS.map((btn) => {
-        const active = activeTool === btn.id;
-        return (
-          <button
-            key={btn.id}
-            type="button"
-            title={btn.label}
-            aria-label={btn.label}
-            aria-pressed={active}
-            onClick={() => onSelectTool(btn.id)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              padding: '4px 8px',
-              borderRadius: '2px',
-              border: `1px solid ${active ? 'var(--color-brass)' : 'var(--color-rule)'}`,
-              background: active ? 'var(--color-ink)' : 'var(--color-surface)',
-              color: active ? 'var(--color-canvas)' : 'var(--color-ink)',
-              cursor: 'pointer',
-              fontSize: '11px',
-              fontWeight: active ? 700 : 500,
-            }}
-          >
-            {btn.icon}
-            <span>{btn.short}</span>
-          </button>
-        );
-      })}
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+      <div className="ws-seg-group" style={{ padding: '2px' }}>
+        {TOOL_BUTTONS.map((btn) => {
+          const active = activeTool === btn.id;
+          return (
+            <button
+              key={btn.id}
+              type="button"
+              title={btn.label}
+              aria-label={btn.label}
+              aria-pressed={active}
+              onClick={() => onSelectTool(btn.id)}
+              className={`ws-seg-btn ${active ? 'ws-seg-btn--active' : ''}`}
+              style={{
+                height: '24px',
+                padding: '0 8px',
+                fontSize: '11px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              {btn.icon}
+              <span>{btn.short}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {activeTool === 'text' && (
-        <input
-          type="text"
-          aria-label="Drawing Note Text"
-          placeholder="Annotation label..."
-          value={textDraftLabel}
-          onChange={(e) => onTextDraftLabelChange(e.target.value)}
-          style={{
-            marginLeft: '4px',
-            padding: '3px 8px',
-            fontSize: '11px',
-            borderRadius: '2px',
-            border: '1px solid var(--color-rule)',
-            background: 'var(--color-surface)',
-            color: 'var(--color-ink)',
-            width: '140px',
-          }}
-        />
+        <div className="ws-input-box" style={{ height: '26px' }}>
+          <input
+            type="text"
+            aria-label="Drawing Note Text"
+            placeholder="Annotation label..."
+            value={textDraftLabel}
+            onChange={(e) => onTextDraftLabelChange(e.target.value)}
+            style={{ width: '130px', fontSize: '11.5px' }}
+          />
+        </div>
       )}
     </div>
 
-    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
       {activeTool !== 'cursor' && (
-        <span style={{ color: 'var(--color-brass)', fontWeight: 700 }}>
+        <span className="ws-pill ws-pill--warn">
           {activeTool === 'horizontal' || activeTool === 'text'
             ? 'Click chart to place'
             : draftPointCount === 0
@@ -130,7 +117,7 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
               : 'Click point 2/2 (Esc cancels)'}
         </span>
       )}
-      <span style={{ color: 'var(--color-ink-muted)' }}>
+      <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
         OBJECTS: {drawingCount}
       </span>
       {selectedDrawingId && (
@@ -139,22 +126,15 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
           disabled={busy}
           onClick={onDeleteSelected}
           aria-label="Delete Selected Drawing"
+          className="ws-btn-subtle"
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
-            padding: '3px 8px',
-            borderRadius: '2px',
-            border: '1px solid var(--color-loss)',
-            background: 'transparent',
+            borderColor: 'var(--color-loss-border)',
             color: 'var(--color-loss)',
-            cursor: busy ? 'not-allowed' : 'pointer',
-            fontSize: '11px',
-            fontWeight: 700,
+            background: 'var(--color-loss-bg)',
           }}
         >
           <Trash2 size={11} />
-          DELETE
+          <span>Delete</span>
         </button>
       )}
       {drawingCount > 0 && (
@@ -163,17 +143,9 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({
           disabled={busy}
           onClick={onClearAll}
           aria-label="Clear All Drawings"
-          style={{
-            padding: '3px 8px',
-            borderRadius: '2px',
-            border: '1px solid var(--color-rule)',
-            background: 'var(--color-surface)',
-            color: 'var(--color-ink-secondary)',
-            cursor: busy ? 'not-allowed' : 'pointer',
-            fontSize: '11px',
-          }}
+          className="ws-btn-subtle"
         >
-          CLEAR ALL
+          Clear All
         </button>
       )}
     </div>

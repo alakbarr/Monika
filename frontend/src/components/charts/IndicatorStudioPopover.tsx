@@ -59,29 +59,30 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
       <button
         type="button"
         onClick={() => setActiveTab(id)}
+        className={`ws-seg-btn ${active ? 'ws-seg-btn--active' : ''}`}
         style={{
           flex: 1,
-          padding: '10px 14px',
-          fontSize: '11px',
-          fontFamily: 'var(--font-mono)',
-          fontWeight: active ? 700 : 500,
-          textTransform: 'uppercase',
-          letterSpacing: '0.06em',
-          background: active ? 'var(--color-canvas)' : 'transparent',
-          color: active ? 'var(--color-ink)' : 'var(--color-ink-secondary)',
-          border: 'none',
-          borderBottom: `2px solid ${active ? 'var(--color-ink)' : 'transparent'}`,
-          cursor: 'pointer',
+          height: '30px',
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
           gap: '6px',
+          whiteSpace: 'nowrap',
         }}
       >
         {icon}
         <span>{label}</span>
         {count !== undefined && (
-          <span style={{ fontSize: '11px', padding: '0 5px', borderRadius: '999px', background: 'var(--color-well-sunken, rgba(0,0,0,0.06))', color: 'var(--color-ink-muted)' }}>
+          <span
+            style={{
+              fontSize: '10.5px',
+              fontFamily: 'var(--font-mono)',
+              padding: '0 5px',
+              borderRadius: '999px',
+              background: active ? 'rgba(255,255,255,0.2)' : 'var(--color-canvas)',
+              color: active ? 'inherit' : 'var(--color-ink-muted)',
+            }}
+          >
             {count}
           </span>
         )}
@@ -100,7 +101,18 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ width: '100%', maxWidth: '720px', maxHeight: '90vh', background: 'var(--color-canvas)', border: '1px solid var(--color-rule-strong)', boxShadow: 'var(--shadow-modal, 0 20px 45px rgba(0,0,0,0.35))', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        style={{
+          width: '100%',
+          maxWidth: '720px',
+          maxHeight: '90vh',
+          background: 'var(--color-canvas)',
+          border: '1px solid var(--color-rule)',
+          borderRadius: '14px',
+          boxShadow: '0 24px 56px rgba(0, 0, 0, 0.28)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
       >
         <IndicatorStudioHeader
           symbol={symbol}
@@ -113,34 +125,85 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
             setScope('global');
           }}
           onApplyPreset={(id: ChartPresetId) => applyChartPreset(symbol, id, scope)}
-          onToggleVisionSync={() => commitConfig((prev) => { prev.vision_sync_enabled = !prev.vision_sync_enabled; return prev; })}
+          onToggleVisionSync={() =>
+            commitConfig((prev) => {
+              prev.vision_sync_enabled = !prev.vision_sync_enabled;
+              return prev;
+            })
+          }
           onClose={onClose}
         />
 
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--color-rule)', background: 'var(--color-well)', overflowX: 'auto' }}>
-          {tabButton('overlays', <Layers size={13} />, 'Overlays', counts.overlaysCount)}
-          {tabButton('oscillators', <Activity size={13} />, 'Oscillators', counts.oscillatorsCount)}
-          {tabButton('smc', <TrendingUp size={13} />, 'SMC & Structure', counts.smcCount)}
-          {tabButton('execution', <Cpu size={13} />, 'AI & Execution')}
+        <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--color-rule-soft)', background: 'var(--color-canvas)' }}>
+          <div className="ws-seg-group" style={{ display: 'flex', width: '100%' }}>
+            {tabButton('overlays', <Layers size={13} />, 'Overlays', counts.overlaysCount)}
+            {tabButton('oscillators', <Activity size={13} />, 'Oscillators', counts.oscillatorsCount)}
+            {tabButton('smc', <TrendingUp size={13} />, 'SMC & Structure', counts.smcCount)}
+            {tabButton('execution', <Cpu size={13} />, 'AI & Execution')}
+          </div>
         </div>
 
-        <div style={{ padding: '20px', overflowY: 'auto', maxHeight: 'calc(90vh - 180px)', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div
+          style={{
+            padding: '16px 18px',
+            overflowY: 'auto',
+            maxHeight: 'calc(90vh - 210px)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
           {activeTab === 'overlays' && <OverlaysTab activeConfig={activeConfig} commitConfig={commitConfig} />}
           {activeTab === 'oscillators' && <OscillatorsTab activeConfig={activeConfig} commitConfig={commitConfig} />}
           {activeTab === 'smc' && <SmcTab activeConfig={activeConfig} commitConfig={commitConfig} />}
           {activeTab === 'execution' && <ExecutionTab activeConfig={activeConfig} commitConfig={commitConfig} />}
         </div>
 
-        <div style={{ padding: '12px 20px', borderTop: '1px solid var(--color-rule)', background: 'var(--color-well)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span>Target: <strong style={{ color: 'var(--color-ink)' }}>{scope === 'global' ? 'All Assets (Global Default)' : `${symbol} Only`}</strong></span>
-            <span>•</span>
-            <span>{counts.total} active components</span>
+        <div
+          style={{
+            padding: '12px 18px',
+            borderTop: '1px solid var(--color-rule-soft)',
+            background: 'var(--color-well)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <div
+            style={{
+              fontFamily: 'var(--font-sans)',
+              fontSize: '12px',
+              color: 'var(--color-ink-muted)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <span>
+              Target:{' '}
+              <strong style={{ color: 'var(--color-ink)' }}>
+                {scope === 'global' ? 'All Assets (Global Default)' : `${symbol} Only`}
+              </strong>
+            </span>
+            <span>·</span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}>{counts.total} active</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            style={{ padding: '6px 16px', fontSize: '12px', fontFamily: 'var(--font-mono)', fontWeight: 600, background: 'var(--color-ink)', color: 'var(--color-canvas)', border: 'none', borderRadius: '2px', cursor: 'pointer', letterSpacing: '0.04em' }}
+            style={{
+              height: '32px',
+              padding: '0 18px',
+              fontSize: '12.5px',
+              fontFamily: 'var(--font-sans)',
+              fontWeight: 600,
+              background: 'var(--color-ink)',
+              color: 'var(--color-on-inverted)',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: 'pointer',
+            }}
           >
             Done
           </button>

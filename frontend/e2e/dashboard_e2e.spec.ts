@@ -139,15 +139,15 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(orderDialog.getByText(/Order executed successfully!/i)).toBeVisible();
     await expect(orderDialog).toBeHidden({ timeout: 5_000 });
 
-    const table = page.locator('table.ledger-table');
+    const table = page.locator('table.ws-clean-table');
     await expect(table).toBeVisible();
     await expect(table).toContainText('EURUSD');
     await expect(table).toContainText('0.1');
 
     // Reload browser page cleanly to verify SQLite persistence across sessions
     await page.reload();
-    await expect(page.locator('table.ledger-table')).toContainText('EURUSD');
-    await expect(page.locator('table.ledger-table')).toContainText('BUY');
+    await expect(page.locator('table.ws-clean-table')).toContainText('EURUSD');
+    await expect(page.locator('table.ws-clean-table')).toContainText('BUY');
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

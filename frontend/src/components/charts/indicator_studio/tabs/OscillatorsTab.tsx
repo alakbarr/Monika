@@ -11,372 +11,156 @@ interface OscillatorsTabProps {
   commitConfig: (mutator: (prev: ChartWorkspaceConfig) => ChartWorkspaceConfig) => void;
 }
 
-export const OscillatorsTab: React.FC<OscillatorsTabProps> = ({ activeConfig, commitConfig }) => {
-  return (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {/* Volume + MA */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.volume.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.volume.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>Volume + Moving Average</span>
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                    MA Period:
-                  </span>
-                  <input
-                    type="number"
-                    value={activeConfig.oscillators.volume.ma_period}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.volume.ma_period = Number(e.target.value) || 20;
-                        return p;
-                      })
-                    }
-                    style={{
-                      width: '45px',
-                      padding: '2px 4px',
-                      fontSize: '11px',
-                      fontFamily: 'var(--font-mono)',
-                      background: 'var(--color-canvas)',
-                      border: '1px solid var(--color-rule)',
-                      color: 'var(--color-ink)',
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* RSI */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.rsi.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.rsi.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>Relative Strength Index (RSI)</span>
-                </label>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                      Period:
-                    </span>
-                    <input
-                      type="number"
-                      value={activeConfig.oscillators.rsi.period}
-                      onChange={(e) =>
-                        commitConfig((p) => {
-                          p.oscillators.rsi.period = Number(e.target.value) || 14;
-                          return p;
-                        })
-                      }
-                      style={{
-                        width: '45px',
-                        padding: '2px 4px',
-                        fontSize: '11px',
-                        fontFamily: 'var(--font-mono)',
-                        background: 'var(--color-canvas)',
-                        border: '1px solid var(--color-rule)',
-                        color: 'var(--color-ink)',
-                      }}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                      OB/OS:
-                    </span>
-                    <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>
-                      {activeConfig.oscillators.rsi.overbought}/{activeConfig.oscillators.rsi.oversold}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* MACD */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.macd.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.macd.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>MACD (Moving Average Convergence Divergence)</span>
-                </label>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                  (12, 26, 9)
-                </span>
-              </div>
-
-              {/* Stochastic */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.stochastic.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.stochastic.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>Stochastic Oscillator (%K, %D)</span>
-                </label>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                  (14, 3)
-                </span>
-              </div>
-
-              {/* ADX */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.adx.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.adx.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>Average Directional Index (ADX + DI)</span>
-                </label>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                  Trend Strength
-                </span>
-              </div>
-
-              {/* ATR */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.atr.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.atr.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>Average True Range (ATR 14)</span>
-                </label>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                  Volatility Budget
-                </span>
-              </div>
-
-              {/* CVD / Volatility */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  background: 'var(--color-well)',
-                  border: '1px solid var(--color-rule)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={activeConfig.oscillators.cvd_volatility.enabled}
-                    onChange={(e) =>
-                      commitConfig((p) => {
-                        p.oscillators.cvd_volatility.enabled = e.target.checked;
-                        return p;
-                      })
-                    }
-                    style={{ accentColor: 'var(--color-ink)', cursor: 'pointer' }}
-                  />
-                  <span>Cumulative Delta / Advanced Volatility</span>
-                </label>
-
-                <select
-                  value={activeConfig.oscillators.cvd_volatility.mode}
-                  onChange={(e) =>
-                    commitConfig((p) => {
-                      p.oscillators.cvd_volatility.mode = e.target.value as 'cvd' | 'yz_vol' | 'ac1' | 'yang_zhang';
-                      return p;
-                    })
-                  }
-                  style={{
-                    padding: '3px 8px',
-                    fontSize: '11px',
-                    fontFamily: 'var(--font-mono)',
-                    background: 'var(--color-canvas)',
-                    border: '1px solid var(--color-rule)',
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  <option value="cvd">CVD (Cumulative Volume Delta)</option>
-                  <option value="yz_vol">Yang-Zhang Volatility %</option>
-                  <option value="ac1">AC1 Autocorrelation (Chop)</option>
-                </select>
-              </div>
-            </div>
-
-  );
+const numInputStyle: React.CSSProperties = {
+  width: '54px',
+  height: '26px',
+  padding: '0 7px',
+  fontSize: '11.5px',
+  fontFamily: 'var(--font-mono)',
+  background: 'var(--color-canvas)',
+  border: '1px solid var(--color-rule-soft)',
+  borderRadius: '7px',
+  color: 'var(--color-ink)',
 };
+
+const rowFlexStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: '12px',
+  flexWrap: 'wrap',
+};
+
+export const OscillatorsTab: React.FC<OscillatorsTabProps> = ({ activeConfig, commitConfig }) => (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.volume.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.volume.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>Volume + Moving Average</span>
+      </label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+        <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>MA Period</span>
+        <input
+          type="number"
+          value={activeConfig.oscillators.volume.ma_period}
+          onChange={(e) => commitConfig((p) => { p.oscillators.volume.ma_period = Number(e.target.value) || 20; return p; })}
+          style={numInputStyle}
+        />
+      </div>
+    </div>
+
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.rsi.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.rsi.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>Relative Strength Index (RSI)</span>
+      </label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Period</span>
+          <input
+            type="number"
+            value={activeConfig.oscillators.rsi.period}
+            onChange={(e) => commitConfig((p) => { p.oscillators.rsi.period = Number(e.target.value) || 14; return p; })}
+            style={numInputStyle}
+          />
+        </div>
+        <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+          OB/OS: {activeConfig.oscillators.rsi.overbought}/{activeConfig.oscillators.rsi.oversold}
+        </span>
+      </div>
+    </div>
+
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.macd.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.macd.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>MACD (Moving Average Convergence Divergence)</span>
+      </label>
+      <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+        (12, 26, 9)
+      </span>
+    </div>
+
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.stochastic.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.stochastic.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>Stochastic Oscillator (%K, %D)</span>
+      </label>
+      <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+        (14, 3)
+      </span>
+    </div>
+
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.adx.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.adx.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>Average Directional Index (ADX + DI)</span>
+      </label>
+      <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Trend Strength</span>
+    </div>
+
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.atr.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.atr.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>Average True Range (ATR 14)</span>
+      </label>
+      <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>Volatility Budget</span>
+    </div>
+
+    <div className="ws-mini-card" style={rowFlexStyle}>
+      <label className="ws-switch" style={{ fontWeight: 600 }}>
+        <input
+          type="checkbox"
+          checked={activeConfig.oscillators.cvd_volatility.enabled}
+          onChange={(e) => commitConfig((p) => { p.oscillators.cvd_volatility.enabled = e.target.checked; return p; })}
+        />
+        <span className="ws-switch-track" />
+        <span>Cumulative Delta / Advanced Volatility</span>
+      </label>
+      <select
+        className="ws-select"
+        value={activeConfig.oscillators.cvd_volatility.mode}
+        onChange={(e) =>
+          commitConfig((p) => {
+            p.oscillators.cvd_volatility.mode = e.target.value as 'cvd' | 'yz_vol' | 'ac1' | 'yang_zhang';
+            return p;
+          })
+        }
+        style={{ height: '26px', fontSize: '11.5px', background: 'var(--color-canvas)' }}
+      >
+        <option value="cvd">CVD (Cumulative Volume Delta)</option>
+        <option value="yz_vol">Yang-Zhang Volatility %</option>
+        <option value="ac1">AC1 Autocorrelation (Chop)</option>
+      </select>
+    </div>
+  </div>
+);

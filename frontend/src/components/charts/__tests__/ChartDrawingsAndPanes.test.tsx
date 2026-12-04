@@ -654,9 +654,10 @@ describe('Fase 4B Chart Drawings, Panes & Draft Order Overlay coverage', () => {
     } as never);
     mockState.coordToTime = null;
     const { unmount: unmountPinned } = render(<CandlestickChart initialSymbol="USDJPY" initialTimeframe="CUSTOM_TF" />);
-    await waitFor(() => expect(screen.getByText('PINNED (USDJPY)')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Pinned (USDJPY)')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Pane 2 Indicator'), { target: { value: 'macd' } });
     fireEvent.click(screen.getByRole('button', { name: /2 · CHART \+ 1 IND/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Drawing Tools' }));
     fireEvent.click(screen.getByLabelText('Horizontal Level (1 click)'));
     await act(async () => {
       mockState.clickCb?.({ point: { x: 25, y: 100 } });

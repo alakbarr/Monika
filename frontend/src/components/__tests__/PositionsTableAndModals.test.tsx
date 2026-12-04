@@ -166,6 +166,43 @@ describe('PositionsTable & PositionModals', () => {
     expect(screen.getByText('EURUSD')).toBeInTheDocument();
   });
 
+  it('renders neutral muted $0.00 / 0.0 pips / 0.00 R without misleading green plus arrow on flat positions', () => {
+    useDashboardStore.setState({
+      positions: [
+        {
+          id: 50,
+          mt5_ticket: 5050,
+          symbol: 'EURUSD',
+          direction: 'buy',
+          volume: 0.1,
+          entry_price: 1.08,
+          price_current: 1.08,
+          sl: 1.075,
+          tp: 1.09,
+          swap: 0,
+          pnl: 0,
+          opened_at: '2026-11-22T10:00:00Z',
+          status: 'open',
+          is_paper: true,
+        },
+      ] as never,
+      loading: false,
+      wsConnected: true,
+    });
+    render(<PositionsTable />);
+    const zeroCells = screen.getAllByText('$0.00');
+    expect(zeroCells.length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/▲ \+\$0\.00/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Show P&L in Pips/i }));
+    expect(screen.getByText('0.0 pips')).toBeInTheDocument();
+    expect(screen.queryByText(/▲ \+0\.0 pips/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Show P&L in R-multiples/i }));
+    expect(screen.getByText('0.00 R')).toBeInTheDocument();
+    expect(screen.queryByText(/▲ \+0\.00 R/)).not.toBeInTheDocument();
+  });
+
   it('executes SL/TP modify, breakeven, bulk breakeven, partial/full/custom close, and batch Close All with error handling', async () => {
     const modifySpy = vi.spyOn(api, 'positionModify');
     const beSpy = vi.spyOn(api, 'breakevenPosition');

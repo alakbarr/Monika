@@ -5,8 +5,6 @@ import { PositionsTable } from './PositionsTable';
 import { OrderAuditTrailCard } from './signals/OrderAuditTrailCard';
 import { PendingOrdersTab } from './terminal/PendingOrdersTab';
 import { RiskStatusStrip } from './terminal/RiskStatusStrip';
-import { Card } from '../ui/Card';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
 import type { OrderLogItem, PendingOrderItem } from '../../types/openapi';
@@ -52,15 +50,15 @@ export const TerminalWorkspace: React.FC = () => {
   const activeSymbol = selectedSymbol || 'EURUSD';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <RiskStatusStrip pendingCount={pendingOrders.length} />
 
       <div
         className="terminal-chart-order-grid"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) minmax(320px, 380px)',
-          gap: '18px',
+          gridTemplateColumns: 'minmax(0, 1fr) minmax(320px, 360px)',
+          gap: '16px',
           alignItems: 'start',
         }}
       >
@@ -70,58 +68,51 @@ export const TerminalWorkspace: React.FC = () => {
           draftOrderOverlay={draftOverlay}
         />
 
-        <Card
-          header={
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>DESK ORDER TICKET</span>
-              <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{activeSymbol}</span>
-            </div>
-          }
-        >
-          <OrderTicketForm
-            initialSymbol={activeSymbol}
-            isOpen={true}
-            variant="docked"
-            onSelectSymbol={setSelectedSymbol}
-            onDraftChange={setDraftOverlay}
-            onOrderSuccess={() => void handleOrderSuccess()}
-          />
-        </Card>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Order Ticket</span>
+            <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+              {activeSymbol}
+            </span>
+          </div>
+          <div className="ws-section-body" style={{ padding: '12px 14px' }}>
+            <OrderTicketForm
+              initialSymbol={activeSymbol}
+              isOpen={true}
+              variant="docked"
+              onSelectSymbol={setSelectedSymbol}
+              onDraftChange={setDraftOverlay}
+              onOrderSuccess={() => void handleOrderSuccess()}
+            />
+          </div>
+        </div>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div
-          role="tablist"
-          aria-label="Terminal Order Ledger"
-          style={{
-            display: 'flex',
-            gap: '8px',
-            borderBottom: '1px solid var(--color-rule)',
-            paddingBottom: '8px',
-            flexWrap: 'wrap',
-          }}
-        >
-          <TypewriterButton
-            size="sm"
-            variant={ledgerTab === 'open' ? 'primary' : 'secondary'}
-            onClick={() => setLedgerTab('open')}
-          >
-            ACTIVE POSITIONS
-          </TypewriterButton>
-          <TypewriterButton
-            size="sm"
-            variant={ledgerTab === 'pending' ? 'primary' : 'secondary'}
-            onClick={() => setLedgerTab('pending')}
-          >
-            PENDING ORDERS ({pendingOrders.length})
-          </TypewriterButton>
-          <TypewriterButton
-            size="sm"
-            variant={ledgerTab === 'audit' ? 'primary' : 'secondary'}
-            onClick={() => setLedgerTab('audit')}
-          >
-            ORDER AUDIT LOG ({auditOrders.length})
-          </TypewriterButton>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+          <div className="ws-seg-group" role="tablist" aria-label="Terminal Order Ledger">
+            <button
+              type="button"
+              className={`ws-seg-btn ${ledgerTab === 'open' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setLedgerTab('open')}
+            >
+              Active Positions
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${ledgerTab === 'pending' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setLedgerTab('pending')}
+            >
+              Pending Orders ({pendingOrders.length})
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${ledgerTab === 'audit' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setLedgerTab('audit')}
+            >
+              Order Audit Log ({auditOrders.length})
+            </button>
+          </div>
         </div>
 
         {ledgerTab === 'open' && <PositionsTable />}
