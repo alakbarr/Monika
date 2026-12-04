@@ -39,6 +39,7 @@ from monika.infrastructure.auth.acp_protocol import (
     ensure_isolated_gemini_dir,
     ensure_isolated_sandbox_dir,
     find_agy_binary,
+    format_blocked_tool_error,
     get_antigravity_gemini_dir,
     get_antigravity_sandbox_dir,
     map_acp_rpc_error,
@@ -751,8 +752,10 @@ class AntigravityACPWorker:
                 update = evt_val.get("update") or {}
                 upd_kind = update.get("sessionUpdate")
                 if upd_kind in ("tool_call", "tool_call_update"):
+                    err_msg = format_blocked_tool_error(update)
+                    logger.warning("[AntigravityACP] %s", err_msg)
                     self._cancel_session(proc, sid)
-                    raise BridgeUpstreamError(502, "Unexpected tool invocation blocked in stateless trading sandbox")
+                    raise BridgeUpstreamError(502, err_msg)
                 chunk_txt = (update.get("content") or {}).get("text")
                 if upd_kind == "agent_message_chunk" and isinstance(chunk_txt, str) and chunk_txt:
                     text_parts.append(chunk_txt)

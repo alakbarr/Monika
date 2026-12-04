@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,20 @@ _DXY_PROXY_WEIGHTS = {"EURUSD": 0.686, "USDJPY": 0.162, "GBPUSD": 0.152}
 _DXY_PROXY_INVERT = {"EURUSD": True, "GBPUSD": True, "USDJPY": False}
 
 
+def _parse_bar_timestamp(bar: Mapping[str, Any]) -> Optional[datetime]:
+    """Parse bar timestamp (`time` or `timestamp`) as UTC-aware datetime if present."""
+    raw = bar.get("time") if bar.get("time") is not None else bar.get("timestamp")
+    if isinstance(raw, datetime):
+        return raw.astimezone(UTC) if raw.tzinfo is not None else raw.replace(tzinfo=UTC)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+        except ValueError:
+            return None
+    return None
+
+
 async def _get_pct_change(
     session: Any,
     symbol: str,
@@ -23,6 +38,8 @@ async def _get_pct_change(
     as_of: Optional[datetime] = None,
 ) -> float | None:
     try:
+        from monika.core.primitives import clock
+        from monika.core.validation.market_calendar import is_forex_market_closed, is_market_reopen_window
         from monika.domain.ports import get_default_risk_data_provider
 
         provider = get_default_risk_data_provider(session=session)
@@ -31,6 +48,21 @@ async def _get_pct_change(
                 symbol=symbol, timeframe=timeframe, limit=lookback_bars, session=session, as_of=as_of
             )
             if bars and len(bars) >= 2:
+                latest_dt = _parse_bar_timestamp(bars[-1])
+                if latest_dt is not None:
+                    ref_now = (
+                        (as_of.astimezone(UTC) if as_of.tzinfo is not None else as_of.replace(tzinfo=UTC))
+                        if as_of is not None
+                        else clock.now()
+                    )
+                    max_age_h = 72.0 if (is_forex_market_closed(ref_now) or is_market_reopen_window(ref_now)) else 24.0
+                    age_h = (ref_now - latest_dt).total_seconds() / 3600.0
+                    if age_h > max_age_h:
+                        logger.debug(
+                            f"USD strength proxy: ignoring stale {symbol}/{timeframe} bars "
+                            f"(age={age_h:.1f}h > {max_age_h:.0f}h)."
+                        )
+                        return None
                 recent = float(bars[-1].get("close", 0))
                 old = float(bars[0].get("close", 0))
                 if old > 0:

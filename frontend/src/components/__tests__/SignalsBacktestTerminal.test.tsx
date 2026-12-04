@@ -439,6 +439,16 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     );
     u3();
 
+    // 3b. Web PTY disabled capability flag skips WebSocket connection cleanly
+    ticketSpy.mockResolvedValueOnce({ role: 'admin', ticket: 't-dis', web_pty_enabled: false } as never);
+    const { unmount: u3b } = render(<TerminalPanel />);
+    await waitFor(() =>
+      expect(terminalMocks.lastTerm?.writeln).toHaveBeenCalledWith(expect.stringContaining('[WEB PTY DISABLED]')),
+    );
+    expect(screen.getByText('DISABLED')).toBeInTheDocument();
+    expect(MockTermWs.instances).toHaveLength(0);
+    u3b();
+
     // 4. Unmount while ticket pending hits isCancelled
     let resolvePending!: (v: unknown) => void;
     ticketSpy.mockImplementationOnce(

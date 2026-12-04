@@ -98,7 +98,7 @@ export const BacktestPanel: React.FC = () => {
     });
     sortedTrades.forEach((t, i) => {
       curr = curr * (1 + (t.pnl_pct || 0) / 100);
-      points.push({ index: i + 1, equity: Number(curr.toFixed(2)), symbol: t.symbol, exit_reason: t.exit_reason });
+      points.push({ index: i + 1, equity: Number(curr.toFixed(2)), symbol: t.symbol, exit_reason: t.exit_reason ?? undefined });
     });
     return points;
   }, [runDetails]);

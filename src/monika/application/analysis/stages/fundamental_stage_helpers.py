@@ -221,18 +221,108 @@ MANDATORY PRE-SUBMISSION CHECKLIST (You must self-verify before calling submit_f
     NOTE: `invalidation_conditions` MUST contain >= 40 characters AND specific numbers/price levels (e.g. "DXY D1 close < 103.50", "USDJPY > 155.00", "WTI close > 78.50 USD", "BTCUSD < 58500 USD"). Generic statements without numbers will be rejected.
 [ ] In submit_fundamental_brief, include `checklist` verification:
     Example: checklist={"bias_vs_narrative_match": true, "contradiction_existed": false}
-[ ] Did I include `strongest_counter_thesis` (>= 50 characters) citing concrete macro data/scenarios that would invalidate my thesis? (e.g. "If Friday NFP exceeds 250k OR US 10Y yield rises above 4.35%, my USD bearish thesis is invalidated due to rapid hawkish repricing of Fed rate path.")
+[ ] Did I include `strongest_counter_thesis` (>= 50 characters) citing concrete macro data/scenarios that would invalidate my thesis? (e.g. citing specific live NFP, CPI, or US 10Y yield thresholds from tool outputs).
 [ ] Did I include `per_asset_macro_matrix` with complete transmission context for ALL active symbols: EURUSD, GBPUSD, USDJPY, AUDUSD, XAUUSD, BTCUSD, XTIUSD? Each symbol MUST include `directional_bias`, `structural_driver` (fundamental policy/yield/macro transmission), `tactical_catalyst` (session/event driver), `invalidation_level` (min 20 char with price/macro trigger), and `confidence` (0.0 to 1.0).
     ANTI-STICKY PRICE-ACTION RECONCILIATION (MANDATORY FOR `per_asset_macro_matrix`):
     1. Separate multi-week structural yield background from the tactical 24h-48h `directional_bias` in `per_asset_macro_matrix`.
     2. Do NOT blindly repeat a static `"stagflation"` / `"risk-off"` counter-trend bias across all FX/Gold assets when 24h/5d price momentum is rebounding or when `priced_in_score >= 7`. If static macro conflicts with active 24h price momentum and there is no fresh `<12h` catalyst, set `directional_bias` to `"neutral"` or align with the active tactical price impulse.
     3. Explicitly enforce `USDJPY` vs `JPY` polarity: USD strength / higher US-JP yield spread / JPY currency weakness = `USDJPY: "bullish"` (whereas JPY currency strength / BoJ hawkishness / US yield drop = `USDJPY: "bearish"`).
-    FX PAIR ALGEBRAIC SIGN INVARIANT: For any FX pair `BASE/QUOTE` (`USDJPY`, `EURUSD`, `GBPUSD`, `AUDUSD`), `per_asset_macro_matrix[pair].directional_bias` MUST be algebraically consistent with `currency_bias[BASE] - currency_bias[QUOTE]`. Specifically, if `USD` is `bullish` and `JPY` is `bearish` (e.g., wide US-JP yield spread and dovish BoJ), `USDJPY` MUST be `bullish` (rising USDJPY)â€”never invert `USDJPY` to `bearish` merely because `risk_sentiment` is `risk-off` or `mixed`.
+    FX PAIR ALGEBRAIC SIGN INVARIANT: For any FX pair `BASE/QUOTE` (`USDJPY`, `EURUSD`, `GBPUSD`, `AUDUSD`), `per_asset_macro_matrix[pair].directional_bias` MUST be algebraically consistent with `currency_bias[BASE] - currency_bias[QUOTE]`. Specifically, if `USD` is `bullish` and `JPY` is `bearish` (e.g., wide US-JP yield spread and dovish BoJ), `USDJPY` MUST be `bullish` (rising USDJPY)—never invert `USDJPY` to `bearish` merely because `risk_sentiment` is `risk-off` or `mixed`.
 [ ] Did I include `asset_priced_in_scores` with granular 1-10 scores for each asset (EURUSD, GBPUSD, USDJPY, AUDUSD, XAUUSD, BTCUSD, XTIUSD)?
     EMPIRICAL PRICED-IN ANCHORING: `asset_priced_in_scores[sym]` MUST equal the `Automated Priced-In Baseline (0-9)` + `News Saturation Adjustment (0 or +1)`. If the automated baseline is `2/9` or `3/9` and no Tier-1 high-impact event is within 2 hours, the final score MUST stay in `2-4` (never inflate to `6-8` based on generic macro awareness).
 [ ] Did I classify `yield_curve_regime` ('bull_steepener', 'bear_steepener', 'bull_flattener', 'bear_flattener', or 'neutral') and `systemic_liquidity_trend` ('expanding', 'contracting', or 'neutral')?
-[ ] Did I include `priced_in_assessment` with numerical percentiles, `sell_the_news_risk`, and `fedwatch_shift_summary`?
-    Example: priced_in_assessment={"dominant_driver": "Fed 25bps cut expectations", "priced_in_score": 6, "sell_the_news_risk": "medium", "cot_positioning_percentile": 65.0, "retail_sentiment_percentile": 45.0, "fedwatch_shift_summary": "Hike odds 37.1% vs 45.0% pre-PCE (-7.9%)", "upcoming_event_context": "FOMC meeting in 7 days"}
-[ ] Did I include `key_data_points_used` with pure numeric values (e.g. key_data_points_used={"dxy_trend_5d": "strengthening +0.8%", "vix_close": 15.5, "cot_leveraged_long_pct": 58.4, "fedwatch_dominant_pct": 85.0, "fedwatch_repricing_delta_pct": -7.9, "treasury_10y_yield_pct": 4.25})? If COT was not cited, use null.
-[ ] If any currencies are listed in [STICKY BIAS CONTEXT], did I provide quantitative `bias_continuity_justification` with >= 15 characters (recommended >= 40 chars) and concrete numbers/levels (e.g. "BTC bullish bias maintained due to ETF net inflows of +$240M on 2026-08-22 and neutral perpetual funding rate at 0.01%")?
+[ ] Did I include `priced_in_assessment` with live numerical percentiles, `sell_the_news_risk`, and `fedwatch_shift_summary`?
+    Schema: priced_in_assessment={"dominant_driver": "<live_macro_driver>", "priced_in_score": <1-10>, "sell_the_news_risk": "low"|"medium"|"high", "cot_positioning_percentile": <live_cot_pct>, "retail_sentiment_percentile": <live_retail_pct>, "fedwatch_shift_summary": "<live_fedwatch_shift>", "upcoming_event_context": "<upcoming_event>"}
+[ ] Did I include `key_data_points_used` with EXACT live numeric values read from tools or `[VERIFIED EMPIRICAL ANCHORS]`?
+    Schema: key_data_points_used={"dxy_trend_5d": "<live_trend_5d>", "vix_close": <live_vix_close>, "treasury_10y_yield_pct": <live_10y_yield>, "fedwatch_dominant_pct": <live_fedwatch_pct>, "fedwatch_repricing_delta_pct": <live_delta_pct>, "cot_currency": "<EUR|GBP|JPY|AUD|XAU|OIL|BTC>", "cot_market_code": "<6_digit_cftc_code>", "cot_leveraged_long_pct": <live_leveraged_long_pct>}
+    NEVER invent or copy placeholder numbers; if COT was not cited, set cot_leveraged_long_pct to null.
+[ ] If any currencies are listed in [STICKY BIAS CONTEXT], did I provide quantitative `bias_continuity_justification` with >= 15 characters (recommended >= 40 chars) citing live numbers/levels/dates from this cycle?
 """
+
+
+_ANCHOR_COT_MARKETS: tuple[tuple[str, str], ...] = (
+    ("EUR", "099741"),
+    ("GBP", "096742"),
+    ("JPY", "097741"),
+    ("AUD", "232741"),
+    ("XAU", "088691"),
+    ("OIL", "067651"),
+    ("BTC", "133741"),
+)
+
+
+def _safe_anchor_float(value: Any) -> Optional[float]:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def build_verified_empirical_anchors(bundled_raw_data: Optional[Dict[str, Any]]) -> str:
+    """Build a compact verified live-data anchor block for ``key_data_points_used`` grounding."""
+    if not isinstance(bundled_raw_data, dict):
+        return ""
+
+    lines: list[str] = []
+    dxy = bundled_raw_data.get("dxy")
+    if isinstance(dxy, dict):
+        trend_5d = dxy.get("trend_5d")
+        dxy_latest = dxy.get("latest")
+        dxy_close = _safe_anchor_float(dxy_latest.get("close")) if isinstance(dxy_latest, dict) else None
+        if trend_5d or dxy_close is not None:
+            close_part = f", close={dxy_close:.3f}" if dxy_close is not None else ""
+            lines.append(f"- DXY: trend_5d={trend_5d or 'unknown'}{close_part}")
+
+    vix = bundled_raw_data.get("vix")
+    vix_latest = vix.get("latest") if isinstance(vix, dict) else None
+    vix_close = _safe_anchor_float(vix_latest.get("close")) if isinstance(vix_latest, dict) else None
+    if vix_close is not None:
+        lines.append(f"- VIX: vix_close={vix_close:.2f}")
+
+    yields = bundled_raw_data.get("treasury_yields")
+    tenors = yields.get("yields_by_tenor") if isinstance(yields, dict) else None
+    y10_rows = tenors.get("10Y") if isinstance(tenors, dict) else None
+    if isinstance(y10_rows, list) and y10_rows and isinstance(y10_rows[0], dict):
+        y10_val = _safe_anchor_float(y10_rows[0].get("yield_pct"))
+        if y10_val is not None:
+            lines.append(f"- US 10Y Treasury: treasury_10y_yield_pct={y10_val:.2f}")
+
+    fedwatch = bundled_raw_data.get("fedwatch")
+    meetings = fedwatch.get("meetings") if isinstance(fedwatch, dict) else None
+    if isinstance(meetings, list) and meetings and isinstance(meetings[0], dict):
+        probs_raw = meetings[0].get("probabilities")
+        probs = (
+            probs_raw.get("probabilities")
+            if isinstance(probs_raw, dict) and isinstance(probs_raw.get("probabilities"), dict)
+            else probs_raw
+        )
+        if isinstance(probs, dict):
+            prob_vals = [
+                p
+                for v in probs.values()
+                if (p := _safe_anchor_float(v.get("probability") if isinstance(v, dict) else v)) is not None
+            ]
+            if prob_vals:
+                lines.append(f"- FedWatch: fedwatch_dominant_pct={max(prob_vals):.1f}")
+
+    cot_raw = bundled_raw_data.get("cot_signals")
+    if isinstance(cot_raw, dict):
+        nested_cot = cot_raw.get("cot_signals")
+        cot_map = nested_cot if isinstance(nested_cot, dict) else cot_raw
+        cot_parts: list[str] = []
+        for ccy, code in _ANCHOR_COT_MARKETS:
+            entry = cot_map.get(code)
+            pct = _safe_anchor_float(entry.get("leveraged_long_pct")) if isinstance(entry, dict) else None
+            if pct is not None:
+                cot_parts.append(f"{ccy}({code})={pct:.1f}%")
+        if cot_parts:
+            lines.append(
+                "- COT leveraged_long_pct (set matching cot_currency & cot_market_code): " + ", ".join(cot_parts)
+            )
+
+    if not lines:
+        return ""
+    return (
+        "[VERIFIED EMPIRICAL ANCHORS — MUST MATCH key_data_points_used EXACTLY]:\n"
+        + "\n".join(lines)
+        + "\nUse these verified figures (or fresher values from your tool calls) in `key_data_points_used`; NEVER invent placeholder numbers."
+    )

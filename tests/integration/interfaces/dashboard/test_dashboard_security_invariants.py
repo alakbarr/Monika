@@ -289,12 +289,16 @@ def test_ws_terminal_disabled_by_default_blocks_forwarded_ip_and_leaks_zero_pty_
 
     monkeypatch.setenv("MONIKA_ENABLE_WEB_PTY", "false")
     monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    ticket_off = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "adm_k"})
+    assert ticket_off.status_code == 200 and ticket_off.json()["web_pty_enabled"] is False
     with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_off:
         with client.websocket_connect("/ws/terminal", headers={"X-API-Key": "adm_k"}):
             pass
     assert exc_off.value.code == 1008
 
     monkeypatch.setenv("MONIKA_ENABLE_WEB_PTY", "true")
+    ticket_on = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "adm_k"})
+    assert ticket_on.status_code == 200 and ticket_on.json()["web_pty_enabled"] is True
     with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_remote:
         with client.websocket_connect(
             "/ws/terminal",

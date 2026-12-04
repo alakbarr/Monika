@@ -1434,3 +1434,42 @@ async def test_brief_formatters_and_validators_and_submission(monkeypatch: pytes
     )
     await bv_mod.cross_check_all_currencies_priced_in(bhost, {}, store_getter=lambda: NullPriceStore())
     monkeypatch.setattr(bhost, "execute", orig_bexec)
+
+
+@pytest.mark.asyncio
+async def test_brief_submission_priced_in_guidance_and_anchoring_all_sticky_summary(monkeypatch) -> None:
+    """Verify missing priced_in_assessment returns shape guidance and anchoring errors surface all sticky currencies."""
+    from unittest.mock import AsyncMock
+    from monika.application.analysis.tools.mixins import brief_submission as bs_mod
+    from monika.application.analysis.tools.mixins import brief_validators as bv_mod
+    from monika.application.protocol.brief_contamination_guard import BriefContaminationGuard
+
+    class _LocalBriefHost(bs_mod.FundamentalBriefComponent, _SystemToolsHost):
+        async def execute(self, tool_name: str, inp: dict | None = None) -> dict[str, object]:
+            return {}
+
+    host = _LocalBriefHost(session=object(), settings={})
+    res = await host._tool_submit_fundamental_brief(
+        {
+            "macro_narrative": "Detailed institutional macro memo describing yields and policy transmission.",
+            "strongest_counter_thesis": "If NFP surprises above 250k and 10Y moves +20 bps, thesis invalidates.",
+            "currency_bias": {"USD": "bullish"},
+            "currency_confidence": {"USD": 0.6},
+            "risk_sentiment": "mixed",
+            "macro_regime": "mixed",
+        }
+    )
+    assert res["status"] == "validation_failed"
+    assert "dominant_driver" in res["guidance"]
+    assert "priced_in_score" in res["guidance"]
+
+    monkeypatch.setattr(
+        BriefContaminationGuard,
+        "get_sticky_currencies",
+        AsyncMock(return_value={"USD": "bullish", "XAU": "bullish"}),
+    )
+    errs = await bv_mod.check_anchoring_and_require_justification(host, {"USD": "bullish", "XAU": "neutral"}, {})
+    assert len(errs) == 1
+    assert "USD" in errs[0] and "ANCHORING_RISK" in errs[0]
+    assert "XAU='bullish'" in errs[0]
+    assert "2026-08-22" not in errs[0] and "102.50" not in errs[0]

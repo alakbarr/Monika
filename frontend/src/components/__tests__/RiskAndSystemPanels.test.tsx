@@ -19,6 +19,7 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     vi.useFakeTimers();
     const fetchAllMock = vi.fn().mockResolvedValue(undefined);
     const scorecardSpy = vi.spyOn(api, 'riskScorecard').mockResolvedValue({
+      symbol: 'US500',
       passed_count: 20,
       total_checks: 22,
       pass_rate_pct: 91,
@@ -30,12 +31,12 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     vi.spyOn(api, 'riskCorrelationMatrix').mockResolvedValue({
       status: 'normal',
       portfolio_heat: 1.45,
-      symbols: ['EURUSD', 'GBPUSD'],
+      symbols: ['US500', 'XAUUSD'],
       matrix: {
-        EURUSD: { EURUSD: 1, GBPUSD: 0.82 },
-        GBPUSD: { EURUSD: 0.82, GBPUSD: 1 },
+        US500: { US500: 1, XAUUSD: 0.42 },
+        XAUUSD: { US500: 0.42, XAUUSD: 1 },
       },
-      correlated_pairs: [{ pair: 'EURUSD/GBPUSD', correlation: 0.82 }],
+      correlated_pairs: [{ pair: 'US500/XAUUSD', correlation: 0.42 }],
     } as never);
     vi.spyOn(api, 'ensureLocalSession').mockResolvedValue(true);
     const killSpy = vi.spyOn(api, 'emergencyKill');
@@ -69,9 +70,9 @@ describe('RiskPanel & SystemPanel full coverage', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(scorecardSpy).toHaveBeenCalledWith('EURUSD');
+    expect(scorecardSpy).toHaveBeenCalledWith(undefined);
     expect(screen.getByText('max_drawdown')).toBeInTheDocument();
-    expect(screen.getByText('EURUSD/GBPUSD')).toBeInTheDocument();
+    expect(screen.getByText('US500/XAUUSD')).toBeInTheDocument();
 
     // Switch scorecard symbol -> re-fetches for XAUUSD
     fireEvent.click(screen.getByRole('button', { name: 'XAUUSD' }));
@@ -170,7 +171,7 @@ describe('RiskPanel & SystemPanel full coverage', () => {
     // Rejected scorecard/correlation on unmount does not setState after unmount
     scorecardSpy.mockRejectedValueOnce(new Error('late err'));
     vi.spyOn(api, 'riskCorrelationMatrix').mockRejectedValueOnce(new Error('late err'));
-    fireEvent.click(screen.getByRole('button', { name: 'BTCUSD' }));
+    fireEvent.click(screen.getByRole('button', { name: 'US500' }));
     unmount();
     await act(async () => {
       await Promise.resolve();

@@ -4881,3 +4881,64 @@ async def test_turn_runner_wall_clock_substantive_draft_recovery_and_synthesis(
     exhausted_err = _ExhaustedErr("exhausted")
     assert TurnRunner.is_transient_error(exhausted_err) is False
     assert TurnRunner.is_billing_error(exhausted_err) is False
+
+
+@pytest.mark.asyncio
+async def test_turn_runner_sandbox_tool_block_retries_once_then_stops() -> None:
+    """Verify TurnRunner injects corrective guidance on ACP sandbox 502 and caps retry at 1x."""
+    from unittest.mock import AsyncMock
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as UAL
+
+    calls: list[str] = []
+
+    class _SandboxBlockThenRecoverClient:
+        model = "gemini-4-neon-antigravity"
+        thinking_level = "xhigh"
+
+        async def generate_content(self, **kw):
+            calls.append(str(kw))
+            if len(calls) == 1:
+                raise RuntimeError("Error code: 502 - Unexpected tool invocation blocked in stateless trading sandbox")
+            return {
+                "content": "Recovered clean answer",
+                "tool_calls": [],
+                "usage": {"input_tokens": 5, "output_tokens": 5},
+            }
+
+    fake_exec = SimpleNamespace(called_tools=set(), execute=AsyncMock(return_value={}))
+    loop_ok = UAL(llm_client=_SandboxBlockThenRecoverClient(), tool_executor=fake_exec, max_tool_turns=3, settings={})
+    res_ok = await loop_ok.run_loop(
+        session=None,
+        system_prompt="sys",
+        messages=[{"role": "user", "content": "run"}],
+        tools=[],
+        stage_name="chat",
+        timeout_seconds=60.0,
+    )
+    assert res_ok["success"] is True
+    assert len(calls) == 2
+    assert "strictly blocked in this stateless trading sandbox" in calls[1]
+
+    # Persistent sandbox block stops after 1 retry (2 total attempts, not 4)
+    repeat_calls = 0
+
+    class _PersistentSandboxBlockClient:
+        model = "gemini-4-neon-antigravity"
+        thinking_level = "medium"
+
+        async def generate_content(self, **_kw):
+            nonlocal repeat_calls
+            repeat_calls += 1
+            raise RuntimeError("Error code: 502 - Unexpected tool invocation blocked in stateless trading sandbox")
+
+    loop_fail = UAL(llm_client=_PersistentSandboxBlockClient(), tool_executor=fake_exec, max_tool_turns=3, settings={})
+    res_fail = await loop_fail.run_loop(
+        session=None,
+        system_prompt="sys",
+        messages=[{"role": "user", "content": "run"}],
+        tools=[],
+        stage_name="chat",
+        timeout_seconds=60.0,
+    )
+    assert res_fail["success"] is False
+    assert repeat_calls == 2

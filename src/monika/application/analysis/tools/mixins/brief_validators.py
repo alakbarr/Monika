@@ -331,6 +331,7 @@ async def check_anchoring_and_require_justification(
     is_weekend = clock.now().weekday() >= 5
     errors = []
     justification_map = justification_map or {}
+    sticky_summary = ", ".join(f"{c}='{b}'" for c, b in sorted(sticky_currencies.items()))
     for currency, sticky_bias in sticky_currencies.items():
         current = current_bias.get(currency)
         if current and current == sticky_bias:
@@ -342,9 +343,9 @@ async def check_anchoring_and_require_justification(
             if currency not in justification_map or len(just) < 15 or (not has_number and not weekend_ref):
                 errors.append(
                     f"ANCHORING_RISK: {currency} bias ('{sticky_bias}') has persisted across >= 4 consecutive cycles. "
-                    f"bias_continuity_justification for {currency} is missing, too brief, or lacks updated numerical evidence "
-                    f"(REQUIRED: >= 15 characters citing price levels, %, dates, or yield basis points). "
-                    f'Example: bias_continuity_justification={{"{currency}": "{currency} {sticky_bias} bias maintained as 2026-08-22 print confirms 102.50 support holding and yields up 5 bps"}}.'
+                    f"bias_continuity_justification['{currency}'] is missing, too brief, or lacks updated numerical evidence "
+                    f"(REQUIRED: >= 15 characters citing live price levels, %, dates, or yield basis points). "
+                    f"All active sticky biases requiring justification if maintained: [{sticky_summary}]."
                 )
     return errors
 
@@ -526,9 +527,19 @@ async def validate_key_data_points(
                 "GBP": "096742",
                 "JPY": "097741",
                 "AUD": "232741",
+                "CAD": "090741",
+                "CHF": "092741",
+                "NZD": "112741",
                 "XAU": "088691",
+                "GOLD": "088691",
+                "XAG": "084691",
+                "SILVER": "084691",
                 "OIL": "067651",
+                "WTI": "067651",
+                "XTI": "067651",
                 "BTC": "133741",
+                "SPX": "13874A",
+                "US500": "13874A",
                 "USD": "099741",
             }
             target_code = kdp.get("cot_market_code")
@@ -543,9 +554,14 @@ async def validate_key_data_points(
                 if tot > 0:
                     actual_long_pct = (latest_cot.leveraged_long / tot) * 100.0
                     if abs(claimed_cot - actual_long_pct) > tol_cot_pct:
+                        target_label = (
+                            f"{target_code} ({kdp['cot_currency']})" if kdp.get("cot_currency") else str(target_code)
+                        )
                         errors.append(
                             f"Key data point 'cot_leveraged_long_pct' claimed {claimed_cot:.1f}%, "
-                            f"but latest COT report for {target_code} shows {actual_long_pct:.1f}% (diff > tolerance {tol_cot_pct}%)."
+                            f"but latest COT report for {target_label} shows {actual_long_pct:.1f}% "
+                            f"(diff > tolerance {tol_cot_pct}%). Set 'cot_currency'/'cot_market_code' to match "
+                            f"the quoted asset and use leveraged_long_pct (not percentile_rank)."
                         )
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")

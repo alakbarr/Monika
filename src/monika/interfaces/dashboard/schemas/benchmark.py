@@ -124,14 +124,18 @@ class BacktestRunItem(BaseSchema):
     end_date: Optional[str] = None
     step_hours: Optional[int] = None
     initial_equity: float
-    final_equity: float
-    total_trades: int = 0
+    final_equity: Optional[float] = None
+    total_trades: Optional[int] = None
     win_rate: Optional[float] = None
     win_rate_pct: Optional[float] = None
-    profit_factor: float = 0.0
-    sharpe_ratio: float = 0.0
-    max_drawdown_pct: float = 0.0
+    profit_factor: Optional[float] = None
+    sharpe_ratio: Optional[float] = None
+    max_drawdown_pct: Optional[float] = None
     created_at: Optional[str] = None
+    custom_strategy_id: Optional[str] = None
+    custom_strategy_name: Optional[str] = None
+    symbol: Optional[str] = None
+    timeframe: Optional[str] = None
 
 
 class BacktestTradeItem(BaseSchema):
@@ -141,13 +145,13 @@ class BacktestTradeItem(BaseSchema):
     entry_time: Optional[str] = None
     entry_price: float
     exit_time: Optional[str] = None
-    exit_price: float
-    exit_reason: str
-    pnl_pips: float = 0.0
-    pnl_pct: float = 0.0
-    executed_lots: float = 0.0
-    confidence: float = 0.0
-    rationale: str = ""
+    exit_price: Optional[float] = None
+    exit_reason: Optional[str] = None
+    pnl_pips: Optional[float] = None
+    pnl_pct: Optional[float] = None
+    executed_lots: Optional[float] = None
+    confidence: Optional[float] = None
+    rationale: Optional[str] = None
     source_strategy_id: Optional[str] = None
     decision_source: Optional[str] = None
 

@@ -248,3 +248,78 @@ class TurnBudgetEnforcer:
                 f"Turn duration {elapsed_seconds:.1f}s exceeded limit {self.max_turn_wall_clock_seconds:.1f}s.",
             )
         return True, ""
+
+
+_SANDBOX_TOOL_BLOCK_MARKER = "unexpected tool invocation blocked in stateless trading sandbox"
+_SANDBOX_TOOL_BLOCK_GUIDANCE = (
+    "[SYSTEM RECOVERY NOTICE]: Your previous reply attempted a native IDE/CLI tool call that is "
+    "strictly blocked in this stateless trading sandbox. Do NOT call any native file, shell, or "
+    "browser tools. Respond using ONLY plain text or fenced ```tool_call blocks for the declared "
+    "trading functions."
+)
+_EXTREME_THINKING_LEVELS = frozenset({"xhigh", "high", "max", "extended"})
+
+
+def apply_sandbox_tool_block_retry_guidance(
+    msgs_for_step: list[dict[str, Any]],
+    exc: BaseException,
+    in_step_retries: int,
+) -> Optional[bool]:
+    """Handle stateless ACP native tool-call 502 blocks with a single corrective retry.
+
+    Returns ``None`` if ``exc`` is unrelated, ``True`` to permit 1 guided retry, or ``False`` to stop retrying.
+    """
+    if _SANDBOX_TOOL_BLOCK_MARKER not in str(exc).lower():
+        return None
+    if in_step_retries >= 1:
+        return False
+    if not any(m.get("content") == _SANDBOX_TOOL_BLOCK_GUIDANCE for m in msgs_for_step):
+        msgs_for_step.append({"role": "user", "content": _SANDBOX_TOOL_BLOCK_GUIDANCE})
+    return True
+
+
+def resolve_wrapup_turn_overrides(
+    harness: Any,
+    ctx: Any,
+    wall_clock_mgr: Optional[WallClockBudgetManager],
+    stage_name: str,
+    step_timeout: float,
+    touched_snapshots: dict[int, tuple[Any, dict[str, Any]]],
+) -> tuple[Optional[list[dict[str, Any]]], float]:
+    """Tighten tools, step timeout, and extreme thinking effort once wall-clock wrap-up is active."""
+    if wall_clock_mgr is None or not wall_clock_mgr._wrapup_injected or stage_name in ("offline", "test"):
+        return None, step_timeout
+
+    mandatory_tool = harness.get_mandatory_tool_for_stage(stage_name)
+    is_unpersisted = bool(
+        mandatory_tool
+        and mandatory_tool in ctx.active_tool_name_set
+        and (mandatory_tool not in ctx.called_tools or mandatory_tool in ctx.unpersisted_validation_failures)
+    )
+    if not is_unpersisted:
+        return None, step_timeout
+
+    wrapup_tools = [t for t in ctx.active_tools if harness._schema_tool_name(t) == mandatory_tool]
+    remaining = max(0.0, wall_clock_mgr.remaining_seconds)
+    capped_timeout = min(step_timeout, min(180.0, max(60.0, remaining + 30.0)))
+
+    client = harness.llm_client
+    current_lvl = getattr(client, "thinking_level", None) if client is not None else None
+    if client is not None and isinstance(current_lvl, str) and current_lvl.strip().lower() in _EXTREME_THINKING_LEVELS:
+        if id(client) not in touched_snapshots:
+            touched_snapshots[id(client)] = (
+                client,
+                {
+                    "has_budget": hasattr(client, "thinking_budget"),
+                    "thinking_budget": getattr(client, "thinking_budget", None),
+                    "has_level": hasattr(client, "thinking_level"),
+                    "thinking_level": getattr(client, "thinking_level", None),
+                    "has_resolved": hasattr(client, "resolved_thinking_level"),
+                    "resolved_thinking_level": getattr(client, "resolved_thinking_level", None),
+                },
+            )
+        client.thinking_level = "medium"
+        if hasattr(client, "resolved_thinking_level"):
+            client.resolved_thinking_level = "medium"
+
+    return (wrapup_tools or None), capped_timeout

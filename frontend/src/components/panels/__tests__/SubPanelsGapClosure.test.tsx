@@ -731,6 +731,18 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
       />,
     );
     expect(screen.getByText('BLOCKED')).toBeInTheDocument();
+
+    rerenderScore(
+      <RiskScorecardAndMatrixRow
+        scorecardSymbol=""
+        setScorecardSymbol={setSym}
+        scorecard={null}
+        correlation={{ portfolio_heat: 0, status: 'normal', symbols: [], matrix: {} } as never}
+        scorecardLoading={false}
+      />,
+    );
+    expect(screen.getByText('22-POINT DETERMINISTIC RISK GATE SCORECARD')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'EURUSD' })).toBeInTheDocument();
   });
 
   it('closes ConditionalTriggersCard, Mt5SignalsHistoryCard, OrderAuditTrailCard, and signalConditionParser', () => {

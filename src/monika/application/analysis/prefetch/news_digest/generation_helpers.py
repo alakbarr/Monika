@@ -18,6 +18,11 @@ from monika.application.analysis.prefetch.news_digest.constants import (
 from monika.application.analysis.prefetch.news_digest.helpers import (
     _normalize_contradictions,
 )
+from monika.application.analysis.prefetch.news_digest.reconciliation import (
+    apply_surgical_digest_patches,
+    build_numbered_editable_digest,
+    select_unresolved_contradictions,
+)
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.runtime_ports import get_client_for_task, resolve_effective_max_tokens
@@ -29,7 +34,7 @@ Identify any glaring logical contradictions or conflicting market bias statement
 RECONCILE_DIGEST_SYSTEM_PROMPT = """=== MONIKA NEWS DIGEST CONTRADICTION RECONCILER ===
 You are an authoritative macroeconomic editorial arbitrator resolving material internal contradictions within trading news digests.
 Evaluate conflicting claims strictly against evidence grounded in the digest (favoring more recent, more concrete, and quantifiably sourced facts).
-Preserve the structure and length of the original digest, modifying ONLY defeated contradictory claims."""
+Emit ONLY a concise JSON patch editing defeated contradictory sentences; never rewrite the full digest and never invent numbers."""
 
 
 class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
@@ -300,28 +305,35 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
             return None
 
     async def _reconcile_digest_contradictions(self, digest_text: str, contradictions: list[dict]) -> Optional[str]:
-        """Aktif memperbaiki kontradiksi MATERIAL, bukan sekadar menambahkan catatan pasif
-        yang berisiko diberi bobot rendah oleh agent pembaca hilir."""
+        """Aktif memperbaiki kontradiksi MATERIAL via surgical JSON patch (imun terhadap output truncation)."""
         normalized = _normalize_contradictions(contradictions)
         material = [c for c in normalized if c.get("severity") == "material"]
         if not material:
             return None
-        conflict_desc = "\n".join(
-            f'- In [{c.get("section_a", "Section A")}]: "{c.get("claim_a", "")}" CONTRADICTS [{c.get("section_b", "Section B")}]: "{c.get("claim_b", "")}"'
-            for c in material
-        )
-        prompt = (
-            "The following trading news digest contains MATERIAL internal contradictions that must be resolved "
-            "before traders rely on it. For each contradiction, determine which claim is better supported by "
-            "evidence in the digest (favor more recent, more specific, more concrete data), then "
-            "rewrite ONLY the defeated sentence to align with the winning claim. Do not change other parts. "
-            "Maintain the exact structure and length of the original.\n\n"
-            f"CONTRADICTIONS TO RESOLVE:\n{conflict_desc}\n\n"
-            f"FULL DIGEST:\n{digest_text}\n\n"
-            "Output the FULL corrected digest (same structure, only contradictory sentences changed). "
-            "At the end, append a line: '[RECONCILED: <N> material contradictions resolved]' "
-            "summarizing what was changed."
-        )
+
+        def _format_conflicts(pairs: Sequence[tuple[int, dict[str, str]]]) -> str:
+            return "\n".join(
+                f'{idx}. In [{c.get("section_a", "Section A")}]: "{c.get("claim_a", "")}" '
+                f'CONTRADICTS [{c.get("section_b", "Section B")}]: "{c.get("claim_b", "")}"'
+                for idx, c in pairs
+            )
+
+        def _build_patch_prompt(doc_lines: str, pairs: Sequence[tuple[int, dict[str, str]]]) -> str:
+            return (
+                "The following trading news digest contains MATERIAL internal contradictions that must be resolved "
+                "before traders rely on it. For each numbered contradiction below, determine which claim is better "
+                "supported by evidence in the digest (favor more recent, more specific, more concrete data), then "
+                "emit a minimal JSON patch editing ONLY the defeated sentence(s) to align with the winning claim.\n"
+                "Do NOT rewrite the whole digest. Never modify protected metadata blocks or fabricate numbers.\n\n"
+                f"CONTRADICTIONS TO RESOLVE:\n{_format_conflicts(pairs)}\n\n"
+                f"EDITABLE DIGEST LINES:\n{doc_lines}\n\n"
+                "Respond ONLY with valid JSON matching this schema:\n"
+                '{"edits": [{"contradiction_index": 1, "line_id": "L123", "section": "...", '
+                '"find": "exact defeated sentence/phrase on that line", '
+                '"replace": "corrected sentence/phrase", "rationale": "brief reason"}], '
+                '"summary": "1-sentence summary of resolved contradictions"}'
+            )
+
         try:
             synth_model = getattr(self._macro_synth, "model", None)
             synth_prov = getattr(self._macro_synth, "provider_name", None)
@@ -339,24 +351,75 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
                 settings=getattr(self, "settings", None),
                 min_answer_headroom=2048,
             )
-            try:
-                res = await self._macro_synth.generate(
-                    prompt,
-                    system=reconcile_sys,
-                    task_role="news_digest_macro_overview",
-                    max_tokens=reconcile_max_tokens,
-                )
-            except TypeError:
-                res = await self._macro_synth.generate(prompt, system=reconcile_sys)
-            if res and isinstance(res, str):
-                if "[RECONCILED:" in res and len(res) >= 0.85 * len(digest_text):
-                    return res
-                else:
-                    logger.warning(
-                        f"[NewsDigest] Reconciliation output truncated or missing marker "
-                        f"(len={len(res)} vs original={len(digest_text)}), keeping original digest."
+
+            async def _invoke_reconciler(prompt_text: str) -> object:
+                try:
+                    return await self._macro_synth.generate(
+                        prompt_text,
+                        system=reconcile_sys,
+                        task_role="news_digest_macro_overview",
+                        max_tokens=reconcile_max_tokens,
                     )
-                    return None
+                except TypeError:
+                    return await self._macro_synth.generate(prompt_text, system=reconcile_sys)
+
+            indexed_material = list(enumerate(material, 1))
+            prompt1 = _build_patch_prompt(build_numbered_editable_digest(digest_text), indexed_material)
+            res1 = await _invoke_reconciler(prompt1)
+            result1 = apply_surgical_digest_patches(digest_text, res1, material_count=len(material))
+            if result1.used_legacy_full_text and result1.reconciled_text is not None:
+                return result1.reconciled_text
+
+            working_body = result1.patched_body
+            total_applied = result1.applied_count
+            summary_text = result1.summary
+            unresolved = (
+                select_unresolved_contradictions(indexed_material, result1)
+                if result1.has_json_payload
+                else indexed_material
+            )
+            last_reason = result1.reason
+
+            if result1.has_json_payload and unresolved:
+                base_doc = working_body if working_body is not None else digest_text
+                hints = tuple(
+                    s
+                    for _, item in unresolved
+                    for s in (str(item.get("section_a") or "").strip(), str(item.get("section_b") or "").strip())
+                    if s
+                )
+                scoped_lines = build_numbered_editable_digest(base_doc, section_hints=hints)
+                prompt2 = _build_patch_prompt(scoped_lines, unresolved)
+                res2 = await _invoke_reconciler(prompt2)
+                result2 = apply_surgical_digest_patches(base_doc, res2, material_count=len(unresolved))
+                if result2.patched_body is not None:
+                    working_body = result2.patched_body
+                    total_applied += result2.applied_count
+                    if result2.summary:
+                        summary_text = result2.summary
+                    unresolved = select_unresolved_contradictions(unresolved, result2)
+                else:
+                    last_reason = result2.reason
+
+            if working_body is not None and total_applied > 0:
+                suffix = f" — {summary_text}" if summary_text else ""
+                if unresolved:
+                    rem_note = "\n".join(
+                        f"- [{c.get('section_a', 'Section A')}] {c.get('claim_a', '')}  vs  [{c.get('section_b', 'Section B')}] {c.get('claim_b', '')}"
+                        for _, c in unresolved
+                    )
+                    return (
+                        f"{working_body}\n\n"
+                        f"[RECONCILED: {total_applied}/{len(material)} material contradictions resolved{suffix}]\n\n"
+                        f"### CONSISTENCY CHECK (sisa belum terselesaikan — perlakukan dengan hati-hati)\n{rem_note}"
+                    )
+                return f"{working_body}\n\n[RECONCILED: {total_applied} material contradictions resolved{suffix}]"
+
+            raw_len = len(res1) if isinstance(res1, str) else 0
+            logger.warning(
+                f"[NewsDigest] Reconciliation output rejected (reason={last_reason}, "
+                f"len={raw_len} vs original={len(digest_text)}), keeping original digest."
+            )
             return None
         except Exception as e:
             logger.warning(f"Digest reconciliation failed (non-fatal, fallback to passive note): {e}")

@@ -261,17 +261,42 @@ async def test_bond_yields_fetcher_full_coverage(db_session, monkeypatch: pytest
         )
         mp.setattr(fetcher_key, "_fetch_ecb_yield", lambda *a, **kw: _ret(-1))
         assert (await fetcher_key.fetch(cache_ttl_sec=0.0))["UK_10Y"] == 1
+        # Cooldown active on next fresh instance: skips ECB remote call; all sources empty emits WARNING
+        ecb_called_during_cooldown = False
+
+        async def _should_not_run(*_a, **_kw):
+            nonlocal ecb_called_during_cooldown
+            ecb_called_during_cooldown = True
+            return -1
+
+        mp.setattr(fetcher, "_fetch_ecb_yield", _should_not_run)
         mp.setattr(
             "monika.infrastructure.data_ingestion.sources.central_bank_watch.CentralBankWatchFetcher.fetch_sovereign_yields",
             lambda self, **kw: _ret({}),
         )
         await fetcher.fetch(cache_ttl_sec=0.0)
+        assert ecb_called_during_cooldown is False
+        assert bond_yields_fetcher.BondYieldFetcher._ecb_consecutive_failures == 1
+
+        # Reset cooldown before timeout & generic error branches, verify backoff progression & recovery
+        bond_yields_fetcher.BondYieldFetcher.reset_ecb_cooldown()
         mp.setattr(
             fetcher_key, "_fetch_ecb_yield", lambda *a, **kw: (_ for _ in ()).throw(asyncio.TimeoutError("ecb to"))
         )
         await fetcher_key.fetch(cache_ttl_sec=0.0)
+        assert bond_yields_fetcher.BondYieldFetcher._ecb_consecutive_failures == 1
+
+        bond_yields_fetcher.BondYieldFetcher._ecb_cooldown_until = 0.0
         mp.setattr(fetcher_key, "_fetch_ecb_yield", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("ecb err")))
         await fetcher_key.fetch(cache_ttl_sec=0.0)
+        assert bond_yields_fetcher.BondYieldFetcher._ecb_consecutive_failures == 2
+
+        bond_yields_fetcher.BondYieldFetcher._ecb_cooldown_until = 0.0
+        mp.setattr(fetcher_key, "_fetch_ecb_yield", lambda *a, **kw: _ret(1))
+        res_recovered = await fetcher_key.fetch(cache_ttl_sec=0.0)
+        assert res_recovered["DE_10Y"] >= 1
+        assert bond_yields_fetcher.BondYieldFetcher._ecb_consecutive_failures == 0
+        assert bond_yields_fetcher.BondYieldFetcher._ecb_cooldown_until == 0.0
 
         # Outer 35s timeout
         orig_timeout = asyncio.timeout

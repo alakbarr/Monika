@@ -72,6 +72,21 @@ DEFAULT_SCRAPER_TIMEOUTS: dict[str, float] = {
 }
 
 
+def _compute_rss_cooldown_hours(
+    consecutive: int,
+    *,
+    is_rate_limited: bool,
+    alert_threshold: int,
+) -> float:
+    """Return exponential cooldown hours after RSS rate-limit/anti-bot or repeated failures."""
+    if is_rate_limited:
+        return float(min(12, 2 ** min(max(1, consecutive), 4)))
+    if consecutive >= alert_threshold:
+        over = consecutive - alert_threshold + 1
+        return float(min(12, 2 ** min(over, 4)))
+    return 0.0
+
+
 class ScraperRunner:
     """
     Menjalankan scraper (news, calendar, social, macro) dengan antrean dan delay (stagger)
@@ -96,9 +111,10 @@ class ScraperRunner:
                 resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).configure_browser_runtime(scraping_cfg)
             except Exception as exc:
                 logger.debug(f"[ScraperRunner] Browser runtime config note: {exc}")
-        # Track consecutive failures and stale feeds per scraper name
+        # Track consecutive failures, stale feeds, and per-source cooldowns across cycles
         self._consecutive_failures: dict[str, int] = {}
         self._consecutive_stale: dict[str, int] = {}
+        self._rss_cooldown_until: dict[str, datetime] = {}
         import threading
 
         self._scrapers_lock = threading.Lock()
@@ -276,8 +292,15 @@ class ScraperRunner:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._executor, fn, *args)
 
-    def reset(self) -> None:
-        """Reset runner state and reinitialize thread pool executor for subsequent cycles."""
+    def reset(self, settings: Optional[dict] = None) -> None:
+        """Reset runner runtime flags and thread pool while preserving failure/cooldown state."""
+        if isinstance(settings, dict):
+            self.settings = settings
+            sched_cfg = settings.get("trading", {}).get("schedule", {})
+            self.scraper_stagger = sched_cfg.get("scraper_stagger_seconds", 10)
+            scraping_cfg = settings.get("scraping", {})
+            self.enabled_sources = scraping_cfg.get("sources", {})
+            self.failure_alert_threshold = int(scraping_cfg.get("consecutive_failure_alert", 3))
         self._running = True
         self._stop_requested = False
         with self._scrapers_lock:
@@ -618,6 +641,10 @@ class ScraperRunner:
 
         async def _run_one_rss(name: str, cls: Any) -> None:
             rss_name = f"rss_{name}"
+            cooldown_until = self._rss_cooldown_until.get(rss_name)
+            if cooldown_until is not None and datetime.now(timezone.utc) < cooldown_until:
+                logger.debug(f"RSS {name} in cooldown until {cooldown_until.isoformat()}; skipping this cycle.")
+                return
             async with sem:
                 if not self._running:
                     return
@@ -658,8 +685,10 @@ class ScraperRunner:
                             )
                     else:
                         self._consecutive_stale.pop(rss_name, None)
-                    if rss_name in self._consecutive_failures:
-                        del self._consecutive_failures[rss_name]
+                    self._rss_cooldown_until.pop(rss_name, None)
+                    prev_failures = self._consecutive_failures.pop(rss_name, 0)
+                    if prev_failures > 0:
+                        logger.info(f"RSS {name} recovered after {prev_failures} consecutive failure(s).")
                 except asyncio.CancelledError:
                     raise
                 except asyncio.TimeoutError:
@@ -669,9 +698,21 @@ class ScraperRunner:
                 except Exception as e:
                     self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
                     count = self._consecutive_failures[rss_name]
+                    is_rate_limited = (
+                        bool(getattr(e, "is_rate_limited", False)) or type(e).__name__ == "ScraperRateLimitError"
+                    )
+                    cd_hours = _compute_rss_cooldown_hours(
+                        count,
+                        is_rate_limited=is_rate_limited,
+                        alert_threshold=self.failure_alert_threshold,
+                    )
+                    cooldown_note = ""
+                    if cd_hours > 0.0:
+                        self._rss_cooldown_until[rss_name] = datetime.now(timezone.utc) + _dt.timedelta(hours=cd_hours)
+                        cooldown_note = f" [cooldown {cd_hours:.0f}h]"
                     err_msg = str(e) if str(e) else type(e).__name__
                     log_fn = logger.error if count >= self.failure_alert_threshold else logger.warning
-                    log_fn(f"RSS {name} failed (consecutive: {count}): {err_msg}")
+                    log_fn(f"RSS {name} failed (consecutive: {count}){cooldown_note}: {err_msg}")
                     if count == self.failure_alert_threshold:
                         await self._send_rss_warning(
                             f"[PERINGATAN] <b>RSS Scraper Alert</b>\n"

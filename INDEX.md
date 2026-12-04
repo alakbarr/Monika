@@ -5484,6 +5484,21 @@
     - `async get_credit_report() -> dict[str, object]`
     - `async get_weekly_report_db_bundle() -> dict[str, object]`
 
+#### `settings_vault_port.py`
+- **Path**: [`src/monika/domain/ports/settings_vault_port.py`](src/monika/domain/ports/settings_vault_port.py)
+- **Classes**:
+  - `class SettingsRuntimeOpsPort(Protocol)`: Domain boundary isolating Dashboard Settings, MCP Client, Model Probe & Cookie Vault ops.
+    - `refresh_llm_runtime_on_credential_change() -> None`
+    - `register_vault_secret(value: str) -> None`
+    - `test_llm_model() -> Awaitable[dict[str, object]]`
+    - `get_mcp_clients_status() -> dict[str, dict[str, object]]`
+    - `reload_mcp_clients() -> Awaitable[int]`
+    - `test_mcp_client() -> Awaitable[dict[str, object]]`
+    - `normalize_and_write_cookies() -> dict[str, object]`
+    - `inspect_cookie_file() -> dict[str, object]`
+    - `get_budget_status() -> Awaitable[dict[str, object]]`
+    - `clear_budget_pause() -> Awaitable[None]`
+
 #### `terminal_store_port.py` - *Domain port for Workspace III (Terminal) & Workspace IV (Closed Trade History).*
 - **Path**: [`src/monika/domain/ports/terminal_store_port.py`](src/monika/domain/ports/terminal_store_port.py)
 - **Classes**:
@@ -7147,6 +7162,8 @@
   - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate estimated turn cost in USD via the canonical pricing engine.
   - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
   - `resolve_domain_quality_policy(settings: Optional[Dict[str, Any]], domain_profile: str) -> Dict[str, Any]`: Resolve grounding, deliverable, and data-age policies from `harness.domain_budgets`.
+  - `apply_sandbox_tool_block_retry_guidance(msgs_for_step: list[dict[str, Any]], exc: BaseException, in_step_retries: int) -> Optional[bool]`: Handle stateless ACP native tool-call 502 blocks with a single corrective retry.
+  - `resolve_wrapup_turn_overrides(harness: Any, ctx: Any, wall_clock_mgr: Optional[WallClockBudgetManager], ...) -> tuple[Optional[list[dict[str, Any]]], float]`: Tighten tools, step timeout, and extreme thinking effort once wall-clock wrap-up is active.
 
 #### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
 - **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
@@ -8637,6 +8654,7 @@
   - `class KeyDataPointsUsed(BaseModel)`
     - `validate_vix_close(v)`
     - `validate_optional_pcts(v)`
+    - `validate_cot_identifiers(v)`
   - `class AssetMacroContext(BaseModel)`
     - `validate_asset_confidence(v)`
     - `validate_asset_bias(v)`
@@ -8674,6 +8692,8 @@
 
 #### `fundamental_stage_helpers.py` - *Tahap Analisis Fundamental (Tahap 1).*
 - **Path**: [`src/monika/application/analysis/stages/fundamental_stage_helpers.py`](src/monika/application/analysis/stages/fundamental_stage_helpers.py)
+- **Top-Level Functions**:
+  - `build_verified_empirical_anchors(bundled_raw_data: Optional[Dict[str, Any]]) -> str`: Build a compact verified live-data anchor block for ``key_data_points_used`` grounding.
 
 #### `fundamental_stage_setup.py`
 - **Path**: [`src/monika/application/analysis/stages/fundamental_stage_setup.py`](src/monika/application/analysis/stages/fundamental_stage_setup.py)
@@ -12732,6 +12752,7 @@
 #### `_strategy_code_sanitizer.py` - *Strategy code extraction, prompt formatting, and pre-write lint/format helpers.*
 - **Path**: [`src/monika/application/scheduler/_strategy_code_sanitizer.py`](src/monika/application/scheduler/_strategy_code_sanitizer.py)
 - **Top-Level Functions**:
+  - `rewrite_safe_aggregator_generators(code_str: str) -> str`: Convert eager built-in aggregator GeneratorExp calls (e.g. all(x for ...)) to list comprehensions.
   - `extract_code_from_response(content: str, class_name: str) -> str`: Robustly extracts strategy Python code from LLM response.
   - `build_synthesis_prompt(symbol: str, class_name: str, raw_id: str, ...) -> str`: Build the strict LLM strategy synthesis prompt.
   - `async format_and_write_strategy_code(scheduler: Any, strategy_id: str, code_str: str, ...) -> bool`: Format, lint-check, and atomically write synthesized strategy code to disk.
@@ -13107,7 +13128,7 @@
   - `class ScraperRunner`: Menjalankan scraper (news, calendar, social, macro) dengan antrean dan delay (stagger)
     - `__init__(settings: dict)`
     - `async run_all() -> dict` - *Menjalankan seluruh scraper aktif secara bergiliran.*
-    - `reset() -> None` - *Reset runner state and reinitialize thread pool executor for subsequent cycles.*
+    - `reset(settings: Optional[dict]) -> None` - *Reset runner runtime flags and thread pool while preserving failure/cooldown state.*
     - `async refresh_calendar() -> dict` - *Public alias to refresh economic calendar data.*
     - `stop() -> None` - *Shutdown thread pool executor and forcibly close all active scrapers.*
 - **Top-Level Functions**:
@@ -13390,6 +13411,22 @@
 - **Top-Level Functions**:
   - `is_paper_mode_enabled(settings: Optional[Dict[str, Any]]) -> bool`: Resolve canonical paper_trading.enabled state (fail-closed -> True).
 
+#### `cookie_vault_service.py`
+- **Path**: [`src/monika/application/services/cookie_vault_service.py`](src/monika/application/services/cookie_vault_service.py)
+- **Classes**:
+  - `class CookieVaultService`: Canonical Playwright Cookie Session Vault workflows under DATA_DIR/sessions.
+    - `resolve_cookie_target() -> tuple[str, Path, str]`
+    - `infer_platform(name: str) -> str`
+    - `list_cookie_sessions() -> Dict[str, Any]`
+    - `upload_cookie_session() -> Dict[str, Any]`
+    - `delete_cookie_session() -> Dict[str, Any]`
+    - `clear_twitter_quarantine() -> Dict[str, Any]`
+    - `test_cookie_session() -> Dict[str, Any]`
+- **Top-Level Functions**:
+  - `resolve_settings_ops(runtime_ops: Optional[SettingsRuntimeOpsPort]) -> SettingsRuntimeOpsPort`
+  - `as_int(val: object, default: int) -> int`
+  - `as_str_list(val: object) -> list[str]`
+
 #### `custom_strategy_service.py` - *Application service for Custom Strategy Lab CRUD, AST validation, AI drafting, and analytics.*
 - **Path**: [`src/monika/application/services/custom_strategy_service.py`](src/monika/application/services/custom_strategy_service.py)
 - **Classes**:
@@ -13666,6 +13703,26 @@
     - `async rename_session() -> bool`
     - `async delete_session() -> Dict[str, Any]`
     - `async list_tui_active_sessions() -> List[Dict[str, Any]]`
+
+#### `settings_vault_service.py`
+- **Path**: [`src/monika/application/services/settings_vault_service.py`](src/monika/application/services/settings_vault_service.py)
+- **Classes**:
+  - `class SettingsVaultService`: Unified Settings, Budget/Limits, Model Probe, MCP Client & Env Vault workflows.
+    - `async test_model() -> Dict[str, Any]`
+    - `async get_budget_and_limits() -> Dict[str, Any]`
+    - `async update_budget_and_limits() -> tuple[Dict[str, Any], Dict[str, Any], bool]`
+    - `async clear_budget_pause() -> None`
+    - `validate_mcp_server_payload(name: str, payload: Mapping[str, Any]) -> Dict[str, Any]`
+    - `async list_mcp_clients() -> Dict[str, Any]`
+    - `async upsert_mcp_client() -> tuple[Dict[str, Any], bool]`
+    - `async delete_mcp_client() -> tuple[Dict[str, Any], bool]`
+    - `async test_mcp_client() -> Dict[str, Any]`
+    - `get_allowed_credential_keys(settings: Optional[Mapping[str, Any]]) -> Dict[str, str]`
+    - `async list_env_credentials() -> Dict[str, Any]`
+    - `async upsert_env_credentials() -> Dict[str, Any]`
+    - `async delete_env_credential() -> Dict[str, Any]`
+- **Top-Level Functions**:
+  - `async load_effective_settings(settings_path: str | Path, fallback_settings: Optional[Mapping[str, object]]) -> Dict[str, Any]`
 
 #### `skill_workspace_service.py` - *Dynamic Skills CRUD & Per-Agent Consumer Bindings Service.*
 - **Path**: [`src/monika/application/services/skill_workspace_service.py`](src/monika/application/services/skill_workspace_service.py)
@@ -14355,6 +14412,21 @@
     - `list_rss_scraper_factories(enabled_sources: Mapping[str, object]) -> list[tuple[str, object]]`
     - `kill_scraper_process_tree(pid: int) -> None`
 
+#### `settings_runtime_adapter.py`
+- **Path**: [`src/monika/infrastructure/adapters/settings_runtime_adapter.py`](src/monika/infrastructure/adapters/settings_runtime_adapter.py)
+- **Classes**:
+  - `class InfrastructureSettingsRuntimeAdapter(SettingsRuntimeOpsPort)`: Infrastructure adapter servicing Settings, Credentials, MCP Client & Cookie Vault ops.
+    - `refresh_llm_runtime_on_credential_change() -> None`
+    - `register_vault_secret(value: str) -> None`
+    - `async test_llm_model() -> dict[str, object]`
+    - `get_mcp_clients_status() -> dict[str, dict[str, object]]`
+    - `async reload_mcp_clients() -> int`
+    - `async test_mcp_client() -> dict[str, object]`
+    - `normalize_and_write_cookies() -> dict[str, object]`
+    - `inspect_cookie_file() -> dict[str, object]`
+    - `async get_budget_status() -> dict[str, object]`
+    - `async clear_budget_pause() -> None`
+
 #### `tool_market_runtime_adapter.py` - *Concrete Infrastructure Adapter for ToolMarketRuntimePort (PR R3.4 Slice D).*
 - **Path**: [`src/monika/infrastructure/adapters/tool_market_runtime_adapter.py`](src/monika/infrastructure/adapters/tool_market_runtime_adapter.py)
 - **Classes**:
@@ -14448,6 +14520,7 @@
   - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
   - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
   - `write_bridge_token(target_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the bridge runtime directory.
+  - `format_blocked_tool_error(update: dict[str, Any]) -> str`: Build a concise fail-closed 502 error message identifying any attempted native ACP tool.
   - `map_acp_rpc_error(err_obj: Any, model_id: str | None) -> tuple[BridgeUpstreamError, bool, bool]`: Classify an ACP JSON-RPC error object into `(error, mark_unauthenticated, trip_auth_halt)`.
 
 #### `acp_server.py` - *Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.*
@@ -15131,6 +15204,8 @@
   - `class FedProbability`
   - `class FedMeeting`
   - `class ScraperFetchError(RuntimeError)`: Raised when an upstream scraper fails to fetch or parse required data.
+  - `class ScraperRateLimitError(ScraperFetchError)`: Raised when an upstream endpoint rate-limits (HTTP 429) or returns an anti-bot challenge.
+    - `__init__(message: str) -> None`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/calendar` <a id="folder-srcmonikainfrastructuredataingestionscraperscalendar"></a>
 
@@ -15488,6 +15563,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/bond_yields_fetcher.py`](src/monika/infrastructure/data_ingestion/sources/bond_yields_fetcher.py)
 - **Classes**:
   - `class BondYieldFetcher`: Fetcher yield obligasi pemerintah internasional.
+    - `reset_ecb_cooldown() -> None` - *Reset process-wide ECB outage cooldown state.*
     - `__init__(session: AsyncSession, fred_api_key: Optional[str])`
     - `async fetch(period: str, cache_ttl_sec: float) -> dict[str, int]` - *Mengambil yield obligasi untuk semua negara yang didukung (DE, UK, JP, AU, US) baik 2Y maupun 10Y.*
 
@@ -19875,6 +19951,13 @@
   - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request, container: ServiceContainer)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
   - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request, container: ServiceContainer)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
 
+#### `config_budget.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/config_budget.py`](src/monika/interfaces/dashboard/routes/config_budget.py)
+- **Top-Level Functions**:
+  - `async get_budget_and_limits(request: Request, container: ServiceContainer) -> BudgetAndLimitsResponse`: Return configured USD/token budgets, per-provider rate limiters, and live spend telemetry.
+  - `async update_budget_and_limits(payload: BudgetAndLimitsUpdateRequest, request: Request, container: ServiceContainer) -> Any`: Persist budget ceilings and provider rate limiters with atomic reload & WS broadcast.
+  - `async clear_budget_pause(request: Request, payload: BudgetClearPauseRequest | None, container: ServiceContainer) -> ActionStatusResponse`: Clear active AI budget circuit breaker pause flags in DB and in-memory CostTracker cache.
+
 #### `config_models.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_models.py`](src/monika/interfaces/dashboard/routes/config_models.py)
 - **Top-Level Functions**:
@@ -19901,6 +19984,18 @@
   - `redact_string_secrets(text: str) -> str`
   - `mask_sensitive_data(obj: Any, parent_key: Optional[str]) -> Any`: Recursively mask sensitive values (including plural keys and lists) with '********'.
   - `mask_yaml_text(text: str) -> str`: Mask sensitive key/value pairs and YAML list entries in raw YAML text.
+
+#### `credentials.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/credentials.py`](src/monika/interfaces/dashboard/routes/credentials.py)
+- **Top-Level Functions**:
+  - `async list_env_credentials(request: Request, container: ServiceContainer) -> CredentialEnvListResponse`: Return masked status & category metadata for allowlisted .env credential keys.
+  - `async upsert_env_credentials(payload: CredentialEnvUpdateRequest, request: Request, container: ServiceContainer) -> Any`: Persist allowlisted credential updates atomically to .env and refresh LLM runtime caches.
+  - `async delete_env_credential(key: str, request: Request, container: ServiceContainer) -> Any`: Delete an allowlisted credential key from .env and os.environ and refresh runtime caches.
+  - `async list_cookie_sessions(request: Request, container: ServiceContainer) -> CookieSessionsListResponse`: List Playwright cookie session metadata in data/sessions without exposing cookie secrets.
+  - `async upload_cookie_session(payload: CookieSessionUploadRequest, request: Request, container: ServiceContainer) -> Any`: Validate, normalize, and store an encrypted-at-rest Playwright cookie session file.
+  - `async delete_cookie_session(name: str, request: Request) -> Any`: Delete a stored cookie session file under data/sessions and prune its quarantine entry.
+  - `async clear_twitter_session_quarantine(request: Request, name: Optional[str]) -> Any`: Clear Twitter cookie quarantine flags (matching both full path and filename keys).
+  - `async test_cookie_session(name: str, request: Request, container: ServiceContainer) -> Any`: Inspect cookie session validity, domain coverage, auth cookie presence & quarantine state.
 
 #### `custom_backtest.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/custom_backtest.py`](src/monika/interfaces/dashboard/routes/custom_backtest.py)
@@ -19946,6 +20041,15 @@
   - `async get_harness_tree()`: Retrieve the current 8-component Monika agent harness tree and invariant telemetry.
   - `async get_harness_library()`: Retrieve all registered domain experience catalogs from the Domain Experience Library.
   - `async trigger_harness_cycle(request: Request, payload: Optional[HarnessCycleRequest])`: Trigger an autonomous recursive harnessing cycle (Propose -> Probe -> Contrastive Select -> Compose).
+
+#### `mcp_clients.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/mcp_clients.py`](src/monika/interfaces/dashboard/routes/mcp_clients.py)
+- **Top-Level Functions**:
+  - `async list_mcp_clients(request: Request, container: ServiceContainer) -> McpClientsListResponse`: List external MCP client servers from settings with masked tokens/env and live status.
+  - `async create_or_update_mcp_client(payload: McpClientServerUpsertRequest, request: Request, container: ServiceContainer) -> Any`: Create or update an external MCP client server configuration.
+  - `async put_mcp_client(name: str, payload: McpClientServerUpsertRequest, request: Request, ...) -> Any`: Update a named external MCP client server configuration.
+  - `async delete_mcp_client(name: str, request: Request, container: ServiceContainer) -> Any`: Delete an external MCP client server configuration and reset live client pool.
+  - `async test_mcp_client(name: str, request: Request, container: ServiceContainer) -> Any`: Perform an isolated startup & tools/list connectivity check on a configured MCP client.
 
 #### `mcp_server.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/mcp_server.py`](src/monika/interfaces/dashboard/routes/mcp_server.py)
@@ -20144,8 +20248,8 @@
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py`](src/monika/interfaces/dashboard/routes/trading_endpoints/risk.py)
 - **Top-Level Functions**:
   - `async get_risk(container: ServiceContainer)`: State PnL hari ini, status auto-trading (paused/active), margin, dan parameter risiko.
-  - `async get_risk_scorecard(symbol: str, container: ServiceContainer)`: Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry.
-  - `async get_risk_correlation_matrix()`: Compute rolling cross-asset correlation matrix and aggregate portfolio heat score.
+  - `async get_risk_scorecard(symbol: str | None, container: ServiceContainer)`: Evaluate deterministic Risk Gate rules scorecard for live telemetry.
+  - `async get_risk_correlation_matrix(container: ServiceContainer)`: Compute rolling cross-asset correlation matrix and aggregate portfolio heat score.
   - `async action_override_risk(payload: OverrideRiskRequest, request: Request, container: ServiceContainer)`: Update dynamic risk parameters in SystemConfig and runtime settings with strict bounds.
 
 ### Folder: `src/monika/interfaces/dashboard/routes/ws` <a id="folder-srcmonikainterfacesdashboardroutesws"></a>
@@ -20392,6 +20496,31 @@
   - `class RiskScorecardResponse(BaseSchema)`
   - `class CorrelationMatrixResponse(BaseSchema)`
   - `class RiskOverrideResponse(BaseSchema)`
+
+#### `settings_vault.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/settings_vault.py`](src/monika/interfaces/dashboard/schemas/settings_vault.py)
+- **Classes**:
+  - `class ModelTestRequest(BaseSchema)`
+  - `class ModelTestResponse(BaseSchema)`
+  - `class CostBucketLimitsItem(BaseSchema)`
+  - `class ProviderRateLimitItem(BaseSchema)`
+  - `class BudgetAndLimitsResponse(BaseSchema)`
+  - `class BudgetAndLimitsUpdateRequest(BaseSchema)`
+  - `class BudgetClearPauseRequest(BaseSchema)`
+  - `class McpClientServerUpsertRequest(BaseSchema)`
+  - `class McpClientServerItem(BaseSchema)`
+  - `class McpClientsListResponse(BaseSchema)`
+  - `class McpClientMutationResponse(BaseSchema)`
+  - `class McpClientTestResponse(BaseSchema)`
+  - `class CredentialEnvItem(BaseSchema)`
+  - `class CredentialEnvListResponse(BaseSchema)`
+  - `class CredentialEnvUpdateRequest(BaseSchema)`
+  - `class CredentialEnvMutationResponse(BaseSchema)`
+  - `class CookieSessionItem(BaseSchema)`
+  - `class CookieSessionsListResponse(BaseSchema)`
+  - `class CookieSessionUploadRequest(BaseSchema)`
+  - `class CookieSessionActionResponse(BaseSchema)`
+  - `class CookieSessionTestResponse(BaseSchema)`
 
 #### `system.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/system.py`](src/monika/interfaces/dashboard/schemas/system.py)

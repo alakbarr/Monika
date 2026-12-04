@@ -20,17 +20,18 @@ export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps>
   scorecardLoading,
   activeSymbols = [],
 }) => {
-  const symbolChoices = Array.from(
-    new Set([
-      'EURUSD',
-      'GBPUSD',
-      'USDJPY',
-      'XAUUSD',
-      'BTCUSD',
-      ...activeSymbols,
-      ...(correlation?.symbols ?? []),
-    ])
+  const dynamicChoices = Array.from(
+    new Set(
+      [
+        ...activeSymbols,
+        ...(correlation?.symbols ?? []),
+        ...(scorecard?.symbol ? [scorecard.symbol] : []),
+        ...(scorecardSymbol ? [scorecardSymbol] : []),
+      ].filter(Boolean)
+    )
   );
+  const symbolChoices =
+    dynamicChoices.length > 0 ? dynamicChoices : ['EURUSD', 'GBPUSD', 'USDJPY', 'XAUUSD', 'BTCUSD'];
 
   const checkEntries = scorecard?.checks
     ? Object.entries(scorecard.checks)
@@ -50,7 +51,8 @@ export const RiskScorecardAndMatrixRow: React.FC<RiskScorecardAndMatrixRowProps>
       <section className="ws-surface">
         <div className="ws-section-head">
           <span className="ws-section-title">
-            {scorecard?.total_checks ?? 22}-POINT DETERMINISTIC RISK GATE SCORECARD · {scorecardSymbol}
+            {scorecard?.total_checks ?? 22}-POINT DETERMINISTIC RISK GATE SCORECARD
+            {scorecardSymbol ? ` · ${scorecardSymbol}` : ''}
           </span>
           {scorecard && (
             <div className="ws-toolbar-group">

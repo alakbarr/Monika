@@ -1333,3 +1333,72 @@ async def test_db_health_blank_timeout_error_and_scraper_loop_configurable_timeo
     assert 600.0 in seen_timeouts
     assert any("timed out after 600s" in r.message for r in caplog.records)
     assert real_wait_for is not None
+
+
+@pytest.mark.asyncio
+async def test_scraper_loop_reuses_runner_via_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """run_scraper_loop instantiates ScraperRunner once and calls reset(settings) on subsequent cycles."""
+
+    class _TxCtx:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _FakeStore:
+        async def get_system_config_value(self, _key: str):
+            return None
+
+        async def upsert_system_config(self, **_kw):
+            return None
+
+        async def has_unscored_news_items(self, **_kw):
+            return False
+
+        def open_tx(self, *, read_only: bool = False):
+            return _TxCtx()
+
+    fake_store = _FakeStore()
+    fake_ops = SimpleNamespace(prune_browser_profile_caches=lambda: None)
+    monkeypatch.setattr(
+        "monika.application.bootstrap.resolve_port",
+        lambda name, _cls=None: fake_ops if name == "agent_runtime_ops_port" else fake_store,
+    )
+
+    events: list[str] = []
+
+    class _PersistentRunner:
+        instances = 0
+
+        def __init__(self, _settings) -> None:
+            _PersistentRunner.instances += 1
+            events.append("init")
+
+        def reset(self, _settings=None) -> None:
+            events.append("reset")
+
+        async def run_all(self) -> dict[str, object]:
+            events.append("run_all")
+            return {}
+
+        def stop(self) -> None:
+            events.append("stop")
+
+    monkeypatch.setattr("monika.application.scheduler.scraper_runner.ScraperRunner", _PersistentRunner)
+    agent = _make_shutdown_agent(cycles=2)
+    real_wait_for = asyncio.wait_for
+
+    async def _fast_wait_for(coro, timeout=None):
+        if timeout == 3600:
+            return await real_wait_for(coro, timeout=0.05)
+        return await coro
+
+    try:
+        scraper_loop.asyncio.wait_for = _fast_wait_for
+        await scraper_loop.run_scraper_loop(agent)
+    finally:
+        scraper_loop.asyncio.wait_for = real_wait_for
+
+    assert _PersistentRunner.instances == 1
+    assert events == ["init", "run_all", "stop", "reset", "run_all", "stop"]

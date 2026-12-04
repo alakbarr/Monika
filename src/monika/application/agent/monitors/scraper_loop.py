@@ -23,6 +23,7 @@ async def run_scraper_loop(agent: Any) -> None:
 
     min_interval_minutes = agent.settings.get("scraping", {}).get("min_interval_minutes", 45)
     cycle_count = 0
+    runner: Any = None
 
     while not agent.shutdown_event.is_set():
         try:
@@ -54,7 +55,10 @@ async def run_scraper_loop(agent: Any) -> None:
                     60.0,
                     float(agent.settings.get("scraping", {}).get("run_all_timeout_seconds", 540.0)),
                 )
-                runner = ScraperRunner(agent.settings)
+                if runner is None or not hasattr(runner, "reset"):
+                    runner = ScraperRunner(agent.settings)
+                else:
+                    runner.reset(agent.settings)
                 agent._active_scraper_runner = runner
                 try:
                     raw_results = await asyncio.wait_for(runner.run_all(), timeout=run_all_timeout)

@@ -1319,6 +1319,28 @@
             ],
             "title": "Created At"
           },
+          "custom_strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Strategy Id"
+          },
+          "custom_strategy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Strategy Name"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -1331,8 +1353,15 @@
             "title": "End Date"
           },
           "final_equity": {
-            "title": "Final Equity",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Equity"
           },
           "id": {
             "title": "Id",
@@ -1343,23 +1372,41 @@
             "type": "number"
           },
           "max_drawdown_pct": {
-            "default": 0.0,
-            "title": "Max Drawdown Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
           },
           "mode": {
             "title": "Mode",
             "type": "string"
           },
           "profit_factor": {
-            "default": 0.0,
-            "title": "Profit Factor",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
           },
           "sharpe_ratio": {
-            "default": 0.0,
-            "title": "Sharpe Ratio",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe Ratio"
           },
           "start_date": {
             "anyOf": [
@@ -1383,10 +1430,38 @@
             ],
             "title": "Step Hours"
           },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          },
           "total_trades": {
-            "default": 0,
-            "title": "Total Trades",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Trades"
           },
           "win_rate": {
             "anyOf": [
@@ -1414,8 +1489,7 @@
         "required": [
           "id",
           "mode",
-          "initial_equity",
-          "final_equity"
+          "initial_equity"
         ],
         "title": "BacktestRunItem",
         "type": "object"
@@ -1536,9 +1610,15 @@
       "BacktestTradeItem": {
         "properties": {
           "confidence": {
-            "default": 0.0,
-            "title": "Confidence",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
           },
           "decision_source": {
             "anyOf": [
@@ -1571,17 +1651,37 @@
             "title": "Entry Time"
           },
           "executed_lots": {
-            "default": 0.0,
-            "title": "Executed Lots",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed Lots"
           },
           "exit_price": {
-            "title": "Exit Price",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
           },
           "exit_reason": {
-            "title": "Exit Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
           },
           "exit_time": {
             "anyOf": [
@@ -1599,19 +1699,37 @@
             "type": "integer"
           },
           "pnl_pct": {
-            "default": 0.0,
-            "title": "Pnl Pct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Pct"
           },
           "pnl_pips": {
-            "default": 0.0,
-            "title": "Pnl Pips",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Pips"
           },
           "rationale": {
-            "default": "",
-            "title": "Rationale",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
           },
           "source_strategy_id": {
             "anyOf": [
@@ -1633,9 +1751,7 @@
           "id",
           "symbol",
           "direction",
-          "entry_price",
-          "exit_price",
-          "exit_reason"
+          "entry_price"
         ],
         "title": "BacktestTradeItem",
         "type": "object"
@@ -16018,6 +16134,11 @@
           "ticket": {
             "title": "Ticket",
             "type": "string"
+          },
+          "web_pty_enabled": {
+            "default": false,
+            "title": "Web Pty Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -23004,19 +23125,25 @@
     },
     "/api/v1/risk/scorecard": {
       "get": {
-        "description": "Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry.",
+        "description": "Evaluate deterministic Risk Gate rules scorecard for live telemetry.",
         "operationId": "get_risk_scorecard_api_v1_risk_scorecard_get",
         "parameters": [
           {
-            "description": "Asset symbol to evaluate against risk gate",
+            "description": "Asset symbol to evaluate against risk gate (defaults to active trading universe)",
             "in": "query",
             "name": "symbol",
             "required": false,
             "schema": {
-              "default": "EURUSD",
-              "description": "Asset symbol to evaluate against risk gate",
-              "title": "Symbol",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Asset symbol to evaluate against risk gate (defaults to active trading universe)",
+              "title": "Symbol"
             }
           }
         ],

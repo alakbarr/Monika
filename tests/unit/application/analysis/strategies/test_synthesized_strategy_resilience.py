@@ -1049,3 +1049,81 @@ class SynthesizedStrategy_alpha_no_methods(EdgeStrategy):
     assert cls is None
     assert "missing abstract method" in err_msg
     assert "evaluate" in err_msg
+
+
+def test_rewrite_safe_aggregator_generators_handles_all_cases_and_preserves_security():
+    """Verify eager aggregator generator rewrites work cleanly while unsafe generators stay blocked."""
+    from monika.application.scheduler._strategy_code_sanitizer import (
+        build_synthesis_prompt,
+        rewrite_safe_aggregator_generators,
+    )
+
+    assert rewrite_safe_aggregator_generators("") == ""
+    assert rewrite_safe_aggregator_generators("x = 1 + 2") == "x = 1 + 2"
+    assert rewrite_safe_aggregator_generators("def broken(for:") == "def broken(for:"
+
+    # Single-arg, double-paren, extra-arg, kwarg, nested, multiline + UTF-8 comment
+    sample = (
+        "# strategi — uji UTF-8\n"
+        "a = all(x > 0 for x in xs)\n"
+        "b = all((x > 0 for x in xs))\n"
+        "c = sum((x * 2 for x in xs), 10)\n"
+        "d = max((x for x in xs), default=0)\n"
+        "e = all(any(y > 0 for y in row) for row in matrix)\n"
+        "f = all(\n"
+        "    x > 0\n"
+        "    for x in xs\n"
+        ")\n"
+        "g = len(xs)\n"
+        "h = all()\n"
+        "i = all([x > 0 for x in xs])\n"
+    )
+    rewritten = rewrite_safe_aggregator_generators(sample)
+    import ast
+
+    tree = ast.parse(rewritten)
+    assert not any(isinstance(n, ast.GeneratorExp) for n in ast.walk(tree))
+    assert "all([x > 0 for x in xs])" in rewritten
+    assert "sum([x * 2 for x in xs], 10)" in rewritten
+    assert "max([x for x in xs], default=0)" in rewritten
+
+    # Unsafe constructs MUST remain untouched so _sandbox_security blocks them
+    for unsafe_expr in (
+        "g = (x for x in range(3))",
+        "v = next(x for x in range(3))",
+        "v = self.all(x for x in range(3))",
+        "g = (x for x in range(3))\nframe = g.gi_frame",
+        "def gen():\n    yield 1",
+    ):
+        unchanged = rewrite_safe_aggregator_generators(unsafe_expr)
+        is_safe, err = StrategySynthesisScheduler.validate_code_safety_detailed(unchanged)
+        assert is_safe is False, f"Expected AST sandbox to block: {unsafe_expr}"
+        assert err
+
+    # Prompt explicitly warns LLM against generator expressions and yield
+    prompt = build_synthesis_prompt("AUDUSD", "SynthesizedStrategy_x", "x", "Sweep", "")
+    assert "NO GENERATORS" in prompt
+    assert "yield" in prompt
+
+
+def test_synthesized_strategies_on_disk_pass_ast_security_and_compile():
+    """Verify repaired disk strategies (including alpha_audusd_5f9ce8 & alpha_usdjpy_13a603) pass AST sandbox."""
+    from pathlib import Path
+
+    synth_dir = Path("src/monika/application/analysis/strategies/synthesized")
+    scheduler = StrategySynthesisScheduler({})
+    checked = 0
+    for py_file in sorted(synth_dir.glob("*.py")):
+        if py_file.name.startswith("__"):
+            continue
+        code = py_file.read_text(encoding="utf-8")
+        is_safe, err = scheduler.validate_code_safety_detailed(code)
+        assert is_safe is True, f"{py_file.name} failed AST security check: {err}"
+        checked += 1
+    assert checked >= 2
+    aud_code = (synth_dir / "alpha_audusd_5f9ce8.py").read_text(encoding="utf-8")
+    aud_cls = scheduler.compile_strategy_class(aud_code, "SynthesizedStrategy_alpha_audusd_5f9ce8")
+    assert aud_cls is not None
+    jpy_code = (synth_dir / "alpha_usdjpy_13a603.py").read_text(encoding="utf-8")
+    jpy_cls = scheduler.compile_strategy_class(jpy_code, "SynthesizedStrategy_alpha_usdjpy_13a603")
+    assert jpy_cls is not None

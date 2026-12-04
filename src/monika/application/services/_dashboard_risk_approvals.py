@@ -190,41 +190,117 @@ async def get_risk(
     }
 
 
+_DEFAULT_FALLBACK_SYMBOLS: tuple[str, ...] = ("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD")
+_PREFERRED_CORRELATION_ANCHORS: tuple[str, ...] = (
+    "US500",
+    "XAUUSD",
+    "BTCUSD",
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "US100",
+    "EURJPY",
+    "GBPJPY",
+)
+
+
+def _resolve_configured_universe(settings: Optional[Dict[str, Any]]) -> List[str]:
+    trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    raw = trading_cfg.get("asset_universe") or trading_cfg.get("symbols") or [] if isinstance(trading_cfg, dict) else []
+    out: List[str] = []
+    seen: set[str] = set()
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            sym = str(item).strip().upper()
+            if sym and sym not in seen:
+                seen.add(sym)
+                out.append(sym)
+    return out
+
+
+def _resolve_default_risk_symbol(settings: Optional[Dict[str, Any]], open_positions: List[Any]) -> str:
+    for pos in open_positions:
+        raw = getattr(pos, "symbol", None)
+        sym = str(raw).strip().upper() if raw else ""
+        if sym:
+            return sym
+    configured = _resolve_configured_universe(settings)
+    return configured[0] if configured else _DEFAULT_FALLBACK_SYMBOLS[0]
+
+
+def _resolve_correlation_symbols(
+    settings: Optional[Dict[str, Any]],
+    open_positions: List[Any],
+    *,
+    max_baseline: int = 5,
+) -> List[str]:
+    active: List[str] = []
+    seen: set[str] = set()
+    for pos in open_positions:
+        raw = getattr(pos, "symbol", None)
+        sym = str(raw).strip().upper() if raw else ""
+        if sym and sym not in seen:
+            seen.add(sym)
+            active.append(sym)
+    configured = _resolve_configured_universe(settings)
+    if configured:
+        candidates = [s for s in _PREFERRED_CORRELATION_ANCHORS if s in configured] + [
+            s for s in configured if s not in _PREFERRED_CORRELATION_ANCHORS
+        ]
+    else:
+        candidates = list(_DEFAULT_FALLBACK_SYMBOLS)
+    target_len = max(max_baseline, len(active))
+    for sym in candidates:
+        if len(active) >= target_len:
+            break
+        if sym not in seen:
+            seen.add(sym)
+            active.append(sym)
+    return active
+
+
 async def get_risk_scorecard(
     *,
-    symbol: str,
+    symbol: Optional[str] = None,
     settings: Optional[Dict[str, Any]] = None,
     risk_gate: Any = None,
     session_factory: Optional[Callable[[], Any]] = None,
     op_store_fn: Optional[Callable[[], ServiceOperatorStorePort]] = None,
 ) -> Dict[str, Any]:
+    from monika.application.services.portfolio_service import PortfolioService
     from monika.core.config.settings import load_settings
 
     op_store = (op_store_fn or _op_store)()
     eff_settings = settings or load_settings()
     eff_gate = risk_gate or resolve_shared_risk_gate(settings=eff_settings)
+    req_symbol = (symbol or "").strip().upper()
     async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
-        return dict(await eff_gate.get_current_scorecard(session=session, symbol=symbol.upper()))
+        if req_symbol:
+            eff_symbol = req_symbol
+        else:
+            open_positions = await PortfolioService.get_open_positions(session)
+            eff_symbol = _resolve_default_risk_symbol(eff_settings, list(open_positions))
+        return dict(await eff_gate.get_current_scorecard(session=session, symbol=eff_symbol))
 
 
 async def get_risk_correlation_matrix(
     *,
+    settings: Optional[Dict[str, Any]] = None,
     session_factory: Optional[Callable[[], Any]] = None,
     op_store_fn: Optional[Callable[[], ServiceOperatorStorePort]] = None,
 ) -> Dict[str, Any]:
     from monika.application.services.portfolio_service import PortfolioService
+    from monika.core.config.settings import load_settings
     from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 
     op_store = (op_store_fn or _op_store)()
+    eff_settings = settings or load_settings()
     async with op_store.open_tx(tx_opener=session_factory or _default_session_factory()) as session:
         open_positions = await PortfolioService.get_open_positions(session)
         pos_list = [
             {"symbol": p.symbol, "direction": p.direction, "volume": float(p.volume or 0.01)} for p in open_positions
         ]
-        active_symbols = list({p.symbol.upper() for p in open_positions if p.symbol})
-        for s in ("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"):
-            if s not in active_symbols:
-                active_symbols.append(s)
+        active_symbols = _resolve_correlation_symbols(eff_settings, list(open_positions))
         corr_engine = DynamicCorrelationMatrix()
         matrix = await corr_engine.get_matrix(session, active_symbols)
         heat = corr_engine.calculate_portfolio_heat(pos_list, matrix)

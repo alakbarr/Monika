@@ -74,6 +74,7 @@ describe('RiskPanel fail-closed and permanent emergency halt regressions', () =>
 
   it('sorts failing scorecard checks first, uses dynamic check count title, and includes active position symbols', async () => {
     vi.spyOn(api, 'riskScorecard').mockResolvedValue({
+      symbol: 'US500',
       passed_count: 24,
       total_checks: 26,
       pass_rate_pct: 92.3,
@@ -113,7 +114,7 @@ describe('RiskPanel fail-closed and permanent emergency halt regressions', () =>
 
     const { container } = render(<RiskPanel />);
     await waitFor(() => {
-      expect(screen.getByText('26-POINT DETERMINISTIC RISK GATE SCORECARD · EURUSD')).toBeInTheDocument();
+      expect(screen.getByText('26-POINT DETERMINISTIC RISK GATE SCORECARD · US500')).toBeInTheDocument();
     });
     expect(screen.getByText(/Hard Stop 5.0%/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'US500' })).toBeInTheDocument();

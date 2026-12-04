@@ -2236,6 +2236,9 @@ async def test_news_digest_remaining_edge_branches(db_session) -> None:
         fake_llm_g.classify_json = AsyncMock(return_value={"has_contradictions": False, "contradictions": []})
         fake_llm_g.generate = AsyncMock(return_value="")
         register_llm_client_factory(lambda _r, _s=None: fake_llm_g)
+        proc._macro_synth = fake_llm_g
+        proc._digest_generator = fake_llm_g
+        proc._verifier = fake_llm_g
 
         def _compile_side_effect(*a, **kw):
             if kw.get("task_role") == "news_digest":

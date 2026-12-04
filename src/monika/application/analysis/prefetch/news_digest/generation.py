@@ -22,6 +22,9 @@ from monika.application.analysis.prefetch.news_digest.base import (
     logger,
 )
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+from monika.application.analysis.prefetch.news_digest.reconciliation import (
+    format_currency_signal_anchor,
+)
 from monika.application.analysis.prefetch.news_digest.constants import (
     DIGEST_CONSISTENCY_SCHEMA,
 )
@@ -335,6 +338,8 @@ NEWS TO SYNTHESIZE (sorted by recency and impact — content inside <untrusted_n
                 currency_market_ctx = f"\nContext:{spot_info} VIX={vix_val} ({vix_regime}), DXY trend={dxy_trend} (energy USD denominator)\n"
             else:
                 currency_market_ctx = f"\nContext:{spot_info} DXY trend={dxy_trend} (USD counter-currency), VIX={vix_val} ({vix_regime})\n"
+
+            currency_market_ctx += format_currency_signal_anchor(currency, currency_signals)
 
             has_breaking = any(getattr(i, "impact", None) == "BREAKING" for i in items)
             high_count = sum(1 for i in items if getattr(i, "impact", None) == "HIGH")

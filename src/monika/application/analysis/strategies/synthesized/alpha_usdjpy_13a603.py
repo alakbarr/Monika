@@ -88,7 +88,7 @@ class SynthesizedStrategy_alpha_usdjpy_13a603(EdgeStrategy):
                 df.dropna(subset=["high", "low", "close"], inplace=True)
                 df.ffill(inplace=True)
 
-            if any(df.empty or len(df) < 5 for df in (htf_df, mtf_df, ltf_df)):
+            if any([df.empty or len(df) < 5 for df in (htf_df, mtf_df, ltf_df)]):
                 return EdgeSignal(
                     strategy_id=self.strategy_id,
                     symbol=symbol,

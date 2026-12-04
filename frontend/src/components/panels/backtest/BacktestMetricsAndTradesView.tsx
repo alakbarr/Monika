@@ -164,7 +164,7 @@ export const BacktestMetricsAndTradesView: React.FC<{
                         </div>
                       </td>
                       <td>
-                        <div style={{ fontFamily: 'var(--font-mono)' }}>{fmt.price(t.exit_price, t.symbol)}</div>
+                        <div style={{ fontFamily: 'var(--font-mono)' }}>{t.exit_price != null ? fmt.price(t.exit_price, t.symbol) : '—'}</div>
                         <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
                           {t.exit_time ? t.exit_time.slice(0, 16).replace('T', ' ') : '—'}
                         </div>
@@ -174,8 +174,8 @@ export const BacktestMetricsAndTradesView: React.FC<{
                           {isWin ? '+' : ''}{pnlPct.toFixed(2)}% ({pnlPips.toFixed(1)} pips)
                         </span>
                       </td>
-                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{t.executed_lots}</td>
-                      <td style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>{t.exit_reason}</td>
+                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{t.executed_lots ?? '—'}</td>
+                      <td style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>{t.exit_reason || '—'}</td>
                       <td style={{ fontSize: '11.5px', color: 'var(--color-ink-secondary)', maxWidth: '300px' }}>{t.rationale || '—'}</td>
                     </tr>
                   );

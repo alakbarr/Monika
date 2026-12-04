@@ -222,6 +222,11 @@ def _reset_singletons() -> None:
 
             GeminiRateLimiter.reset_state()
 
+        if "monika.infrastructure.data_ingestion.sources.bond_yields_fetcher" in sys.modules:
+            from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher
+
+            BondYieldFetcher.reset_ecb_cooldown()
+
         if "monika.infrastructure.database.telemetry_sinks" in sys.modules:
             from monika.infrastructure.database import telemetry_sinks
 

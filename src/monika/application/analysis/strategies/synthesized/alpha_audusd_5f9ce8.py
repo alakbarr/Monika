@@ -42,13 +42,13 @@ class SynthesizedStrategy_alpha_audusd_5f9ce8(EdgeStrategy):
             current_h = highs[i]
             current_l = lows[i]
 
-            if all(current_h > highs[i - k] for k in range(1, window + 1)) and all(
-                current_h >= highs[i + k] for k in range(1, window + 1)
+            if all([current_h > highs[i - k] for k in range(1, window + 1)]) and all(
+                [current_h >= highs[i + k] for k in range(1, window + 1)]
             ):
                 pivot_highs.append(float(current_h))
 
-            if all(current_l < lows[i - k] for k in range(1, window + 1)) and all(
-                current_l <= lows[i + k] for k in range(1, window + 1)
+            if all([current_l < lows[i - k] for k in range(1, window + 1)]) and all(
+                [current_l <= lows[i + k] for k in range(1, window + 1)]
             ):
                 pivot_lows.append(float(current_l))
 

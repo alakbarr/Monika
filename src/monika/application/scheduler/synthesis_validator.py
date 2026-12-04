@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import symtable
 from typing import Any, Optional, Set
+from monika.application.scheduler._strategy_code_sanitizer import rewrite_safe_aggregator_generators
 
 logger = logging.getLogger("TradingAgent.StrategySynthesis")
 
@@ -534,8 +535,7 @@ def sanitize_strategy_code(code_str: str) -> str:
     # Map legacy imports from pre-refactor top-level 'analysis' module to 'monika.application.analysis'
     code_str = re.sub(r"\bfrom\s+analysis\.", "from monika.application.analysis.", code_str)
     code_str = re.sub(r"\bimport\s+analysis\.", "import monika.application.analysis.", code_str)
-
-    return code_str
+    return rewrite_safe_aggregator_generators(code_str)
 
 
 def repair_invalid_replace_calls(code_str: str) -> str:

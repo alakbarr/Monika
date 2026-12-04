@@ -260,6 +260,7 @@ async def create_ws_ticket(request: Request) -> dict[str, Any]:
         "ticket": ticket,
         "expires_in_seconds": 30,
         "role": role_str,
+        "web_pty_enabled": os.getenv("MONIKA_ENABLE_WEB_PTY", "false").strip().lower() == "true",
     }
 
 

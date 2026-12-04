@@ -147,11 +147,19 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         except ValidationError as e:
             error_msgs = [f"Field '{'.'.join(str(x) for x in err['loc'])}': {err['msg']}" for err in e.errors()]
             logger.warning(f"Pydantic validation failed for submit_fundamental_brief: {error_msgs}")
+            guidance = "Please fix the schema formatting errors above and call the tool again."
+            if any("priced_in_assessment" in msg for msg in error_msgs):
+                guidance += (
+                    " Required `priced_in_assessment` object shape: "
+                    '{"dominant_driver": "<macro driver>", "priced_in_score": <1-10>, '
+                    '"sell_the_news_risk": "low"|"medium"|"high", '
+                    '"cot_positioning_percentile": <0-100>, "retail_sentiment_percentile": <0-100>}.'
+                )
             return {
                 "status": "validation_failed",
                 "errors": error_msgs,
                 "error_classification": "SCHEMA_ERROR",
-                "guidance": "Please fix the schema formatting errors above and call the tool again.",
+                "guidance": guidance,
             }
 
         inp["macro_regime"] = (

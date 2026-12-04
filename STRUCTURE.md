@@ -891,6 +891,7 @@ Monika/
 │       │   │   ├── brief_data_hub_service.py
 │       │   │   ├── cli_runtime_service.py
 │       │   │   ├── config_management_service.py
+│       │   │   ├── cookie_vault_service.py
 │       │   │   ├── custom_strategy_service.py
 │       │   │   ├── dashboard_analysis_service.py
 │       │   │   ├── dashboard_query_service.py
@@ -910,6 +911,7 @@ Monika/
 │       │   │   ├── portfolio_service.py
 │       │   │   ├── risk_control_service.py
 │       │   │   ├── session_history_service.py
+│       │   │   ├── settings_vault_service.py
 │       │   │   ├── skill_workspace_service.py
 │       │   │   ├── system_status_service.py
 │       │   │   ├── technical_indicator_service.py
@@ -1578,6 +1580,7 @@ Monika/
 │       │   │   ├── service_market_store_port.py
 │       │   │   ├── service_operator_store_port.py
 │       │   │   ├── service_trading_store_port.py
+│       │   │   ├── settings_vault_port.py
 │       │   │   ├── terminal_store_port.py
 │       │   │   ├── tool_market_runtime_port.py
 │       │   │   ├── tool_market_store_port.py
@@ -1643,6 +1646,7 @@ Monika/
 │       │   │   ├── persistence_adapter.py
 │       │   │   ├── sandbox_storage_adapter.py
 │       │   │   ├── scheduler_ingestion_adapter.py
+│       │   │   ├── settings_runtime_adapter.py
 │       │   │   ├── tool_market_runtime_adapter.py
 │       │   │   ├── tool_runtime_adapter.py
 │       │   │   ├── tool_submission_runtime_adapter.py
@@ -2226,11 +2230,14 @@ Monika/
 │       │   │   │   ├── benchmark_actions.py
 │       │   │   │   ├── common.py
 │       │   │   │   ├── config.py
+│       │   │   │   ├── config_budget.py
 │       │   │   │   ├── config_models.py
 │       │   │   │   ├── config_profiles.py
 │       │   │   │   ├── config_redaction.py
+│       │   │   │   ├── credentials.py
 │       │   │   │   ├── custom_backtest.py
 │       │   │   │   ├── intelligence.py
+│       │   │   │   ├── mcp_clients.py
 │       │   │   │   ├── mcp_server.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── observability.py
@@ -2252,6 +2259,7 @@ Monika/
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── observability.py
 │       │   │   │   ├── risk.py
+│       │   │   │   ├── settings_vault.py
 │       │   │   │   ├── system.py
 │       │   │   │   └── trading.py
 │       │   │   ├── __init__.py
@@ -2335,6 +2343,7 @@ Monika/
 │   │   │   │   ├── PositionsTableAndModals.test.tsx
 │   │   │   │   ├── RiskAndSystemPanels.test.tsx
 │   │   │   │   ├── RiskPanel.test.tsx
+│   │   │   │   ├── SettingsWorkspace.test.tsx
 │   │   │   │   ├── SignalsBacktestTerminal.test.tsx
 │   │   │   │   ├── SignalsTriggersPanel.test.tsx
 │   │   │   │   ├── SystemPanel.test.tsx
@@ -2439,8 +2448,7 @@ Monika/
 │   │   │   │   ├── debates/
 │   │   │   │   │   └── DebateOutcomeCard.tsx
 │   │   │   │   ├── dossier/
-│   │   │   │   │   ├── DossierStagesView.tsx
-│   │   │   │   │   └── dossierStyles.ts
+│   │   │   │   │   └── DossierStagesView.tsx
 │   │   │   │   ├── graph/
 │   │   │   │   │   ├── GraphCanvasSvg.tsx
 │   │   │   │   │   ├── GraphControls.tsx
@@ -2462,6 +2470,7 @@ Monika/
 │   │   │   │   │   ├── MemoryReflectionsView.tsx
 │   │   │   │   │   └── MemorySearchResultsView.tsx
 │   │   │   │   ├── observability/
+│   │   │   │   │   ├── HarnessTelemetryCard.tsx
 │   │   │   │   │   ├── LineageTab.tsx
 │   │   │   │   │   ├── OverviewMetricsTab.tsx
 │   │   │   │   │   ├── TraceInspectorTab.tsx
@@ -2483,6 +2492,13 @@ Monika/
 │   │   │   │   │   └── RiskScorecardAndMatrixRow.tsx
 │   │   │   │   ├── sessions/
 │   │   │   │   │   └── SessionTranscriptPane.tsx
+│   │   │   │   ├── settings/
+│   │   │   │   │   ├── AppPreferencesTab.tsx
+│   │   │   │   │   ├── BudgetSettingsTab.tsx
+│   │   │   │   │   ├── CredentialVaultTab.tsx
+│   │   │   │   │   ├── LlmSettingsTab.tsx
+│   │   │   │   │   ├── PluginsMcpSettingsTab.tsx
+│   │   │   │   │   └── TradeRiskSettingsTab.tsx
 │   │   │   │   ├── signals/
 │   │   │   │   │   ├── ConditionalTriggersCard.tsx
 │   │   │   │   │   ├── Mt5SignalsHistoryCard.tsx
@@ -2520,6 +2536,7 @@ Monika/
 │   │   │   │   ├── PositionsTable.tsx
 │   │   │   │   ├── RiskPanel.tsx
 │   │   │   │   ├── SessionBrowserPanel.tsx
+│   │   │   │   ├── SettingsWorkspace.tsx
 │   │   │   │   ├── SignalsTriggersPanel.tsx
 │   │   │   │   ├── SkillManagerPanel.tsx
 │   │   │   │   ├── SubAgentsWorkspace.tsx
@@ -3999,6 +4016,7 @@ Monika/
 │   │   │   │   ├── test_dashboard_ws_routes_coverage.py
 │   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
 │   │   │   │   ├── test_fase2b_routes.py
+│   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
@@ -4289,4 +4307,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 448 | **Total Tracked Files**: 3810
+**Total Tracked Directories**: 449 | **Total Tracked Files**: 3827

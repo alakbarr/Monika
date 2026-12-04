@@ -1,5 +1,6 @@
 """Strategy code extraction, prompt formatting, and pre-write lint/format helpers."""
 
+import ast
 import asyncio
 import logging
 import re
@@ -8,6 +9,70 @@ import sys
 from typing import Any, Optional
 
 logger = logging.getLogger("TradingAgent.StrategySynthesisScheduler")
+
+_SAFE_GENERATOR_AGGREGATORS = frozenset({"all", "any", "sum", "min", "max", "list", "tuple", "set", "sorted"})
+
+
+def _compute_utf8_line_starts(src_bytes: bytes) -> list[int]:
+    """Return byte start offsets for each 1-indexed line in UTF-8 source bytes."""
+    starts = [0]
+    idx = 0
+    while True:
+        nl = src_bytes.find(b"\n", idx)
+        if nl == -1:
+            break
+        starts.append(nl + 1)
+        idx = nl + 1
+    return starts
+
+
+def rewrite_safe_aggregator_generators(code_str: str) -> str:
+    """Convert eager built-in aggregator GeneratorExp calls (e.g. all(x for ...)) to list comprehensions.
+
+    Leaves bare generator expressions, ``next(...)``, ``yield``/``yield from``, and method calls
+    (e.g. ``self.all(...)``) untouched so ``_sandbox_security`` continues rejecting unsafe constructs.
+    """
+    if not code_str or "for" not in code_str:
+        return code_str
+
+    current = code_str
+    while True:
+        try:
+            tree = ast.parse(current)
+        except SyntaxError:
+            return current
+
+        src_bytes = current.encode("utf-8")
+        line_starts = _compute_utf8_line_starts(src_bytes)
+        edits: list[tuple[int, int, bytes]] = []
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not isinstance(node.func, ast.Name) or node.func.id not in _SAFE_GENERATOR_AGGREGATORS:
+                continue
+            if not node.args or not isinstance(node.args[0], ast.GeneratorExp):
+                continue
+            gen = node.args[0]
+            if any(isinstance(sub, ast.GeneratorExp) and sub is not gen for sub in ast.walk(gen)):
+                continue
+
+            s_off = line_starts[gen.lineno - 1] + gen.col_offset
+            e_off = line_starts[(gen.end_lineno or gen.lineno) - 1] + (gen.end_col_offset or 0)
+            c_end = line_starts[(node.end_lineno or node.lineno) - 1] + (node.end_col_offset or 0)
+            inner = src_bytes[s_off:e_off].removeprefix(b"(").removesuffix(b")")
+            replacement = b"([" + inner + b"])" if e_off == c_end else b"[" + inner + b"]"
+            edits.append((s_off, e_off, replacement))
+
+        if not edits:
+            return current
+
+        edits.sort(key=lambda item: item[0], reverse=True)
+        updated_bytes = src_bytes
+        for s_off, e_off, replacement in edits:
+            updated_bytes = updated_bytes[:s_off] + replacement + updated_bytes[e_off:]
+
+        current = updated_bytes.decode("utf-8")
 
 
 def extract_code_from_response(content: str, class_name: str) -> str:
@@ -89,6 +154,7 @@ def build_synthesis_prompt(symbol: str, class_name: str, raw_id: str, concept: s
         "- ONLY use the allowed imports shown in the skeleton above.\n"
         "- DO NOT import any other modules (do NOT import app, core, os, sys, subprocess, requests, edge_engine, trading_system).\n"
         "- DO NOT use dynamic getattr(), setattr(), delattr(), eval(), or exec(). Access attributes directly with dot notation (e.g. candle.close) or dict .get().\n"
+        "- NO GENERATORS: NEVER use generator expressions (e.g. all(x for ...), any(x for ...), sum(x for ...)) or yield/yield from — the AST security sandbox blocks them. Always use list comprehensions (e.g. all([x for ...]), any([x for ...])) or explicit for loops.\n"
         "- CANDLE ACCESS: get_historical_candles() returns a list of dictionaries (CandleDict). Directly use pd.DataFrame(candles) or candle['close']. NEVER use dunder attributes like .__dict__ or .__class__.\n"
         "- PANDAS COMPATIBILITY: NEVER use .fillna(method='ffill') or .fillna(method='bfill') as the 'method' parameter is removed in pandas 2.1+. Always use .ffill() and .bfill() directly.\n"
         "- NUMERICAL STABILITY: Always sanitize NaNs/Infs using scalar targets e.g. .replace([np.inf, -np.inf], np.nan).ffill().bfill().fillna(0.0) or min_periods=1 in rolling. NEVER pass a Series, DataFrame, or method call as the replacement value to .replace([np.inf, -np.inf], ...).\n"

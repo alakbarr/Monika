@@ -1765,3 +1765,136 @@ async def test_fundamental_stage_setup_escalation_finalize_and_run_full(
     finally:
         clock.reset_to_system_time()
         _restore_ports()
+
+
+def test_build_verified_empirical_anchors_and_checklist_placeholder_hygiene() -> None:
+    """Verify verified empirical anchor formatting covers live tool payload shapes and eliminates fake 4.25% examples."""
+    from monika.application.analysis.stages.fundamental_stage_helpers import (
+        USER_MESSAGE,
+        build_verified_empirical_anchors,
+    )
+
+    assert "4.25" not in USER_MESSAGE
+    assert "2026-08-22" not in USER_MESSAGE
+    assert "cot_currency" in USER_MESSAGE
+
+    assert build_verified_empirical_anchors(None) == ""
+    assert build_verified_empirical_anchors({}) == ""
+    assert build_verified_empirical_anchors({"dxy": {}, "vix": {"latest": {"close": True}}, "cot_signals": {}}) == ""
+
+    # Trend-only DXY + flat FedWatch + direct COT map
+    flat_block = build_verified_empirical_anchors(
+        {
+            "dxy": {"trend_5d": "strengthening"},
+            "fedwatch": {"meetings": [{"probabilities": {"HOLD": 62.5}}]},
+            "cot_signals": {"099741": {"leveraged_long_pct": 40.8}},
+        }
+    )
+    assert "trend_5d=strengthening" in flat_block
+    assert "fedwatch_dominant_pct=62.5" in flat_block
+    assert "EUR(099741)=40.8%" in flat_block
+
+    # Full live tool shapes (nested fedwatch + wrapped cot_signals + treasury_yields + vix + dxy)
+    full_block = build_verified_empirical_anchors(
+        {
+            "dxy": {"trend_5d": "strengthening", "latest": {"close": 104.9114}},
+            "vix": {"latest": {"close": 20.260000228}},
+            "treasury_yields": {"yields_by_tenor": {"10Y": [{"yield_pct": 5.07}]}},
+            "fedwatch": {
+                "meetings": [
+                    {
+                        "probabilities": {
+                            "probabilities": {
+                                "HIKE": {"probability": 96.9, "action": "HIKE 25 bps"},
+                                "BAD": {"probability": "n/a"},
+                            }
+                        }
+                    }
+                ]
+            },
+            "cot_signals": {
+                "status": "success",
+                "cot_signals": {
+                    "099741": {"leveraged_long_pct": 40.8},
+                    "088691": {"leveraged_long_pct": 84.7},
+                },
+            },
+        }
+    )
+    assert "[VERIFIED EMPIRICAL ANCHORS" in full_block
+    assert "close=104.911" in full_block
+    assert "vix_close=20.26" in full_block
+    assert "treasury_10y_yield_pct=5.07" in full_block
+    assert "fedwatch_dominant_pct=96.9" in full_block
+    assert "XAU(088691)=84.7%" in full_block
+
+    # Edge: empty probabilities, non-dict probabilities & non-numeric 10Y yield
+    assert (
+        build_verified_empirical_anchors(
+            {
+                "treasury_yields": {"yields_by_tenor": {"10Y": [{"yield_pct": None}]}},
+                "fedwatch": {"meetings": [{"probabilities": {"X": {"probability": None}}}]},
+            }
+        )
+        == ""
+    )
+    assert build_verified_empirical_anchors({"fedwatch": {"meetings": [{"probabilities": None}]}}) == ""
+
+
+@pytest.mark.asyncio
+async def test_fundamental_stage_agentic_injects_anchors_and_caps_turns_by_role(db_session, monkeypatch) -> None:
+    """Verify agentic Stage 1 injects [VERIFIED EMPIRICAL ANCHORS], bottom priced_in/sticky checklist, and respects role max_tool_turns."""
+    from monika.application.analysis.stages.fundamental_stage import FundamentalStage
+    from monika.application.protocol.brief_contamination_guard import BriefContaminationGuard
+
+    captured: dict[str, object] = {}
+
+    async def _fake_run_agent(**kwargs):
+        captured.update(kwargs)
+        return {"success": True, "tool_calls_made": 1, "turns": 1}
+
+    settings = {
+        "analysis": {"agentic": {"enabled": True, "max_turns": 30}, "enable_fallback_brief": False},
+        "llm": {"task_roles": {"stage1_fundamental": {"max_tool_turns": 5}}},
+    }
+    stage = FundamentalStage(settings=settings)
+    stage.client = SimpleNamespace(model="m", run_agent=AsyncMock(side_effect=_fake_run_agent))
+    monkeypatch.setattr(
+        stage,
+        "_assemble_stage1_prompt_and_prefetch",
+        AsyncMock(
+            return_value={
+                "actual_user_message": "base",
+                "system_prompt": "sys",
+                "effective_system_prompt": "sys",
+                "is_agentic": True,
+                "extra_context": "",
+                "prefetched_json": "",
+                "prefetch_satisfied_tools": set(),
+                "bundled_raw_data": {
+                    "treasury_yields": {"yields_by_tenor": {"10Y": [{"yield_pct": 5.07}]}},
+                    "vix": {"latest": {"close": 20.26}},
+                },
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        BriefContaminationGuard,
+        "get_sticky_currencies",
+        AsyncMock(return_value={"USD": "bullish", "XAU": "bullish"}),
+    )
+    monkeypatch.setattr(
+        stage,
+        "_finalize_stage1_brief",
+        AsyncMock(return_value={"success": True, "brief_id": 464}),
+    )
+
+    res = await stage.run(db_session)
+    assert res == {"success": True, "brief_id": 464}
+    assert captured["max_tool_turns"] == 7
+    user_msg = str(captured["user_message"])
+    assert "[PRE-FETCHED DATA]" not in user_msg
+    assert "[VERIFIED EMPIRICAL ANCHORS" in user_msg
+    assert "treasury_10y_yield_pct=5.07" in user_msg
+    assert "5. Supply `priced_in_assessment`" in user_msg
+    assert "XAU=bullish" in user_msg

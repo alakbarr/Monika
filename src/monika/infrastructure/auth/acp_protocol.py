@@ -309,6 +309,8 @@ def _convert_messages_to_acp_prompt(
         schema_summary = json.dumps(tools, ensure_ascii=False)
         text_sections.append(
             "<tool_instructions>\n"
+            "You are running inside a stateless trading sandbox with ZERO native IDE/CLI/OS tools.\n"
+            "NEVER invoke native host tools (read_file, write_file, edit_file, run_command, terminal, browser, web_search).\n"
             "Available function schemas (JSON):\n"
             f"{schema_summary}\n\n"
             "If calling a function, respond using ONLY fenced ```tool_call blocks containing "
@@ -318,7 +320,8 @@ def _convert_messages_to_acp_prompt(
     elif isinstance(response_format, dict) and response_format.get("type") in ("json_object", "json_schema"):
         text_sections.append(
             "<output_format>\n"
-            "Return strictly valid raw JSON matching the schema. Do not wrap in commentary.\n"
+            "You are running inside a stateless trading sandbox with ZERO native IDE/CLI/OS tools.\n"
+            "NEVER invoke native host tools. Return strictly valid raw JSON matching the schema. Do not wrap in commentary.\n"
             "</output_format>"
         )
 
@@ -399,6 +402,15 @@ def _select_deny_option(options: list[dict[str, Any]]) -> dict[str, Any]:
             if isinstance(opt, dict) and opt.get("kind") == target_kind and opt.get("optionId"):
                 return {"outcome": {"outcome": "selected", "optionId": opt["optionId"]}}
     return {"outcome": {"outcome": "cancelled"}}
+
+
+def format_blocked_tool_error(update: dict[str, Any]) -> str:
+    """Build a concise fail-closed 502 error message identifying any attempted native ACP tool."""
+    base = "Unexpected tool invocation blocked in stateless trading sandbox"
+    title = update.get("title") or update.get("toolName") or update.get("name")
+    kind = update.get("kind") or update.get("toolCallId")
+    details = [f"{k}={v.strip()}" for k, v in (("tool", title), ("kind", kind)) if isinstance(v, str) and v.strip()]
+    return f"{base} ({', '.join(details)})" if details else base
 
 
 @dataclass
@@ -546,6 +558,7 @@ __all__ = [
     "ensure_isolated_gemini_dir",
     "ensure_isolated_sandbox_dir",
     "find_agy_binary",
+    "format_blocked_tool_error",
     "get_antigravity_gemini_dir",
     "get_antigravity_sandbox_dir",
     "map_acp_rpc_error",

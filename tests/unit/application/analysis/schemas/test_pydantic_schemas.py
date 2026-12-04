@@ -892,3 +892,51 @@ def test_priced_in_override_and_specialist_adjudication_resilience():
     }
     res_s = SubmitAssetAnalysisSchema.model_validate(payload_exact)
     assert res_s.priced_in_override_justification is None
+
+
+def test_key_data_points_cot_identifiers_and_priced_in_aliases():
+    """Verify KeyDataPointsUsed preserves cot_currency/cot_market_code and brief schema honors priced_in aliases fail-closed."""
+    from monika.application.analysis.schemas.brief_schemas import SubmitFundamentalBriefSchema
+    from monika.application.analysis.schemas.sub_models import KeyDataPointsUsed
+
+    kdp = KeyDataPointsUsed.model_validate(
+        {"cot_leveraged_long_pct": 84.7, "cot_currency": " xau ", "cot_market_code": " 088691 "}
+    )
+    assert kdp.cot_currency == "XAU"
+    assert kdp.cot_market_code == "088691"
+
+    kdp_blank = KeyDataPointsUsed.model_validate({"cot_currency": "   ", "cot_market_code": None})
+    assert kdp_blank.cot_currency is None
+    assert kdp_blank.cot_market_code is None
+
+    base_brief = {
+        "macro_narrative": "Detailed institutional macro memo with sufficient length and concrete causal framing.",
+        "strongest_counter_thesis": "If US CPI prints above 3.5% YoY and 10Y rises above 5.20%, bearish USD thesis breaks.",
+        "currency_bias": {"USD": "bullish", "EUR": "bearish"},
+        "currency_confidence": {"USD": 0.7, "EUR": 0.65},
+        "confidence": 0.7,
+        "risk_sentiment": "mixed",
+        "macro_regime": "mixed",
+        "key_data_points_used": {"cot_leveraged_long_pct": 84.7, "cot_currency": "xau"},
+    }
+    # Missing priced_in_assessment MUST still fail closed
+    with pytest.raises(ValidationError):
+        SubmitFundamentalBriefSchema.model_validate(dict(base_brief))
+
+    # Reasonable alias priced_in accepted and preserves cot_currency on model_dump
+    with_alias = {
+        **base_brief,
+        "priced_in": {"dominant_driver": "Fed path", "priced_in_score": 5, "sell_the_news_risk": "medium"},
+    }
+    parsed = SubmitFundamentalBriefSchema.model_validate(with_alias)
+    dumped = parsed.model_dump(mode="json")
+    assert dumped["priced_in_assessment"]["priced_in_score"] == 5
+    assert dumped["key_data_points_used"]["cot_currency"] == "XAU"
+
+    # Secondary alias priced_in_analysis also works
+    with_alias2 = {
+        **base_brief,
+        "priced_in_analysis": {"dominant_driver": "ECB path", "priced_in_score": 4, "sell_the_news_risk": "low"},
+    }
+    parsed2 = SubmitFundamentalBriefSchema.model_validate(with_alias2)
+    assert parsed2.priced_in_assessment.priced_in_score == 4

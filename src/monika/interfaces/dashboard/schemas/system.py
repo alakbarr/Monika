@@ -212,6 +212,7 @@ class WsTicketResponse(BaseSchema):
     ticket: str
     expires_in_seconds: int = 30
     role: str = "viewer"
+    web_pty_enabled: bool = False
 
 
 class ConversationSessionItem(BaseSchema):

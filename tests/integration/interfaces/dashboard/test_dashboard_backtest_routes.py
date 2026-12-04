@@ -117,3 +117,67 @@ def test_trigger_backtest_run():
             data = resp.json()
             assert data["status"] == "queued"
             assert "14 days" in data["message"]
+
+
+def test_list_and_detail_backtest_runs_with_in_progress_null_metrics():
+    """Verify in-progress backtest runs with NULL metrics and open trades return HTTP 200 (never 500)."""
+    in_progress_run = BacktestRun(
+        id=1060,
+        mode="full",
+        start_date=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        end_date=datetime(2026, 10, 30, tzinfo=timezone.utc),
+        step_hours=6,
+        initial_equity=10000.0,
+        final_equity=None,
+        total_trades=None,
+        win_rate=None,
+        profit_factor=None,
+        sharpe_ratio=None,
+        max_drawdown_pct=None,
+        created_at=datetime(2026, 10, 30, tzinfo=timezone.utc),
+    )
+    open_trade = BacktestTrade(
+        id=202,
+        run_id=1060,
+        symbol="XAUUSD",
+        direction="buy",
+        entry_time=datetime(2026, 10, 15, tzinfo=timezone.utc),
+        entry_price=2650.0,
+        exit_time=None,
+        exit_price=None,
+        exit_reason=None,
+        pnl_pips=None,
+        pnl_pct=None,
+        executed_lots=None,
+        confidence=None,
+        rationale=None,
+    )
+
+    mock_session = create_mock_async_session()
+    mock_runs_res = MagicMock()
+    mock_runs_res.scalars.return_value.all.return_value = [in_progress_run]
+    mock_trades_res = MagicMock()
+    mock_trades_res.scalars.return_value.all.return_value = [open_trade]
+    mock_session.get = AsyncMock(return_value=in_progress_run)
+
+    with patch("monika.infrastructure.database.db.get_session") as mock_get_session:
+        mock_get_session.return_value.__aenter__.return_value = mock_session
+
+        mock_session.execute = AsyncMock(return_value=mock_runs_res)
+        resp_list = client.get("/api/v1/backtest/runs")
+        assert resp_list.status_code == 200
+        run_payload = resp_list.json()["runs"][0]
+        assert run_payload["id"] == 1060
+        assert run_payload["final_equity"] is None
+        assert run_payload["total_trades"] is None
+        assert run_payload["profit_factor"] is None
+        assert run_payload["sharpe_ratio"] is None
+        assert run_payload["max_drawdown_pct"] is None
+
+        mock_session.execute = AsyncMock(return_value=mock_trades_res)
+        resp_detail = client.get("/api/v1/backtest/runs/1060")
+        assert resp_detail.status_code == 200
+        trade_payload = resp_detail.json()["trades"][0]
+        assert trade_payload["exit_price"] is None
+        assert trade_payload["exit_reason"] is None
+        assert trade_payload["executed_lots"] is None

@@ -26,7 +26,11 @@ from monika.application.agent.harness.message_repair import repair_message_histo
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
-from monika.application.agent.harness.turn_budget import WallClockBudgetManager
+from monika.application.agent.harness.turn_budget import (
+    WallClockBudgetManager,
+    apply_sandbox_tool_block_retry_guidance,
+    resolve_wrapup_turn_overrides,
+)
 from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
 from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
 from monika.application.analysis.tools.session_scope import bind_tool_session_id, reset_tool_session_id
@@ -180,6 +184,16 @@ class TurnRunner:
                         )
                         active_surface.replace_non_system_messages(msgs_for_step, event_type="compaction/summary")
                         continue
+                    sandbox_retry = apply_sandbox_tool_block_retry_guidance(msgs_for_step, exc, in_step_retries)
+                    if sandbox_retry is True:
+                        in_step_retries += 1
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Sandbox tool block on turn {turns} step {total_steps}: {exc}"
+                        )
+                        continue
+                    if sandbox_retry is False:
+                        logger.error(f"[UnifiedAgentLoop] Repeated sandbox tool block on turn {turns}: {exc}")
+                        break
                     if harness._is_transient_error(exc) and in_step_retries < MAX_IN_STEP_RETRIES:
                         in_step_retries += 1
                         backoff = min(2.0**in_step_retries, 10.0)
@@ -495,6 +509,10 @@ class TurnRunner:
                     escalation_steps=ctx.escalation_steps,
                     touched_snapshots=touched_thinking_snapshots,
                 )
+                if grace_turn_tools is None:
+                    grace_turn_tools, step_timeout_for_turn = resolve_wrapup_turn_overrides(
+                        harness, ctx, wall_clock_mgr, stage_name, step_timeout_for_turn, touched_thinking_snapshots
+                    )
                 harness._active_temperature = (
                     empty_recovery_temp_override if empty_recovery_temp_override is not None else caller_temperature
                 )

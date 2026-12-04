@@ -68,6 +68,7 @@ from monika.application.analysis.stages.fundamental_stage_helpers import (
     _classify_stage1_with_prompt,
     _compile_stage1_subrole_prompt,
     _compose,
+    build_verified_empirical_anchors,
     logger,
 )
 
@@ -190,8 +191,9 @@ class FundamentalStage:
             logger.debug(f"Circuit breaker alert check non-fatal error: {e}")
 
         # Pre-compute sticky currency biases (held >=4 distinct cycles within last 7 days) to alert the model upfront
+        sticky_currencies: dict[str, str] = {}
         try:
-            sticky_currencies = await BriefContaminationGuard.get_sticky_currencies(session)
+            sticky_currencies = await BriefContaminationGuard.get_sticky_currencies(session) or {}
             if sticky_currencies:
                 sticky_lines = "\n".join(
                     [f"- {cur}: '{bias}' (held for 4+ consecutive cycles)" for cur, bias in sticky_currencies.items()]
@@ -199,7 +201,9 @@ class FundamentalStage:
                 actual_user_message += (
                     f"\n\n[STICKY BIAS CONTEXT & ANCHORING REQUIREMENT]\n"
                     f"The following currencies are anchored across recent distinct cycles:\n{sticky_lines}\n"
-                    f'If your analysis maintains any of these sticky biases, you MUST populate `bias_continuity_justification` in submit_fundamental_brief with >= 15 characters and concrete numeric evidence from this cycle (e.g. price levels, yield bps, dates, economic figures). Example: bias_continuity_justification={{"USD": "USD bearish bias maintained as DXY remains below 102.50 resistance and 10Y yields fell 4 bps on 2026-08-23"}}.'
+                    f"If your analysis maintains ANY of these sticky biases, you MUST populate `bias_continuity_justification` "
+                    f"in submit_fundamental_brief for EACH maintained currency with >= 15 characters and live numeric evidence "
+                    f"from this cycle (price levels, yield bps, dates, or economic figures)."
                 )
         except Exception as _sticky_err:
             logger.warning(f"Sticky bias pre-computation error: {_sticky_err}")
@@ -229,6 +233,10 @@ class FundamentalStage:
 
         if not is_agentic:
             actual_user_message += f"\n\n[PRE-FETCHED DATA]\nThe following data has already been fetched for you to analyze. Do not re-fetch it unless you need different parameters:\n{compressed_json}"
+
+        anchors_block = build_verified_empirical_anchors(bundled_raw_data)
+        if anchors_block:
+            actual_user_message += f"\n\n{anchors_block}"
 
         if weekend_btc_only_mode:
             weekend_context = (
@@ -294,12 +302,20 @@ class FundamentalStage:
                 f"Fallback tools remain available in your schema to fetch them if needed."
             )
 
+        sticky_req_suffix = (
+            f" Active sticky currencies requiring justification if maintained: "
+            f"[{', '.join(f'{c}={b}' for c, b in sorted(sticky_currencies.items()))}]."
+            if sticky_currencies
+            else ""
+        )
         actual_user_message += (
             "\n\n[MANDATORY SYNTHESIS REQUIREMENTS FOR SUBMIT_FUNDAMENTAL_BRIEF]:\n"
             "1. Supply `key_drivers`: 2-4 concrete fundamental drivers.\n"
             "2. Supply `per_asset_macro_matrix`: Provide AssetMacroContext for major assets (EURUSD, GBPUSD, USDJPY, AUDUSD, XAUUSD, BTCUSD, XTIUSD) with distinct `structural_driver` and `tactical_catalyst`.\n"
             "3. Supply `asset_priced_in_scores`: Specific 1-10 priced-in scores per asset.\n"
-            "4. Classify `yield_curve_regime` ('bull_steepener', 'bear_steepener', 'bull_flattener', 'bear_flattener', or 'neutral') and `systemic_liquidity_trend` ('expanding', 'contracting', or 'neutral')."
+            "4. Classify `yield_curve_regime` ('bull_steepener', 'bear_steepener', 'bull_flattener', 'bear_flattener', or 'neutral') and `systemic_liquidity_trend` ('expanding', 'contracting', or 'neutral').\n"
+            '5. Supply `priced_in_assessment` (REQUIRED object): {"dominant_driver": "<driver>", "priced_in_score": <1-10>, "sell_the_news_risk": "low"|"medium"|"high", "cot_positioning_percentile": <0-100>, "retail_sentiment_percentile": <0-100>}.\n'
+            f"6. Supply `bias_continuity_justification` (>= 15 chars with live numeric evidence) for EVERY maintained sticky bias.{sticky_req_suffix}"
         )
 
         if is_agentic:
@@ -314,8 +330,15 @@ class FundamentalStage:
                 "- `get_crypto_context`: fetch crypto derivatives and funding rates.\n"
                 "You can execute these bundle tools in Turn 1, then immediately synthesize and call `submit_fundamental_brief`."
             )
-            agentic_max_turns = self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30)
-            stage1_max_turns = agentic_max_turns
+            agentic_max_turns = int(self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30))
+            role_max_turns = (
+                self.settings.get("llm", {}).get("task_roles", {}).get("stage1_fundamental", {}).get("max_tool_turns")
+            )
+            stage1_max_turns = (
+                min(agentic_max_turns, max(5, role_max_turns + 2))
+                if isinstance(role_max_turns, int) and role_max_turns > 0
+                else agentic_max_turns
+            )
         else:
             # Health-Aware Conditional Tool Pruning:
             # When prefetch is 100% healthy, prune redundant read tools to force direct synthesis and eliminate turn exhaustion.

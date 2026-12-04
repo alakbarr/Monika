@@ -580,7 +580,7 @@ class DashboardTradingService:
     @staticmethod
     async def get_risk_scorecard(
         *,
-        symbol: str,
+        symbol: Optional[str] = None,
         settings: Optional[Dict[str, Any]] = None,
         risk_gate: Any = None,
         session_factory: Optional[Callable[[], Any]] = None,
@@ -598,6 +598,7 @@ class DashboardTradingService:
     @staticmethod
     async def get_risk_correlation_matrix(
         *,
+        settings: Optional[Dict[str, Any]] = None,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         from monika.application.services._dashboard_risk_approvals import (
@@ -605,6 +606,7 @@ class DashboardTradingService:
         )
 
         return await get_risk_correlation_matrix(
+            settings=settings,
             session_factory=session_factory,
             op_store_fn=_op_store,
         )

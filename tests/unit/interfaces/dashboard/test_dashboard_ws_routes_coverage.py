@@ -786,3 +786,6 @@ async def test_ws_logs_and_pty_all_branches(monkeypatch: pytest.MonkeyPatch):
 
         with patch("asyncio.wait", side_effect=_wait_no_pending):
             await pty_mod.websocket_terminal_pty(ws_pty4)
+
+    fp_unreg, role_unreg = ws_common.read_ws_security_state(_FakeWebSocket(), default_role=Role.ADMIN)
+    assert len(fp_unreg) > 0 and role_unreg == Role.ADMIN

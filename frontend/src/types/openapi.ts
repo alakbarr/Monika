@@ -244,17 +244,21 @@ export interface BacktestRunDetailsResponse {
 
 export interface BacktestRunItem {
   created_at?: string | null;
+  custom_strategy_id?: string | null;
+  custom_strategy_name?: string | null;
   end_date?: string | null;
-  final_equity: number;
+  final_equity?: number | null;
   id: number;
   initial_equity: number;
-  max_drawdown_pct?: number;
+  max_drawdown_pct?: number | null;
   mode: string;
-  profit_factor?: number;
-  sharpe_ratio?: number;
+  profit_factor?: number | null;
+  sharpe_ratio?: number | null;
   start_date?: string | null;
   step_hours?: number | null;
-  total_trades?: number;
+  symbol?: string | null;
+  timeframe?: string | null;
+  total_trades?: number | null;
   win_rate?: number | null;
   win_rate_pct?: number | null;
 }
@@ -277,19 +281,19 @@ export interface BacktestRunsResponse {
 }
 
 export interface BacktestTradeItem {
-  confidence?: number;
+  confidence?: number | null;
   decision_source?: string | null;
   direction: string;
   entry_price: number;
   entry_time?: string | null;
-  executed_lots?: number;
-  exit_price: number;
-  exit_reason: string;
+  executed_lots?: number | null;
+  exit_price?: number | null;
+  exit_reason?: string | null;
   exit_time?: string | null;
   id: number;
-  pnl_pct?: number;
-  pnl_pips?: number;
-  rationale?: string;
+  pnl_pct?: number | null;
+  pnl_pips?: number | null;
+  rationale?: string | null;
   source_strategy_id?: string | null;
   symbol: string;
 }
@@ -2642,6 +2646,7 @@ export interface WsTicketResponse {
   role?: string;
   status?: string;
   ticket: string;
+  web_pty_enabled?: boolean;
 }
 
 export interface YieldsResponse {
@@ -3491,7 +3496,7 @@ export interface ApiOperations {
   };
   'GET /api/v1/risk/scorecard': {
     query?: {
-      symbol?: string;
+      symbol?: string | null;
     };
     response: RiskScorecardResponse;
   };

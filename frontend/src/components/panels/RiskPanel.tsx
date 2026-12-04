@@ -18,7 +18,7 @@ export const RiskPanel: React.FC = () => {
   const [showResumeConfirm, setShowResumeConfirm] = useState(false);
 
   const [scorecard, setScorecard] = useState<RiskScorecardResponse | null>(null);
-  const [scorecardSymbol, setScorecardSymbol] = useState<string>('EURUSD');
+  const [scorecardSymbol, setScorecardSymbol] = useState<string>('');
   const [correlation, setCorrelation] = useState<CorrelationMatrixResponse | null>(null);
   const [scorecardLoading, setScorecardLoading] = useState<boolean>(false);
 
@@ -28,7 +28,7 @@ export const RiskPanel: React.FC = () => {
       try {
         setScorecardLoading(true);
         const [sc, corr] = await Promise.all([
-          api.riskScorecard(scorecardSymbol).catch(() => null),
+          api.riskScorecard(scorecardSymbol || undefined).catch(() => null),
           api.riskCorrelationMatrix().catch(() => null),
         ]);
         if (mounted) {
@@ -275,7 +275,7 @@ export const RiskPanel: React.FC = () => {
       />
 
       <RiskScorecardAndMatrixRow
-        scorecardSymbol={scorecardSymbol}
+        scorecardSymbol={scorecardSymbol || scorecard?.symbol || ''}
         setScorecardSymbol={setScorecardSymbol}
         scorecard={scorecard}
         correlation={correlation}

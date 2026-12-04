@@ -58,6 +58,34 @@ class BondYieldFetcher:
     dan FRED API sebagai fallback benchmark OECD.
     """
 
+    _ECB_COOLDOWN_BASE_SECONDS: float = 900.0
+    _ECB_COOLDOWN_MAX_SECONDS: float = 3600.0
+    _ecb_consecutive_failures: int = 0
+    _ecb_cooldown_until: float = 0.0
+
+    @classmethod
+    def reset_ecb_cooldown(cls) -> None:
+        """Reset process-wide ECB outage cooldown state."""
+        cls._ecb_consecutive_failures = 0
+        cls._ecb_cooldown_until = 0.0
+
+    @classmethod
+    def _record_ecb_failure(cls, now_ts: float) -> float:
+        """Advance exponential ECB outage cooldown (15m -> 30m -> 60m cap) and return backoff seconds."""
+        cls._ecb_consecutive_failures += 1
+        cooldown_sec = min(
+            cls._ECB_COOLDOWN_BASE_SECONDS * (2 ** (cls._ecb_consecutive_failures - 1)),
+            cls._ECB_COOLDOWN_MAX_SECONDS,
+        )
+        cls._ecb_cooldown_until = now_ts + cooldown_sec
+        return cooldown_sec
+
+    @classmethod
+    def _record_ecb_success(cls) -> None:
+        """Clear ECB failure streak immediately upon healthy response."""
+        cls._ecb_consecutive_failures = 0
+        cls._ecb_cooldown_until = 0.0
+
     def __init__(self, session: AsyncSession, fred_api_key: Optional[str] = None):
         self.session = session
         self.fred_api_key = fred_api_key or os.getenv("FRED_API_KEY", "")
@@ -96,11 +124,18 @@ class BondYieldFetcher:
                     )
                     results["DE_10Y"] = 1
                     results["DE_2Y"] = 1
+                elif now_ts < self._ecb_cooldown_until:
+                    remaining_min = (self._ecb_cooldown_until - now_ts) / 60.0
+                    logger.info(
+                        f"ECB Data Portal in cooldown ({remaining_min:.1f}m remaining after "
+                        f"{self._ecb_consecutive_failures} consecutive failures); using CentralBankWatch fallback"
+                    )
                 else:
                     try:
                         async with asyncio.timeout(15.0):
                             ecb_res = await self._fetch_ecb_yield(ECB_AAA_COMBINED_YIELD_URL, "DE_COMBINED")
                             if isinstance(ecb_res, int) and ecb_res >= 0:
+                                self._record_ecb_success()
                                 counts = getattr(self, "_last_ecb_counts", {})
                                 results["DE_10Y"] = counts.get("DE_10Y", max(1, ecb_res))
                                 results["DE_2Y"] = counts.get("DE_2Y", max(1, ecb_res))
@@ -108,11 +143,20 @@ class BondYieldFetcher:
                                 if ecb_res > 0:
                                     logger.info(f"Saved {ecb_res} Euro Area AAA yield records from ECB Data Portal API")
                             else:
-                                logger.info("ECB Data Portal returned non-zero error; falling back to CentralBankWatch")
+                                cd = self._record_ecb_failure(now_ts)
+                                logger.info(
+                                    f"ECB Data Portal unavailable; backing off {cd / 60:.0f}m and falling back to CentralBankWatch"
+                                )
                     except TimeoutError, asyncio.TimeoutError:
-                        logger.info("ECB Data Portal fetch timed out (15s budget reached); falling back to CBW")
+                        cd = self._record_ecb_failure(now_ts)
+                        logger.info(
+                            f"ECB Data Portal fetch timed out (15s budget reached); backing off {cd / 60:.0f}m and falling back to CBW"
+                        )
                     except Exception as e:
-                        logger.info(f"ECB Data Portal fetch error: {e}; falling back to CBW")
+                        cd = self._record_ecb_failure(now_ts)
+                        logger.info(
+                            f"ECB Data Portal fetch error: {e}; backing off {cd / 60:.0f}m and falling back to CBW"
+                        )
 
                 # 2. Fetch sovereign curves via CentralBankWatch (DE, UK, JP, AU 2Y & 10Y daily snapshots)
                 try:
@@ -142,6 +186,11 @@ class BondYieldFetcher:
                             logger.warning(f"FRED fetch failed for {label} ({series_id}): {e}")
                 else:
                     logger.debug("FRED_API_KEY not configured, skipping FRED international bond yields fetch")
+
+                if results["DE_10Y"] == 0 and results["DE_2Y"] == 0:
+                    logger.warning(
+                        "BondYieldFetcher: All Euro Area yield sources (ECB, CentralBankWatch, FRED) failed for DE_10Y/DE_2Y"
+                    )
         except TimeoutError:
             logger.warning("BondYieldFetcher: Fetch process hit 35s timeout limit; returning partial results")
 
@@ -163,12 +212,12 @@ class BondYieldFetcher:
             url=url,
             method="GET",
             params=params,
-            timeout_seconds=12,
+            timeout_seconds=10,
             max_retries=2,
-            base_delay=1.0,
+            base_delay=2.0,
             headers={"Accept": "text/csv"},
             response_type="text",
-            error_log_level=logging.WARNING,
+            error_log_level=logging.INFO,
         )
         if not response or not isinstance(response, str):
             return -1

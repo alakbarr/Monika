@@ -19,14 +19,26 @@ import lxml.html as lxml_html
 from monika.core.native.rust_bridge import strip_html_utf8
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
-from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews, ScraperFetchError
+from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews, ScraperFetchError, ScraperRateLimitError
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.RssNewsScraper")
 
 _DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 _FALLBACK_UA = "curl/7.88.1"
-_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+_ANTIBOT_BODY_MARKERS: tuple[str, ...] = (
+    "vercel security checkpoint",
+    "cf-challenge",
+    "challenge-platform",
+    "just a moment...",
+    "attention required! | cloudflare",
+    "ddos-guard",
+    "perimeterx",
+    "px-captcha",
+    "are you a robot",
+    "verify you are human",
+)
 _TZINFOS: dict[str, int] = {
     "UTC": 0,
     "GMT": 0,
@@ -45,10 +57,22 @@ def _extract_error_snippet(body: bytes, max_len: int = 120) -> str:
     """Extract a concise, printable, single-line diagnostic snippet from an HTTP error body."""
     if not body:
         return ""
-    text = body[:512].decode("utf-8", errors="replace")
+    text = body[:8192].decode("utf-8", errors="replace")
+    text = re.sub(r"(?is)<(style|script)\b[^>]*>.*?</\1>", " ", text)
+    text = re.sub(r"(?is)<(style|script)\b[^>]*>.*$", " ", text)
     text = re.sub(r"<[^>]+>", " ", text)
     cleaned = "".join(ch for ch in " ".join(text.split()) if ch.isprintable())
     return cleaned[:max_len]
+
+
+def _is_antibot_challenge(status: int, content_type: str, body: bytes) -> bool:
+    """Return True when HTTP 403/429/503 returns an HTML/JS anti-bot checkpoint page."""
+    if status not in (403, 429, 503):
+        return False
+    sample = body[:4096].decode("utf-8", errors="replace").lower() if body else ""
+    if any(marker in sample for marker in _ANTIBOT_BODY_MARKERS):
+        return True
+    return status == 429 and "text/html" in (content_type or "").lower()
 
 
 class _TimeoutHandler(urllib.request.BaseHandler):
@@ -265,29 +289,32 @@ class RssBaseScraper:
             raise ScraperFetchError(f"Invalid RSS feed URL scheme: {target_url}")
 
         try:
-            status, _, body = await factory.fetch_public_url(
+            status, content_type, body = await factory.fetch_public_url(
                 target_url,
                 headers={"User-Agent": self.primary_ua, "Accept": "*/*"},
                 timeout_seconds=self.timeout,
                 use_conditional_cache=True,
             )
-            if status == 403:
+            is_antibot = _is_antibot_challenge(status, content_type, body)
+            if status == 403 and not is_antibot:
                 logger.info(f"RSS {self.source_name} got 403, retrying with fallback UA...")
-                status, _, body = await factory.fetch_public_url(
+                status, content_type, body = await factory.fetch_public_url(
                     target_url,
                     headers={"User-Agent": self.fallback_ua, "Accept": "*/*"},
                     timeout_seconds=self.timeout,
                     use_conditional_cache=True,
                 )
-            elif status in _TRANSIENT_HTTP_STATUSES:
+                is_antibot = _is_antibot_challenge(status, content_type, body)
+            elif status in _TRANSIENT_HTTP_STATUSES and not is_antibot:
                 logger.info(f"RSS {self.source_name} got HTTP {status}, retrying once after brief backoff...")
                 await asyncio.sleep(0.25)
-                status, _, body = await factory.fetch_public_url(
+                status, content_type, body = await factory.fetch_public_url(
                     target_url,
                     headers={"User-Agent": self.primary_ua, "Accept": "*/*"},
                     timeout_seconds=self.timeout,
                     use_conditional_cache=True,
                 )
+                is_antibot = _is_antibot_challenge(status, content_type, body)
         except SSRFViolationError as exc:
             raise ScraperFetchError(f"RSS {self.source_name} blocked by SSRF guard: {exc}") from exc
         except ScraperFetchError:
@@ -302,6 +329,12 @@ class RssBaseScraper:
         if status >= 400:
             snippet = _extract_error_snippet(body)
             detail = f" ({snippet})" if snippet else ""
+            if status == 429 or is_antibot:
+                raise ScraperRateLimitError(
+                    f"RSS {self.source_name} returned HTTP {status}{detail}",
+                    status_code=status,
+                    is_antibot_challenge=is_antibot,
+                )
             raise ScraperFetchError(f"RSS {self.source_name} returned HTTP {status}{detail}")
 
         candidates = await asyncio.to_thread(self.extract_xml_candidates, body, limit=limit)

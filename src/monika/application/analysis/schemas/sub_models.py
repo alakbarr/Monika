@@ -600,6 +600,14 @@ class KeyDataPointsUsed(BaseModel):
         None,
         description="Persentase leveraged funds net-long terbaru untuk driver COT utama yang dikutip di narasi, persis seperti dibaca dari get_cot_report()/get_precomputed_cot_signals()",
     )
+    cot_currency: Optional[str] = Field(
+        default=None,
+        description="Kode mata uang/aset target untuk cot_leveraged_long_pct (e.g. 'EUR', 'GBP', 'JPY', 'AUD', 'XAU', 'OIL', 'BTC').",
+    )
+    cot_market_code: Optional[str] = Field(
+        default=None,
+        description="Kode CFTC COT 6 karakter eksplisit untuk cot_leveraged_long_pct (e.g. '099741' EUR, '088691' XAU).",
+    )
 
     @field_validator("vix_close", mode="before")
     @classmethod
@@ -618,6 +626,14 @@ class KeyDataPointsUsed(BaseModel):
     @classmethod
     def validate_optional_pcts(cls, v):
         return coerce_float(v)
+
+    @field_validator("cot_currency", "cot_market_code", mode="before")
+    @classmethod
+    def validate_cot_identifiers(cls, v):
+        if v is None:
+            return None
+        cleaned = str(v).strip().upper()
+        return cleaned or None
 
 
 class AssetMacroContext(BaseModel):

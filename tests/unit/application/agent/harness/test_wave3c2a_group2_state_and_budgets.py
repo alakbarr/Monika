@@ -943,3 +943,76 @@ def test_turn_state_run_turn_outside_loop(monkeypatch: pytest.MonkeyPatch) -> No
     pm = turn_state.TurnPhaseMachine(budget=turn_state.IterationBudget(max_iterations=1))
     res = pm.run_turn(turn_state.TurnState(turn_id="tout", session_id="s", user_prompt="p"))
     assert res.has_final_response is True
+
+
+def test_sandbox_tool_block_retry_guidance_and_wrapup_overrides() -> None:
+    """Verify 1-shot ACP sandbox 502 recovery guidance and wall-clock wrap-up overrides."""
+    from types import SimpleNamespace
+
+    # 1. Sandbox tool block retry helper
+    msgs: list[dict[str, object]] = [{"role": "user", "content": "start"}]
+    assert turn_budget.apply_sandbox_tool_block_retry_guidance(msgs, RuntimeError("other 502"), 0) is None
+    sandbox_exc = RuntimeError("Unexpected tool invocation blocked in stateless trading sandbox (tool=read_file)")
+    assert turn_budget.apply_sandbox_tool_block_retry_guidance(msgs, sandbox_exc, 0) is True
+    assert len(msgs) == 2
+    # Idempotent when guidance already present
+    assert turn_budget.apply_sandbox_tool_block_retry_guidance(msgs, sandbox_exc, 0) is True
+    assert len(msgs) == 2
+    assert turn_budget.apply_sandbox_tool_block_retry_guidance(msgs, sandbox_exc, 1) is False
+
+    # 2. Wrap-up turn overrides
+    submit_tool = {"type": "function", "function": {"name": "submit_fundamental_brief"}}
+    read_tool = {"type": "function", "function": {"name": "get_macro_rates"}}
+    client = SimpleNamespace(thinking_level="xhigh", resolved_thinking_level="xhigh", thinking_budget=16000)
+    harness = SimpleNamespace(
+        llm_client=client,
+        get_mandatory_tool_for_stage=lambda stage: "submit_fundamental_brief" if stage == "fundamental" else None,
+        _schema_tool_name=lambda t: t["function"]["name"],
+    )
+    ctx = SimpleNamespace(
+        active_tools=[read_tool, submit_tool],
+        active_tool_name_set={"get_macro_rates", "submit_fundamental_brief"},
+        called_tools=set(),
+        unpersisted_validation_failures=set(),
+    )
+
+    now_val = [668.2]
+    wc = turn_budget.WallClockBudgetManager(budget_seconds=780.0, clock=lambda: now_val[0])
+    wc.start_time = 0.0
+    snaps: dict[int, tuple[object, dict[str, object]]] = {}
+
+    # Not injected yet -> no-op
+    assert turn_budget.resolve_wrapup_turn_overrides(harness, ctx, wc, "fundamental", 1020.0, snaps) == (None, 1020.0)
+    assert turn_budget.resolve_wrapup_turn_overrides(harness, ctx, None, "fundamental", 1020.0, snaps) == (None, 1020.0)
+
+    # Inject wrap-up
+    wc.mark_wrapup_injected()
+    assert turn_budget.resolve_wrapup_turn_overrides(harness, ctx, wc, "test", 1020.0, snaps) == (None, 1020.0)
+
+    # No mandatory tool / already persisted -> no-op
+    assert turn_budget.resolve_wrapup_turn_overrides(harness, ctx, wc, "chat", 1020.0, snaps) == (None, 1020.0)
+
+    # Unpersisted mandatory tool -> prunes read tools, clamps 1020s -> 141.8s, downgrades xhigh -> medium
+    tools_out, cap_out = turn_budget.resolve_wrapup_turn_overrides(harness, ctx, wc, "fundamental", 1020.0, snaps)
+    assert tools_out == [submit_tool]
+    assert 141.0 <= cap_out <= 142.5
+    assert client.thinking_level == "medium"
+    assert client.resolved_thinking_level == "medium"
+    assert id(client) in snaps and snaps[id(client)][1]["thinking_level"] == "xhigh"
+
+    # Second call: thinking_level is already "medium" (non-extreme branch)
+    tools_out2, _ = turn_budget.resolve_wrapup_turn_overrides(harness, ctx, wc, "fundamental", 1020.0, snaps)
+    assert tools_out2 == [submit_tool]
+
+    # Client without resolved_thinking_level & already in snapshots
+    client_plain = SimpleNamespace(thinking_level="high")
+    harness_plain = SimpleNamespace(
+        llm_client=client_plain,
+        get_mandatory_tool_for_stage=lambda _s: "submit_fundamental_brief",
+        _schema_tool_name=lambda t: t["function"]["name"],
+    )
+    snaps_plain: dict[int, tuple[object, dict[str, object]]] = {
+        id(client_plain): (client_plain, {"thinking_level": "high"})
+    }
+    turn_budget.resolve_wrapup_turn_overrides(harness_plain, ctx, wc, "fundamental", 1020.0, snaps_plain)
+    assert client_plain.thinking_level == "medium"

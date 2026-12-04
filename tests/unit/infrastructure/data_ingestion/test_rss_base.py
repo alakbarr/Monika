@@ -2,8 +2,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.core.security.ssrf_guard import SSRFViolationError
-from monika.infrastructure.data_ingestion.scrapers.models import ScraperFetchError
-from monika.infrastructure.data_ingestion.scrapers.news.rss_base import RssBaseScraper
+from monika.infrastructure.data_ingestion.scrapers.models import ScraperFetchError, ScraperRateLimitError
+from monika.infrastructure.data_ingestion.scrapers.news.rss_base import RssBaseScraper, _extract_error_snippet
 
 
 class TestRssBaseScraper:
@@ -303,3 +303,128 @@ class TestRssBaseScraper:
 
             mock_feedparser.parse.side_effect = [bad_feed, bad_feed]
             assert scraper.fetch_news(limit=5) == []
+
+    def test_extract_error_snippet_strips_closed_and_unclosed_style_and_script(self):
+        closed_body = (
+            b"<html><head><title>Vercel Security Checkpoint</title>"
+            b"<style>.spinner[data-astro]{display:flex}</style>"
+            b"<script>window.__challenge=1;</script></head>"
+            b"<body><p>Blocked</p></body></html>"
+        )
+        snip = _extract_error_snippet(closed_body)
+        assert "Vercel Security Checkpoint" in snip
+        assert ".spinner" not in snip
+        assert "window.__challenge" not in snip
+
+        unclosed_body = (
+            b"<html><head><title>Vercel Security Checkpoint</title><style>"
+            + (b".x{display:none}" * 700)
+            + b"</style></head><body>Hi</body></html>"
+        )
+        snip2 = _extract_error_snippet(unclosed_body)
+        assert snip2 == "Vercel Security Checkpoint"
+        assert ".x" not in snip2
+
+    @pytest.mark.asyncio
+    async def test_afetch_news_429_and_antibot_challenges_do_not_blind_retry(self):
+        vercel_html = (
+            b"<html><head><title>Vercel Security Checkpoint</title>"
+            b"<style>.spinner{flex-direction:column}</style></head><body>Verify</body></html>"
+        )
+        scraper = RssBaseScraper("coindesk", "https://www.coindesk.com/arc/outboundfeeds/rss/")
+        mock_factory = MagicMock()
+
+        # 1. HTTP 429 HTML challenge -> zero 250ms retry, raises ScraperRateLimitError with clean snippet
+        mock_factory.fetch_public_url = AsyncMock(return_value=(429, "text/html; charset=utf-8", vercel_html))
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.asyncio.sleep",
+                new_callable=AsyncMock,
+            ) as sleep_mock,
+        ):
+            with pytest.raises(ScraperRateLimitError) as exc_info:
+                await scraper.afetch_news(limit=5)
+        assert exc_info.value.status_code == 429
+        assert exc_info.value.is_antibot_challenge is True
+        assert exc_info.value.is_rate_limited is True
+        assert ".spinner" not in str(exc_info.value)
+        assert mock_factory.fetch_public_url.await_count == 1
+        sleep_mock.assert_not_awaited()
+
+        # 2. HTTP 429 non-HTML JSON (empty/JSON body) -> zero retry, raises ScraperRateLimitError
+        mock_factory.fetch_public_url = AsyncMock(return_value=(429, "application/json", b'{"err":"rate limit"}'))
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ):
+            with pytest.raises(ScraperRateLimitError) as exc_json:
+                await scraper.afetch_news(limit=5)
+        assert exc_json.value.status_code == 429
+        assert exc_json.value.is_antibot_challenge is False
+        assert mock_factory.fetch_public_url.await_count == 1
+
+        # 3. HTTP 403 plain -> retries with fallback UA and recovers; 403 Cloudflare challenge -> NO retry
+        rss_xml = (
+            b'<?xml version="1.0"?><rss version="2.0"><channel>'
+            b"<item><title>OK</title><link>https://example.com/ok</link></item></channel></rss>"
+        )
+        mock_factory.fetch_public_url = AsyncMock(
+            side_effect=[
+                (403, "text/plain", b"Forbidden"),
+                (200, "application/rss+xml", rss_xml),
+            ]
+        )
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ):
+            items = await scraper.afetch_news(limit=5)
+        assert len(items) == 1
+        assert mock_factory.fetch_public_url.await_count == 2
+
+        mock_factory.fetch_public_url = AsyncMock(
+            return_value=(403, "text/html", b"<html><title>Just a moment...</title></html>")
+        )
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+            return_value=mock_factory,
+        ):
+            with pytest.raises(ScraperRateLimitError) as exc_cf:
+                await scraper.afetch_news(limit=5)
+        assert exc_cf.value.status_code == 403
+        assert exc_cf.value.is_antibot_challenge is True
+        assert mock_factory.fetch_public_url.await_count == 1
+
+        # 4. HTTP 503 anti-bot challenge -> NO 250ms retry, raises ScraperRateLimitError
+        mock_factory.fetch_public_url = AsyncMock(
+            return_value=(503, "text/html", b"<html>cf-challenge verify you are human</html>")
+        )
+        with (
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ),
+            patch(
+                "monika.infrastructure.data_ingestion.scrapers.news.rss_base.asyncio.sleep",
+                new_callable=AsyncMock,
+            ) as sleep_mock_503,
+        ):
+            with pytest.raises(ScraperRateLimitError):
+                await scraper.afetch_news(limit=5)
+        assert mock_factory.fetch_public_url.await_count == 1
+        sleep_mock_503.assert_not_awaited()
+
+        # 5. Longer first body tag followed by shorter tag picks longest without overwriting
+        multi_desc_xml = (
+            b'<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+            b"<channel><item><title>Multi Body</title><link>https://example.com/mb</link>"
+            b"<content:encoded>This is a much longer full article body text.</content:encoded>"
+            b"<description>Short blurb</description></item></channel></rss>"
+        )
+        parsed = scraper.parse_xml_bytes(multi_desc_xml, limit=5)
+        assert len(parsed) == 1
+        assert parsed[0].summary == "This is a much longer full article body text."

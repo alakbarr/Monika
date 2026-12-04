@@ -47,6 +47,7 @@ def get_default_ssl_context() -> ssl.SSLContext:
 
 
 logger = logging.getLogger("TradingAgent.HTTPRetry")
+_HTML_STYLE_SCRIPT_RE = re.compile(r"<(?:style|script)\b[^>]*>.*?(?:</(?:style|script)>|$)", re.IGNORECASE | re.DOTALL)
 
 
 def format_api_error_summary(status: int, body: str = "", url: str = "") -> str:
@@ -80,7 +81,8 @@ def format_api_error_summary(status: int, body: str = "", url: str = "") -> str:
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
 
-    clean_body = re.sub(r"<[^>]+>", " ", str(body))
+    stripped_body = _HTML_STYLE_SCRIPT_RE.sub(" ", str(body))
+    clean_body = re.sub(r"<[^>]+>", " ", stripped_body)
     clean_body = " ".join(clean_body.split())
     if len(clean_body) > 200:
         clean_body = clean_body[:200] + "..."
@@ -430,15 +432,17 @@ async def fetch_with_retry(
                     detail = _brief_error_detail(status, last_body)
                     if attempt < attempts_total - 1:
                         wait = _jittered_delay(base_delay, attempt)
-                        logger.warning(
+                        logger.log(
+                            error_log_level,
                             f"Server error {status}{detail} on {safe_url} "
-                            f"(attempt {attempt + 1}/{attempts_total}), retry in {wait:.1f}s"
+                            f"(attempt {attempt + 1}/{attempts_total}), retry in {wait:.1f}s",
                         )
                         await asyncio.sleep(wait)
                     else:
-                        logger.warning(
+                        logger.log(
+                            error_log_level,
                             f"Server error {status}{detail} on {safe_url} "
-                            f"(attempt {attempt + 1}/{attempts_total}, attempts exhausted)"
+                            f"(attempt {attempt + 1}/{attempts_total}, attempts exhausted)",
                         )
                     continue
                 if status != 200:
@@ -508,15 +512,17 @@ async def fetch_with_retry(
                             if parsed_retry_after is not None
                             else _jittered_delay(base_delay, attempt)
                         )
-                        logger.warning(
+                        logger.log(
+                            error_log_level,
                             f"Server error {resp.status}{detail} on {safe_url} "
-                            f"(attempt {attempt + 1}/{attempts_total}), retry in {wait:.1f}s"
+                            f"(attempt {attempt + 1}/{attempts_total}), retry in {wait:.1f}s",
                         )
                         await asyncio.sleep(wait)
                     else:
-                        logger.warning(
+                        logger.log(
+                            error_log_level,
                             f"Server error {resp.status}{detail} on {safe_url} "
-                            f"(attempt {attempt + 1}/{attempts_total}, attempts exhausted)"
+                            f"(attempt {attempt + 1}/{attempts_total}, attempts exhausted)",
                         )
                     continue
 
@@ -555,12 +561,13 @@ async def fetch_with_retry(
             wait = _jittered_delay(base_delay, attempt)
             err_msg = _scrub_error_message(e)
             if attempt < attempts_total - 1:
-                logger.warning(
-                    f"Request failed (attempt {attempt + 1}/{attempts_total}): {err_msg}, retry in {wait:.1f}s"
+                logger.log(
+                    error_log_level,
+                    f"Request failed (attempt {attempt + 1}/{attempts_total}): {err_msg}, retry in {wait:.1f}s",
                 )
                 await asyncio.sleep(wait)
             else:
-                logger.warning(f"Request failed (attempt {attempt + 1}/{attempts_total}): {err_msg}")
+                logger.log(error_log_level, f"Request failed (attempt {attempt + 1}/{attempts_total}): {err_msg}")
 
     logger.log(error_log_level, f"Failed to fetch {safe_url} after {attempts_total} attempts")
     if use_circuit_breaker:

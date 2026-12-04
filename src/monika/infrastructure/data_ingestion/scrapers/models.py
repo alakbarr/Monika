@@ -68,3 +68,19 @@ class FedMeeting:
 
 class ScraperFetchError(RuntimeError):
     """Raised when an upstream scraper fails to fetch or parse required data."""
+
+
+class ScraperRateLimitError(ScraperFetchError):
+    """Raised when an upstream endpoint rate-limits (HTTP 429) or returns an anti-bot challenge."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 429,
+        is_antibot_challenge: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.is_antibot_challenge = is_antibot_challenge
+        self.is_rate_limited = True

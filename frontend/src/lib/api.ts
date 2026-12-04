@@ -259,7 +259,10 @@ export const api = {
   skillsList: () => apiGet<SkillsCatalogResponse>('/skills'),
   pluginsList: () => apiGet<PluginsResponse>('/plugins'),
   tearsheetLatest: () => apiGet<QuantTearsheetResponse>('/reports/tearsheet/latest'),
-  riskScorecard: (symbol = 'EURUSD') => apiGet<RiskScorecardResponse>(`/risk/scorecard?symbol=${encodeURIComponent(symbol)}`),
+  riskScorecard: (symbol?: string) =>
+    apiGet<RiskScorecardResponse>(
+      symbol ? `/risk/scorecard?symbol=${encodeURIComponent(symbol)}` : '/risk/scorecard'
+    ),
   riskCorrelationMatrix: () => apiGet<CorrelationMatrixResponse>('/risk/correlation-matrix'),
   playbookHistory: (name: string) => apiGet<PlaybookHistoryEntry[]>(`/memory/playbooks/${encodeURIComponent(name)}/history`),
   playbookRollback: (name: string, targetHash?: string) =>

@@ -1256,3 +1256,129 @@ class TestScraperRunner:
 
             await runner._run_rss_scrapers()
             assert "rss_mw" not in runner._consecutive_failures
+
+    @pytest.mark.asyncio
+    async def test_rss_rate_limit_cooldown_persistence_across_reset_and_recovery(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        """Rate-limited RSS enters exponential cooldown, preserves failure count across reset(), alerts once, and recovers."""
+        import logging
+
+        from monika.application.scheduler.scraper_runner import _compute_rss_cooldown_hours
+        from monika.infrastructure.data_ingestion.scrapers.models import ScraperRateLimitError
+
+        assert _compute_rss_cooldown_hours(1, is_rate_limited=True, alert_threshold=3) == 2.0
+        assert _compute_rss_cooldown_hours(2, is_rate_limited=True, alert_threshold=3) == 4.0
+        assert _compute_rss_cooldown_hours(3, is_rate_limited=True, alert_threshold=3) == 8.0
+        assert _compute_rss_cooldown_hours(4, is_rate_limited=True, alert_threshold=3) == 12.0
+        assert _compute_rss_cooldown_hours(2, is_rate_limited=False, alert_threshold=3) == 0.0
+        assert _compute_rss_cooldown_hours(3, is_rate_limited=False, alert_threshold=3) == 2.0
+
+        runner = ScraperRunner({"scraping": {"sources": {}, "consecutive_failure_alert": 3}})
+        stub_notif = _StubNotificationPort()
+        get_container().register("notification_port", stub_notif)
+
+        calls = {"n": 0}
+        outcomes: list[object] = [
+            ScraperRateLimitError("RSS coindesk returned HTTP 429 (Vercel Security Checkpoint)", status_code=429),
+            ScraperRateLimitError("RSS coindesk returned HTTP 429 (Vercel Security Checkpoint)", status_code=429),
+            ScraperRateLimitError("RSS coindesk returned HTTP 429 (Vercel Security Checkpoint)", status_code=429),
+            [SimpleNamespace(url="https://coindesk.com/recovered", title="Recovered")],
+        ]
+
+        class _RateLimitedThenOkRSS:
+            async def afetch_news(self, limit: int = 15):
+                calls["n"] += 1
+                nxt = outcomes.pop(0)
+                if isinstance(nxt, Exception):
+                    raise nxt
+                return nxt
+
+            def close(self):
+                pass
+
+        get_container().register(
+            "scheduler_ingestion_port",
+            _StubIngestionPort(rss_factories=[("coindesk", _RateLimitedThenOkRSS)], news_scrapers={}),
+        )
+
+        # Cycle 1 fails with 429 -> consecutive=1, cooldown set (~2h)
+        with (
+            patch("monika.application.scheduler.scraper_runner.get_session", return_value=_make_session_ctx()),
+            patch(
+                "monika.application.scheduler.scraper_runner.batch_save_news", new_callable=AsyncMock, return_value=1
+            ),
+            caplog.at_level(logging.INFO, logger="TradingAgent.ScraperRunner"),
+        ):
+            await runner._run_rss_scrapers()
+            assert runner._consecutive_failures["rss_coindesk"] == 1
+            assert "rss_coindesk" in runner._rss_cooldown_until
+            assert calls["n"] == 1
+
+            # Calling runner.stop() + runner.reset(new_settings) preserves failure/cooldown state
+            runner.stop()
+            runner.reset(
+                {
+                    "scraping": {"sources": {}, "consecutive_failure_alert": 3},
+                    "trading": {"schedule": {"scraper_stagger_seconds": 5}},
+                }
+            )
+            assert runner.scraper_stagger == 5
+            assert runner._consecutive_failures["rss_coindesk"] == 1
+
+            # Cycle while still in cooldown -> skipped cleanly (0 new HTTP hits)
+            await runner._run_rss_scrapers()
+            assert calls["n"] == 1
+
+            # Advance past cooldown twice to hit threshold=3 and fire exactly one alert
+            runner._rss_cooldown_until["rss_coindesk"] = datetime.now(timezone.utc) - timedelta(seconds=1)
+            await runner._run_rss_scrapers()
+            assert runner._consecutive_failures["rss_coindesk"] == 2
+            assert len(stub_notif.warnings) == 0
+
+            runner._rss_cooldown_until["rss_coindesk"] = datetime.now(timezone.utc) - timedelta(seconds=1)
+            await runner._run_rss_scrapers()
+            assert runner._consecutive_failures["rss_coindesk"] == 3
+            assert len(stub_notif.warnings) == 1
+
+            # Recovery after cooldown expires clears failure counter + cooldown and logs recovery
+            runner._rss_cooldown_until["rss_coindesk"] = datetime.now(timezone.utc) - timedelta(seconds=1)
+            res_rec = await runner._run_rss_scrapers()
+            assert res_rec == {"saved": 1}
+            assert "rss_coindesk" not in runner._consecutive_failures
+            assert "rss_coindesk" not in runner._rss_cooldown_until
+            assert any("RSS coindesk recovered after 3 consecutive failure(s)." in r.message for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_run_all_stops_cleanly_after_telegram_osint_when_stopped(self, settings):
+        """run_all exits before browser stagger if runner.stop() fires during telegram_osint."""
+        settings = dict(settings)
+        settings["scraping"] = {
+            "sources": {
+                "telegram_osint": {"enabled": True},
+                "investing_calendar": {"enabled": True},
+            }
+        }
+        runner = ScraperRunner(settings)
+
+        class _StopAfterTelegram:
+            async def afetch_news(self, limit=30, raise_on_error=True):
+                runner.stop()
+                return []
+
+            def close(self):
+                pass
+
+        get_container().register(
+            "scheduler_ingestion_port",
+            _StubIngestionPort(rss_factories=[], news_scrapers={"telegram_osint": _StopAfterTelegram}),
+        )
+        with (
+            patch("monika.application.scheduler.scraper_runner.get_session", return_value=_make_session_ctx()),
+            patch(
+                "monika.application.scheduler.scraper_runner.batch_save_news", new_callable=AsyncMock, return_value=0
+            ),
+        ):
+            res = await runner.run_all()
+        assert "telegram_osint" in res
+        assert "calendar" not in res

@@ -1180,3 +1180,28 @@ def test_acp_worker_v3_isolated_profile_and_guardrail_branches(tmp_path: Path, m
         with pytest.raises(acp_proto.BridgeUpstreamError) as exc_db429:
             w.run_turn("gemini-3.8-flash", [{"type": "text", "text": "hi"}], 5.0)
         assert exc_db429.value.http_status == 429 and exc_db429.value.retry_after == 30
+
+
+def test_acp_sandbox_constraints_and_blocked_tool_error_formatting():
+    """Verify ACP tool/JSON prompts explicitly forbid native tools while plain chat stays minimal, and blocked tool errors include details."""
+    plain_blocks = acp_proto._convert_messages_to_acp_prompt([{"role": "user", "content": "hello"}], tools=None)
+    assert plain_blocks[0]["text"] == "<user>\nhello\n</user>"
+
+    tool_blocks = acp_proto._convert_messages_to_acp_prompt(
+        [{"role": "user", "content": "Analyze USD"}],
+        tools=[{"type": "function", "function": {"name": "submit_fundamental_brief"}}],
+    )
+    assert "NEVER invoke native host tools" in tool_blocks[0]["text"]
+    assert "ZERO native IDE/CLI/OS tools" in tool_blocks[0]["text"]
+
+    json_blocks = acp_proto._convert_messages_to_acp_prompt(
+        [{"role": "user", "content": "Return JSON"}],
+        tools=None,
+        response_format={"type": "json_object"},
+    )
+    assert "NEVER invoke native host tools" in json_blocks[0]["text"]
+
+    assert acp_proto.format_blocked_tool_error({}) == "Unexpected tool invocation blocked in stateless trading sandbox"
+    detailed = acp_proto.format_blocked_tool_error({"title": "read_file", "kind": "read"})
+    assert detailed.startswith("Unexpected tool invocation blocked in stateless trading sandbox")
+    assert "tool=read_file" in detailed and "kind=read" in detailed

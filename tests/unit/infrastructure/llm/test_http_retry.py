@@ -620,3 +620,57 @@ class TestHTTPRetry:
         assert extra_events == ["t304", "t:429", "p304"]
         http_retry._CIRCUIT_BREAKER.pop(domain, None)
         http_retry._CIRCUIT_BREAKER_FAILURES.pop(domain, None)
+
+    def test_format_api_error_summary_strips_html_style_and_script_blocks(self):
+        """Verifies closed and truncated HTML <style>/<script> blocks never leak raw CSS/JS into summaries."""
+        from monika.infrastructure.llm.rate_limiting.http_retry import format_api_error_summary
+
+        ecb_html = (
+            "<html><head><title>European Central Bank</title>"
+            '<style>body{ font-family: "Droid Sans", sans-serif; margin:0; }</style>'
+            "<script>window.track && track();</script></head>"
+            "<body><h1>Service Temporarily Unavailable</h1></body></html>"
+        )
+        summary = format_api_error_summary(503, ecb_html)
+        assert "European Central Bank" in summary
+        assert "Service Temporarily Unavailable" in summary
+        assert "font-family" not in summary
+        assert "Droid Sans" not in summary
+        assert "window.track" not in summary
+
+        truncated_html = (
+            "<html><head><title>European Central Bank</title><style>body{ font-family: 'Droid Sans'; color: #fff;"
+        )
+        trunc_summary = format_api_error_summary(503, truncated_html)
+        assert "European Central Bank" in trunc_summary
+        assert "font-family" not in trunc_summary
+
+    @pytest.mark.asyncio
+    async def test_fetch_with_retry_503_respects_custom_error_log_level(self, caplog):
+        """Verifies retryable 5xx logs honor error_log_level=logging.INFO (no WARNING noise for fallback chains)."""
+        import logging
+
+        mock_resp = MagicMock()
+        mock_resp.status = 503
+        mock_resp.headers = {}
+        mock_resp.text = AsyncMock(
+            return_value="<html><title>European Central Bank</title><style>body{margin:0;}</style><body>Busy</body></html>"
+        )
+        mock_req_ctx = AsyncMock()
+        mock_req_ctx.__aenter__.return_value = mock_resp
+        mock_session = MagicMock()
+        mock_session.request.return_value = mock_req_ctx
+
+        with caplog.at_level(logging.INFO, logger="TradingAgent.HTTPRetry"):
+            res = await fetch_with_retry(
+                "https://data-api.ecb.europa.eu/service/data/YC/test",
+                session=mock_session,
+                max_retries=2,
+                base_delay=0.0,
+                error_log_level=logging.INFO,
+                use_circuit_breaker=False,
+            )
+
+        assert res is None
+        assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+        assert any("Server error 503" in r.message and "margin:0" not in r.message for r in caplog.records)

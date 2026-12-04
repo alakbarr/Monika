@@ -50,10 +50,13 @@ async def get_risk(container: ServiceContainer = _CONTAINER_DEP):
 @risk_router.get("/api/v1/risk/scorecard", response_model=RiskScorecardResponse, tags=["Risk"])
 @require_role(Role.VIEWER)
 async def get_risk_scorecard(
-    symbol: str = Query(default="EURUSD", description="Asset symbol to evaluate against risk gate"),
+    symbol: str | None = Query(
+        default=None,
+        description="Asset symbol to evaluate against risk gate (defaults to active trading universe)",
+    ),
     container: ServiceContainer = _CONTAINER_DEP,
 ):
-    """Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry."""
+    """Evaluate deterministic Risk Gate rules scorecard for live telemetry."""
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     return await DashboardTradingService.get_risk_scorecard(
         symbol=symbol,
@@ -64,9 +67,12 @@ async def get_risk_scorecard(
 
 @risk_router.get("/api/v1/risk/correlation-matrix", response_model=CorrelationMatrixResponse, tags=["Risk"])
 @require_role(Role.VIEWER)
-async def get_risk_correlation_matrix():
+async def get_risk_correlation_matrix(container: ServiceContainer = _CONTAINER_DEP):
     """Compute rolling cross-asset correlation matrix and aggregate portfolio heat score."""
-    return await DashboardTradingService.get_risk_correlation_matrix()
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    return await DashboardTradingService.get_risk_correlation_matrix(
+        settings=resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
+    )
 
 
 @risk_router.post("/api/v1/actions/override-risk", response_model=RiskOverrideResponse, tags=["Actions"])

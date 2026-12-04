@@ -9,13 +9,14 @@ import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME_ADJUSTED } from '../../theme/
 
 const TERMINAL_SCROLLBACK_LINES = 500;
 
-type PtySessionState = 'connecting' | 'connected' | 'disconnected' | 'blocked';
+type PtySessionState = 'connecting' | 'connected' | 'disconnected' | 'blocked' | 'disabled';
 
 const PTY_STATUS_META: Record<PtySessionState, { label: string; badgeClass: string }> = {
   connecting: { label: 'CONNECTING', badgeClass: 'ws-pill ws-pill--warn' },
   connected: { label: 'CONNECTED', badgeClass: 'ws-pill ws-pill--gain' },
   disconnected: { label: 'DISCONNECTED', badgeClass: 'ws-pill ws-pill--loss' },
   blocked: { label: 'BLOCKED', badgeClass: 'ws-pill ws-pill--loss' },
+  disabled: { label: 'DISABLED', badgeClass: 'ws-pill ws-pill--warn' },
 };
 
 interface TerminalPanelProps {
@@ -106,6 +107,16 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
         if (ticketRes?.role && ticketRes.role.toLowerCase() !== 'admin') {
           setSafeState('blocked');
           term.writeln('\x1b[33m[RBAC] Terminal shell requires ADMIN role (configure DASHBOARD_API_KEY).\x1b[0m\r\n');
+          return;
+        }
+        if (ticketRes?.web_pty_enabled === false) {
+          setSafeState('disabled');
+          term.writeln(
+            '\x1b[1;33m[WEB PTY DISABLED] Interactive Web PTY is disabled by default for security (MONIKA_ENABLE_WEB_PTY=false).\x1b[0m'
+          );
+          term.writeln(
+            '\x1b[33mUse System -> Live Logs or CLI for diagnostics, or set MONIKA_ENABLE_WEB_PTY=true in .env to opt in.\x1b[0m\r\n'
+          );
           return;
         }
         if (ticketRes?.ticket) {

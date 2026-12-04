@@ -110,8 +110,8 @@ class SubmitFundamentalBriefSchema(BaseModel):
             "WAJIB diisi untuk setiap currency/asset yang ditandai 'sticky' di [STICKY BIAS CONTEXT] (bias sama >=4 siklus berturut-turut). "
             "Jelaskan bukti kuantitatif BARU dari siklus ini mengapa bias dipertahankan. "
             "Setiap string WAJIB >= 40 karakter DAN mengandung data numerik konkret (level harga, %, tanggal, basis poin). "
-            "Contoh: {'BTC': 'BTC bullish dipertahankan karena ETF inflows +240M USD pada 2026-08-22 dan funding rate stabil di 0.01%', "
-            "'USD': 'USD bearish dipertahankan karena DXY melemah 0.4% ke 102.30 dan US10Y turun 5 bps ke 4.10%'}."
+            "Contoh format: {'BTC': 'BTC bias dipertahankan karena ETF net flow <live_flow> pada <cycle_date> dan funding <live_rate>%', "
+            "'USD': 'USD bias dipertahankan karena DXY bergerak <live_pct>% ke <live_level> dan US10Y di <live_10y>%'}."
         ),
     )
     bias_change_justification: Optional[Dict[str, str]] = Field(
@@ -218,7 +218,12 @@ class SubmitFundamentalBriefSchema(BaseModel):
             else:
                 data["macro_regime"] = "mixed"
 
-            # Parse priced_in_assessment if stringified JSON; never auto-fabricate priced_in_score
+            # Accept common schema aliases for priced_in_assessment; never auto-fabricate priced_in_score
+            if data.get("priced_in_assessment") is None:
+                for alias_key in ("priced_in", "priced_in_analysis"):
+                    if data.get(alias_key) is not None:
+                        data["priced_in_assessment"] = data[alias_key]
+                        break
             if isinstance(data.get("priced_in_assessment"), str):
                 try:
                     data["priced_in_assessment"] = json.loads(data["priced_in_assessment"])

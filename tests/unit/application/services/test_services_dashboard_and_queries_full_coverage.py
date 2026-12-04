@@ -2309,17 +2309,71 @@ async def test_dashboard_trading_service_and_risk_approvals_full_coverage(monkey
             get_current_scorecard=lambda session=None, symbol="": _ret_coro({"symbol": symbol, "allowed": True}),
             is_trading_paused=lambda s: _ret_coro(True),
         )
+        from monika.application.services import portfolio_service as ps_mod
+
         assert (await DashboardTradingService.get_risk_scorecard(symbol="eurusd", risk_gate=fake_gate))[
             "symbol"
         ] == "EURUSD"
+        assert (
+            await DashboardTradingService.get_risk_scorecard(
+                symbol=None,
+                settings={"trading": {"asset_universe": ["US500", "XAUUSD"]}},
+                risk_gate=fake_gate,
+            )
+        )["symbol"] == "EURUSD"
+
+        orig_get_open = ps_mod.PortfolioService.get_open_positions
+        monkeypatch.setattr(ps_mod.PortfolioService, "get_open_positions", lambda _s: _ret_coro([]))
+        assert (
+            await DashboardTradingService.get_risk_scorecard(
+                symbol=None,
+                settings={"trading": {"asset_universe": ["US500", "US500", "", "XAUUSD"]}},
+                risk_gate=fake_gate,
+            )
+        )["symbol"] == "US500"
+        assert (
+            await DashboardTradingService.get_risk_scorecard(
+                symbol=None,
+                settings={"trading": {"asset_universe": "not-a-list"}},
+                risk_gate=fake_gate,
+            )
+        )["symbol"] == "EURUSD"
+
+        assert dra_mod._resolve_configured_universe(None) == []
+        assert (
+            dra_mod._resolve_default_risk_symbol({}, [SimpleNamespace(symbol=""), SimpleNamespace(symbol="GBPJPY")])
+            == "GBPJPY"
+        )
+        assert dra_mod._resolve_correlation_symbols(
+            {"trading": {"symbols": ["DE30", "UK100", "EU50", "FR40", "AU200", "US500"]}},
+            [SimpleNamespace(symbol=""), SimpleNamespace(symbol="US500")],
+        ) == ["US500", "DE30", "UK100", "EU50", "FR40"]
 
         async def _fake_get_matrix(
             self: Any, session: Any, symbols: list[str], as_of: Any = None
         ) -> dict[str, dict[str, float]]:
-            return {"EURUSD": {"EURUSD": 1.0}}
+            return {symbols[0]: {symbols[0]: 1.0}}
 
         monkeypatch.setattr(cm_mod.DynamicCorrelationMatrix, "get_matrix", _fake_get_matrix)
-        assert "matrix" in await DashboardTradingService.get_risk_correlation_matrix()
+        assert "matrix" in await DashboardTradingService.get_risk_correlation_matrix(
+            settings={"trading": {"asset_universe": ["US500", "XAUUSD", "BTCUSD", "US100", "EURJPY"]}}
+        )
+        corr_empty = await DashboardTradingService.get_risk_correlation_matrix(settings={"trading": {}})
+        assert "EURUSD" in corr_empty["symbols"]
+
+        monkeypatch.setattr(
+            ps_mod.PortfolioService,
+            "get_open_positions",
+            lambda _s: _ret_coro([SimpleNamespace(symbol="XAGUSD", direction="buy", volume=0.1)]),
+        )
+        assert (
+            await DashboardTradingService.get_risk_scorecard(
+                symbol=None,
+                settings={"trading": {"asset_universe": ["US500"]}},
+                risk_gate=fake_gate,
+            )
+        )["symbol"] == "XAGUSD"
+        monkeypatch.setattr(ps_mod.PortfolioService, "get_open_positions", orig_get_open)
 
         await DashboardTradingService.record_tactical_directive(
             title="T", summary="S", target_cycle="H4", affected_symbols="EURUSD"
