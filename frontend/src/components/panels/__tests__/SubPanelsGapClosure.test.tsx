@@ -823,6 +823,23 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
             condition: { detail: 'Cancelled manually' },
             created_at: '2026-11-24T10:00:00Z',
           },
+          {
+            id: 13,
+            trigger_type: 'price_level',
+            asset_analysis_id: null,
+            status: 'fired',
+            condition: { symbol: 'XAUUSD', price: 3650, direction: 'above' },
+            created_at: '2026-11-24T09:00:00Z',
+            fired_at: '2026-11-24T09:30:00Z',
+          },
+          {
+            id: 14,
+            trigger_type: 'custom',
+            asset_analysis_id: null,
+            status: '' as never,
+            condition: { detail: 'No status fallback' },
+            created_at: '2026-11-24T08:00:00Z',
+          },
         ] as never}
         triggerStatusFilter="all"
         onFilterChange={vi.fn()}
@@ -833,11 +850,11 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
       />,
     );
     expect(screen.getByText(/Trigger #11 queued/)).toBeInTheDocument();
-    expect(screen.getByText('cancelled')).toBeInTheDocument();
+    expect(screen.getByText('CANCELLED')).toBeInTheDocument();
     expect(screen.getByText('...')).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     expect(onConfirmApprove).toHaveBeenCalledWith(11);
-    fireEvent.click(screen.getByRole('button', { name: 'DOSSIER' }));
+    fireEvent.click(screen.getByRole('button', { name: '#77' }));
     expect(onOpenDossier).toHaveBeenCalledWith({ id: 77 });
 
     // Mt5SignalsHistoryCard: error_message on active signal, pending status, row/dossier/select/keydown handlers
@@ -896,10 +913,10 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     );
     expect(screen.getByText('Broker slippage warning')).toBeInTheDocument();
     expect(screen.getByText(/TTL Expired without broker fill/)).toBeInTheDocument();
-    expect(screen.getByText('EXPIRED')).toBeInTheDocument();
+    expect(screen.getAllByText('EXPIRED').length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByText('#201'));
     expect(onSelectSig).toHaveBeenCalledWith(201);
-    const sigDossierBtns = screen.getAllByRole('button', { name: 'DOSSIER' });
+    const sigDossierBtns = screen.getAllByRole('button', { name: 'Dossier' });
     fireEvent.click(sigDossierBtns[sigDossierBtns.length - 2]);
     fireEvent.click(sigDossierBtns[sigDossierBtns.length - 1]);
     expect(onSigDossier).toHaveBeenCalledWith({ id: 55, symbol: 'EURUSD', ticket: 901 });
@@ -941,8 +958,8 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     const { rerender: rerenderAudit } = render(
       <OrderAuditTrailCard orders={auditOrders as never} orderActionFilter="all" onFilterChange={onOrderFilter} />,
     );
-    expect(screen.getByText('Appr: admin')).toBeInTheDocument();
-    expect(screen.getAllByText('By: system').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('admin')).toBeInTheDocument();
+    expect(screen.getAllByText('system').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('N/A')).toBeInTheDocument();
     fireEvent.change(screen.getByDisplayValue('All Actions'), { target: { value: 'place' } });
     expect(onOrderFilter).toHaveBeenCalledWith('place');

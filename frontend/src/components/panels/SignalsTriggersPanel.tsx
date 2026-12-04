@@ -1,10 +1,8 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { Card } from '../ui/Card';
 import { Skeleton } from '../ui/Skeleton';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
 import type { MT5SignalItem, OrderLogItem, TradeTriggerItem } from '../../types/openapi';
-import { Radio, Zap, CheckCircle2, Clock, RefreshCw, Timer } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { DecisionDossierModal } from './DecisionDossierModal';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { isSignalExpired, type AggregatedSignalGroup } from './signals/signalConditionParser';
@@ -12,8 +10,12 @@ import { OrderAuditTrailCard } from './signals/OrderAuditTrailCard';
 import { ConditionalTriggersCard } from './signals/ConditionalTriggersCard';
 import { Mt5SignalsHistoryCard } from './signals/Mt5SignalsHistoryCard';
 
-export const SignalsTriggersPanel: React.FC = () => {
-  const [panelTab, setPanelTab] = useState<'signals' | 'orders'>('signals');
+interface SignalsTriggersPanelProps {
+  forcedTab?: 'signals' | 'orders';
+}
+
+export const SignalsTriggersPanel: React.FC<SignalsTriggersPanelProps> = ({ forcedTab }) => {
+  const [panelTab, setPanelTab] = useState<'signals' | 'orders'>(forcedTab ?? 'signals');
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [signals, setSignals] = useState<MT5SignalItem[]>([]);
@@ -33,6 +35,8 @@ export const SignalsTriggersPanel: React.FC = () => {
   const [approveMsg, setApproveMsg] = useState<string | null>(null);
   const [dossierTarget, setDossierTarget] = useState<{ id?: number | string; symbol?: string; ticket?: number } | null>(null);
   const [selectedSignalId, setSelectedSignalId] = useState<number | null>(null);
+
+  const activeTab = forcedTab ?? panelTab;
 
   const fetchData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -72,7 +76,7 @@ export const SignalsTriggersPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
   const handleApproveTrigger = async (id: number) => {
@@ -109,7 +113,7 @@ export const SignalsTriggersPanel: React.FC = () => {
   }, [signals]);
 
   const filteredTriggers = triggers.filter(
-    (t) => triggerStatusFilter === 'all' || t.status?.toLowerCase() === triggerStatusFilter.toLowerCase()
+    (t) => triggerStatusFilter === 'all' || t.status?.toLowerCase() === triggerStatusFilter.toLowerCase(),
   );
   const filteredSignals = signals.filter((s) => {
     if (signalStatusFilter === 'all') return true;
@@ -164,176 +168,84 @@ export const SignalsTriggersPanel: React.FC = () => {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-          {[1, 2, 3, 4].map((i) => (
-            <Card key={i}>
-              <Skeleton height="90px" />
-            </Card>
-          ))}
-        </div>
-        <Card>
-          <Skeleton height="320px" />
-        </Card>
-        <Card>
-          <Skeleton height="320px" />
-        </Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <Skeleton height="76px" />
+        <Skeleton height="280px" />
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div
-        className="liquid-glass-panel"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '16px',
-          padding: '16px 20px',
-          borderLeft: '3px solid var(--color-brass)',
-        }}
-      >
-        <div>
-          <span className="editorial-kicker">I. EXECUTION ROUTING &amp; CONDITIONAL TRIGGERS</span>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 'var(--text-title-lg)',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            MT5 Signal Telegraph &amp; Conditional Trigger Ledger
-          </h2>
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ws-toolbar">
+        {!forcedTab ? (
+          <div className="ws-seg-group">
+            <button
+              type="button"
+              className={`ws-seg-btn ${activeTab === 'signals' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setPanelTab('signals')}
+            >
+              Signals &amp; Triggers ({signals.length + triggers.length})
+            </button>
+            <button
+              type="button"
+              className={`ws-seg-btn ${activeTab === 'orders' ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setPanelTab('orders')}
+            >
+              Order Audit Trail ({orders.length})
+            </button>
+          </div>
+        ) : (
+          <span className="ws-section-title">
+            {activeTab === 'orders' ? `Order Log Audit Trail (${orders.length})` : `Execution Routing & Conditional Triggers (${triggers.length})`}
+          </span>
+        )}
 
         <button
-          onClick={() => fetchData(true)}
+          type="button"
+          onClick={() => void fetchData(true)}
           disabled={refreshing}
-          className="typewriter-btn"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '6px 14px',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: '2px',
-            color: 'var(--color-ink)',
-            fontSize: '11px',
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
-            cursor: refreshing ? 'not-allowed' : 'pointer',
-            fontFamily: 'var(--font-precision)',
-          }}
+          className="ws-icon-btn monika-tooltip"
+          aria-label="Refresh Triggers and Orders"
+          data-tooltip={refreshing ? 'Refreshing...' : 'Refresh'}
         >
-          <RefreshCw size={12} className={refreshing ? 'spin-anim' : ''} />
-          {refreshing ? 'REFRESHING...' : 'REFRESH'}
+          <RefreshCw size={13} className={refreshing ? 'spin-anim' : ''} />
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--color-rule)', paddingBottom: '8px' }}>
-        <TypewriterButton size="sm" variant={panelTab === 'signals' ? 'primary' : 'secondary'} onClick={() => setPanelTab('signals')}>
-          <Radio size={12} /> SIGNALS & TRIGGERS ({signals.length + triggers.length})
-        </TypewriterButton>
-        <TypewriterButton size="sm" variant={panelTab === 'orders' ? 'primary' : 'secondary'} onClick={() => setPanelTab('orders')}>
-          <CheckCircle2 size={12} /> ORDER AUDIT TRAIL ({orders.length})
-        </TypewriterButton>
-      </div>
-
-      {panelTab === 'orders' ? (
+      {activeTab === 'orders' ? (
         <OrderAuditTrailCard orders={orders} orderActionFilter={orderActionFilter} onFilterChange={setOrderActionFilter} />
       ) : (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-            <Card className="ledger-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Signal Fill Rate
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '24px',
-                      fontWeight: 700,
-                      color: fillRatePct === null ? 'var(--color-ink-muted)' : Number(fillRatePct) >= 80 ? 'var(--color-profit)' : 'var(--color-warning)',
-                      marginTop: '4px',
-                      fontFamily: 'var(--font-precision)',
-                    }}
-                  >
-                    {fillRatePct !== null ? `${fillRatePct}%` : '—'}
-                  </div>
-                </div>
-                <div style={{ color: 'var(--color-profit)' }}>
-                  <CheckCircle2 size={18} />
-                </div>
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-                {executedSignals} of {totalSignals} signals filled in MT5
-              </div>
-            </Card>
+          <div className="ws-kpi-strip">
+            <div className="ws-kpi-cell">
+              <span className="ws-kpi-label">Signal Fill Rate</span>
+              <span
+                className="ws-kpi-val tabular-nums"
+                style={{ color: fillRatePct === null ? 'var(--color-ink-muted)' : Number(fillRatePct) >= 80 ? 'var(--color-gain)' : 'var(--color-warn)' }}
+              >
+                {fillRatePct !== null ? `${fillRatePct}%` : '—'}
+              </span>
+              <span className="ws-kpi-sub">{executedSignals} of {totalSignals} signals filled in MT5</span>
+            </div>
 
-            <Card className="ledger-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Avg Fill Latency
-                  </div>
-                  <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
-                    {avgLatencyText}
-                  </div>
-                </div>
-                <div style={{ color: 'var(--color-brass)' }}>
-                  <Timer size={18} />
-                </div>
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-                Time from signal creation to broker execution
-              </div>
-            </Card>
+            <div className="ws-kpi-cell">
+              <span className="ws-kpi-label">Avg Fill Latency</span>
+              <span className="ws-kpi-val tabular-nums">{avgLatencyText}</span>
+              <span className="ws-kpi-sub">Signal creation to broker fill</span>
+            </div>
 
-            <Card className="ledger-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Active Pending Triggers
-                  </div>
-                  <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-warning)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
-                    {pendingTriggers}
-                  </div>
-                </div>
-                <div style={{ color: 'var(--color-warning)' }}>
-                  <Clock size={18} />
-                </div>
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-                Awaiting conditional price or macro triggers
-              </div>
-            </Card>
+            <div className="ws-kpi-cell">
+              <span className="ws-kpi-label">Active Pending Triggers</span>
+              <span className="ws-kpi-val tabular-nums" style={{ color: 'var(--color-warn)' }}>{pendingTriggers}</span>
+              <span className="ws-kpi-sub">Awaiting price or macro triggers</span>
+            </div>
 
-            <Card className="ledger-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Fired Triggers
-                  </div>
-                  <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-profit)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
-                    {firedTriggers}
-                  </div>
-                </div>
-                <div style={{ color: 'var(--color-profit)' }}>
-                  <Zap size={18} />
-                </div>
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-                Successfully converted to execution
-              </div>
-            </Card>
+            <div className="ws-kpi-cell">
+              <span className="ws-kpi-label">Fired Triggers</span>
+              <span className="ws-kpi-val tabular-nums" style={{ color: 'var(--color-gain)' }}>{firedTriggers}</span>
+              <span className="ws-kpi-sub">Converted to execution</span>
+            </div>
           </div>
 
           <ConditionalTriggersCard
@@ -379,7 +291,7 @@ export const SignalsTriggersPanel: React.FC = () => {
           if (confirmTriggerId !== null) {
             const id = confirmTriggerId;
             setConfirmTriggerId(null);
-            handleApproveTrigger(id);
+            void handleApproveTrigger(id);
           }
         }}
         onCancel={() => setConfirmTriggerId(null)}

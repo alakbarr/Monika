@@ -1,7 +1,6 @@
 import React from 'react';
 import { pipMultiplier } from '../../../lib/formatters';
 import { useDashboardStore } from '../../../store/dashboardStore';
-import { Card } from '../../ui/Card';
 import { WatchlistVixRow, type WatchlistRow } from '../market_data/WatchlistVixRow';
 
 const DEFAULT_SYMBOLS = [
@@ -14,9 +13,41 @@ const DEFAULT_SYMBOLS = [
   { symbol: 'XBRUSD', name: 'Brent Crude Oil Spot' },
 ];
 
+const VIX_TIERS = [
+  {
+    key: 'normal',
+    title: 'NORMAL (VIX < 20)',
+    color: 'var(--color-gain)',
+    desc: 'Full sizing budget (1.0x multiplier) active.',
+    matches: (v: number) => v < 20,
+  },
+  {
+    key: 'caution',
+    title: 'CAUTION (20 – 25)',
+    color: 'var(--color-warn)',
+    desc: 'Moderate volatility scaling; tighter spread vigilance.',
+    matches: (v: number) => v >= 20 && v < 25,
+  },
+  {
+    key: 'defensive',
+    title: 'DEFENSIVE (25 – 30)',
+    color: 'var(--color-warn)',
+    desc: 'Position sizing throttled and weak R:R setups rejected.',
+    matches: (v: number) => v >= 25 && v < 30,
+  },
+  {
+    key: 'extreme',
+    title: 'EXTREME (≥ 30)',
+    color: 'var(--color-loss)',
+    desc: 'Discretionary entries fail-closed unless orthog/hedge exempt.',
+    matches: (v: number) => v >= 30,
+  },
+] as const;
+
 export const VixWorkspace: React.FC = () => {
   const { vixHistory, marketQuotes, selectedSymbol, setSelectedSymbol } = useDashboardStore();
   const activeSymbol = selectedSymbol || 'EURUSD';
+  const latestVix = vixHistory[vixHistory.length - 1]?.close ?? null;
 
   const watchlist: WatchlistRow[] = DEFAULT_SYMBOLS.map((item) => {
     const live = marketQuotes?.[item.symbol] as
@@ -35,7 +66,7 @@ export const VixWorkspace: React.FC = () => {
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <WatchlistVixRow
         watchlist={watchlist}
         selectedSymbol={activeSymbol}
@@ -43,26 +74,32 @@ export const VixWorkspace: React.FC = () => {
         vixHistory={vixHistory}
       />
 
-      <Card title="DETERMINISTIC RISKGATE VIX REGIME THROTTLES" variant="salmon">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px', fontSize: '12px' }}>
-          <div style={{ padding: '10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-            <strong style={{ color: 'var(--color-profit)' }}>NORMAL (VIX &lt; 20)</strong>
-            <div style={{ color: 'var(--color-ink-soft)', marginTop: '4px' }}>Full sizing budget (1.0x multiplier) active.</div>
-          </div>
-          <div style={{ padding: '10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-            <strong style={{ color: 'var(--color-brass)' }}>CAUTION (20 – 25)</strong>
-            <div style={{ color: 'var(--color-ink-soft)', marginTop: '4px' }}>Moderate volatility scaling; tighter spread vigilance.</div>
-          </div>
-          <div style={{ padding: '10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-            <strong style={{ color: 'var(--color-warn)' }}>DEFENSIVE (25 – 30)</strong>
-            <div style={{ color: 'var(--color-ink-soft)', marginTop: '4px' }}>Position sizing throttled and weak R:R setups rejected.</div>
-          </div>
-          <div style={{ padding: '10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-            <strong style={{ color: 'var(--color-loss)' }}>EXTREME (&ge; 30)</strong>
-            <div style={{ color: 'var(--color-ink-soft)', marginTop: '4px' }}>Discretionary entries fail-closed unless orthog/hedge exempt.</div>
-          </div>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">Deterministic RiskGate VIX Regime Throttles</span>
+          {latestVix != null && (
+            <span className="ws-pill tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+              Spot VIX {latestVix.toFixed(2)}
+            </span>
+          )}
         </div>
-      </Card>
+        <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+          {VIX_TIERS.map((tier) => {
+            const isActive = latestVix != null && tier.matches(latestVix);
+            return (
+              <div key={tier.key} className={`ws-mini-card ${isActive ? 'ws-mini-card--active' : ''}`}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  <strong style={{ color: tier.color, fontSize: '12px' }}>{tier.title}</strong>
+                  {isActive && <span className="ws-pill ws-pill--gain">ACTIVE</span>}
+                </div>
+                <div style={{ color: 'var(--color-ink-secondary)', fontSize: '12px', marginTop: '6px', lineHeight: 1.5 }}>
+                  {tier.desc}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 };

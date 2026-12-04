@@ -1,6 +1,4 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
 import type { OrderLogItem } from '../../../types/openapi';
 import { fmt } from '../../../lib/formatters';
 
@@ -10,92 +8,89 @@ interface OrderAuditTrailCardProps {
   onFilterChange: (val: string) => void;
 }
 
+function actionPillClass(action?: string | null): string {
+  const lower = (action || '').toLowerCase();
+  if (lower === 'place') return 'ws-pill ws-pill--gain';
+  if (lower === 'close') return 'ws-pill ws-pill--warn';
+  return 'ws-pill';
+}
+
 export const OrderAuditTrailCard: React.FC<OrderAuditTrailCardProps> = ({
   orders,
   orderActionFilter,
   onFilterChange,
 }) => (
-  <Card
-    header={
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span>ORDER LOG AUDIT TRAIL ({orders.length})</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>ACTION:</span>
-          <select
-            value={orderActionFilter}
-            onChange={(e) => onFilterChange(e.target.value)}
-            style={{
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-rule)',
-              color: 'var(--color-ink)',
-              padding: '2px 8px',
-              fontSize: '11px',
-              borderRadius: '2px',
-            }}
-          >
-            <option value="all">All Actions</option>
-            <option value="place">Place</option>
-            <option value="modify">Modify</option>
-            <option value="close">Close</option>
-          </select>
-        </div>
+  <div className="ws-surface">
+    <div className="ws-section-head">
+      <div className="ws-section-title">
+        <span>Order Log Audit Trail</span>
+        <span className="ws-pill tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>{orders.length}</span>
       </div>
-    }
-  >
+
+      <div className="ws-toolbar-group">
+        <select
+          aria-label="Filter order audit by action"
+          className="ws-select"
+          value={orderActionFilter}
+          onChange={(e) => onFilterChange(e.target.value)}
+        >
+          <option value="all">All Actions</option>
+          <option value="place">Place</option>
+          <option value="modify">Modify</option>
+          <option value="close">Close</option>
+        </select>
+      </div>
+    </div>
+
     <div style={{ overflowX: 'auto', maxHeight: '520px', overflowY: 'auto' }}>
-      <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+      <table className="ws-clean-table">
         <thead>
-          <tr style={{ position: 'sticky', top: 0, zIndex: 1 }}>
-            <th scope="col">ID</th>
-            <th scope="col">ACTION</th>
-            <th scope="col">SYMBOL</th>
-            <th scope="col">REQUESTED / APPROVED</th>
-            <th scope="col">PARAMS</th>
-            <th scope="col">RESULT</th>
-            <th
-              scope="col"
-              style={{
-                textAlign: 'right',
-                position: 'sticky',
-                right: 0,
-                background: 'var(--bg-surface, var(--color-surface))',
-                zIndex: 2,
-                boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
-              }}
-            >
-              TIMESTAMP
-            </th>
+          <tr>
+            <th scope="col" style={{ textAlign: 'left' }}>ID</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Action</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Symbol</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Requested / Approved</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Params</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Result</th>
+            <th scope="col" style={{ textAlign: 'right' }}>Timestamp</th>
           </tr>
         </thead>
         <tbody>
           {orders
             .filter((o) => orderActionFilter === 'all' || o.action?.toLowerCase() === orderActionFilter.toLowerCase())
             .map((o) => (
-              <tr key={o.id} style={{ borderBottom: '1px solid var(--color-rule)' }}>
-                <td style={{ color: 'var(--color-ink-muted)' }}>#{o.id}</td>
+              <tr key={o.id}>
+                <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                  #{o.id}
+                </td>
                 <td>
-                  <Badge variant={o.action === 'place' ? 'active' : o.action === 'close' ? 'warn' : 'neutral'}>
+                  <span className={actionPillClass(o.action)}>
                     {o.action?.toUpperCase() ?? 'N/A'}
-                  </Badge>
+                  </span>
                 </td>
-                <td style={{ fontWeight: 700 }}>{o.symbol}</td>
-                <td style={{ fontSize: '11px' }}>
-                  <div>By: {o.requested_by || 'system'}</div>
-                  {o.approved_by && <div style={{ color: 'var(--color-brass)' }}>Appr: {o.approved_by}</div>}
+                <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{o.symbol}</td>
+                <td style={{ fontSize: '12px' }}>
+                  <div>{o.requested_by || 'system'}</div>
+                  {o.approved_by && (
+                    <span className="ws-pill ws-pill--warn" style={{ marginTop: '3px' }}>
+                      {o.approved_by}
+                    </span>
+                  )}
                 </td>
-                <td style={{ maxWidth: '240px', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
+                <td style={{ maxWidth: '240px' }}>
                   {o.params ? (
-                    <details style={{ cursor: 'pointer' }}>
-                      <summary style={{ fontSize: '11px', fontFamily: 'var(--font-precision)', fontWeight: 700, color: 'var(--color-win-blue)' }}>
-                        [PAYLOAD ▸]
+                    <details>
+                      <summary className="ws-btn-subtle" style={{ listStyle: 'none', display: 'inline-flex' }}>
+                        Payload
                       </summary>
                       <pre
                         style={{
-                          margin: '4px 0 0 0',
-                          padding: '4px 6px',
-                          background: 'var(--color-paper-sunken)',
-                          border: '1px solid var(--color-rule)',
-                          borderRadius: '2px',
+                          margin: '6px 0 0 0',
+                          padding: '8px 10px',
+                          background: 'var(--color-well)',
+                          border: '1px solid var(--color-rule-soft)',
+                          borderRadius: '8px',
+                          fontFamily: 'var(--font-mono)',
                           fontSize: '11px',
                           maxHeight: '140px',
                           overflowY: 'auto',
@@ -110,19 +105,20 @@ export const OrderAuditTrailCard: React.FC<OrderAuditTrailCardProps> = ({
                     <span style={{ color: 'var(--color-ink-muted)' }}>—</span>
                   )}
                 </td>
-                <td style={{ maxWidth: '260px', fontSize: '11px', fontFamily: 'var(--font-precision)' }}>
+                <td style={{ maxWidth: '260px' }}>
                   {o.result ? (
-                    <details style={{ cursor: 'pointer' }}>
-                      <summary style={{ fontSize: '11px', fontFamily: 'var(--font-precision)', fontWeight: 700, color: 'var(--color-win-blue)' }}>
-                        [RESULT ▸]
+                    <details>
+                      <summary className="ws-btn-subtle" style={{ listStyle: 'none', display: 'inline-flex' }}>
+                        Result
                       </summary>
                       <pre
                         style={{
-                          margin: '4px 0 0 0',
-                          padding: '4px 6px',
-                          background: 'var(--color-paper-sunken)',
-                          border: '1px solid var(--color-rule)',
-                          borderRadius: '2px',
+                          margin: '6px 0 0 0',
+                          padding: '8px 10px',
+                          background: 'var(--color-well)',
+                          border: '1px solid var(--color-rule-soft)',
+                          borderRadius: '8px',
+                          fontFamily: 'var(--font-mono)',
                           fontSize: '11px',
                           maxHeight: '140px',
                           overflowY: 'auto',
@@ -137,7 +133,7 @@ export const OrderAuditTrailCard: React.FC<OrderAuditTrailCardProps> = ({
                     <span style={{ color: 'var(--color-ink-muted)' }}>—</span>
                   )}
                 </td>
-                <td style={{ textAlign: 'right', fontSize: '11px', color: 'var(--color-ink-muted)', whiteSpace: 'nowrap' }}>
+                <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', whiteSpace: 'nowrap' }}>
                   <span title={fmt.localTooltip(o.timestamp)}>{fmt.utc(o.timestamp)}</span>
                 </td>
               </tr>
@@ -145,5 +141,5 @@ export const OrderAuditTrailCard: React.FC<OrderAuditTrailCardProps> = ({
         </tbody>
       </table>
     </div>
-  </Card>
+  </div>
 );

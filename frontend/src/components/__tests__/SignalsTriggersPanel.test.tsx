@@ -49,7 +49,7 @@ describe('SignalsTriggersPanel zero-executed and approve confirmation regression
     expect(screen.getByText('0.0%')).toBeInTheDocument();
     expect(screen.queryByText(/12 of 12 signals filled in MT5/i)).not.toBeInTheDocument();
 
-    const approveBtn = screen.getByRole('button', { name: 'APPROVE' });
+    const approveBtn = screen.getByRole('button', { name: 'Approve' });
     fireEvent.click(approveBtn);
 
     expect(approveSpy).not.toHaveBeenCalled();

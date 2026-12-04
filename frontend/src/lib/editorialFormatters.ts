@@ -15,12 +15,21 @@ export function cleanDisplayText(text: unknown): string {
   if (text === null || text === undefined) return '';
   let str = typeof text === 'string' ? text : String(text);
 
-  // Unescape unicode literals like \u2014, \u2013, \u00a0
+  // Fix common UTF-8 double-encoded mojibake punctuation (e.g. â€¢ -> •)
   str = str
+    .replace(/â€¢/g, '•')
+    .replace(/â€”/g, '—')
+    .replace(/â€“/g, '–')
+    .replace(/â€™/g, '’')
+    .replace(/â€œ/g, '“')
+    .replace(/â€\u009d/g, '”')
     .replace(/\\u2014/g, ' — ')
     .replace(/\\u2013/g, ' – ')
     .replace(/\\u00a0/g, ' ')
     .replace(/\\"/g, '"');
+
+  // Round overly-long floating-point noise (>=6 decimals with integer >=1, e.g. VIX=18.459999084472656 -> 18.46)
+  str = str.replace(/\b([1-9]\d*\.\d{6,})\b/g, (m) => Number(m).toFixed(2));
 
   // Strip JSON bracket/quote wrappers if raw arrays or objects leaked
   str = str
@@ -56,6 +65,13 @@ export function humanizeSlug(slug: unknown): string {
     ema: 'EMA',
     sma: 'SMA',
     atr: 'ATR',
+    adx: 'ADX',
+    obv: 'OBV',
+    macd: 'MACD',
+    bbands: 'Bollinger Bands',
+    stoch: 'Stochastic',
+    ac120: 'AC120',
+    di: 'DI',
     cvd: 'CVD',
     dxy: 'DXY',
     vix: 'VIX',
@@ -326,13 +342,15 @@ export function formatIndicatorValue(k: string, v: unknown): FormattedIndicator 
 
     // Special case: Bollinger Bands
     if ('upper' in obj || 'middle' in obj || 'lower' in obj) {
-      const u = typeof obj.upper === 'number' ? obj.upper.toFixed(2) : '—';
-      const m = typeof obj.middle === 'number' ? obj.middle.toFixed(2) : '—';
-      const l = typeof obj.lower === 'number' ? obj.lower.toFixed(2) : '—';
+      const sample = [obj.upper, obj.middle, obj.lower].find((n): n is number => typeof n === 'number');
+      const dec = sample != null && Math.abs(sample) < 10 ? 4 : 2;
+      const u = typeof obj.upper === 'number' ? obj.upper.toFixed(dec) : '—';
+      const m = typeof obj.middle === 'number' ? obj.middle.toFixed(dec) : '—';
+      const l = typeof obj.lower === 'number' ? obj.lower.toFixed(dec) : '—';
       return {
         label: cleanLabel,
-        primary: `M ${m}`,
-        sub: `U: ${u} · L: ${l}`,
+        primary: m !== '—' ? `M ${m}` : `U ${u}`,
+        sub: m !== '—' ? `U: ${u} · L: ${l}` : `L: ${l}`,
         direction,
       };
     }
@@ -367,7 +385,8 @@ export function formatIndicatorValue(k: string, v: unknown): FormattedIndicator 
       .filter(([subK]) => !['timestamp', 'symbol', 'mode'].includes(subK))
       .slice(0, 3)
       .map(([subK, subV]) => {
-        const subLabel = cleanDisplayText(subK);
+        const subLabel =
+          subK === 'plus_di' ? '+DI' : subK === 'minus_di' ? '-DI' : humanizeSlug(subK);
         const subVal = typeof subV === 'number' ? (Number.isInteger(subV) ? String(subV) : subV.toFixed(2)) : cleanDisplayText(subV);
         return `${subLabel}: ${subVal}`;
       });
@@ -381,4 +400,69 @@ export function formatIndicatorValue(k: string, v: unknown): FormattedIndicator 
   }
 
   return { label: cleanLabel, primary: String(entry), direction };
+}
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+/**
+ * Parse FOMC meeting date strings (e.g. "9 Dec26", "17 Mar 27", "2026-12-09") into UTC timestamps
+ * so FOMC schedules sort chronologically instead of alphabetically.
+ */
+export function parseFomcMeetingTimestamp(label?: string | null): number {
+  if (!label) return Number.MAX_SAFE_INTEGER;
+  const trimmed = label.trim();
+  const shortMatch = trimmed.match(/^(\d{1,2})\s+([A-Za-z]{3})\s*(\d{2,4})$/);
+  if (shortMatch) {
+    const day = parseInt(shortMatch[1], 10);
+    const month = MONTH_INDEX[shortMatch[2].toLowerCase()];
+    const rawYear = parseInt(shortMatch[3], 10);
+    const year = rawYear < 100 ? 2000 + rawYear : rawYear;
+    if (month !== undefined) {
+      return Date.UTC(year, month, day);
+    }
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+}
+
+const CFTC_MARKET_NAMES: Record<string, string> = {
+  '088691': 'Gold (COMEX)',
+  '084691': 'Silver (COMEX)',
+  '067651': 'WTI Crude Oil',
+  '099741': 'Euro FX',
+  '096742': 'British Pound',
+  '097741': 'Japanese Yen',
+  '232741': 'Australian Dollar',
+  '090741': 'Canadian Dollar',
+  '092741': 'Swiss Franc',
+  '112741': 'New Zealand Dollar',
+  '13874A': 'E-mini S&P 500',
+  '133741': 'Bitcoin (CME)',
+  '209742': 'Nasdaq-100 E-mini',
+  '098662': 'US Dollar Index',
+};
+
+/**
+ * Map raw CFTC market codes (e.g. "088691") into human-readable instrument labels.
+ */
+export function formatCftcMarket(code: string): { name: string; code: string } {
+  const cleanCode = code.trim();
+  const mapped = CFTC_MARKET_NAMES[cleanCode.toUpperCase()];
+  return {
+    name: mapped ?? humanizeSlug(cleanCode),
+    code: cleanCode,
+  };
 }

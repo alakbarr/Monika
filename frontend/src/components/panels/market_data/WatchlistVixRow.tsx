@@ -1,8 +1,6 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
 import { VixSparkline } from '../../charts/VixSparkline';
-import { vixSentiment } from '../../../lib/formatters';
+import { fmt } from '../../../lib/formatters';
 import type { VixDataPoint } from '../../../types/openapi';
 
 export interface WatchlistRow {
@@ -22,6 +20,13 @@ interface WatchlistVixRowProps {
   vixHistory: VixDataPoint[];
 }
 
+function vixRegimePill(val: number): { label: string; pillClass: string } {
+  if (val >= 30) return { label: 'EXTREME', pillClass: 'ws-pill ws-pill--loss' };
+  if (val >= 25) return { label: 'DEFENSIVE', pillClass: 'ws-pill ws-pill--warn' };
+  if (val >= 20) return { label: 'CAUTION', pillClass: 'ws-pill ws-pill--warn' };
+  return { label: 'NORMAL', pillClass: 'ws-pill ws-pill--gain' };
+}
+
 export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
   watchlist,
   selectedSymbol,
@@ -29,21 +34,26 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
   vixHistory,
 }) => {
   const latest = vixHistory[vixHistory.length - 1];
-  const vixS = latest?.close != null ? vixSentiment(latest.close) : null;
+  const latestClose = latest?.close != null ? latest.close : null;
+  const regime = latestClose != null ? vixRegimePill(latestClose) : null;
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '20px' }}>
-      <Card title="REAL-TIME MARKET QUOTES · MULTI-ASSET WATCHLIST" variant="blue">
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">Multi-Asset Watchlist</span>
+          <span className="ws-section-sub">Click row to focus instrument</span>
+        </div>
         <div style={{ overflowX: 'auto' }}>
-          <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+          <table className="ws-clean-table">
             <thead>
               <tr>
-                <th scope="col" style={{ textAlign: 'left', padding: '8px 10px' }}>SYMBOL</th>
-                <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>BID</th>
-                <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>ASK</th>
-                <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>SPREAD</th>
-                <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>24H CHG</th>
-                <th scope="col" style={{ textAlign: 'center', padding: '8px 10px' }}>STATUS</th>
+                <th scope="col" style={{ textAlign: 'left' }}>Symbol</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Bid</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Ask</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Spread</th>
+                <th scope="col" style={{ textAlign: 'right' }}>24h Chg</th>
+                <th scope="col" style={{ textAlign: 'right' }}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -52,7 +62,6 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
                 return (
                   <tr
                     key={row.symbol}
-                    className="greenbar-row"
                     onClick={() => onSelectSymbol(row.symbol)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -64,82 +73,64 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
                     role="button"
                     aria-pressed={isSelected}
                     style={{
-                      borderBottom: '1px solid var(--color-rule)',
                       cursor: 'pointer',
-                      background: isSelected ? 'var(--color-surface-well)' : undefined,
+                      background: isSelected ? 'var(--color-well)' : undefined,
                     }}
-                    title="Click to view Technical Indicators & SMC Structure"
+                    title="Click to focus symbol"
                   >
-                    <td style={{ padding: '8px 10px' }}>
+                    <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontWeight: 800, color: 'var(--color-ink)' }}>{row.symbol}</span>
-                        {row.isFallback && <Badge variant="warn" size="sm">OFFLINE</Badge>}
+                        <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>{row.symbol}</strong>
+                        {row.isFallback && <span className="ws-pill ws-pill--warn">OFFLINE</span>}
                       </div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>{row.name}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{row.name}</div>
                     </td>
-                    <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', fontWeight: 700, color: 'var(--color-ink)' }}>
+                    <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
                       {row.bid != null && Number.isFinite(row.bid) ? (
-                        row.bid.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })
+                        fmt.price(row.bid, row.symbol)
                       ) : (
-                        <span style={{ color: 'var(--color-ink-soft)' }}>UNVERIFIED</span>
+                        <span style={{ color: 'var(--color-ink-muted)', fontWeight: 400 }}>—</span>
                       )}
                     </td>
-                    <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', fontWeight: 700, color: 'var(--color-ink)' }}>
+                    <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
                       {row.ask != null && Number.isFinite(row.ask) ? (
-                        row.ask.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })
+                        fmt.price(row.ask, row.symbol)
                       ) : (
-                        <span style={{ color: 'var(--color-ink-soft)' }}>UNVERIFIED</span>
+                        <span style={{ color: 'var(--color-ink-muted)', fontWeight: 400 }}>—</span>
                       )}
                     </td>
-                    <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', color: 'var(--color-ink-soft)' }}>
-                      {row.spread != null && Number.isFinite(row.spread) ? `${row.spread} p` : <span style={{ color: 'var(--color-ink-soft)' }}>—</span>}
+                    <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                      {row.spread != null && Number.isFinite(row.spread) ? `${row.spread} p` : '—'}
                     </td>
                     <td
                       className="tabular-nums"
                       style={{
                         textAlign: 'right',
-                        padding: '8px 10px',
-                        fontWeight: 800,
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 600,
                         color:
                           row.chgPct != null && Number.isFinite(row.chgPct)
                             ? row.chgPct >= 0
-                              ? 'var(--color-ledger-green)'
-                              : 'var(--color-ledger-red)'
-                            : 'var(--color-ink-soft)',
+                              ? 'var(--color-gain)'
+                              : 'var(--color-loss)'
+                            : 'var(--color-ink-muted)',
                       }}
                     >
                       {row.chgPct != null && Number.isFinite(row.chgPct) ? `${row.chgPct >= 0 ? '+' : ''}${row.chgPct.toFixed(2)}%` : '—'}
                     </td>
-                    <td style={{ textAlign: 'center', padding: '8px 10px' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                        <Badge variant={isSelected ? 'warn' : 'profit'} size="sm">{isSelected ? 'ACTIVE' : 'INSPECT'}</Badge>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectSymbol(row.symbol);
-                          }}
-                          className="touch-target-expand"
-                          style={{
-                            padding: '2px 8px',
-                            minHeight: '24px',
-                            borderRadius: '2px',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            fontFamily: 'var(--font-mono)',
-                            border: `1px solid ${isSelected ? 'var(--color-ink)' : 'var(--color-rule)'}`,
-                            background: isSelected ? 'var(--color-ink)' : 'var(--color-surface)',
-                            color: isSelected ? 'var(--color-surface)' : 'var(--color-ink)',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                          title={`Focus chart on ${row.symbol}`}
-                        >
-                          CHART
-                        </button>
-                      </div>
+                    <td style={{ textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectSymbol(row.symbol);
+                        }}
+                        className="ws-btn-subtle"
+                        style={isSelected ? { background: 'var(--color-ink)', color: 'var(--color-on-inverted)', borderColor: 'var(--color-ink)' } : undefined}
+                        title={`Focus chart on ${row.symbol}`}
+                      >
+                        {isSelected ? 'Active' : 'Chart'}
+                      </button>
                     </td>
                   </tr>
                 );
@@ -147,51 +138,43 @@ export const WatchlistVixRow: React.FC<WatchlistVixRowProps> = ({
             </tbody>
           </table>
         </div>
-      </Card>
+      </div>
 
-      <Card title="IMPLIED VOLATILITY INDEX (CBOE VIX)" variant="salmon">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-          <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>Current VIX Level:</span>
-          {vixS && latest && latest.close != null && (
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">Implied Volatility Index (CBOE VIX)</span>
+          {regime && latestClose != null && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className="tabular-nums" style={{ fontSize: '18px', fontWeight: 800, color: vixS.color }}>
-                {latest.close.toFixed(2)}
-              </span>
-              <Badge variant={latest.close >= 30 ? 'error' : latest.close >= 20 ? 'warn' : 'profit'} size="sm">
-                {vixS.label}
-              </Badge>
+              <strong className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '18px', color: 'var(--color-ink)' }}>
+                {latestClose.toFixed(2)}
+              </strong>
+              <span className={regime.pillClass}>{regime.label}</span>
             </div>
           )}
         </div>
 
-        <VixSparkline data={vixHistory} height={130} showAxes />
+        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <VixSparkline data={vixHistory} height={155} showAxes />
 
-        <div
-          style={{
-            display: 'flex',
-            gap: '12px',
-            marginTop: '12px',
-            fontSize: '11px',
-            color: 'var(--color-ink-soft)',
-            fontFamily: 'var(--font-precision)',
-            justifyContent: 'space-around',
-            background: 'var(--color-paper)',
-            padding: '6px 8px',
-            border: '1px solid var(--color-rule)',
-            borderRadius: '2px',
-          }}
-        >
-          <span style={{ color: 'var(--color-ledger-green)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ width: 8, height: 2, background: 'var(--color-ledger-green)' }} /> &lt;15 Low Volatility
-          </span>
-          <span style={{ color: 'var(--color-brass)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ width: 8, height: 2, background: 'var(--color-brass)' }} /> 15-25 Elevated Risk
-          </span>
-          <span style={{ color: 'var(--color-ledger-red)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ width: 8, height: 2, background: 'var(--color-ledger-red)' }} /> &gt;25 High Volatility
-          </span>
+          <div
+            style={{
+              display: 'flex',
+              gap: '12px',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              paddingTop: '10px',
+              borderTop: '1px solid var(--color-rule-soft)',
+              fontSize: '11px',
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
+            <span style={{ color: 'var(--color-gain)' }}>● &lt;20 Normal</span>
+            <span style={{ color: 'var(--color-warn)' }}>● 20–25 Caution</span>
+            <span style={{ color: 'var(--color-warn)' }}>● 25–30 Defensive</span>
+            <span style={{ color: 'var(--color-loss)' }}>● ≥30 Extreme</span>
+          </div>
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

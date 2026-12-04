@@ -32,7 +32,7 @@ export const DebateOutcomesPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
   const toggleExpand = (id: number) => {
@@ -63,146 +63,76 @@ export const DebateOutcomesPanel: React.FC = () => {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <Skeleton height="90px" />
-        <Skeleton height="350px" />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <Skeleton height="76px" />
+        <Skeleton height="280px" />
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          flexWrap: 'wrap',
-          gap: '16px',
-          borderBottom: '1px solid var(--color-rule)',
-          paddingBottom: '14px',
-          marginBottom: '16px',
-        }}
-      >
-        <div>
-          <div className="editorial-kicker">I. DIALECTIC ADJUDICATION</div>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '24px',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-            }}
-          >
-            Bull vs. Bear Dialectic Broadsheet
-          </h2>
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="ws-toolbar">
+        <span className="ws-section-title">Bull vs. Bear Dialectic Adjudication</span>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              height: '30px',
-              background: 'var(--color-paper)',
-              border: '1px solid var(--color-rule)',
-              padding: '0 10px',
-            }}
-          >
+        <div className="ws-toolbar-group">
+          <div className="ws-input-box">
             <Search size={12} color="var(--color-ink-muted)" />
             <input
               type="text"
               placeholder="Filter instrument..."
               value={symbolFilter}
               onChange={(e) => setSymbolFilter(e.target.value)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--color-ink)',
-                fontSize: '11px',
-                outline: 'none',
-                width: '130px',
-                fontFamily: 'var(--font-precision)',
-              }}
+              style={{ width: '140px' }}
             />
           </div>
 
-          <button onClick={() => fetchData(true)} disabled={refreshing} className="editorial-btn editorial-btn--ghost">
-            <RefreshCw size={12} className={refreshing ? 'spin-anim' : ''} />
-            {refreshing ? 'SYNCING...' : 'REFRESH'}
+          <button
+            type="button"
+            onClick={() => void fetchData(true)}
+            disabled={refreshing}
+            className="ws-icon-btn monika-tooltip"
+            aria-label="Refresh Debates"
+            data-tooltip={refreshing ? 'Syncing...' : 'Refresh Debates'}
+          >
+            <RefreshCw size={13} className={refreshing ? 'spin-anim' : ''} />
           </button>
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-          borderTop: '1px solid var(--color-rule)',
-          borderBottom: '1px solid var(--color-rule)',
-          borderLeft: '1px solid var(--color-rule)',
-          marginBottom: '20px',
-          background: 'var(--color-paper-raised)',
-        }}
-      >
-        <div style={{ padding: '14px 16px', borderRight: '1px solid var(--color-rule)' }}>
-          <div className="editorial-kicker">ADJUDICATED DEBATES</div>
-          <div className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '28px', color: 'var(--color-ink)', marginTop: '4px' }}>
-            {totalDebates}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>
-            Dialectic cycles recorded
-          </div>
+      <div className="ws-kpi-strip">
+        <div className="ws-kpi-cell">
+          <span className="ws-kpi-label">Adjudicated Debates</span>
+          <span className="ws-kpi-val tabular-nums">{totalDebates}</span>
+          <span className="ws-kpi-sub">Dialectic cycles recorded</span>
         </div>
 
-        <div style={{ padding: '14px 16px', borderRight: '1px solid var(--color-rule)' }}>
-          <div className="editorial-kicker">DIRECTIONAL SPLIT</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '4px' }}>
-            <span className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '28px', color: 'var(--color-profit)' }}>
-              +{buyDecisions}
-            </span>
-            <span style={{ color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>/</span>
-            <span className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '28px', color: 'var(--color-loss)' }}>
-              -{sellDecisions}
-            </span>
+        <div className="ws-kpi-cell">
+          <span className="ws-kpi-label">Directional Split</span>
+          <div className="ws-kpi-val tabular-nums" style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+            <span style={{ color: 'var(--color-gain)' }}>+{buyDecisions}</span>
+            <span style={{ color: 'var(--color-ink-muted)', fontWeight: 400 }}>/</span>
+            <span style={{ color: 'var(--color-loss)' }}>-{sellDecisions}</span>
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>
-            Bullish vs. Bearish verdicts
-          </div>
+          <span className="ws-kpi-sub">Bullish vs. Bearish verdicts</span>
         </div>
 
-        <div style={{ padding: '14px 16px', borderRight: '1px solid var(--color-rule)' }}>
-          <div className="editorial-kicker">MEAN CONVICTION</div>
-          <div
-            className="tabular-nums"
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '28px',
-              color: Number(avgConfidence) >= 70 ? 'var(--color-profit)' : 'var(--color-ink)',
-              marginTop: '4px',
-            }}
-          >
+        <div className="ws-kpi-cell">
+          <span className="ws-kpi-label">Mean Conviction</span>
+          <span className="ws-kpi-val tabular-nums" style={{ color: Number(avgConfidence) >= 70 ? 'var(--color-gain)' : 'var(--color-ink)' }}>
             {avgConfidence}%
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>
-            Post-arbitration confidence
-          </div>
+          </span>
+          <span className="ws-kpi-sub">Post-arbitration confidence</span>
         </div>
 
-        <div style={{ padding: '14px 16px', borderRight: '1px solid var(--color-rule)' }}>
-          <div className="editorial-kicker">MEAN CONFLUENCE</div>
-          <div className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '28px', color: 'var(--color-ink)', marginTop: '4px' }}>
-            {avgConfluence}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-precision)' }}>
-            Macro + technical alignment
-          </div>
+        <div className="ws-kpi-cell">
+          <span className="ws-kpi-label">Mean Confluence</span>
+          <span className="ws-kpi-val tabular-nums">{avgConfluence}</span>
+          <span className="ws-kpi-sub">Macro + technical alignment</span>
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {filteredDebates.length > 0 ? (
           filteredDebates.map((item) => (
             <DebateOutcomeCard
@@ -213,16 +143,7 @@ export const DebateOutcomesPanel: React.FC = () => {
             />
           ))
         ) : (
-          <div
-            style={{
-              textAlign: 'center',
-              padding: '36px',
-              border: '1px solid var(--color-rule)',
-              color: 'var(--color-ink-muted)',
-              fontFamily: 'var(--font-precision)',
-              fontSize: '12px',
-            }}
-          >
+          <div className="ws-surface" style={{ textAlign: 'center', padding: '32px', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
             No dialectic debate outcomes found matching filter.
           </div>
         )}

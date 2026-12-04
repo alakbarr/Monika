@@ -122,7 +122,7 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
       useDashboardStore.setState({ loading: false, analyses: [] });
     });
     rerender(<AnalysisGrid />);
-    expect(screen.getByText('— No market intelligence dispatches archived —')).toBeInTheDocument();
+    expect(screen.getByText('No market intelligence dispatches archived yet.')).toBeInTheDocument();
 
     const nowMs = Date.now();
     const recentIso = new Date(nowMs - 3600_000).toISOString();
@@ -192,39 +192,39 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     rerender(<AnalysisGrid />);
 
     // Unique mode deduplicates to 3 symbols
-    expect(screen.getByText('3 SYMBOLS ACTIVE')).toBeInTheDocument();
+    expect(screen.getByText('3 symbols active')).toBeInTheDocument();
     expect(screen.getByText('STALE')).toBeInTheDocument();
     expect(screen.getByText('85%')).toBeInTheDocument();
 
     // Expand / collapse thesis without triggering card onClick
-    fireEvent.click(screen.getByRole('button', { name: /▼ EXPAND THESIS/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Expand thesis/i }));
     expect(setSelectedSymbolMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /▲ COLLAPSE/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Collapse thesis/i }));
 
     // Open DecisionDossierModal from card WITH SL/TP and close
-    const dossierBtns = screen.getAllByRole('button', { name: 'DOSSIER' });
+    const dossierBtns = screen.getAllByRole('button', { name: 'Dossier' });
     fireEvent.click(dossierBtns[0]);
     expect(setSelectedSymbolMock).not.toHaveBeenCalled();
     await waitFor(() => expect(api.decisionDossier).toHaveBeenCalledWith(2, undefined));
     await screen.findByText('DECISION AUDIT DOSSIER');
     fireEvent.click(screen.getByText('Close'));
 
-    // Switch to ALL dispatches -> shows all 6, click card triggers setSelectedSymbol, click DOSSIER on card WITHOUT SL/TP
-    fireEvent.click(screen.getByRole('button', { name: /ALL DISPATCHES \(6\)/i }));
-    expect(screen.getByText('6 SYMBOLS ACTIVE')).toBeInTheDocument();
+    // Switch to ALL dispatches -> shows all 6, click card triggers setSelectedSymbol, click Dossier on card WITHOUT SL/TP
+    fireEvent.click(screen.getByRole('button', { name: /All Dispatches \(6\)/i }));
+    expect(screen.getByText('6 symbols active')).toBeInTheDocument();
     expect(screen.getAllByText('No analytical rationale recorded.').length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByText('Chop regime'));
     expect(setSelectedSymbolMock).toHaveBeenCalledWith('XAUUSD');
 
-    const allDossierBtns = screen.getAllByRole('button', { name: 'DOSSIER' });
+    const allDossierBtns = screen.getAllByRole('button', { name: 'Dossier' });
     fireEvent.click(allDossierBtns[allDossierBtns.length - 1]);
     await waitFor(() => expect(api.decisionDossier).toHaveBeenCalledWith(6, undefined));
     fireEvent.click(screen.getByText('Close'));
 
     // Switch back to unique mode
-    fireEvent.click(screen.getByRole('button', { name: 'LATEST PER SYMBOL' }));
-    expect(screen.getByText('3 SYMBOLS ACTIVE')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Latest per Symbol' }));
+    expect(screen.getByText('3 symbols active')).toBeInTheDocument();
   });
 
   it('covers EdgeMetricsPanel loading, null, alert banner, missing periods, insufficient data, profitable/loss windows', () => {
@@ -357,7 +357,7 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
             macro_risk_score: 2,
             allowed_rk_tags: ['RK_USD_SURGE'],
           },
-          Energy: {},
+          Energy: { vix_spot: 'N/A' },
           BadPillar: 'skip' as never,
         },
         timesfm_pillar_matrix: {
@@ -406,29 +406,34 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     });
 
     rerender(<MacroBriefPanel brief={richBrief} />);
-    expect(screen.getByText('Daily Quantitative Macro Synthesis')).toBeInTheDocument();
-    expect(screen.getByText('CURRENCY BIAS MATRIX')).toBeInTheDocument();
-    expect(screen.getByText('BULLISH')).toBeInTheDocument();
-    expect(screen.getByText('5-PILLAR COUNCIL MACRO REGIME')).toBeInTheDocument();
-    expect(screen.getByText('TIMESFM 3.0 NEURAL H1 VOLATILITY & QUANTILE SKEW')).toBeInTheDocument();
-    expect(screen.getByText('INSTITUTIONAL GLOBAL MACRO MEMO')).toBeInTheDocument();
-    expect(screen.getByText('PER-ASSET INSTITUTIONAL MATRIX')).toBeInTheDocument();
+    expect(screen.getByText('Executive Macro Synthesis')).toBeInTheDocument();
+    expect(screen.getByText('Currency Bias Matrix')).toBeInTheDocument();
+    expect(screen.getAllByText('BULLISH').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('5-Pillar Council Macro Regime')).toBeInTheDocument();
+    expect(screen.getByText('TimesFM 3.0 Neural H1 Volatility & Quantile Skew')).toBeInTheDocument();
+    expect(screen.getByText('Per-Asset Institutional Matrix')).toBeInTheDocument();
+
+    // Switch to Full Dossier Memo tab and back to Overview
+    fireEvent.click(screen.getByRole('tab', { name: 'Full Dossier Memo' }));
+    expect(screen.getByText('Institutional Global Macro Memo')).toBeInTheDocument();
+    expect(screen.getByText('Full Institutional Memo Body')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
 
     // Admin refresh triggers status message (both fallback status and message variants)
     refreshMock.mockResolvedValueOnce({ status: 'skipped' });
-    fireEvent.click(screen.getByText('Refresh Global Brief'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Global Brief' }));
     await waitFor(() => {
       expect(screen.getByText('Refresh status: skipped')).toBeInTheDocument();
     });
 
     refreshMock.mockResolvedValueOnce({ status: 'success', message: 'Global Brief updated.' });
-    fireEvent.click(screen.getByText('Refresh Global Brief'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Global Brief' }));
     await waitFor(() => {
       expect(screen.getByText('Global Brief updated.')).toBeInTheDocument();
     });
 
     refreshMock.mockResolvedValueOnce(null);
-    fireEvent.click(screen.getByText('Refresh Global Brief'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Global Brief' }));
     await waitFor(() => {
       expect(screen.getByText('Brief refresh request failed.')).toBeInTheDocument();
     });
@@ -444,14 +449,29 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
           id: 99,
           generated_at: '2026-11-24T01:00:00Z',
           content_markdown: 'Archived Institutional Brief 99',
+          risk_sentiment: 'risk-on',
           structured: {},
         }}
       />,
     );
-    expect(screen.getByText('Refreshing Brief...')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Refresh Global Brief' })).toBeDisabled();
 
-    // Percentage > 1 confidence + nullish yield_curve/liquidity fallbacks
+    // Percentage > 1 confidence + risk-on sentiment + nullish yield_curve/liquidity fallbacks
     useDashboardStore.setState({ briefHistory: [], briefRefreshing: false, userRole: 'viewer' });
+    rerender(
+      <MacroBriefPanel
+        brief={{
+          id: 4,
+          generated_at: '2026-11-24T06:30:00Z',
+          content_markdown: 'Risk-on brief',
+          confidence: 72,
+          risk_sentiment: 'risk-on',
+          structured: {},
+        }}
+      />,
+    );
+    expect(screen.getByText('72%')).toBeInTheDocument();
+
     rerender(
       <MacroBriefPanel
         brief={{
@@ -478,6 +498,6 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
       />,
     );
     expect(screen.getByText('Fallback Markdown Body')).toBeInTheDocument();
-    expect(screen.queryByText('CURRENCY BIAS MATRIX')).not.toBeInTheDocument();
+    expect(screen.queryByText('Currency Bias Matrix')).not.toBeInTheDocument();
   });
 });

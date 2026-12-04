@@ -37,6 +37,15 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'XAUUSD' }));
     await waitFor(() => expect(indSpy).toHaveBeenCalledWith('XAUUSD', 'H1'));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Technical & SMC' }));
+    expect(screen.getByText(/Technical Indicators \(H1\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Debate Broadsheet' }));
+    expect(await screen.findByText(/Bull vs\. Bear Dialectic Adjudication/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Dispatches' }));
+    expect(screen.getByText(/Latest per Symbol/i)).toBeInTheDocument();
   });
 
   it('covers TradeSignalWorkspace buckets, filter, dossier open, and error fallback', async () => {
@@ -106,16 +115,16 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
     render(<TradeSignalWorkspace />);
     await waitFor(() => expect(screen.getByText('incubating_held')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /AI COUNCIL & LLM/i }));
+    fireEvent.click(screen.getByRole('button', { name: /AI Council/i }));
     expect(screen.queryByText('incubating_held')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /QUANT & HELD/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quant & Held/i }));
     expect(screen.getByText('incubating_held')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /CONCORDANT/i }));
-    expect(screen.getByText('DOSSIER #31')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Concordant/i }));
+    expect(screen.getByRole('button', { name: '#31' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'DOSSIER #31' }));
+    fireEvent.click(screen.getByRole('button', { name: '#31' }));
     await waitFor(() => expect(screen.getAllByRole('button', { name: /close/i }).length).toBeGreaterThanOrEqual(1));
     fireEvent.click(screen.getAllByRole('button', { name: /close/i })[0]);
 
@@ -135,9 +144,16 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
         standalone_mt5_count: 0,
       },
     });
-    fireEvent.click(screen.getAllByRole('button', { name: 'REFRESH' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Signals' }));
     await waitFor(() => expect(screen.getByText(/No AI or Quant signal evaluations recorded/i)).toBeInTheDocument());
     expect(uniSpy).toHaveBeenCalledTimes(3);
+
+    // Switch top-level tabs to Triggers & MT5 and Order Audit
+    fireEvent.click(screen.getByRole('tab', { name: 'Triggers & MT5' }));
+    expect(await screen.findByText(/Execution Routing & Conditional Triggers/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Order Audit' }));
+    expect(await screen.findByText(/Order Log Audit Trail \(0\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /AI & Quant/i }));
   });
 
   it('covers NewsFeedWorkspace filters, pagination, reader drawer, live fetch statuses, and errors', async () => {
@@ -215,13 +231,13 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
     await waitFor(() => expect(screen.getByText('Headline 1')).toBeInTheDocument());
 
     // Open item without source or summary or full_content first, trigger 'error' status without detail or body
-    fireEvent.click(screen.getAllByRole('button', { name: /Baca Artikel Penuh/i })[2]);
+    fireEvent.click(screen.getAllByRole('button', { name: /Read Full/i })[2]);
     expect(screen.getByText(/No text body cached yet/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Fetch Full Article Live/i }));
     await waitFor(() => expect(screen.getByText('ERROR')).toBeInTheDocument());
     fireEvent.click(screen.getByLabelText('Close article reader'));
 
-    fireEvent.click(screen.getAllByRole('button', { name: /Baca Artikel Penuh/i })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /Read Full/i })[0]);
     expect(screen.getByRole('dialog', { name: 'Full Article Reader' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Fetch Full Article Live/i }));
@@ -241,7 +257,7 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
     expect(screen.queryByRole('dialog', { name: 'Full Article Reader' })).not.toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 30));
 
-    fireEvent.click(screen.getByRole('button', { name: 'NEXT PAGE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(screen.getByText(/No RSS or news feed items/i)).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText('Search news headlines'), { target: { value: 'fed' } });
@@ -253,15 +269,15 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
     await waitFor(() => expect(screen.getByText('Headline 3')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Filter news by source'), { target: { value: 'RSS (Reuters)' } });
     await waitFor(() => expect(screen.getByText('Headline 3')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'NEXT PAGE' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'NEXT PAGE' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'PREV PAGE' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'PREV PAGE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh News' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
     await waitFor(() => expect(screen.getByText('Headline 3')).toBeInTheDocument());
     feedSpy.mockResolvedValueOnce({ items: [], total: undefined as never, limit: 25, offset: 0, sources: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
-    await waitFor(() => expect(screen.getByText(/INSTITUTIONAL RSS & NEWS FEED \(0\)/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh News' }));
+    await waitFor(() => expect(screen.getByText('0 articles')).toBeInTheDocument());
     expect(feedSpy).toHaveBeenCalled();
   });
 
@@ -329,7 +345,10 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
       });
 
     render(<TwitterFeedWorkspace />);
-    await waitFor(() => expect(screen.getByText('DEGRADED')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Sessions 1\/2/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Sessions 1\/2/i }));
+    expect(screen.getByText('DEGRADED')).toBeInTheDocument();
+    expect(screen.getByText(/twitter_session_\*\*\*a1\.json/)).toBeInTheDocument();
     expect(screen.getByText('REPOST')).toBeInTheDocument();
     expect(screen.getByText('Attachments: 1 image(s)')).toBeInTheDocument();
 
@@ -342,7 +361,7 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
     fireEvent.change(screen.getByLabelText('Filter tweets by symbol'), { target: { value: 'XAU' } });
     await waitFor(() => expect(screen.getByText('MISSING')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Twitter Stream' }));
     await waitFor(() => expect(screen.getByText('MISSING')).toBeInTheDocument());
   });
 
@@ -351,8 +370,8 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
       .spyOn(api, 'marketFedWatch')
       .mockResolvedValueOnce({
         fedwatch: [
-          { meeting_date: 'Dec 16, 2026', fetched_at: '2026-12-04T01:00:00Z', probabilities: { current_rate_ref: 0.045, most_likely: 'HOLD (85%)' } },
-          { meeting_date: 'Jan 27, 2027', fetched_at: null, probabilities: { current_rate_ref: 4.5 } },
+          { meeting_date: '15 Sep27', fetched_at: null, probabilities: { current_rate_ref: 4.5 } },
+          { meeting_date: '9 Dec26', fetched_at: '2026-12-04T01:00:00Z', probabilities: { current_rate_ref: 0.045, most_likely: 'HOLD (85%)' } },
           { id: 9, meeting_date: '', fetched_at: null, probabilities: undefined },
         ],
         central_banks: [{ bank: 'FED', current_rate: 4.5, prob_cut: 20 }],
@@ -371,6 +390,7 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
         period_hours: 24,
         total_articles: 6,
         currencies: {
+          NON: { bullish: 0, bearish: 2, neutral: 10 },
           USD: { bullish: 3, bearish: 1, neutral: 1 },
           EUR: { bullish: 1, bearish: 2, neutral: 0 },
           JPY: { bullish: undefined as never, bearish: undefined as never, neutral: undefined as never },
@@ -388,10 +408,14 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
       institutional_cot: [{ market_code: 'GC', asset_mgr_long: 100, asset_mgr_short: 40, leveraged_long: 50, leveraged_short: 80, net_position: 30 }],
       timestamp: '2026-12-04T02:00:00Z',
     });
-    vi.spyOn(api, 'calendarEvents').mockResolvedValue([]);
+    vi.spyOn(api, 'calendarEvents').mockResolvedValue([
+      { event_name: 'US NFP', currency: 'USD', impact: 'high', event_time: '2026-12-04T13:30:00Z', forecast: '185K', previous: '170K', actual: null, surprise_score: null },
+      { event_name: 'EU PMI', currency: 'EUR', impact: 'low', event_time: '2026-12-04T09:00:00Z', forecast: '50.1', previous: '49.8', actual: null, surprise_score: null },
+    ] as never);
     vi.spyOn(api, 'marketYields').mockResolvedValue({ spread_2s10s: 0.25, is_inverted: false, treasury_yields: [] });
     vi.spyOn(api, 'marketCot').mockResolvedValue([
-      { market_code: 'XAU', report_date: null as never, asset_mgr_long: 10, asset_mgr_short: 60, leveraged_long: 5, leveraged_short: 20, net_position: null as never },
+      { market_code: '088691', report_date: '2026-11-24', asset_mgr_long: 100, asset_mgr_short: 40, leveraged_long: 50, leveraged_short: 20, net_position: 90 },
+      { market_code: 'XAU', report_date: '2026-11-17', asset_mgr_long: 10, asset_mgr_short: 60, leveraged_long: 5, leveraged_short: 20, net_position: null as never },
     ]);
 
     render(
@@ -403,29 +427,42 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
       </>,
     );
 
-    await waitFor(() => expect(screen.getAllByText('Dec 16, 2026').length).toBeGreaterThanOrEqual(2));
-    fireEvent.click(screen.getByRole('button', { name: 'Jan 27, 2027' }));
+    // Chronological sort puts 9 Dec26 first ahead of 15 Sep27
+    await waitFor(() => expect(screen.getAllByText('9 Dec26').length).toBeGreaterThanOrEqual(2));
+    fireEvent.click(screen.getByRole('button', { name: '15 Sep27' }));
     fireEvent.click(screen.getByRole('button', { name: 'Meeting 3' }));
-    const fwCell = screen.getAllByText('Jan 27, 2027').find((el) => el.tagName === 'TD');
+    const fwCell = screen.getAllByText('15 Sep27').find((el) => el.tagName === 'TD');
     expect(fwCell).toBeDefined();
     fireEvent.click(fwCell!);
     expect(screen.getByText('HOLD (85%)')).toBeInTheDocument();
-    expect(screen.getByText('+3 Bull · -1 Bear · 1 Neutral')).toBeInTheDocument();
+    expect(screen.getByText('+3 Bull · -1 Bear · 1 Neu')).toBeInTheDocument();
+    expect(screen.queryByText('NON')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Filter calendar by currency'), { target: { value: 'USD' } });
-    await waitFor(() => expect(screen.getByText('XAU')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'High' }));
+    expect(screen.getByText('US NFP')).toBeInTheDocument();
+    expect(screen.queryByText('EU PMI')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'All Impact' }));
+    await waitFor(() => expect(screen.getByText('Gold (COMEX)')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('Filter COT by report date'), { target: { value: '2026-11-17' } });
+    expect(screen.getByText('XAU')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter COT by report date'), { target: { value: 'all' } });
+    expect(screen.getByText('Gold (COMEX)')).toBeInTheDocument();
 
-    const refreshButtons = screen.getAllByRole('button', { name: 'REFRESH' });
-    // Trigger REFRESH across FedWatch, Sentiment, and CalendarCot
-    fireEvent.click(refreshButtons[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh FedWatch' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/FedWatch offline/i));
-    fireEvent.click(screen.getAllByRole('button', { name: 'REFRESH' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh FedWatch' }));
     await waitFor(() => expect(screen.getByText(/No upcoming FOMC meeting probability snapshots/i)).toBeInTheDocument());
 
-    fireEvent.click(refreshButtons[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Sentiment' }));
     await waitFor(() => expect(screen.getByText(/No 24-hour currency sentiment articles/i)).toBeInTheDocument());
 
-    fireEvent.click(refreshButtons[2]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Calendar and COT' }));
     await waitFor(() => expect(fwSpy).toHaveBeenCalledTimes(3));
+
+    // Empty vixHistory fallback in VixWorkspace
+    useDashboardStore.setState({ vixHistory: [] });
+    render(<VixWorkspace />);
+    expect(screen.getAllByText('Deterministic RiskGate VIX Regime Throttles').length).toBeGreaterThanOrEqual(2);
   });
 });

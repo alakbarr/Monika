@@ -53,14 +53,19 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(dockNav).toBeVisible();
 
     await dockNav.getByRole('button', { name: 'Brief & Data' }).click();
+    await expect(page.getByRole('main')).toContainText(/Macro Synthesis|No daily brief/i);
+
+    await subNav.getByRole('button', { name: 'Asset Analysis' }).click();
+    await expect(page.getByRole('main')).toContainText(/Dispatches/i);
+
     await subNav.getByRole('button', { name: 'Trade Signals' }).click();
-    await expect(page.getByRole('main')).toContainText(/signal|trigger/i);
+    await expect(page.getByRole('main')).toContainText(/AI & Quant|Triggers & MT5/i);
 
     await subNav.getByRole('button', { name: 'News' }).click();
-    await expect(page.getByRole('main')).toContainText(/RSS & NEWS FEED/i);
+    await expect(page.getByRole('main')).toContainText(/RSS Only|articles/i);
 
     await subNav.getByRole('button', { name: 'Twitter' }).click();
-    await expect(page.getByRole('main')).toContainText(/TWITTER MACRO STREAM/i);
+    await expect(page.getByRole('main')).toContainText(/All Handles|tweets/i);
 
     await subNav.getByRole('button', { name: 'VIX' }).click();
     await expect(page.getByRole('main')).toContainText(/EURUSD|VIX/i);

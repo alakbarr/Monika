@@ -3,30 +3,36 @@ import { RefreshCw, Search } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { asArray, formatErrorMessage } from '../../../lib/safeCollection';
 import type { UnifiedSignalItem, UnifiedSignalsResponse } from '../../../types/openapi';
-import { Badge } from '../../ui/Badge';
-import { Card } from '../../ui/Card';
 import { DecisionDossierModal } from '../DecisionDossierModal';
 import { SignalsTriggersPanel } from '../SignalsTriggersPanel';
 
 type SignalBucket = 'all' | 'ai' | 'quant' | 'concordant';
+type WorkspaceSection = 'unified' | 'triggers' | 'audit';
 
-function decisionBadgeVariant(decision: string): 'profit' | 'loss' | 'warn' | 'neutral' {
+function decisionPillClass(decision: string): string {
   const lower = decision.toLowerCase();
-  if (lower === 'buy') return 'profit';
-  if (lower === 'sell') return 'loss';
-  if (lower === 'wait') return 'warn';
-  return 'neutral';
+  if (lower === 'buy') return 'ws-pill ws-pill--gain';
+  if (lower === 'sell') return 'ws-pill ws-pill--loss';
+  if (lower === 'wait') return 'ws-pill ws-pill--warn';
+  return 'ws-pill';
 }
 
-function statusBadgeVariant(status?: string | null): 'profit' | 'warn' | 'error' | 'neutral' {
+function statusPillClass(status?: string | null): string {
   const lower = (status || '').toLowerCase();
-  if (lower === 'executed' || lower === 'approved') return 'profit';
-  if (lower === 'held' || lower === 'suppressed') return 'warn';
-  if (lower === 'rejected' || lower === 'failed') return 'error';
-  return 'neutral';
+  if (lower === 'executed' || lower === 'approved') return 'ws-pill ws-pill--gain';
+  if (lower === 'held' || lower === 'suppressed') return 'ws-pill ws-pill--warn';
+  if (lower === 'rejected' || lower === 'failed') return 'ws-pill ws-pill--loss';
+  return 'ws-pill';
+}
+
+function categoryPillClass(category: string): string {
+  if (category === 'quant') return 'ws-pill ws-pill--info';
+  if (category === 'concordant') return 'ws-pill ws-pill--gain';
+  return 'ws-pill';
 }
 
 export const TradeSignalWorkspace: React.FC = () => {
+  const [section, setSection] = useState<WorkspaceSection>('unified');
   const [unified, setUnified] = useState<UnifiedSignalsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -57,6 +63,7 @@ export const TradeSignalWorkspace: React.FC = () => {
   const aiSignals = asArray<UnifiedSignalItem>(unified?.ai_signals);
   const quantSignals = asArray<UnifiedSignalItem>(unified?.quant_signals);
   const concordantSignals = asArray<UnifiedSignalItem>(unified?.concordant_signals);
+  const totalCount = aiSignals.length + quantSignals.length + concordantSignals.length;
 
   const visibleSignals: UnifiedSignalItem[] =
     bucket === 'ai'
@@ -68,165 +75,191 @@ export const TradeSignalWorkspace: React.FC = () => {
           : [...concordantSignals, ...aiSignals, ...quantSignals];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <Card title="UNIFIED AI VS QUANT TRADE SIGNALS" variant="blue">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['all', `ALL (${aiSignals.length + quantSignals.length + concordantSignals.length})`],
-                  ['ai', `AI COUNCIL & LLM (${aiSignals.length})`],
-                  ['quant', `QUANT & HELD (${quantSignals.length})`],
-                  ['concordant', `CONCORDANT (${concordantSignals.length})`],
-                ] as Array<[SignalBucket, string]>
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setBucket(key)}
-                  className="editorial-btn"
-                  style={{
-                    background: bucket === key ? 'var(--color-ink)' : 'var(--color-paper-raised)',
-                    color: bucket === key ? 'var(--color-surface)' : 'var(--color-ink)',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ws-toolbar">
+        <div className="ws-seg-group" role="tablist" aria-label="Trade signals sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'unified'}
+            className={`ws-seg-btn ${section === 'unified' ? 'ws-seg-btn--active' : ''}`}
+            onClick={() => setSection('unified')}
+          >
+            AI &amp; Quant ({totalCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'triggers'}
+            className={`ws-seg-btn ${section === 'triggers' ? 'ws-seg-btn--active' : ''}`}
+            onClick={() => setSection('triggers')}
+          >
+            Triggers &amp; MT5
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'audit'}
+            className={`ws-seg-btn ${section === 'audit' ? 'ws-seg-btn--active' : ''}`}
+            onClick={() => setSection('audit')}
+          >
+            Order Audit
+          </button>
+        </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '0 8px',
-                  height: '30px',
-                  background: 'var(--color-paper)',
-                  border: '1px solid var(--color-rule)',
-                }}
-              >
-                <Search size={12} color="var(--color-ink-muted)" />
-                <input
-                  type="text"
-                  aria-label="Filter unified signals by symbol"
-                  placeholder="Symbol (e.g. XAUUSD)..."
-                  value={symbolQuery}
-                  onChange={(e) => setSymbolQuery(e.target.value)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    outline: 'none',
-                    color: 'var(--color-ink)',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '11px',
-                    width: '130px',
-                  }}
-                />
-              </div>
-              <button type="button" onClick={() => void loadUnified()} className="editorial-btn" disabled={loading}>
-                <RefreshCw size={12} /> {loading ? 'SYNCING...' : 'REFRESH'}
-              </button>
+        {section === 'unified' && (
+          <div className="ws-toolbar-group">
+            <div className="ws-input-box">
+              <Search size={12} color="var(--color-ink-muted)" />
+              <input
+                type="text"
+                aria-label="Filter unified signals by symbol"
+                placeholder="Symbol (e.g. XAUUSD)"
+                value={symbolQuery}
+                onChange={(e) => setSymbolQuery(e.target.value)}
+                style={{ width: '140px' }}
+              />
             </div>
+            <button
+              type="button"
+              onClick={() => void loadUnified()}
+              className="ws-icon-btn monika-tooltip"
+              aria-label="Refresh Signals"
+              data-tooltip={loading ? 'Syncing...' : 'Refresh Signals'}
+              disabled={loading}
+            >
+              <RefreshCw size={13} className={loading ? 'spin-anim' : ''} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {section === 'unified' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="ws-toolbar-group">
+            {(
+              [
+                ['all', `All (${totalCount})`],
+                ['ai', `AI Council (${aiSignals.length})`],
+                ['quant', `Quant & Held (${quantSignals.length})`],
+                ['concordant', `Concordant (${concordantSignals.length})`],
+              ] as Array<[SignalBucket, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setBucket(key)}
+                className={`ws-chip ${bucket === key ? 'ws-chip--active' : ''}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           {unified && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-              <div style={{ padding: '8px 10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-                <div style={{ color: 'var(--color-ink-soft)' }}>AI DISPATCHES</div>
-                <strong style={{ fontSize: '16px' }}>{unified.summary.ai_total}</strong>
+            <div className="ws-kpi-strip">
+              <div className="ws-kpi-cell">
+                <span className="ws-kpi-label">AI Dispatches</span>
+                <strong className="ws-kpi-val tabular-nums">{unified.summary.ai_total}</strong>
               </div>
-              <div style={{ padding: '8px 10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-                <div style={{ color: 'var(--color-ink-soft)' }}>QUANT EVALUATIONS</div>
-                <strong style={{ fontSize: '16px' }}>{unified.summary.quant_total}</strong>
+              <div className="ws-kpi-cell">
+                <span className="ws-kpi-label">Quant Evaluations</span>
+                <strong className="ws-kpi-val tabular-nums">{unified.summary.quant_total}</strong>
               </div>
-              <div style={{ padding: '8px 10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-                <div style={{ color: 'var(--color-ink-soft)' }}>QUANT HELD / SUPPRESSED</div>
-                <strong style={{ fontSize: '16px', color: 'var(--color-warn)' }}>{unified.summary.quant_suppressed_or_held}</strong>
+              <div className="ws-kpi-cell">
+                <span className="ws-kpi-label">Quant Held / Suppressed</span>
+                <strong className="ws-kpi-val tabular-nums" style={{ color: 'var(--color-warn)' }}>
+                  {unified.summary.quant_suppressed_or_held}
+                </strong>
               </div>
-              <div style={{ padding: '8px 10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)' }}>
-                <div style={{ color: 'var(--color-ink-soft)' }}>MT5 EXECUTED</div>
-                <strong style={{ fontSize: '16px', color: 'var(--color-profit)' }}>{unified.summary.mt5_executed_total}</strong>
+              <div className="ws-kpi-cell">
+                <span className="ws-kpi-label">MT5 Executed</span>
+                <strong className="ws-kpi-val tabular-nums" style={{ color: 'var(--color-gain)' }}>
+                  {unified.summary.mt5_executed_total}
+                </strong>
               </div>
             </div>
           )}
 
           {errorMsg && (
-            <div role="alert" style={{ padding: '10px', border: '1px solid var(--color-loss)', color: 'var(--color-loss)', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+            <div role="alert" className="ws-surface ws-section-body" style={{ borderColor: 'var(--color-loss-border)', color: 'var(--color-loss)', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
               Failed to load unified signals: {errorMsg}
             </div>
           )}
 
-          {!loading && visibleSignals.length === 0 ? (
-            <div style={{ padding: '20px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12px' }}>
-              — No AI or Quant signal evaluations recorded for current filter —
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+          <div className="ws-surface" style={{ overflowX: 'auto' }}>
+            {!loading && visibleSignals.length === 0 ? (
+              <div style={{ padding: '28px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
+                No AI or Quant signal evaluations recorded for current filter.
+              </div>
+            ) : (
+              <table className="ws-clean-table">
                 <thead>
                   <tr>
-                    <th scope="col" style={{ textAlign: 'left', padding: '8px' }}>SYMBOL</th>
-                    <th scope="col" style={{ textAlign: 'left', padding: '8px' }}>ORIGIN / STRATEGY</th>
-                    <th scope="col" style={{ textAlign: 'left', padding: '8px' }}>DECISION</th>
-                    <th scope="col" style={{ textAlign: 'right', padding: '8px' }}>CONFIDENCE</th>
-                    <th scope="col" style={{ textAlign: 'left', padding: '8px' }}>STATUS &amp; ARBITRATION</th>
-                    <th scope="col" style={{ textAlign: 'right', padding: '8px' }}>DOSSIER</th>
+                    <th scope="col" style={{ textAlign: 'left' }}>Symbol</th>
+                    <th scope="col" style={{ textAlign: 'left' }}>Origin / Strategy</th>
+                    <th scope="col" style={{ textAlign: 'left' }}>Decision</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Confidence</th>
+                    <th scope="col" style={{ textAlign: 'left' }}>Status &amp; Arbitration</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>Dossier</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleSignals.map((sig) => (
-                    <tr key={`${sig.signal_category}-${sig.dossier_id}`} className="greenbar-row" style={{ borderBottom: '1px solid var(--color-rule)' }}>
-                      <td style={{ padding: '8px', fontWeight: 800 }}>{sig.symbol}</td>
-                      <td style={{ padding: '8px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <Badge variant={sig.signal_category === 'quant' ? 'info' : sig.signal_category === 'concordant' ? 'profit' : 'neutral'} size="sm">
+                    <tr key={`${sig.signal_category}-${sig.dossier_id}`}>
+                      <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{sig.symbol}</td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span className={categoryPillClass(sig.signal_category)}>
                             {sig.signal_category.toUpperCase()}
-                          </Badge>
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                          </span>
+                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: 'var(--color-ink-secondary)' }}>
                             {sig.source_strategy_id || sig.signal_subtype}
                           </span>
                         </div>
                       </td>
-                      <td style={{ padding: '8px' }}>
-                        <Badge variant={decisionBadgeVariant(sig.decision)} size="sm">
+                      <td>
+                        <span className={decisionPillClass(sig.decision)}>
                           {sig.decision.toUpperCase()}
-                        </Badge>
+                        </span>
                       </td>
-                      <td className="tabular-nums" style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                         {sig.confidence != null
                           ? `${(sig.confidence <= 1 ? sig.confidence * 100 : sig.confidence).toFixed(0)}%`
                           : '—'}
                       </td>
-                      <td style={{ padding: '8px', fontSize: '11px' }}>
-                        <Badge variant={statusBadgeVariant(sig.execution_status)} size="sm">
-                          {(sig.execution_status || 'EVALUATED').toUpperCase()}
-                        </Badge>
-                        {sig.arbitration_reason && (
-                          <div style={{ color: 'var(--color-ink-soft)', marginTop: '2px' }}>{sig.arbitration_reason}</div>
-                        )}
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <span className={statusPillClass(sig.execution_status)} style={{ width: 'fit-content' }}>
+                            {(sig.execution_status || 'EVALUATED').toUpperCase()}
+                          </span>
+                          {sig.arbitration_reason && (
+                            <span style={{ fontSize: '12px', color: 'var(--color-ink-secondary)', lineHeight: 1.45 }}>
+                              {sig.arbitration_reason}
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td style={{ padding: '8px', textAlign: 'right' }}>
+                      <td style={{ textAlign: 'right' }}>
                         <button
                           type="button"
-                          className="editorial-btn"
+                          className="ws-btn-subtle tabular-nums"
+                          style={{ fontFamily: 'var(--font-mono)' }}
                           onClick={() => setDossierTarget({ id: sig.dossier_id, symbol: sig.symbol })}
                         >
-                          DOSSIER #{sig.dossier_id}
+                          #{sig.dossier_id}
                         </button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </Card>
-
-      <SignalsTriggersPanel />
+      ) : (
+        <SignalsTriggersPanel forcedTab={section === 'audit' ? 'orders' : 'signals'} />
+      )}
 
       <DecisionDossierModal
         isOpen={dossierTarget !== null}

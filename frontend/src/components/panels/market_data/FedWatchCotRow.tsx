@@ -1,6 +1,5 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
+import { formatCftcMarket } from '../../../lib/editorialFormatters';
 import type { FedWatchResponse, SentimentCompositeResponse } from '../../../types/openapi';
 
 interface RatioPair {
@@ -10,12 +9,7 @@ interface RatioPair {
   short_pct?: number;
 }
 
-interface FedWatchCotRowProps {
-  fedwatch: FedWatchResponse | null;
-  sentimentComp: SentimentCompositeResponse | null;
-}
-
-export const FedWatchCotRow: React.FC<FedWatchCotRowProps> = ({ fedwatch, sentimentComp }) => {
+export const FedWatchDetailCard: React.FC<{ fedwatch: FedWatchResponse | null }> = ({ fedwatch }) => {
   const fwItem = fedwatch?.fedwatch?.[0] as { probabilities?: Record<string, unknown>; meeting_date?: string } | undefined;
   const fwRaw = (fwItem?.probabilities || {}) as {
     current_rate_ref?: number;
@@ -55,6 +49,120 @@ export const FedWatchCotRow: React.FC<FedWatchCotRowProps> = ({ fedwatch, sentim
   });
   const maxProb = rateBuckets.length > 0 ? Math.max(...rateBuckets.map((b) => b.prob)) : 0;
 
+  return (
+    <div className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">
+          CME FedWatch &amp; Central Bank Policy
+          {fwItem?.meeting_date && (
+            <span className="ws-pill ws-pill--warn" style={{ fontFamily: 'var(--font-mono)' }}>
+              {fwItem.meeting_date}
+            </span>
+          )}
+        </span>
+        <span className="ws-section-sub">CME FedWatch Tool</span>
+      </div>
+
+      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        {!fwItem ? (
+          <div className="ws-mini-card" style={{ fontSize: '12px', color: 'var(--color-ink-muted)', textAlign: 'center' }}>
+            CME FedWatch FOMC rate probability feed not yet synchronized (Fail-Closed).
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+              <div className="ws-mini-card">
+                <div className="ws-kpi-label">Current Rate Ref</div>
+                <div className="ws-kpi-val tabular-nums" style={{ marginTop: '2px' }}>
+                  {currentRateRef != null ? `${currentRateRef.toFixed(2)}%` : 'UNVERIFIED'}
+                </div>
+              </div>
+              <div className="ws-mini-card">
+                <div className="ws-kpi-label">Most Likely Decision</div>
+                <div className="ws-kpi-val" style={{ marginTop: '2px', fontSize: '15px', color: mostLikelyOutcome ? 'var(--color-warn)' : 'var(--color-ink-muted)' }}>
+                  {mostLikelyOutcome ?? 'UNVERIFIED'}
+                </div>
+              </div>
+            </div>
+
+            {rateBuckets.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <span className="ws-kpi-label">Target Rate Probabilities Breakdown</span>
+                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(rateBuckets.length, 5)}, minmax(0, 1fr))`, gap: '8px' }}>
+                  {rateBuckets.slice(0, 5).map((b) => {
+                    const isTop = b.prob === maxProb && b.prob > 0;
+                    return (
+                      <div
+                        key={b.bucket}
+                        className="ws-mini-card"
+                        style={{
+                          textAlign: 'center',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          background: isTop ? 'var(--color-warn-bg)' : undefined,
+                          borderColor: isTop ? 'var(--color-warn-border)' : undefined,
+                        }}
+                      >
+                        <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: isTop ? 'var(--color-warn)' : 'var(--color-ink-muted)' }}>
+                          {b.label}
+                        </div>
+                        <div className="tabular-nums" style={{ fontSize: '15px', fontWeight: 700, fontFamily: 'var(--font-mono)', margin: '4px 0', color: isTop ? 'var(--color-warn)' : 'var(--color-ink)' }}>
+                          {b.prob.toFixed(1)}%
+                        </div>
+                        <div style={{ width: '100%', height: '4px', background: 'var(--color-rule-soft)', borderRadius: '99px', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(b.prob, 100)}%`, height: '100%', background: isTop ? 'var(--color-warn)' : 'var(--color-ink-muted)' }} />
+                        </div>
+                        {b.action && (
+                          <div style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', marginTop: '4px', textTransform: 'uppercase' }}>
+                            {b.action}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {cbList.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--color-rule-soft)' }}>
+            <span className="ws-kpi-label">Global Central Bank Policy Rates</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: '8px', textAlign: 'center' }}>
+              {cbList.slice(0, 5).map((cb, idx) => (
+                <div key={idx} className="ws-mini-card">
+                  <div style={{ fontWeight: 700, fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>
+                    {cb.bank ?? '—'}
+                  </div>
+                  <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '13.5px', fontWeight: 700, marginTop: '2px' }}>
+                    {typeof cb.current_rate === 'number' ? `${cb.current_rate.toFixed(2)}%` : String(cb.current_rate ?? '—')}
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '2px' }}>
+                    Cut: {typeof cb.prob_cut === 'number' ? `${cb.prob_cut.toFixed(0)}%` : '—'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="ws-mini-card" style={{ fontSize: '12px', color: 'var(--color-ink-muted)', textAlign: 'center' }}>
+            Central Bank policy rate table awaiting scraper snapshot.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+function crowdPill(longPct: number): { label: string; cls: string } {
+  if (longPct >= 75) return { label: 'CROWD LONG', cls: 'ws-pill ws-pill--loss' };
+  if (longPct <= 25) return { label: 'CROWD SHORT', cls: 'ws-pill ws-pill--gain' };
+  return { label: 'BALANCED', cls: 'ws-pill' };
+}
+
+export const RetailCotCard: React.FC<{ sentimentComp: SentimentCompositeResponse | null }> = ({ sentimentComp }) => {
   const cryptoObj = sentimentComp?.crypto as { ratios?: Record<string, RatioPair> } | undefined;
   const fxssiObj = sentimentComp?.forex_fxssi as { ratios?: Record<string, RatioPair>; EURUSD?: RatioPair } | undefined;
   const myfxObj = sentimentComp?.forex_myfxbook as { ratios?: Record<string, RatioPair> } | undefined;
@@ -64,168 +172,98 @@ export const FedWatchCotRow: React.FC<FedWatchCotRowProps> = ({ fedwatch, sentim
   const eurusdShort = fxssiObj?.ratios?.EURUSD?.short_percent ?? fxssiObj?.EURUSD?.short_percent ?? fxssiObj?.EURUSD?.short_pct ?? myfxObj?.ratios?.EURUSD?.short_percent;
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
-      <Card title="CME FEDWATCH & CENTRAL BANK POLICY EXPECTATIONS" variant="green">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '12px' }}>
-          {!fwItem ? (
-            <div style={{ background: 'var(--color-paper)', padding: '14px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--color-rule)', fontSize: '11px', color: 'var(--color-ink-muted)', textAlign: 'center' }}>
-              CME FedWatch FOMC rate probability feed not yet synchronized (Fail-Closed).
-            </div>
-          ) : (
-            <div style={{ background: 'var(--color-paper)', padding: '12px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <div>
-                  <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Next FOMC Meeting:</span>
-                  <span style={{ fontWeight: 800, color: 'var(--color-brass)', marginLeft: '6px', fontSize: '13px' }}>{fwItem.meeting_date}</span>
-                </div>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>CME FedWatch Tool</span>
-              </div>
+    <div className="ws-surface">
+      <div className="ws-section-head">
+        <span className="ws-section-title">Retail Crowd &amp; Smart Money (COT)</span>
+        <span className="ws-section-sub">Contrarian &gt;75% lens</span>
+      </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '10px', marginBottom: '12px' }}>
-                <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Current Rate Ref</div>
-                  <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 900, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
-                    {currentRateRef != null ? `${currentRateRef.toFixed(2)}%` : 'UNVERIFIED'}
-                  </div>
-                </div>
-                <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>Most Likely Decision</div>
-                  <div style={{ fontSize: '13px', fontWeight: 800, marginTop: '4px', color: mostLikelyOutcome ? 'var(--color-warn)' : 'var(--color-ink-muted)' }}>
-                    {mostLikelyOutcome ?? 'UNVERIFIED'}
-                  </div>
-                </div>
-              </div>
-
-              {rateBuckets.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-ink-soft)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Target Rate Probabilities Breakdown
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(rateBuckets.length, 5)}, 1fr)`, gap: '6px' }}>
-                    {rateBuckets.slice(0, 5).map((b) => {
-                      const isTop = b.prob === maxProb && b.prob > 0;
-                      return (
-                        <div key={b.bucket} style={{ background: isTop ? 'var(--color-warn-bg)' : 'var(--color-surface)', border: isTop ? '1px solid var(--color-brass)' : '1px solid var(--color-rule)', padding: '6px 8px', borderRadius: '2px', textAlign: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                          <div style={{ fontSize: '11px', fontWeight: 700, color: isTop ? 'var(--color-brass)' : 'var(--color-ink-soft)' }}>{b.label}</div>
-                          <div className="tabular-nums" style={{ fontSize: '14px', fontWeight: 900, fontFamily: 'var(--font-mono)', margin: '3px 0', color: isTop ? 'var(--color-warn)' : 'var(--color-ink)' }}>
-                            {b.prob.toFixed(1)}%
-                          </div>
-                          <div style={{ width: '100%', height: '3px', background: 'var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
-                            <div style={{ width: `${Math.min(b.prob, 100)}%`, height: '100%', background: isTop ? 'var(--color-brass)' : 'var(--color-ink-muted)' }} />
-                          </div>
-                          {b.action && <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', marginTop: '4px', textTransform: 'uppercase' }}>{b.action}</div>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '10px' }}>
+          <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+              <strong style={{ fontSize: '12px' }}>Crypto (Binance)</strong>
+              {btcLong != null && <span className={crowdPill(btcLong).cls}>{crowdPill(btcLong).label}</span>}
             </div>
-          )}
-
-          {cbList.length > 0 ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px', textAlign: 'center' }}>
-              {cbList.slice(0, 5).map((cb, idx) => (
-                <div key={idx} style={{ background: 'var(--color-paper)', padding: '6px', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                  <div style={{ fontWeight: 800, fontSize: '11px', color: 'var(--color-ink)' }}>{cb.bank ?? '—'}</div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, marginTop: '2px' }}>
-                    {typeof cb.current_rate === 'number' ? `${cb.current_rate.toFixed(2)}%` : String(cb.current_rate ?? '—')}
-                  </div>
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
-                    Cut: {typeof cb.prob_cut === 'number' ? `${cb.prob_cut.toFixed(0)}%` : '—'}
-                  </div>
+            {btcLong != null ? (
+              <>
+                <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>
+                  <span style={{ color: 'var(--color-gain)' }}>{btcLong.toFixed(1)}% Long</span>
+                  {btcShort != null && <span style={{ color: 'var(--color-loss)', marginLeft: '6px' }}>/ {btcShort.toFixed(1)}% Short</span>}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <div style={{ background: 'var(--color-paper)', padding: '10px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--color-rule)', fontSize: '11px', color: 'var(--color-ink-muted)', textAlign: 'center' }}>
-              Central Bank policy rate table awaiting scraper snapshot.
-            </div>
-          )}
-        </div>
-      </Card>
-
-      <Card title="RETAIL VS SMART MONEY (COT) POSITIONING" variant="yellow">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '11px' }}>
-          <div style={{ background: 'var(--color-paper)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-            <div style={{ fontWeight: 800, color: 'var(--color-ink)', marginBottom: '6px', textTransform: 'uppercase', fontSize: '11px' }}>
-              Retail Crowd Positioning (Contrarian Lens)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div style={{ background: 'var(--color-surface)', padding: '6px 8px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>Crypto (Binance):</span>
-                  {btcLong != null && (
-                    <Badge variant={btcLong >= 75 ? 'error' : btcLong <= 25 ? 'profit' : 'neutral'} size="sm">
-                      {btcLong >= 75 ? 'CROWD LONG' : btcLong <= 25 ? 'CROWD SHORT' : 'BALANCED'}
-                    </Badge>
-                  )}
+                <div style={{ display: 'flex', height: '5px', borderRadius: '99px', overflow: 'hidden', background: 'var(--color-rule-soft)' }}>
+                  <div style={{ width: `${Math.min(100, Math.max(0, btcLong))}%`, background: 'var(--color-gain)' }} />
+                  <div style={{ flex: 1, background: 'var(--color-loss)' }} />
                 </div>
-                <div className="tabular-nums" style={{ fontSize: '12px', fontWeight: 800, marginTop: '3px', color: 'var(--color-ink)' }}>
-                  {btcLong != null ? (
-                    <>
-                      <span style={{ color: 'var(--color-profit)' }}>{btcLong.toFixed(1)}% Long</span>
-                      {btcShort != null && <span style={{ color: 'var(--color-loss)', marginLeft: '6px' }}>/ {btcShort.toFixed(1)}% Short</span>}
-                    </>
-                  ) : (
-                    <span style={{ color: 'var(--color-ink-muted)' }}>— (FEED SYNCHRONIZING)</span>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ background: 'var(--color-surface)', padding: '6px 8px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>Forex (FXSSI):</span>
-                  {eurusdLong != null && (
-                    <Badge variant={eurusdLong >= 75 ? 'error' : eurusdLong <= 25 ? 'profit' : 'neutral'} size="sm">
-                      {eurusdLong >= 75 ? 'CROWD LONG' : eurusdLong <= 25 ? 'CROWD SHORT' : 'BALANCED'}
-                    </Badge>
-                  )}
-                </div>
-                <div className="tabular-nums" style={{ fontSize: '12px', fontWeight: 800, marginTop: '3px', color: 'var(--color-ink)' }}>
-                  {eurusdLong != null ? (
-                    <>
-                      <span style={{ color: 'var(--color-profit)' }}>{eurusdLong.toFixed(1)}% Long</span>
-                      {eurusdShort != null && <span style={{ color: 'var(--color-loss)', marginLeft: '6px' }}>/ {eurusdShort.toFixed(1)}% Short</span>}
-                    </>
-                  ) : (
-                    <span style={{ color: 'var(--color-ink-muted)' }}>— (FEED SYNCHRONIZING)</span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div style={{ background: 'var(--color-paper)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-            <div style={{ fontWeight: 800, color: 'var(--color-brass)', marginBottom: '4px', textTransform: 'uppercase', fontSize: '11px' }}>
-              CFTC Institutional Net Positioning
-            </div>
-            {sentimentComp?.institutional_cot && sentimentComp.institutional_cot.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                {sentimentComp.institutional_cot.slice(0, 3).map((cot, idx) => {
-                  const netPos = cot.net_position ?? 0;
-                  return (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                      <span style={{ color: 'var(--color-ink-soft)' }}>Market {cot.market_code.replace(/_/g, ' ')}:</span>
-                      <span style={{ color: netPos >= 0 ? 'var(--color-profit)' : 'var(--color-loss)', fontWeight: 700 }}>
-                        {netPos >= 0 ? '+' : ''}{netPos.toLocaleString()} contracts
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              </>
             ) : (
-              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                UNVERIFIED — CFTC institutional positioning feed not yet synchronized.
-              </div>
+              <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>Feed synchronizing...</span>
             )}
           </div>
 
-          <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontStyle: 'italic' }}>
-            Contrarian rule: Extreme retail crowding (&gt;75%) triggers counter-trend screening.
+          <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+              <strong style={{ fontSize: '12px' }}>Forex (FXSSI)</strong>
+              {eurusdLong != null && <span className={crowdPill(eurusdLong).cls}>{crowdPill(eurusdLong).label}</span>}
+            </div>
+            {eurusdLong != null ? (
+              <>
+                <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700 }}>
+                  <span style={{ color: 'var(--color-gain)' }}>{eurusdLong.toFixed(1)}% Long</span>
+                  {eurusdShort != null && <span style={{ color: 'var(--color-loss)', marginLeft: '6px' }}>/ {eurusdShort.toFixed(1)}% Short</span>}
+                </div>
+                <div style={{ display: 'flex', height: '5px', borderRadius: '99px', overflow: 'hidden', background: 'var(--color-rule-soft)' }}>
+                  <div style={{ width: `${Math.min(100, Math.max(0, eurusdLong))}%`, background: 'var(--color-gain)' }} />
+                  <div style={{ flex: 1, background: 'var(--color-loss)' }} />
+                </div>
+              </>
+            ) : (
+              <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>Feed synchronizing...</span>
+            )}
           </div>
         </div>
-      </Card>
+
+        <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <span className="ws-kpi-label">CFTC Institutional Net Positioning</span>
+          {sentimentComp?.institutional_cot && sentimentComp.institutional_cot.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              {sentimentComp.institutional_cot.slice(0, 4).map((cot, idx) => {
+                const netPos = cot.net_position ?? 0;
+                const market = formatCftcMarket(cot.market_code);
+                return (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                    <span style={{ color: 'var(--color-ink-secondary)' }}>
+                      {market.name}{' '}
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                        ({market.code})
+                      </span>
+                    </span>
+                    <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: netPos >= 0 ? 'var(--color-gain)' : 'var(--color-loss)', fontWeight: 700 }}>
+                      {netPos >= 0 ? '+' : ''}{netPos.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>
+              CFTC institutional positioning feed awaiting synchronization.
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
+
+interface FedWatchCotRowProps {
+  fedwatch: FedWatchResponse | null;
+  sentimentComp: SentimentCompositeResponse | null;
+}
+
+export const FedWatchCotRow: React.FC<FedWatchCotRowProps> = ({ fedwatch, sentimentComp }) => (
+  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+    <FedWatchDetailCard fedwatch={fedwatch} />
+    <RetailCotCard sentimentComp={sentimentComp} />
+  </div>
+);

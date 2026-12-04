@@ -1,12 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { fmt } from '../../../lib/formatters';
+import { parseFomcMeetingTimestamp } from '../../../lib/editorialFormatters';
 import { asArray, formatErrorMessage } from '../../../lib/safeCollection';
 import type { FedWatchResponse } from '../../../types/openapi';
-import { Badge } from '../../ui/Badge';
-import { Card } from '../../ui/Card';
-import { FedWatchCotRow } from '../market_data/FedWatchCotRow';
+import { FedWatchDetailCard } from '../market_data/FedWatchCotRow';
 
 interface FedMeetingEntry {
   id?: number;
@@ -44,98 +43,111 @@ export const FedWatchWorkspace: React.FC = () => {
     void loadData();
   }, [loadData]);
 
-  const meetings = asArray<FedMeetingEntry>(fedwatch?.fedwatch);
+  // Sort chronologically so the nearest upcoming FOMC meeting is always first
+  const meetings = useMemo(() => {
+    const raw = asArray<FedMeetingEntry>(fedwatch?.fedwatch);
+    return [...raw].sort(
+      (a, b) => parseFomcMeetingTimestamp(a.meeting_date) - parseFomcMeetingTimestamp(b.meeting_date),
+    );
+  }, [fedwatch]);
+
   const selectedMeeting = meetings[selectedIdx] || meetings[0];
   const singleMeetingView: FedWatchResponse | null = fedwatch && selectedMeeting
     ? { ...fedwatch, fedwatch: [selectedMeeting as Record<string, unknown>] }
     : fedwatch;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <Card title={`ALL UPCOMING FOMC MEETINGS MATRIX (${meetings.length})`} variant="green">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {meetings.map((m, idx) => (
-                <button
-                  key={`${m.meeting_date || idx}-${m.id || idx}`}
-                  type="button"
-                  onClick={() => setSelectedIdx(idx)}
-                  className="editorial-btn"
-                  style={{
-                    background: idx === selectedIdx ? 'var(--color-ink)' : 'var(--color-paper-raised)',
-                    color: idx === selectedIdx ? 'var(--color-surface)' : 'var(--color-ink)',
-                  }}
-                >
-                  {m.meeting_date || `Meeting ${idx + 1}`}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="editorial-btn" onClick={() => void loadData()} disabled={loading}>
-              <RefreshCw size={12} /> {loading ? 'SYNCING...' : 'REFRESH'}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ws-toolbar">
+        <div className="ws-toolbar-group">
+          {meetings.map((m, idx) => (
+            <button
+              key={`${m.meeting_date || idx}-${m.id || idx}`}
+              type="button"
+              onClick={() => setSelectedIdx(idx)}
+              className={`ws-chip ${idx === selectedIdx ? 'ws-chip--active' : ''}`}
+              style={{ fontFamily: 'var(--font-mono)' }}
+            >
+              {m.meeting_date || `Meeting ${idx + 1}`}
             </button>
-          </div>
-
-          {errorMsg && (
-            <div role="alert" style={{ padding: '10px', border: '1px solid var(--color-loss)', color: 'var(--color-loss)', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-              FedWatch feed error: {errorMsg}
-            </div>
-          )}
-
-          {meetings.length === 0 && !loading ? (
-            <div style={{ padding: '20px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12px' }}>
-              — No upcoming FOMC meeting probability snapshots available yet —
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-                <thead>
-                  <tr>
-                    <th scope="col" style={{ textAlign: 'left', padding: '8px' }}>MEETING DATE</th>
-                    <th scope="col" style={{ textAlign: 'right', padding: '8px' }}>REF RATE</th>
-                    <th scope="col" style={{ textAlign: 'left', padding: '8px' }}>MOST LIKELY OUTCOME</th>
-                    <th scope="col" style={{ textAlign: 'right', padding: '8px' }}>SNAPSHOT SYNCED</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {meetings.map((m, idx) => {
-                    const probObj = m.probabilities || {};
-                    const rawRef = probObj.current_rate_ref;
-                    const rateRef = typeof rawRef === 'number' && rawRef > 0 ? (rawRef < 1 ? rawRef * 100 : rawRef) : null;
-                    return (
-                      <tr
-                        key={`${m.meeting_date || idx}-${m.id || idx}`}
-                        className="greenbar-row"
-                        onClick={() => setSelectedIdx(idx)}
-                        style={{
-                          cursor: 'pointer',
-                          borderBottom: '1px solid var(--color-rule)',
-                          background: idx === selectedIdx ? 'var(--color-surface-well)' : undefined,
-                        }}
-                      >
-                        <td style={{ padding: '8px', fontWeight: 800 }}>{m.meeting_date || '—'}</td>
-                        <td className="tabular-nums" style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                          {rateRef != null ? `${rateRef.toFixed(2)}%` : 'UNVERIFIED'}
-                        </td>
-                        <td style={{ padding: '8px' }}>
-                          <Badge variant={idx === selectedIdx ? 'warn' : 'neutral'} size="sm">
-                            {probObj.most_likely ? String(probObj.most_likely) : 'UNVERIFIED'}
-                          </Badge>
-                        </td>
-                        <td className="tabular-nums" style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                          {fmt.utc(m.fetched_at)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+          ))}
         </div>
-      </Card>
 
-      <FedWatchCotRow fedwatch={singleMeetingView} sentimentComp={null} />
+        <button
+          type="button"
+          className="ws-icon-btn monika-tooltip"
+          aria-label="Refresh FedWatch"
+          data-tooltip={loading ? 'Syncing...' : 'Refresh FedWatch'}
+          onClick={() => void loadData()}
+          disabled={loading}
+        >
+          <RefreshCw size={13} className={loading ? 'spin-anim' : ''} />
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div role="alert" className="ws-surface ws-section-body" style={{ borderColor: 'var(--color-loss-border)', color: 'var(--color-loss)', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
+          FedWatch feed error: {errorMsg}
+        </div>
+      )}
+
+      <FedWatchDetailCard fedwatch={singleMeetingView} />
+
+      <div className="ws-surface">
+        <div className="ws-section-head">
+          <span className="ws-section-title">Upcoming FOMC Meetings Schedule</span>
+          <span className="ws-section-sub tabular-nums">{meetings.length} meetings (chronological)</span>
+        </div>
+
+        {meetings.length === 0 && !loading ? (
+          <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
+            No upcoming FOMC meeting probability snapshots available yet.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table className="ws-clean-table">
+              <thead>
+                <tr>
+                  <th scope="col" style={{ textAlign: 'left' }}>Meeting Date</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Ref Rate</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Most Likely Outcome</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Snapshot Synced</th>
+                </tr>
+              </thead>
+              <tbody>
+                {meetings.map((m, idx) => {
+                  const probObj = m.probabilities || {};
+                  const rawRef = probObj.current_rate_ref;
+                  const rateRef = typeof rawRef === 'number' && rawRef > 0 ? (rawRef < 1 ? rawRef * 100 : rawRef) : null;
+                  return (
+                    <tr
+                      key={`${m.meeting_date || idx}-${m.id || idx}`}
+                      onClick={() => setSelectedIdx(idx)}
+                      style={{
+                        cursor: 'pointer',
+                        background: idx === selectedIdx ? 'var(--color-well)' : undefined,
+                      }}
+                    >
+                      <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{m.meeting_date || '—'}</td>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                        {rateRef != null ? `${rateRef.toFixed(2)}%` : 'UNVERIFIED'}
+                      </td>
+                      <td>
+                        <span className={idx === selectedIdx ? 'ws-pill ws-pill--warn' : 'ws-pill'}>
+                          {probObj.most_likely ? String(probObj.most_likely) : 'UNVERIFIED'}
+                        </span>
+                      </td>
+                      <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)' }}>
+                        {fmt.utc(m.fetched_at)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

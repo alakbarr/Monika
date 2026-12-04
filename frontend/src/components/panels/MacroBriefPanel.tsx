@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { Card } from '../ui/Card';
+import { RefreshCw } from 'lucide-react';
+import { MarkdownRenderer } from '../ui/MarkdownRenderer';
 import { fmt } from '../../lib/formatters';
 import { cleanDisplayText } from '../../lib/editorialFormatters';
 import { useDashboardStore } from '../../store/dashboardStore';
@@ -12,6 +11,15 @@ import {
   CurrencyAndAssetMatrix,
 } from './brief/MacroBriefSections';
 
+type BriefView = 'overview' | 'dossier';
+
+function sentimentColor(sentiment: string | null): string {
+  const lower = (sentiment || '').toLowerCase();
+  if (/risk[-_ ]?on|bull/.test(lower)) return 'var(--color-gain)';
+  if (/risk[-_ ]?off|bear/.test(lower)) return 'var(--color-loss)';
+  return 'var(--color-ink)';
+}
+
 export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }) => {
   const briefHistory = useDashboardStore((s) => s.briefHistory);
   const briefRefreshing = useDashboardStore((s) => s.briefRefreshing);
@@ -20,6 +28,7 @@ export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [refreshStatusMsg, setRefreshStatusMsg] = useState<string | null>(null);
+  const [view, setView] = useState<BriefView>('overview');
 
   const activeBrief: BriefItem | null =
     (selectedId != null ? briefHistory.find((item) => item.id === selectedId) : null) ?? brief;
@@ -51,105 +60,153 @@ export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }
     setRefreshStatusMsg(res.message || `Refresh status: ${res.status}`);
   };
 
+  if (!activeBrief) {
+    return (
+      <div className="ws-surface" style={{ textAlign: 'center', color: 'var(--color-ink-muted)', padding: '48px 24px' }}>
+        <p style={{ margin: 0, fontSize: '13px' }}>No daily brief generated yet.</p>
+        {userRole === 'admin' && (
+          <button
+            type="button"
+            className="ws-btn-subtle"
+            disabled={briefRefreshing}
+            onClick={handleRefresh}
+            style={{ marginTop: '14px' }}
+          >
+            <RefreshCw size={12} className={briefRefreshing ? 'spin-anim' : ''} />
+            {briefRefreshing ? 'Refreshing Brief...' : 'Generate Global Brief'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const activeView: BriefView = fullMarkdown ? view : 'overview';
+
   return (
-    <Card title="MACROECONOMIC INTELLIGENCE BRIEF">
-      {activeBrief ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-            <div>
-              <h2 className="editorial-headline" style={{ margin: 0 }}>Daily Quantitative Macro Synthesis</h2>
-              <span className="tabular-nums" style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
-                Generated: {fmt.utc(activeBrief.generated_at)}
-                {activeBrief.valid_until ? ` · Valid Until: ${fmt.utc(activeBrief.valid_until)}` : ''}
-              </span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ws-toolbar">
+        <div className="ws-toolbar-group">
+          {fullMarkdown ? (
+            <div className="ws-seg-group" role="tablist" aria-label="Macro brief view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === 'overview'}
+                className={`ws-seg-btn ${activeView === 'overview' ? 'ws-seg-btn--active' : ''}`}
+                onClick={() => setView('overview')}
+              >
+                Overview
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === 'dossier'}
+                className={`ws-seg-btn ${activeView === 'dossier' ? 'ws-seg-btn--active' : ''}`}
+                onClick={() => setView('dossier')}
+              >
+                Full Dossier Memo
+              </button>
             </div>
+          ) : (
+            <span className="ws-section-title">Daily Macro Synthesis</span>
+          )}
+          <span className="tabular-nums ws-section-sub" style={{ fontFamily: 'var(--font-mono)' }}>
+            {fmt.utc(activeBrief.generated_at)}
+          </span>
+        </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              {briefHistory.length > 0 && (
-                <select
-                  aria-label="Brief archive history"
-                  value={selectedId ?? activeBrief.id}
-                  onChange={(e) => setSelectedId(Number(e.target.value))}
-                  style={{
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 'var(--text-xs)',
-                    padding: '6px 8px',
-                    background: 'var(--color-paper-raised)',
-                    border: '1px solid var(--color-rule)',
-                    color: 'var(--color-ink)',
-                  }}
-                >
-                  {briefHistory.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      #{item.id} · {fmt.utc(item.generated_at)}
-                    </option>
-                  ))}
-                </select>
-              )}
+        <div className="ws-toolbar-group">
+          {briefHistory.length > 0 && (
+            <select
+              aria-label="Brief archive history"
+              className="ws-select tabular-nums"
+              value={selectedId ?? activeBrief.id}
+              onChange={(e) => setSelectedId(Number(e.target.value))}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}
+            >
+              {briefHistory.map((item) => (
+                <option key={item.id} value={item.id}>
+                  #{item.id} · {fmt.utc(item.generated_at)}
+                </option>
+              ))}
+            </select>
+          )}
 
-              {userRole === 'admin' && (
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  disabled={briefRefreshing}
-                  onClick={handleRefresh}
-                >
-                  {briefRefreshing ? 'Refreshing Brief...' : 'Refresh Global Brief'}
-                </button>
-              )}
-            </div>
+          {activeBrief.valid_until && (
+            <span className="ws-pill tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+              Valid until {fmt.utc(activeBrief.valid_until)}
+            </span>
+          )}
+
+          {userRole === 'admin' && (
+            <button
+              type="button"
+              className="ws-icon-btn monika-tooltip"
+              aria-label="Refresh Global Brief"
+              data-tooltip={briefRefreshing ? 'Refreshing Brief...' : 'Refresh Global Brief'}
+              disabled={briefRefreshing}
+              onClick={handleRefresh}
+            >
+              <RefreshCw size={14} className={briefRefreshing ? 'spin-anim' : ''} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {refreshStatusMsg && (
+        <div className="ws-pill ws-pill--info" style={{ width: 'fit-content' }}>
+          {refreshStatusMsg}
+        </div>
+      )}
+
+      {(Boolean(riskSentiment) || confidenceVal != null || Boolean(structured?.yield_curve_regime) || Boolean(structured?.systemic_liquidity_trend)) && (
+        <div className="ws-kpi-strip">
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label">Risk Sentiment</span>
+            <strong className="ws-kpi-val" style={{ textTransform: 'uppercase', color: sentimentColor(riskSentiment) }}>
+              {riskSentiment ? cleanDisplayText(riskSentiment) : 'N/A'}
+            </strong>
           </div>
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label">Brief Confidence</span>
+            <strong className="ws-kpi-val tabular-nums">
+              {confidenceVal != null ? `${(confidenceVal <= 1 ? confidenceVal * 100 : confidenceVal).toFixed(0)}%` : 'N/A'}
+            </strong>
+          </div>
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label">Yield Curve Regime</span>
+            <strong className="ws-kpi-val" style={{ textTransform: 'uppercase' }}>
+              {cleanDisplayText(String(structured?.yield_curve_regime ?? 'N/A'))}
+            </strong>
+          </div>
+          <div className="ws-kpi-cell">
+            <span className="ws-kpi-label">Systemic Liquidity</span>
+            <strong className="ws-kpi-val" style={{ textTransform: 'uppercase' }}>
+              {cleanDisplayText(String(structured?.systemic_liquidity_trend ?? 'N/A'))}
+            </strong>
+          </div>
+        </div>
+      )}
 
-          {refreshStatusMsg && (
-            <div style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--color-text-info)' }}>
-              {refreshStatusMsg}
-            </div>
-          )}
-
-          {(Boolean(riskSentiment) || confidenceVal != null || Boolean(structured?.yield_curve_regime) || Boolean(structured?.systemic_liquidity_trend)) && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px', padding: '12px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)' }}>
-              <div>
-                <span style={{ display: 'block', fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)' }}>RISK SENTIMENT</span>
-                <strong style={{ fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>{riskSentiment || 'N/A'}</strong>
-              </div>
-              <div>
-                <span style={{ display: 'block', fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)' }}>BRIEF CONFIDENCE</span>
-                <strong style={{ fontFamily: 'var(--font-mono)' }}>
-                  {confidenceVal != null ? `${(confidenceVal <= 1 ? confidenceVal * 100 : confidenceVal).toFixed(0)}%` : 'N/A'}
-                </strong>
-              </div>
-              <div>
-                <span style={{ display: 'block', fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)' }}>YIELD CURVE REGIME</span>
-                <strong style={{ fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
-                  {cleanDisplayText(String(structured?.yield_curve_regime ?? 'N/A'))}
-                </strong>
-              </div>
-              <div>
-                <span style={{ display: 'block', fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)' }}>SYSTEMIC LIQUIDITY</span>
-                <strong style={{ fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
-                  {cleanDisplayText(String(structured?.systemic_liquidity_trend ?? 'N/A'))}
-                </strong>
-              </div>
-            </div>
-          )}
-
+      {activeView === 'dossier' && fullMarkdown ? (
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Institutional Global Macro Memo</span>
+            <span className="ws-section-sub">Full markdown dossier</span>
+          </div>
+          <div className="ws-section-body" style={{ fontFamily: 'var(--font-sans)', fontSize: '13.5px', lineHeight: 1.65 }}>
+            <MarkdownRenderer content={cleanDisplayText(fullMarkdown)} />
+          </div>
+        </div>
+      ) : (
+        <>
           {narrative && (
-            <div style={{ padding: '18px 22px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-sans)', fontSize: '14px', lineHeight: 1.65, color: 'var(--color-ink)' }}>
-              <div className="editorial-markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {cleanDisplayText(narrative)}
-                </ReactMarkdown>
+            <div className="ws-surface">
+              <div className="ws-section-head">
+                <span className="ws-section-title">Executive Macro Synthesis</span>
               </div>
-            </div>
-          )}
-
-          {fullMarkdown && (
-            <div style={{ padding: '16px 20px', background: 'var(--color-canvas)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-sans)', fontSize: '13.5px', lineHeight: 1.65, color: 'var(--color-ink)' }}>
-              <div className="section-kicker" style={{ marginBottom: '10px' }}>INSTITUTIONAL GLOBAL MACRO MEMO</div>
-              <div className="editorial-markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {cleanDisplayText(fullMarkdown)}
-                </ReactMarkdown>
+              <div className="ws-section-body" style={{ fontFamily: 'var(--font-sans)', fontSize: '13.5px', lineHeight: 1.65 }}>
+                <MarkdownRenderer content={cleanDisplayText(narrative)} />
               </div>
             </div>
           )}
@@ -157,23 +214,8 @@ export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }
           {structured && <CouncilPillarsAndTimesFM structured={structured} />}
           {structured && <CurrencyAndAssetMatrix structured={structured} />}
           {structured && <BriefDriversAndCounterThesis structured={structured} brief={activeBrief} />}
-        </div>
-      ) : (
-        <div style={{ textAlign: 'center', color: 'var(--color-ink-muted)', padding: '48px', fontFamily: 'var(--font-mono)' }}>
-          <p style={{ margin: 0 }}>No daily brief generated yet.</p>
-          {userRole === 'admin' && (
-            <button
-              type="button"
-              className="editorial-btn"
-              disabled={briefRefreshing}
-              onClick={handleRefresh}
-              style={{ marginTop: '14px' }}
-            >
-              {briefRefreshing ? 'Refreshing Brief...' : 'Generate Global Brief'}
-            </button>
-          )}
-        </div>
+        </>
       )}
-    </Card>
+    </div>
   );
 };

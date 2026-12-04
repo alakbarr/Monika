@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   cleanDisplayText,
+  formatCftcMarket,
   formatIndicatorValue,
   humanizeSlug,
   parseCleanList,
+  parseFomcMeetingTimestamp,
   parsePriceLevels,
   parseThesisPayload,
   splitPhasedRationale,
@@ -119,7 +121,7 @@ describe('editorialFormatters', () => {
       direction: undefined,
     });
     expect(formatIndicatorValue('adx', 24.56789)).toEqual({
-      label: 'Adx',
+      label: 'ADX',
       primary: '24.5679',
       direction: undefined,
     });
@@ -177,7 +179,7 @@ describe('editorialFormatters', () => {
       direction: undefined,
     });
 
-    // Bollinger bands (numbers vs missing)
+    // Bollinger bands (numbers vs FX <10 4dp vs missing)
     expect(
       formatIndicatorValue('bollinger', { upper: 2660.123, middle: 2650.5, lower: 2640.899 }),
     ).toEqual({
@@ -186,22 +188,30 @@ describe('editorialFormatters', () => {
       sub: 'U: 2660.12 · L: 2640.90',
       direction: undefined,
     });
+    expect(
+      formatIndicatorValue('bbands', { upper: 1.09943, middle: null, lower: 1.08841 }),
+    ).toEqual({
+      label: 'Bollinger Bands',
+      primary: 'U 1.0994',
+      sub: 'L: 1.0884',
+      direction: undefined,
+    });
     expect(formatIndicatorValue('bollinger', { upper: null, middle: null, lower: null })).toEqual({
       label: 'Bollinger',
-      primary: 'M —',
-      sub: 'U: — · L: —',
+      primary: 'U —',
+      sub: 'L: —',
       direction: undefined,
     });
 
     // MACD (numbers vs missing)
     expect(formatIndicatorValue('macd', { macd: 0.00124, signal: 0.001, hist: -0.00024 })).toEqual({
-      label: 'Macd',
+      label: 'MACD',
       primary: 'M 0.0012',
       sub: 'Sig: 0.0010 · Hist: -0.0002',
       direction: undefined,
     });
     expect(formatIndicatorValue('macd', { macd: null, signal: null, hist: null })).toEqual({
-      label: 'Macd',
+      label: 'MACD',
       primary: 'M —',
       sub: 'Sig: — · Hist: —',
       direction: undefined,
@@ -215,7 +225,19 @@ describe('editorialFormatters', () => {
       direction: undefined,
     });
 
-    // Generic object (filters timestamp/symbol/mode, integer vs float vs string, empty fallback)
+    // Generic object (filters timestamp/symbol/mode, +DI/-DI labels, integer vs float vs string, empty fallback)
+    expect(
+      formatIndicatorValue('adx_14', {
+        adx: 35.14,
+        plus_di: 9.47,
+        minus_di: 36.14,
+      }),
+    ).toEqual({
+      label: 'ADX 14',
+      primary: 'ADX: 35.14',
+      sub: '+DI: 9.47 · -DI: 36.14',
+      direction: undefined,
+    });
     expect(
       formatIndicatorValue('session_info', {
         timestamp: '2024-01-01',
@@ -227,8 +249,8 @@ describe('editorialFormatters', () => {
       }),
     ).toEqual({
       label: 'Session Info',
-      primary: 'bar count: 15',
-      sub: 'ratio: 1.23 · bias: LONG ONLY',
+      primary: 'Bar Count: 15',
+      sub: 'Ratio: 1.23 · Bias: LONG ONLY',
       direction: undefined,
     });
     expect(formatIndicatorValue('empty_obj', {})).toEqual({
@@ -244,5 +266,21 @@ describe('editorialFormatters', () => {
       primary: 'true',
       direction: undefined,
     });
+  });
+
+  it('cleans UTF-8 mojibake, rounds raw float noise, sorts FOMC dates chronologically, and maps CFTC codes', () => {
+    expect(cleanDisplayText('Impact â€¢ VIX=18.459999084472656 â€” spread 0.00018')).toBe(
+      'Impact • VIX=18.46 — spread 0.00018',
+    );
+    expect(parseFomcMeetingTimestamp('9 Dec26')).toBeLessThan(parseFomcMeetingTimestamp('27 Jan27'));
+    expect(parseFomcMeetingTimestamp('17 Mar 2027')).toBeLessThan(parseFomcMeetingTimestamp('15 Sep27'));
+    expect(parseFomcMeetingTimestamp('2026-12-09')).toBeLessThan(parseFomcMeetingTimestamp('2027-01-27'));
+    expect(parseFomcMeetingTimestamp('9 Foo26')).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseFomcMeetingTimestamp(null)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseFomcMeetingTimestamp('not-a-date')).toBe(Number.MAX_SAFE_INTEGER);
+
+    expect(formatCftcMarket('088691')).toEqual({ name: 'Gold (COMEX)', code: '088691' });
+    expect(formatCftcMarket('13874a')).toEqual({ name: 'E-mini S&P 500', code: '13874a' });
+    expect(formatCftcMarket('eur_fx')).toEqual({ name: 'EUR Fx', code: 'eur_fx' });
   });
 });

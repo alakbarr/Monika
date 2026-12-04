@@ -458,6 +458,7 @@ describe('BriefData re-homed market_data subcomponents', () => {
         ],
         global_bonds: [
           { country_tenor: 'DE_10Y', yield_percent: 2.25 },
+          { country_tenor: 'DE_10Y', yield_percent: 2.10 },
           { country_tenor: undefined, yield_percent: '3.10%' as never },
           { country_tenor: 'UK_10Y', yield_percent: undefined },
         ],
@@ -494,46 +495,48 @@ describe('BriefData re-homed market_data subcomponents', () => {
         expect(screen.getByText('US Core PCE')).toBeInTheDocument();
         expect(screen.getByText('4.25% – 4.50%')).toBeInTheDocument();
         expect(screen.getByText('EXTREME FEAR')).toBeInTheDocument();
-        expect(screen.getByText('INVERTED (RECESSION RISK)')).toBeInTheDocument();
-        expect(screen.getByText(/Order Blocks \(3\)/)).toBeInTheDocument();
+        expect(screen.getByText('INVERTED')).toBeInTheDocument();
       },
       { timeout: 20000 },
     );
 
-    expect(screen.getByText('Act: 2.9%')).toBeInTheDocument();
-    expect(screen.getByText('8 / 10')).toBeInTheDocument();
+    // Switch AssetAnalysisWorkspace to Technical & SMC tab to verify order blocks
+    fireEvent.click(screen.getByRole('tab', { name: 'Technical & SMC' }));
+    expect(screen.getByText(/Order Blocks \(3\)/)).toBeInTheDocument();
+
+    expect(screen.getByText('2.9%')).toBeInTheDocument();
     expect(screen.getByText('CROWD LONG')).toBeInTheDocument();
     expect(screen.getByText('CROWD SHORT')).toBeInTheDocument();
-    expect(screen.getByText(`+${(12450).toLocaleString()} contracts`)).toBeInTheDocument();
-    expect(screen.getByText(`${(-8320).toLocaleString()} contracts`)).toBeInTheDocument();
-    expect(screen.getByText('10Y Breakeven Inflation:')).toBeInTheDocument();
-    expect(screen.getByText('10Y Real TIPS Yield:')).toBeInTheDocument();
-    expect(screen.getByText('5Y TIPS:')).toBeInTheDocument();
+    expect(screen.getAllByText('+12,450').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('-8,320').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/10Y Breakeven Inflation:/)).toBeInTheDocument();
+    expect(screen.getByText(/10Y Real TIPS Yield:/)).toBeInTheDocument();
+    expect(screen.getByText(/5Y TIPS:/)).toBeInTheDocument();
+    // Deduplicated global bonds: DE 10Y appears only once
+    expect(screen.getAllByText('DE 10Y')).toHaveLength(1);
 
-    const watchlistSection = screen
-      .getByText('REAL-TIME MARKET QUOTES · MULTI-ASSET WATCHLIST')
-      .closest('section') as HTMLElement;
-    const xauRow = within(watchlistSection).getByText('XAUUSD').closest('tr') as HTMLElement;
+    const watchlistContainer = screen.getByText('Multi-Asset Watchlist').closest('.ws-surface') as HTMLElement;
+    const xauRow = within(watchlistContainer).getByText('XAUUSD').closest('tr') as HTMLElement;
     fireEvent.click(xauRow);
     await waitFor(() => {
       expect(api.marketIndicators).toHaveBeenCalledWith('XAUUSD', 'H1');
     });
 
-    const gbpRow = within(watchlistSection).getByText('GBPUSD').closest('tr') as HTMLElement;
+    const gbpRow = within(watchlistContainer).getByText('GBPUSD').closest('tr') as HTMLElement;
     fireEvent.keyDown(gbpRow, { key: 'Escape' });
     fireEvent.keyDown(gbpRow, { key: 'Enter' });
     await waitFor(() => {
       expect(api.marketIndicators).toHaveBeenCalledWith('GBPUSD', 'H1');
     });
 
-    const jpyRow = within(watchlistSection).getByText('USDJPY').closest('tr') as HTMLElement;
+    const jpyRow = within(watchlistContainer).getByText('USDJPY').closest('tr') as HTMLElement;
     fireEvent.keyDown(jpyRow, { key: ' ' });
     await waitFor(() => {
       expect(api.marketIndicators).toHaveBeenCalledWith('USDJPY', 'H1');
     });
 
-    const btcRow = within(watchlistSection).getByText('BTCUSD').closest('tr') as HTMLElement;
-    fireEvent.click(within(btcRow).getByRole('button', { name: 'CHART' }));
+    const btcRow = within(watchlistContainer).getByText('BTCUSD').closest('tr') as HTMLElement;
+    fireEvent.click(within(btcRow).getByRole('button', { name: 'Chart' }));
     await waitFor(() => {
       expect(api.marketIndicators).toHaveBeenCalledWith('BTCUSD', 'H1');
     });
@@ -580,10 +583,10 @@ describe('BriefData re-homed market_data subcomponents', () => {
 
     await waitFor(() => {
       expect(screen.getByText('CPI Release')).toBeInTheDocument();
-      expect(screen.getByText(/No indicator snapshot available for EURUSD/i)).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole('tab', { name: 'Technical & SMC' }));
+    expect(screen.getByText(/No indicator snapshot available for EURUSD/i)).toBeInTheDocument();
 
-    expect(screen.getByText('UNVERIFIED — NO MACRO DATA')).toBeInTheDocument();
     expect(screen.getAllByText('UNVERIFIED FEED').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('NO YIELD FEED').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/CME FedWatch FOMC rate probability feed not yet synchronized/i).length).toBeGreaterThanOrEqual(1);
@@ -604,7 +607,39 @@ describe('BriefData re-homed market_data subcomponents', () => {
     );
     expect(screen.getByText(/Fetching technical snapshot and market structure for XAUUSD/i)).toBeInTheDocument();
 
-    // MacroCalendarBiasRow: primitive pricedInAssessment, score variants (5..7 & <5), non-array contrarianOpportunities
+    // MacroCalendarBiasRow: primitive pricedInAssessment, full events, score variants (>=8, 5..7, <5), contrarianOpportunities
+    render(
+      <MacroCalendarBiasRow
+        macroEvents={[
+          { time: '13:30 UTC', currency: 'USD', event: 'Core CPI', impact: 'high', forecast: '3.1%', previous: '3.2%', actual: '3.0%', surprise: -0.1 },
+          { time: '14:00 UTC', currency: 'EUR', event: 'PMI', impact: 'medium', forecast: '50.0', previous: '49.5', actual: null, surprise: null },
+          { time: '15:00 UTC', currency: 'GBP', event: 'Housing', impact: 'low', forecast: '—', previous: '—', actual: null, surprise: null },
+        ]}
+        currencyBias={{ USD: 'bullish', EUR: 'bearish', JPY: 'neutral', CHF: 'unknown' }}
+        pricedInAssessment={{ dominant_driver: 'Fed Hold', priced_in_score: 9, sell_the_news_risk: 'high' }}
+        contrarianOpportunities={[
+          { asset: 'EURUSD', rationale: 'Extreme retail crowding' },
+          { opportunity: 'XAUUSD', description: 'Safe haven divergence' },
+          { summary: 'Oil squeeze risk' },
+          {},
+          'Plain contrarian string',
+        ]}
+      />,
+    );
+    expect(screen.getByText('Core CPI')).toBeInTheDocument();
+    expect(screen.getByText('Act: 3.0%')).toBeInTheDocument();
+    expect(screen.getByText('9 / 10')).toBeInTheDocument();
+    expect(screen.getByText('Plain contrarian string')).toBeInTheDocument();
+
+    render(
+      <MacroCalendarBiasRow
+        macroEvents={[]}
+        currencyBias={undefined}
+        pricedInAssessment={null}
+        contrarianOpportunities={null}
+      />,
+    );
+
     render(
       <MacroCalendarBiasRow
         macroEvents={[]}
@@ -614,7 +649,7 @@ describe('BriefData re-homed market_data subcomponents', () => {
       />,
     );
     expect(screen.getByText('Textual priced-in summary')).toBeInTheDocument();
-    expect(screen.getByText(/No high-impact macroeconomic releases scheduled/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/No high-impact macroeconomic releases scheduled/i).length).toBeGreaterThanOrEqual(2);
 
     render(
       <MacroCalendarBiasRow
@@ -644,8 +679,8 @@ describe('BriefData re-homed market_data subcomponents', () => {
       />,
     );
     expect(screen.getByText('NORMAL CURVE')).toBeInTheDocument();
-    expect(screen.getByText('+0.45%')).toBeInTheDocument();
-    expect(screen.getByText('(+4 WoW)')).toBeInTheDocument();
+    expect(screen.getByText('2s10s +0.45%')).toBeInTheDocument();
+    expect(screen.getByText('+4 WoW')).toBeInTheDocument();
 
     render(
       <SentimentYieldsRow
@@ -653,7 +688,7 @@ describe('BriefData re-homed market_data subcomponents', () => {
         yields={{ spread_2s10s: 0, is_inverted: false, treasury_yields: [] }}
       />,
     );
-    expect(screen.getByText('0.00%')).toBeInTheDocument();
+    expect(screen.getByText('2s10s 0.00%')).toBeInTheDocument();
 
     render(
       <SentimentYieldsRow
@@ -733,5 +768,25 @@ describe('BriefData re-homed market_data subcomponents', () => {
       />,
     );
     expect(screen.getByText('13.40')).toBeInTheDocument();
+
+    render(
+      <WatchlistVixRow
+        watchlist={[]}
+        selectedSymbol="EURUSD"
+        onSelectSymbol={vi.fn()}
+        vixHistory={[{ date: '2026-11-24', close: 27.5 }]}
+      />,
+    );
+    expect(screen.getByText('DEFENSIVE')).toBeInTheDocument();
+
+    render(
+      <WatchlistVixRow
+        watchlist={[]}
+        selectedSymbol="EURUSD"
+        onSelectSymbol={vi.fn()}
+        vixHistory={[{ date: '2026-11-24', close: 33.2 }]}
+      />,
+    );
+    expect(screen.getByText('EXTREME')).toBeInTheDocument();
   });
 });

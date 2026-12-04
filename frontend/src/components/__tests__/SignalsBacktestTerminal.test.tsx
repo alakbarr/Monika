@@ -154,19 +154,19 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     fireEvent.keyDown(sigTable, { key: 'Escape' });
 
     // Approve trigger -> cancel confirm -> Error failure -> non-Error failure
-    fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     fireEvent.click(screen.getByRole('button', { name: 'CANCEL' }));
-    fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     fireEvent.click(screen.getByRole('button', { name: 'APPROVE & EXECUTE' }));
     expect(await screen.findByText(/Failed to approve trigger #11: RiskGate denied/i)).toBeInTheDocument();
     expect(approveSpy).toHaveBeenCalledWith(11);
 
-    fireEvent.click(screen.getByRole('button', { name: 'APPROVE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     fireEvent.click(screen.getByRole('button', { name: 'APPROVE & EXECUTE' }));
     expect(await screen.findByText(/Failed to approve trigger #11: raw approve err/i)).toBeInTheDocument();
 
     // Open & close DecisionDossierModal
-    const dossierBtns = screen.getAllByRole('button', { name: /dossier|view/i });
+    const dossierBtns = screen.getAllByRole('button', { name: /dossier|#\d+/i });
     if (dossierBtns.length > 0) {
       fireEvent.click(dossierBtns[0]);
       await waitFor(() => expect(api.decisionDossier).toHaveBeenCalled());
@@ -175,26 +175,26 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     }
 
     // Switch to Order Audit Trail tab and back
-    fireEvent.click(screen.getByRole('button', { name: /ORDER AUDIT TRAIL/i }));
-    fireEvent.click(screen.getByRole('button', { name: /SIGNALS & TRIGGERS/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Order Audit Trail/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Signals & Triggers/i }));
 
     // Refresh #1: empty `{}` responses cover nullish fallbacks and keyDown on empty aggregatedSignals
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Triggers and Orders' }));
     await waitFor(() => expect(signalsSpy).toHaveBeenCalledTimes(2));
     fireEvent.keyDown(screen.getByLabelText(/MT5 signals ledger/i), { key: 'j' });
 
     // Refresh #2: >=80% fillRate & <1000ms latency
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Triggers and Orders' }));
     await waitFor(() => expect(screen.getByText('80.0%')).toBeInTheDocument());
     expect(screen.getByText('500 ms')).toBeInTheDocument();
 
     // Refresh #3: partial rejections; then outer catch in fetchData
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Triggers and Orders' }));
     await waitFor(() => expect(signalsSpy).toHaveBeenCalledTimes(4));
 
     const allSettledSpy = vi.spyOn(Promise, 'allSettled').mockRejectedValueOnce(new Error('catastrophic'));
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Triggers and Orders' }));
     await waitFor(() => expect(errSpy).toHaveBeenCalled());
     allSettledSpy.mockRestore();
     triggersSpy.mockRestore();

@@ -1,7 +1,5 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Radio, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, SlidersHorizontal } from 'lucide-react';
 import type { MT5SignalItem } from '../../../types/openapi';
 import { fmt } from '../../../lib/formatters';
 import { formatLatency, type AggregatedSignalGroup } from './signalConditionParser';
@@ -18,6 +16,13 @@ interface Mt5SignalsHistoryCardProps {
   onOpenDossier: (target: { id?: number | string; symbol?: string; ticket?: number }) => void;
 }
 
+function signalStatusPillClass(status?: string | null): string {
+  const lower = (status || '').toLowerCase();
+  if (lower === 'executed') return 'ws-pill ws-pill--gain';
+  if (lower === 'pending') return 'ws-pill ws-pill--warn';
+  return 'ws-pill ws-pill--loss';
+}
+
 export const Mt5SignalsHistoryCard: React.FC<Mt5SignalsHistoryCardProps> = ({
   filteredCount,
   signalStatusFilter,
@@ -29,76 +34,48 @@ export const Mt5SignalsHistoryCard: React.FC<Mt5SignalsHistoryCardProps> = ({
   onKeyDown,
   onOpenDossier,
 }) => (
-  <Card
-    className="ledger-card"
-    header={
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Radio size={16} color="var(--color-brass)" />
-          <span style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '12px' }}>
-            MT5 Broker Signals & Execution History
-          </span>
-          <Badge variant="neutral">{filteredCount} signals</Badge>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <SlidersHorizontal size={13} color="var(--color-ink-muted)" />
-          <select
-            value={signalStatusFilter}
-            onChange={(e) => onFilterChange(e.target.value)}
-            style={{
-              background: 'var(--color-surface)',
-              color: 'var(--color-ink)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 'var(--radius-sm)',
-              height: '26px',
-              boxSizing: 'border-box',
-              padding: '0 8px',
-              fontSize: '11px',
-              outline: 'none',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-precision)',
-              display: 'inline-flex',
-              alignItems: 'center',
-            }}
-          >
-            <option value="all">All Statuses</option>
-            <option value="executed">Executed</option>
-            <option value="pending">Pending</option>
-            <option value="failed">Failed / Rejected</option>
-          </select>
-        </div>
+  <div className="ws-surface">
+    <div className="ws-section-head">
+      <div className="ws-section-title">
+        <span>MT5 Broker Signals &amp; Execution History</span>
+        <span className="ws-pill tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+          {filteredCount}
+        </span>
       </div>
-    }
-  >
+
+      <div className="ws-toolbar-group">
+        <SlidersHorizontal size={13} color="var(--color-ink-muted)" />
+        <select
+          aria-label="Filter MT5 signals by status"
+          className="ws-select"
+          value={signalStatusFilter}
+          onChange={(e) => onFilterChange(e.target.value)}
+        >
+          <option value="all">All Statuses</option>
+          <option value="executed">Executed</option>
+          <option value="pending">Pending</option>
+          <option value="failed">Failed / Rejected</option>
+        </select>
+      </div>
+    </div>
+
     <div
       style={{ overflowX: 'auto', maxHeight: '420px', overflowY: 'auto', outline: 'none' }}
       tabIndex={0}
       onKeyDown={onKeyDown}
       aria-label="MT5 signals ledger. Use J and K or arrow keys to navigate rows."
     >
-      <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+      <table className="ws-clean-table">
         <thead>
-          <tr style={{ position: 'sticky', top: 0, zIndex: 1 }}>
-            <th scope="col">Signal ID</th>
-            <th scope="col">Symbol / Action</th>
-            <th scope="col">MT5 Ticket</th>
-            <th scope="col">Created</th>
-            <th scope="col">Executed</th>
-            <th scope="col">Fill Latency</th>
-            <th scope="col">Notes / Error</th>
-            <th
-              scope="col"
-              style={{
-                textAlign: 'right',
-                position: 'sticky',
-                right: 0,
-                background: 'var(--bg-surface, var(--color-surface))',
-                zIndex: 2,
-                boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
-              }}
-            >
-              Status
-            </th>
+          <tr>
+            <th scope="col" style={{ textAlign: 'left' }}>Signal ID</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Symbol / Action</th>
+            <th scope="col" style={{ textAlign: 'left' }}>MT5 Ticket</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Created</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Executed</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Latency</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Notes / Error</th>
+            <th scope="col" style={{ textAlign: 'right' }}>Status</th>
           </tr>
         </thead>
         <tbody>
@@ -106,32 +83,25 @@ export const Mt5SignalsHistoryCard: React.FC<Mt5SignalsHistoryCardProps> = ({
             aggregatedSignals.map((group) => {
               const s = group.primary;
               const isBuy = s.action?.toLowerCase() === 'buy';
-              const statusLower = s.status?.toLowerCase();
               const latency = formatLatency(s.created_at, s.executed_at);
+              const isSelected = selectedSignalId === s.id;
 
               return (
                 <tr
                   key={s.id}
-                  className={selectedSignalId === s.id ? 'retro-row-selected' : ''}
-                  aria-selected={selectedSignalId === s.id}
+                  aria-selected={isSelected}
                   onClick={() => onSelectSignal(s.id)}
-                  style={{ cursor: 'pointer' }}
+                  style={{
+                    cursor: 'pointer',
+                    background: isSelected ? 'var(--color-well)' : undefined,
+                  }}
                 >
-                  <td style={{ color: 'var(--color-ink-muted)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                       <span>#{s.id}</span>
                       {group.count > 1 && (
                         <span
-                          style={{
-                            padding: '1px 5px',
-                            fontSize: '11px',
-                            fontWeight: 800,
-                            fontFamily: 'var(--font-precision)',
-                            background: 'var(--color-win-yellow)',
-                            color: 'var(--color-on-win-yellow)',
-                            borderRadius: 'var(--radius-xs)',
-                            border: '1px solid var(--color-rule)',
-                          }}
+                          className="ws-pill ws-pill--warn"
                           title={`Aggregated ${group.count} identical signals (#${group.items.map((i) => i.id).join(', #')})`}
                         >
                           ×{group.count}
@@ -141,75 +111,53 @@ export const Mt5SignalsHistoryCard: React.FC<Mt5SignalsHistoryCardProps> = ({
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>{s.symbol}</span>
-                      <Badge variant={isBuy ? 'buy' : 'sell'} size="sm">
-                        {isBuy ? <ArrowUpRight size={10} style={{ marginRight: 2 }} /> : <ArrowDownRight size={10} style={{ marginRight: 2 }} />}
+                      <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink)' }}>{s.symbol}</strong>
+                      <span className={`ws-pill ${isBuy ? 'ws-pill--gain' : 'ws-pill--loss'}`}>
+                        {isBuy ? <ArrowUpRight size={10} /> : <ArrowDownRight size={10} />}
                         {s.action?.toUpperCase() ?? 'N/A'}
-                      </Badge>
+                      </span>
                       <button
                         type="button"
-                        onClick={() => onOpenDossier({ id: s.asset_analysis_id || undefined, symbol: s.symbol, ticket: s.mt5_ticket || undefined })}
-                        style={{
-                          padding: '2px 8px',
-                          minHeight: '24px',
-                          fontSize: '11px',
-                          fontFamily: 'var(--font-precision)',
-                          fontWeight: 'bold',
-                          background: 'var(--color-info-dim)',
-                          color: 'var(--color-win-blue)',
-                          border: '1px solid var(--color-win-blue)',
-                          borderRadius: '2px',
-                          cursor: 'pointer',
-                          marginLeft: '2px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
+                        className="ws-btn-subtle"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenDossier({ id: s.asset_analysis_id || undefined, symbol: s.symbol, ticket: s.mt5_ticket || undefined });
                         }}
                         title="Inspect Decision Dossier for this signal"
                       >
-                        DOSSIER
+                        Dossier
                       </button>
                     </div>
                   </td>
-                  <td>
-                    {s.mt5_ticket ? (
-                      <span style={{ color: 'var(--color-brass)', fontWeight: 600 }}>#{s.mt5_ticket}</span>
-                    ) : (
-                      <span style={{ color: 'var(--color-ink-muted)' }}>—</span>
-                    )}
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                    {s.mt5_ticket ? <strong style={{ color: 'var(--color-ink)' }}>#{s.mt5_ticket}</strong> : <span style={{ color: 'var(--color-ink-muted)' }}>—</span>}
                   </td>
-                  <td style={{ color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
                     <span title={fmt.localTooltip(s.created_at)}>{fmt.utc(s.created_at)}</span>
                     {group.count > 1 && group.firstCreatedAt !== group.lastCreatedAt && (
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>to {fmt.utc(group.lastCreatedAt)}</div>
+                      <div style={{ fontSize: '10.5px', color: 'var(--color-ink-soft)' }}>to {fmt.utc(group.lastCreatedAt)}</div>
                     )}
                   </td>
-                  <td style={{ color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
                     <span title={fmt.localTooltip(s.executed_at)}>{fmt.utc(s.executed_at)}</span>
                   </td>
-                  <td style={{ fontSize: '11px', color: latency !== '—' ? 'var(--color-ink)' : 'var(--color-ink-muted)' }}>{latency}</td>
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: latency !== '—' ? 'var(--color-ink)' : 'var(--color-ink-muted)' }}>
+                    {latency}
+                  </td>
                   <td style={{ maxWidth: '240px' }}>
                     {s.error_message ? (
-                      <div style={{ color: 'var(--color-loss)', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <div style={{ color: 'var(--color-loss)', fontSize: '11.5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <AlertTriangle size={12} />
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.error_message}</span>
                       </div>
                     ) : (
-                      <span style={{ color: 'var(--color-ink-muted)', fontSize: '11px' }}>—</span>
+                      <span style={{ color: 'var(--color-ink-muted)', fontSize: '11.5px' }}>—</span>
                     )}
                   </td>
-                  <td
-                    style={{
-                      textAlign: 'right',
-                      position: 'sticky',
-                      right: 0,
-                      background: 'var(--bg-surface, var(--color-surface))',
-                      zIndex: 2,
-                      boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
-                    }}
-                  >
-                    <Badge variant={statusLower === 'executed' ? 'profit' : statusLower === 'pending' ? 'warn' : 'loss'}>
-                      {s.status}
-                    </Badge>
+                  <td style={{ textAlign: 'right' }}>
+                    <span className={signalStatusPillClass(s.status)}>
+                      {(s.status || 'UNKNOWN').toUpperCase()}
+                    </span>
                   </td>
                 </tr>
               );
@@ -226,54 +174,35 @@ export const Mt5SignalsHistoryCard: React.FC<Mt5SignalsHistoryCardProps> = ({
     </div>
 
     {expiredSignals.length > 0 && (
-      <div
-        style={{
-          margin: '12px',
-          border: '1px dashed var(--color-rule)',
-          borderRadius: 'var(--radius-sm)',
-          padding: '8px 12px',
-          background: 'repeating-linear-gradient(45deg, var(--color-loss-dim) 0px, var(--color-loss-dim) 4px, transparent 4px, transparent 8px)',
-        }}
-      >
+      <div style={{ padding: '10px 16px', borderTop: '1px solid var(--color-rule-soft)', background: 'var(--color-well)' }}>
         <details>
-          <summary
-            style={{
-              cursor: 'pointer',
-              fontFamily: 'var(--font-precision)',
-              fontSize: '11px',
-              fontWeight: 800,
-              color: 'var(--color-ink-muted)',
-              letterSpacing: '0.04em',
-            }}
-          >
-            [ ⚠ EXPIRED / STALE SIGNALS ({expiredSignals.length}) ▸ ]
+          <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 600, color: 'var(--color-ink-muted)' }}>
+            Expired / Stale Signals ({expiredSignals.length})
           </summary>
           <div style={{ marginTop: '8px', overflowX: 'auto' }}>
-            <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', opacity: 0.85 }}>
+            <table className="ws-clean-table" style={{ fontSize: '11.5px' }}>
               <thead>
                 <tr>
-                  <th scope="col">Signal ID</th>
-                  <th scope="col">Symbol / Action</th>
-                  <th scope="col">Created</th>
-                  <th scope="col">Error / Reason</th>
-                  <th scope="col" style={{ textAlign: 'right' }}>
-                    Status
-                  </th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Signal ID</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Symbol / Action</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Created</th>
+                  <th scope="col" style={{ textAlign: 'left' }}>Error / Reason</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {expiredSignals.map((s) => (
                   <tr key={s.id}>
-                    <td style={{ color: 'var(--color-ink-muted)' }}>#{s.id}</td>
-                    <td>
+                    <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>#{s.id}</td>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>
                       {s.symbol} {s.action?.toUpperCase()}
                     </td>
-                    <td title={fmt.localTooltip(s.created_at)} style={{ whiteSpace: 'nowrap' }}>
+                    <td className="tabular-nums" title={fmt.localTooltip(s.created_at)} style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
                       {fmt.utc(s.created_at)}
                     </td>
                     <td style={{ color: 'var(--color-loss)' }}>{s.error_message || 'TTL Expired without broker fill'}</td>
                     <td style={{ textAlign: 'right' }}>
-                      <Badge variant="loss">{s.status || 'EXPIRED'}</Badge>
+                      <span className="ws-pill ws-pill--loss">{(s.status || 'EXPIRED').toUpperCase()}</span>
                     </td>
                   </tr>
                 ))}
@@ -283,5 +212,5 @@ export const Mt5SignalsHistoryCard: React.FC<Mt5SignalsHistoryCardProps> = ({
         </details>
       </div>
     )}
-  </Card>
+  </div>
 );

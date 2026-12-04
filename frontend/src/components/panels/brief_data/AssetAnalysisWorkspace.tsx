@@ -8,9 +8,12 @@ import { TechnicalSmcCard } from '../market_data/TechnicalSmcCard';
 
 const ASSET_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'XTIUSD', 'XBRUSD'];
 
+type AssetSubTab = 'dispatches' | 'technical' | 'debates';
+
 export const AssetAnalysisWorkspace: React.FC = () => {
   const { selectedSymbol: storeSymbol, setSelectedSymbol } = useDashboardStore();
   const activeSymbol = storeSymbol || 'EURUSD';
+  const [subTab, setSubTab] = useState<AssetSubTab>('dispatches');
   const [indicators, setIndicators] = useState<Record<string, unknown> | null>(null);
   const [structure, setStructure] = useState<MarketStructureResponse | null>(null);
   const [techLoading, setTechLoading] = useState(false);
@@ -34,26 +37,30 @@ export const AssetAnalysisWorkspace: React.FC = () => {
   }, [activeSymbol, loadTechnical]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <div
-        className="liquid-glass-panel swiss-crosshair"
-        style={{
-          padding: '14px 18px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '12px',
-        }}
-      >
-        <div>
-          <div className="editorial-kicker">II. ASSET CONVICTION &amp; SMC TECHNICAL SURVEILLANCE</div>
-          <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '22px', fontWeight: 400, margin: '2px 0 0 0', color: 'var(--color-ink)' }}>
-            Per-Asset Analysis, Dialectics &amp; Market Structure
-          </h2>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="ws-toolbar">
+        <div className="ws-seg-group" role="tablist" aria-label="Asset analysis sections">
+          {(
+            [
+              ['dispatches', 'Dispatches'],
+              ['technical', 'Technical & SMC'],
+              ['debates', 'Debate Broadsheet'],
+            ] as Array<[AssetSubTab, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={subTab === key}
+              className={`ws-seg-btn ${subTab === key ? 'ws-seg-btn--active' : ''}`}
+              onClick={() => setSubTab(key)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <div className="ws-toolbar-group">
           {ASSET_SYMBOLS.map((sym) => {
             const selected = sym === activeSymbol;
             return (
@@ -61,12 +68,8 @@ export const AssetAnalysisWorkspace: React.FC = () => {
                 key={sym}
                 type="button"
                 onClick={() => setSelectedSymbol(sym)}
-                className="editorial-btn"
-                style={{
-                  background: selected ? 'var(--color-ink)' : 'var(--color-paper-raised)',
-                  color: selected ? 'var(--color-surface)' : 'var(--color-ink)',
-                  borderColor: selected ? 'var(--color-ink)' : 'var(--color-rule)',
-                }}
+                className={`ws-chip ${selected ? 'ws-chip--active' : ''}`}
+                style={{ fontFamily: 'var(--font-mono)' }}
               >
                 {sym}
               </button>
@@ -75,14 +78,18 @@ export const AssetAnalysisWorkspace: React.FC = () => {
         </div>
       </div>
 
-      <AnalysisGrid />
-      <TechnicalSmcCard
-        selectedSymbol={activeSymbol}
-        techLoading={techLoading}
-        indicators={indicators}
-        structure={structure}
-      />
-      <DebateOutcomesPanel />
+      {subTab === 'dispatches' && <AnalysisGrid />}
+
+      {subTab === 'technical' && (
+        <TechnicalSmcCard
+          selectedSymbol={activeSymbol}
+          techLoading={techLoading}
+          indicators={indicators}
+          structure={structure}
+        />
+      )}
+
+      {subTab === 'debates' && <DebateOutcomesPanel />}
     </div>
   );
 };

@@ -1,7 +1,5 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
-import { SlidersHorizontal, Zap } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
 import type { TradeTriggerItem } from '../../../types/openapi';
 import { fmt } from '../../../lib/formatters';
 import { parseTriggerCondition } from './signalConditionParser';
@@ -16,6 +14,13 @@ interface ConditionalTriggersCardProps {
   onOpenDossier: (target: { id?: number | string; symbol?: string; ticket?: number }) => void;
 }
 
+function triggerStatusPillClass(status?: string | null): string {
+  const lower = (status || '').toLowerCase();
+  if (lower === 'fired') return 'ws-pill ws-pill--gain';
+  if (lower === 'pending') return 'ws-pill ws-pill--warn';
+  return 'ws-pill';
+}
+
 export const ConditionalTriggersCard: React.FC<ConditionalTriggersCardProps> = ({
   filteredTriggers,
   triggerStatusFilter,
@@ -25,262 +30,125 @@ export const ConditionalTriggersCard: React.FC<ConditionalTriggersCardProps> = (
   onConfirmApprove,
   onOpenDossier,
 }) => (
-  <Card
-    className="ledger-card"
-    header={
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Zap size={16} color="var(--color-brass)" />
-          <span style={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '12px' }}>
-            Conditional Trade Triggers
-          </span>
-          <Badge variant="neutral">{filteredTriggers.length} items</Badge>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <SlidersHorizontal size={13} color="var(--color-ink-muted)" />
-          <select
-            value={triggerStatusFilter}
-            onChange={(e) => onFilterChange(e.target.value)}
-            style={{
-              background: 'var(--color-surface)',
-              color: 'var(--color-ink)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 'var(--radius-sm)',
-              height: '26px',
-              boxSizing: 'border-box',
-              padding: '0 8px',
-              fontSize: '11px',
-              outline: 'none',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-precision)',
-              display: 'inline-flex',
-              alignItems: 'center',
-            }}
-          >
-            <option value="all">All Triggers</option>
-            <option value="pending">Pending Only</option>
-            <option value="fired">Fired Only</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </div>
+  <div className="ws-surface">
+    <div className="ws-section-head">
+      <div className="ws-section-title">
+        <span>Conditional Trade Triggers</span>
+        <span className="ws-pill tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+          {filteredTriggers.length}
+        </span>
       </div>
-    }
-  >
+
+      <div className="ws-toolbar-group">
+        <SlidersHorizontal size={13} color="var(--color-ink-muted)" />
+        <select
+          aria-label="Filter triggers by status"
+          className="ws-select"
+          value={triggerStatusFilter}
+          onChange={(e) => onFilterChange(e.target.value)}
+        >
+          <option value="all">All Triggers</option>
+          <option value="pending">Pending Only</option>
+          <option value="fired">Fired Only</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+    </div>
+
     {approveMsg && (
-      <div
-        style={{
-          padding: '8px 14px',
-          background: 'var(--color-paper)',
-          borderBottom: '1px solid var(--color-rule)',
-          fontSize: '11px',
-          color: 'var(--color-ink)',
-          fontFamily: 'var(--font-precision)',
-        }}
-      >
-        ℹ {approveMsg}
+      <div style={{ padding: '8px 16px', background: 'var(--color-well)', borderBottom: '1px solid var(--color-rule-soft)', fontSize: '12px', color: 'var(--color-ink)' }}>
+        {approveMsg}
       </div>
     )}
+
     <div style={{ overflowX: 'auto' }}>
-      <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+      <table className="ws-clean-table">
         <thead>
           <tr>
-            <th scope="col">ID / Type</th>
-            <th scope="col">Analysis ID</th>
-            <th scope="col">Condition Summary</th>
-            <th scope="col">Created / Age</th>
-            <th scope="col">Fired At</th>
-            <th
-              scope="col"
-              style={{
-                textAlign: 'right',
-                position: 'sticky',
-                right: 0,
-                background: 'var(--bg-surface, var(--color-surface))',
-                zIndex: 2,
-                boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
-              }}
-            >
-              Status
-            </th>
+            <th scope="col" style={{ textAlign: 'left' }}>ID / Type</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Analysis</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Condition Summary</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Created / Age</th>
+            <th scope="col" style={{ textAlign: 'left' }}>Fired At</th>
+            <th scope="col" style={{ textAlign: 'right' }}>Status</th>
           </tr>
         </thead>
         <tbody>
           {filteredTriggers.length > 0 ? (
             filteredTriggers.map((t) => {
               const condSummary = parseTriggerCondition(t.trigger_type, t.condition);
-              const statusLower = t.status?.toLowerCase();
-              const isPending = statusLower === 'pending';
+              const isPending = t.status?.toLowerCase() === 'pending';
               const analysisId = t.asset_analysis_id;
 
               return (
                 <tr key={t.id}>
                   <td>
-                    <div style={{ fontWeight: 600, color: 'var(--color-ink)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      {isPending && (
-                        <span
-                          style={{
-                            width: '6px',
-                            height: '6px',
-                            borderRadius: '1px',
-                            background: 'var(--color-warning)',
-                            display: 'inline-block',
-                          }}
-                        />
-                      )}
-                      #{t.id} • {t.trigger_type}
+                    <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-ink)' }}>
+                      #{t.id}
                     </div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{t.trigger_type}</div>
                   </td>
-                  <td style={{ color: 'var(--color-ink-muted)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span>{analysisId ? `#${analysisId}` : '—'}</span>
-                      {analysisId ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenDossier({ id: analysisId })}
-                          style={{
-                            padding: '2px 8px',
-                            minHeight: '24px',
-                            fontSize: '11px',
-                            fontFamily: 'var(--font-precision)',
-                            fontWeight: 'bold',
-                            background: 'var(--color-info-dim)',
-                            color: 'var(--color-win-blue)',
-                            border: '1px solid var(--color-win-blue)',
-                            borderRadius: '2px',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                          }}
-                          title="Inspect Decision Dossier"
-                        >
-                          DOSSIER
-                        </button>
-                      ) : null}
-                    </div>
+                  <td>
+                    {analysisId ? (
+                      <button
+                        type="button"
+                        className="ws-btn-subtle tabular-nums"
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                        onClick={() => onOpenDossier({ id: analysisId })}
+                        title="Inspect Decision Dossier"
+                      >
+                        #{analysisId}
+                      </button>
+                    ) : (
+                      <span style={{ color: 'var(--color-ink-muted)' }}>—</span>
+                    )}
                   </td>
                   <td style={{ maxWidth: '420px', minWidth: '240px' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', cursor: 'help' }} title={condSummary.rawJson}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }} title={condSummary.rawJson}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                         {condSummary.symbol && (
-                          <span
-                            style={{
-                              fontSize: '11px',
-                              fontFamily: 'var(--font-precision)',
-                              fontWeight: 'bold',
-                              padding: '1px 5px',
-                              borderRadius: '2px',
-                              background: 'var(--color-paper-raised)',
-                              color: 'var(--color-ink)',
-                              border: '1px solid var(--color-rule)',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {condSummary.symbol}
-                          </span>
+                          <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}>{condSummary.symbol}</strong>
                         )}
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            fontFamily: 'var(--font-precision)',
-                            fontWeight: 'bold',
-                            letterSpacing: '0.04em',
-                            textTransform: 'uppercase',
-                            padding: '1px 5px',
-                            borderRadius: '2px',
-                            background: condSummary.badgeBg,
-                            color: condSummary.badgeColor,
-                            border: `1px solid ${condSummary.badgeBorder}`,
-                            whiteSpace: 'nowrap',
-                            lineHeight: '1.2',
-                          }}
-                        >
-                          {condSummary.badgeLabel}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            color: 'var(--color-ink)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {condSummary.headline}
-                        </span>
+                        <span className="ws-pill ws-pill--info">{condSummary.badgeLabel}</span>
+                        <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--color-ink)' }}>{condSummary.headline}</span>
                       </div>
 
                       {condSummary.subDetail && (
-                        <div
-                          style={{
-                            fontSize: '11px',
-                            color: 'var(--color-ink-muted)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{condSummary.subDetail}</span>
+                        <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span>{condSummary.subDetail}</span>
                           {condSummary.fireAtFormatted && (
-                            <span style={{ color: 'var(--color-warning)', fontWeight: 500, flexShrink: 0 }}>
-                              • Fires: {condSummary.fireAtFormatted}
+                            <span style={{ color: 'var(--color-warn)', fontWeight: 500 }}>
+                              · Fires {condSummary.fireAtFormatted}
                             </span>
                           )}
                         </div>
                       )}
                     </div>
                   </td>
-                  <td style={{ color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', whiteSpace: 'nowrap' }}>
                     <div title={fmt.localTooltip(t.created_at)}>{fmt.utc(t.created_at)}</div>
-                    <div
-                      style={{ fontSize: '11px', color: isPending ? 'var(--color-warning)' : 'var(--color-ink-muted)', marginTop: '2px' }}
-                      title={fmt.localTooltip(t.created_at)}
-                    >
+                    <div style={{ color: isPending ? 'var(--color-warn)' : 'var(--color-ink-muted)', marginTop: '2px' }}>
                       {fmt.relativeTime(t.created_at)}
                     </div>
                   </td>
-                  <td style={{ color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                  <td className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', whiteSpace: 'nowrap' }}>
                     <span title={fmt.localTooltip(t.fired_at)}>{fmt.utc(t.fired_at)}</span>
                   </td>
-                  <td
-                    style={{
-                      textAlign: 'right',
-                      position: 'sticky',
-                      right: 0,
-                      background: 'var(--bg-surface, var(--color-surface))',
-                      zIndex: 2,
-                      boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
-                    }}
-                  >
+                  <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' }}>
-                      <Badge variant={statusLower === 'fired' ? 'profit' : statusLower === 'pending' ? 'warn' : 'neutral'}>
-                        {t.status}
-                      </Badge>
+                      <span className={triggerStatusPillClass(t.status)}>
+                        {(t.status || 'UNKNOWN').toUpperCase()}
+                      </span>
                       {isPending && (
                         <button
                           type="button"
                           disabled={approvingId === t.id}
                           onClick={() => onConfirmApprove(t.id)}
-                          style={{
-                            padding: '2px 8px',
-                            minHeight: '24px',
-                            fontSize: '11px',
-                            fontFamily: 'var(--font-precision)',
-                            fontWeight: 'bold',
-                            background: 'var(--color-profit-dim)',
-                            color: 'var(--color-ledger-green)',
-                            border: '1px solid var(--color-ledger-green)',
-                            borderRadius: '2px',
-                            cursor: approvingId === t.id ? 'wait' : 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                          }}
+                          className="ws-btn-subtle"
+                          style={{ color: 'var(--color-gain)', borderColor: 'var(--color-gain-border)' }}
                           title="Approve this pending trigger for execution in MT5"
                         >
-                          {approvingId === t.id ? '...' : 'APPROVE'}
+                          {approvingId === t.id ? '...' : 'Approve'}
                         </button>
                       )}
                     </div>
@@ -298,5 +166,5 @@ export const ConditionalTriggersCard: React.FC<ConditionalTriggersCardProps> = (
         </tbody>
       </table>
     </div>
-  </Card>
+  </div>
 );

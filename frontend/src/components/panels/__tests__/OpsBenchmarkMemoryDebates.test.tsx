@@ -380,13 +380,13 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
       vi.spyOn(api, 'debateOutcomes').mockRejectedValueOnce(new Error('debate offline'));
 
       render(<DebateOutcomesPanel />);
-      expect(await screen.findByText('Bull vs. Bear Dialectic Broadsheet')).toBeInTheDocument();
+      expect(await screen.findByText('Bull vs. Bear Dialectic Adjudication')).toBeInTheDocument();
       expect(consoleSpy).toHaveBeenCalled();
       expect(screen.getByText('No dialectic debate outcomes found matching filter.')).toBeInTheDocument();
 
       // Refresh returning undefined items
       vi.spyOn(api, 'debateOutcomes').mockResolvedValueOnce({});
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Debates' }));
       await waitFor(() => expect(screen.getByText('0.0%')).toBeInTheDocument());
     });
 
@@ -407,7 +407,27 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
           debate_reason: 'High conviction confluence',
           rationale: 'Phase 1: Macro alignment\nPhase 2: Execution trigger',
           specialist_adjudication: {
-            macro_view: { stance: 'bullish', check: 'fail' },
+            macro_view: {
+              stance: 'bullish',
+              check: 'fail',
+              vix_spot: 18.459999084472656,
+              cycle_count: 5,
+              spread: 0.00018,
+              empty_val: null,
+              bad_num: Number.NaN,
+              tags: ['TW_CREDIT_STABLE', 'TW_VOL_CONTANGO'],
+              empty_tags: [],
+              flag_yes: true,
+              flag_no: false,
+              summary_prose: 'This is a long narrative summary paragraph that must not be title-cased or truncated weirdly.',
+            },
+            specialists: {
+              specialist_technical: { stance: 'SUPPORT', summary: 'Overbought RSI2 confirms sweep sell' },
+              specialist_sentiment: { stance: 'NEUTRAL' },
+              specialist_macro: { rationale: 'Contracting liquidity headwind' },
+              specialist_extra: { score: 8, tier: 'HIGH' },
+              specialist_empty: { nested: {} },
+            },
             gate_ok: true,
             blocked: false,
             reviewed_at: '2026-11-24T01:00:00Z',
@@ -421,7 +441,7 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
           confidence: 75,
           confluence_score: 7.0,
           risk_multiplier: null,
-          execution_status: null,
+          execution_status: 'REJECTED',
           generated_at: null,
           debate_bull_thesis: null,
           debate_bear_dissent: null,
@@ -437,7 +457,7 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
           confidence: null,
           confluence_score: null,
           risk_multiplier: null,
-          execution_status: null,
+          execution_status: 'PENDING',
           generated_at: null,
           debate_verdict: null,
           debate_reason: 'Identical rationale',
@@ -488,47 +508,49 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
       render(<DebateOutcomesPanel />);
 
       expect(await screen.findByText('EURUSD')).toBeInTheDocument();
-      // First item auto-expanded
-      expect(screen.getByText(/CHIEF RISK JUDGE VERDICT — APPROVE LONG/)).toBeInTheDocument();
-      expect(screen.getByText('DETAILED SYNTHESIS & REGIME AUDIT')).toBeInTheDocument();
-      expect(screen.getByText(/SPECIALIST DIALECTIC ADJUDICATION MATRIX/)).toBeInTheDocument();
+      // First item auto-expanded — verifies nested specialist unpacking (no "Object Object")
+      expect(screen.getByText(/Chief Risk Judge · APPROVE LONG/i)).toBeInTheDocument();
+      expect(screen.getByText('Detailed Synthesis & Regime Audit')).toBeInTheDocument();
+      expect(screen.getByText(/Specialist Adjudication Matrix/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Object Object/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/SUPPORT — Overbought RSI2 confirms sweep sell/)).toBeInTheDocument();
 
       // Collapse item 1 via click
       const cardButtons = screen.getAllByRole('button');
       const card1 = cardButtons.find((el) => el.textContent?.includes('EURUSD'))!;
       fireEvent.click(card1);
-      expect(screen.queryByText('RECORD #1')).not.toBeInTheDocument();
+      expect(screen.queryByText('Record #1')).not.toBeInTheDocument();
 
       // Refresh while collapsed -> resolves -> re-expands items[0].id
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
-      expect(screen.getByText('SYNCING...')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Debates' }));
+      expect(screen.getByRole('button', { name: 'Refresh Debates' })).toBeDisabled();
       await act(async () => {
         deferredRefresh.resolve({ items });
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(screen.getByText('RECORD #1')).toBeInTheDocument();
+      expect(screen.getByText('Record #1')).toBeInTheDocument();
 
       // Keyboard navigation on card 2 (Tab ignored, Enter expands, Space collapses)
       const card2 = screen.getAllByRole('button').find((el) => el.textContent?.includes('XAUUSD'))!;
       fireEvent.keyDown(card2, { key: 'Tab' });
-      expect(screen.queryByText('RECORD #2')).not.toBeInTheDocument();
+      expect(screen.queryByText('Record #2')).not.toBeInTheDocument();
       fireEvent.keyDown(card2, { key: 'Enter' });
-      expect(screen.getByText('RECORD #2')).toBeInTheDocument();
+      expect(screen.getByText('Record #2')).toBeInTheDocument();
       expect(screen.getByText('Plain string adjudication verdict')).toBeInTheDocument();
-      expect(screen.getByText(/CHIEF RISK JUDGE VERDICT — SELL/)).toBeInTheDocument();
+      expect(screen.getByText(/Chief Risk Judge · SELL/i)).toBeInTheDocument();
       fireEvent.keyDown(card2, { key: ' ' });
-      expect(screen.queryByText('RECORD #2')).not.toBeInTheDocument();
+      expect(screen.queryByText('Record #2')).not.toBeInTheDocument();
 
-      // Expand card 3 (identical rationale/debate_reason -> no detailed synthesis) and card 4 (no verdict -> ADJUDICATED)
+      // Expand card 3 (identical rationale/debate_reason -> no detailed synthesis) and card 4 (no verdict -> HOLD)
       const card3 = screen.getAllByRole('button').find((el) => el.textContent?.includes('GBPUSD'))!;
       fireEvent.click(card3);
-      expect(screen.getByText('RECORD #3')).toBeInTheDocument();
-      expect(screen.queryByText('DETAILED SYNTHESIS & REGIME AUDIT')).not.toBeInTheDocument();
+      expect(screen.getByText('Record #3')).toBeInTheDocument();
+      expect(screen.queryByText('Detailed Synthesis & Regime Audit')).not.toBeInTheDocument();
 
       const card4 = screen.getAllByRole('button').find((el) => el.textContent?.includes('HOLD') && !el.textContent?.includes('GBPUSD'))!;
       fireEvent.click(card4);
-      expect(screen.getByText(/CHIEF RISK JUDGE VERDICT — HOLD/)).toBeInTheDocument();
+      expect(screen.getByText(/Chief Risk Judge · HOLD/i)).toBeInTheDocument();
 
       // Symbol filter: match XAUUSD, then no match
       const filterInput = screen.getByPlaceholderText('Filter instrument...');
@@ -541,11 +563,11 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
 
       // Refresh while expanded -> keeps expandedId and tests < 70% then >= 70% conviction color
       fireEvent.change(filterInput, { target: { value: '' } });
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Debates' }));
       await waitFor(() => expect(outcomesSpy).toHaveBeenCalledTimes(3));
       expect(screen.getByText('40.0%')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Debates' }));
       await waitFor(() => expect(outcomesSpy).toHaveBeenCalledTimes(4));
       expect(screen.getByText('90.0%')).toBeInTheDocument();
     }, 20_000);

@@ -1,5 +1,4 @@
 import React from 'react';
-import { assessmentColor } from '../../../lib/formatters';
 import { cleanDisplayText } from '../../../lib/editorialFormatters';
 import type { BriefItem } from '../../../types/openapi';
 
@@ -7,6 +6,24 @@ type UnknownRecord = Record<string, unknown>;
 
 const asRecord = (val: unknown): UnknownRecord | null =>
   val && typeof val === 'object' && !Array.isArray(val) ? (val as UnknownRecord) : null;
+
+function formatVixSpot(raw: unknown): string {
+  const num = Number(raw);
+  return Number.isFinite(num) ? num.toFixed(2) : String(raw);
+}
+
+function regimePillClass(regime: string): string {
+  if (regime === 'RISK_ON') return 'ws-pill ws-pill--gain';
+  if (regime === 'RISK_OFF') return 'ws-pill ws-pill--loss';
+  return 'ws-pill ws-pill--warn';
+}
+
+function biasPillClass(bias: string): string {
+  const lower = bias.toLowerCase();
+  if (lower.includes('bull')) return 'ws-pill ws-pill--gain';
+  if (lower.includes('bear')) return 'ws-pill ws-pill--loss';
+  return 'ws-pill';
+}
 
 export const CouncilPillarsAndTimesFM: React.FC<{ structured: UnknownRecord }> = ({ structured }) => {
   const pillars = asRecord(structured.council_macro_pillars);
@@ -16,9 +33,12 @@ export const CouncilPillarsAndTimesFM: React.FC<{ structured: UnknownRecord }> =
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {pillars && Object.keys(pillars).length > 0 && (
-        <div>
-          <div className="section-kicker" style={{ marginBottom: '10px' }}>5-PILLAR COUNCIL MACRO REGIME</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '10px' }}>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">5-Pillar Council Macro Regime</span>
+            <span className="ws-section-sub">Tailwind vs risk scores</span>
+          </div>
+          <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '10px' }}>
             {Object.entries(pillars).map(([assetClass, rawPillar]) => {
               const p = asRecord(rawPillar);
               if (!p) return null;
@@ -27,25 +47,19 @@ export const CouncilPillarsAndTimesFM: React.FC<{ structured: UnknownRecord }> =
               const rkScore = Number(p.macro_risk_score ?? 0);
               const twTags = Array.isArray(p.allowed_tw_tags) ? p.allowed_tw_tags.map(String) : [];
               const rkTags = Array.isArray(p.allowed_rk_tags) ? p.allowed_rk_tags.map(String) : [];
-              const badgeColor =
-                regime === 'RISK_ON'
-                  ? 'var(--color-text-profit)'
-                  : regime === 'RISK_OFF'
-                    ? 'var(--color-text-loss)'
-                    : 'var(--color-text-warn)';
               return (
-                <div key={assetClass} style={{ border: '1px solid var(--color-rule)', padding: '12px', background: 'var(--color-canvas)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-body-sm)' }}>{assetClass}</strong>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', fontWeight: 700, color: badgeColor }}>{regime}</span>
+                <div key={assetClass} className="ws-mini-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '6px' }}>
+                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '12.5px' }}>{cleanDisplayText(assetClass)}</strong>
+                    <span className={regimePillClass(regime)}>{cleanDisplayText(regime)}</span>
                   </div>
-                  <div style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginBottom: '6px' }}>
-                    TW={twScore} | RK={rkScore}
-                    {p.vix_spot != null ? ` | VIX=${String(p.vix_spot)}` : ''}
+                  <div className="tabular-nums" style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginBottom: '6px' }}>
+                    TW {twScore} · RK {rkScore}
+                    {p.vix_spot != null ? ` · VIX ${formatVixSpot(p.vix_spot)}` : ''}
                   </div>
                   {(twTags.length > 0 || rkTags.length > 0) && (
-                    <div style={{ fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)', lineHeight: 1.4 }}>
-                      {[...twTags, ...rkTags].slice(0, 3).join(', ')}
+                    <div style={{ fontSize: '11.5px', color: 'var(--color-ink-soft)', lineHeight: 1.45 }}>
+                      {[...twTags, ...rkTags].slice(0, 3).map(cleanDisplayText).join(', ')}
                     </div>
                   )}
                 </div>
@@ -56,9 +70,11 @@ export const CouncilPillarsAndTimesFM: React.FC<{ structured: UnknownRecord }> =
       )}
 
       {timesfm && Object.keys(timesfm).length > 0 && (
-        <div>
-          <div className="section-kicker" style={{ marginBottom: '10px' }}>TIMESFM 3.0 NEURAL H1 VOLATILITY &amp; QUANTILE SKEW</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: '10px' }}>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">TimesFM 3.0 Neural H1 Volatility &amp; Quantile Skew</span>
+          </div>
+          <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: '10px' }}>
             {Object.entries(timesfm).map(([sym, rawEntry]) => {
               const entry = asRecord(rawEntry);
               if (!entry) return null;
@@ -67,20 +83,20 @@ export const CouncilPillarsAndTimesFM: React.FC<{ structured: UnknownRecord }> =
               const expRange = typeof entry.expected_range === 'number' ? entry.expected_range : null;
               const skewColor =
                 skew != null && skew > 0.1
-                  ? 'var(--color-text-profit)'
+                  ? 'var(--color-gain)'
                   : skew != null && skew < -0.1
-                    ? 'var(--color-text-loss)'
+                    ? 'var(--color-loss)'
                     : 'var(--color-ink)';
               return (
-                <div key={sym} style={{ border: '1px solid var(--color-rule)', padding: '10px 12px', background: 'var(--color-canvas)' }}>
+                <div key={sym} className="ws-mini-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-body-sm)' }}>{sym}</strong>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: skewColor }}>
-                      Skew: {skew != null ? skew.toFixed(3) : 'N/A'}
+                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '12.5px' }}>{sym}</strong>
+                    <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', fontWeight: 600, color: skewColor }}>
+                      Skew {skew != null ? skew.toFixed(3) : 'N/A'}
                     </span>
                   </div>
-                  <div style={{ fontSize: 'var(--text-caption)', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
-                    Range: {expRange != null ? expRange.toFixed(2) : 'N/A'} | VolExp: {volExp != null ? `${volExp.toFixed(2)}x` : 'N/A'}
+                  <div className="tabular-nums" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                    Range {expRange != null ? expRange.toFixed(2) : 'N/A'} · VolExp {volExp != null ? `${volExp.toFixed(2)}x` : 'N/A'}
                   </div>
                 </div>
               );
@@ -104,9 +120,9 @@ export const BriefDriversAndCounterThesis: React.FC<{ structured: UnknownRecord;
       {(keyDrivers.length > 0 || pricedIn || counterThesis) && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
           {keyDrivers.length > 0 && (
-            <div style={{ border: '1px solid var(--color-rule)', padding: '14px', background: 'var(--color-paper-raised)' }}>
-              <div className="section-kicker" style={{ marginBottom: '8px' }}>KEY MACRO DRIVERS</div>
-              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: 'var(--text-body-sm)', lineHeight: 1.55 }}>
+            <div className="ws-surface ws-section-body">
+              <div className="ws-section-title" style={{ marginBottom: '8px' }}>Key Macro Drivers</div>
+              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12.5px', lineHeight: 1.6, color: 'var(--color-ink-secondary)' }}>
                 {keyDrivers.map((drv, idx) => {
                   const rec = asRecord(drv);
                   const label = rec ? String(rec.title ?? rec.driver ?? rec.summary ?? JSON.stringify(rec)) : String(drv);
@@ -117,45 +133,54 @@ export const BriefDriversAndCounterThesis: React.FC<{ structured: UnknownRecord;
           )}
 
           {pricedIn && (
-            <div style={{ border: '1px solid var(--color-rule)', padding: '14px', background: 'var(--color-paper-raised)' }}>
-              <div className="section-kicker" style={{ marginBottom: '8px' }}>PRICED-IN ASSESSMENT</div>
-              <div style={{ fontSize: 'var(--text-body-sm)', lineHeight: 1.55 }}>
+            <div className="ws-surface ws-section-body">
+              <div className="ws-section-title" style={{ marginBottom: '8px' }}>Priced-In Assessment</div>
+              <div style={{ fontSize: '12.5px', lineHeight: 1.6, color: 'var(--color-ink-secondary)' }}>
                 {pricedIn.dominant_driver != null && (
-                  <p style={{ margin: '0 0 6px 0' }}>
-                    <strong>Driver:</strong> {cleanDisplayText(String(pricedIn.dominant_driver))}
+                  <p style={{ margin: '0 0 8px 0' }}>
+                    <strong style={{ color: 'var(--color-ink)' }}>Driver:</strong> {cleanDisplayText(String(pricedIn.dominant_driver))}
                   </p>
                 )}
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)' }}>
-                  Score: {pricedIn.priced_in_score != null ? `${String(pricedIn.priced_in_score)}/10` : 'N/A'} | Sell-the-News Risk:{' '}
-                  {String(pricedIn.sell_the_news_risk ?? 'N/A').toUpperCase()}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <span className="ws-pill tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                    Score {pricedIn.priced_in_score != null ? `${String(pricedIn.priced_in_score)}/10` : 'N/A'}
+                  </span>
+                  <span className="ws-pill ws-pill--warn">
+                    Sell-the-News: {String(pricedIn.sell_the_news_risk ?? 'N/A').toUpperCase()}
+                  </span>
                 </div>
               </div>
             </div>
           )}
 
           {counterThesis && (
-            <div style={{ border: '1px solid var(--color-rule)', padding: '14px', background: 'var(--color-paper-raised)' }}>
-              <div className="section-kicker" style={{ marginBottom: '8px', color: 'var(--color-text-warn)' }}>STRONGEST COUNTER-THESIS</div>
-              <p style={{ margin: 0, fontSize: 'var(--text-body-sm)', lineHeight: 1.55 }}>{cleanDisplayText(counterThesis)}</p>
+            <div className="ws-surface ws-section-body">
+              <div className="ws-section-title" style={{ marginBottom: '8px', color: 'var(--color-warn)' }}>Strongest Counter-Thesis</div>
+              <p style={{ margin: 0, fontSize: '12.5px', lineHeight: 1.6, color: 'var(--color-ink-secondary)' }}>
+                {cleanDisplayText(counterThesis)}
+              </p>
             </div>
           )}
         </div>
       )}
 
       {risks.length > 0 && (
-        <div>
-          <div className="section-kicker" style={{ marginBottom: '8px' }}>UPCOMING EVENT RISKS</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '8px' }}>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Upcoming Event Risks</span>
+            <span className="ws-section-sub tabular-nums">{risks.length} events</span>
+          </div>
+          <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '8px' }}>
             {risks.map((item, idx) => {
               const r = asRecord(item);
               const title = r ? String(r.event ?? r.title ?? r.name ?? JSON.stringify(r)) : String(item);
               const impact = r?.impact ? String(r.impact).toUpperCase() : null;
               const timing = r?.time ?? r?.date ?? r?.currency ?? null;
               return (
-                <div key={idx} style={{ border: '1px solid var(--color-rule)', padding: '10px 12px', background: 'var(--color-canvas)', fontSize: 'var(--text-xs)' }}>
-                  <div style={{ fontWeight: 600 }}>{cleanDisplayText(title)}</div>
+                <div key={idx} className="ws-mini-card" style={{ fontSize: '12px' }}>
+                  <div style={{ fontWeight: 600, color: 'var(--color-ink)' }}>{cleanDisplayText(title)}</div>
                   {(impact || timing) && (
-                    <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginTop: '4px' }}>
+                    <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px' }}>
                       {[timing ? String(timing) : null, impact].filter(Boolean).join(' · ')}
                     </div>
                   )}
@@ -167,26 +192,26 @@ export const BriefDriversAndCounterThesis: React.FC<{ structured: UnknownRecord;
       )}
 
       {hasDebate && (
-        <div style={{ border: '1px solid var(--color-rule)', padding: '14px', background: 'var(--color-paper-raised)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span className="section-kicker">STAGE 1 MACRO ADVERSARIAL DEBATE</span>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Stage 1 Macro Adversarial Debate</span>
             {brief.debate_winner && (
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-accent)' }}>
-                WINNER: {brief.debate_winner.toUpperCase()}
+              <span className={biasPillClass(brief.debate_winner)}>
+                Winner: {brief.debate_winner.toUpperCase()}
               </span>
             )}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px', fontSize: 'var(--text-body-sm)', lineHeight: 1.5 }}>
+          <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px', fontSize: '12.5px', lineHeight: 1.55 }}>
             {brief.debate_bull_thesis && (
-              <div style={{ borderLeft: '3px solid var(--color-ledger-green)', paddingLeft: '10px' }}>
-                <strong style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-text-profit)', marginBottom: '4px' }}>MACRO BULL</strong>
-                <span>{cleanDisplayText(brief.debate_bull_thesis)}</span>
+              <div style={{ borderLeft: '2px solid var(--color-gain)', paddingLeft: '12px' }}>
+                <strong style={{ display: 'block', fontSize: '11px', color: 'var(--color-gain)', marginBottom: '4px', textTransform: 'uppercase' }}>Macro Bull</strong>
+                <span style={{ color: 'var(--color-ink-secondary)' }}>{cleanDisplayText(brief.debate_bull_thesis)}</span>
               </div>
             )}
             {brief.debate_bear_thesis && (
-              <div style={{ borderLeft: '3px solid var(--color-ledger-red)', paddingLeft: '10px' }}>
-                <strong style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-text-loss)', marginBottom: '4px' }}>MACRO BEAR</strong>
-                <span>{cleanDisplayText(brief.debate_bear_thesis)}</span>
+              <div style={{ borderLeft: '2px solid var(--color-loss)', paddingLeft: '12px' }}>
+                <strong style={{ display: 'block', fontSize: '11px', color: 'var(--color-loss)', marginBottom: '4px', textTransform: 'uppercase' }}>Macro Bear</strong>
+                <span style={{ color: 'var(--color-ink-secondary)' }}>{cleanDisplayText(brief.debate_bear_thesis)}</span>
               </div>
             )}
           </div>
@@ -209,24 +234,31 @@ export const CurrencyAndAssetMatrix: React.FC<{ structured: UnknownRecord }> = (
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {hasCurrency && currencyBias && (
-        <div>
-          <div className="section-kicker" style={{ marginBottom: '12px' }}>CURRENCY BIAS MATRIX</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px' }}>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Currency Bias Matrix</span>
+            <span className="ws-section-sub tabular-nums">{Object.keys(currencyBias).length} currencies</span>
+          </div>
+          <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))', gap: '10px' }}>
             {Object.entries(currencyBias).map(([pair, bias]) => {
               const assessment = String(bias);
               const conf = confidences?.[pair];
               const inv = invalidations?.[pair];
               return (
-                <div key={pair} style={{ border: '1px solid var(--color-rule)', padding: '14px', background: 'var(--color-canvas)' }}>
+                <div key={pair} className="ws-mini-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 'var(--text-body-md)' }}>{pair}</span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', fontWeight: 600, color: assessmentColor(assessment), textTransform: 'uppercase' }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '13px' }}>{pair}</span>
+                    <span className={biasPillClass(assessment)}>
                       {cleanDisplayText(assessment).toUpperCase()}
                     </span>
                   </div>
                   {(conf != null || inv != null) && (
-                    <div style={{ marginTop: '8px', fontSize: 'var(--text-caption)', color: 'var(--color-ink-muted)', lineHeight: 1.45 }}>
-                      {conf != null && <div>Confidence: {(Number(conf) <= 1 ? Number(conf) * 100 : Number(conf)).toFixed(0)}%</div>}
+                    <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--color-ink-muted)', lineHeight: 1.45 }}>
+                      {conf != null && (
+                        <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                          Confidence {(Number(conf) <= 1 ? Number(conf) * 100 : Number(conf)).toFixed(0)}%
+                        </div>
+                      )}
                       {inv != null && <div>Invalidation: {cleanDisplayText(String(inv))}</div>}
                     </div>
                   )}
@@ -238,29 +270,34 @@ export const CurrencyAndAssetMatrix: React.FC<{ structured: UnknownRecord }> = (
       )}
 
       {hasPerAsset && perAssetMatrix && (
-        <div>
-          <div className="section-kicker" style={{ marginBottom: '10px' }}>PER-ASSET INSTITUTIONAL MATRIX</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '10px' }}>
+        <div className="ws-surface">
+          <div className="ws-section-head">
+            <span className="ws-section-title">Per-Asset Institutional Matrix</span>
+            <span className="ws-section-sub tabular-nums">{Object.keys(perAssetMatrix).length} instruments</span>
+          </div>
+          <div className="ws-section-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(245px, 1fr))', gap: '10px' }}>
             {Object.entries(perAssetMatrix).map(([sym, rawCtx]) => {
               const ctx = asRecord(rawCtx);
               if (!ctx) return null;
               const bias = String(ctx.directional_bias ?? ctx.bias ?? 'neutral');
               return (
-                <div key={sym} style={{ border: '1px solid var(--color-rule)', padding: '12px', background: 'var(--color-canvas)', fontSize: 'var(--text-xs)', lineHeight: 1.5 }}>
+                <div key={sym} className="ws-mini-card" style={{ fontSize: '12px', lineHeight: 1.5 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-body-sm)' }}>{sym}</strong>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: assessmentColor(bias), textTransform: 'uppercase' }}>
-                      {bias}
-                    </span>
+                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '12.5px' }}>{sym}</strong>
+                    <span className={biasPillClass(bias)}>{cleanDisplayText(bias).toUpperCase()}</span>
                   </div>
                   {ctx.structural_driver != null && (
-                    <div><strong>Structural:</strong> {cleanDisplayText(String(ctx.structural_driver))}</div>
+                    <div style={{ color: 'var(--color-ink-secondary)' }}>
+                      <strong style={{ color: 'var(--color-ink)' }}>Structural:</strong> {cleanDisplayText(String(ctx.structural_driver))}
+                    </div>
                   )}
                   {ctx.tactical_catalyst != null && (
-                    <div><strong>Tactical:</strong> {cleanDisplayText(String(ctx.tactical_catalyst))}</div>
+                    <div style={{ color: 'var(--color-ink-secondary)' }}>
+                      <strong style={{ color: 'var(--color-ink)' }}>Tactical:</strong> {cleanDisplayText(String(ctx.tactical_catalyst))}
+                    </div>
                   )}
                   {ctx.invalidation_level != null && (
-                    <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginTop: '4px' }}>
+                    <div className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px' }}>
                       Invalidation: {String(ctx.invalidation_level)}
                     </div>
                   )}

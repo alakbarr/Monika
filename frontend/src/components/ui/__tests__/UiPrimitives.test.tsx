@@ -132,14 +132,16 @@ describe('UI primitives comprehensive coverage', () => {
           proposed_tp: 1.096,
           rr_ratio: 2.0,
           extra_meta: { desk: 'FX-G10' },
+          extra_tags: ['SMC', 'OB'],
           extra_note: 'Confirmed in London open',
         }}
       />,
     );
-    expect(screen.getByText(/STRENGTH CONVICTION: 8\/10/)).toBeInTheDocument();
-    expect(screen.getByText('EVIDENCE CITED')).toBeInTheDocument();
-    expect(screen.getByText('KEY PRICE LEVELS')).toBeInTheDocument();
-    expect(screen.getByText('FALSIFICATION TRIGGERS')).toBeInTheDocument();
+    expect(screen.getByText(/Strength: 8\/10/)).toBeInTheDocument();
+    expect(screen.getByText('Evidence Cited')).toBeInTheDocument();
+    expect(screen.getByText('Key Price Levels')).toBeInTheDocument();
+    expect(screen.getByText('Falsification Triggers')).toBeInTheDocument();
+    expect(screen.getByText('Desk: FX-G10')).toBeInTheDocument();
     expect(screen.getByText('Confirmed in London open')).toBeInTheDocument();
 
     render(
@@ -147,13 +149,17 @@ describe('UI primitives comprehensive coverage', () => {
         type="bear"
         content={{
           risk_severity: 7,
+          key_points: ['Liquidity tightening', 'RSI overbought'],
+          symbol: 'EURUSD',
+          side: 'BEAR',
           evidence_cited: [],
           key_levels: [],
           falsification_triggers: [],
         }}
       />,
     );
-    expect(screen.getByText(/RISK SEVERITY: 7\/10/)).toBeInTheDocument();
+    expect(screen.getByText(/Risk Severity: 7\/10/)).toBeInTheDocument();
+    expect(screen.getByText('Liquidity tightening')).toBeInTheDocument();
 
     render(<StructuredThesisView type="bull" content={{ thesis: 'Scoreless narrative object.' }} />);
     expect(screen.getByText('Scoreless narrative object.')).toBeInTheDocument();
