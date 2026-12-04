@@ -207,14 +207,6 @@ export const Header: React.FC<HeaderProps> = ({
                 : 'LIVE MARKET EXECUTION ACTIVE'
             }
           >
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                background: isPaper ? 'var(--color-warn)' : 'var(--color-on-inverted)',
-                display: 'inline-block',
-              }}
-            />
             <span>{isPaper ? '◆ PAPER' : '■ LIVE'}</span>
             {isPaper && (
               <span

@@ -1,6 +1,4 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Card } from '../ui/Card';
-import { TypewriterButton } from '../ui/TypewriterButton';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { api } from '../../lib/api';
 import type {
@@ -11,13 +9,20 @@ import type {
   PlaybookHistoryEntry,
 } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
-import { Search, Lightbulb, RefreshCw, BookOpen } from 'lucide-react';
+import { Search, RefreshCw, X } from 'lucide-react';
 import { MemorySearchResultsView } from './memory/MemorySearchResultsView';
 import { MemoryLessonsView, MemoryPlaybooksView } from './memory/MemoryLessonsAndPlaybooksView';
 import { MemoryReflectionsView } from './memory/MemoryReflectionsView';
 import { AgentMemoriesTab, CoreMemoryLayersTab } from './memory/AgentMemoriesAndCoreLayersView';
 
 type ViewMode = 'all' | 'profitable' | 'losses' | 'whatif' | 'lessons' | 'playbooks' | 'agent_memories' | 'core_layers';
+
+const REFLECTION_MODES: ReadonlyArray<{ id: 'all' | 'profitable' | 'losses' | 'whatif'; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'profitable', label: 'Winners' },
+  { id: 'losses', label: 'Losers' },
+  { id: 'whatif', label: 'What-Ifs' },
+];
 
 export const MemoryBrowserPanel: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('all');
@@ -33,6 +38,10 @@ export const MemoryBrowserPanel: React.FC = () => {
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
   const [rollbackStatus, setRollbackStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pendingRollback, setPendingRollback] = useState<{ symbol: string; hash?: string } | null>(null);
+
+  const isReflectionTab =
+    viewMode === 'all' || viewMode === 'profitable' || viewMode === 'losses' || viewMode === 'whatif';
+  const showContextFilters = viewMode !== 'agent_memories' && viewMode !== 'core_layers';
 
   const fetchMemory = useCallback(async () => {
     if (viewMode === 'agent_memories' || viewMode === 'core_layers') {
@@ -71,7 +80,7 @@ export const MemoryBrowserPanel: React.FC = () => {
   }, [searchQuery, selectedSymbol, viewMode]);
 
   useEffect(() => {
-    fetchMemory();
+    void fetchMemory();
   }, [fetchMemory]);
 
   const openPlaybookHistory = async (symbol: string) => {
@@ -101,7 +110,7 @@ export const MemoryBrowserPanel: React.FC = () => {
       if (res.status === 'success') {
         setRollbackStatus({ type: 'ok', text: res.message || 'Rollback successful!' });
         sounds.playClick('typewriter');
-        fetchMemory();
+        void fetchMemory();
         const updated = await api.playbookHistory(symbol);
         setPlaybookHistoryEntries(updated || []);
       } else {
@@ -115,7 +124,7 @@ export const MemoryBrowserPanel: React.FC = () => {
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     sounds.playClick('typewriter');
-    fetchMemory();
+    void fetchMemory();
   };
 
   const clearSearch = () => {
@@ -125,66 +134,152 @@ export const MemoryBrowserPanel: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontFamily: 'var(--font-precision)' }}>
-      <Card padding="16px 20px" variant="yellow">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-          <div>
-            <span className="editorial-kicker">I. EPISODIC REFLECTION ARCHIVE &amp; PLAYBOOK GOVERNANCE</span>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-title-lg)', fontWeight: 400, color: 'var(--color-ink)', letterSpacing: '-0.02em', margin: '2px 0 0 0' }}>
-              Autonomous Memory Vault &amp; Empirical Playbooks
-            </h2>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontFamily: 'var(--font-sans)' }}>
+      {/* Slim 1-Row Primary Navigation + Contextual Filters */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="ws-seg-group" role="group" aria-label="Memory section">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('all');
+                clearSearch();
+              }}
+              className={`ws-seg-btn${isReflectionTab && !searchResults ? ' ws-seg-btn--active' : ''}`}
+            >
+              Reflections
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('lessons');
+                clearSearch();
+              }}
+              className={`ws-seg-btn${viewMode === 'lessons' ? ' ws-seg-btn--active' : ''}`}
+            >
+              Lessons
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('playbooks');
+                clearSearch();
+              }}
+              className={`ws-seg-btn${viewMode === 'playbooks' ? ' ws-seg-btn--active' : ''}`}
+            >
+              Playbooks
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('agent_memories');
+                clearSearch();
+              }}
+              className={`ws-seg-btn${viewMode === 'agent_memories' ? ' ws-seg-btn--active' : ''}`}
+            >
+              Agents
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('core_layers');
+                clearSearch();
+              }}
+              className={`ws-seg-btn${viewMode === 'core_layers' ? ' ws-seg-btn--active' : ''}`}
+            >
+              Core
+            </button>
           </div>
-          <TypewriterButton size="sm" onClick={fetchMemory} disabled={loading} title="Refresh memory records">
-            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> REFRESH
-          </TypewriterButton>
+
+          {isReflectionTab && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+              {REFLECTION_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setViewMode(m.id);
+                    clearSearch();
+                  }}
+                  className={`ws-chip${viewMode === m.id && !searchResults ? ' ws-chip--active' : ''}`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--color-rule)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <TypewriterButton size="sm" variant={viewMode === 'all' && !searchResults ? 'primary' : 'secondary'} onClick={() => { setViewMode('all'); clearSearch(); }}>ALL REFLECTIONS</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'profitable' ? 'primary' : 'secondary'} onClick={() => { setViewMode('profitable'); clearSearch(); }}>WINNERS</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'losses' ? 'primary' : 'secondary'} onClick={() => { setViewMode('losses'); clearSearch(); }}>LOSERS &amp; LESSONS</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'whatif' ? 'primary' : 'secondary'} onClick={() => { setViewMode('whatif'); clearSearch(); }}>WHAT-IFS</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'lessons' ? 'primary' : 'secondary'} onClick={() => { setViewMode('lessons'); clearSearch(); }}><Lightbulb size={12} /> CANDIDATE LESSONS</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'playbooks' ? 'primary' : 'secondary'} onClick={() => { setViewMode('playbooks'); clearSearch(); }}><BookOpen size={12} /> PLAYBOOK RULES</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'agent_memories' ? 'primary' : 'secondary'} onClick={() => { setViewMode('agent_memories'); clearSearch(); }}>PER-AGENT MEMORIES</TypewriterButton>
-            <TypewriterButton size="sm" variant={viewMode === 'core_layers' ? 'primary' : 'secondary'} onClick={() => { setViewMode('core_layers'); clearSearch(); }}>CORE LAYERS</TypewriterButton>
-          </div>
-
+        {showContextFilters && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <select
-              value={selectedSymbol}
-              onChange={(e) => setSelectedSymbol(e.target.value)}
-              style={{ height: '28px', padding: '0 8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}
-            >
-              {['ALL', 'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'BTCUSD'].map((s) => (
-                <option key={s} value={s}>{s === 'ALL' ? 'ALL ASSETS' : s}</option>
-              ))}
-            </select>
+            <div className="ws-input-box">
+              <select
+                aria-label="Filter memory by asset"
+                value={selectedSymbol}
+                onChange={(e) => setSelectedSymbol(e.target.value)}
+                style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                {['ALL', 'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'BTCUSD'].map((s) => (
+                  <option key={s} value={s}>
+                    {s === 'ALL' ? 'All Assets' : s}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-            <form onSubmit={handleSearchSubmit} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <form onSubmit={handleSearchSubmit} className="ws-input-box">
+              <Search size={13} color="var(--color-ink-muted)" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search reflections & lessons..."
-                style={{ height: '28px', width: '210px', padding: '0 8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', borderRadius: 'var(--radius-sm)', color: 'var(--color-ink)', fontSize: 'var(--text-xs)', outline: 'none' }}
+                placeholder="Search memories..."
+                style={{ width: '165px' }}
               />
-              <TypewriterButton size="sm" type="submit" aria-label="Search memory reflections"><Search size={12} /></TypewriterButton>
-              {searchQuery && <TypewriterButton size="sm" type="button" aria-label="Clear search" onClick={clearSearch}>✕</TypewriterButton>}
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={clearSearch}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--color-ink-muted)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: 0,
+                    minWidth: '18px',
+                    minHeight: '18px',
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
             </form>
+
+            <button
+              type="button"
+              onClick={() => void fetchMemory()}
+              disabled={loading}
+              aria-label="Refresh memory records"
+              data-tooltip="Refresh memories"
+              className="editorial-btn header-icon-btn monika-tooltip monika-tooltip--right"
+            >
+              <RefreshCw size={13} className={loading ? 'spin-anim' : ''} />
+            </button>
           </div>
-        </div>
-      </Card>
+        )}
+      </div>
 
       {viewMode === 'agent_memories' ? (
         <AgentMemoriesTab />
       ) : viewMode === 'core_layers' ? (
         <CoreMemoryLayersTab />
       ) : loading ? (
-        <Card padding="36px" variant="gray">
-          <div style={{ textAlign: 'center', color: 'var(--color-ink-soft)' }}>Retrieving memory records from long-term database...</div>
-        </Card>
+        <div className="ws-surface" style={{ padding: '36px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
+          Loading memory records...
+        </div>
       ) : searchResults ? (
         <MemorySearchResultsView searchResults={searchResults} />
       ) : viewMode === 'lessons' ? (

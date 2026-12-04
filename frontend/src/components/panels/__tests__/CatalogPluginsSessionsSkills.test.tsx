@@ -299,11 +299,11 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       expect(await screen.findByText('Failed to load sessions: Sessions error')).toBeInTheDocument();
       expect(screen.getByText('No Session Selected')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh sessions' }));
       expect(await screen.findByText('Failed to load sessions: raw session err')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'REFRESH' }));
-      expect(await screen.findByText('No sessions recorded matching filter.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh sessions' }));
+      expect(await screen.findByText('No sessions matching filter.')).toBeInTheDocument();
 
       // Test unmount while sessionMessages is pending (success & error branches)
       const pendingMsgOk = makeDeferred<ConversationMessageItem[]>();
@@ -375,7 +375,7 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
 
       render(<SessionBrowserPanel />);
       await waitFor(() => expect(msgsSpy).toHaveBeenCalledWith('dash-001', 200));
-      expect(screen.getByText('Loading transcript dossier...')).toBeInTheDocument();
+      expect(screen.getByText('Loading transcript...')).toBeInTheDocument();
 
       await act(async () => {
         msgDeferred.resolve(messages);
@@ -383,11 +383,11 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
         await Promise.resolve();
       });
       expect(screen.getByText('Exposure within 1% budget')).toBeInTheDocument();
-      expect(screen.getByText('Docket: dash-001')).toBeInTheDocument();
+      expect(screen.getAllByText('dash-001').length).toBeGreaterThanOrEqual(2);
 
-      // Switch to tg-002 -> non-array fallback -> "No entries recorded in this session."
+      // Switch to tg-002 -> non-array fallback -> "No messages recorded in this session."
       fireEvent.click(screen.getByText('tg-002'));
-      expect(await screen.findByText('No entries recorded in this session.')).toBeInTheDocument();
+      expect(await screen.findByText('No messages recorded in this session.')).toBeInTheDocument();
 
       // Switch to tg-003 -> Error thrown
       fireEvent.click(screen.getByText('tg-003'));
@@ -398,23 +398,23 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       expect(await screen.findByText('Failed to load messages for session dash-001: raw transcript err')).toBeInTheDocument();
 
       // Search by last_message, no match, clear search
-      const searchInput = screen.getByPlaceholderText('Search session or dossier...');
+      const searchInput = screen.getByPlaceholderText('Search sessions...');
       fireEvent.change(searchInput, { target: { value: 'respected' } });
       expect(screen.getByText('tg-002')).toBeInTheDocument();
-      expect(screen.queryByText('dash-001')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /dash-001/ })).not.toBeInTheDocument();
 
       fireEvent.change(searchInput, { target: { value: 'nonexistent' } });
-      expect(screen.getByText('No sessions recorded matching filter.')).toBeInTheDocument();
+      expect(screen.getByText('No sessions matching filter.')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: '✕' }));
-      expect(screen.getByText('dash-001')).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Clear session search'));
+      expect(screen.getAllByText('dash-001').length).toBeGreaterThanOrEqual(1);
 
-      // Filter tabs: dashboard, telegram, all
-      fireEvent.click(screen.getByRole('button', { name: 'dashboard' }));
+      // Filter tabs: Dashboard, Telegram, All
+      fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
       await waitFor(() => expect(sessionsSpy).toHaveBeenCalledWith('dashboard', 100));
-      fireEvent.click(screen.getByRole('button', { name: 'telegram' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Telegram' }));
       await waitFor(() => expect(sessionsSpy).toHaveBeenCalledWith('telegram', 100));
-      fireEvent.click(screen.getByRole('button', { name: 'all' }));
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
       await waitFor(() => expect(sessionsSpy).toHaveBeenCalledWith(undefined, 100));
     }, 20_000);
   });
@@ -435,7 +435,7 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       expect(await screen.findByText(/Failed to fetch crystallized skills/)).toBeInTheDocument();
 
       fireEvent.click(screen.getByLabelText('Refresh skills catalog'));
-      expect(await screen.findByText('— No crystallized procedural skills match current filters —')).toBeInTheDocument();
+      expect(await screen.findByText('No crystallized skills match current filters.')).toBeInTheDocument();
     }, 20_000);
 
     it('filters skills and executes crystallize and curate workflows', async () => {
@@ -499,45 +499,45 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       expect(screen.getByText('Edge decayed below 45%')).toBeInTheDocument();
 
       // Status filters & Symbol filters
-      fireEvent.click(screen.getByText('active'));
+      fireEvent.click(screen.getByRole('button', { name: 'Active' }));
       expect(screen.queryByText('old_breakout_gbpusd')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('deprecated'));
+      fireEvent.click(screen.getByRole('button', { name: 'Deprecated' }));
       expect(screen.getByText('old_breakout_gbpusd')).toBeInTheDocument();
-      fireEvent.click(screen.getByText('all'));
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
 
       // Filter symbol to XAUUSD
-      fireEvent.click(screen.getAllByText('XAUUSD')[0]);
+      fireEvent.click(screen.getByRole('button', { name: 'XAUUSD' }));
       expect(screen.getByText('ny_fade_xauusd')).toBeInTheDocument();
       expect(screen.queryByText('london_sweep_eurusd')).not.toBeInTheDocument();
 
       // Crystallize with XAUUSD selected
-      fireEvent.click(screen.getByText(/EVAL & CRYSTALLIZE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Crystallize' }));
       expect(await screen.findByText(/Crystallization finished: 2 skill\(s\) synthesized or updated\./)).toBeInTheDocument();
       expect(crystallizeSpy).toHaveBeenCalledWith('XAUUSD');
 
-      // Crystallize with ALL selected (undefined arg & undefined count) + Error + non-Error
-      fireEvent.click(screen.getByText('ALL'));
-      fireEvent.click(screen.getByText(/EVAL & CRYSTALLIZE/));
+      // Crystallize with All Assets selected (undefined arg & undefined count) + Error + non-Error
+      fireEvent.click(screen.getByRole('button', { name: 'All Assets' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Crystallize' }));
       expect(await screen.findByText(/Crystallization finished: 0 skill\(s\) synthesized or updated\./)).toBeInTheDocument();
       expect(crystallizeSpy).toHaveBeenCalledWith(undefined);
 
-      fireEvent.click(screen.getByText(/EVAL & CRYSTALLIZE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Crystallize' }));
       expect(await screen.findByText(/Synth error/)).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText(/EVAL & CRYSTALLIZE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Crystallize' }));
       expect(await screen.findByText(/Crystallization failed/)).toBeInTheDocument();
 
       // Curate: count present -> undefined count -> Error -> non-Error
-      fireEvent.click(screen.getByText(/CURATE & PRUNE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Curate' }));
       expect(await screen.findByText(/Curation complete: 1 degraded skill\(s\) evaluated\/pruned\./)).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText(/CURATE & PRUNE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Curate' }));
       expect(await screen.findByText(/Curation complete: 0 degraded skill\(s\) evaluated\/pruned\./)).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText(/CURATE & PRUNE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Curate' }));
       expect(await screen.findByText(/Curate error/)).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText(/CURATE & PRUNE/));
+      fireEvent.click(screen.getByRole('button', { name: 'Curate' }));
       expect(await screen.findByText(/Curation failed/)).toBeInTheDocument();
       expect(curateSpy).toHaveBeenCalledTimes(4);
     }, 20_000);
@@ -629,7 +629,7 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       expect(await screen.findByText('london_sweep_eurusd')).toBeInTheDocument();
 
       // Stats modal: rich -> minimal -> Error -> non-Error
-      const statsBtns = screen.getAllByText('STATS');
+      const statsBtns = screen.getAllByRole('button', { name: 'Stats' });
       fireEvent.click(statsBtns[0]);
       expect(await screen.findByText('SKILL ATTRIBUTION STATS: LONDON_SWEEP_EURUSD')).toBeInTheDocument();
       expect(screen.getByText('Shadow watch only')).toBeInTheDocument();
@@ -647,13 +647,13 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       expect(statsSpy).toHaveBeenCalledTimes(4);
 
       // Deprecate modal: Cancel -> Confirm success (loads skillsNegativeTotal!)
-      const pruneBtns = screen.getAllByText('PRUNE');
+      const pruneBtns = screen.getAllByRole('button', { name: 'Prune' });
       fireEvent.click(pruneBtns[0]);
       expect(screen.getByText('PRUNE / DEPRECATE SKILL')).toBeInTheDocument();
       fireEvent.click(screen.getByText('CANCEL'));
       expect(screen.queryByText('PRUNE / DEPRECATE SKILL')).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getAllByText('PRUNE')[1]);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Prune' })[1]);
       fireEvent.click(screen.getByText('CONFIRM DEPRECATION'));
       expect(await screen.findByText(/Skill 'ny_fade_xauusd' marked as deprecated\./)).toBeInTheDocument();
       expect(deprecateSpy).toHaveBeenCalledTimes(1);
@@ -680,7 +680,7 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
         .mockRejectedValueOnce('raw dep err');
 
       render(<SkillManagerPanel />);
-      fireEvent.click(await screen.findByText('PRUNE'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Prune' }));
       fireEvent.click(screen.getByText('CONFIRM DEPRECATION'));
       expect(await screen.findByText(/Failed to deprecate: Deprecate refused/)).toBeInTheDocument();
 

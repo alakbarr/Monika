@@ -1,17 +1,16 @@
 // ==============================================================================
 // File: src/components/panels/memory/AgentMemoriesAndCoreLayersView.tsx
-// Description: Per-Agent Isolated Memories CRUD & Core Trading Memory Layers
+// Description: Per-Agent Isolated Memories CRUD & Full-Width Core Memory Layers
 // ==============================================================================
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
+import { MarkdownRenderer } from '../../ui/MarkdownRenderer';
 import { api } from '../../../lib/api';
 import { fmt } from '../../../lib/formatters';
-import { asArray, formatErrorMessage } from '../../../lib/safeCollection';
+import { asArray, asString, formatErrorMessage } from '../../../lib/safeCollection';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import type { AgentMemoryItem, CoreMemoryLayersResponse } from '../../../types/openapi';
-import { Lock, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { Edit3, Lock, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 
 const DEFAULT_AGENTS = [
   'monika',
@@ -113,24 +112,38 @@ export const AgentMemoriesTab: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <Card padding="14px 16px">
+      <div className="ws-surface" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className="editorial-kicker">ISOLATED AGENT VAULT</span>
-            <select
-              aria-label="Select agent memory namespace"
-              value={agentId}
-              onChange={(e) => setAgentId(e.target.value)}
-              style={{ height: '28px', padding: '0 8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', fontSize: '12px', fontWeight: 700 }}
-            >
-              {agentOptions.map((a) => (
-                <option key={a} value={a}>{a}</option>
-              ))}
-            </select>
-            <Badge variant="neutral" size="sm">{memories.length} notes</Badge>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '12px', color: 'var(--color-ink-muted)', fontWeight: 500 }}>Agent</span>
+            <div className="ws-input-box">
+              <select
+                aria-label="Select agent memory namespace"
+                value={agentId}
+                onChange={(e) => setAgentId(e.target.value)}
+                style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                {agentOptions.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+              {memories.length} notes
+            </span>
           </div>
-          <button type="button" onClick={() => void loadMemories(agentId)} className="editorial-btn" disabled={loading}>
-            <RefreshCw size={12} /> RELOAD
+
+          <button
+            type="button"
+            onClick={() => void loadMemories(agentId)}
+            disabled={loading}
+            aria-label="Reload agent notes"
+            data-tooltip="Reload agent notes"
+            className="editorial-btn header-icon-btn monika-tooltip monika-tooltip--right"
+          >
+            <RefreshCw size={13} className={loading ? 'spin-anim' : ''} />
           </button>
         </div>
 
@@ -138,11 +151,11 @@ export const AgentMemoriesTab: React.FC = () => {
           <div
             role="alert"
             style={{
-              marginTop: '10px',
               padding: '8px 12px',
-              borderLeft: `3px solid ${statusMsg.type === 'ok' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)'}`,
-              background: 'var(--color-paper)',
-              color: statusMsg.type === 'ok' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
+              borderRadius: '8px',
+              border: `1px solid ${statusMsg.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+              background: statusMsg.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+              color: statusMsg.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
               fontSize: '12px',
             }}
           >
@@ -150,111 +163,168 @@ export const AgentMemoriesTab: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleCreate} style={{ marginTop: '12px', display: 'grid', gridTemplateColumns: '140px 180px 1fr auto', gap: '8px', alignItems: 'center' }}>
-          <input
-            aria-label="Memory category"
-            type="text"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            placeholder="category"
-            disabled={!isOperatorOrAdmin}
-            style={{ height: '30px', padding: '0 8px', border: '1px solid var(--color-rule)', background: 'var(--color-paper-raised)', color: 'var(--color-ink)', fontSize: '12px' }}
-          />
-          <input
-            aria-label="Memory key"
-            type="text"
-            value={memKey}
-            onChange={(e) => setMemKey(e.target.value)}
-            placeholder="unique key (e.g. boj_focus)"
-            disabled={!isOperatorOrAdmin}
-            style={{ height: '30px', padding: '0 8px', border: '1px solid var(--color-rule)', background: 'var(--color-paper-raised)', color: 'var(--color-ink)', fontSize: '12px' }}
-          />
-          <input
-            aria-label="Memory value"
-            type="text"
-            value={memValue}
-            onChange={(e) => setMemValue(e.target.value)}
-            placeholder="Curated factual note injected read-only into Block 3 user context..."
-            disabled={!isOperatorOrAdmin}
-            style={{ height: '30px', padding: '0 8px', border: '1px solid var(--color-rule)', background: 'var(--color-paper-raised)', color: 'var(--color-ink)', fontSize: '12px' }}
-          />
+        <form
+          onSubmit={handleCreate}
+          style={{ display: 'grid', gridTemplateColumns: '140px 180px 1fr auto', gap: '8px', alignItems: 'center' }}
+        >
+          <div className="ws-input-box">
+            <input
+              aria-label="Memory category"
+              type="text"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="Category"
+              disabled={!isOperatorOrAdmin}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div className="ws-input-box">
+            <input
+              aria-label="Memory key"
+              type="text"
+              value={memKey}
+              onChange={(e) => setMemKey(e.target.value)}
+              placeholder="Key (e.g. boj_focus)"
+              disabled={!isOperatorOrAdmin}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div className="ws-input-box">
+            <input
+              aria-label="Memory value"
+              type="text"
+              value={memValue}
+              onChange={(e) => setMemValue(e.target.value)}
+              placeholder="Curated factual note for this agent..."
+              disabled={!isOperatorOrAdmin}
+              style={{ width: '100%' }}
+            />
+          </div>
           <button
             type="submit"
             disabled={!isOperatorOrAdmin || !memKey.trim() || !memValue.trim()}
             className="editorial-btn editorial-btn-primary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', height: '30px' }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              height: '30px',
+              padding: '0 12px',
+              borderRadius: '8px',
+              fontFamily: 'var(--font-sans)',
+              fontSize: '12px',
+              fontWeight: 600,
+            }}
           >
-            <Plus size={12} /> ADD NOTE
+            <Plus size={13} /> Add Note
           </button>
         </form>
-      </Card>
+      </div>
 
-      <Card padding="12px">
+      <div className="ws-surface" style={{ padding: '14px 16px' }}>
         {loading ? (
-          <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>Loading isolated memories...</div>
+          <div style={{ padding: '24px', textAlign: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
+            Loading isolated memories...
+          </div>
         ) : memories.length === 0 ? (
-          <div style={{ padding: '20px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>
-            No isolated memory notes stored for <strong>{agentId}</strong> yet.
+          <div style={{ padding: '28px', textAlign: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
+            No isolated memory notes stored for <strong style={{ color: 'var(--color-ink)' }}>{agentId}</strong> yet.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {memories.map((item) => (
-              <div key={item.id} style={{ padding: '10px 12px', border: '1px solid var(--color-rule)', background: 'var(--color-paper)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Badge variant="neutral" size="sm">{item.category}</Badge>
-                    <strong style={{ fontSize: '12px', color: 'var(--color-ink)' }}>{item.key}</strong>
+              <div
+                key={item.id}
+                style={{
+                  padding: '11px 14px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--color-rule-soft)',
+                  background: 'var(--color-well)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <span className="ws-pill">{item.category}</span>
+                    <strong style={{ fontSize: '12.5px', color: 'var(--color-ink)', fontFamily: 'var(--font-mono)' }}>
+                      {item.key}
+                    </strong>
                     <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>({item.source})</span>
                   </div>
                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{fmt.utc(item.updated_at ?? null)}</span>
+                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                      {fmt.utc(item.updated_at ?? null)}
+                    </span>
                     {isOperatorOrAdmin && (
                       <>
                         {editingId === item.id ? (
-                          <button type="button" onClick={() => void handleSaveEdit(item)} className="editorial-btn editorial-btn-primary">
-                            <Save size={11} /> SAVE
+                          <button
+                            type="button"
+                            aria-label={`Save memory ${item.key}`}
+                            data-tooltip="Save note"
+                            onClick={() => void handleSaveEdit(item)}
+                            className="editorial-btn editorial-btn-primary header-icon-btn monika-tooltip"
+                          >
+                            <Save size={12} />
                           </button>
                         ) : (
                           <button
                             type="button"
+                            aria-label={`Edit memory ${item.key}`}
+                            data-tooltip="Edit note"
                             onClick={() => {
                               setEditingId(item.id);
                               setEditValue(item.value);
                             }}
-                            className="editorial-btn"
+                            className="editorial-btn header-icon-btn monika-tooltip"
                           >
-                            EDIT
+                            <Edit3 size={12} />
                           </button>
                         )}
                         <button
                           type="button"
                           aria-label={`Delete memory ${item.key}`}
+                          data-tooltip="Delete note"
                           onClick={() => void handleDelete(item)}
-                          className="editorial-btn"
-                          style={{ color: 'var(--color-ledger-red)' }}
+                          className="editorial-btn editorial-btn-danger header-icon-btn monika-tooltip monika-tooltip--right"
                         >
-                          <Trash2 size={11} />
+                          <Trash2 size={12} />
                         </button>
                       </>
                     )}
                   </div>
                 </div>
+
                 {editingId === item.id ? (
                   <textarea
                     aria-label={`Edit value for ${item.key}`}
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
                     rows={2}
-                    style={{ width: '100%', padding: '6px 8px', border: '1px solid var(--color-brass)', background: 'var(--color-paper-raised)', color: 'var(--color-ink)', fontSize: '12px' }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--color-rule-strong)',
+                      background: 'var(--color-canvas)',
+                      color: 'var(--color-ink)',
+                      fontSize: '12.5px',
+                      fontFamily: 'var(--font-sans)',
+                      outline: 'none',
+                    }}
                   />
                 ) : (
-                  <div style={{ fontSize: '12px', color: 'var(--color-ink)', whiteSpace: 'pre-wrap' }}>{item.value}</div>
+                  <div style={{ fontSize: '13px', color: 'var(--color-ink)', lineHeight: '1.55', whiteSpace: 'pre-wrap' }}>
+                    {item.value}
+                  </div>
                 )}
               </div>
             ))}
           </div>
         )}
-      </Card>
+      </div>
     </div>
   );
 };
@@ -279,62 +349,107 @@ export const CoreMemoryLayersTab: React.FC = () => {
   }, []);
 
   if (loading) {
-    return <Card padding="24px"><div style={{ textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>Loading Core Trading Memory Layers...</div></Card>;
+    return (
+      <div className="ws-surface" style={{ padding: '28px', textAlign: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
+        Loading core memory layers...
+      </div>
+    );
   }
   if (error || !layers) {
-    return <Card padding="20px"><div style={{ color: 'var(--color-ledger-red)', fontSize: '12px' }}>{error}</div></Card>;
+    return (
+      <div className="ws-surface" style={{ padding: '20px', color: 'var(--color-loss)', fontSize: '12.5px' }}>
+        {error}
+      </div>
+    );
   }
 
   const chronicles = asArray(layers.market_chronicle);
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '14px' }}>
-      <Card padding="14px 16px" style={{ borderLeft: '3px solid var(--color-brass)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-          <strong style={{ fontSize: '13px', color: 'var(--color-ink)' }}>Layer 0: {layers.trading_soul.filename}</strong>
-          <Badge variant="warn" size="sm"><Lock size={10} /> READ-ONLY IDENTITY</Badge>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {/* Full-Width 50/50 Grid with Rendered Markdown */}
+      <div className="ws-core-grid">
+        <div className="ws-surface" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <strong style={{ fontSize: '13.5px', color: 'var(--color-ink)' }}>
+              Layer 0 · {layers.trading_soul.filename}
+            </strong>
+            <span className="ws-pill ws-pill--warn">
+              <Lock size={10} /> Read-only
+            </span>
+          </div>
+          <div style={{ maxHeight: '300px', overflowY: 'auto', fontSize: '12.5px', lineHeight: '1.65', color: 'var(--color-ink-secondary)', paddingRight: '6px' }}>
+            <MarkdownRenderer content={layers.trading_soul.content || 'TRADING_SOUL.md not configured yet.'} />
+          </div>
         </div>
-        <pre style={{ margin: 0, maxHeight: '280px', overflowY: 'auto', whiteSpace: 'pre-wrap', fontSize: '11px', color: 'var(--color-ink-soft)' }}>
-          {layers.trading_soul.content || 'TRADING_SOUL.md not configured yet.'}
-        </pre>
-      </Card>
 
-      <Card padding="14px 16px">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-          <strong style={{ fontSize: '13px', color: 'var(--color-ink)' }}>Layer 1: {layers.macro_reality.filename}</strong>
-          <Badge variant="neutral" size="sm">ACTIVE MACRO REALITY</Badge>
+        <div className="ws-surface" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <strong style={{ fontSize: '13.5px', color: 'var(--color-ink)' }}>
+              Layer 1 · {layers.macro_reality.filename}
+            </strong>
+            <span className="ws-pill ws-pill--gain">Active</span>
+          </div>
+          <div style={{ maxHeight: '300px', overflowY: 'auto', fontSize: '12.5px', lineHeight: '1.65', color: 'var(--color-ink-secondary)', paddingRight: '6px' }}>
+            <MarkdownRenderer content={layers.macro_reality.content || 'MACRO_REALITY.md not configured yet.'} />
+          </div>
         </div>
-        <pre style={{ margin: 0, maxHeight: '280px', overflowY: 'auto', whiteSpace: 'pre-wrap', fontSize: '11px', color: 'var(--color-ink-soft)' }}>
-          {layers.macro_reality.content || 'MACRO_REALITY.md not configured yet.'}
-        </pre>
-      </Card>
+      </div>
 
-      <Card padding="14px 16px" style={{ gridColumn: '1 / -1' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-          <strong style={{ fontSize: '13px', color: 'var(--color-ink)' }}>Layer 2: Persistent Market Chronicle ({chronicles.length})</strong>
+      {/* Layer 2: Market Chronicle */}
+      <div className="ws-surface" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ fontSize: '13.5px', color: 'var(--color-ink)' }}>Layer 2 · Market Chronicle</strong>
+          <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+            {chronicles.length} entries
+          </span>
         </div>
+
         {chronicles.length === 0 ? (
-          <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)' }}>No MarketChronicle entries persisted yet.</div>
+          <div style={{ fontSize: '12.5px', color: 'var(--color-ink-muted)', padding: '12px 0' }}>
+            No MarketChronicle entries persisted yet.
+          </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {chronicles.map((c) => (
-              <div key={c.id} style={{ padding: '10px 12px', border: '1px solid var(--color-rule)', background: 'var(--color-paper)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                  <strong style={{ fontSize: '12px', color: 'var(--color-ink)' }}>{c.title}</strong>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <Badge variant="warn" size="sm">{c.severity}</Badge>
-                    <Badge variant="neutral" size="sm">{c.category}</Badge>
+            {chronicles.map((c) => {
+              const titleNorm = asString(c.title).trim().toLowerCase();
+              const summaryNorm = asString(c.summary).trim().toLowerCase();
+              const showSummary = Boolean(summaryNorm && summaryNorm !== titleNorm);
+              return (
+                <div
+                  key={c.id}
+                  style={{
+                    padding: '11px 14px',
+                    borderRadius: '9px',
+                    border: '1px solid var(--color-rule-soft)',
+                    background: 'var(--color-well)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '12.5px', color: 'var(--color-ink)', lineHeight: '1.45', flex: 1 }}>
+                      {c.title}
+                    </strong>
+                    <div style={{ display: 'flex', gap: '5px', flexShrink: 0 }}>
+                      <span className={`ws-pill ${String(c.severity).toLowerCase() === 'critical' ? 'ws-pill--loss' : 'ws-pill--warn'}`}>
+                        {c.severity}
+                      </span>
+                      <span className="ws-pill">{c.category}</span>
+                    </div>
+                  </div>
+                  {showSummary && (
+                    <div style={{ marginTop: '5px', fontSize: '12.5px', lineHeight: '1.55', color: 'var(--color-ink-secondary)' }}>
+                      {c.summary}
+                    </div>
+                  )}
+                  <div style={{ marginTop: '5px', fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                    {c.currencies_affected} · {fmt.utc(c.created_at)}
                   </div>
                 </div>
-                <div style={{ marginTop: '4px', fontSize: '12px', color: 'var(--color-ink-soft)' }}>{c.summary}</div>
-                <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                  {c.currencies_affected} · {fmt.utc(c.created_at)}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
-      </Card>
+      </div>
     </div>
   );
 };

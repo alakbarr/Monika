@@ -700,44 +700,44 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
 
       render(<MemoryBrowserPanel />);
       await waitFor(() => expect(consoleSpy).toHaveBeenCalled());
-      expect(screen.getByText('— No decision reflections matching current filter criteria —')).toBeInTheDocument();
+      expect(screen.getByText('No decision reflections matching current filter criteria.')).toBeInTheDocument();
 
       // Refresh -> loads reflections
-      fireEvent.click(screen.getByText('REFRESH'));
-      expect(await screen.findByText('EARNED WIN (Good Process + Win)')).toBeInTheDocument();
-      expect(screen.getByText('BAD BREAK (Good Process + Loss)')).toBeInTheDocument();
-      expect(screen.getByText('DUMB LUCK (Flawed Process + Win)')).toBeInTheDocument();
-      expect(screen.getByText('DESERVED LOSS (Flawed Process + Loss)')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh memory records' }));
+      expect(await screen.findByText('Earned Win')).toBeInTheDocument();
+      expect(screen.getByText('Bad Break')).toBeInTheDocument();
+      expect(screen.getByText('Dumb Luck')).toBeInTheDocument();
+      expect(screen.getByText('Deserved Loss')).toBeInTheDocument();
       expect(screen.getByText('NOVEL_EDGE_CASE')).toBeInTheDocument();
-      expect(screen.getByText('WHAT-IF: Spread too wide')).toBeInTheDocument();
-      expect(screen.getByText('WHAT-IF: UNEXECUTED')).toBeInTheDocument();
+      expect(screen.getByText('What-If: Spread too wide')).toBeInTheDocument();
+      expect(screen.getByText('What-If: Unexecuted')).toBeInTheDocument();
 
       // Switch reflection filter modes & symbol
-      fireEvent.click(screen.getByText('WINNERS'));
+      fireEvent.click(screen.getByRole('button', { name: 'Winners' }));
       await waitFor(() => expect(reflSpy).toHaveBeenCalledWith({ symbol: undefined, profitable_only: true, whatif_only: undefined, limit: 50 }));
-      expect(screen.getByText('— No decision reflections matching current filter criteria —')).toBeInTheDocument();
+      expect(screen.getByText('No decision reflections matching current filter criteria.')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByText('LOSERS & LESSONS'));
-      fireEvent.click(screen.getByText('WHAT-IFS'));
-      const symbolSelect = screen.getByRole('combobox');
+      fireEvent.click(screen.getByRole('button', { name: 'Losers' }));
+      fireEvent.click(screen.getByRole('button', { name: 'What-Ifs' }));
+      const symbolSelect = screen.getByLabelText('Filter memory by asset');
       fireEvent.change(symbolSelect, { target: { value: 'XAUUSD' } });
       await waitFor(() => expect(reflSpy).toHaveBeenCalledWith({ symbol: 'XAUUSD', profitable_only: undefined, whatif_only: true, limit: 50 }));
 
       // Lessons mode (non-array empty then populated)
-      fireEvent.click(screen.getByText(/CANDIDATE LESSONS/));
-      expect(await screen.findByText('— No empirical candidate lessons currently recorded for XAUUSD —')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Lessons' }));
+      expect(await screen.findByText('No empirical candidate lessons recorded for XAUUSD.')).toBeInTheDocument();
       fireEvent.change(symbolSelect, { target: { value: 'ALL' } });
       expect(await screen.findByText('Fade Asia sweep in London')).toBeInTheDocument();
       expect(screen.getByText('Insufficient sample size')).toBeInTheDocument();
       expect(lessonsSpy).toHaveBeenCalledTimes(2);
 
       // Search mode (<2 chars ignored, >=2 triggers search, form submit, 0-match, clear)
-      const searchInput = screen.getByPlaceholderText('Search reflections & lessons...');
+      const searchInput = screen.getByPlaceholderText('Search memories...');
       fireEvent.change(searchInput, { target: { value: 'a' } });
       fireEvent.change(searchInput, { target: { value: 'pullback' } });
-      expect(await screen.findByText('MATCHING REFLECTIONS (3)')).toBeInTheDocument();
+      expect(await screen.findByText('Matching Reflections (3)')).toBeInTheDocument();
       expect(screen.getByText('No detailed text available.')).toBeInTheDocument();
-      expect(screen.getByText('MATCHING CANDIDATE LESSONS (3)')).toBeInTheDocument();
+      expect(screen.getByText('Matching Lessons (3)')).toBeInTheDocument();
 
       // Form submit hits searchEmpty (0 matches) with non-ALL symbol
       fireEvent.change(symbolSelect, { target: { value: 'XAUUSD' } });
@@ -745,11 +745,12 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
       fireEvent.submit(searchInput.closest('form')!);
       expect(await screen.findByText('No memory entries matched the search query.')).toBeInTheDocument();
 
-      // Clear search first, then reset symbol to ALL -> returns to lessons, then switch back to ALL REFLECTIONS
+      // Clear search first, then reset symbol to ALL -> returns to lessons, then switch back to Reflections & All chip
       fireEvent.click(screen.getByLabelText('Clear search'));
       expect(await screen.findByText('Fade Asia sweep in London')).toBeInTheDocument();
       fireEvent.change(symbolSelect, { target: { value: 'ALL' } });
-      fireEvent.click(screen.getByText('ALL REFLECTIONS'));
+      fireEvent.click(screen.getByRole('button', { name: 'Reflections' }));
+      fireEvent.click(screen.getByRole('button', { name: 'All' }));
       await waitFor(() => expect(screen.getByText('Entered on pullback')).toBeInTheDocument());
     }, 20_000);
 
@@ -848,23 +849,26 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
         .mockRejectedValueOnce('raw rollback err');
 
       render(<MemoryBrowserPanel />);
-      await waitFor(() => expect(screen.getByText('— No decision reflections matching current filter criteria —')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('No decision reflections matching current filter criteria.')).toBeInTheDocument());
 
       // Playbooks mode (first non-array empty, then populated)
-      fireEvent.click(screen.getByText(/PLAYBOOK RULES/));
-      expect(await screen.findByText('— No empirical playbook rules currently active for ALL —')).toBeInTheDocument();
-      fireEvent.click(screen.getByText('REFRESH'));
+      fireEvent.click(screen.getByRole('button', { name: 'Playbooks' }));
+      expect(await screen.findByText('No active playbook rules for All Assets.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh memory records' }));
       expect(await screen.findByText('Long pullback on DXY rejection')).toBeInTheDocument();
       expect(screen.getByText('Underperformed in chop')).toBeInTheDocument();
 
-      // Filter playbooks by XAUUSD
-      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'XAUUSD' } });
-      await waitFor(() => expect(playbooksSpy).toHaveBeenCalledTimes(3));
+      // Filter playbooks by USDJPY (0 matching rules -> non-ALL empty branch), then XAUUSD
+      fireEvent.change(screen.getByLabelText('Filter memory by asset'), { target: { value: 'USDJPY' } });
+      expect(await screen.findByText('No active playbook rules for USDJPY.')).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText('Filter memory by asset'), { target: { value: 'XAUUSD' } });
+      await waitFor(() => expect(playbooksSpy).toHaveBeenCalledTimes(4));
       expect(screen.getByText('Long pullback on DXY rejection')).toBeInTheDocument();
       expect(screen.queryByText('Old breakout rule')).not.toBeInTheDocument();
 
       // Open history: Error -> close -> non-Error -> close -> null entries -> close -> populated entries
-      const histBtn = screen.getByText('REVISIONS / ROLLBACK');
+      const histBtn = screen.getByRole('button', { name: /Revisions/i });
       fireEvent.click(histBtn);
       expect(await screen.findByText('History error')).toBeInTheDocument();
       fireEvent.click(histBtn);
@@ -874,51 +878,51 @@ describe('Ops panels: BenchmarkPanel, DebateOutcomesPanel, MemoryBrowserPanel', 
       fireEvent.click(histBtn);
 
       fireEvent.click(histBtn);
-      expect(await screen.findByText('— No version history entries found in audit ledger for XAUUSD —')).toBeInTheDocument();
+      expect(await screen.findByText('No version history entries found for XAUUSD.')).toBeInTheDocument();
       fireEvent.click(histBtn);
 
       fireEvent.click(histBtn);
-      expect(await screen.findByText('ACTIVE HEAD')).toBeInTheDocument();
+      expect(await screen.findByText('Active Head')).toBeInTheDocument();
       expect(screen.getByText('Version commit')).toBeInTheDocument();
 
       // Rollback modal: Cancel -> Confirm success -> Confirm success(empty msg + null history) -> Error status -> empty err status -> Error throw -> raw throw
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       expect(screen.getByText('CONFIRM PLAYBOOK ROLLBACK')).toBeInTheDocument();
       fireEvent.click(screen.getByText('CANCEL'));
       expect(screen.queryByText('CONFIRM PLAYBOOK ROLLBACK')).not.toBeInTheDocument();
 
       // 1) success with message
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       fireEvent.click(screen.getByText('ROLLBACK RULE'));
       expect(await screen.findByText('Reverted cleanly')).toBeInTheDocument();
 
       // Close and reopen history to get entries again (since mock #5 returned null!)
       fireEvent.click(histBtn);
       fireEvent.click(histBtn);
-      await screen.findByText('ACTIVE HEAD');
+      await screen.findByText('Active Head');
 
       // 2) success with empty message
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       fireEvent.click(screen.getByText('ROLLBACK RULE'));
       expect(await screen.findByText('Rollback successful!')).toBeInTheDocument();
 
       // 3) error status with message
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       fireEvent.click(screen.getByText('ROLLBACK RULE'));
       expect(await screen.findByText('Hash invalid')).toBeInTheDocument();
 
       // 4) error status with empty message
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       fireEvent.click(screen.getByText('ROLLBACK RULE'));
       expect(await screen.findByText('Rollback failed.')).toBeInTheDocument();
 
       // 5) Error throw
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       fireEvent.click(screen.getByText('ROLLBACK RULE'));
       expect(await screen.findByText('Rollback rejected')).toBeInTheDocument();
 
       // 6) non-Error throw
-      fireEvent.click(screen.getAllByText('ROLLBACK TO THIS')[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Rollback/i })[0]);
       fireEvent.click(screen.getByText('ROLLBACK RULE'));
       expect(await screen.findByText('Rollback execution error.')).toBeInTheDocument();
 

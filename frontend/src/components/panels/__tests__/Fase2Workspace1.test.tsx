@@ -153,27 +153,29 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     } as never);
 
     render(<SubAgentsWorkspace />);
-    await waitFor(() => expect(screen.getByText('MONIKA + 7 LEADS ONLY')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Monika + 7 Leads')).toBeInTheDocument());
 
-    // Inline model selector live sync
+    // Open collapsible Models drawer -> inline model selector live sync
+    fireEvent.click(screen.getByRole('button', { name: /Models \(2\)/i }));
     const modelSel = screen.getByLabelText('Model for monika');
     fireEvent.change(modelSel, { target: { value: 'gemini-3.5-flash-lite' } });
     await waitFor(() => expect(patchSpy).toHaveBeenCalledWith('chat_medium', expect.objectContaining({ primary: 'gemini-3.5-flash-lite' })));
 
     // Switch to Reports view and back
-    fireEvent.click(screen.getByText(/REPORTS \(2\)/));
+    fireEvent.click(screen.getByRole('button', { name: /Reports \(2\)/i }));
     expect(screen.getByText('Macro Ready')).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/ROOM FEED/));
+    fireEvent.click(screen.getByRole('button', { name: /Feed \(/i }));
 
-    // Dispatch chat message
-    fireEvent.change(screen.getByPlaceholderText(/Dispatch instruction to monika/), { target: { value: 'Coordinate macro' } });
-    fireEvent.click(screen.getByText('DISPATCH'));
+    // Send chat message via minimalist icon-only composer
+    fireEvent.change(screen.getByPlaceholderText(/Message monika in Orchestration/), { target: { value: 'Coordinate macro' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(chatSpy).toHaveBeenCalled());
     expect(screen.getByText('Coordinating with Lead.')).toBeInTheDocument();
 
-    // Cooperative interrupt
-    fireEvent.change(screen.getByPlaceholderText(/Optional cooperative interrupt note/), { target: { value: 'Hold' } });
-    fireEvent.click(screen.getByText('COOPERATIVE INTERRUPT'));
+    // Open collapsible Cooperative interrupt bar & confirm
+    fireEvent.click(screen.getByRole('button', { name: 'Cooperative interrupt' }));
+    fireEvent.change(screen.getByPlaceholderText(/Optional interrupt reason/), { target: { value: 'Hold' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Interrupt' }));
     await waitFor(() => expect(intSpy).toHaveBeenCalledWith('orchestration', 'Hold'));
 
     // Switch to Portfolio Manager group & select FAST-REFLEX role -> chat input disabled
@@ -190,15 +192,16 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     vi.spyOn(api, 'agentGroupReports').mockResolvedValueOnce({ group_id: 'orchestration', count: 0, reports: [] } as never);
 
     render(<SubAgentsWorkspace />);
-    await waitFor(() => expect(screen.getByText(/EXECUTION LOCKED/)).toBeInTheDocument());
-    expect(screen.getByText('COOPERATIVE INTERRUPT')).toBeDisabled();
+    await waitFor(() => expect(screen.getByText(/Execution Locked/i)).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Cooperative interrupt' })).toBeDisabled();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('room offline'));
   });
 
-  it('SessionBrowserPanel supports rename, delete, search by title, Resume Chat, and cross-channel RBAC guard', async () => {
+  it('SessionBrowserPanel supports rename, delete, search by title, icon-only Resume (hidden on Telegram, visible on Dashboard/CLI), and RBAC guard', async () => {
     const sessionsData = [
       { session_id: 'dash:operator:s1', source: 'dashboard', channel: 'web', title: 'Gold Plan', message_count: 2, last_active: '2026-12-04T00:00:00Z', first_active: '2026-12-04T00:00:00Z', last_message: 'XAUUSD', last_role: 'user' },
       { session_id: 'tg_42', source: 'telegram', channel: 'telegram', title: 'TG Thread', message_count: 1, last_active: '2026-12-04T00:00:00Z', first_active: '2026-12-04T00:00:00Z', last_message: 'Ping', last_role: 'user' },
+      { session_id: 'cli_user', source: 'cli', channel: 'cli', title: 'CLI Thread', message_count: 1, last_active: '2026-12-04T00:00:00Z', first_active: '2026-12-04T00:00:00Z', last_message: 'Status', last_role: 'user' },
     ];
     vi.spyOn(api, 'sessions').mockResolvedValue(sessionsData as never);
     vi.spyOn(api, 'sessionMessages').mockResolvedValue([{ id: 1, session_id: 'dash:operator:s1', role: 'user', message: 'XAUUSD', timestamp: '2026-12-04T00:00:00Z' }] as never);
@@ -211,7 +214,7 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     window.addEventListener(RESUME_CHAT_SESSION_EVENT, listener);
 
     render(<SessionBrowserPanel />);
-    await waitFor(() => expect(screen.getByText('Gold Plan')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText('Gold Plan').length).toBeGreaterThanOrEqual(1));
 
     // Rename flow
     fireEvent.click(screen.getByLabelText('Rename session'));
@@ -219,17 +222,23 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     fireEvent.click(screen.getByLabelText('Save session title'));
     await waitFor(() => expect(renameSpy).toHaveBeenCalledWith('dash:operator:s1', 'Gold Plan v2'));
 
-    // Resume own dashboard session
-    fireEvent.click(screen.getByText('LANJUTKAN CHAT'));
+    // Resume own dashboard session (icon-only with tooltip 'Resume')
+    const resumeBtn = screen.getByRole('button', { name: 'Resume' });
+    expect(resumeBtn).toHaveAttribute('data-tooltip', 'Resume');
+    fireEvent.click(resumeBtn);
     expect(resumeEvents).toContain('dash:operator:s1');
     expect(useDashboardStore.getState().activeTab).toBe('chat');
 
-    // Cross-channel Telegram session blocked for operator (non-admin)
+    // Telegram session hides Resume button completely
     fireEvent.click(screen.getByText('TG Thread'));
-    await waitFor(() => expect(screen.getByText('ADMIN ONLY · CROSS-CHANNEL')).toBeInTheDocument());
-    expect(screen.getByText('LANJUTKAN CHAT')).toBeDisabled();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument());
 
-    // Switch back to own session and delete
+    // CLI session shows Resume button, guarded as Admin only for non-admin operator
+    fireEvent.click(screen.getByText('CLI Thread'));
+    await waitFor(() => expect(screen.getByText('Admin only')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+
+    // Switch back to own dashboard session and delete via Trash icon button
     fireEvent.click(screen.getByText('Gold Plan'));
     fireEvent.click(screen.getByLabelText('Delete session'));
     await waitFor(() => expect(delSpy).toHaveBeenCalledWith('dash:operator:s1'));
@@ -252,30 +261,34 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     vi.spyOn(api, 'memoryCoreLayers').mockResolvedValue({
       trading_soul: { filename: 'TRADING_SOUL.md', read_only: true, exists: true, content: 'Never bypass RiskGate.' },
       macro_reality: { filename: 'MACRO_REALITY.md', read_only: false, exists: true, content: 'Fed on hold.' },
-      market_chronicle: [{ id: 1, category: 'policy', title: 'FOMC Hold', summary: 'Rates unchanged', currencies_affected: 'USD', severity: 'high', is_ongoing: true, created_at: '2026-12-04T00:00:00Z' }],
+      market_chronicle: [
+        { id: 1, category: 'policy', title: 'FOMC Hold', summary: 'Rates unchanged', currencies_affected: 'USD', severity: 'critical', is_ongoing: true, created_at: '2026-12-04T00:00:00Z' },
+        { id: 2, category: 'macro', title: 'Same Title', summary: 'Same Title', currencies_affected: 'EUR', severity: 'high', is_ongoing: false, created_at: '2026-12-04T00:00:00Z' },
+      ],
     } as never);
 
     render(<MemoryBrowserPanel />);
-    fireEvent.click(screen.getByText('PER-AGENT MEMORIES'));
+    fireEvent.click(screen.getByRole('button', { name: 'Agents' }));
     await waitFor(() => expect(screen.getByText('concise')).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText('Memory key'), { target: { value: 'pair_focus' } });
     fireEvent.change(screen.getByLabelText('Memory value'), { target: { value: 'XAUUSD London session' } });
-    fireEvent.click(screen.getByText('ADD NOTE'));
+    fireEvent.click(screen.getByRole('button', { name: /Add Note/i }));
     await waitFor(() => expect(upsertSpy).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('EDIT'));
+    fireEvent.click(screen.getByLabelText('Edit memory style'));
     fireEvent.change(screen.getByLabelText('Edit value for style'), { target: { value: 'ultra concise' } });
-    fireEvent.click(screen.getByText('SAVE'));
+    fireEvent.click(screen.getByLabelText('Save memory style'));
     await waitFor(() => expect(updSpy).toHaveBeenCalledWith('monika', 7, { value: 'ultra concise' }));
 
     fireEvent.click(screen.getByLabelText('Delete memory style'));
     await waitFor(() => expect(delSpy).toHaveBeenCalledWith('monika', 7));
 
-    fireEvent.click(screen.getByText('CORE LAYERS'));
+    fireEvent.click(screen.getByRole('button', { name: 'Core' }));
     await waitFor(() => expect(screen.getByText('Never bypass RiskGate.')).toBeInTheDocument());
-    expect(screen.getByText('READ-ONLY IDENTITY')).toBeInTheDocument();
+    expect(screen.getByText('Read-only')).toBeInTheDocument();
     expect(screen.getByText('FOMC Hold')).toBeInTheDocument();
+    expect(screen.getByText('Rates unchanged')).toBeInTheDocument();
   });
 
   it('SkillManagerPanel Skill Studio supports protected clone, create, edit, consumer matrix, and delete', async () => {
@@ -299,31 +312,31 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     const delSpy = vi.spyOn(api, 'deleteSkill').mockResolvedValue({ status: 'ok', skill_name: 'my_custom_rule', success: true } as never);
 
     render(<SkillManagerPanel />);
-    fireEvent.click(screen.getByText('SKILL STUDIO & CONSUMERS'));
-    await waitFor(() => expect(screen.getByText('CLONE TO CUSTOM')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Skill Studio' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Clone to Custom/i })).toBeInTheDocument());
 
     // Clone protected skill -> Save
-    fireEvent.click(screen.getByText('CLONE TO CUSTOM'));
-    fireEvent.click(screen.getByText('SAVE SKILL'));
+    fireEvent.click(screen.getByRole('button', { name: /Clone to Custom/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save Skill/i }));
     await waitFor(() => expect(createSpy).toHaveBeenCalled());
 
     // Select runtime skill -> Edit -> Save consumers -> Delete
     fireEvent.click(screen.getByText('my_custom_rule'));
     await waitFor(() => expect(screen.getByLabelText('Skill markdown content')).toHaveValue('# Custom Rule'));
     fireEvent.change(screen.getByLabelText('Skill markdown content'), { target: { value: '# Updated' } });
-    fireEvent.click(screen.getByText('SAVE SKILL'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Skill/i }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalled());
 
     fireEvent.click(screen.getByLabelText('portfolio_synthesis'));
-    fireEvent.click(screen.getByText('SAVE CONSUMERS'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Consumers/i }));
     await waitFor(() => expect(consSpy).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByText('DELETE'));
+    fireEvent.click(screen.getByLabelText('Delete skill'));
     await waitFor(() => expect(delSpy).toHaveBeenCalledWith('my_custom_rule'));
 
-    // Switch back to Crystallized Lifecycle tab
-    fireEvent.click(screen.getByText('CRYSTALLIZED LIFECYCLE'));
-    expect(screen.getByText('TOTAL CRYSTALLIZED')).toBeInTheDocument();
+    // Switch back to Lifecycle tab
+    fireEvent.click(screen.getByRole('button', { name: 'Lifecycle' }));
+    expect(screen.getByText('Total Playbooks')).toBeInTheDocument();
   });
 
   it('covers error, empty, cancel, filter, reload, and non-admin branches across Fase 2C components', async () => {
@@ -333,7 +346,7 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     const { unmount: u1 } = render(<SubAgentsWorkspace />);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('hier string err'));
     expect(screen.getByText(/Loading hierarchical agent rooms/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('REFRESH'));
+    fireEvent.click(screen.getByLabelText('Refresh rooms'));
     u1();
 
     vi.spyOn(api, 'agentsHierarchy').mockResolvedValue({ ...mockHierarchy, critical_execution_locked: false } as never);
@@ -345,15 +358,17 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     vi.spyOn(api, 'interruptAgentGroup').mockRejectedValueOnce(new Error('int fail'));
     const { unmount: u2 } = render(<SubAgentsWorkspace />);
     await waitFor(() => expect(screen.getByText(/No messages or reports recorded/)).toBeInTheDocument());
-    fireEvent.click(screen.getByText(/REPORTS \(0\)/));
+    fireEvent.click(screen.getByRole('button', { name: /Reports \(0\)/i }));
     expect(screen.getByText(/No scheduled completion reports/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/ROOM FEED/));
+    fireEvent.click(screen.getByRole('button', { name: /Feed \(0\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Models \(2\)/i }));
     fireEvent.change(screen.getByLabelText('Model for monika'), { target: { value: 'gemini-3.5-flash-lite' } });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('headroom fail'));
-    fireEvent.change(screen.getByPlaceholderText(/Dispatch instruction to monika/), { target: { value: 'test' } });
-    fireEvent.click(screen.getByText('DISPATCH'));
+    fireEvent.change(screen.getByPlaceholderText(/Message monika in Orchestration/), { target: { value: 'test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('chat str err'));
-    fireEvent.click(screen.getByText('COOPERATIVE INTERRUPT'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cooperative interrupt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Interrupt' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('int fail'));
     u2();
 
@@ -364,7 +379,7 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     ] as never);
     vi.spyOn(api, 'sessionMessages').mockResolvedValue([] as never);
     const { unmount: u3v } = render(<SessionBrowserPanel />);
-    await waitFor(() => expect(screen.getByText('OPERATOR+ REQUIRED')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Operator+ required')).toBeInTheDocument());
     u3v();
 
     useDashboardStore.setState({ userRole: 'admin', activeTab: 'sessions' });
@@ -376,8 +391,8 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     vi.spyOn(api, 'deleteSession').mockRejectedValueOnce(new Error('del err')).mockRejectedValueOnce('del str err');
     const { unmount: u3 } = render(<SessionBrowserPanel />);
     await waitFor(() => expect(screen.getByText('Alpha Title')).toBeInTheDocument());
-    fireEvent.change(screen.getByPlaceholderText(/Search session or dossier/), { target: { value: 'alpha title' } });
-    fireEvent.change(screen.getByPlaceholderText(/Search session or dossier/), { target: { value: '' } });
+    fireEvent.change(screen.getByPlaceholderText('Search sessions...'), { target: { value: 'alpha title' } });
+    fireEvent.change(screen.getByPlaceholderText('Search sessions...'), { target: { value: '' } });
     fireEvent.click(screen.getByLabelText('Rename session'));
     fireEvent.click(screen.getByLabelText('Cancel rename'));
     fireEvent.click(screen.getByLabelText('Rename session'));
@@ -394,7 +409,7 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     await waitFor(() => expect(screen.getByText(/Failed to delete session: del err/)).toBeInTheDocument());
     fireEvent.click(screen.getByLabelText('Delete session'));
     await waitFor(() => expect(screen.getByText(/Failed to delete session: del str err/)).toBeInTheDocument());
-    fireEvent.click(screen.getByText('cli'));
+    fireEvent.click(screen.getByRole('button', { name: 'CLI' }));
     u3();
 
     // 3. AgentMemoriesTab & CoreMemoryLayersTab: errors, reload, agent switch, empty chronicle
@@ -420,48 +435,48 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
       } as never);
 
     const { unmount: u4 } = render(<MemoryBrowserPanel />);
-    fireEvent.click(screen.getByText('PER-AGENT MEMORIES'));
+    fireEvent.click(screen.getByRole('button', { name: 'Agents' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('mem load err'));
-    fireEvent.click(screen.getByText('RELOAD'));
+    fireEvent.click(screen.getByLabelText('Reload agent notes'));
     await waitFor(() => expect(screen.getByText(/No isolated memory notes stored/)).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Select agent memory namespace'), { target: { value: 'stage1_fundamental' } });
     await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Memory category'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Memory key'), { target: { value: 'k2' } });
     fireEvent.change(screen.getByLabelText('Memory value'), { target: { value: 'v2' } });
-    fireEvent.click(screen.getByText('ADD NOTE'));
+    fireEvent.click(screen.getByRole('button', { name: /Add Note/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('upsert str err'));
-    fireEvent.click(screen.getByText('EDIT'));
-    fireEvent.click(screen.getByText('SAVE'));
+    fireEvent.click(screen.getByLabelText('Edit memory k1'));
+    fireEvent.click(screen.getByLabelText('Save memory k1'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('upd err'));
     fireEvent.click(screen.getByLabelText('Delete memory k1'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('del mem err'));
 
-    fireEvent.click(screen.getByText('CORE LAYERS'));
+    fireEvent.click(screen.getByRole('button', { name: 'Core' }));
     await waitFor(() => expect(screen.getByText('layers err')).toBeInTheDocument());
     u4();
 
     const { unmount: u4b } = render(<MemoryBrowserPanel />);
-    fireEvent.click(screen.getByText('CORE LAYERS'));
+    fireEvent.click(screen.getByRole('button', { name: 'Core' }));
     await waitFor(() => expect(screen.getByText(/No MarketChronicle entries persisted yet/)).toBeInTheDocument());
     u4b();
 
-    // 4. SkillStudioTab: catalog error, detail error, NEW button, search filter, save/consumer/delete errors, consumer uncheck
+    // 4. SkillStudioTab: catalog error, detail error, New button, search filter, save/consumer/delete errors, consumer uncheck
     vi.spyOn(api, 'skillsCrystallized').mockResolvedValue({ skills: [], total: 0 } as never);
     vi.spyOn(api, 'skillsList')
       .mockRejectedValueOnce(new Error('cat err'))
       .mockResolvedValue({ skills: [], total: 0 } as never);
     vi.spyOn(api, 'agentsHierarchy').mockResolvedValue(mockHierarchy as never);
     const { unmount: u5 } = render(<SkillManagerPanel />);
-    fireEvent.click(screen.getByText('SKILL STUDIO & CONSUMERS'));
+    fireEvent.click(screen.getByRole('button', { name: 'Skill Studio' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cat err'));
-    fireEvent.click(screen.getByText('NEW'));
+    fireEvent.click(screen.getByRole('button', { name: /New/i }));
     fireEvent.change(screen.getByLabelText('New skill slug'), { target: { value: 'brand-new' } });
     fireEvent.change(screen.getByLabelText('Skill category'), { target: { value: 'trading' } });
     fireEvent.click(screen.getByLabelText('monika'));
     fireEvent.click(screen.getByLabelText('monika'));
     vi.spyOn(api, 'createSkill').mockRejectedValueOnce('create str err');
-    fireEvent.click(screen.getByText('SAVE SKILL'));
+    fireEvent.click(screen.getByRole('button', { name: /Save Skill/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('create str err'));
     u5();
 
@@ -475,16 +490,16 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     vi.spyOn(api, 'updateSkillConsumers').mockRejectedValueOnce('cons err');
     vi.spyOn(api, 'deleteSkill').mockRejectedValueOnce(new Error('del skill err'));
     const { unmount: u6 } = render(<SkillManagerPanel />);
-    fireEvent.click(screen.getByText('SKILL STUDIO & CONSUMERS'));
+    fireEvent.click(screen.getByRole('button', { name: 'Skill Studio' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('detail err'));
     fireEvent.change(screen.getByLabelText('Filter skills'), { target: { value: 'desc one' } });
     fireEvent.change(screen.getByLabelText('Filter skills'), { target: { value: 'rt_one' } });
-    fireEvent.click(screen.getByText('NEW'));
+    fireEvent.click(screen.getByRole('button', { name: /New/i }));
     fireEvent.click(screen.getByText('rt_one'));
-    await waitFor(() => expect(screen.getByText('SAVE CONSUMERS')).toBeInTheDocument());
-    fireEvent.click(screen.getByText('SAVE CONSUMERS'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Save Consumers/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Save Consumers/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cons err'));
-    fireEvent.click(screen.getByText('DELETE'));
+    fireEvent.click(screen.getByLabelText('Delete skill'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('del skill err'));
     u6();
   });

@@ -1,5 +1,4 @@
 import React from 'react';
-import { Badge } from '../../ui/Badge';
 import { ConfirmModal } from '../../ui/ConfirmModal';
 import { fmt } from '../../../lib/formatters';
 import type { CrystallizedSkillItem, SkillStatsResponse } from '../../../types/openapi';
@@ -17,88 +16,51 @@ export const SkillCatalogTable: React.FC<SkillCatalogTableProps> = ({
   onRequestDeprecate,
 }) => (
   <div className="table-responsive" style={{ maxHeight: '600px', overflowY: 'auto' }}>
-    <table
-      style={{
-        width: '100%',
-        borderCollapse: 'collapse',
-        fontFamily: 'var(--font-precision)',
-        fontSize: 'var(--text-body-sm)',
-      }}
-    >
-      <thead
-        style={{
-          position: 'sticky',
-          top: 0,
-          zIndex: 10,
-          background: 'var(--color-table-header)',
-          borderBottom: '1px solid var(--color-rule)',
-        }}
-      >
+    <table className="ws-clean-table">
+      <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
         <tr>
-          <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase', borderRight: '1px solid var(--color-rule)' }}>
-            Skill / File
-          </th>
-          <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase', borderRight: '1px solid var(--color-rule)' }}>
-            Symbol
-          </th>
-          <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase', borderRight: '1px solid var(--color-rule)' }}>
-            Status
-          </th>
-          <th style={{ padding: '8px 12px', textAlign: 'right', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase', borderRight: '1px solid var(--color-rule)' }}>
-            Win Rate
-          </th>
-          <th style={{ padding: '8px 12px', textAlign: 'right', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase', borderRight: '1px solid var(--color-rule)' }}>
-            Attributed P&amp;L
-          </th>
-          <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase', borderRight: '1px solid var(--color-rule)' }}>
-            Crystallized
-          </th>
-          <th style={{ padding: '8px 12px', textAlign: 'center', fontSize: 'var(--text-xs)', fontWeight: 'bold', color: 'var(--color-ink)', textTransform: 'uppercase' }}>
-            Actions
-          </th>
+          <th style={{ textAlign: 'left' }}>Skill</th>
+          <th style={{ textAlign: 'left' }}>Symbol</th>
+          <th style={{ textAlign: 'left' }}>Status</th>
+          <th style={{ textAlign: 'right' }}>Win Rate</th>
+          <th style={{ textAlign: 'right' }}>Attributed P&amp;L</th>
+          <th style={{ textAlign: 'left' }}>Updated</th>
+          <th style={{ textAlign: 'right' }}>Actions</th>
         </tr>
       </thead>
       <tbody>
-        {skills.map((sk, idx) => {
+        {skills.map((sk) => {
           const isDep = sk.is_deprecated || sk.status === 'deprecated';
-          const isEven = idx % 2 === 1;
           return (
-            <tr
-              key={sk.name}
-              style={{
-                background: isEven ? 'var(--color-profit-dim)' : 'var(--color-paper-raised)',
-                borderBottom: '1px solid var(--color-rule)',
-                opacity: isDep ? 0.75 : 1,
-              }}
-            >
-              <td style={{ padding: '8px 12px', borderRight: '1px solid var(--color-rule)' }}>
-                <div style={{ fontWeight: 'bold', color: 'var(--color-ink)' }}>{sk.name}</div>
-                <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <tr key={sk.name} style={{ opacity: isDep ? 0.72 : 1 }}>
+              <td>
+                <div style={{ fontWeight: 600, color: 'var(--color-ink)' }}>{sk.name}</div>
+                <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', display: 'flex', alignItems: 'center', gap: '4px', fontFamily: 'var(--font-mono)' }}>
                   <FileCode size={11} /> {sk.file}
                 </div>
                 {sk.description && (
-                  <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', marginTop: '2px', maxWidth: '380px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '2px', maxWidth: '380px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {sk.description}
                   </div>
                 )}
               </td>
 
-              <td style={{ padding: '8px 12px', borderRight: '1px solid var(--color-rule)', fontWeight: 'bold' }}>
-                {sk.symbol}
-              </td>
+              <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{sk.symbol}</td>
 
-              <td style={{ padding: '8px 12px', borderRight: '1px solid var(--color-rule)' }}>
-                <Badge variant={isDep ? 'loss' : 'active'}>{isDep ? 'DEPRECATED' : 'ACTIVE'}</Badge>
+              <td>
+                <span className={`ws-pill ${isDep ? 'ws-pill--loss' : 'ws-pill--gain'}`}>
+                  {isDep ? 'Deprecated' : 'Active'}
+                </span>
                 {sk.deprecation_reason && (
-                  <div style={{ fontSize: '11px', color: 'var(--color-ledger-red)', marginTop: '2px' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--color-loss)', marginTop: '3px' }}>
                     {sk.deprecation_reason}
                   </div>
                 )}
               </td>
 
-              <td className="tabular-nums" style={{ padding: '8px 12px', textAlign: 'right', borderRight: '1px solid var(--color-rule)', fontWeight: 'bold' }}>
-                <div>{((sk.win_rate ?? 0) * 100).toFixed(1)}%</div>
-                <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
+              <td className="tabular-nums" style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                <span style={{ fontWeight: 600 }}>{((sk.win_rate ?? 0) * 100).toFixed(1)}%</span>
+                <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
                   {sk.win_count}W / {sk.total_trades}T
                 </div>
               </td>
@@ -106,59 +68,50 @@ export const SkillCatalogTable: React.FC<SkillCatalogTableProps> = ({
               <td
                 className="tabular-nums"
                 style={{
-                  padding: '8px 12px',
                   textAlign: 'right',
-                  borderRight: '1px solid var(--color-rule)',
-                  fontWeight: 'bold',
-                  color: (sk.total_pnl_usd ?? 0) >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 600,
+                  color: (sk.total_pnl_usd ?? 0) >= 0 ? 'var(--color-gain)' : 'var(--color-loss)',
                 }}
               >
                 {fmt.usd(sk.total_pnl_usd ?? 0)}
               </td>
 
-              <td style={{ padding: '8px 12px', borderRight: '1px solid var(--color-rule)', fontSize: '11px', color: 'var(--color-ink-soft)', whiteSpace: 'nowrap' }}>
+              <td style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
                 {sk.last_crystallized_at ? fmt.datetime(sk.last_crystallized_at) : '—'}
               </td>
 
-              <td style={{ padding: '6px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                 <button
                   type="button"
                   onClick={() => onOpenStats(sk.name)}
+                  className="editorial-btn editorial-btn--ghost"
                   style={{
-                    padding: '2px 8px',
+                    height: '26px',
+                    padding: '0 9px',
                     marginRight: '6px',
-                    fontSize: '11px',
-                    fontFamily: 'var(--font-precision)',
-                    fontWeight: 'bold',
-                    background: 'var(--color-paper)',
-                    color: 'var(--color-ink)',
-                    border: '1px solid var(--color-rule)',
-                    borderRadius: '2px',
-                    cursor: 'pointer',
+                    borderRadius: '7px',
+                    fontSize: '11.5px',
+                    fontFamily: 'var(--font-sans)',
                   }}
-                  title="View empirical performance and recent trade attributions"
                 >
-                  STATS
+                  Stats
                 </button>
 
                 {!isDep && (
                   <button
                     type="button"
                     onClick={() => onRequestDeprecate(sk.name)}
+                    className="editorial-btn editorial-btn-danger"
                     style={{
-                      padding: '2px 8px',
-                      fontSize: '11px',
-                      fontFamily: 'var(--font-precision)',
-                      fontWeight: 'bold',
-                      background: 'var(--color-loss-dim)',
-                      color: 'var(--color-ledger-red)',
-                      border: '1px solid var(--color-ledger-red)',
-                      borderRadius: '2px',
-                      cursor: 'pointer',
+                      height: '26px',
+                      padding: '0 9px',
+                      borderRadius: '7px',
+                      fontSize: '11.5px',
+                      fontFamily: 'var(--font-sans)',
                     }}
-                    title="Manually deprecate this crystallized skill"
                   >
-                    PRUNE
+                    Prune
                   </button>
                 )}
               </td>

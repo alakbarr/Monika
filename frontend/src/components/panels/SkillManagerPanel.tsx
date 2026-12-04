@@ -1,6 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { WindowFrame } from '../ui/WindowFrame';
-import { Card } from '../ui/Card';
 import { Skeleton } from '../ui/Skeleton';
 import { api } from '../../lib/api';
 import type { CrystallizedSkillItem, SkillStatsResponse } from '../../types/openapi';
@@ -9,6 +7,12 @@ import { sounds } from '../../lib/soundEffects';
 import { Sparkles, Scissors, RefreshCw } from 'lucide-react';
 import { SkillCatalogTable, SkillActionModals } from './skills/SkillCatalogAndModals';
 import { SkillStudioTab } from './skills/SkillStudioTab';
+
+const STATUS_LABELS: Record<'all' | 'active' | 'deprecated', string> = {
+  all: 'All',
+  active: 'Active',
+  deprecated: 'Deprecated',
+};
 
 export const SkillManagerPanel: React.FC = () => {
   const [activeSubMode, setActiveSubMode] = useState<'crystallized' | 'studio'>('crystallized');
@@ -37,7 +41,7 @@ export const SkillManagerPanel: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchSkills();
+    void fetchSkills();
   }, []);
 
   const handleCurate = async () => {
@@ -116,285 +120,222 @@ export const SkillManagerPanel: React.FC = () => {
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div
-        className="liquid-glass-panel"
-        style={{
-          padding: '16px 20px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-          borderLeft: '3px solid var(--color-brass)',
-        }}
-      >
-        <div>
-          <span className="editorial-kicker">I. AUTONOMOUS STRATEGY CRYSTALLIZATION</span>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 'var(--text-title-lg)',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            Skill Crystallizer &amp; Lifecycle Ledger
-          </h2>
-        </div>
-        <div style={{ display: 'flex', gap: '6px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontFamily: 'var(--font-sans)' }}>
+      {/* Slim Minimalist Top Bar */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+        <div className="ws-seg-group" role="group" aria-label="Skills section">
           <button
             type="button"
             onClick={() => setActiveSubMode('crystallized')}
-            className={activeSubMode === 'crystallized' ? 'editorial-btn editorial-btn-primary' : 'editorial-btn'}
+            className={`ws-seg-btn${activeSubMode === 'crystallized' ? ' ws-seg-btn--active' : ''}`}
           >
-            CRYSTALLIZED LIFECYCLE
+            Lifecycle
           </button>
           <button
             type="button"
             onClick={() => setActiveSubMode('studio')}
-            className={activeSubMode === 'studio' ? 'editorial-btn editorial-btn-primary' : 'editorial-btn'}
+            className={`ws-seg-btn${activeSubMode === 'studio' ? ' ws-seg-btn--active' : ''}`}
           >
-            SKILL STUDIO &amp; CONSUMERS
+            Skill Studio
           </button>
         </div>
+
+        {activeSubMode === 'crystallized' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => void handleCrystallize()}
+              disabled={crystallizing}
+              data-tooltip="Evaluate winning trades and synthesize skills"
+              className="editorial-btn editorial-btn--ghost monika-tooltip"
+              style={{
+                height: '30px',
+                padding: '0 11px',
+                borderRadius: '8px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                fontFamily: 'var(--font-sans)',
+                fontWeight: 500,
+              }}
+            >
+              <Sparkles size={13} />
+              <span>{crystallizing ? 'Crystallizing...' : 'Crystallize'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCurate()}
+              disabled={curating}
+              data-tooltip="Prune degraded skills below 50% win rate"
+              className="editorial-btn editorial-btn--ghost monika-tooltip"
+              style={{
+                height: '30px',
+                padding: '0 11px',
+                borderRadius: '8px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                fontFamily: 'var(--font-sans)',
+                fontWeight: 500,
+              }}
+            >
+              <Scissors size={13} />
+              <span>{curating ? 'Curating...' : 'Curate'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void fetchSkills()}
+              disabled={loading}
+              aria-label="Refresh skills catalog"
+              data-tooltip="Refresh skills"
+              className="editorial-btn header-icon-btn monika-tooltip monika-tooltip--right"
+            >
+              <RefreshCw size={13} className={loading ? 'spin-anim' : ''} />
+            </button>
+          </div>
+        )}
       </div>
 
       {activeSubMode === 'studio' ? (
         <SkillStudioTab />
       ) : (
-      <>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-        <Card variant="gray" style={{ padding: '12px' }}>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 'bold' }}>TOTAL CRYSTALLIZED</div>
-          <div style={{ fontSize: '24px', fontWeight: 'bold', fontFamily: 'var(--font-precision)', marginTop: '4px' }}>
-            {skills.length} <span style={{ fontSize: '14px', color: 'var(--color-ink-soft)' }}>playbooks</span>
-          </div>
-        </Card>
-
-        <Card variant="gray" style={{ padding: '12px' }}>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 'bold' }}>ACTIVE INSTITUTIONAL</div>
-          <div style={{ fontSize: '24px', fontWeight: 'bold', fontFamily: 'var(--font-precision)', color: 'var(--color-ledger-green)', marginTop: '4px' }}>
-            {activeCount} <span style={{ fontSize: '14px', color: 'var(--color-ink-soft)' }}>in rotation</span>
-          </div>
-        </Card>
-
-        <Card variant="gray" style={{ padding: '12px' }}>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 'bold' }}>PRUNED / DEPRECATED</div>
-          <div style={{ fontSize: '24px', fontWeight: 'bold', fontFamily: 'var(--font-precision)', color: 'var(--color-ledger-red)', marginTop: '4px' }}>
-            {deprecatedCount} <span style={{ fontSize: '14px', color: 'var(--color-ink-soft)' }}>skills</span>
-          </div>
-        </Card>
-
-        <Card variant="gray" style={{ padding: '12px' }}>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 'bold' }}>PORTFOLIO P&amp;L ATTRIBUTION</div>
+        <>
+          {/* Unified Minimalist Metric Strip */}
           <div
+            className="ws-surface"
             style={{
-              fontSize: '24px',
-              fontWeight: 'bold',
-              fontFamily: 'var(--font-precision)',
-              color: totalPnl >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
-              marginTop: '4px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              background: 'var(--color-well)',
             }}
           >
-            {fmt.usd(totalPnl)}
-          </div>
-        </Card>
-      </div>
+            <div style={{ padding: '12px 16px', borderRight: '1px solid var(--color-rule-soft)' }}>
+              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 500 }}>Total Playbooks</div>
+              <div className="tabular-nums" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
+                {skills.length}
+              </div>
+            </div>
 
-      <WindowFrame
-        title="AUTONOMOUS SKILL CRYSTALLIZER & LIFECYCLE LEDGER"
-        icon={<Sparkles size={18} />}
-        variant="yellow"
-        actions={
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={handleCrystallize}
-              disabled={crystallizing}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '4px 10px',
-                fontSize: 'var(--text-xs)',
-                fontFamily: 'var(--font-precision)',
-                fontWeight: 700,
-                background: 'var(--color-win-yellow)',
-                color: 'var(--color-on-win-yellow)',
-                border: '1px solid var(--color-rule)',
-                borderRadius: '2px',
-                cursor: crystallizing ? 'not-allowed' : 'pointer',
-              }}
-              title="Scan resolved winning trades and formalize qualifying setups into crystallized skills"
-            >
-              <Sparkles size={13} />
-              {crystallizing ? 'CRYSTALLIZING...' : 'EVAL & CRYSTALLIZE'}
-            </button>
+            <div style={{ padding: '12px 16px', borderRight: '1px solid var(--color-rule-soft)' }}>
+              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 500 }}>Active</div>
+              <div className="tabular-nums" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)', color: 'var(--color-gain)', marginTop: '2px' }}>
+                {activeCount}
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleCurate}
-              disabled={curating}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '4px 10px',
-                fontSize: 'var(--text-xs)',
-                fontFamily: 'var(--font-precision)',
-                fontWeight: 700,
-                background: 'var(--color-paper-raised)',
-                color: 'var(--color-ink)',
-                border: '1px solid var(--color-rule)',
-                borderRadius: '2px',
-                cursor: curating ? 'not-allowed' : 'pointer',
-              }}
-              title="Evaluate attribution across recent trades and prune degraded skills below 50% win rate"
-            >
-              <Scissors size={13} />
-              {curating ? 'PRUNING...' : 'CURATE & PRUNE'}
-            </button>
+            <div style={{ padding: '12px 16px', borderRight: '1px solid var(--color-rule-soft)' }}>
+              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 500 }}>Deprecated</div>
+              <div className="tabular-nums" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)', color: deprecatedCount > 0 ? 'var(--color-loss)' : 'var(--color-ink-muted)', marginTop: '2px' }}>
+                {deprecatedCount}
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => fetchSkills()}
-              disabled={loading}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '5px 8px',
-                minWidth: '28px',
-                minHeight: '26px',
-                fontSize: 'var(--text-xs)',
-                background: 'var(--color-paper-raised)',
-                color: 'var(--color-ink)',
-                border: '1px solid var(--color-rule)',
-                borderRadius: '2px',
-                cursor: 'pointer',
-              }}
-              title="Refresh skills catalog"
-              aria-label="Refresh skills catalog"
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            </button>
-          </div>
-        }
-      >
-        {actionMsg && (
-          <div
-            style={{
-              padding: '8px 14px',
-              background: actionMsg.type === 'ok' ? 'var(--color-profit-bg)' : 'var(--color-loss-bg)',
-              borderBottom: '1px solid var(--color-rule)',
-              fontSize: 'var(--text-xs)',
-              fontFamily: 'var(--font-precision)',
-              fontWeight: 600,
-              color: actionMsg.type === 'ok' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
-            }}
-          >
-            {actionMsg.type === 'ok' ? '✓ ' : '⚠ '}
-            {actionMsg.text}
-          </div>
-        )}
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '10px 14px',
-            borderBottom: '1px solid var(--color-rule)',
-            background: 'var(--color-paper-raised)',
-            flexWrap: 'wrap',
-            gap: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', fontWeight: 'bold' }}>SYMBOL:</span>
-            <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap' }}>
-              {symbols.map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => setFilterSymbol(sym)}
-                  style={{
-                    padding: '4px 10px',
-                    minHeight: '24px',
-                    fontSize: '11px',
-                    fontFamily: 'var(--font-precision)',
-                    fontWeight: filterSymbol === sym ? 700 : 500,
-                    background: filterSymbol === sym ? 'var(--color-win-yellow)' : 'var(--color-paper)',
-                    color: filterSymbol === sym ? 'var(--color-on-win-yellow)' : 'var(--color-ink)',
-                    border: '1px solid var(--color-rule)',
-                    borderRadius: '2px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {sym}
-                </button>
-              ))}
+            <div style={{ padding: '12px 16px' }}>
+              <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontWeight: 500 }}>Attributed P&amp;L</div>
+              <div
+                className="tabular-nums"
+                style={{
+                  fontSize: '20px',
+                  fontWeight: 600,
+                  fontFamily: 'var(--font-mono)',
+                  color: totalPnl >= 0 ? 'var(--color-gain)' : 'var(--color-loss)',
+                  marginTop: '2px',
+                }}
+              >
+                {fmt.usd(totalPnl)}
+              </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ fontSize: 'var(--text-xs)', fontWeight: 'bold' }}>STATUS:</span>
-            {(['all', 'active', 'deprecated'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setFilterStatus(st)}
-                style={{
-                  padding: '4px 10px',
-                  minHeight: '24px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-precision)',
-                  fontWeight: filterStatus === st ? 700 : 500,
-                  textTransform: 'uppercase',
-                  background: filterStatus === st ? 'var(--color-win-yellow)' : 'var(--color-paper)',
-                  color: filterStatus === st ? 'var(--color-on-win-yellow)' : 'var(--color-ink)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '2px',
-                  cursor: 'pointer',
-                }}
-              >
-                {st}
-              </button>
-            ))}
-          </div>
-        </div>
+          {actionMsg && (
+            <div
+              role="alert"
+              style={{
+                padding: '10px 14px',
+                borderRadius: '8px',
+                border: `1px solid ${actionMsg.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+                background: actionMsg.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+                fontSize: '12px',
+                fontWeight: 500,
+                color: actionMsg.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+              }}
+            >
+              {actionMsg.text}
+            </div>
+          )}
 
-        {loading ? (
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {[1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} height="52px" />
-            ))}
+          {/* Clean Catalog Surface (No duplicate WindowFrame) */}
+          <div className="ws-surface">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                borderBottom: '1px solid var(--color-rule-soft)',
+                flexWrap: 'wrap',
+                gap: '8px',
+              }}
+            >
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                {symbols.map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => setFilterSymbol(sym)}
+                    className={`ws-chip${filterSymbol === sym ? ' ws-chip--active' : ''}`}
+                    style={{ fontFamily: sym === 'ALL' ? 'var(--font-sans)' : 'var(--font-mono)' }}
+                  >
+                    {sym === 'ALL' ? 'All Assets' : sym}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                {(['all', 'active', 'deprecated'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setFilterStatus(st)}
+                    className={`ws-chip${filterStatus === st ? ' ws-chip--active' : ''}`}
+                  >
+                    {STATUS_LABELS[st]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {loading ? (
+              <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {[1, 2, 3, 4].map((i) => (
+                  <Skeleton key={i} height="48px" />
+                ))}
+              </div>
+            ) : displayedSkills.length === 0 ? (
+              <div style={{ padding: '36px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
+                No crystallized skills match current filters.
+              </div>
+            ) : (
+              <SkillCatalogTable
+                skills={displayedSkills}
+                onOpenStats={handleOpenStats}
+                onRequestDeprecate={setDeprecatingSkill}
+              />
+            )}
           </div>
-        ) : displayedSkills.length === 0 ? (
-          <div style={{ padding: '36px', textAlign: 'center', color: 'var(--color-ink-soft)', fontFamily: 'var(--font-precision)' }}>
-            — No crystallized procedural skills match current filters —
-          </div>
-        ) : (
-          <SkillCatalogTable
-            skills={displayedSkills}
-            onOpenStats={handleOpenStats}
-            onRequestDeprecate={setDeprecatingSkill}
+
+          <SkillActionModals
+            selectedStats={selectedStats}
+            deprecatingSkill={deprecatingSkill}
+            onCloseStats={() => setSelectedStats(null)}
+            onConfirmDeprecate={handleConfirmDeprecate}
+            onCancelDeprecate={() => setDeprecatingSkill(null)}
           />
-        )}
-      </WindowFrame>
-
-      <SkillActionModals
-        selectedStats={selectedStats}
-        deprecatingSkill={deprecatingSkill}
-        onCloseStats={() => setSelectedStats(null)}
-        onConfirmDeprecate={handleConfirmDeprecate}
-        onCancelDeprecate={() => setDeprecatingSkill(null)}
-      />
-      </>
+        </>
       )}
     </div>
   );

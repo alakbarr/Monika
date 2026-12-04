@@ -1,6 +1,4 @@
 import React from 'react';
-import { Card } from '../../ui/Card';
-import { Badge } from '../../ui/Badge';
 import { fmt } from '../../../lib/formatters';
 import type { MemorySearchResponse } from '../../../types/openapi';
 
@@ -10,14 +8,14 @@ export const MemorySearchResultsView: React.FC<{ searchResults: MemorySearchResp
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 700 }}>
-        SEARCH RESULTS FOR "{searchResults.query}": {searchResults.total_matches} TOTAL MATCHES
+      <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+        Search results for "{searchResults.query}" · {searchResults.total_matches} matches
       </div>
 
       {reflections.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <span className="stamp-badge" style={{ width: 'fit-content' }}>
-            MATCHING REFLECTIONS ({reflections.length})
+          <span className="ws-pill" style={{ width: 'fit-content' }}>
+            Matching Reflections ({reflections.length})
           </span>
           {reflections.map((rawR) => {
             const r = rawR as {
@@ -30,63 +28,92 @@ export const MemorySearchResultsView: React.FC<{ searchResults: MemorySearchResp
               next_trade_adjustment?: string;
             };
             return (
-              <Card key={`search-ref-${r.id}`} padding="12px 16px" variant="gray">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Badge variant="active">{r.symbol || '—'}</Badge>
-                    <Badge variant={r.decision === 'buy' ? 'active' : 'warn'}>{(r.decision || 'wait').toUpperCase()}</Badge>
-                    {r.outcome_pnl_usd != null && (
-                      <span style={{ fontWeight: 800, color: r.outcome_pnl_usd >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)' }}>
-                        {fmt.usd(r.outcome_pnl_usd, true)}
-                      </span>
-                    )}
-                  </div>
+              <div
+                key={`search-ref-${r.id}`}
+                className="ws-surface"
+                style={{ padding: '13px 16px', display: 'flex', flexDirection: 'column', gap: '6px' }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '12.5px' }}>{r.symbol || '—'}</strong>
+                  <span className={`ws-pill ${r.decision === 'buy' ? 'ws-pill--gain' : 'ws-pill--warn'}`}>
+                    {(r.decision || 'wait').toUpperCase()}
+                  </span>
+                  {r.outcome_pnl_usd != null && (
+                    <span
+                      style={{
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 600,
+                        fontSize: '12px',
+                        color: r.outcome_pnl_usd >= 0 ? 'var(--color-gain)' : 'var(--color-loss)',
+                      }}
+                    >
+                      {fmt.usd(r.outcome_pnl_usd, true)}
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: '1.5' }}>
+                <div style={{ fontSize: '13px', color: 'var(--color-ink)', lineHeight: '1.55' }}>
                   {r.reflection_text || r.specific_lesson || 'No detailed text available.'}
                 </div>
                 {r.next_trade_adjustment && (
-                  <div style={{ marginTop: '6px', fontSize: 'var(--text-xs)', color: 'var(--color-brass)' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--color-ink-secondary)' }}>
                     <strong>Rule Adjustment:</strong> {r.next_trade_adjustment}
                   </div>
                 )}
-              </Card>
+              </div>
             );
           })}
         </div>
       )}
 
       {lessons.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
-          <span className="stamp-badge" style={{ width: 'fit-content' }}>
-            MATCHING CANDIDATE LESSONS ({lessons.length})
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
+          <span className="ws-pill" style={{ width: 'fit-content' }}>
+            Matching Lessons ({lessons.length})
           </span>
           {lessons.map((rawL) => {
-            const l = rawL as { id?: number; symbol?: string; status?: string; win_rate_delta?: number; lesson_text?: string };
+            const l = rawL as {
+              id?: number;
+              symbol?: string;
+              status?: string;
+              win_rate_delta?: number;
+              lesson_text?: string;
+            };
             return (
-              <Card key={`search-les-${l.id}`} padding="12px 16px" variant="yellow">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <div
+                key={`search-les-${l.id}`}
+                className="ws-surface"
+                style={{ padding: '13px 16px', display: 'flex', flexDirection: 'column', gap: '6px' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Badge variant="active">{l.symbol || '—'}</Badge>
-                    <Badge variant={l.status === 'promoted' ? 'active' : l.status === 'shadow' ? 'warn' : 'neutral'}>
+                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '12.5px' }}>{l.symbol || '—'}</strong>
+                    <span
+                      className={`ws-pill ${
+                        l.status === 'promoted'
+                          ? 'ws-pill--gain'
+                          : l.status === 'shadow'
+                            ? 'ws-pill--warn'
+                            : ''
+                      }`}
+                    >
                       {(l.status || 'shadow').toUpperCase()}
-                    </Badge>
+                    </span>
                   </div>
-                  <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ledger-green)' }}>
-                    WR Δ: {(Number(l.win_rate_delta ?? 0) * 100).toFixed(1)}%
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-gain)' }}>
+                    WR Δ {(Number(l.win_rate_delta ?? 0) * 100).toFixed(1)}%
                   </span>
                 </div>
-                <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)' }}>{l.lesson_text}</div>
-              </Card>
+                <div style={{ fontSize: '13px', color: 'var(--color-ink)', lineHeight: '1.55' }}>{l.lesson_text}</div>
+              </div>
             );
           })}
         </div>
       )}
 
       {searchResults.total_matches === 0 && (
-        <Card padding="32px" variant="gray">
-          <div style={{ textAlign: 'center', color: 'var(--color-ink-soft)' }}>No memory entries matched the search query.</div>
-        </Card>
+        <div className="ws-surface" style={{ padding: '32px', textAlign: 'center', color: 'var(--color-ink-muted)', fontSize: '12.5px' }}>
+          No memory entries matched the search query.
+        </div>
       )}
     </div>
   );

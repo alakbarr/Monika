@@ -1,12 +1,24 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { Card } from '../ui/Card';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
 import type { ConversationSessionItem, ConversationMessageItem } from '../../types/openapi';
-import { Search, RefreshCw, Clock } from 'lucide-react';
+import { Search, RefreshCw, Clock, X } from 'lucide-react';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { requestResumeChatSession } from '../../hooks/useAgentChatWs';
 import { SessionTranscriptPane } from './sessions/SessionTranscriptPane';
+
+const SOURCE_LABELS: Record<'all' | 'dashboard' | 'telegram' | 'cli', string> = {
+  all: 'All',
+  dashboard: 'Dashboard',
+  telegram: 'Telegram',
+  cli: 'CLI',
+};
+
+const cleanPreview = (text: string): string =>
+  text
+    .replace(/[*_`#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 export const SessionBrowserPanel: React.FC = () => {
   const { userRole, setActiveTab } = useDashboardStore();
@@ -29,9 +41,11 @@ export const SessionBrowserPanel: React.FC = () => {
       const data = await api.sessions(filterSource === 'all' ? undefined : filterSource, 100);
       const sessionList = Array.isArray(data) ? data : [];
       setSessions(sessionList);
-      if (sessionList.length > 0) {
-        setSelectedSessionId((prev) => prev || sessionList[0].session_id);
-      }
+      setSelectedSessionId((prev) =>
+        prev && sessionList.some((s) => s.session_id === prev)
+          ? prev
+          : (sessionList[0]?.session_id ?? null)
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(`Failed to load sessions: ${msg}`);
@@ -41,8 +55,22 @@ export const SessionBrowserPanel: React.FC = () => {
   }, [filterSource]);
 
   useEffect(() => {
-    fetchSessions();
+    void fetchSessions();
   }, [fetchSessions]);
+
+  const filteredSessions = useMemo(
+    () =>
+      sessions.filter((s) => {
+        if (!searchQuery) return true;
+        const q = searchQuery.toLowerCase();
+        return (
+          s.session_id.toLowerCase().includes(q) ||
+          Boolean(s.title && s.title.toLowerCase().includes(q)) ||
+          Boolean(s.last_message && s.last_message.toLowerCase().includes(q))
+        );
+      }),
+    [sessions, searchQuery]
+  );
 
   useEffect(() => {
     if (!selectedSessionId) {
@@ -68,21 +96,11 @@ export const SessionBrowserPanel: React.FC = () => {
       }
     };
 
-    fetchMessages();
+    void fetchMessages();
     return () => {
       isMounted = false;
     };
   }, [selectedSessionId]);
-
-  const filteredSessions = sessions.filter((s) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      s.session_id.toLowerCase().includes(q) ||
-      Boolean(s.title && s.title.toLowerCase().includes(q)) ||
-      (s.last_message && s.last_message.toLowerCase().includes(q))
-    );
-  });
 
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId);
   const formatTimestamp = (ts: string | null) => fmt.utc(ts);
@@ -93,9 +111,9 @@ export const SessionBrowserPanel: React.FC = () => {
       (selectedSession.source !== 'dashboard' || selectedSession.session_id.startsWith('dash:admin:'))
   );
   const resumeBlockedReason = isCrossChannelOrAdminOnly
-    ? 'ADMIN ONLY · CROSS-CHANNEL'
+    ? 'Admin only'
     : !isOperatorOrAdmin
-      ? 'OPERATOR+ REQUIRED'
+      ? 'Operator+ required'
       : null;
 
   const handleResumeChat = (sid: string) => {
@@ -125,249 +143,122 @@ export const SessionBrowserPanel: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: 'calc(100vh - 120px)' }}>
-      <Card
-        className="ledger-card"
-        padding="16px 20px"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexShrink: 0,
-          borderLeft: '3px solid var(--color-brass)',
-        }}
-      >
-        <div>
-          <span className="editorial-kicker">I. OPERATOR &amp; TELEGRAM TRANSCRIPT VAULT</span>
-          <h2
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 'var(--text-title-lg)',
-              fontWeight: 400,
-              margin: '2px 0 0 0',
-              color: 'var(--color-ink)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            Session History &amp; Transcript Archive
-          </h2>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              minHeight: '30px',
-              boxSizing: 'border-box',
-              background: 'var(--color-surface)',
-              borderRadius: 'var(--radius-sm)',
-              padding: '2px',
-              border: '1px solid var(--color-border)',
-              gap: '2px',
-            }}
-          >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', height: 'calc(100vh - 188px)', minHeight: '460px' }}>
+      {/* Slim Minimalist Toolbar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="ws-seg-group" role="group" aria-label="Filter sessions by source">
             {(['all', 'dashboard', 'telegram', 'cli'] as const).map((src) => (
               <button
                 key={src}
                 type="button"
                 onClick={() => setFilterSource(src)}
-                style={{
-                  minHeight: '24px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '2px 10px',
-                  borderRadius: '1px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                  background: filterSource === src ? 'var(--color-brass)' : 'transparent',
-                  color: filterSource === src ? 'var(--color-on-inverted)' : 'var(--color-ink-muted)',
-                  fontFamily: 'var(--font-precision)',
-                }}
+                className={`ws-seg-btn${filterSource === src ? ' ws-seg-btn--active' : ''}`}
               >
-                {src}
+                {SOURCE_LABELS[src]}
               </button>
             ))}
           </div>
-
-          <button
-            onClick={() => fetchSessions()}
-            disabled={loadingSessions}
-            title="Refresh sessions"
-            className="typewriter-btn"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              height: '28px',
-              boxSizing: 'border-box',
-              padding: '0 14px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-ink)',
-              cursor: loadingSessions ? 'not-allowed' : 'pointer',
-              fontSize: '11px',
-              textTransform: 'uppercase',
-              letterSpacing: '0.04em',
-              fontFamily: 'var(--font-precision)',
-            }}
-          >
-            <RefreshCw size={12} className={loadingSessions ? 'spin-anim' : ''} />
-            REFRESH
-          </button>
+          <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+            {loadingSessions ? 'Loading...' : `${filteredSessions.length} sessions`}
+          </span>
         </div>
-      </Card>
+
+        <button
+          type="button"
+          onClick={() => void fetchSessions()}
+          disabled={loadingSessions}
+          aria-label="Refresh sessions"
+          data-tooltip="Refresh sessions"
+          className="editorial-btn header-icon-btn monika-tooltip monika-tooltip--right"
+        >
+          <RefreshCw size={13} className={loadingSessions ? 'spin-anim' : ''} />
+        </button>
+      </div>
 
       {error && (
         <div
+          role="alert"
           style={{
             padding: '10px 14px',
-            borderRadius: '2px',
-            background: 'var(--color-surface-card)',
-            border: '1px solid var(--color-loss)',
-            borderLeft: '3px solid var(--color-loss)',
+            borderRadius: '8px',
+            background: 'var(--color-loss-bg)',
+            border: '1px solid var(--color-loss-border)',
             color: 'var(--color-loss)',
             fontSize: '12px',
-            fontFamily: 'var(--font-precision)',
+            fontFamily: 'var(--font-sans)',
+            flexShrink: 0,
           }}
         >
           {error}
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: '16px', flex: 1, minHeight: 0 }}>
-        <Card className="ledger-card" padding="14px" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: 'var(--color-surface)',
-              borderRadius: '2px',
-              padding: '6px 10px',
-              border: '1px solid var(--color-border)',
-              marginBottom: '10px',
-            }}
-          >
+      {/* Split Pane: Fixed height with independent scrolling */}
+      <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: '14px', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <div className="ws-sidebar-pane">
+          <div className="ws-input-box" style={{ width: '100%', background: 'var(--color-canvas)', flexShrink: 0 }}>
             <Search size={13} color="var(--color-ink-muted)" />
             <input
               type="text"
-              placeholder="Search session or dossier..."
+              placeholder="Search sessions..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: 'var(--color-ink)',
-                fontSize: '11px',
-                width: '100%',
-                fontFamily: 'var(--font-precision)',
-              }}
+              style={{ width: '100%' }}
             />
             {searchQuery && (
               <button
+                type="button"
+                aria-label="Clear session search"
                 onClick={() => setSearchQuery('')}
                 style={{
                   background: 'none',
                   border: 'none',
                   color: 'var(--color-ink-muted)',
                   cursor: 'pointer',
-                  fontSize: '11px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: 0,
+                  minWidth: '18px',
+                  minHeight: '18px',
                 }}
               >
-                ✕
+                <X size={12} />
               </button>
             )}
           </div>
 
-          <div
-            style={{
-              fontSize: '11px',
-              fontWeight: 700,
-              color: 'var(--color-ink-muted)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              marginBottom: '8px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontFamily: 'var(--font-precision)',
-            }}
-          >
-            <span>Sessions ({filteredSessions.length})</span>
-            {loadingSessions && <span>Loading...</span>}
-          </div>
-
-          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '8px', paddingRight: '2px' }}>
             {filteredSessions.length === 0 && !loadingSessions && (
               <div style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--color-ink-muted)', fontSize: '12px' }}>
-                No sessions recorded matching filter.
+                No sessions matching filter.
               </div>
             )}
 
             {filteredSessions.map((sess) => {
               const isSelected = sess.session_id === selectedSessionId;
-              const isDash = sess.source === 'dashboard';
-
               return (
-                <div
+                <button
                   key={sess.session_id}
+                  type="button"
                   onClick={() => setSelectedSessionId(sess.session_id)}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '2px',
-                    border: isSelected ? '1px solid var(--color-brass)' : '1px solid var(--color-border)',
-                    borderLeft: isSelected ? '3px solid var(--color-brass)' : '1px solid var(--color-border)',
-                    background: isSelected ? 'var(--color-surface-card)' : 'var(--color-surface)',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                  }}
+                  className={`ws-sidebar-item${isSelected ? ' ws-sidebar-item--active' : ''}`}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          width: '6px',
-                          height: '6px',
-                          borderRadius: '1px',
-                          background: isDash ? 'var(--color-brass)' : 'var(--color-ink-muted)',
-                        }}
-                      />
-                      <span
-                        style={{
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: isSelected ? 'var(--color-brass)' : 'var(--color-ink)',
-                          fontFamily: 'var(--font-precision)',
-                        }}
-                      >
-                        {sess.title || sess.session_id}
-                      </span>
-                    </div>
-
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
                     <span
                       style={{
-                        fontSize: '11px',
-                        padding: '2px 5px',
-                        borderRadius: '1px',
-                        border: '1px solid var(--color-border)',
-                        background: 'var(--color-surface)',
-                        color: 'var(--color-ink-muted)',
+                        fontSize: '12.5px',
                         fontWeight: 600,
-                        textTransform: 'uppercase',
-                        fontFamily: 'var(--font-precision)',
+                        color: 'var(--color-ink)',
+                        fontFamily: 'var(--font-sans)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
                       }}
                     >
+                      {sess.title || sess.session_id}
+                    </span>
+                    <span className="ws-pill" style={{ fontSize: '10px', padding: '1px 6px', textTransform: 'capitalize' }}>
                       {sess.source}
                     </span>
                   </div>
@@ -375,15 +266,16 @@ export const SessionBrowserPanel: React.FC = () => {
                   {sess.last_message && (
                     <div
                       style={{
-                        fontSize: '11px',
+                        fontSize: '11.5px',
                         color: 'var(--color-ink-muted)',
+                        fontFamily: 'var(--font-sans)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
+                        width: '100%',
                       }}
                     >
-                      {sess.last_role === 'user' ? '» ' : '• '}
-                      {sess.last_message}
+                      {cleanPreview(sess.last_message)}
                     </div>
                   )}
 
@@ -392,32 +284,23 @@ export const SessionBrowserPanel: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      fontSize: '11px',
+                      fontSize: '10.5px',
                       color: 'var(--color-ink-muted)',
-                      fontFamily: 'var(--font-precision)',
+                      fontFamily: 'var(--font-mono)',
+                      width: '100%',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       <Clock size={10} />
                       <span>{formatTimestamp((sess.last_active || sess.first_active) ?? null)}</span>
-                    </div>
-                    <span
-                      style={{
-                        background: 'var(--color-surface)',
-                        padding: '1px 4px',
-                        borderRadius: '1px',
-                        border: '1px solid var(--color-border)',
-                        color: 'var(--color-ink-muted)',
-                      }}
-                    >
-                      {sess.message_count} msgs
                     </span>
+                    <span>{sess.message_count} msgs</span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
-        </Card>
+        </div>
 
         <SessionTranscriptPane
           selectedSession={selectedSession}

@@ -1,11 +1,9 @@
 // ==============================================================================
 // File: src/components/panels/SubAgentsWorkspace.tsx
-// Description: Workspace I — Hierarchical Sub-Agents Rooms, Reports & Live Model Sync
+// Description: Workspace I — Minimalist Sub-Agents Rooms, Reports & Model Drawer
 // ==============================================================================
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card } from '../ui/Card';
-import { Badge } from '../ui/Badge';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
 import { asArray, formatErrorMessage } from '../../lib/safeCollection';
@@ -17,7 +15,16 @@ import type {
   AgentTaskReportItem,
   ModelCatalogEntryItem,
 } from '../../types/openapi';
-import { Bot, FileText, PauseOctagon, RefreshCw, Send, ShieldAlert, Zap } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  PauseOctagon,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  SlidersHorizontal,
+  Zap,
+} from 'lucide-react';
 
 export const SubAgentsWorkspace: React.FC = () => {
   const { userRole } = useDashboardStore();
@@ -30,6 +37,8 @@ export const SubAgentsWorkspace: React.FC = () => {
   const [models, setModels] = useState<ModelCatalogEntryItem[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('orchestration');
   const [viewMode, setViewMode] = useState<'feed' | 'reports'>('feed');
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [interruptOpen, setInterruptOpen] = useState(false);
 
   const [messages, setMessages] = useState<AgentGroupMessageItem[]>([]);
   const [reports, setReports] = useState<AgentTaskReportItem[]>([]);
@@ -85,6 +94,7 @@ export const SubAgentsWorkspace: React.FC = () => {
   useEffect(() => {
     if (!activeGroupId || !activeLeadRole) return;
     setTargetRole(activeLeadRole);
+    setInterruptOpen(false);
     void loadRoomData(activeGroupId);
   }, [activeGroupId, activeLeadRole, loadRoomData]);
 
@@ -100,7 +110,7 @@ export const SubAgentsWorkspace: React.FC = () => {
         primary: newModel,
         reason: `Inline model update for ${member.role} from Sub-Agents workspace`,
       });
-      setNotice({ type: 'ok', text: `Synced ${res.role} -> ${newModel} (live across Chat & Settings)` });
+      setNotice({ type: 'ok', text: `Synced ${res.role} → ${newModel} (live across Chat & Settings)` });
       await loadHierarchyAndModels();
     } catch (err: unknown) {
       setNotice({ type: 'err', text: formatErrorMessage(err) });
@@ -137,6 +147,7 @@ export const SubAgentsWorkspace: React.FC = () => {
       );
       setMessages((prev) => [...prev, res.message]);
       setInterruptReason('');
+      setInterruptOpen(false);
       setNotice({ type: 'ok', text: `Cooperative interrupt issued for ${activeGroup.label}` });
       await loadHierarchyAndModels();
     } catch (err: unknown) {
@@ -145,170 +156,234 @@ export const SubAgentsWorkspace: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-precision)' }}>
-      <Card padding="14px 18px" style={{ borderLeft: '3px solid var(--color-brass)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-          <div>
-            <span className="editorial-kicker">I. HIERARCHICAL MULTI-AGENT COMMAND ROOMS</span>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-title-lg)', fontWeight: 400, margin: '2px 0 0 0', color: 'var(--color-ink)' }}>
-              Sub-Agents Hierarchy, Task Reports &amp; Cooperative Interrupts
-            </h2>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {criticalLocked && (
-              <Badge variant="error" size="sm">
-                EXECUTION LOCKED ({criticalReason})
-              </Badge>
-            )}
-            <button
-              type="button"
-              onClick={() => void loadHierarchyAndModels()}
-              disabled={loadingHierarchy}
-              className="editorial-btn"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-            >
-              <RefreshCw size={12} /> REFRESH
-            </button>
-          </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', height: 'calc(100vh - 188px)', minHeight: '460px' }}>
+      {/* Slim Minimalist Toolbar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+            {groups.length} Agent Rooms
+          </span>
+          {criticalLocked && (
+            <span className="ws-pill ws-pill--loss">
+              <ShieldAlert size={11} /> Execution Locked ({criticalReason})
+            </span>
+          )}
         </div>
-      </Card>
+
+        <button
+          type="button"
+          onClick={() => void loadHierarchyAndModels()}
+          disabled={loadingHierarchy}
+          aria-label="Refresh rooms"
+          data-tooltip="Refresh hierarchy & models"
+          className="editorial-btn header-icon-btn monika-tooltip monika-tooltip--right"
+        >
+          <RefreshCw size={13} className={loadingHierarchy ? 'spin-anim' : ''} />
+        </button>
+      </div>
 
       {notice && (
         <div
           role="alert"
           style={{
             padding: '10px 14px',
-            border: `1px solid ${notice.type === 'ok' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)'}`,
-            borderLeft: `3px solid ${notice.type === 'ok' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)'}`,
-            background: 'var(--color-paper-raised)',
-            color: notice.type === 'ok' ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
+            borderRadius: '8px',
+            border: `1px solid ${notice.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            background: notice.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            color: notice.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
             fontSize: '12px',
+            fontFamily: 'var(--font-sans)',
+            flexShrink: 0,
           }}
         >
           {notice.text}
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: '16px', minHeight: '620px' }}>
-        {/* Left Sidebar: Orchestration + 7 Domain Groups */}
-        <Card padding="12px" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <div className="editorial-kicker" style={{ padding: '4px 6px' }}>
-            COMMAND ROOMS ({groups.length})
-          </div>
-          {groups.map((grp) => {
-            const isSelected = grp.group_id === activeGroup?.group_id;
-            return (
-              <button
-                key={grp.group_id}
-                type="button"
-                onClick={() => setSelectedGroupId(grp.group_id)}
-                style={{
-                  textAlign: 'left',
-                  padding: '10px 12px',
-                  border: isSelected ? '1px solid var(--color-brass)' : '1px solid var(--color-rule)',
-                  borderLeft: isSelected ? '3px solid var(--color-brass)' : '1px solid var(--color-rule)',
-                  background: isSelected ? 'var(--color-paper)' : 'var(--color-paper-raised)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '4px',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)' }}>{grp.label}</span>
-                  <div style={{ display: 'flex', gap: '4px' }}>
-                    {grp.interrupted && <Badge variant="warn" size="sm">INT</Badge>}
-                    <Badge variant="neutral" size="sm">{grp.report_count}</Badge>
+      <div style={{ display: 'grid', gridTemplateColumns: '270px 1fr', gap: '14px', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        {/* Left Sidebar: Uniform Full-Width Agent Rooms */}
+        <div className="ws-sidebar-pane">
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', paddingRight: '2px' }}>
+            {groups.map((grp) => {
+              const isSelected = grp.group_id === activeGroup?.group_id;
+              return (
+                <button
+                  key={grp.group_id}
+                  type="button"
+                  onClick={() => setSelectedGroupId(grp.group_id)}
+                  className={`ws-sidebar-item${isSelected ? ' ws-sidebar-item--active' : ''}`}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', width: '100%' }}>
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        color: 'var(--color-ink)',
+                        fontFamily: 'var(--font-sans)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {grp.label}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                      {grp.interrupted && <span className="ws-pill ws-pill--warn" style={{ fontSize: '10px', padding: '1px 5px' }}>INT</span>}
+                      <span style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                        {grp.report_count}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                  Lead: {grp.lead.role} · {asArray(grp.subagents).length} sub
-                </span>
-              </button>
-            );
-          })}
-        </Card>
+                  <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%' }}>
+                    {grp.lead.role} · {asArray(grp.subagents).length} sub
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Right Room Detail */}
-        <Card padding="0" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div className="ws-surface" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>
           {activeGroup ? (
             <>
-              <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--color-rule)', background: 'var(--color-paper)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <strong style={{ fontSize: '14px', color: 'var(--color-ink)' }}>{activeGroup.label}</strong>
-                      <Badge variant={activeGroup.is_orchestration ? 'active' : 'neutral'} size="sm">
-                        {activeGroup.is_orchestration ? 'MONIKA + 7 LEADS ONLY' : `LEAD: ${activeGroup.lead.role}`}
-                      </Badge>
-                    </div>
-                    <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--color-ink-muted)' }}>{activeGroup.description}</p>
+              <div
+                style={{
+                  padding: '12px 16px',
+                  borderBottom: '1px solid var(--color-rule-soft)',
+                  background: 'var(--color-canvas)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '14px', color: 'var(--color-ink)', fontFamily: 'var(--font-sans)' }}>
+                      {activeGroup.label}
+                    </strong>
+                    <span className={`ws-pill${activeGroup.is_orchestration ? ' ws-pill--gain' : ''}`}>
+                      {activeGroup.is_orchestration ? 'Monika + 7 Leads' : `Lead: ${activeGroup.lead.role}`}
+                    </span>
                   </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
+                  <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-sans)' }}>
+                    {activeGroup.description}
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    aria-expanded={modelsOpen}
+                    onClick={() => setModelsOpen((v) => !v)}
+                    className="editorial-btn editorial-btn--ghost"
+                    style={{
+                      height: '30px',
+                      padding: '0 10px',
+                      borderRadius: '8px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      fontSize: '12px',
+                      fontFamily: 'var(--font-sans)',
+                      fontWeight: 500,
+                    }}
+                  >
+                    <SlidersHorizontal size={12} />
+                    <span>Models ({allMembers.length})</span>
+                    {modelsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+
+                  <div className="ws-seg-group" role="group" aria-label="Room view mode">
                     <button
                       type="button"
                       onClick={() => setViewMode('feed')}
-                      className={viewMode === 'feed' ? 'editorial-btn editorial-btn-primary' : 'editorial-btn'}
+                      className={`ws-seg-btn${viewMode === 'feed' ? ' ws-seg-btn--active' : ''}`}
                     >
-                      ROOM FEED ({messages.length})
+                      Feed ({messages.length})
                     </button>
                     <button
                       type="button"
                       onClick={() => setViewMode('reports')}
-                      className={viewMode === 'reports' ? 'editorial-btn editorial-btn-primary' : 'editorial-btn'}
+                      className={`ws-seg-btn${viewMode === 'reports' ? ' ws-seg-btn--active' : ''}`}
                     >
-                      <FileText size={12} /> REPORTS ({reports.length})
+                      Reports ({reports.length})
                     </button>
                   </div>
                 </div>
+              </div>
 
-                {/* Member Roster + Live Inline Model Selector */}
-                <div style={{ marginTop: '12px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {/* Collapsible Compact Aligned Model Grid */}
+              {modelsOpen && (
+                <div
+                  style={{
+                    padding: '10px 16px',
+                    background: 'var(--color-well)',
+                    borderBottom: '1px solid var(--color-rule-soft)',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+                    gap: '6px',
+                    maxHeight: '180px',
+                    overflowY: 'auto',
+                    flexShrink: 0,
+                  }}
+                >
                   {allMembers.map((member) => (
                     <div
                       key={member.role}
                       style={{
-                        display: 'inline-flex',
+                        display: 'flex',
                         alignItems: 'center',
-                        gap: '6px',
-                        padding: '4px 8px',
-                        border: '1px solid var(--color-rule)',
-                        background: 'var(--color-paper-raised)',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '4px 9px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-rule-soft)',
+                        background: 'var(--color-canvas)',
                         fontSize: '11px',
                       }}
                     >
-                      <Bot size={11} />
-                      <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>{member.role}</span>
-                      {member.is_fast_reflex && (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
                         <span
-                          title="Sub-100ms FAST-REFLEX classifier: model configurable, free-form chat disabled"
                           style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '2px',
-                            padding: '1px 4px',
-                            background: 'var(--color-win-yellow)',
-                            color: 'var(--color-on-win-yellow)',
-                            fontSize: '10px',
-                            fontWeight: 700,
+                            fontWeight: 600,
+                            color: 'var(--color-ink)',
+                            fontFamily: 'var(--font-mono)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          <Zap size={9} /> FAST-REFLEX
+                          {member.role}
                         </span>
-                      )}
+                        {member.is_fast_reflex && (
+                          <span
+                            className="ws-pill ws-pill--warn"
+                            title="Sub-100ms FAST-REFLEX classifier: model configurable, free-form chat disabled"
+                            style={{ fontSize: '9.5px', padding: '0 5px' }}
+                          >
+                            <Zap size={9} /> FAST-REFLEX
+                          </span>
+                        )}
+                      </div>
                       <select
                         aria-label={`Model for ${member.role}`}
                         value={member.primary_model || ''}
                         disabled={!isAdmin || savingRole === member.role}
                         onChange={(e) => void handleModelChange(member, e.target.value)}
-                        title={`Live model override for ${member.effective_config_role}`}
                         style={{
-                          height: '22px',
+                          maxWidth: '148px',
+                          height: '24px',
                           fontSize: '11px',
-                          background: 'var(--color-paper)',
-                          border: '1px solid var(--color-rule)',
-                          color: 'var(--color-ink)',
-                          padding: '0 4px',
+                          background: 'transparent',
+                          border: 'none',
+                          color: 'var(--color-ink-secondary)',
+                          fontFamily: 'var(--font-mono)',
+                          outline: 'none',
+                          cursor: 'pointer',
                         }}
                       >
                         {member.primary_model && !models.some((m) => m.model_id === member.primary_model) && (
@@ -323,48 +398,84 @@ export const SubAgentsWorkspace: React.FC = () => {
                     </div>
                   ))}
                 </div>
-              </div>
+              )}
 
               {/* Timeline Body */}
-              <div style={{ flex: 1, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px', minHeight: '280px' }}>
-                {loadingRoom && <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)' }}>Loading room timeline...</div>}
+              <div
+                className="telegraph-viewport"
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  padding: '18px 20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                {loadingRoom && (
+                  <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', textAlign: 'center', padding: '24px' }}>
+                    Loading room timeline...
+                  </div>
+                )}
 
                 {!loadingRoom && viewMode === 'feed' && messages.length === 0 && (
-                  <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', padding: '24px', textAlign: 'center' }}>
+                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
                     No messages or reports recorded in {activeGroup.label} yet.
                   </div>
                 )}
 
                 {!loadingRoom &&
                   viewMode === 'feed' &&
-                  messages.map((m) => (
-                    <div
-                      key={m.id}
-                      style={{
-                        padding: '10px 12px',
-                        border: '1px solid var(--color-rule)',
-                        borderLeft:
-                          m.message_type === 'interrupt'
-                            ? '3px solid var(--color-ledger-red)'
-                            : m.message_type === 'report'
-                              ? '3px solid var(--color-brass)'
-                              : '3px solid var(--color-rule)',
-                        background: m.sender_role === 'user' ? 'var(--color-paper)' : 'var(--color-paper-raised)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '4px' }}>
-                        <span>
-                          <strong>{m.sender_role}</strong>
-                          {m.target_role ? ` → ${m.target_role}` : ''} · [{m.message_type}]
-                        </span>
-                        <span>{fmt.utc(m.created_at)}</span>
+                  messages.map((m) => {
+                    const isUser = m.sender_role === 'user';
+                    const isInterrupt = m.message_type === 'interrupt';
+                    return (
+                      <div
+                        key={m.id}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: isUser ? 'flex-end' : 'flex-start',
+                          gap: '4px',
+                        }}
+                      >
+                        <div style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)', display: 'flex', gap: '8px' }}>
+                          <span>
+                            {m.sender_role}
+                            {m.target_role ? ` → ${m.target_role}` : ''}
+                          </span>
+                          <span>{fmt.utc(m.created_at)}</span>
+                        </div>
+                        <div
+                          style={{
+                            maxWidth: isUser ? '76%' : '88%',
+                            padding: '10px 14px',
+                            borderRadius: isUser ? '16px 16px 4px 16px' : '10px',
+                            border: isInterrupt
+                              ? '1px solid var(--color-loss-border)'
+                              : '1px solid var(--color-rule-soft)',
+                            background: isInterrupt
+                              ? 'var(--color-loss-bg)'
+                              : isUser
+                                ? 'var(--color-well)'
+                                : 'var(--color-canvas)',
+                            color: isInterrupt ? 'var(--color-loss)' : 'var(--color-ink)',
+                            fontSize: '13px',
+                            lineHeight: '1.6',
+                            fontFamily: 'var(--font-sans)',
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {m.content}
+                        </div>
                       </div>
-                      <div style={{ fontSize: '12px', color: 'var(--color-ink)', whiteSpace: 'pre-wrap' }}>{m.content}</div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                 {!loadingRoom && viewMode === 'reports' && reports.length === 0 && (
-                  <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', padding: '24px', textAlign: 'center' }}>
+                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
                     No scheduled completion reports emitted for {activeGroup.label} yet.
                   </div>
                 )}
@@ -372,27 +483,100 @@ export const SubAgentsWorkspace: React.FC = () => {
                 {!loadingRoom &&
                   viewMode === 'reports' &&
                   reports.map((r) => (
-                    <div key={r.id} style={{ padding: '12px', border: '1px solid var(--color-rule)', borderLeft: '3px solid var(--color-brass)', background: 'var(--color-paper-raised)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                        <strong style={{ fontSize: '13px', color: 'var(--color-ink)' }}>{r.title}</strong>
-                        <Badge variant="active" size="sm">{r.status}</Badge>
+                    <div
+                      key={r.id}
+                      style={{
+                        padding: '13px 16px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--color-rule-soft)',
+                        background: 'var(--color-canvas)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                        <strong style={{ fontSize: '13.5px', color: 'var(--color-ink)', fontFamily: 'var(--font-sans)' }}>{r.title}</strong>
+                        <span className="ws-pill ws-pill--gain">{r.status}</span>
                       </div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '6px' }}>
+                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginBottom: '6px', fontFamily: 'var(--font-mono)' }}>
                         {r.agent_role} {r.symbol ? `· ${r.symbol}` : ''} · {fmt.utc(r.created_at)}
                       </div>
-                      <div style={{ fontSize: '12px', color: 'var(--color-ink)', whiteSpace: 'pre-wrap' }}>{r.summary}</div>
+                      <div style={{ fontSize: '13px', color: 'var(--color-ink-secondary)', lineHeight: '1.6', fontFamily: 'var(--font-sans)', whiteSpace: 'pre-wrap' }}>
+                        {r.summary}
+                      </div>
                     </div>
                   ))}
               </div>
 
-              {/* Dispatch + Cooperative Interrupt Footer */}
-              <div style={{ padding: '12px 16px', borderTop: '1px solid var(--color-rule)', background: 'var(--color-paper)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <form onSubmit={handleSendChat} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {/* Unified Chat-Style Composer + Collapsible Cooperative Interrupt */}
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderTop: '1px solid var(--color-rule-soft)',
+                  background: 'var(--color-canvas)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  flexShrink: 0,
+                }}
+              >
+                {interruptOpen && !criticalLocked && (
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      value={interruptReason}
+                      onChange={(e) => setInterruptReason(e.target.value)}
+                      disabled={!isOperatorOrAdmin}
+                      placeholder="Optional interrupt reason (takes effect at next LLM stage boundary)..."
+                      style={{
+                        flex: 1,
+                        height: '30px',
+                        padding: '0 10px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-loss-border)',
+                        background: 'var(--color-loss-bg)',
+                        color: 'var(--color-ink)',
+                        fontSize: '12px',
+                        outline: 'none',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleInterrupt()}
+                      disabled={!isOperatorOrAdmin}
+                      className="editorial-btn editorial-btn-danger"
+                      style={{ height: '30px', padding: '0 12px', borderRadius: '8px', fontSize: '11.5px', fontFamily: 'var(--font-sans)', fontWeight: 600 }}
+                    >
+                      Confirm Interrupt
+                    </button>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleSendChat}
+                  style={{
+                    display: 'flex',
+                    gap: '8px',
+                    alignItems: 'center',
+                    padding: '6px 8px 6px 10px',
+                    borderRadius: '12px',
+                    background: 'var(--color-well)',
+                    border: '1px solid var(--color-rule)',
+                  }}
+                >
                   <select
                     aria-label="Target agent"
                     value={targetRole}
                     onChange={(e) => setTargetRole(e.target.value)}
-                    style={{ height: '32px', fontSize: '11px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-rule)', color: 'var(--color-ink)', padding: '0 8px' }}
+                    style={{
+                      height: '28px',
+                      fontSize: '11.5px',
+                      background: 'var(--color-canvas)',
+                      border: '1px solid var(--color-rule-soft)',
+                      borderRadius: '7px',
+                      color: 'var(--color-ink)',
+                      fontFamily: 'var(--font-mono)',
+                      padding: '0 7px',
+                      outline: 'none',
+                    }}
                   >
                     {allMembers.map((m) => (
                       <option key={m.role} value={m.role}>
@@ -401,6 +585,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                       </option>
                     ))}
                   </select>
+
                   <input
                     type="text"
                     value={inputText}
@@ -409,77 +594,56 @@ export const SubAgentsWorkspace: React.FC = () => {
                     placeholder={
                       isTargetFastReflex
                         ? 'FAST-REFLEX classifier does not accept free-form chat (configure model above)'
-                        : `Dispatch instruction to ${targetRole} inside ${activeGroup.label}...`
+                        : `Message ${targetRole} in ${activeGroup.label}...`
                     }
                     style={{
                       flex: 1,
-                      minWidth: '220px',
-                      height: '32px',
-                      padding: '0 10px',
-                      background: 'var(--color-paper-raised)',
-                      border: '1px solid var(--color-rule)',
+                      minWidth: '160px',
+                      height: '30px',
+                      padding: '0 4px',
+                      background: 'transparent',
+                      border: 'none',
                       color: 'var(--color-ink)',
-                      fontSize: '12px',
+                      fontSize: '13px',
+                      fontFamily: 'var(--font-sans)',
+                      outline: 'none',
                     }}
                   />
+
+                  <button
+                    type="button"
+                    onClick={() => setInterruptOpen((v) => !v)}
+                    disabled={!isOperatorOrAdmin || criticalLocked}
+                    aria-label="Cooperative interrupt"
+                    data-tooltip={
+                      criticalLocked
+                        ? 'Locked during active broker order execution — use Emergency Halt instead'
+                        : 'Cooperative Interrupt'
+                    }
+                    className="editorial-btn editorial-btn-danger header-icon-btn monika-tooltip monika-tooltip--top"
+                  >
+                    {criticalLocked ? <ShieldAlert size={14} /> : <PauseOctagon size={14} />}
+                  </button>
+
                   <button
                     type="submit"
                     disabled={!isOperatorOrAdmin || isTargetFastReflex || sending || !inputText.trim()}
-                    className="editorial-btn editorial-btn-primary"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '32px' }}
+                    aria-label="Send message"
+                    data-tooltip="Send (Enter)"
+                    className="editorial-btn editorial-btn-primary header-icon-btn monika-tooltip monika-tooltip--top monika-tooltip--right"
+                    style={{ width: '32px', height: '32px', borderRadius: '9px' }}
                   >
-                    <Send size={12} /> {sending ? 'SENDING...' : 'DISPATCH'}
+                    <Send size={14} />
                   </button>
                 </form>
-
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                  <input
-                    type="text"
-                    value={interruptReason}
-                    onChange={(e) => setInterruptReason(e.target.value)}
-                    disabled={!isOperatorOrAdmin || criticalLocked}
-                    placeholder="Optional cooperative interrupt note (takes effect at next LLM stage boundary)..."
-                    style={{
-                      flex: 1,
-                      minWidth: '200px',
-                      height: '28px',
-                      padding: '0 8px',
-                      background: 'var(--color-paper-raised)',
-                      border: '1px solid var(--color-rule)',
-                      color: 'var(--color-ink)',
-                      fontSize: '11px',
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleInterrupt()}
-                    disabled={!isOperatorOrAdmin || criticalLocked}
-                    title={
-                      criticalLocked
-                        ? 'Locked during active broker order execution — use Emergency Halt instead'
-                        : 'Request cooperative stage-boundary interrupt'
-                    }
-                    className="editorial-btn"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      color: 'var(--color-ledger-red)',
-                      borderColor: 'var(--color-ledger-red)',
-                    }}
-                  >
-                    {criticalLocked ? <ShieldAlert size={12} /> : <PauseOctagon size={12} />}
-                    COOPERATIVE INTERRUPT
-                  </button>
-                </div>
               </div>
             </>
           ) : (
-            <div style={{ padding: '32px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
               Loading hierarchical agent rooms...
             </div>
           )}
-        </Card>
+        </div>
       </div>
     </div>
   );
