@@ -37,6 +37,7 @@ trading:
     - XTIUSD
     - BTCUSD
     - XBRUSD
+  restricted_assets: []
   position_guardian:
     enabled: true
     strategy: close_before_news

@@ -515,7 +515,9 @@
     - `get_default_env_path() -> str` - *Returns the canonical root .env file path.*
     - `get_active_env_path() -> str` - *Resolve .env path respecting active ProfileManager profile before root .env.*
     - `update_env_values(updates: Dict[str, str], env_path: Optional[str]) -> bool` - *Atomically updates or inserts key-value pairs into the target .env file.*
+    - `delete_env_keys(keys: List[str], env_path: Optional[str]) -> bool` - *Atomically remove environment variable keys from the target .env file.*
     - `is_configured(env_path: Optional[str]) -> bool` - *Checks if essential runtime credentials are present.*
+    - `get_masked_key_statuses(keys: Iterable[str], env_path: Optional[str]) -> Dict[str, Dict[str, Any]]` - *Return safe presence and masked-preview metadata for allowed env keys without exposing secrets.*
 
 #### `hot_reload.py`
 - **Path**: [`src/monika/core/config/hot_reload.py`](src/monika/core/config/hot_reload.py)
@@ -594,6 +596,7 @@
 #### `security.py` - *File: config/security.py*
 - **Path**: [`src/monika/core/config/security.py`](src/monika/core/config/security.py)
 - **Top-Level Functions**:
+  - `is_sensitive_config_key(key: str) -> bool`: Return True when a config or env key holds secret material rather than numeric/token budgets.
   - `validate_env_mutation(key: str, value: str | None) -> None`: Validates whether an environment variable is safe to mutate via CLI/API.
 
 #### `settings.py`
@@ -1243,12 +1246,18 @@
   - `class TicketPayload`
   - `class WsTicketManager`: Single-use, short-lived WebSocket ticket store bound to (user_id, role).
     - `__init__(default_ttl: float, max_tickets: int) -> None`
-    - `create_ticket(user_id: str, role: str, ttl_seconds: Optional[float]) -> str` - *Issue a single-use cryptographic ticket bound to user_id and role.*
+    - `create_ticket(user_id: str, role: str, ttl_seconds: Optional[float], ...) -> str` - *Issue a single-use cryptographic ticket bound to user_id and role.*
     - `validate_and_consume(ticket_id: str) -> Optional[TicketPayload]` - *Validate and atomically consume a ticket (single-use invariant).*
     - `active_ticket_count() -> int`
     - `issue_ticket(role: Role, user_id: Optional[str], ttl_seconds: int) -> tuple[str, int, str]`
     - `consume_ticket(ticket: str) -> Optional[tuple[Role, str]]`
     - `clear() -> None`
+  - `class SafeModeManager`: Server-side downgrade-only RBAC session cap keyed by principal key fingerprint.
+    - `principal_fingerprint(candidate_key: str) -> str`
+    - `set_cap_by_fingerprint(fingerprint: str, target_role: Role) -> Role`
+    - `clear_cap_by_fingerprint(fingerprint: str) -> bool`
+    - `resolve_effective_role(authenticated_role: Role, fingerprint: str) -> Role`
+    - `clear_for_tests() -> None`
 - **Top-Level Functions**:
   - `resolve_client_locality(direct_ip: Optional[str], headers: Optional[Mapping[str, str]]) -> tuple[str, bool]`: Resolve effective client IP and whether the request is genuinely direct localhost.
   - `is_localhost_url(url: Optional[str]) -> bool`: Return True only when URL explicitly targets loopback host.
@@ -3873,6 +3882,8 @@
   - `get_symbol_for_cot_code(cot_code: str) -> Optional[str]`: Deterministically returns the canonical symbol for a CFTC COT code.
   - `canonical_tick_symbol(symbol: str) -> str`: Normalize symbol for in-memory tick/cache matching while preserving unknown tickers.
   - `symbol_query_aliases(symbol: str) -> set[str]`: Return all DB lookup aliases (raw, stripped, #-prefixed, .US, index aliases) for a symbol.
+  - `is_symbol_restricted(symbol: str, restricted_assets: object) -> bool`: Return True when canonical `symbol` matches `restricted_assets` (fail-closed on blank symbol).
+  - `filter_unrestricted_symbols(symbols: list[str], restricted_assets: object) -> list[str]`: Return ordered symbols excluding any canonically matching `restricted_assets`.
 
 #### `market_data_bus.py` - *Monika In-Memory Real-Time Market Data Bus.*
 - **Path**: [`src/monika/domain/market/market_data_bus.py`](src/monika/domain/market/market_data_bus.py)
@@ -6059,6 +6070,7 @@
     - `async check_max_positions(session: Any, simulated_positions: list | None, is_paper: bool | None, ...) -> tuple[bool, str]` - *Pastikan batas maksimal posisi terbuka global dan per-leg belum terlewati.*
     - `async check_no_duplicate(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, slot) atau opposite direction saat netting.*
     - `async check_post_loss_cooldown(session: Any, symbol: str, as_of: datetime | None, ...) -> tuple[bool, str]` - *Blokir re-entry pada simbol yang sama selama N jam jika baru saja terkena Stop Loss (isolated is_paper/strategy).*
+    - `async check_restricted_asset(symbol: str) -> tuple[bool, str]` - *Fail-closed block on new entries/pending orders for canonically restricted assets.*
 
 #### `intelligence_checks.py` - *TimesFM expectancy, analysis quality scores, evidence gate, and mandate checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/intelligence_checks.py`](src/monika/domain/risk/evaluators/intelligence_checks.py)
@@ -11121,6 +11133,21 @@
     - `__init__(benchmark_symbol: str, ann_factor: float)`
     - `compute_metrics(strategy_returns: Sequence[float], benchmark_returns: Sequence[float], risk_free_rate: float) -> BenchmarkMetrics` - *Computes benchmark relative metrics given aligned daily returns.*
 
+#### `custom_strategy_backtester.py` - *Production-parity backtest runner for Lab Custom Strategies (Visual & Python).*
+- **Path**: [`src/monika/application/backtest/custom_strategy_backtester.py`](src/monika/application/backtest/custom_strategy_backtester.py)
+- **Classes**:
+  - `class CustomStrategyBacktestRunner`: Executes custom Visual or Sandboxed Python strategies with zero look-ahead and live friction parity.
+    - `async run() -> int`
+
+#### `indicator_catalog.py` - *Indicator specification catalog and canonical series key resolution (Fase 5).*
+- **Path**: [`src/monika/application/backtest/indicator_catalog.py`](src/monika/application/backtest/indicator_catalog.py)
+- **Classes**:
+  - `class IndicatorSpec`
+    - `to_dict() -> dict[str, Any]`
+- **Top-Level Functions**:
+  - `list_indicator_catalog() -> list[dict[str, Any]]`: Return all supported indicators and SMC primitives for Visual Strategy Builder.
+  - `resolve_indicator_series_key(indicator_id: str, params: Mapping[str, Any] | None) -> str`: Resolve canonical series dictionary key for an indicator + parameter dict.
+
 #### `isolated_harness_candle_sim.py` - *IsolatedStrategyBacktestHarness: Institutional Isolated Strategy Backtesting & Walk-Forward Engine.*
 - **Path**: [`src/monika/application/backtest/isolated_harness_candle_sim.py`](src/monika/application/backtest/isolated_harness_candle_sim.py)
 
@@ -11268,6 +11295,14 @@
   - `kupiec_pof_test(exceptions: int, total_observations: int, target_alpha: float, ...) -> KupiecPOFResult`: Kupiec Proportion of Failures (POF) unconditional coverage likelihood-ratio test.
   - `christoffersen_test(exception_series: np.ndarray, significance_level: float) -> ChristoffersenResult`: Christoffersen test for independence of consecutive VaR exceptions (handles 0*log(0)=0).
   - `basel_traffic_light(exceptions: int, n_observations: int, target_alpha: float) -> str`: Basel Committee traffic light framework (Green / Yellow / Red).
+
+#### `visual_strategy_compiler.py` - *Visual Rule Builder schema validator, causal indicator engine, and Python exporter (Fase 5).*
+- **Path**: [`src/monika/application/backtest/visual_strategy_compiler.py`](src/monika/application/backtest/visual_strategy_compiler.py)
+- **Top-Level Functions**:
+  - `validate_visual_rules(spec_dict: Mapping[str, Any]) -> tuple[bool, str]`: Validate visual strategy rule JSON against supported indicators, bounds, and risk parameters.
+  - `compute_causal_indicator_matrix(df: pd.DataFrame) -> dict[str, list[float | None]]`: Compute strictly causal OHLCV, technical indicator, and SMC series for strategy evaluation.
+  - `evaluate_visual_signals(df: pd.DataFrame, spec_dict: Mapping[str, Any]) -> list[dict[str, Any]]`: Evaluate validated visual rules causally across bars `[start_index .. len(df)-1]`.
+  - `compile_to_python(spec_dict: Mapping[str, Any]) -> str`: Compile validated visual strategy specification into sandbox-compliant Python code.
 
 #### `walk_forward_engine.py` - *WalkForwardEngine: Rolling-Window Walk-Forward Optimization & Out-of-Sample Validation.*
 - **Path**: [`src/monika/application/backtest/walk_forward_engine.py`](src/monika/application/backtest/walk_forward_engine.py)
@@ -12689,6 +12724,11 @@
   - `async reconcile_positions(reconciler: Any, session: Any, terminal_positions: List[dict]) -> dict`: Reconcile open positions in DB against active terminal positions.
   - `async reconcile_once(reconciler: Any, session: Optional[Any]) -> dict`: Execute one full reconciliation cycle across orders and positions.
 
+#### `_sandbox_security.py` - *Hardened AST security checks for synthesized and user-authored Lab strategies.*
+- **Path**: [`src/monika/application/scheduler/_sandbox_security.py`](src/monika/application/scheduler/_sandbox_security.py)
+- **Top-Level Functions**:
+  - `check_sandbox_ast_escapes(code_str: str) -> tuple[bool, str]`: Validate Python code against frame/coroutine escapes, generators, and custom sandbox policy.
+
 #### `_strategy_code_sanitizer.py` - *Strategy code extraction, prompt formatting, and pre-write lint/format helpers.*
 - **Path**: [`src/monika/application/scheduler/_strategy_code_sanitizer.py`](src/monika/application/scheduler/_strategy_code_sanitizer.py)
 - **Top-Level Functions**:
@@ -12733,6 +12773,12 @@
   - `check_time(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi waktu tercapai (time-based).
   - `trigger_age_exceeded(trigger: Any, max_hours: float) -> bool`: Safety net: True jika usia trigger melebihi `max_hours`.
   - `async validate_trigger_with_decision_model(checker: Any, trigger: Any, current_price: Optional[float], ...) -> dict`: Evaluates whether a pending trade trigger remains valid using a Decision Model.
+
+#### `_user_strategy_worker.py` - *Isolated subprocess worker for executing user-authored Python strategies causally.*
+- **Path**: [`src/monika/application/scheduler/_user_strategy_worker.py`](src/monika/application/scheduler/_user_strategy_worker.py)
+- **Top-Level Functions**:
+  - `run_worker_payload(payload: dict[str, Any]) -> dict[str, Any]`
+  - `main() -> int`
 
 #### `active_calendar_poller.py`
 - **Path**: [`src/monika/application/scheduler/active_calendar_poller.py`](src/monika/application/scheduler/active_calendar_poller.py)
@@ -13169,6 +13215,11 @@
 - **Top-Level Functions**:
   - `get_unified_cron_engine(db_path: str) -> UnifiedCronEngine`: Returns global singleton UnifiedCronEngine instance.
 
+#### `user_strategy_sandbox.py` - *Confined subprocess executor for user-authored Python Lab strategies (Fase 5).*
+- **Path**: [`src/monika/application/scheduler/user_strategy_sandbox.py`](src/monika/application/scheduler/user_strategy_sandbox.py)
+- **Top-Level Functions**:
+  - `async run_custom_python_strategy_sandbox(code: str, bars: Sequence[Mapping[str, Any]], indicators: Mapping[str, Sequence[Any]]) -> list[dict[str, Any]]`: Validate and execute user Python strategy inside an isolated subprocess.
+
 #### `wall_clock.py` - *utils/scheduling/wall_clock.py*
 - **Path**: [`src/monika/application/scheduler/wall_clock.py`](src/monika/application/scheduler/wall_clock.py)
 - **Top-Level Functions**:
@@ -13338,6 +13389,21 @@
     - `async set_trading_mode() -> Dict[str, Any]` - *Switch trading execution mode ('paper' or 'live') through the graduation gate.*
 - **Top-Level Functions**:
   - `is_paper_mode_enabled(settings: Optional[Dict[str, Any]]) -> bool`: Resolve canonical paper_trading.enabled state (fail-closed -> True).
+
+#### `custom_strategy_service.py` - *Application service for Custom Strategy Lab CRUD, AST validation, AI drafting, and analytics.*
+- **Path**: [`src/monika/application/services/custom_strategy_service.py`](src/monika/application/services/custom_strategy_service.py)
+- **Classes**:
+  - `class CustomStrategyService`: Service layer for Strategy Backtest Lab operations.
+    - `list_indicators() -> list[dict[str, Any]]`
+    - `async list_strategies() -> list[dict[str, Any]]`
+    - `async get_strategy(strategy_id: str) -> Optional[dict[str, Any]]`
+    - `validate_strategy_spec() -> tuple[bool, Optional[str], Optional[str]]`
+    - `async create_strategy(payload: Mapping[str, Any]) -> dict[str, Any]`
+    - `async update_strategy(strategy_id: str, payload: Mapping[str, Any]) -> Optional[dict[str, Any]]`
+    - `async delete_strategy(strategy_id: str) -> bool`
+    - `async draft_with_ai() -> dict[str, Any]`
+    - `async run_custom_backtest() -> int`
+    - `async get_run_analytics(run_id: int) -> Optional[dict[str, Any]]`
 
 #### `dashboard_analysis_service.py` - *Application facade for Analysis History, Decision Dossier, Debate Outcomes, MT5 Signals & Triggers.*
 - **Path**: [`src/monika/application/services/dashboard_analysis_service.py`](src/monika/application/services/dashboard_analysis_service.py)
@@ -15875,6 +15941,11 @@
   - `class BenchmarkRun(Base)`: Stores metadata for an automated LLM benchmark execution.
   - `class BenchmarkResult(Base)`: Stores per-task, per-model benchmark scoring and cost telemetry.
 
+#### `custom_strategies.py` - *ORM model for user-defined visual and sandboxed Python strategies (Fase 5).*
+- **Path**: [`src/monika/infrastructure/database/domain_models/custom_strategies.py`](src/monika/infrastructure/database/domain_models/custom_strategies.py)
+- **Classes**:
+  - `class CustomStrategy(Base)`: Persisted custom trading strategy definition for the Strategy Backtest Lab.
+
 #### `market.py` - *Market, price, technical, macroeconomic, and SMC models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/market.py`](src/monika/infrastructure/database/domain_models/market.py)
 - **Classes**:
@@ -16051,6 +16122,12 @@
 
 #### `0006_chart_drawings_and_pending_orders.py` - *Add chart_drawings table and pending order protection fields to orders.*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/0006_chart_drawings_and_pending_orders.py`](src/monika/infrastructure/database/migrations/versions/0006_chart_drawings_and_pending_orders.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`
+  - `downgrade() -> None`
+
+#### `0007_custom_strategies.py` - *Add custom_strategies table for Lab Strategy Backtest persistence.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0007_custom_strategies.py`](src/monika/infrastructure/database/migrations/versions/0007_custom_strategies.py)
 - **Top-Level Functions**:
   - `upgrade() -> None`
   - `downgrade() -> None`
@@ -19750,6 +19827,11 @@
   - `async get_benchmark_leaderboard(request: Request, run_id: Optional[int])`: Aggregate leaderboard metrics per model for a benchmark run.
   - `async trigger_benchmark_run(req: BenchmarkRunRequest, background_tasks: BackgroundTasks, request: Request)`: Trigger a new asynchronous benchmark execution.
 
+#### `benchmark_actions.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/benchmark_actions.py`](src/monika/interfaces/dashboard/routes/benchmark_actions.py)
+- **Top-Level Functions**:
+  - `async apply_benchmark_winner(req: BenchmarkApplyWinnerRequest, request: Request, container: ServiceContainer) -> Any`: Promote a winning benchmark model to an active Monika task role atomically with live reload.
+
 #### `common.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/common.py`](src/monika/interfaces/dashboard/routes/common.py)
 - **Classes**:
@@ -19776,6 +19858,7 @@
   - `set_dashboard_dependencies(container: Optional[ServiceContainer]) -> None`: Register runtime agent dependencies onto app.state.container for interactive dashboard endpoints.
   - `get_dashboard_dependency(name: str) -> Optional[Any]`: Retrieve runtime agent dependency from app.state.container.
   - `resolve_container_dependency(container: ServiceContainer, name: str, module_getter: Optional[Callable[[str], Any]]) -> Optional[Any]`: Resolve dependency via injected ServiceContainer (honoring explicit test patches on module_getter).
+  - `resolve_optional_container_port(container: ServiceContainer, name: str) -> Optional[Any]`: Resolve an optional injected port override from `app.state.container` when explicitly bound.
 
 #### `config.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config.py`](src/monika/interfaces/dashboard/routes/config.py)
@@ -19798,6 +19881,7 @@
   - `async list_model_catalog(request: Request, container: ServiceContainer) -> ModelCatalogResponse`: List all configured LLM models in llm.model_catalog with active role usage.
   - `async upsert_custom_model(payload: CustomModelCreateRequest, request: Request, container: ServiceContainer) -> Any`: Register or update a custom model entry in llm.model_catalog with live hot-reload.
   - `async delete_custom_model(model_id: str, request: Request, container: ServiceContainer) -> Any`: Remove an unused model from llm.model_catalog (HTTP 409 if referenced by any active task role).
+  - `async test_model_connection(payload: ModelTestRequest, request: Request, container: ServiceContainer) -> Any`: Run a short live connectivity & latency probe against a configured LLM model.
   - `async patch_task_role_config(role: str, payload: TaskRolePatchRequest, request: Request, ...) -> Any`: Update a single canonical LLM task role with headroom validation, hot-reload, and live WS broadcast.
 
 #### `config_profiles.py` - *Async Strategy Profile & Strategy Toggle Implementation Helpers for Config Routes.*
@@ -19817,6 +19901,20 @@
   - `redact_string_secrets(text: str) -> str`
   - `mask_sensitive_data(obj: Any, parent_key: Optional[str]) -> Any`: Recursively mask sensitive values (including plural keys and lists) with '********'.
   - `mask_yaml_text(text: str) -> str`: Mask sensitive key/value pairs and YAML list entries in raw YAML text.
+
+#### `custom_backtest.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/custom_backtest.py`](src/monika/interfaces/dashboard/routes/custom_backtest.py)
+- **Top-Level Functions**:
+  - `async list_backtest_indicators(request: Request) -> Any`: List supported indicators, oscillators, and SMC detectors for Visual Strategy Builder.
+  - `async list_custom_strategies(request: Request, active_only: bool) -> Any`: List persisted user custom strategies.
+  - `async get_custom_strategy(strategy_id: str, request: Request) -> Any`: Fetch a single saved custom strategy.
+  - `async create_custom_strategy(req: CustomStrategyUpsertRequest, request: Request) -> Any`: Create and validate a visual or sandboxed Python strategy.
+  - `async update_custom_strategy(strategy_id: str, req: CustomStrategyUpsertRequest, request: Request) -> Any`: Update and re-validate a custom strategy.
+  - `async delete_custom_strategy(strategy_id: str, request: Request) -> Any`: Delete a custom strategy.
+  - `async validate_custom_strategy(req: StrategyValidateRequest, request: Request) -> Any`: Validate visual rules or custom Python AST against strict sandbox security policy.
+  - `async ai_draft_custom_strategy(req: StrategyAiDraftRequest, request: Request) -> Any`: Generate an AST-validated strategy draft via strategy_discovery or deterministic template.
+  - `async export_visual_strategy_to_python(strategy_id: str, request: Request) -> Any`: Compile a saved visual strategy into editable sandboxed Python code.
+  - `async get_backtest_run_analytics(run_id: int, request: Request) -> Any`: Return institutional equity curve, Monte Carlo drawdown quantiles, CSCV PBO, and Quant Tearsheet.
 
 #### `intelligence.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/intelligence.py`](src/monika/interfaces/dashboard/routes/intelligence.py)
@@ -19929,7 +20027,9 @@
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
   - `async list_briefs(limit: int)`: Archive of recent Stage 1 Global Macro Fundamental Briefs.
   - `async refresh_brief(request: Request)`: Manually trigger an Institutional Global Macro Brief refresh (Admin only).
-  - `async get_auth_role(request: Request)`: Retrieve authenticated caller's current role and environment status.
+  - `async get_auth_role(request: Request)`: Retrieve authenticated caller's effective and underlying roles plus Safe-Mode flag.
+  - `async enter_safe_mode(payload: SafeModeRequest, request: Request)`: Apply server-enforced downgrade-only Safe-Mode cap and sever privileged WS channels.
+  - `async elevate_from_safe_mode(payload: ElevateRoleRequest, request: Request)`: Clear active Safe-Mode session cap after strict Admin token or PIN verification.
   - `async create_local_admin_session(request: Request)`: Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.
   - `async shutdown_system(request: Request)`: Gracefully request system/daemon shutdown.
 
@@ -20056,6 +20156,7 @@
 #### `agent_chat.py` - *Agent Chat WebSocket Endpoint (/ws/agent-chat).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/agent_chat.py`](src/monika/interfaces/dashboard/routes/ws/agent_chat.py)
 - **Top-Level Functions**:
+  - `async downgrade_agent_chat_sessions_for_fingerprint(fingerprint: str, target_role: Role) -> int`: Apply Safe-Mode role downgrade live onto active AgentChat WebSockets.
   - `extract_tier_models(cfg: dict[str, Any]) -> dict[str, str]`: Extract live 4-tier chat + deep_research primary models from settings.
   - `refresh_active_chat_agents_settings(new_settings: dict[str, Any]) -> int`: Hot-refresh LLM tier clients on all active WebSocket ChatAgent instances.
   - `async websocket_agent_chat(websocket: WebSocket, container: ServiceContainer) -> None`: Bidirectional streaming chat with Trading Agent for dashboard.
@@ -20074,6 +20175,8 @@
     - `async flush(final: bool) -> None`
     - `async stream_text(text: str) -> None` - *Streams text smoothly through the coalescing buffer at ~30 FPS.*
 - **Top-Level Functions**:
+  - `attach_ws_security_state(websocket: WebSocket) -> None`: Bind principal fingerprint & base role onto websocket.state (or WeakKeyDictionary on mocks).
+  - `read_ws_security_state(websocket: WebSocket) -> tuple[str, Role]`: Read principal fingerprint & base role from websocket.state or fallback store safely.
   - `is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool`
   - `async close_ws_safely(websocket: WebSocket, code: int, reason: str) -> None`: Close a WebSocket best-effort while suppressing already-disconnected errors.
   - `async resolve_ws_pre_accept_auth(websocket: WebSocket) -> tuple[bool, Optional[Role], Optional[str], bool]`: Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately.
@@ -20097,6 +20200,7 @@
 #### `terminal_pty.py` - *Bidirectional PTY Terminal WebSocket Endpoints (/ws/terminal, /ws/pty/{session_id}).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/terminal_pty.py`](src/monika/interfaces/dashboard/routes/ws/terminal_pty.py)
 - **Top-Level Functions**:
+  - `async close_pty_sessions_for_fingerprint(fingerprint: str) -> int`: Immediately terminate active PTY WebSocket sessions bound to a downgraded principal.
   - `async websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]) -> None`: Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only).
 
 ### Folder: `src/monika/interfaces/dashboard/schemas` <a id="folder-srcmonikainterfacesdashboardschemas"></a>
@@ -20176,6 +20280,23 @@
   - `class SkillDetailResponse(BaseSchema)`
   - `class SkillConsumersUpdateRequest(BaseSchema)`
   - `class SkillConsumersResponse(BaseSchema)`
+
+#### `custom_backtest.py` - *Pydantic schemas for Lab Custom Strategies, Validation, Indicators & Analytics (Fase 5).*
+- **Path**: [`src/monika/interfaces/dashboard/schemas/custom_backtest.py`](src/monika/interfaces/dashboard/schemas/custom_backtest.py)
+- **Classes**:
+  - `class IndicatorCatalogItem(BaseSchema)`
+  - `class IndicatorCatalogResponse(BaseSchema)`
+  - `class CustomStrategyItem(BaseSchema)`
+  - `class CustomStrategiesListResponse(BaseSchema)`
+  - `class CustomStrategyUpsertRequest(BaseSchema)`
+  - `class CustomStrategyMutationResponse(BaseSchema)`
+  - `class CustomStrategyDeleteResponse(BaseSchema)`
+  - `class StrategyValidateRequest(BaseSchema)`
+  - `class StrategyValidateResponse(BaseSchema)`
+  - `class StrategyAiDraftRequest(BaseSchema)`
+  - `class StrategyAiDraftResponse(BaseSchema)`
+  - `class CustomBacktestAnalyticsResponse(BaseSchema)`
+  - `class BenchmarkApplyWinnerRequest(BaseSchema)`
 
 #### `market.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/market.py`](src/monika/interfaces/dashboard/schemas/market.py)
@@ -20279,6 +20400,8 @@
   - `class PingResponse(BaseSchema)`
   - `class ActionStatusResponse(BaseSchema)`
   - `class AuthRoleResponse(BaseSchema)`
+  - `class SafeModeRequest(BaseSchema)`
+  - `class ElevateRoleRequest(BaseSchema)`
   - `class LocalSessionResponse(BaseSchema)`
   - `class HealthDiagnostics(BaseSchema)`
   - `class LLMQuotaSlot(BaseSchema)`

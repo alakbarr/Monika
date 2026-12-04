@@ -64,6 +64,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
     "llm_runtime_port": ("monika.infrastructure.adapters", "InfrastructureLlmRuntimeAdapter"),
     "sandbox_storage_port": ("monika.infrastructure.adapters", "InfrastructureSandboxStorageAdapter"),
     "auth_mcp_port": ("monika.infrastructure.adapters", "InfrastructureAuthMcpAdapter"),
+    "settings_runtime_ops": (
+        "monika.infrastructure.adapters.settings_runtime_adapter",
+        "InfrastructureSettingsRuntimeAdapter",
+    ),
     "market_structure_store": (
         "monika.infrastructure.database.repositories.market_structure_repository",
         "SqlAlchemyMarketStructureRepository",

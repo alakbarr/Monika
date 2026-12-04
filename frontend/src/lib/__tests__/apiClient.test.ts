@@ -108,7 +108,7 @@ describe('apiClient token storage and HTTP helpers', () => {
     });
   });
 
-  it('apiGet handles success, HTTP errors, and dispatches auth error events on 401/403', async () => {
+  it('apiGet handles success, HTTP errors, and dispatches auth error events ONLY on 401 (never passive 403)', async () => {
     const authListener = vi.fn();
     window.addEventListener('dashboard-auth-error', authListener);
 
@@ -134,9 +134,8 @@ describe('apiClient token storage and HTTP helpers', () => {
     await expect(apiGet('/overview')).rejects.toThrow('API /overview: 403');
     await expect(apiGet('/overview')).rejects.toThrow('API /overview: 500');
 
-    expect(authListener).toHaveBeenCalledTimes(2);
+    expect(authListener).toHaveBeenCalledTimes(1);
     expect((authListener.mock.calls[0][0] as CustomEvent).detail).toEqual({ status: 401 });
-    expect((authListener.mock.calls[1][0] as CustomEvent).detail).toEqual({ status: 403 });
 
     // Window undefined check in notifyAuthErrorIfNeeded
     const originalWindow = globalThis.window;

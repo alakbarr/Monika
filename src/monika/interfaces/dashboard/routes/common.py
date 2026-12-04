@@ -227,6 +227,14 @@ def resolve_container_dependency(
     return container.get(name)
 
 
+def resolve_optional_container_port(
+    container: ServiceContainer,
+    name: str,
+) -> Optional[Any]:
+    """Resolve an optional injected port override from `app.state.container` when explicitly bound."""
+    return container.get(name) if isinstance(container, ServiceContainer) else None
+
+
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
     """Parse JSON text safely (return default/raw on parse error, default on None)."""
     if raw is None:

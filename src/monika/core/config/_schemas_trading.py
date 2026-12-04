@@ -615,6 +615,7 @@ class TradingConfig(SubscriptableConfig):
     min_paper_trades_before_live: int | None = Field(default=50, ge=0, le=1000)
     min_paper_win_rate_pct: float | None = Field(default=55.0, ge=0.0, le=100.0)
     asset_universe: list[str] | None = None
+    restricted_assets: list[str] | None = None
     quant_universe: list[str] | None = None
     quant_universe_file: str | None = None
     symbols: list[str] | None = None

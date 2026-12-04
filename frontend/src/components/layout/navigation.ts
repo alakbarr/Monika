@@ -112,13 +112,16 @@ export const WORKSPACES: WorkspaceItem[] = [
     code: 'SET',
     keyNum: '6',
     label: 'Settings',
-    subtitle: 'Trade & Risk Rules, Budget Limits & Plugins / MCP',
+    subtitle: 'Trade & Risk, App & Sound, LLM Routing, Budget, Plugins/MCP & Credential Vault',
     icon: FloppyDiskIcon,
     defaultTab: 'settings_trade_risk',
     subTabs: [
       { id: 'settings_trade_risk', label: 'Trade & Risk' },
-      { id: 'settings_budget', label: 'Budget & Tokens' },
+      { id: 'settings_app', label: 'App' },
+      { id: 'settings_llm', label: 'LLM' },
+      { id: 'settings_budget', label: 'Budget' },
       { id: 'settings_plugins_mcp', label: 'Plugins & MCP' },
+      { id: 'settings_credential', label: 'Credential' },
     ],
   },
   {

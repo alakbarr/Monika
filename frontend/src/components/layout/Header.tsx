@@ -43,6 +43,8 @@ export const Header: React.FC<HeaderProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => sounds.subscribe((s) => setSoundMuted(s.muted)), []);
+
   const handleToggleSound = () => {
     const nextMuted = sounds.toggleMute();
     setSoundMuted(nextMuted);

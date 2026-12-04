@@ -136,9 +136,15 @@ describe('dashboardStore', () => {
     await useDashboardStore.getState().fetchUserRole();
     expect(useDashboardStore.getState().userRole).toBe('admin');
 
-    spy.mockResolvedValueOnce({ role: 'operator' } as never);
+    spy.mockResolvedValueOnce({ role: 'operator', authenticated_role: 'admin', safe_mode: true } as never);
     await useDashboardStore.getState().fetchUserRole();
     expect(useDashboardStore.getState().userRole).toBe('operator');
+    expect(useDashboardStore.getState().authenticatedRole).toBe('admin');
+    expect(useDashboardStore.getState().safeMode).toBe(true);
+
+    spy.mockResolvedValueOnce({ role: 'operator', authenticated_role: '', safe_mode: false } as never);
+    await useDashboardStore.getState().fetchUserRole();
+    expect(useDashboardStore.getState().authenticatedRole).toBe('operator');
 
     spy.mockResolvedValueOnce({ role: 'superuser' } as never);
     await useDashboardStore.getState().fetchUserRole();
@@ -155,6 +161,45 @@ describe('dashboardStore', () => {
     spy.mockRejectedValueOnce(new Error('auth offline'));
     await useDashboardStore.getState().fetchUserRole();
     expect(useDashboardStore.getState().userRole).toBe('viewer');
+  });
+
+  it('handles enterSafeMode and elevateFromSafeMode with full and fallback payloads', async () => {
+    const enterSpy = vi.spyOn(api, 'enterSafeMode');
+    const elevSpy = vi.spyOn(api, 'elevateFromSafeMode');
+
+    enterSpy.mockResolvedValueOnce({ role: 'operator', authenticated_role: 'admin', safe_mode: true } as never);
+    await useDashboardStore.getState().enterSafeMode('operator');
+    expect(useDashboardStore.getState().userRole).toBe('operator');
+    expect(useDashboardStore.getState().authenticatedRole).toBe('admin');
+    expect(useDashboardStore.getState().safeMode).toBe(true);
+
+    enterSpy.mockResolvedValueOnce({ authenticated_role: 'operator' } as never);
+    await useDashboardStore.getState().enterSafeMode('viewer');
+    expect(useDashboardStore.getState().userRole).toBe('viewer');
+    expect(useDashboardStore.getState().authenticatedRole).toBe('operator');
+    expect(useDashboardStore.getState().safeMode).toBe(true);
+
+    useDashboardStore.setState({ authenticatedRole: null });
+    enterSpy.mockResolvedValueOnce({} as never);
+    await useDashboardStore.getState().enterSafeMode('viewer');
+    expect(useDashboardStore.getState().authenticatedRole).toBe('viewer');
+
+    elevSpy.mockResolvedValueOnce({ role: 'admin', safe_mode: false } as never);
+    await useDashboardStore.getState().elevateFromSafeMode({ token: 'tok' });
+    expect(useDashboardStore.getState().userRole).toBe('admin');
+    expect(useDashboardStore.getState().safeMode).toBe(false);
+
+    elevSpy.mockResolvedValueOnce({ role: 'operator' } as never);
+    await useDashboardStore.getState().elevateFromSafeMode({ pin: '1234' });
+    expect(useDashboardStore.getState().userRole).toBe('operator');
+
+    elevSpy.mockResolvedValueOnce({ role: 'unknown' } as never);
+    await useDashboardStore.getState().elevateFromSafeMode({ token: 'tok' });
+    expect(useDashboardStore.getState().userRole).toBe('viewer');
+
+    elevSpy.mockResolvedValueOnce({} as never);
+    await useDashboardStore.getState().elevateFromSafeMode({ token: 'tok' });
+    expect(useDashboardStore.getState().userRole).toBe('admin');
   });
 
   it('fetchQuick handles full success, partial rejection, non-arrays, all-rejected, and synchronous throws', async () => {

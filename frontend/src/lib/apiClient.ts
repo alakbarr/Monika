@@ -78,7 +78,7 @@ export function getHeaders(): HeadersInit {
 }
 
 function notifyAuthErrorIfNeeded(status: number) {
-  if ((status === 401 || status === 403) && typeof window !== 'undefined') {
+  if (status === 401 && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('dashboard-auth-error', { detail: { status } }));
   }
 }

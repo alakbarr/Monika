@@ -8,6 +8,8 @@ vi.mock('../../lib/soundEffects', () => ({
   sounds: {
     getMuted: () => true,
     toggleMute: () => true,
+    getSettings: () => ({ muted: true, volume: 0.65, cues: { click: true, alert: true, trade: true } }),
+    subscribe: () => () => {},
     playClick: vi.fn(),
     playAlert: vi.fn(),
   },

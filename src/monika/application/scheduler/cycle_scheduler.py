@@ -84,7 +84,13 @@ class CycleScheduler:
         self.catch_up_overdue_multiplier: float = sched_cfg.get("catch_up_overdue_multiplier", 1.5)
         self._reports_running: bool = False
         asset_cfg = settings.get("trading", {})
-        self.asset_universe: list[str] = asset_cfg.get("asset_universe", ["XAUUSD", "EURUSD"])
+        from monika.domain.market.instrument_identity import filter_unrestricted_symbols
+
+        raw_universe = asset_cfg.get("asset_universe", ["XAUUSD", "EURUSD"])
+        self.asset_universe: list[str] = filter_unrestricted_symbols(
+            list(raw_universe) if isinstance(raw_universe, list) else ["XAUUSD", "EURUSD"],
+            asset_cfg.get("restricted_assets"),
+        )
         self.mt5_timeframes: list[str] = asset_cfg.get("mt5", {}).get("timeframes", ["H1", "H4", "D1"])
         self._stage1_consecutive_failures = 0
         self._max_stage1_failures_before_alert = 2

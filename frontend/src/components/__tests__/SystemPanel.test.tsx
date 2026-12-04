@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { SystemPanel } from '../panels/SystemPanel';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { api } from '../../lib/api';
@@ -50,5 +50,12 @@ describe('SystemPanel fail-closed SSVP telemetry and read-only redacted logs reg
       expect(logsSpy).toHaveBeenCalled();
       expect(screen.getByText(/\*\*\*REDACTED\*\*\*/)).toBeInTheDocument();
     });
+
+    // Viewer role skips /system/logs requests cleanly
+    act(() => {
+      useDashboardStore.setState({ userRole: 'viewer' });
+    });
+    expect(screen.getByText(/Logs viewer paused in Viewer \/ Safe Mode/i)).toBeInTheDocument();
+    expect(logsSpy).toHaveBeenCalledTimes(1);
   });
 });

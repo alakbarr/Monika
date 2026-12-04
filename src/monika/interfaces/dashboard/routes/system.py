@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 import uuid
 from datetime import date, datetime, timezone
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
-from monika.interfaces.dashboard.routes.common import _start_time, get_dashboard_dependency
+from monika.interfaces.dashboard.routes.common import _start_time, broadcast_live_event, get_dashboard_dependency
 from monika.interfaces.dashboard.schemas import (
     ActionStatusResponse,
     AntigravityProfilesResponse,
@@ -25,10 +26,12 @@ from monika.interfaces.dashboard.schemas import (
     BriefHistoryResponse,
     BriefRefreshResponse,
     BriefResponse,
+    ElevateRoleRequest,
     HealthStatusResponse,
     LLMQuotaResponse,
     LocalSessionResponse,
     PingResponse,
+    SafeModeRequest,
     SystemLogsResponse,
     VixDataPoint,
 )
@@ -231,12 +234,106 @@ async def refresh_brief(request: Request):
     "/auth/role", response_model=AuthRoleResponse, tags=["Auth"], dependencies=[Depends(require_role_dep(Role.VIEWER))]
 )
 async def get_auth_role(request: Request):
-    """Retrieve authenticated caller's current role and environment status."""
+    """Retrieve authenticated caller's effective and underlying roles plus Safe-Mode flag."""
     role = getattr(request.state, "role", Role.VIEWER) if request else Role.ADMIN
+    auth_role = getattr(request.state, "authenticated_role", role) if request else Role.ADMIN
+    role_val = role.value if isinstance(role, Role) else str(role)
+    auth_val = auth_role.value if isinstance(auth_role, Role) else str(auth_role)
     is_localhost = getattr(request.state, "is_localhost", False) if request else True
     return {
-        "role": role.value if isinstance(role, Role) else str(role),
+        "role": role_val,
+        "authenticated_role": auth_val,
+        "safe_mode": bool(getattr(request.state, "safe_mode", role_val != auth_val)),
         "authenticated": bool(getattr(request.state, "role", None)),
+        "is_localhost": is_localhost,
+    }
+
+
+@router.post("/auth/safe-mode", response_model=AuthRoleResponse, tags=["Auth"])
+@require_role(Role.VIEWER, allow_safe_mode_override=True)
+async def enter_safe_mode(payload: SafeModeRequest, request: Request):
+    """Apply server-enforced downgrade-only Safe-Mode cap and sever privileged WS channels."""
+    from monika.core.security.http_auth import SafeModeManager
+    from monika.interfaces.dashboard.routes.ws.agent_chat import downgrade_agent_chat_sessions_for_fingerprint
+    from monika.interfaces.dashboard.routes.ws.terminal_pty import close_pty_sessions_for_fingerprint
+
+    auth_role_raw = getattr(request.state, "authenticated_role", None) or getattr(request.state, "role", Role.VIEWER)
+    auth_role = auth_role_raw if isinstance(auth_role_raw, Role) else Role(str(auth_role_raw))
+    target = Role(payload.target_role)
+    fp = str(getattr(request.state, "auth_fingerprint", "") or SafeModeManager.principal_fingerprint(""))
+
+    try:
+        effective = SafeModeManager.set_cap_by_fingerprint(fp, target, authenticated_role=auth_role)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    await close_pty_sessions_for_fingerprint(fp)
+    await downgrade_agent_chat_sessions_for_fingerprint(fp, effective)
+    await broadcast_live_event(
+        "safe_mode_changed",
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "role": effective.value,
+            "authenticated_role": auth_role.value,
+            "safe_mode": effective != auth_role,
+        },
+    )
+    is_localhost = bool(getattr(request.state, "is_localhost", False))
+    return {
+        "role": effective.value,
+        "authenticated_role": auth_role.value,
+        "safe_mode": effective != auth_role,
+        "authenticated": True,
+        "is_localhost": is_localhost,
+    }
+
+
+@router.post("/auth/elevate", response_model=AuthRoleResponse, tags=["Auth"])
+@require_role(Role.VIEWER, allow_safe_mode_override=True)
+async def elevate_from_safe_mode(payload: ElevateRoleRequest, request: Request):
+    """Clear active Safe-Mode session cap after strict Admin token or PIN verification."""
+    from monika.core.security.http_auth import SafeModeManager, resolve_role
+
+    auth_role_raw = getattr(request.state, "authenticated_role", None) or getattr(request.state, "role", Role.VIEWER)
+    auth_role = auth_role_raw if isinstance(auth_role_raw, Role) else Role(str(auth_role_raw))
+    if auth_role != Role.ADMIN:
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Session principal is not an authenticated Admin.",
+        )
+
+    is_localhost = bool(getattr(request.state, "is_localhost", False))
+    token_ok = False
+    if payload.token and payload.token.strip():
+        try:
+            token_ok = resolve_role(payload.token.strip(), is_localhost=is_localhost) == Role.ADMIN
+        except PermissionError:
+            token_ok = False
+
+    pin_env = os.getenv("DASHBOARD_ELEVATE_PIN", "").strip()
+    pin_ok = bool(pin_env and payload.pin and secrets.compare_digest(payload.pin.strip(), pin_env))
+    if not token_ok and not pin_ok:
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Valid Admin token or configured elevation PIN required.",
+        )
+
+    fp = str(getattr(request.state, "auth_fingerprint", "") or SafeModeManager.principal_fingerprint(""))
+    SafeModeManager.clear_cap_by_fingerprint(fp)
+    await broadcast_live_event(
+        "safe_mode_changed",
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "role": Role.ADMIN.value,
+            "authenticated_role": Role.ADMIN.value,
+            "safe_mode": False,
+        },
+    )
+    return {
+        "role": Role.ADMIN.value,
+        "authenticated_role": Role.ADMIN.value,
+        "safe_mode": False,
+        "authenticated": True,
         "is_localhost": is_localhost,
     }
 

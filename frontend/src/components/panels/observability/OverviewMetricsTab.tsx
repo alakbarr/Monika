@@ -3,6 +3,7 @@ import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { BookOpen, Zap, Clock, ChevronRight, GitBranch } from 'lucide-react';
 import type { PlaybookNode, PromptCacheData, ToolStat } from './types';
+import { HarnessTelemetryCard } from './HarnessTelemetryCard';
 
 interface OverviewMetricsTabProps {
   cacheMetrics: PromptCacheData | null;
@@ -155,5 +156,7 @@ export const OverviewMetricsTab: React.FC<OverviewMetricsTabProps> = ({
         )}
       </div>
     </Card>
+
+    <HarnessTelemetryCard />
   </>
 );

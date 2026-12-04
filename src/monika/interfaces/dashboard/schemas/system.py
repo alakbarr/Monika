@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,10 +29,21 @@ class ActionStatusResponse(BaseSchema):
 
 
 class AuthRoleResponse(BaseSchema):
-    role: str = Field(default="viewer", description="Active RBAC role")
+    role: str = Field(default="viewer", description="Effective RBAC role (including Safe-Mode cap)")
+    authenticated_role: Optional[str] = Field(default=None, description="Underlying authenticated role")
+    safe_mode: bool = Field(default=False, description="True when server-side Safe-Mode cap is active")
     authenticated: bool = Field(default=False)
     is_localhost: bool = Field(default=False)
     username: Optional[str] = Field(default=None)
+
+
+class SafeModeRequest(BaseSchema):
+    target_role: Literal["viewer", "operator"] = Field(..., description="Downgrade-only session role cap")
+
+
+class ElevateRoleRequest(BaseSchema):
+    token: Optional[str] = Field(default=None, description="Admin API key or local boot token")
+    pin: Optional[str] = Field(default=None, description="Optional configured DASHBOARD_ELEVATE_PIN")
 
 
 class LocalSessionResponse(BaseSchema):

@@ -1,8 +1,9 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { api } from '../../../lib/api';
 import { sounds } from '../../../lib/soundEffects';
+import { useDashboardStore } from '../../../store/dashboardStore';
 import { ObservabilityPanel } from '../ObservabilityPanel';
 import { OverviewMetricsTab } from '../observability/OverviewMetricsTab';
 import { TraceWaterfallTimeline } from '../observability/TraceWaterfallTimeline';
@@ -128,6 +129,18 @@ function mockOverviewResolved(overrides?: {
           total_tokens: {},
         }) as never,
   );
+
+  vi.spyOn(api, 'harnessTree').mockResolvedValue({
+    status: 'ok',
+    surface_name: 'monika_agent',
+    total_components: 8,
+    always_on_chars: 1200,
+    always_on_max_chars: 4000,
+    components: [{ name: 'identity' }, { id: 'memory' }, {}],
+  } as never);
+  vi.spyOn(api, 'harnessLibrary').mockResolvedValue({
+    total_domains: 3,
+  } as never);
 }
 
 describe('ObservabilityPanel & observability subcomponents', () => {
@@ -192,6 +205,23 @@ describe('ObservabilityPanel & observability subcomponents', () => {
     vi.spyOn(api, 'promptCacheMetrics').mockRejectedValue(new Error('cache down'));
     vi.spyOn(api, 'toolLatencies').mockRejectedValue(new Error('tools down'));
     vi.spyOn(api, 'graphState').mockRejectedValue(new Error('graph down'));
+    vi.spyOn(api, 'harnessTree').mockRejectedValue(new Error('harness down'));
+    vi.spyOn(api, 'harnessLibrary').mockRejectedValue(new Error('lib down'));
+    vi.spyOn(api, 'triggerHarnessCycle')
+      .mockResolvedValueOnce({
+        run_id: 9,
+        domain: 'smc',
+        chosen_candidate: 'v2_cand',
+        composite_score: 0.875,
+        was_modified: true,
+      } as never)
+      .mockResolvedValueOnce({
+        run_id: 10,
+        domain: 'macro',
+        chosen_candidate: 'v1_cand',
+        was_modified: false,
+      } as never)
+      .mockRejectedValueOnce(new Error('cycle failed'));
 
     const { unmount } = render(<ObservabilityPanel />);
     await waitFor(() => {
@@ -223,6 +253,21 @@ describe('ObservabilityPanel & observability subcomponents', () => {
       expect(screen.getByText('PROMPT CACHE EFFICIENCY & HIT RATE LEDGER')).toBeInTheDocument();
     });
     expect(errSpy).toHaveBeenCalledWith('Failed to load observability data:', expect.any(Error));
+
+    act(() => {
+      useDashboardStore.setState({ userRole: 'admin' });
+    });
+    const runHarnessBtn = screen.getByRole('button', { name: /RUN HARNESS CYCLE/i });
+    await waitFor(() => expect(runHarnessBtn).toBeEnabled());
+    fireEvent.click(runHarnessBtn);
+    expect(await screen.findByText(/Run #9 \(smc\) → v2_cand/i)).toBeInTheDocument();
+    fireEvent.click(runHarnessBtn);
+    expect(await screen.findByText(/Run #10 \(macro\) → v1_cand/i)).toBeInTheDocument();
+    fireEvent.click(runHarnessBtn);
+    await waitFor(() => expect(api.triggerHarnessCycle).toHaveBeenCalledTimes(3));
+    act(() => {
+      useDashboardStore.setState({ userRole: null });
+    });
   });
 
   it('exercises TraceInspectorTab filters, slow LLM alerts, error states, and TraceWaterfallTimeline', async () => {

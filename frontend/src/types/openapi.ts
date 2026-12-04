@@ -226,8 +226,10 @@ export interface AntigravityProfilesResponse {
 
 export interface AuthRoleResponse {
   authenticated?: boolean;
+  authenticated_role?: string | null;
   is_localhost?: boolean;
   role?: string;
+  safe_mode?: boolean;
   username?: string | null;
 }
 
@@ -478,6 +480,44 @@ export interface BriefStructuredPayload {
   systemic_liquidity_trend?: string | null;
   yield_curve_regime?: string | null;
   [key: string]: unknown;
+}
+
+export interface BudgetAndLimitsResponse {
+  alert_threshold_pct?: number;
+  buckets?: Record<string, CostBucketLimitsItem>;
+  cycle_budget?: Record<string, unknown>;
+  daily_anthropic_limit?: number;
+  daily_budget_usd?: number | null;
+  daily_gemini_limit?: number;
+  daily_token_budget?: number | null;
+  daily_token_limit?: number;
+  enforce?: boolean;
+  live_status?: Record<string, unknown>;
+  monthly_budget_usd?: number | null;
+  provider_rate_limits?: Record<string, ProviderRateLimitItem>;
+  status?: string;
+  weekly_budget_usd?: number | null;
+}
+
+export interface BudgetAndLimitsUpdateRequest {
+  alert_threshold_pct?: number | null;
+  buckets?: Record<string, CostBucketLimitsItem> | null;
+  cycle_budget?: Record<string, unknown> | null;
+  daily_anthropic_limit?: number | null;
+  daily_budget_usd?: number | null;
+  daily_gemini_limit?: number | null;
+  daily_token_budget?: number | null;
+  daily_token_limit?: number | null;
+  enforce?: boolean | null;
+  monthly_budget_usd?: number | null;
+  provider_rate_limits?: Record<string, Record<string, unknown>> | null;
+  reason?: string | null;
+  weekly_budget_usd?: number | null;
+}
+
+export interface BudgetClearPauseRequest {
+  bucket?: "trading" | "general" | null;
+  reason?: string | null;
 }
 
 export interface BulkBreakevenRequest {
@@ -752,6 +792,51 @@ export interface ConversationSessionItem {
   title?: string | null;
 }
 
+export interface CookieSessionActionResponse {
+  cookie_count?: number;
+  domains?: string[];
+  message?: string;
+  name: string;
+  status?: string;
+}
+
+export interface CookieSessionItem {
+  cookie_count?: number;
+  domains?: string[];
+  exists?: boolean;
+  name: string;
+  platform: string;
+  quarantined?: boolean;
+  size_bytes?: number;
+  updated_at?: string | null;
+}
+
+export interface CookieSessionTestResponse {
+  cookie_count?: number;
+  domains?: string[];
+  has_auth_cookies?: boolean;
+  message?: string;
+  name: string;
+  ok?: boolean;
+  platform: string;
+  quarantined?: boolean;
+  status?: string;
+}
+
+export interface CookieSessionUploadRequest {
+  cookies_json: unknown;
+  name: string;
+  platform?: "twitter" | "tradingview";
+  reason?: string | null;
+}
+
+export interface CookieSessionsListResponse {
+  count?: number;
+  sessions?: CookieSessionItem[];
+  status?: string;
+  twitter_health?: Record<string, unknown>;
+}
+
 export interface CoreMemoryDocument {
   content?: string;
   exists?: boolean;
@@ -772,6 +857,39 @@ export interface CorrelationMatrixResponse {
   status?: string;
   symbols?: string[];
   timestamp: string;
+}
+
+export interface CostBucketLimitsItem {
+  daily_budget_usd?: number | null;
+  enforce?: boolean;
+  monthly_budget_usd?: number | null;
+  weekly_budget_usd?: number | null;
+}
+
+export interface CredentialEnvItem {
+  category: string;
+  is_set?: boolean;
+  key: string;
+  masked_preview?: string;
+  source?: string;
+}
+
+export interface CredentialEnvListResponse {
+  count?: number;
+  items?: CredentialEnvItem[];
+  status?: string;
+}
+
+export interface CredentialEnvMutationResponse {
+  deleted_keys?: string[];
+  message?: string;
+  status?: string;
+  updated_keys?: string[];
+}
+
+export interface CredentialEnvUpdateRequest {
+  entries: Record<string, string>;
+  reason?: string | null;
 }
 
 export interface CrystallizeSkillRequest {
@@ -988,6 +1106,11 @@ export interface EdgeMetricsResponse {
   alert?: boolean;
   edge_metrics?: Record<string, unknown>;
   timestamp: string;
+}
+
+export interface ElevateRoleRequest {
+  pin?: string | null;
+  token?: string | null;
 }
 
 export interface FVGItem {
@@ -1334,6 +1457,65 @@ export interface MarketStructureResponse {
   volume_profile?: VolumeProfileLevels | null;
 }
 
+export interface McpClientMutationResponse {
+  message?: string;
+  name: string;
+  reloaded?: boolean;
+  status?: string;
+}
+
+export interface McpClientServerItem {
+  allow_local_mcp?: boolean;
+  args?: string[];
+  auth_token_masked?: string | null;
+  cached_tools?: string[];
+  cached_tools_count?: number;
+  command?: string;
+  description?: string;
+  enabled?: boolean;
+  env?: Record<string, string>;
+  has_auth_token?: boolean;
+  name: string;
+  proxy?: string | null;
+  running?: boolean;
+  timeout_seconds?: number | null;
+  transport?: string;
+  url?: string | null;
+}
+
+export interface McpClientServerUpsertRequest {
+  allow_local_mcp?: boolean;
+  args?: string[];
+  auth_token?: string | null;
+  command?: string;
+  description?: string;
+  enabled?: boolean;
+  env?: Record<string, string> | null;
+  name: string;
+  proxy?: string | null;
+  timeout_seconds?: number | null;
+  transport?: "stdio" | "sse" | "http";
+  url?: string | null;
+}
+
+export interface McpClientTestResponse {
+  error?: string | null;
+  latency_ms?: number;
+  name: string;
+  ok?: boolean;
+  status?: string;
+  tools?: string[];
+  tools_count?: number;
+}
+
+export interface McpClientsListResponse {
+  count?: number;
+  enabled?: boolean;
+  servers?: McpClientServerItem[];
+  status?: string;
+  timeout_seconds?: number;
+}
+
 export interface McpMessageResponse {
   error?: Record<string, unknown> | null;
   id?: unknown | null;
@@ -1388,6 +1570,21 @@ export interface ModelCatalogResponse {
   count?: number;
   models?: ModelCatalogEntryItem[];
   providers?: string[];
+  status?: string;
+}
+
+export interface ModelTestRequest {
+  model_id: string;
+  timeout_seconds?: number;
+}
+
+export interface ModelTestResponse {
+  error?: string | null;
+  latency_ms?: number;
+  model_id: string;
+  ok?: boolean;
+  preview?: string | null;
+  provider?: string;
   status?: string;
 }
 
@@ -1744,6 +1941,18 @@ export interface PromptCacheMetricsResponse {
   total_input_tokens?: number;
 }
 
+export interface ProviderRateLimitItem {
+  enabled?: boolean;
+  hot_path_max_wait_seconds?: number | null;
+  interactive_max_wait_seconds?: number | null;
+  max_concurrent_per_key?: number | null;
+  normal_max_wait_seconds?: number | null;
+  provider: string;
+  rpd_alert_threshold_pct?: number | null;
+  tpm_safety_factor?: number | null;
+  window_seconds?: number | null;
+}
+
 export interface QuantTearsheetResponse {
   annualized_return_pct: number;
   annualized_sharpe: number;
@@ -1819,6 +2028,10 @@ export interface SSVPHealthResponse {
   inflation?: Record<string, unknown>;
   status?: string;
   timestamp: string;
+}
+
+export interface SafeModeRequest {
+  target_role: "viewer" | "operator";
 }
 
 export interface SentimentCompositeResponse {
@@ -2563,10 +2776,18 @@ export interface ApiOperations {
   'GET /api/v1/antigravity/profiles': {
     response: AntigravityProfilesResponse;
   };
+  'POST /api/v1/auth/elevate': {
+    request: ElevateRoleRequest;
+    response: AuthRoleResponse;
+  };
   'POST /api/v1/auth/local-session': {
     response: LocalSessionResponse;
   };
   'GET /api/v1/auth/role': {
+    response: AuthRoleResponse;
+  };
+  'POST /api/v1/auth/safe-mode': {
+    request: SafeModeRequest;
     response: AuthRoleResponse;
   };
   'GET /api/v1/backtest/indicators': {
@@ -2712,12 +2933,27 @@ export interface ApiOperations {
   'GET /api/v1/calendar/upcoming': {
     response: CalendarEventItem[];
   };
+  'GET /api/v1/config/budget-and-limits': {
+    response: BudgetAndLimitsResponse;
+  };
+  'PUT /api/v1/config/budget-and-limits': {
+    request: BudgetAndLimitsUpdateRequest;
+    response: BudgetAndLimitsResponse;
+  };
+  'POST /api/v1/config/budget/clear-pause': {
+    request: BudgetClearPauseRequest | null;
+    response: ActionStatusResponse;
+  };
   'GET /api/v1/config/models': {
     response: ModelCatalogResponse;
   };
   'POST /api/v1/config/models': {
     request: CustomModelCreateRequest;
     response: ModelCatalogMutationResponse;
+  };
+  'POST /api/v1/config/models/test': {
+    request: ModelTestRequest;
+    response: ModelTestResponse;
   };
   'DELETE /api/v1/config/models/{model_id}': {
     params: {
@@ -2761,6 +2997,44 @@ export interface ApiOperations {
     };
     request: TaskRolePatchRequest;
     response: TaskRoleUpdateResponse;
+  };
+  'GET /api/v1/credentials/env': {
+    response: CredentialEnvListResponse;
+  };
+  'PUT /api/v1/credentials/env': {
+    request: CredentialEnvUpdateRequest;
+    response: CredentialEnvMutationResponse;
+  };
+  'DELETE /api/v1/credentials/env/{key}': {
+    params: {
+      key: string;
+    };
+    response: CredentialEnvMutationResponse;
+  };
+  'GET /api/v1/credentials/sessions': {
+    response: CookieSessionsListResponse;
+  };
+  'POST /api/v1/credentials/sessions': {
+    request: CookieSessionUploadRequest;
+    response: CookieSessionActionResponse;
+  };
+  'POST /api/v1/credentials/sessions/clear-quarantine': {
+    query?: {
+      name?: string | null;
+    };
+    response: CookieSessionActionResponse;
+  };
+  'DELETE /api/v1/credentials/sessions/{name}': {
+    params: {
+      name: string;
+    };
+    response: CookieSessionActionResponse;
+  };
+  'POST /api/v1/credentials/sessions/{name}/test': {
+    params: {
+      name: string;
+    };
+    response: CookieSessionTestResponse;
   };
   'GET /api/v1/debate-outcomes': {
     query?: {
@@ -2897,6 +3171,32 @@ export interface ApiOperations {
   };
   'GET /api/v1/market/yields': {
     response: YieldsResponse;
+  };
+  'GET /api/v1/mcp/clients': {
+    response: McpClientsListResponse;
+  };
+  'POST /api/v1/mcp/clients': {
+    request: McpClientServerUpsertRequest;
+    response: McpClientMutationResponse;
+  };
+  'DELETE /api/v1/mcp/clients/{name}': {
+    params: {
+      name: string;
+    };
+    response: McpClientMutationResponse;
+  };
+  'PUT /api/v1/mcp/clients/{name}': {
+    params: {
+      name: string;
+    };
+    request: McpClientServerUpsertRequest;
+    response: McpClientMutationResponse;
+  };
+  'POST /api/v1/mcp/clients/{name}/test': {
+    params: {
+      name: string;
+    };
+    response: McpClientTestResponse;
   };
   'POST /api/v1/mcp/messages': {
     query?: {
@@ -3597,12 +3897,20 @@ export interface ApiEndpoints {
     summary: 'Get Antigravity Profiles';
     response: AntigravityProfilesResponse;
   };
+  'POST /api/v1/auth/elevate': {
+    summary: 'Elevate From Safe Mode';
+    response: AuthRoleResponse;
+  };
   'POST /api/v1/auth/local-session': {
     summary: 'Create Local Admin Session';
     response: LocalSessionResponse;
   };
   'GET /api/v1/auth/role': {
     summary: 'Get Auth Role';
+    response: AuthRoleResponse;
+  };
+  'POST /api/v1/auth/safe-mode': {
+    summary: 'Enter Safe Mode';
     response: AuthRoleResponse;
   };
   'GET /api/v1/backtest/indicators': {
@@ -3713,6 +4021,18 @@ export interface ApiEndpoints {
     summary: 'Get Upcoming High Impact Events';
     response: CalendarEventItem[];
   };
+  'GET /api/v1/config/budget-and-limits': {
+    summary: 'Get Budget And Limits';
+    response: BudgetAndLimitsResponse;
+  };
+  'PUT /api/v1/config/budget-and-limits': {
+    summary: 'Update Budget And Limits';
+    response: BudgetAndLimitsResponse;
+  };
+  'POST /api/v1/config/budget/clear-pause': {
+    summary: 'Clear Budget Pause';
+    response: ActionStatusResponse;
+  };
   'GET /api/v1/config/models': {
     summary: 'List Model Catalog';
     response: ModelCatalogResponse;
@@ -3720,6 +4040,10 @@ export interface ApiEndpoints {
   'POST /api/v1/config/models': {
     summary: 'Upsert Custom Model';
     response: ModelCatalogMutationResponse;
+  };
+  'POST /api/v1/config/models/test': {
+    summary: 'Test Model Connection';
+    response: ModelTestResponse;
   };
   'DELETE /api/v1/config/models/{model_id}': {
     summary: 'Delete Custom Model';
@@ -3760,6 +4084,38 @@ export interface ApiEndpoints {
   'PATCH /api/v1/config/task-roles/{role}': {
     summary: 'Patch Task Role Config';
     response: TaskRoleUpdateResponse;
+  };
+  'GET /api/v1/credentials/env': {
+    summary: 'List Env Credentials';
+    response: CredentialEnvListResponse;
+  };
+  'PUT /api/v1/credentials/env': {
+    summary: 'Upsert Env Credentials';
+    response: CredentialEnvMutationResponse;
+  };
+  'DELETE /api/v1/credentials/env/{key}': {
+    summary: 'Delete Env Credential';
+    response: CredentialEnvMutationResponse;
+  };
+  'GET /api/v1/credentials/sessions': {
+    summary: 'List Cookie Sessions';
+    response: CookieSessionsListResponse;
+  };
+  'POST /api/v1/credentials/sessions': {
+    summary: 'Upload Cookie Session';
+    response: CookieSessionActionResponse;
+  };
+  'POST /api/v1/credentials/sessions/clear-quarantine': {
+    summary: 'Clear Twitter Session Quarantine';
+    response: CookieSessionActionResponse;
+  };
+  'DELETE /api/v1/credentials/sessions/{name}': {
+    summary: 'Delete Cookie Session';
+    response: CookieSessionActionResponse;
+  };
+  'POST /api/v1/credentials/sessions/{name}/test': {
+    summary: 'Test Cookie Session';
+    response: CookieSessionTestResponse;
   };
   'GET /api/v1/debate-outcomes': {
     summary: 'Get Debate Outcomes';
@@ -3868,6 +4224,26 @@ export interface ApiEndpoints {
   'GET /api/v1/market/yields': {
     summary: 'Get Market Yields';
     response: YieldsResponse;
+  };
+  'GET /api/v1/mcp/clients': {
+    summary: 'List Mcp Clients';
+    response: McpClientsListResponse;
+  };
+  'POST /api/v1/mcp/clients': {
+    summary: 'Create Or Update Mcp Client';
+    response: McpClientMutationResponse;
+  };
+  'DELETE /api/v1/mcp/clients/{name}': {
+    summary: 'Delete Mcp Client';
+    response: McpClientMutationResponse;
+  };
+  'PUT /api/v1/mcp/clients/{name}': {
+    summary: 'Put Mcp Client';
+    response: McpClientMutationResponse;
+  };
+  'POST /api/v1/mcp/clients/{name}/test': {
+    summary: 'Test Mcp Client';
+    response: McpClientTestResponse;
   };
   'POST /api/v1/mcp/messages': {
     summary: 'Mcp Post Message';

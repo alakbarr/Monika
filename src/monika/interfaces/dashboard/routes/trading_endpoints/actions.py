@@ -179,7 +179,7 @@ async def action_kill_symbol(
 
 @actions_router.post("/api/v1/actions/emergency-kill", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/kill", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN)
+@require_role(Role.ADMIN, allow_safe_mode_override=True)
 async def action_emergency_kill(request: Request, container: ServiceContainer = _CONTAINER_DEP):
     """Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation."""
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
@@ -268,7 +268,7 @@ async def action_resume_trading(request: Request, container: ServiceContainer = 
 
 @actions_router.post("/api/v1/actions/pause", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/actions/pause-trading", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN)
+@require_role(Role.ADMIN, allow_safe_mode_override=True)
 async def action_pause_trading(request: Request):
     """Pause system trading operations."""
     session_factory = OnboardingService.get_async_session_factory()

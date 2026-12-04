@@ -216,7 +216,13 @@ async def safe_run_once(scheduler: Any) -> None:
 
         scheduler.settings = load_settings()
         asset_cfg = scheduler.settings.get("trading", {})
-        new_universe = asset_cfg.get("asset_universe", scheduler.asset_universe)
+        from monika.domain.market.instrument_identity import filter_unrestricted_symbols
+
+        raw_universe = asset_cfg.get("asset_universe", scheduler.asset_universe)
+        new_universe = filter_unrestricted_symbols(
+            list(raw_universe) if isinstance(raw_universe, list) else list(scheduler.asset_universe),
+            asset_cfg.get("restricted_assets"),
+        )
         new_cycle_hours = (
             scheduler.settings.get("trading", {}).get("schedule", {}).get("analysis_cycle_hours", scheduler.cycle_hours)
         )

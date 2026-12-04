@@ -539,6 +539,8 @@ Monika/
 │       │   │   ├── alpha_validation.py
 │       │   │   ├── batch_scenario_runner.py
 │       │   │   ├── benchmark_tracker.py
+│       │   │   ├── custom_strategy_backtester.py
+│       │   │   ├── indicator_catalog.py
 │       │   │   ├── isolated_harness_candle_sim.py
 │       │   │   ├── isolated_harness_models.py
 │       │   │   ├── isolated_harness_session.py
@@ -556,6 +558,7 @@ Monika/
 │       │   │   ├── price_series.py
 │       │   │   ├── report_generator.py
 │       │   │   ├── statistical_tests.py
+│       │   │   ├── visual_strategy_compiler.py
 │       │   │   └── walk_forward_engine.py
 │       │   ├── benchmark/
 │       │   │   ├── fixtures/
@@ -828,11 +831,13 @@ Monika/
 │       │   │   ├── _news_responder.py
 │       │   │   ├── _news_state_filter.py
 │       │   │   ├── _order_reconciler_helpers.py
+│       │   │   ├── _sandbox_security.py
 │       │   │   ├── _strategy_code_sanitizer.py
 │       │   │   ├── _strategy_sandbox.py
 │       │   │   ├── _trailing_stop_evaluators.py
 │       │   │   ├── _trigger_actions.py
 │       │   │   ├── _trigger_evaluators.py
+│       │   │   ├── _user_strategy_worker.py
 │       │   │   ├── active_calendar_poller.py
 │       │   │   ├── adhoc_proxy.py
 │       │   │   ├── alpha_discovery_scheduler.py
@@ -861,6 +866,7 @@ Monika/
 │       │   │   ├── trailing_stop_manager.py
 │       │   │   ├── trigger_checker.py
 │       │   │   ├── unified_cron_engine.py
+│       │   │   ├── user_strategy_sandbox.py
 │       │   │   └── wall_clock.py
 │       │   ├── services/
 │       │   │   ├── pattern_similarity/
@@ -885,6 +891,7 @@ Monika/
 │       │   │   ├── brief_data_hub_service.py
 │       │   │   ├── cli_runtime_service.py
 │       │   │   ├── config_management_service.py
+│       │   │   ├── custom_strategy_service.py
 │       │   │   ├── dashboard_analysis_service.py
 │       │   │   ├── dashboard_query_service.py
 │       │   │   ├── dashboard_trading_service.py
@@ -1792,6 +1799,7 @@ Monika/
 │       │   │   │   ├── analysis.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── benchmark.py
+│       │   │   │   ├── custom_strategies.py
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── news.py
@@ -1807,6 +1815,7 @@ Monika/
 │       │   │   │   │   ├── 0004_agent_rooms_memories_skills.py
 │       │   │   │   │   ├── 0005_news_full_content_and_twitter_meta.py
 │       │   │   │   │   ├── 0006_chart_drawings_and_pending_orders.py
+│       │   │   │   │   ├── 0007_custom_strategies.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -2214,11 +2223,13 @@ Monika/
 │       │   │   │   ├── agents.py
 │       │   │   │   ├── backtest.py
 │       │   │   │   ├── benchmark.py
+│       │   │   │   ├── benchmark_actions.py
 │       │   │   │   ├── common.py
 │       │   │   │   ├── config.py
 │       │   │   │   ├── config_models.py
 │       │   │   │   ├── config_profiles.py
 │       │   │   │   ├── config_redaction.py
+│       │   │   │   ├── custom_backtest.py
 │       │   │   │   ├── intelligence.py
 │       │   │   │   ├── mcp_server.py
 │       │   │   │   ├── memory.py
@@ -2236,6 +2247,7 @@ Monika/
 │       │   │   │   ├── agents.py
 │       │   │   │   ├── benchmark.py
 │       │   │   │   ├── config.py
+│       │   │   │   ├── custom_backtest.py
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── observability.py
@@ -2316,7 +2328,6 @@ Monika/
 │   │   │   │   ├── BacktestPanel.test.tsx
 │   │   │   │   ├── CandlestickChart.test.tsx
 │   │   │   │   ├── CommandPalette.test.tsx
-│   │   │   │   ├── ConfigEditorPanel.test.tsx
 │   │   │   │   ├── ErrorBoundaryAndModals.test.tsx
 │   │   │   │   ├── Header.test.tsx
 │   │   │   │   ├── HeaderAndManualOrder.test.tsx
@@ -2388,14 +2399,18 @@ Monika/
 │   │   │   │   │   ├── MarketPerfPanels.test.tsx
 │   │   │   │   │   ├── ObservabilityPanel.test.tsx
 │   │   │   │   │   ├── OpsBenchmarkMemoryDebates.test.tsx
+│   │   │   │   │   ├── StrategyAndBenchmarkLab.test.tsx
 │   │   │   │   │   ├── SubPanelsGapClosure.test.tsx
 │   │   │   │   │   └── TokenAuditPanels.test.tsx
 │   │   │   │   ├── backtest/
+│   │   │   │   │   ├── BacktestAnalyticsStrip.tsx
 │   │   │   │   │   ├── BacktestLaunchAndRunsRow.tsx
-│   │   │   │   │   └── BacktestMetricsAndTradesView.tsx
+│   │   │   │   │   ├── BacktestMetricsAndTradesView.tsx
+│   │   │   │   │   └── CustomStrategyStudio.tsx
 │   │   │   │   ├── benchmark/
 │   │   │   │   │   ├── BenchmarkComparisonTable.tsx
 │   │   │   │   │   ├── BenchmarkLeaderboardAndRuns.tsx
+│   │   │   │   │   ├── BenchmarkQuadrantCard.tsx
 │   │   │   │   │   └── BenchmarkTaskWizard.tsx
 │   │   │   │   ├── brief/
 │   │   │   │   │   └── MacroBriefSections.tsx
@@ -2493,7 +2508,6 @@ Monika/
 │   │   │   │   ├── BacktestPanel.tsx
 │   │   │   │   ├── BenchmarkPanel.tsx
 │   │   │   │   ├── ClosedTradesHistoryPanel.tsx
-│   │   │   │   ├── ConfigEditorPanel.tsx
 │   │   │   │   ├── DebateOutcomesPanel.tsx
 │   │   │   │   ├── DecisionDossierModal.tsx
 │   │   │   │   ├── EdgeMetricsPanel.tsx
@@ -2810,6 +2824,7 @@ Monika/
 │   │       │   ├── test_dashboard_security_invariants.py
 │   │       │   ├── test_harness_routes.py
 │   │       │   ├── test_intelligence_routes.py
+│   │       │   ├── test_lab_and_benchmark_routes.py
 │   │       │   ├── test_modular_routes.py
 │   │       │   └── test_terminal_and_trade_history_routes.py
 │   │       ├── gateway/
@@ -3270,6 +3285,7 @@ Monika/
 │   │   │   │   ├── test_point_in_time_engine.py
 │   │   │   │   ├── test_purged_wfe_and_pbo.py
 │   │   │   │   ├── test_statistical_tests.py
+│   │   │   │   ├── test_visual_strategy_and_backtester.py
 │   │   │   │   └── test_walk_forward_purged.py
 │   │   │   ├── benchmark/
 │   │   │   │   ├── test_alpha_arena.py
@@ -3373,6 +3389,7 @@ Monika/
 │   │   │   │   ├── test_alpha_discovery_scheduler.py
 │   │   │   │   ├── test_backtest_ground_truth_and_synthesis.py
 │   │   │   │   ├── test_cron_nlp_and_worker.py
+│   │   │   │   ├── test_custom_strategy_sandbox_security.py
 │   │   │   │   ├── test_decision_news_classifier.py
 │   │   │   │   ├── test_digest_slice_scheduler.py
 │   │   │   │   ├── test_emergency_kill_switch_remediation.py
@@ -4272,4 +4289,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 448 | **Total Tracked Files**: 3793
+**Total Tracked Directories**: 448 | **Total Tracked Files**: 3810

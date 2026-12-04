@@ -1,8 +1,8 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { Card } from '../ui/Card';
-import { Skeleton } from '../ui/Skeleton';
-import { api } from '../../lib/api';
-import { useDashboardStore } from '../../store/dashboardStore';
+import { Card } from '../../ui/Card';
+import { Skeleton } from '../../ui/Skeleton';
+import { api } from '../../../lib/api';
+import { useDashboardStore } from '../../../store/dashboardStore';
 import {
   Shield,
   Clock,
@@ -14,14 +14,14 @@ import {
   TrendingUp,
   FileText,
 } from 'lucide-react';
-import { ConfigDiffModal, type DiffItem } from './config/ConfigDiffModal';
-import { ConfigSection, type ConfigSectionType } from './config/ConfigSection';
-import { ConfigEditorMasthead } from './config/ConfigEditorMasthead';
-import { StrategyProfileGovernanceCard } from './config/StrategyProfileGovernanceCard';
-import type { StrategyProfilesResponse } from '../../types/openapi';
+import { ConfigDiffModal, type DiffItem } from '../config/ConfigDiffModal';
+import { ConfigSection, type ConfigSectionType } from '../config/ConfigSection';
+import { ConfigEditorMasthead } from '../config/ConfigEditorMasthead';
+import { StrategyProfileGovernanceCard } from '../config/StrategyProfileGovernanceCard';
+import type { StrategyProfilesResponse } from '../../../types/openapi';
 import YAML from 'yaml';
 
-export const ConfigEditorPanel: React.FC = () => {
+export const TradeRiskSettingsTab: React.FC = () => {
   const { userRole, fetchUserRole } = useDashboardStore();
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -203,7 +203,7 @@ export const ConfigEditorPanel: React.FC = () => {
           return;
         }
       }
-      const res = await api.updateConfigSettings(payload, 'Updated via Dashboard Config Editor');
+      const res = await api.updateConfigSettings(payload, 'Updated via Dashboard Settings');
       setFeedback({
         type: 'success',
         message: `Success: Configuration persisted and backed up to ${res.backup_path || 'settings.yaml.bak'}. Hot-reloaded: ${res.reloaded ? 'YES' : 'NO'}.`,
@@ -306,8 +306,8 @@ export const ConfigEditorPanel: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             {[
               { id: 'risk', label: 'Risk Management', icon: Shield, desc: 'Drawdown, limits & sizing' },
-              { id: 'symbols', label: 'Symbol Watchlist', icon: TrendingUp, desc: 'Monitored pairs & assets' },
-              { id: 'llm', label: 'LLM Task Roles', icon: Cpu, desc: 'Model routing & fallbacks' },
+              { id: 'symbols', label: 'Asset Universe & Spreads', icon: TrendingUp, desc: 'Permitted, restricted & max spread' },
+              { id: 'llm', label: 'LLM Task Roles Snapshot', icon: Cpu, desc: 'Routing table overview' },
               { id: 'scheduler', label: 'Scheduler Intervals', icon: Clock, desc: 'Cycle & news frequencies' },
               { id: 'paper', label: 'Paper Trading', icon: FileText, desc: 'Simulation guardrails' },
               { id: 'raw', label: 'Raw YAML Viewer', icon: FileCode, desc: 'Direct settings.yaml' },

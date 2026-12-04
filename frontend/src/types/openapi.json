@@ -1217,6 +1217,18 @@
             "title": "Authenticated",
             "type": "boolean"
           },
+          "authenticated_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Underlying authenticated role",
+            "title": "Authenticated Role"
+          },
           "is_localhost": {
             "default": false,
             "title": "Is Localhost",
@@ -1224,9 +1236,15 @@
           },
           "role": {
             "default": "viewer",
-            "description": "Active RBAC role",
+            "description": "Effective RBAC role (including Safe-Mode cap)",
             "title": "Role",
             "type": "string"
+          },
+          "safe_mode": {
+            "default": false,
+            "description": "True when server-side Safe-Mode cap is active",
+            "title": "Safe Mode",
+            "type": "boolean"
           },
           "username": {
             "anyOf": [
@@ -2738,6 +2756,310 @@
           }
         },
         "title": "BriefStructuredPayload",
+        "type": "object"
+      },
+      "BudgetAndLimitsResponse": {
+        "properties": {
+          "alert_threshold_pct": {
+            "default": 80.0,
+            "title": "Alert Threshold Pct",
+            "type": "number"
+          },
+          "buckets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CostBucketLimitsItem"
+            },
+            "title": "Buckets",
+            "type": "object"
+          },
+          "cycle_budget": {
+            "additionalProperties": true,
+            "title": "Cycle Budget",
+            "type": "object"
+          },
+          "daily_anthropic_limit": {
+            "default": 0,
+            "title": "Daily Anthropic Limit",
+            "type": "integer"
+          },
+          "daily_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Usd"
+          },
+          "daily_gemini_limit": {
+            "default": 0,
+            "title": "Daily Gemini Limit",
+            "type": "integer"
+          },
+          "daily_token_budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Token Budget"
+          },
+          "daily_token_limit": {
+            "default": 0,
+            "title": "Daily Token Limit",
+            "type": "integer"
+          },
+          "enforce": {
+            "default": true,
+            "title": "Enforce",
+            "type": "boolean"
+          },
+          "live_status": {
+            "additionalProperties": true,
+            "title": "Live Status",
+            "type": "object"
+          },
+          "monthly_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Usd"
+          },
+          "provider_rate_limits": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProviderRateLimitItem"
+            },
+            "title": "Provider Rate Limits",
+            "type": "object"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "weekly_budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Budget Usd"
+          }
+        },
+        "title": "BudgetAndLimitsResponse",
+        "type": "object"
+      },
+      "BudgetAndLimitsUpdateRequest": {
+        "properties": {
+          "alert_threshold_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Threshold Pct"
+          },
+          "buckets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CostBucketLimitsItem"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buckets"
+          },
+          "cycle_budget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Budget"
+          },
+          "daily_anthropic_limit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Anthropic Limit"
+          },
+          "daily_budget_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Usd"
+          },
+          "daily_gemini_limit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Gemini Limit"
+          },
+          "daily_token_budget": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Token Budget"
+          },
+          "daily_token_limit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Token Limit"
+          },
+          "enforce": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforce"
+          },
+          "monthly_budget_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Usd"
+          },
+          "provider_rate_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Rate Limits"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Budget & rate limits updated via Dashboard",
+            "title": "Reason"
+          },
+          "weekly_budget_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Budget Usd"
+          }
+        },
+        "title": "BudgetAndLimitsUpdateRequest",
+        "type": "object"
+      },
+      "BudgetClearPauseRequest": {
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trading",
+                  "general"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Budget pause cleared via Dashboard",
+            "title": "Reason"
+          }
+        },
+        "title": "BudgetClearPauseRequest",
         "type": "object"
       },
       "BulkBreakevenRequest": {
@@ -4491,6 +4813,220 @@
         "title": "ConversationSessionItem",
         "type": "object"
       },
+      "CookieSessionActionResponse": {
+        "properties": {
+          "cookie_count": {
+            "default": 0,
+            "title": "Cookie Count",
+            "type": "integer"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CookieSessionActionResponse",
+        "type": "object"
+      },
+      "CookieSessionItem": {
+        "properties": {
+          "cookie_count": {
+            "default": 0,
+            "title": "Cookie Count",
+            "type": "integer"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "exists": {
+            "default": true,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "quarantined": {
+            "default": false,
+            "title": "Quarantined",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "default": 0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name",
+          "platform"
+        ],
+        "title": "CookieSessionItem",
+        "type": "object"
+      },
+      "CookieSessionTestResponse": {
+        "properties": {
+          "cookie_count": {
+            "default": 0,
+            "title": "Cookie Count",
+            "type": "integer"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "has_auth_cookies": {
+            "default": false,
+            "title": "Has Auth Cookies",
+            "type": "boolean"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "quarantined": {
+            "default": false,
+            "title": "Quarantined",
+            "type": "boolean"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "platform"
+        ],
+        "title": "CookieSessionTestResponse",
+        "type": "object"
+      },
+      "CookieSessionUploadRequest": {
+        "properties": {
+          "cookies_json": {
+            "title": "Cookies Json"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "platform": {
+            "default": "twitter",
+            "enum": [
+              "twitter",
+              "tradingview"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Session cookies updated via Dashboard",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "name",
+          "cookies_json"
+        ],
+        "title": "CookieSessionUploadRequest",
+        "type": "object"
+      },
+      "CookieSessionsListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/CookieSessionItem"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "twitter_health": {
+            "additionalProperties": true,
+            "title": "Twitter Health",
+            "type": "object"
+          }
+        },
+        "title": "CookieSessionsListResponse",
+        "type": "object"
+      },
       "CoreMemoryDocument": {
         "properties": {
           "content": {
@@ -4588,6 +5124,168 @@
           "timestamp"
         ],
         "title": "CorrelationMatrixResponse",
+        "type": "object"
+      },
+      "CostBucketLimitsItem": {
+        "properties": {
+          "daily_budget_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Usd"
+          },
+          "enforce": {
+            "default": true,
+            "title": "Enforce",
+            "type": "boolean"
+          },
+          "monthly_budget_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Usd"
+          },
+          "weekly_budget_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Budget Usd"
+          }
+        },
+        "title": "CostBucketLimitsItem",
+        "type": "object"
+      },
+      "CredentialEnvItem": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "is_set": {
+            "default": false,
+            "title": "Is Set",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "masked_preview": {
+            "default": "",
+            "title": "Masked Preview",
+            "type": "string"
+          },
+          "source": {
+            "default": "unset",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "category"
+        ],
+        "title": "CredentialEnvItem",
+        "type": "object"
+      },
+      "CredentialEnvListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialEnvItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "CredentialEnvListResponse",
+        "type": "object"
+      },
+      "CredentialEnvMutationResponse": {
+        "properties": {
+          "deleted_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted Keys",
+            "type": "array"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated Keys",
+            "type": "array"
+          }
+        },
+        "title": "CredentialEnvMutationResponse",
+        "type": "object"
+      },
+      "CredentialEnvUpdateRequest": {
+        "properties": {
+          "entries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "minProperties": 1,
+            "title": "Entries",
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Credentials updated via Dashboard",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "CredentialEnvUpdateRequest",
         "type": "object"
       },
       "CrystallizeSkillRequest": {
@@ -5983,6 +6681,36 @@
           "timestamp"
         ],
         "title": "EdgeMetricsResponse",
+        "type": "object"
+      },
+      "ElevateRoleRequest": {
+        "properties": {
+          "pin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional configured DASHBOARD_ELEVATE_PIN",
+            "title": "Pin"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admin API key or local boot token",
+            "title": "Token"
+          }
+        },
+        "title": "ElevateRoleRequest",
         "type": "object"
       },
       "FVGItem": {
@@ -8138,6 +8866,348 @@
         "title": "MarketStructureResponse",
         "type": "object"
       },
+      "McpClientMutationResponse": {
+        "properties": {
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reloaded": {
+            "default": false,
+            "title": "Reloaded",
+            "type": "boolean"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpClientMutationResponse",
+        "type": "object"
+      },
+      "McpClientServerItem": {
+        "properties": {
+          "allow_local_mcp": {
+            "default": false,
+            "title": "Allow Local Mcp",
+            "type": "boolean"
+          },
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "auth_token_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token Masked"
+          },
+          "cached_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cached Tools",
+            "type": "array"
+          },
+          "cached_tools_count": {
+            "default": 0,
+            "title": "Cached Tools Count",
+            "type": "integer"
+          },
+          "command": {
+            "default": "",
+            "title": "Command",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Env",
+            "type": "object"
+          },
+          "has_auth_token": {
+            "default": false,
+            "title": "Has Auth Token",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "proxy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy"
+          },
+          "running": {
+            "default": false,
+            "title": "Running",
+            "type": "boolean"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "transport": {
+            "default": "stdio",
+            "title": "Transport",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpClientServerItem",
+        "type": "object"
+      },
+      "McpClientServerUpsertRequest": {
+        "properties": {
+          "allow_local_mcp": {
+            "default": false,
+            "title": "Allow Local Mcp",
+            "type": "boolean"
+          },
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "auth_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
+          },
+          "command": {
+            "default": "",
+            "title": "Command",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Env"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "proxy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 300.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "transport": {
+            "default": "stdio",
+            "enum": [
+              "stdio",
+              "sse",
+              "http"
+            ],
+            "title": "Transport",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpClientServerUpsertRequest",
+        "type": "object"
+      },
+      "McpClientTestResponse": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "default": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "tools_count": {
+            "default": 0,
+            "title": "Tools Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "McpClientTestResponse",
+        "type": "object"
+      },
+      "McpClientsListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/McpClientServerItem"
+            },
+            "title": "Servers",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 30,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "McpClientsListResponse",
+        "type": "object"
+      },
       "McpMessageResponse": {
         "properties": {
           "error": {
@@ -8449,6 +9519,83 @@
           }
         },
         "title": "ModelCatalogResponse",
+        "type": "object"
+      },
+      "ModelTestRequest": {
+        "properties": {
+          "model_id": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Model Id",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 15.0,
+            "maximum": 60.0,
+            "minimum": 2.0,
+            "title": "Timeout Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "ModelTestRequest",
+        "type": "object"
+      },
+      "ModelTestResponse": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "default": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "ModelTestResponse",
         "type": "object"
       },
       "ModifyPositionRequest": {
@@ -10628,6 +11775,115 @@
         "title": "PromptCacheMetricsResponse",
         "type": "object"
       },
+      "ProviderRateLimitItem": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "hot_path_max_wait_seconds": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hot Path Max Wait Seconds"
+          },
+          "interactive_max_wait_seconds": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interactive Max Wait Seconds"
+          },
+          "max_concurrent_per_key": {
+            "anyOf": [
+              {
+                "maximum": 32.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Per Key"
+          },
+          "normal_max_wait_seconds": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normal Max Wait Seconds"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "rpd_alert_threshold_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rpd Alert Threshold Pct"
+          },
+          "tpm_safety_factor": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tpm Safety Factor"
+          },
+          "window_seconds": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 10.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Seconds"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "ProviderRateLimitItem",
+        "type": "object"
+      },
       "QuantTearsheetResponse": {
         "properties": {
           "annualized_return_pct": {
@@ -11076,6 +12332,24 @@
           "timestamp"
         ],
         "title": "SSVPHealthResponse",
+        "type": "object"
+      },
+      "SafeModeRequest": {
+        "properties": {
+          "target_role": {
+            "description": "Downgrade-only session role cap",
+            "enum": [
+              "viewer",
+              "operator"
+            ],
+            "title": "Target Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_role"
+        ],
+        "title": "SafeModeRequest",
         "type": "object"
       },
       "SentimentCompositeResponse": {
@@ -15812,6 +17086,49 @@
         ]
       }
     },
+    "/api/v1/auth/elevate": {
+      "post": {
+        "description": "Clear active Safe-Mode session cap after strict Admin token or PIN verification.",
+        "operationId": "elevate_from_safe_mode_api_v1_auth_elevate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ElevateRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRoleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Elevate From Safe Mode",
+        "tags": [
+          "System",
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/auth/local-session": {
       "post": {
         "description": "Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.",
@@ -15837,7 +17154,7 @@
     },
     "/api/v1/auth/role": {
       "get": {
-        "description": "Retrieve authenticated caller's current role and environment status.",
+        "description": "Retrieve authenticated caller's effective and underlying roles plus Safe-Mode flag.",
         "operationId": "get_auth_role_api_v1_auth_role_get",
         "responses": {
           "200": {
@@ -15852,6 +17169,49 @@
           }
         },
         "summary": "Get Auth Role",
+        "tags": [
+          "System",
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/safe-mode": {
+      "post": {
+        "description": "Apply server-enforced downgrade-only Safe-Mode cap and sever privileged WS channels.",
+        "operationId": "enter_safe_mode_api_v1_auth_safe_mode_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafeModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthRoleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enter Safe Mode",
         "tags": [
           "System",
           "Auth"
@@ -17047,6 +18407,120 @@
         ]
       }
     },
+    "/api/v1/config/budget-and-limits": {
+      "get": {
+        "description": "Return configured USD/token budgets, per-provider rate limiters, and live spend telemetry.",
+        "operationId": "get_budget_and_limits_api_v1_config_budget_and_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetAndLimitsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Budget And Limits",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      },
+      "put": {
+        "description": "Persist budget ceilings and provider rate limiters with atomic reload & WS broadcast.",
+        "operationId": "update_budget_and_limits_api_v1_config_budget_and_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BudgetAndLimitsUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetAndLimitsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Budget And Limits",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
+    "/api/v1/config/budget/clear-pause": {
+      "post": {
+        "description": "Clear active AI budget circuit breaker pause flags in DB and in-memory CostTracker cache.",
+        "operationId": "clear_budget_pause_api_v1_config_budget_clear_pause_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BudgetClearPauseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Budget Pause",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
     "/api/v1/config/models": {
       "get": {
         "description": "List all configured LLM models in llm.model_catalog with active role usage.",
@@ -17105,6 +18579,49 @@
           }
         },
         "summary": "Upsert Custom Model",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
+    "/api/v1/config/models/test": {
+      "post": {
+        "description": "Run a short live connectivity & latency probe against a configured LLM model.",
+        "operationId": "test_model_connection_api_v1_config_models_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Model Connection",
         "tags": [
           "Config",
           "Config"
@@ -17475,6 +18992,311 @@
         "tags": [
           "Config",
           "Config"
+        ]
+      }
+    },
+    "/api/v1/credentials/env": {
+      "get": {
+        "description": "Return masked status & category metadata for allowlisted .env credential keys.",
+        "operationId": "list_env_credentials_api_v1_credentials_env_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialEnvListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Env Credentials",
+        "tags": [
+          "Credentials"
+        ]
+      },
+      "put": {
+        "description": "Persist allowlisted credential updates atomically to .env and refresh LLM runtime caches.",
+        "operationId": "upsert_env_credentials_api_v1_credentials_env_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialEnvUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialEnvMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Env Credentials",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/env/{key}": {
+      "delete": {
+        "description": "Delete an allowlisted credential key from .env and os.environ and refresh runtime caches.",
+        "operationId": "delete_env_credential_api_v1_credentials_env__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialEnvMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Env Credential",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/sessions": {
+      "get": {
+        "description": "List Playwright cookie session metadata in data/sessions without exposing cookie secrets.",
+        "operationId": "list_cookie_sessions_api_v1_credentials_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CookieSessionsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Cookie Sessions",
+        "tags": [
+          "Credentials"
+        ]
+      },
+      "post": {
+        "description": "Validate, normalize, and store an encrypted-at-rest Playwright cookie session file.",
+        "operationId": "upload_cookie_session_api_v1_credentials_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CookieSessionUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CookieSessionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Cookie Session",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/sessions/clear-quarantine": {
+      "post": {
+        "description": "Clear Twitter cookie quarantine flags (matching both full path and filename keys).",
+        "operationId": "clear_twitter_session_quarantine_api_v1_credentials_sessions_clear_quarantine_post",
+        "parameters": [
+          {
+            "description": "Optional specific Twitter session filename/slug",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional specific Twitter session filename/slug",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CookieSessionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Twitter Session Quarantine",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/sessions/{name}": {
+      "delete": {
+        "description": "Delete a stored cookie session file under data/sessions and prune its quarantine entry.",
+        "operationId": "delete_cookie_session_api_v1_credentials_sessions__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CookieSessionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Cookie Session",
+        "tags": [
+          "Credentials"
+        ]
+      }
+    },
+    "/api/v1/credentials/sessions/{name}/test": {
+      "post": {
+        "description": "Inspect cookie session validity, domain coverage, auth cookie presence & quarantine state.",
+        "operationId": "test_cookie_session_api_v1_credentials_sessions__name__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CookieSessionTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Cookie Session",
+        "tags": [
+          "Credentials"
         ]
       }
     },
@@ -18500,6 +20322,205 @@
         "tags": [
           "Intelligence & Market Data",
           "Market Data"
+        ]
+      }
+    },
+    "/api/v1/mcp/clients": {
+      "get": {
+        "description": "List external MCP client servers from settings with masked tokens/env and live status.",
+        "operationId": "list_mcp_clients_api_v1_mcp_clients_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpClientsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Mcp Clients",
+        "tags": [
+          "Model Context Protocol"
+        ]
+      },
+      "post": {
+        "description": "Create or update an external MCP client server configuration.",
+        "operationId": "create_or_update_mcp_client_api_v1_mcp_clients_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpClientServerUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpClientMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Or Update Mcp Client",
+        "tags": [
+          "Model Context Protocol"
+        ]
+      }
+    },
+    "/api/v1/mcp/clients/{name}": {
+      "delete": {
+        "description": "Delete an external MCP client server configuration and reset live client pool.",
+        "operationId": "delete_mcp_client_api_v1_mcp_clients__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpClientMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Mcp Client",
+        "tags": [
+          "Model Context Protocol"
+        ]
+      },
+      "put": {
+        "description": "Update a named external MCP client server configuration.",
+        "operationId": "put_mcp_client_api_v1_mcp_clients__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpClientServerUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpClientMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Mcp Client",
+        "tags": [
+          "Model Context Protocol"
+        ]
+      }
+    },
+    "/api/v1/mcp/clients/{name}/test": {
+      "post": {
+        "description": "Perform an isolated startup & tools/list connectivity check on a configured MCP client.",
+        "operationId": "test_mcp_client_api_v1_mcp_clients__name__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpClientTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Mcp Client",
+        "tags": [
+          "Model Context Protocol"
         ]
       }
     },

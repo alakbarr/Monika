@@ -87,6 +87,7 @@ from monika.domain.ports.sandbox_storage_port import (
     SandboxAndStoragePort,
     SpillArtifactRecord,
 )
+from monika.domain.ports.settings_vault_port import SettingsRuntimeOpsPort
 from monika.domain.ports.llm_hooks import (
     get_context_fact_extractor,
     get_llm_plugin_hook_emitter,
@@ -317,6 +318,7 @@ __all__ = [
     "PredictionMarketSnapshot",
     "RateLimitVerdict",
     "SandboxAndStoragePort",
+    "SettingsRuntimeOpsPort",
     "SpillArtifactRecord",
     "StructuredGenerationResult",
     "UnitOfWorkFactoryPort",

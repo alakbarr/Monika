@@ -7,39 +7,17 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Optional
 
-SENSITIVE_KEY_PATTERN = re.compile(
-    r"(^|_)("
-    r"api_keys?|secret_keys?|secrets?|passwords?|credentials?|passwds?|"
-    r"private_keys?|auth_tokens?|access_tokens?|refresh_tokens?|bearer_tokens?|tokens?|"
-    r"passphrases?|webhook_urls?|webhooks?|signing_keys?|encryption_keys?|"
-    r"database_urls?|db_urls?|conn_strs?|connection_strings?|bot_tokens?|chat_ids?"
-    r")($|_)",
-    re.IGNORECASE,
+from monika.core.config.security import (
+    NON_SENSITIVE_KEYS as _CORE_NON_SENSITIVE_KEYS,
+    SENSITIVE_KEY_PATTERN,
+    is_sensitive_config_key,
 )
 
-NON_SENSITIVE_KEYS = {
-    "max_tokens",
-    "token_limit",
-    "max_output_tokens",
-    "token_budget",
-    "tokens",
-    "prompt_tokens",
-    "completion_tokens",
-    "reasoning_tokens",
-    "total_tokens",
-    "tokens_per_second",
-    "tps",
-    "token_coalescing_ms",
-    "max_token_budget",
-    "api_key_env",
-}
+NON_SENSITIVE_KEYS = set(_CORE_NON_SENSITIVE_KEYS)
 
 
 def is_sensitive_key(key: str) -> bool:
-    lowered = key.lower()
-    if lowered in NON_SENSITIVE_KEYS or any(nsk in lowered for nsk in ("max_tokens", "token_budget", "tokens_per_")):
-        return False
-    return bool(SENSITIVE_KEY_PATTERN.search(key))
+    return is_sensitive_config_key(key)
 
 
 def redact_string_secrets(text: str) -> str:

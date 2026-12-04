@@ -209,4 +209,39 @@ describe('soundEffects SoundEngine', () => {
       vi.stubGlobal('window', originalWindow);
     }
   });
+
+  it('restores saved volume and cues from localStorage and clamps/handles malformed cue JSON', async () => {
+    vi.resetModules();
+    localStorage.setItem('monika_audio_volume', '0.4');
+    localStorage.setItem('monika_audio_cues', JSON.stringify({ click: false, alert: true, trade: false }));
+    const { sounds: restored } = await import('../soundEffects');
+    expect(restored.getSettings()).toEqual({
+      muted: false,
+      volume: 0.4,
+      cues: { click: false, alert: true, trade: false },
+    });
+
+    vi.resetModules();
+    localStorage.setItem('monika_audio_volume', 'not-a-number');
+    localStorage.setItem('monika_audio_cues', '{invalid-json');
+    const { sounds: recovered } = await import('../soundEffects');
+    expect(recovered.getSettings()).toEqual({
+      muted: false,
+      volume: 0.65,
+      cues: { click: true, alert: true, trade: true },
+    });
+
+    const spy = vi.fn();
+    const unsub = recovered.subscribe(spy);
+    recovered.setMuted(true);
+    recovered.setVolume(2.0);
+    recovered.setCueEnabled('alert', false);
+    expect(spy).toHaveBeenCalledTimes(3);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+    expect(() => recovered.setVolume(0.5)).not.toThrow();
+    expect(() => recovered.setCueEnabled('trade', true)).not.toThrow();
+    unsub();
+  });
 });

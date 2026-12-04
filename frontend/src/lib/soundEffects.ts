@@ -3,16 +3,83 @@
 // Description: Monika Matte Acoustic Tactile Audio Synthesizer (Web Audio API)
 // ==============================================================================
 
+export type SoundCueType = 'click' | 'alert' | 'trade';
+
+export interface SoundSettings {
+  muted: boolean;
+  volume: number;
+  cues: Record<SoundCueType, boolean>;
+}
+
+const DEFAULT_SOUND_CUES: Record<SoundCueType, boolean> = {
+  click: true,
+  alert: true,
+  trade: true,
+};
+
+function clampVolume(raw: number): number {
+  if (!Number.isFinite(raw)) return 0.65;
+  return Math.max(0, Math.min(1, raw));
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
+  private volume: number = 0.65;
+  private cues: Record<SoundCueType, boolean> = { ...DEFAULT_SOUND_CUES };
   private masterGain: GainNode | null = null;
+  private listeners: Set<(settings: SoundSettings) => void> = new Set();
 
   constructor() {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('monika_audio_muted');
       this.isMuted = stored === 'true';
+      const rawVol = localStorage.getItem('monika_audio_volume');
+      if (rawVol !== null) {
+        this.volume = clampVolume(Number(rawVol));
+      }
+      const rawCues = localStorage.getItem('monika_audio_cues');
+      if (rawCues) {
+        try {
+          const parsed = JSON.parse(rawCues) as Partial<Record<SoundCueType, boolean>>;
+          this.cues = {
+            click: parsed.click !== false,
+            alert: parsed.alert !== false,
+            trade: parsed.trade !== false,
+          };
+        } catch {
+          this.cues = { ...DEFAULT_SOUND_CUES };
+        }
+      }
     }
+  }
+
+  private emitChange(): void {
+    const snap = this.getSettings();
+    for (const cb of this.listeners) {
+      cb(snap);
+    }
+  }
+
+  private syncMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
+    }
+  }
+
+  public subscribe(listener: (settings: SoundSettings) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getSettings(): SoundSettings {
+    return {
+      muted: this.isMuted,
+      volume: this.volume,
+      cues: { ...this.cues },
+    };
   }
 
   private initContext(): AudioContext | null {
@@ -24,7 +91,7 @@ class SoundEngine {
       if (AudioCtx) {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.isMuted ? 0 : 0.65;
+        this.masterGain.gain.value = this.isMuted ? 0 : this.volume;
         this.masterGain.connect(this.ctx.destination);
       }
     }
@@ -41,17 +108,42 @@ class SoundEngine {
     }
   }
 
-  public toggleMute(): boolean {
-    this.isMuted = !this.isMuted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : 0.65, this.ctx.currentTime);
-    }
+  public setMuted(muted: boolean): boolean {
+    this.isMuted = Boolean(muted);
+    this.syncMasterGain();
     try {
       if (typeof window !== 'undefined') {
         localStorage.setItem('monika_audio_muted', String(this.isMuted));
       }
     } catch {}
+    this.emitChange();
     return this.isMuted;
+  }
+
+  public setVolume(volume: number): number {
+    this.volume = clampVolume(volume);
+    this.syncMasterGain();
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('monika_audio_volume', String(this.volume));
+      }
+    } catch {}
+    this.emitChange();
+    return this.volume;
+  }
+
+  public setCueEnabled(cue: SoundCueType, enabled: boolean): void {
+    this.cues = { ...this.cues, [cue]: Boolean(enabled) };
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('monika_audio_cues', JSON.stringify(this.cues));
+      }
+    } catch {}
+    this.emitChange();
+  }
+
+  public toggleMute(): boolean {
+    return this.setMuted(!this.isMuted);
   }
 
   public getMuted(): boolean {
@@ -62,7 +154,7 @@ class SoundEngine {
    * Synthesize a soft matte acoustic tactile click.
    */
   public playClick(type: 'typewriter' | 'shutter' | 'toggle' | 'bell' = 'typewriter'): void {
-    if (this.isMuted) return;
+    if (this.isMuted || !this.cues.click) return;
     try {
       const ctx = this.initContext();
       if (!ctx) return;
@@ -129,7 +221,7 @@ class SoundEngine {
    * Two-note low-register caution tone for safety alerts.
    */
   public playAlert(): void {
-    if (this.isMuted) return;
+    if (this.isMuted || !this.cues.alert) return;
     try {
       const ctx = this.initContext();
       if (!ctx) return;
@@ -157,7 +249,7 @@ class SoundEngine {
    * Subtle ascending fifth chime for trade execution.
    */
   public playTradeChime(): void {
-    if (this.isMuted) return;
+    if (this.isMuted || !this.cues.trade) return;
     try {
       const ctx = this.initContext();
       if (!ctx) return;

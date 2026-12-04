@@ -72,6 +72,8 @@ interface DashboardState {
   agentSheetOpen: boolean;
   wsConnected: boolean;
   userRole: UserRole | null;
+  authenticatedRole: UserRole | null;
+  safeMode: boolean;
   theme: 'light' | 'dark';
   timeZoneDisplay: 'UTC' | 'LOCAL';
 
@@ -80,6 +82,8 @@ interface DashboardState {
   fetchAll: () => Promise<void>;
   fetchQuick: () => Promise<void>;
   fetchUserRole: () => Promise<void>;
+  enterSafeMode: (targetRole: 'viewer' | 'operator') => Promise<void>;
+  elevateFromSafeMode: (payload: { token?: string; pin?: string }) => Promise<void>;
   setActiveTab: (tab: string) => void;
   setAgentSheetOpen: (open: boolean) => void;
   toggleAgentSheet: () => void;
@@ -129,6 +133,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   agentSheetOpen: false,
   wsConnected: false,
   userRole: null,
+  authenticatedRole: null,
+  safeMode: false,
   theme:
     (typeof window !== 'undefined' &&
       ((new URLSearchParams(window.location.search).get('theme') as 'light' | 'dark') ||
@@ -153,13 +159,45 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     try {
       const res = await api.authRole();
       if (res && res.role) {
-        const r = res.role.toLowerCase();
-        const role: UserRole = r === 'admin' || r === 'operator' ? r : 'viewer';
-        set({ userRole: role });
+        const norm = (raw: string): UserRole => {
+          const low = raw.toLowerCase();
+          return low === 'admin' || low === 'operator' ? low : 'viewer';
+        };
+        const role = norm(res.role);
+        const authRole = res.authenticated_role ? norm(res.authenticated_role) : role;
+        set({
+          userRole: role,
+          authenticatedRole: authRole,
+          safeMode: Boolean(res.safe_mode),
+        });
       }
     } catch {
-      set({ userRole: 'viewer' });
+      set({ userRole: 'viewer', authenticatedRole: 'viewer', safeMode: false });
     }
+  },
+
+  enterSafeMode: async (targetRole) => {
+    const res = await api.enterSafeMode(targetRole);
+    const low = (res.role || targetRole).toLowerCase();
+    const role: UserRole = low === 'operator' ? 'operator' : 'viewer';
+    const authLow = (res.authenticated_role || '').toLowerCase();
+    const authRole: UserRole = authLow === 'admin' || authLow === 'operator' ? authLow : get().authenticatedRole || role;
+    set({
+      userRole: role,
+      authenticatedRole: authRole,
+      safeMode: Boolean(res.safe_mode ?? true),
+    });
+  },
+
+  elevateFromSafeMode: async (payload) => {
+    const res = await api.elevateFromSafeMode(payload);
+    const low = (res.role || 'admin').toLowerCase();
+    const role: UserRole = low === 'admin' || low === 'operator' ? low : 'viewer';
+    set({
+      userRole: role,
+      authenticatedRole: role,
+      safeMode: Boolean(res.safe_mode ?? false),
+    });
   },
 
   fetchQuick: async () => {

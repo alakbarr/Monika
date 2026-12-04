@@ -757,6 +757,20 @@ class RiskExecutionChecks(RiskEvaluatorBase):
 
         return True, "no recent SL hits"
 
+    async def check_restricted_asset(self, symbol: str) -> tuple[bool, str]:
+        """Fail-closed block on new entries/pending orders for canonically restricted assets."""
+        from monika.domain.market.instrument_identity import is_symbol_restricted
+
+        if not symbol or not str(symbol).strip():
+            return False, "Restricted asset check failed: empty symbol (fail-closed)"
+        restricted_raw = self._host_settings().get("trading", {}).get("restricted_assets")
+        if is_symbol_restricted(str(symbol), restricted_raw):
+            return (
+                False,
+                f"Asset '{symbol}' is restricted by trading.restricted_assets policy (new entries/pending blocked)",
+            )
+        return True, "asset unrestricted"
+
     # Backward-compatible aliases (until R5.4)
     _check_consecutive_losses = check_consecutive_losses
     _check_not_paused = check_not_paused
@@ -768,6 +782,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
     _check_max_positions = check_max_positions
     _check_no_duplicate = check_no_duplicate
     _check_post_loss_cooldown = check_post_loss_cooldown
+    _check_restricted_asset = check_restricted_asset
 
 
 RiskExecutionChecksMixin = RiskExecutionChecks

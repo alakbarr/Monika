@@ -63,10 +63,11 @@ ENDPOINT_ROLES: Dict[str, Role] = {
 }
 
 
-def require_role(minimum: Role):
+def require_role(minimum: Role, *, allow_safe_mode_override: bool = False):
     """
     Decorator for FastAPI endpoint handlers.
     Rejects the request with HTTP 403 if the caller's role is below the minimum required role.
+    When `allow_safe_mode_override=True`, permits Admin emergency kill/pause during Safe Mode.
     """
 
     def decorator(func: Callable) -> Callable:
@@ -85,7 +86,10 @@ def require_role(minimum: Role):
             if request is None:
                 raise HTTPException(status_code=403, detail="Forbidden: Request context missing for RBAC validation")
 
-            role = getattr(request.state, "role", None)
+            eff_role = getattr(request.state, "role", None)
+            role = (
+                getattr(request.state, "authenticated_role", None) or eff_role if allow_safe_mode_override else eff_role
+            )
             if role is None:
                 raise HTTPException(status_code=401, detail="Unauthorized: Role not found or not authenticated")
 

@@ -371,4 +371,81 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('Journey 8: 6-tab Settings, Restricted Assets, Safe-Mode Downgrade + Kill Reachability + Elevate, Vault & Harness Telemetry', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const adminToken = readLocalAdminToken();
+
+    // Authenticate first via NEW ORDER modal (avoids initial unauthenticated 401 console noise on Admin Settings)
+    await page.goto('/?tab=chat_main');
+    const header = page.locator('header.liquid-glass-chrome');
+    await header.getByRole('button', { name: 'NEW ORDER', exact: true }).click();
+    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
+    await expect(authDialog).toBeVisible();
+    await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
+    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
+    await expect(page.getByText('Manual Order Ticket')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+
+    // Navigate to VI. Settings via Workspace Navigation
+    const nav = page.getByRole('navigation', { name: 'Workspace Navigation' });
+    await nav.getByRole('button', { name: /VI\. Settings/i }).click();
+    await expect(page.getByText(/VI\. SETTINGS & MASKED CREDENTIAL VAULT/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/ROLE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
+
+    // Tab 1: Trade & Risk (Restricted Asset add/remove & Spread Multiplier UI)
+    await page.getByRole('button', { name: /Asset Universe & Spreads/i }).click();
+    await page.getByLabel('Add restricted asset').fill('USDJPY');
+    await page.getByRole('button', { name: 'RESTRICT ASSET' }).click();
+    await expect(page.getByLabel('Unrestrict USDJPY')).toBeVisible();
+    await page.getByLabel('Unrestrict USDJPY').click();
+
+    // Tab 2: App (Audio toggle, Safe-Mode downgrade keeping Emergency Halt enabled, Elevate with Admin token)
+    await page.getByRole('tab', { name: 'App' }).click();
+    await expect(page.getByText(/TACTILE AUDIO ENGINE/i)).toBeVisible();
+    await page.getByRole('button', { name: /^(ACTIVE|MUTED)$/i }).click();
+
+    await page.getByRole('button', { name: 'SWITCH TO READ-ONLY VIEWER SAFE MODE' }).click();
+    await expect(page.getByText(/EFFECTIVE: VIEWER/i)).toBeVisible({ timeout: 10_000 });
+    await expect(header.getByRole('button', { name: /emergency halt/i })).toBeEnabled();
+
+    await page.getByLabel('Admin token or elevation PIN').fill(adminToken);
+    await page.getByRole('button', { name: 'ELEVATE TO ADMIN' }).click();
+    await expect(page.getByText('Admin session restored.')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/EFFECTIVE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
+
+    // Tab 3: LLM
+    await page.getByRole('tab', { name: 'LLM' }).click();
+    await expect(page.getByText(/AGENT TASK ROLE ROUTING BY GROUP/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/CUSTOM MODEL CATALOG & LIVE PROBE/i)).toBeVisible();
+
+    // Tab 4: Budget
+    await page.getByRole('tab', { name: 'Budget' }).click();
+    await expect(page.getByText(/LLM BUDGET CIRCUIT BREAKER & RATE LIMITERS/i)).toBeVisible({ timeout: 10_000 });
+
+    // Tab 5: Plugins & MCP
+    await page.getByRole('tab', { name: 'Plugins & MCP' }).click();
+    await expect(page.getByText(/MCP CLIENT SERVERS & INBOUND SSE SERVER/i)).toBeVisible({ timeout: 10_000 });
+
+    // Tab 6: Credential
+    await page.getByRole('tab', { name: 'Credential' }).click();
+    await expect(page.getByText(/MASKED ENV CREDENTIAL VAULT/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/PLAYWRIGHT COOKIE SESSIONS/i)).toBeVisible();
+
+    // Workspace VII: Harness Telemetry card
+    await nav.getByRole('button', { name: /VII\. System/i }).click();
+    await nav.getByRole('button', { name: 'Traces & Activity' }).click();
+    await expect(page.getByText(/RECURSIVE HARNESS TELEMETRY/i)).toBeVisible({ timeout: 10_000 });
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

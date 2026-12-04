@@ -74,6 +74,12 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await coreAndTradingApi.systemLogs('monika.log', 'ERROR', 100);
     await coreAndTradingApi.triggerCycle();
     await coreAndTradingApi.triggerCycle(false, 'Scheduled');
+    await coreAndTradingApi.enterSafeMode('operator');
+    await coreAndTradingApi.elevateFromSafeMode({ token: 'tok' });
+    await coreAndTradingApi.harnessTree();
+    await coreAndTradingApi.harnessLibrary();
+    await coreAndTradingApi.triggerHarnessCycle();
+    await coreAndTradingApi.triggerHarnessCycle('smc', 3);
     await coreAndTradingApi.overrideRisk({ max_daily_drawdown_pct: 5 });
     await coreAndTradingApi.emergencyKill();
     await coreAndTradingApi.pauseTrading();
@@ -278,6 +284,26 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
       date_from: '2026-01-01',
       date_to: '2026-01-31',
     });
+    await api.testConfigModel('gpt-6');
+    await api.testConfigModel('gpt-6', 10);
+    await api.budgetAndLimits();
+    await api.updateBudgetAndLimits({ daily_budget_usd: 5 });
+    await api.clearBudgetPause();
+    await api.clearBudgetPause('trading');
+    await api.mcpTools();
+    await api.mcpClients();
+    await api.upsertMcpClient({ name: 'm1', transport: 'stdio' });
+    await api.deleteMcpClient('m1');
+    await api.testMcpClient('m1');
+    await api.credentialEnvs();
+    await api.updateCredentialEnvs({ GEMINI_API_KEY: 'abc' });
+    await api.deleteCredentialEnv('GEMINI_API_KEY');
+    await api.cookieSessions();
+    await api.uploadCookieSession({ name: 'tv_session.json', platform: 'tradingview', cookies_json: [] });
+    await api.deleteCookieSession('tv_session.json');
+    await api.clearTwitterQuarantine();
+    await api.clearTwitterQuarantine('acct1');
+    await api.testCookieSession('tv_session.json');
 
     const calledUrls = fetchMock.mock.calls.map((c) => c[0]);
     expect(calledUrls).toContain('/api/v1/observability/graph-state');

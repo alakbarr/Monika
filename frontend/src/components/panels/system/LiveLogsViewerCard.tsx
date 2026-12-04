@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { api } from '../../../lib/api';
+import { useDashboardStore } from '../../../store/dashboardStore';
 import { Terminal } from 'lucide-react';
 
 export const LiveLogsViewerCard: React.FC = () => {
+  const userRole = useDashboardStore((s) => s.userRole);
+  const isViewerOnly = userRole === 'viewer';
   const [logsOpen, setLogsOpen] = useState(false);
   const [logLevel, setLogLevel] = useState('INFO');
   const [logLines, setLogLines] = useState<{ level: string; line: string }[]>([]);
@@ -13,7 +16,7 @@ export const LiveLogsViewerCard: React.FC = () => {
   const [logError, setLogError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!logsOpen) return;
+    if (!logsOpen || isViewerOnly) return;
     let active = true;
     api
       .systemLogs(undefined, logLevel, 150)
@@ -30,10 +33,10 @@ export const LiveLogsViewerCard: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [logsOpen, logLevel]);
+  }, [logsOpen, logLevel, isViewerOnly]);
 
   useEffect(() => {
-    if (!logsOpen || !logStreamActive) return;
+    if (!logsOpen || !logStreamActive || isViewerOnly) return;
     let ws: WebSocket | null = null;
     let cancelled = false;
     api
@@ -62,7 +65,7 @@ export const LiveLogsViewerCard: React.FC = () => {
       cancelled = true;
       if (ws && ws.readyState < WebSocket.CLOSING) ws.close();
     };
-  }, [logsOpen, logStreamActive, logLevel]);
+  }, [logsOpen, logStreamActive, logLevel, isViewerOnly]);
 
   return (
     <Card
@@ -129,14 +132,15 @@ export const LiveLogsViewerCard: React.FC = () => {
             )}
             <button
               type="button"
+              disabled={isViewerOnly}
               onClick={() => setLogsOpen((v) => !v)}
               style={{
                 fontSize: 'var(--text-xs)',
                 fontFamily: 'var(--font-mono)',
                 padding: '3px 8px',
-                cursor: 'pointer',
+                cursor: isViewerOnly ? 'not-allowed' : 'pointer',
                 background: 'var(--color-surface)',
-                color: 'var(--color-ink)',
+                color: isViewerOnly ? 'var(--color-ink-muted)' : 'var(--color-ink)',
                 border: '1px solid var(--color-border)',
               }}
             >
@@ -146,7 +150,11 @@ export const LiveLogsViewerCard: React.FC = () => {
         </div>
       }
     >
-      {!logsOpen ? (
+      {isViewerOnly ? (
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
+          Logs viewer paused in Viewer / Safe Mode (Operator+ role required; /system/logs requests skipped).
+        </div>
+      ) : !logsOpen ? (
         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
           Collapsed. Expand to view secret-redacted runtime logs from <code>logs/</code> without exposing a host PTY shell.
         </div>

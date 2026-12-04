@@ -13,10 +13,20 @@ from typing import Any, Callable
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, resolve_client_locality
+from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, SafeModeManager, resolve_client_locality
 from monika.interfaces.dashboard.rbac import Role, resolve_role
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Middleware")
+
+
+def _apply_safe_mode_state(request: Request, auth_role: Role, raw_key: str, *, is_localhost: bool) -> None:
+    fp = SafeModeManager.principal_fingerprint(raw_key)
+    eff_role = SafeModeManager.resolve_effective_role(auth_role, fp)
+    request.state.authenticated_role = auth_role
+    request.state.role = eff_role
+    request.state.auth_fingerprint = fp
+    request.state.safe_mode = eff_role != auth_role
+    request.state.is_localhost = is_localhost
 
 
 async def verify_api_key_request(request: Request, call_next: Callable[[Request], Any]) -> Any:
@@ -106,21 +116,18 @@ async def verify_api_key_request(request: Request, call_next: Callable[[Request]
                 if origin and not any(origin.startswith(p) for p in ("http://localhost", "http://127.0.0.1")):
                     return JSONResponse(status_code=403, content={"detail": "Forbidden: Untrusted origin."})
             try:
-                role = resolve_role(candidate_key, is_localhost=True)
-                request.state.role = role
-                request.state.is_localhost = True
+                auth_role = resolve_role(candidate_key, is_localhost=True)
+                _apply_safe_mode_state(request, auth_role, candidate_key, is_localhost=True)
                 return await call_next(request)
             except PermissionError:
                 if header_key:
                     return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid local admin token"})
-        request.state.role = Role.VIEWER
-        request.state.is_localhost = True
+        _apply_safe_mode_state(request, Role.VIEWER, "", is_localhost=True)
         return await call_next(request)
 
     try:
-        role = resolve_role(header_key, is_localhost=is_localhost)
-        request.state.role = role
-        request.state.is_localhost = is_localhost
+        auth_role = resolve_role(header_key, is_localhost=is_localhost)
+        _apply_safe_mode_state(request, auth_role, header_key, is_localhost=is_localhost)
     except PermissionError:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid or missing API key in headers"})
 

@@ -30,8 +30,11 @@ from monika.interfaces.dashboard.routes.common import (
     set_dashboard_dependencies,
 )
 from monika.interfaces.dashboard.routes.config import config_router
+from monika.interfaces.dashboard.routes.config_budget import config_budget_router
 from monika.interfaces.dashboard.routes.config_models import config_models_router
+from monika.interfaces.dashboard.routes.credentials import credentials_router
 from monika.interfaces.dashboard.routes.intelligence import intelligence_router
+from monika.interfaces.dashboard.routes.mcp_clients import mcp_clients_router
 from monika.interfaces.dashboard.routes.mcp_server import mcp_router
 from monika.interfaces.dashboard.routes.memory import memory_router
 from monika.interfaces.dashboard.routes.observability import (
@@ -50,6 +53,7 @@ all_routers = [
     system_router,
     tokens_router,
     config_router,
+    config_budget_router,
     config_models_router,
     agents_router,
     trading_router,
@@ -64,6 +68,8 @@ all_routers = [
     benchmark_router,
     benchmark_actions_router,
     mcp_router,
+    mcp_clients_router,
+    credentials_router,
     uploads_router,
 ]
 
@@ -71,6 +77,7 @@ __all__ = [
     "system_router",
     "tokens_router",
     "config_router",
+    "config_budget_router",
     "config_models_router",
     "agents_router",
     "trading_router",
@@ -85,6 +92,8 @@ __all__ = [
     "benchmark_router",
     "benchmark_actions_router",
     "mcp_router",
+    "mcp_clients_router",
+    "credentials_router",
     "uploads_router",
     "all_routers",
     "get_container",

@@ -16,6 +16,9 @@ import type {
   DecisionDistributionSymbolStats,
   EdgeMetricsResponse,
   FactorAnalysisResponse,
+  HarnessCycleResponse,
+  HarnessLibraryResponse,
+  HarnessTreeResponse,
   HealthStatusResponse,
   LLMQuotaResponse,
   MT5SignalsResponse,
@@ -78,6 +81,17 @@ export const coreAndTradingApi = {
   debateOutcomes: (limit = 20) => apiGet<DebateOutcomesResponse>(`/debate-outcomes?limit=${limit}`),
 
   authRole: () => apiGet<AuthRoleResponse>('/auth/role'),
+  enterSafeMode: (targetRole: 'viewer' | 'operator') =>
+    apiPost<AuthRoleResponse>('/auth/safe-mode', { target_role: targetRole }),
+  elevateFromSafeMode: (payload: { token?: string; pin?: string }) =>
+    apiPost<AuthRoleResponse>('/auth/elevate', payload),
+  harnessTree: () => apiGet<HarnessTreeResponse>('/harness/tree'),
+  harnessLibrary: () => apiGet<HarnessLibraryResponse>('/harness/library'),
+  triggerHarnessCycle: (domain?: string, kCandidates?: number) =>
+    apiPost<HarnessCycleResponse>('/harness/cycle', {
+      ...(domain ? { domain } : {}),
+      ...(kCandidates !== undefined ? { k_candidates: kCandidates } : {}),
+    }),
   sessions: (source?: string, limit = 50, search?: string) => {
     const sp = new URLSearchParams({ limit: String(limit) });
     if (source) sp.set('source', source);

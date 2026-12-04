@@ -110,16 +110,8 @@ vi.mock('../components/panels/BenchmarkPanel', () => ({
   BenchmarkPanel: () => <div data-testid="mock-benchmark">Benchmark</div>,
 }));
 
-vi.mock('../components/panels/TokenAuditPanel', () => ({
-  TokenAuditPanel: () => <div data-testid="mock-tokens">Tokens</div>,
-}));
-
-vi.mock('../components/panels/ConfigEditorPanel', () => ({
-  ConfigEditorPanel: () => <div data-testid="mock-config">Config</div>,
-}));
-
-vi.mock('../components/panels/PluginManagerPanel', () => ({
-  PluginManagerPanel: () => <div data-testid="mock-plugins">Plugins</div>,
+vi.mock('../components/panels/SettingsWorkspace', () => ({
+  SettingsWorkspace: () => <div data-testid="mock-settings">SettingsWorkspace</div>,
 }));
 
 vi.mock('../components/panels/SystemPanel', () => ({
@@ -303,9 +295,12 @@ describe('App & main.tsx', () => {
       ['trade_history', 'mock-trade-history'],
       ['strategy_backtest', 'mock-backtest'],
       ['llm_benchmark', 'mock-benchmark'],
-      ['settings_trade_risk', 'mock-config'],
-      ['settings_budget', 'mock-tokens'],
-      ['settings_plugins_mcp', 'mock-plugins'],
+      ['settings_trade_risk', 'mock-settings'],
+      ['settings_app', 'mock-settings'],
+      ['settings_llm', 'mock-settings'],
+      ['settings_budget', 'mock-settings'],
+      ['settings_plugins_mcp', 'mock-settings'],
+      ['settings_credential', 'mock-settings'],
       ['sys_risk_monitor', 'mock-risk'],
       ['sys_dag', 'mock-graph'],
       ['sys_observability', 'mock-observability'],

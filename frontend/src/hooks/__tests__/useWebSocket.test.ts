@@ -34,6 +34,7 @@ describe('useWebSocket', () => {
   let setWsConnectedMock: ReturnType<typeof vi.fn>;
   let fetchQuickMock: ReturnType<typeof vi.fn>;
   let fetchAllMock: ReturnType<typeof vi.fn>;
+  let fetchUserRoleMock: ReturnType<typeof vi.fn>;
   let updateTickPriceMock: ReturnType<typeof vi.fn>;
   let addActivityMock: ReturnType<typeof vi.fn>;
 
@@ -47,6 +48,7 @@ describe('useWebSocket', () => {
     setWsConnectedMock = vi.fn();
     fetchQuickMock = vi.fn().mockResolvedValue(undefined);
     fetchAllMock = vi.fn().mockResolvedValue(undefined);
+    fetchUserRoleMock = vi.fn().mockResolvedValue(undefined);
     updateTickPriceMock = vi.fn();
     addActivityMock = vi.fn();
 
@@ -54,6 +56,7 @@ describe('useWebSocket', () => {
       setWsConnected: setWsConnectedMock as unknown as (c: boolean) => void,
       fetchQuick: fetchQuickMock as unknown as () => Promise<void>,
       fetchAll: fetchAllMock as unknown as () => Promise<void>,
+      fetchUserRole: fetchUserRoleMock as unknown as () => Promise<void>,
       updateTickPrice: updateTickPriceMock as unknown as (t: Record<string, unknown>) => void,
       addActivity: addActivityMock as unknown as (e: Record<string, unknown>) => void,
     });
@@ -104,6 +107,7 @@ describe('useWebSocket', () => {
     ws1.onmessage?.({ data: JSON.stringify({ type: 'manual_order_submitted' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'risk_override_updated' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'config_updated' }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'safe_mode_changed' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'kill_switch_activated', payload: { desc: 'kill' } }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'circuit_breaker' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'risk_breach', payload: { desc: 'dd' } }) });

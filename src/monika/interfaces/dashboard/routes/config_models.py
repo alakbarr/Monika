@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 import yaml
 
 from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.application.services.settings_vault_service import SettingsVaultService
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.role_profiles import ALL_TASK_ROLES, resolve_canonical_task_role
 from monika.core.config.schemas import CustomModelSpec, TradingAgentConfig
@@ -32,6 +33,7 @@ from monika.interfaces.dashboard.routes.common import (
     get_dashboard_dependency,
     resolve_container_dependency,
     resolve_dashboard_container,
+    resolve_optional_container_port,
 )
 from monika.interfaces.dashboard.routes.config_profiles import _SETTINGS_FILE_LOCK
 from monika.interfaces.dashboard.routes.ws.agent_chat import (
@@ -43,6 +45,8 @@ from monika.interfaces.dashboard.schemas import (
     ModelCatalogEntryItem,
     ModelCatalogMutationResponse,
     ModelCatalogResponse,
+    ModelTestRequest,
+    ModelTestResponse,
     TaskRolePatchRequest,
     TaskRoleUpdateResponse,
 )
@@ -306,6 +310,33 @@ async def delete_custom_model(
     )
 
 
+@router.post("/models/test", response_model=ModelTestResponse, tags=["Config"])
+@require_role(Role.ADMIN)
+async def test_model_connection(
+    payload: ModelTestRequest,
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+) -> Any:
+    """Run a short live connectivity & latency probe against a configured LLM model."""
+    from monika.interfaces.dashboard.routes import config as config_mod
+
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    dep_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
+    fallback_settings = dep_settings if isinstance(dep_settings, dict) else {}
+
+    try:
+        result = await SettingsVaultService.test_model(
+            model_id=payload.model_id,
+            settings_path=config_mod._resolve_settings_path(),
+            fallback_settings=fallback_settings,
+            timeout_seconds=payload.timeout_seconds,
+            runtime_ops=resolve_optional_container_port(eff_container, "settings_runtime_ops"),
+        )
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"status": "error", "message": str(exc)})
+    return ModelTestResponse(**result)
+
+
 @router.patch("/task-roles/{role}", response_model=TaskRoleUpdateResponse, tags=["Config"])
 @require_role(Role.ADMIN)
 async def patch_task_role_config(
@@ -406,5 +437,6 @@ __all__ = [
     "list_model_catalog",
     "patch_task_role_config",
     "router",
+    "test_model_connection",
     "upsert_custom_model",
 ]

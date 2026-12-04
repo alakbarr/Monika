@@ -15,13 +15,25 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from monika.core.security.http_auth import (
     LOCAL_SESSION_COOKIE_NAME,
+    SafeModeManager,
     get_ws_ticket_manager,
     resolve_client_locality,
 )
 from monika.interfaces.dashboard.rbac import Role, resolve_role
-from monika.interfaces.dashboard.routes.ws.common import is_origin_allowed, router
+from monika.interfaces.dashboard.routes.ws.common import close_ws_safely, is_origin_allowed, router
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.PtyBridge")
+_active_pty_sockets: dict[WebSocket, str] = {}
+
+
+async def close_pty_sessions_for_fingerprint(fingerprint: str) -> int:
+    """Immediately terminate active PTY WebSocket sessions bound to a downgraded principal."""
+    closed = 0
+    for ws, ws_fp in list(_active_pty_sockets.items()):
+        if ws_fp == fingerprint:
+            await close_ws_safely(ws, code=1008, reason="Forbidden: Admin privileges downgraded via Safe Mode")
+            closed += 1
+    return closed
 
 
 @router.websocket("/ws/terminal")
@@ -59,12 +71,15 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
     ticket_mgr = get_ws_ticket_manager()
     role: Optional[Role] = None
     authenticated = False
+    pty_fp = ""
 
     ticket_param = websocket.query_params.get("ticket")
     if ticket_param:
         ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
         if ticket_payload:
-            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            base_role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            pty_fp = ticket_payload.fingerprint or ""
+            role = SafeModeManager.resolve_effective_role(base_role, pty_fp) if pty_fp else base_role
             authenticated = True
 
     if not authenticated:
@@ -76,7 +91,9 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
             await websocket.close(code=1008, reason="Forbidden: Terminal shell requires explicit ticket or API key")
             return
         try:
-            role = resolve_role(str(client_key), is_localhost=is_localhost)
+            base_role = resolve_role(str(client_key), is_localhost=is_localhost)
+            pty_fp = SafeModeManager.principal_fingerprint(str(client_key))
+            role = SafeModeManager.resolve_effective_role(base_role, pty_fp)
             authenticated = True
         except PermissionError:
             await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
@@ -87,6 +104,7 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
         return
 
     await websocket.accept()
+    _active_pty_sockets[websocket] = pty_fp
     sid = session_id or str(uuid.uuid4())
     manager = get_pty_bridge_manager()
     pty_session = await manager.get_or_create_session(sid)
@@ -165,6 +183,7 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
     except Exception as e:
         logger.warning(f"[PtyBridge] WebSocket error: {e}")
     finally:
+        _active_pty_sockets.pop(websocket, None)
         for task in (recv_task, flush_task):
             if task is not None and not task.done():
                 task.cancel()

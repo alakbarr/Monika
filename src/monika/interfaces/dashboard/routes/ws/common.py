@@ -10,11 +10,12 @@ import os
 import re
 import uuid
 from typing import Any, List, Optional
+from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Query, Request, WebSocket
 from fastapi.responses import JSONResponse
 
-from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, get_ws_ticket_manager
+from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, SafeModeManager, get_ws_ticket_manager
 from monika.core.streaming.session_keys import assert_session_owner
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
@@ -33,6 +34,30 @@ websocket_router = router
 
 MAX_ACTIVE_WEBSOCKETS = 100
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9:_-]{1,96}$")
+_FALLBACK_WS_SECURITY: WeakKeyDictionary[object, tuple[str, Role]] = WeakKeyDictionary()
+
+
+def attach_ws_security_state(websocket: WebSocket, *, fingerprint: str, base_role: Role) -> None:
+    """Bind principal fingerprint & base role onto websocket.state (or WeakKeyDictionary on mocks)."""
+    state = getattr(websocket, "state", None)
+    if state is not None:
+        state.auth_fingerprint = fingerprint
+        state.base_role = base_role
+        return
+    _FALLBACK_WS_SECURITY[websocket] = (fingerprint, base_role)
+
+
+def read_ws_security_state(websocket: WebSocket, *, default_role: Optional[Role]) -> tuple[str, Role]:
+    """Read principal fingerprint & base role from websocket.state or fallback store safely."""
+    state = getattr(websocket, "state", None)
+    if state is not None:
+        fp = str(getattr(state, "auth_fingerprint", "") or SafeModeManager.principal_fingerprint(""))
+        base_r = getattr(state, "base_role", None) or default_role or Role.VIEWER
+        return fp, base_r
+    cached = _FALLBACK_WS_SECURITY.get(websocket)
+    if cached is not None:
+        return cached
+    return SafeModeManager.principal_fingerprint(""), default_role or Role.VIEWER
 
 
 def is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
@@ -79,7 +104,10 @@ async def resolve_ws_pre_accept_auth(
     if ticket_param:
         ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
         if ticket_payload:
-            role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            base_role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+            fp = ticket_payload.fingerprint or SafeModeManager.principal_fingerprint("")
+            role = SafeModeManager.resolve_effective_role(base_role, fp)
+            attach_ws_security_state(websocket, fingerprint=fp, base_role=base_role)
             principal_uid = ticket_payload.user_id
             authenticated = True
 
@@ -89,7 +117,10 @@ async def resolve_ws_pre_accept_auth(
         cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
         client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
         try:
-            role = resolve_role(str(client_key), is_localhost=is_localhost)
+            base_role = resolve_role(str(client_key), is_localhost=is_localhost)
+            fp = SafeModeManager.principal_fingerprint(str(client_key))
+            role = SafeModeManager.resolve_effective_role(base_role, fp)
+            attach_ws_security_state(websocket, fingerprint=fp, base_role=base_role)
             authenticated = True
         except PermissionError:
             if client_key or ticket_param:
@@ -222,7 +253,8 @@ async def create_ws_ticket(request: Request) -> dict[str, Any]:
     role_str = role_val.value if isinstance(role_val, Role) else str(role_val)
     raw_uid = getattr(request.state, "user_id", None) or request.headers.get("X-User-Id") or f"dash_{role_str}"
     user_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or f"dash_{role_str}"
-    ticket = manager.create_ticket(user_id=user_id, role=role_str)
+    fp = getattr(request.state, "auth_fingerprint", "") or ""
+    ticket = manager.create_ticket(user_id=user_id, role=role_str, fingerprint=str(fp))
     return {
         "status": "success",
         "ticket": ticket,

@@ -67,20 +67,14 @@ const SkillManagerPanel = React.lazy(() =>
 const BenchmarkPanel = React.lazy(() =>
   import('./components/panels/BenchmarkPanel').then((m) => ({ default: m.BenchmarkPanel }))
 );
-const TokenAuditPanel = React.lazy(() =>
-  import('./components/panels/TokenAuditPanel').then((m) => ({ default: m.TokenAuditPanel }))
-);
 const BacktestPanel = React.lazy(() =>
   import('./components/panels/BacktestPanel').then((m) => ({ default: m.BacktestPanel }))
 );
 const ObservabilityPanel = React.lazy(() =>
   import('./components/panels/ObservabilityPanel').then((m) => ({ default: m.ObservabilityPanel }))
 );
-const ConfigEditorPanel = React.lazy(() =>
-  import('./components/panels/ConfigEditorPanel').then((m) => ({ default: m.ConfigEditorPanel }))
-);
-const PluginManagerPanel = React.lazy(() =>
-  import('./components/panels/PluginManagerPanel').then((m) => ({ default: m.PluginManagerPanel }))
+const SettingsWorkspace = React.lazy(() =>
+  import('./components/panels/SettingsWorkspace').then((m) => ({ default: m.SettingsWorkspace }))
 );
 const TerminalPanel = React.lazy(() =>
   import('./components/panels/TerminalPanel').then((m) => ({ default: m.TerminalPanel }))
@@ -275,9 +269,7 @@ const App: React.FC = () => {
             {activeTab === 'llm_benchmark' && <BenchmarkPanel />}
 
             {/* Workspace 6: Settings */}
-            {activeTab === 'settings_trade_risk' && <ConfigEditorPanel />}
-            {activeTab === 'settings_budget' && <TokenAuditPanel />}
-            {activeTab === 'settings_plugins_mcp' && <PluginManagerPanel />}
+            {activeTab.startsWith('settings_') && <SettingsWorkspace />}
 
             {/* Workspace 7: System & Observability */}
             {activeTab === 'sys_risk_monitor' && <RiskPanel />}

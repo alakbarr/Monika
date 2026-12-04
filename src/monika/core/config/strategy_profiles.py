@@ -643,6 +643,23 @@ class StrategyProfileService:
             else:
                 merged_trading[k] = v
 
+        raw_restricted = (
+            existing.get("trading", {}).get("restricted_assets") if isinstance(existing.get("trading"), dict) else None
+        )
+        if isinstance(raw_restricted, list):
+            clean_restricted = list(dict.fromkeys(str(s).strip().upper() for s in raw_restricted if str(s).strip()))
+            merged_trading["restricted_assets"] = clean_restricted
+            patch["trading"]["restricted_assets"] = list(clean_restricted)
+            restricted_set = set(clean_restricted)
+            if restricted_set:
+                for u_key in ("asset_universe", "symbols"):
+                    cur_u = merged_trading.get(u_key)
+                    if isinstance(cur_u, list):
+                        filtered_u = [s for s in cur_u if str(s).strip().upper() not in restricted_set]
+                        merged_trading[u_key] = filtered_u
+                        if isinstance(patch["trading"].get(u_key), list):
+                            patch["trading"][u_key] = list(filtered_u)
+
         # Fail-closed paper_trading preservation invariant (AGENTS.md §1)
         if preserve_paper_trading:
             root_pt = existing.get("paper_trading")

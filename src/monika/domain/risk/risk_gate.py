@@ -441,6 +441,9 @@ class RiskGate:
             source_strategy_id=source_strategy_id,
         )
 
+    async def _check_restricted_asset(self, symbol: str) -> tuple[bool, str]:
+        return await self.execution_checks.check_restricted_asset(symbol)
+
     async def _check_strategy_factor_exposure(
         self, session: Any, analysis: Any, simulated_positions: list | None = None, is_paper: bool | None = None
     ) -> tuple[bool, str]:

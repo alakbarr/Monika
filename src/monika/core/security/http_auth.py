@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
@@ -245,6 +246,7 @@ class TicketPayload:
     user_id: str
     created_at: float
     expires_at: float
+    fingerprint: str = ""
 
 
 WsTicketPayload = TicketPayload
@@ -276,6 +278,7 @@ class WsTicketManager:
         user_id: str = "operator",
         role: str = "viewer",
         ttl_seconds: Optional[float] = None,
+        fingerprint: str = "",
     ) -> str:
         """Issue a single-use cryptographic ticket bound to user_id and role."""
         ttl = float(ttl_seconds) if ttl_seconds is not None else self.default_ttl
@@ -292,6 +295,7 @@ class WsTicketManager:
                 user_id=resolved_uid,
                 created_at=now,
                 expires_at=now + ttl,
+                fingerprint=fingerprint,
             )
         return ticket
 
@@ -347,12 +351,57 @@ def get_ws_ticket_manager() -> WsTicketManager:
     return _ws_ticket_manager
 
 
+class SafeModeManager:
+    """Server-side downgrade-only RBAC session cap keyed by principal key fingerprint."""
+
+    _lock = threading.RLock()
+    _caps: dict[str, Role] = {}
+
+    @staticmethod
+    def principal_fingerprint(candidate_key: str) -> str:
+        raw = (candidate_key or "").strip() or "__anon_local__"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    @classmethod
+    def set_cap_by_fingerprint(cls, fingerprint: str, target_role: Role, *, authenticated_role: Role) -> Role:
+        if target_role not in (Role.VIEWER, Role.OPERATOR):
+            raise ValueError("Safe mode only supports downgrading to 'viewer' or 'operator'.")
+        if ROLE_HIERARCHY.get(target_role, -1) > ROLE_HIERARCHY.get(authenticated_role, -1):
+            raise PermissionError(
+                f"Cannot switch to '{target_role.value}' above authenticated role '{authenticated_role.value}'."
+            )
+        with cls._lock:
+            cls._caps[fingerprint] = target_role
+        return target_role
+
+    @classmethod
+    def clear_cap_by_fingerprint(cls, fingerprint: str) -> bool:
+        with cls._lock:
+            return cls._caps.pop(fingerprint, None) is not None
+
+    @classmethod
+    def resolve_effective_role(cls, authenticated_role: Role, fingerprint: str) -> Role:
+        with cls._lock:
+            cap = cls._caps.get(fingerprint)
+        if cap is None:
+            return authenticated_role
+        if ROLE_HIERARCHY.get(cap, 0) < ROLE_HIERARCHY.get(authenticated_role, 0):
+            return cap
+        return authenticated_role
+
+    @classmethod
+    def clear_for_tests(cls) -> None:
+        with cls._lock:
+            cls._caps.clear()
+
+
 __all__ = [
     "DEFAULT_TICKET_TTL_SECONDS",
     "LOCAL_SESSION_COOKIE_NAME",
     "LocalAdminTokenManager",
     "ROLE_HIERARCHY",
     "Role",
+    "SafeModeManager",
     "TRUSTED_LOOPBACK_HOSTS",
     "TicketPayload",
     "WsTicketManager",

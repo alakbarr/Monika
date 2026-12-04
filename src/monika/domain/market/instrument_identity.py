@@ -608,3 +608,25 @@ def symbol_query_aliases(symbol: str) -> set[str]:
     if raw.startswith("#") or no_slash.endswith(".US") or is_equity_cfd_symbol(no_slash):
         aliases.update({f"#{canon}", f"{canon}.US", f"#{canon}.US"})
     return {a for a in aliases if a}
+
+
+def is_symbol_restricted(symbol: str, restricted_assets: object) -> bool:
+    """Return True when canonical `symbol` matches `restricted_assets` (fail-closed on blank symbol)."""
+    if not symbol or not symbol.strip():
+        return True
+    if not isinstance(restricted_assets, (list, tuple, set)) or not restricted_assets:
+        return False
+    restricted_set = {
+        canonical_symbol(str(item)) for item in restricted_assets if isinstance(item, str) and item.strip()
+    }
+    return canonical_symbol(symbol) in restricted_set
+
+
+def filter_unrestricted_symbols(symbols: list[str], restricted_assets: object) -> list[str]:
+    """Return ordered symbols excluding any canonically matching `restricted_assets`."""
+    if not isinstance(restricted_assets, (list, tuple, set)) or not restricted_assets:
+        return list(symbols)
+    restricted_set = {
+        canonical_symbol(str(item)) for item in restricted_assets if isinstance(item, str) and item.strip()
+    }
+    return [sym for sym in symbols if canonical_symbol(sym) not in restricted_set]

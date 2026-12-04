@@ -38,7 +38,9 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
   return (
     <>
       {activeSection === 'risk' && <RiskConfigSection isAdmin={isAdmin} getFieldValue={getFieldValue} updateField={updateField} />}
-      {activeSection === 'symbols' && <SymbolsConfigSection getFieldValue={getFieldValue} />}
+      {activeSection === 'symbols' && (
+        <SymbolsConfigSection isAdmin={isAdmin} getFieldValue={getFieldValue} updateField={updateField} />
+      )}
       {activeSection === 'llm' && <LlmConfigSection getFieldValue={getFieldValue} />}
       {activeSection === 'scheduler' && <SchedulerConfigSection isAdmin={isAdmin} getFieldValue={getFieldValue} updateField={updateField} />}
       {activeSection === 'paper' && (

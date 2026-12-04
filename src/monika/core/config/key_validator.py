@@ -29,6 +29,7 @@ DYNAMIC_KEYS: set[str] = {
     "trading.symbols",
     "trading.lot_size",
     "trading.asset_universe",
+    "trading.restricted_assets",
     "trading.quant_universe",
     "trading.quant_universe_file",
     "trading.strategy_profile",

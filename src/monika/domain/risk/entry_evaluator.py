@@ -76,6 +76,7 @@ def build_entry_checks(
     if manual_pending_flag:
         no_dup_kwargs["allow_manual_pending"] = True
     checks: list[tuple[str, Any]] = [
+        ("restricted_asset", gate._check_restricted_asset(symbol)),
         (
             "daily_trade_count",
             gate._check_daily_trade_count(session, is_backtest=is_backtest, is_paper=effective_is_paper),

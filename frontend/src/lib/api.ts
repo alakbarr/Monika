@@ -26,6 +26,8 @@ import type {
   BenchmarkRunsResponse,
   BenchmarkTasksResponse,
   BenchmarkTriggerResponse,
+  BudgetAndLimitsResponse,
+  BudgetAndLimitsUpdateRequest,
   COTReportItem,
   CalendarEventItem,
   CandidateLessonItem,
@@ -40,8 +42,14 @@ import type {
   ClassifiedNewsItem,
   ConfigSettingsResponse,
   ConfigUpdateResponse,
+  CookieSessionActionResponse,
+  CookieSessionTestResponse,
+  CookieSessionUploadRequest,
+  CookieSessionsListResponse,
   CoreMemoryLayersResponse,
   CorrelationMatrixResponse,
+  CredentialEnvListResponse,
+  CredentialEnvMutationResponse,
   CrystallizedSkillsResponse,
   CustomBacktestAnalyticsResponse,
   CustomModelCreateRequest,
@@ -62,9 +70,15 @@ import type {
   ManualOrderSubmitResponse,
   MarketCandlesResponse,
   MarketStructureResponse,
+  McpClientMutationResponse,
+  McpClientServerUpsertRequest,
+  McpClientTestResponse,
+  McpClientsListResponse,
+  McpToolsResponse,
   MemorySearchResponse,
   ModelCatalogMutationResponse,
   ModelCatalogResponse,
+  ModelTestResponse,
   NewsFeedResponse,
   NewsFetchFullResponse,
   OrderLogItem,
@@ -485,4 +499,40 @@ export const api = {
     const qs = sp.toString();
     return apiGet<UnifiedSignalsResponse>(`/signals/unified${qs ? `?${qs}` : ''}`);
   },
+
+  // Workspace 6: Model Probe, Budget & Rate Limiters, MCP Clients, Masked Credential & Cookie Vault
+  testConfigModel: (modelId: string, timeoutSeconds = 15) =>
+    apiPost<ModelTestResponse>('/config/models/test', { model_id: modelId, timeout_seconds: timeoutSeconds }),
+  budgetAndLimits: () => apiGet<BudgetAndLimitsResponse>('/config/budget-and-limits'),
+  updateBudgetAndLimits: (payload: BudgetAndLimitsUpdateRequest) =>
+    apiPut<BudgetAndLimitsResponse>('/config/budget-and-limits', payload),
+  clearBudgetPause: (bucket?: 'trading' | 'general') =>
+    apiPost<{ status: string; message: string }>('/config/budget/clear-pause', bucket ? { bucket } : {}),
+  mcpTools: () => apiGet<McpToolsResponse>('/mcp/tools'),
+  mcpClients: () => apiGet<McpClientsListResponse>('/mcp/clients'),
+  upsertMcpClient: (payload: McpClientServerUpsertRequest) =>
+    apiPost<McpClientMutationResponse>('/mcp/clients', payload),
+  deleteMcpClient: (name: string) =>
+    apiDel<McpClientMutationResponse>(`/mcp/clients/${encodeURIComponent(name)}`),
+  testMcpClient: (name: string) =>
+    apiPost<McpClientTestResponse>(`/mcp/clients/${encodeURIComponent(name)}/test`, {}),
+  credentialEnvs: () => apiGet<CredentialEnvListResponse>('/credentials/env'),
+  updateCredentialEnvs: (entries: Record<string, string>) =>
+    apiPut<CredentialEnvMutationResponse>('/credentials/env', { entries }),
+  deleteCredentialEnv: (key: string) =>
+    apiDel<CredentialEnvMutationResponse>(`/credentials/env/${encodeURIComponent(key)}`),
+  cookieSessions: () => apiGet<CookieSessionsListResponse>('/credentials/sessions'),
+  uploadCookieSession: (payload: CookieSessionUploadRequest) =>
+    apiPost<CookieSessionActionResponse>('/credentials/sessions', payload),
+  deleteCookieSession: (name: string) =>
+    apiDel<CookieSessionActionResponse>(`/credentials/sessions/${encodeURIComponent(name)}`),
+  clearTwitterQuarantine: (name?: string) =>
+    apiPost<CookieSessionActionResponse>(
+      name
+        ? `/credentials/sessions/clear-quarantine?name=${encodeURIComponent(name)}`
+        : '/credentials/sessions/clear-quarantine',
+      {},
+    ),
+  testCookieSession: (name: string) =>
+    apiPost<CookieSessionTestResponse>(`/credentials/sessions/${encodeURIComponent(name)}/test`, {}),
 };
