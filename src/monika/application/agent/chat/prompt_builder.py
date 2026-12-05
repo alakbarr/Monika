@@ -723,6 +723,7 @@ class PromptBuilderComponent(_ChatAgentBase):
             open_paper_count=open_paper_count,
             pending_triggers=pending_trigger_count,
             risk_status=risk_status,
+            active_chat_models=self.settings,
             user_memory_notes=(),
         )
         trading_volatile = [blk for blk in (replied_block, recent_outbound_block, dynamic_snapshot) if blk]

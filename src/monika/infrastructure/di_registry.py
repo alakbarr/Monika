@@ -256,6 +256,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.adapters.graph_runtime_adapter",
         "InfrastructureGraphRuntimeAdapter",
     ),
+    "runtime_introspection_port": (
+        "monika.infrastructure.adapters.runtime_introspection_adapter",
+        "InfrastructureRuntimeIntrospectionAdapter",
+    ),
 }
 
 

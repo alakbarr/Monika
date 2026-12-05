@@ -96,6 +96,8 @@ CORE_META_TOOLS: FrozenSet[str] = frozenset(
         "get_latency_breakdown",
         "skills_list",
         "skill_view",
+        "inspect_monika_runtime",
+        "search_system_docs",
     }
 )
 

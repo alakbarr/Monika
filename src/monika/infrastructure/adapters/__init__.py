@@ -28,6 +28,7 @@ from monika.infrastructure.adapters.persistence_adapter import (
     SqlAlchemyPersistenceAdapter,
     SqlAlchemyUnitOfWorkFactory,
 )
+from monika.infrastructure.adapters.runtime_introspection_adapter import InfrastructureRuntimeIntrospectionAdapter
 from monika.infrastructure.adapters.sandbox_storage_adapter import InfrastructureSandboxStorageAdapter
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "InfrastructureOrderFlowAdapter",
     "InfrastructureOrderIdempotencyAdapter",
     "InfrastructureOrderRateThrottlerAdapter",
+    "InfrastructureRuntimeIntrospectionAdapter",
     "InfrastructureSandboxStorageAdapter",
     "SqlAlchemyCostTrackingAdapter",
     "SqlAlchemyDatabaseMaintenanceAdapter",

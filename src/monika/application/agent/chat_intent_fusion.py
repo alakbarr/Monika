@@ -47,6 +47,8 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     ),
     "trade_action": ("propose_action", "get_open_positions", "calculate_position_size", "get_risk_state"),
     "system_ops": (
+        "inspect_monika_runtime",
+        "search_system_docs",
         "get_system_health",
         "get_recent_system_messages",
         "list_operator_commands",
@@ -69,6 +71,8 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     "ui_config_control": (
         "update_config_parameter",
         "switch_agent_model",
+        "inspect_monika_runtime",
+        "search_system_docs",
         "list_operator_commands",
         "get_system_health",
         "run_system_doctor_check",
@@ -140,7 +144,14 @@ CAPABILITY_TOOLS: Dict[str, tuple[str, ...]] = {
         "close_positions_batch",
     ),
     "cap_sentiment_volatility": ("get_vix", "get_fear_greed_index", "get_retail_sentiment", "get_fxssi_sentiment"),
-    "cap_system_ops": ("get_system_health", "get_token_usage_and_costs", "get_recent_activity", "read_system_logs"),
+    "cap_system_ops": (
+        "inspect_monika_runtime",
+        "search_system_docs",
+        "get_system_health",
+        "get_token_usage_and_costs",
+        "get_recent_activity",
+        "read_system_logs",
+    ),
     "cap_raw_sql_admin": ("query_database_sql", "read_database_records", "inspect_database_schema"),
     "cap_quant_stats": (
         "get_paper_trading_performance",

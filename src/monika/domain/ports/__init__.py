@@ -142,6 +142,7 @@ from monika.domain.ports.repository import (
     TradeProposalRepositoryPort,
     UserPreferenceRepositoryPort,
 )
+from monika.domain.ports.runtime_introspection_port import RuntimeIntrospectionPort
 from monika.domain.ports.sandbox_port import ContainerSandboxPort, SandboxRuntimePort
 from monika.domain.ports.risk_ports import (
     ApprovalTransportProtocol,
@@ -346,6 +347,7 @@ __all__ = [
     "PersistencePort",
     "PredictionMarketSnapshot",
     "RateLimitVerdict",
+    "RuntimeIntrospectionPort",
     "SandboxAndStoragePort",
     "SettingsRuntimeOpsPort",
     "SpillArtifactRecord",

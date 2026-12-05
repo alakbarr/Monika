@@ -481,6 +481,8 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "API token costs/latencies, active skills, playbooks, calibration/edge telemetry, scratchpad, and codebase docs"
         ),
         tools=(
+            "inspect_monika_runtime",
+            "search_system_docs",
             "get_system_health",
             "run_system_doctor_check",
             "get_server_telemetry",
@@ -512,6 +514,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
         tools=(
             "update_config_parameter",
             "switch_agent_model",
+            "inspect_monika_runtime",
             "list_operator_commands",
             "get_system_health",
             "run_system_doctor_check",

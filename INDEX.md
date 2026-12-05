@@ -576,6 +576,18 @@
   - `migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]`: Applies schema migrations to in-memory settings dictionary.
   - `migrate_config(config: dict[str, Any]) -> tuple[dict[str, Any], bool]`: Evaluates config schema version and applies sequential migrations up to CURRENT_CONFIG_VERSION.
 
+#### `model_role_compatibility.py` - *Model-to-Role Compatibility Guard (Single Source of Truth in core.config).*
+- **Path**: [`src/monika/core/config/model_role_compatibility.py`](src/monika/core/config/model_role_compatibility.py)
+- **Classes**:
+  - `class ModelCompatibilityResult`: Typed outcome of validating a model assignment against a Monika task role.
+- **Top-Level Functions**:
+  - `load_static_capabilities_catalog() -> dict[str, dict[str, Any]]`: Read static model capability entries from ``capabilities_catalog.json`` without outer imports.
+  - `normalize_model_identifier(raw_model: str) -> tuple[str, str, str]`: Normalize provider prefixes/tags and return ``(raw_clean, canonical_id, inferred_provider)``.
+  - `determine_model_class(model_id: str, catalog_entry: Mapping[str, Any]) -> str`: Resolve explicit model class: ``decision`` | ``transcription`` | ``embedding`` | ``generation``.
+  - `resolve_semantic_target_roles(target: str) -> list[str]`: Resolve user-friendly target role aliases (e.g. ``modelmu``, ``agen fundamental``) to canonical roles.
+  - `resolve_effective_thinking(role_name: str) -> Optional[str]`: Determine valid thinking level via explicit arg -> role inheritance -> catalog default -> safe tier.
+  - `validate_model_role_compatibility(model_id: str, role_name: str) -> ModelCompatibilityResult`: Enforce fail-closed model-to-role compatibility rules across tools and HTTP endpoints.
+
 #### `operator_commands.py` - *Canonical Single Source of Truth for Monika operator commands across Telegram*
 - **Path**: [`src/monika/core/config/operator_commands.py`](src/monika/core/config/operator_commands.py)
 - **Classes**:
@@ -6611,7 +6623,7 @@
 - **Top-Level Functions**:
   - `is_interactive_chat_role(task_role: Optional[str]) -> bool`: Return True for operator-facing interactive chat roles across all surfaces.
   - `build_interactive_chat_role_directive() -> str`: Construct the cache-invariant static role directive for interactive chat turns.
-  - `build_concise_runtime_snapshot() -> str`: Build a compact runtime header that preserves focus on the user's actual request.
+  - `build_concise_runtime_snapshot() -> str`: Build a compact runtime header (<=250 tok) preserving focus on the user's request.
   - `sanitize_volatile_excerpt(raw_text: str) -> str`: Redact secrets and scan untrusted/outbound context before Block-3 volatile injection.
   - `build_replied_message_block(replied_message_text: Optional[str]) -> str`: Wrap an operator reply-to excerpt inside delimited volatile XML tags.
   - `async build_recent_outbound_block(user_id: Any, is_admin: bool) -> str`: Fetch recent delivered Telegram outbound messages strictly scoped by caller RBAC.
@@ -9440,7 +9452,7 @@
   - `match_unicode_normalized(content: str, target: str) -> Optional[Tuple[int, int]]`
   - `match_block_anchor(c_lines: List[str], t_lines: List[str]) -> Optional[Tuple[int, int]]`
   - `match_context_aware(c_lines: List[str], t_lines: List[str], threshold: float) -> Optional[Tuple[int, int]]`
-  - `engine_read_file(engine: Any, path: str, offset: int, ...) -> Tuple[bool, str]`: Reads file content with 1-indexed line numbers and records read timestamp.
+  - `engine_read_file(engine: Any, path: str, offset: int, ...) -> Tuple[bool, str]`: Reads file content with 1-indexed line numbers, max_chars ceiling, and read-hash tracking.
   - `engine_write_file(engine: Any, path: str, content: str, ...) -> Tuple[bool, str]`: Safely writes full file content under stale-overwrite and large-file wipeout protection.
   - `engine_patch_file(engine: Any, path: str, old_string: str, ...) -> Tuple[bool, str]`: Applies a targeted find-and-replace using 9-stage fuzzy matching.
   - `resolve_op_path(raw_path: Optional[str], workspace_root: Optional[str]) -> str`: Resolve patch operation path against workspace_root when relative, falling back to CWD.
@@ -9536,7 +9548,7 @@
     - `find_match(content: str, target: str) -> Tuple[Optional[Tuple[int, int]], str]` - *Attempts to find target in content across 9 stages.*
   - `class FilePatchEngine`: High-level facade orchestrating safe file reading, 9-stage fuzzy patching,
     - `__init__()`
-    - `read_file(path: str, offset: int, limit: int) -> Tuple[bool, str]`
+    - `read_file(path: str, offset: int, limit: int, ...) -> Tuple[bool, str]`
     - `write_file(path: str, content: str, allow_overwrite: bool) -> Tuple[bool, str]`
     - `patch_file(path: str, old_string: str, new_string: str, ...) -> Tuple[bool, str]`
     - `apply_multi_patch(patch_text: str, dry_run: bool, workspace_root: Optional[str]) -> Tuple[bool, str, List[Dict[str, Any]]]`
@@ -10476,6 +10488,15 @@
   - `async handle_resume_mission(args: dict[str, object], session: object) -> dict[str, object]`: Resume a paused or interrupted mission.
   - `async handle_extend_mission_budget(args: dict[str, object], session: object) -> dict[str, object]`: Extend budget ceilings for an autonomous mission.
   - `async handle_cancel_mission(args: dict[str, object], session: object) -> dict[str, object]`: Cancel an autonomous mission.
+
+#### `model_config_tools.py` - *HITL-Gated Model Switching Tool Handler (`switch_agent_model`).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/model_config_tools.py`](src/monika/application/analysis/tools/handlers/model_config_tools.py)
+- **Classes**:
+  - `class SwitchAgentModelHandler(ToolHandler)`: Handler wrapper for HITL-gated switch_agent_model tool.
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_switch_agent_model(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Safely switch LLM model for target task role(s) with fail-closed compatibility guard.
+  - `async execute_validated_config_update(args: dict) -> dict`: Validate, canonicalize, persist, hot-reload, and broadcast a config parameter update.
 
 #### `mt5_trader_toolkit.py` - *Tool handlers for the 5-tool MT5-native Trader Completeness Toolkit.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/mt5_trader_toolkit.py`](src/monika/application/analysis/tools/handlers/mt5_trader_toolkit.py)

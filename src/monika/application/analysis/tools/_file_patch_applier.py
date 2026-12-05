@@ -126,8 +126,14 @@ class SyntaxLinter:
         return None
 
 
-def engine_read_file(engine: Any, path: str, offset: int = 1, limit: int = 2000) -> Tuple[bool, str]:
-    """Reads file content with 1-indexed line numbers and records read timestamp."""
+def engine_read_file(
+    engine: Any,
+    path: str,
+    offset: int = 1,
+    limit: int = 2000,
+    max_chars: int = 12000,
+) -> Tuple[bool, str]:
+    """Reads file content with 1-indexed line numbers, max_chars ceiling, and read-hash tracking."""
     import monika.application.analysis.tools.file_patch_engine as _fpe
 
     try:
@@ -152,9 +158,28 @@ def engine_read_file(engine: Any, path: str, offset: int = 1, limit: int = 2000)
         end = min(len(lines), start + limit)
         selected_lines = lines[start:end]
 
-        numbered = [f"{i + 1:6d}: {line}" for i, line in enumerate(selected_lines, start=start)]
         header = f"[Viewing '{path}' - lines {start + 1} to {end} of {len(lines)}]\n"
-        return True, header + "".join(numbered)
+        eff_max_chars = max(200, int(max_chars)) if max_chars else 12000
+        parts: List[str] = [header]
+        total_len = len(header)
+        last_included_line = start
+        truncated = False
+        for i, line in enumerate(selected_lines, start=start):
+            formatted = f"{i + 1:6d}: {line}"
+            if total_len + len(formatted) > eff_max_chars and last_included_line > start:
+                truncated = True
+                break
+            parts.append(formatted)
+            total_len += len(formatted)
+            last_included_line = i + 1
+
+        if truncated:
+            parts.append(
+                f"\n... [TRUNCATED at {eff_max_chars} chars (line {last_included_line} of {len(lines)}). "
+                f"Use search_system_docs / search_files or read_file(path=..., offset={last_included_line + 1}, limit=...) "
+                "to inspect further.]"
+            )
+        return True, "".join(parts)
     except Exception as exc:
         return False, f"Error reading file '{path}': {exc}"
 

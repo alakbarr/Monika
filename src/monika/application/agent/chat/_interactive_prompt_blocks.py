@@ -22,11 +22,13 @@ _logger = logging.getLogger(__name__)
 MONIKA_SELF_HELP_GUIDANCE: str = (
     "## Platform Self-Awareness & Verification Protocol\n"
     "When the operator asks about Monika's own capabilities, tools, architecture, RiskGate, "
-    "memory, surfaces (Telegram, CLI, Dashboard, Gateway, Cron), settings, or troubleshooting:\n"
+    "memory, surfaces (Telegram, CLI, Dashboard, Gateway, Cron), settings, live status, or troubleshooting:\n"
     "- NEVER answer 'Monika cannot do that' or guess internal details from memory.\n"
-    "- Load `skill_view('monika-platform-guide')` or verify directly via `search_tools`, "
-    "`read_file('PRD.md')`, `read_file('STRUCTURE.md')`, `read_file('config/settings.example.yaml')`, "
-    "`get_system_health`, or `get_mt5_broker_logs` before answering."
+    "- Use `inspect_monika_runtime` (section='summary'|'config'|'models'|'health'|'traces'|'plugins'|'mcp'|'skills'|'missions'|'surfaces') "
+    "to verify live runtime state, active models/quotas, error spans, plugins, and Dashboard panels.\n"
+    "- Use `search_system_docs` first to locate exact sections in `PRD.md`, `STRUCTURE.md`, `INDEX.md`, OpenAPI, or UI panels, "
+    "then call targeted `read_file(path, offset, limit)` instead of reading giant documentation files whole.\n"
+    "- You may also load `skill_view('monika-platform-guide')`, `search_tools`, `get_system_health`, or `get_mt5_broker_logs` before answering."
 )
 
 AUTONOMOUS_MISSION_DIRECTIVE: str = (
@@ -142,18 +144,37 @@ def build_concise_runtime_snapshot(
     open_paper_count: int = 0,
     pending_triggers: int = 0,
     risk_status: Optional[str] = None,
+    active_chat_models: Optional[str | Dict[str, Any]] = None,
+    capabilities_summary: Optional[str] = None,
     user_memory_notes: Sequence[str] = (),
 ) -> str:
-    """Build a compact runtime header that preserves focus on the user's actual request."""
+    """Build a compact runtime header (<=250 tok) preserving focus on the user's request."""
     now_dt = datetime.now(timezone.utc)
     quantized_minute = (now_dt.minute // 10) * 10
     now_str = now_dt.replace(minute=quantized_minute, second=0, microsecond=0).strftime("%Y-%m-%d %H:%M UTC")
     mode_label = "PAPER" if paper_enabled else "LIVE"
     risk_part = f" | Risk: {risk_status}" if risk_status else ""
+    tier_str: Optional[str] = active_chat_models if isinstance(active_chat_models, str) else None
+    if isinstance(active_chat_models, dict):
+        task_roles_cfg = (active_chat_models.get("llm") or {}).get("task_roles") or {}
+        tier_str = ", ".join(
+            f"{lbl}={str((task_roles_cfg.get(rk) or {}).get('primary') or 'default')}"
+            for lbl, rk in (("fast", "chat_fast"), ("med", "chat_medium"), ("deep", "chat_deep"))
+        )
+        risk_cfg = (active_chat_models.get("trading") or {}).get("risk") or active_chat_models.get("risk") or {}
+        rpt_val = risk_cfg.get("risk_percent_per_trade", 1.0)
+        dd_val = risk_cfg.get("max_daily_drawdown_percent", 4.0)
+        if not capabilities_summary:
+            capabilities_summary = (
+                f"risk={rpt_val}%/trade, max_dd={dd_val}%, tools=search_system_docs+inspect_monika_runtime+execute_code"
+            )
+    tier_part = f"\nChat Models: {tier_str}" if tier_str else ""
+    caps_part = f"\nRuntime Primitives: {capabilities_summary}" if capabilities_summary else ""
     header = (
         f"[Runtime {now_str} | Mode: {mode_label}{risk_part} | "
         f"Open Live: {open_live_count}, Open Paper: {open_paper_count}, Pending Triggers: {pending_triggers} — "
-        "call get_portfolio_state / get_open_positions when portfolio context is relevant]"
+        "call inspect_monika_runtime / get_portfolio_state / get_open_positions for live ground truth]"
+        f"{tier_part}{caps_part}"
     )
     if not user_memory_notes:
         return header

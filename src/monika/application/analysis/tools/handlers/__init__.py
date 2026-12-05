@@ -29,6 +29,7 @@ from monika.application.analysis.tools.handlers import (
     pattern_similarity_tools,
     phase_transition,
     position_mgmt,
+    runtime_introspection_tools,
     scratchpad,
     sentiment_data,
     sentiment_tools,
@@ -72,5 +73,6 @@ __all__ = [
     "mission_tools",
     "model_config_tools",
     "mt5_trader_toolkit",
+    "runtime_introspection_tools",
     "strategy_lab_tools",
 ]

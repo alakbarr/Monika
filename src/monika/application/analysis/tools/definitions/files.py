@@ -21,6 +21,11 @@ READ_FILE = _tool(
         "path": {"type": "string", "description": "Path to the file (relative to workspace or absolute)."},
         "offset": {"type": "integer", "description": "1-indexed line to start reading from.", "default": 1},
         "limit": {"type": "integer", "description": "Maximum number of lines to return.", "default": 2000},
+        "max_chars": {
+            "type": "integer",
+            "description": "Maximum characters before safe paginated truncation.",
+            "default": 12000,
+        },
     },
     required=["path"],
 )

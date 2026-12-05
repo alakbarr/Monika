@@ -493,8 +493,8 @@ class FilePatchEngine:
     def __init__(self):
         self.guard = StaleOverwriteGuard()
 
-    def read_file(self, path: str, offset: int = 1, limit: int = 2000) -> Tuple[bool, str]:
-        return engine_read_file(self, path, offset=offset, limit=limit)
+    def read_file(self, path: str, offset: int = 1, limit: int = 2000, max_chars: int = 12000) -> Tuple[bool, str]:
+        return engine_read_file(self, path, offset=offset, limit=limit, max_chars=max_chars)
 
     def write_file(self, path: str, content: str, allow_overwrite: bool = False) -> Tuple[bool, str]:
         return engine_write_file(self, path, content, allow_overwrite=allow_overwrite)

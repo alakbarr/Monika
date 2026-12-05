@@ -59,6 +59,12 @@ class ReadFileInput(BaseModel):
     path: str = Field(..., description="Path to the file to read (relative to workspace or absolute).")
     offset: int = Field(1, ge=1, description="1-indexed line number to start reading from (default 1).")
     limit: int = Field(2000, ge=1, le=10000, description="Maximum number of lines to return (default 2000).")
+    max_chars: int = Field(
+        12000,
+        ge=200,
+        le=100000,
+        description="Maximum character budget before paginated truncation (default 12000).",
+    )
 
 
 class WriteFileInput(BaseModel):
@@ -102,6 +108,7 @@ async def handle_read_file(
         path=target_path,
         offset=params.offset,
         limit=params.limit,
+        max_chars=params.max_chars,
     )
     return result
 

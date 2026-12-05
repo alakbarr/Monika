@@ -454,6 +454,7 @@ Monika/
 │       │   │   │   │   ├── market_data.py
 │       │   │   │   │   ├── market_data_tools.py
 │       │   │   │   │   ├── mission_tools.py
+│       │   │   │   │   ├── model_config_tools.py
 │       │   │   │   │   ├── mt5_trader_toolkit.py
 │       │   │   │   │   ├── news_tools.py
 │       │   │   │   │   ├── pattern_similarity_tools.py
@@ -993,6 +994,7 @@ Monika/
 │       │   │   ├── hot_reload.py
 │       │   │   ├── key_validator.py
 │       │   │   ├── migrations.py
+│       │   │   ├── model_role_compatibility.py
 │       │   │   ├── operator_commands.py
 │       │   │   ├── profile_applicator.py
 │       │   │   ├── protocols.py
@@ -3554,6 +3556,7 @@ Monika/
 │   │   │   │   ├── test_mission_contracts_and_profile_specs.py
 │   │   │   │   ├── test_modular_config.py
 │   │   │   │   ├── test_operator_commands_ssot.py
+│   │   │   │   ├── test_p2a_config_and_model_guard.py
 │   │   │   │   ├── test_role_wall_clock_and_budgets.py
 │   │   │   │   ├── test_settings.py
 │   │   │   │   ├── test_settings_llm.py
@@ -4363,4 +4366,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3880
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3883

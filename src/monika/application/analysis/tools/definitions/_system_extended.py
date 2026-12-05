@@ -202,6 +202,39 @@ UPDATE_CONFIG_PARAMETER_TOOL = _tool(
 )
 
 
+INSPECT_MONIKA_RUNTIME_TOOL = _tool(
+    name="inspect_monika_runtime",
+    description=(
+        "Read-only live introspection into Monika's runtime state: secret-redacted config + RiskConfig bounds, "
+        "active LLM models/roles/quotas/cooldowns, system health, error/slow trace spans, plugins, MCP clients, "
+        "skills, missions, and operator surfaces (Dashboard panels, WS, Telegram, CLI)."
+    ),
+    properties={
+        "section": {
+            "type": "string",
+            "enum": [
+                "summary",
+                "config",
+                "models",
+                "health",
+                "traces",
+                "plugins",
+                "mcp",
+                "skills",
+                "missions",
+                "surfaces",
+            ],
+            "description": "Target runtime slice to inspect (default: 'summary').",
+        },
+        "query": {
+            "type": "string",
+            "description": "Optional substring filter within the selected section (e.g. 'risk', 'gemini', 'error').",
+        },
+    },
+    required=[],
+)
+
+
 SWITCH_AGENT_MODEL_TOOL = _tool(
     name="switch_agent_model",
     description=(
@@ -592,6 +625,7 @@ __all__ = [
     "GET_MT5_ORDER_HISTORY_TOOL",
     "GET_MT5_TERMINAL_INFO_TOOL",
     "GET_SERVER_TELEMETRY",
+    "INSPECT_MONIKA_RUNTIME_TOOL",
     "LIST_SAVED_SCRIPTS",
     "OPTIMIZE_STRATEGY_PARAMETERS_TOOL",
     "QUERY_DATABASE_SQL",
