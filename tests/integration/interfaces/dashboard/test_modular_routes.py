@@ -34,6 +34,7 @@ from monika.interfaces.dashboard.routes import (
     mcp_clients_router,
     mcp_router,
     memory_router,
+    missions_router,
     observability_router,
     plugins_router,
     set_dashboard_dependencies,
@@ -48,8 +49,9 @@ from monika.interfaces.dashboard.routes.system import _parse_iso_datetime, get_h
 
 
 def test_modular_routers_exported_and_mounted():
-    """Verify all 21 routers are properly populated and included in all_routers."""
-    assert len(all_routers) == 21
+    """Verify all 22 routers are properly populated and included in all_routers."""
+    assert len(all_routers) == 22
+    assert missions_router in all_routers
     assert system_router in all_routers
     assert tokens_router in all_routers
     assert config_router in all_routers
