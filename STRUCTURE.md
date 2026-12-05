@@ -473,6 +473,7 @@ Monika/
 │       │   │   │   │   ├── system_info.py
 │       │   │   │   │   ├── timesfm.py
 │       │   │   │   │   ├── trading_tools.py
+│       │   │   │   │   ├── ui_control_tools.py
 │       │   │   │   │   └── verified_snapshot.py
 │       │   │   │   ├── kernel/
 │       │   │   │   │   ├── __init__.py
@@ -1625,6 +1626,7 @@ Monika/
 │       │   │   ├── tool_submission_store_port.py
 │       │   │   ├── tool_trade_intel_runtime_port.py
 │       │   │   ├── tool_trade_intel_store_port.py
+│       │   │   ├── ui_bridge_port.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
@@ -2308,7 +2310,8 @@ Monika/
 │       │   │   ├── api.py
 │       │   │   ├── api_gateway_adapter.py
 │       │   │   ├── middleware.py
-│       │   │   └── rbac.py
+│       │   │   ├── rbac.py
+│       │   │   └── ui_bridge_adapter.py
 │       │   ├── gateway/
 │       │   │   ├── __init__.py
 │       │   │   ├── acp_server.py
@@ -2654,7 +2657,8 @@ Monika/
 │   │   │   │   ├── chartConfigStoreHelpers.test.ts
 │   │   │   │   └── dashboardStore.test.ts
 │   │   │   ├── chartConfigStoreHelpers.ts
-│   │   │   └── dashboardStore.ts
+│   │   │   ├── dashboardStore.ts
+│   │   │   └── uiBridgeCommands.ts
 │   │   ├── test/
 │   │   │   └── setup.ts
 │   │   ├── theme/
@@ -4087,6 +4091,7 @@ Monika/
 │   │   │   │   ├── test_fase2b_routes.py
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
 │   │   │   │   ├── test_missions_and_custom_profiles_api.py
+│   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
@@ -4378,4 +4383,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3895
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3900

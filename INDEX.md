@@ -5861,6 +5861,14 @@
     - `async execute_readonly_sql() -> dict[str, object]` - *Execute a validated read-only SQL statement and serialize masked result rows.*
     - `async create_database_backup() -> dict[str, object]` - *Trigger an on-demand database backup and return its raw outcome payload.*
 
+#### `ui_bridge_port.py` - *Pure Domain Port for structured AI-to-Dashboard UI control (`ui_bridge`).*
+- **Path**: [`src/monika/domain/ports/ui_bridge_port.py`](src/monika/domain/ports/ui_bridge_port.py)
+- **Classes**:
+  - `class UiBridgeCommandResult`: Typed outcome of a structured UI control command or preference query.
+  - `class UiBridgePort(Protocol)`: Domain gateway port dispatching validated UI commands with headless persistence.
+    - `async execute_command() -> UiBridgeCommandResult` - *Execute an allowlisted UI command against connected dashboard clients or persisted state.*
+    - `async get_current_preferences() -> dict[str, object]` - *Return currently active/persisted dashboard UI preferences.*
+
 #### `unit_of_work.py` - *Domain Unit of Work Port.*
 - **Path**: [`src/monika/domain/ports/unit_of_work.py`](src/monika/domain/ports/unit_of_work.py)
 - **Classes**:
@@ -10795,6 +10803,14 @@
   - `async handle_calculate_confluence(args: dict) -> dict`
   - `async handle_get_slippage_summary(args: dict) -> dict`
   - `register_trading_tools()`
+
+#### `ui_control_tools.py` - *Structured AI-to-Dashboard UI Bridge Tool (`ui_bridge`).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/ui_control_tools.py`](src/monika/application/analysis/tools/handlers/ui_control_tools.py)
+- **Classes**:
+  - `class UiBridgeInput(BaseModel)`: Structured schema for safe Dashboard UI navigation, theme, and chart controls.
+- **Top-Level Functions**:
+  - `async invoke_ui_bridge(params: UiBridgeInput, port_override: Optional[UiBridgePort]) -> Dict[str, Any]`: Dispatch a validated UI bridge command via the registered UiBridgePort.
+  - `async handle_ui_bridge(params: UiBridgeInput, context: Optional[Any]) -> str`: Control Dashboard UI theme, tab navigation, chart timeframe/indicators, or read UI state.
 
 #### `verified_snapshot.py`
 - **Path**: [`src/monika/application/analysis/tools/handlers/verified_snapshot.py`](src/monika/application/analysis/tools/handlers/verified_snapshot.py)
@@ -20378,6 +20394,17 @@
 - **Top-Level Functions**:
   - `require_role(minimum: Role)`: Decorator for FastAPI endpoint handlers.
   - `require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]`: FastAPI router-level dependency enforcing minimum RBAC role.
+
+#### `ui_bridge_adapter.py` - *Structured AI-to-Dashboard UI Bridge with WS Real-Time Relay & Atomic Persistence.*
+- **Path**: [`src/monika/interfaces/dashboard/ui_bridge_adapter.py`](src/monika/interfaces/dashboard/ui_bridge_adapter.py)
+- **Classes**:
+  - `class InterfacesUiBridgeAdapter(UiBridgePort)`: Bridges domain UI commands to live `/ws/agent-chat` clients and atomic persistence.
+    - `__init__(settings_path_resolver: Optional[Callable[[], str | Path]]) -> None`
+    - `async get_current_preferences() -> dict[str, object]`
+    - `async execute_command() -> UiBridgeCommandResult`
+- **Top-Level Functions**:
+  - `load_persisted_ui_preferences(settings_path: Optional[Path]) -> dict[str, Any]`: Load validated `ui_preferences` section from settings YAML with safe defaults.
+  - `async save_persisted_ui_preferences(updates: Mapping[str, Any], settings_path: Optional[Path]) -> dict[str, Any]`: Atomically merge and persist validated `ui_preferences` to settings YAML.
 
 ### Folder: `src/monika/interfaces/dashboard/routes` <a id="folder-srcmonikainterfacesdashboardroutes"></a>
 
