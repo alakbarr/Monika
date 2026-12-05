@@ -51,6 +51,23 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     ),
     "raw_database_sql": ("query_database_sql", "read_database_records", "inspect_database_schema"),
     "coding_workspace": ("read_file", "search_files", "terminal"),
+    "autonomous_mission": (
+        "start_autonomous_mission",
+        "get_autonomous_mission_status",
+        "control_autonomous_mission",
+    ),
+    "strategy_lab": (
+        "run_strategy_backtest",
+        "run_custom_strategy_backtest",
+        "evaluate_strategy_portfolio",
+        "audit_candidate_on_sealed_holdout",
+    ),
+    "mt5_toolkit": (
+        "audit_mt5_execution_quality",
+        "run_behavioral_discipline_audit",
+        "evaluate_prop_firm_readiness",
+        "scan_watchlist_setups",
+    ),
     "general_chat": (),
 }
 
@@ -109,6 +126,9 @@ CAPABILITY_TOOLS: Dict[str, tuple[str, ...]] = {
         "get_edge_tracker_status",
         "get_calibration_status",
     ),
+    "cap_autonomous_missions": ChatToolPolicy.PACK_MISSIONS,
+    "cap_strategy_lab": ChatToolPolicy.PACK_STRATEGY_LAB,
+    "cap_mt5_toolkit": ChatToolPolicy.PACK_MT5_TOOLKIT,
 }
 
 TRADING_SEMANTIC_BLOCKLIST: frozenset[str] = frozenset(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | frozenset(
@@ -142,6 +162,74 @@ def strip_internal_routing_wrappers(message: str) -> str:
     cleaned = re.sub(r"<recent_system_outbound[^>]*>[\s\S]*?</recent_system_outbound>\s*", "", cleaned)
     cleaned = re.sub(r"<replied_message_context[^>]*>[\s\S]*?</replied_message_context>\s*", "", cleaned)
     return cleaned.strip()
+
+
+def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
+    """Extract high-priority anchors for Autonomous Missions, Strategy Lab, and MT5 Toolkit."""
+    anchors: List[str] = []
+    if ChatToolPolicy.MISSION_CONTROL_PATTERNS.search(q_clean):
+        anchors.extend(["control_autonomous_mission", "get_autonomous_mission_status"])
+    if ChatToolPolicy.MISSION_STATUS_PATTERNS.search(q_clean):
+        anchors.extend(["get_autonomous_mission_status", "control_autonomous_mission"])
+    if ChatToolPolicy.MISSION_START_PATTERNS.search(q_clean):
+        anchors.extend(["start_autonomous_mission", "get_autonomous_mission_status"])
+    if ChatToolPolicy.ROLLBACK_PROFILE_PATTERNS.search(q_clean):
+        anchors.extend(["rollback_strategy_profile", "list_strategy_profiles"])
+    if ChatToolPolicy.STOP_ORDER_PATTERNS.search(q_clean):
+        if re.search(r"\b(?:batalkan|cancel)\b", q_clean, re.I):
+            anchors.extend(["cancel_pending_order", "place_pending_order", "propose_action"])
+        else:
+            anchors.extend(["place_pending_order", "cancel_pending_order", "propose_action"])
+    if ChatToolPolicy.ALERT_WATCH_PATTERNS.search(q_clean):
+        if re.search(r"\b(?:rsi|ema|macd|stochastic|atr|indikator|indicator)\b", q_clean, re.I):
+            anchors.extend(["create_indicator_alert", "create_price_alert", "propose_action"])
+        else:
+            anchors.extend(["create_price_alert", "create_indicator_alert", "propose_action"])
+    if ChatToolPolicy.QUARANTINE_PATTERNS.search(q_clean):
+        anchors.extend(["quarantine_symbol", "get_risk_state"])
+    if ChatToolPolicy.MT5_EXEC_AUDIT_PATTERNS.search(q_clean):
+        anchors.extend(["audit_mt5_execution_quality", "get_trade_history"])
+    if ChatToolPolicy.MT5_DISCIPLINE_PATTERNS.search(q_clean):
+        anchors.extend(["run_behavioral_discipline_audit", "get_trade_history"])
+    if ChatToolPolicy.MT5_PROP_FIRM_PATTERNS.search(q_clean):
+        anchors.extend(["evaluate_prop_firm_readiness", "get_risk_state"])
+    if ChatToolPolicy.MT5_WATCHLIST_SCAN_PATTERNS.search(q_clean):
+        anchors.extend(["scan_watchlist_setups", "trigger_market_scan"])
+    if ChatToolPolicy.MT5_PRE_NEWS_SHIELD_PATTERNS.search(q_clean):
+        anchors.extend(["arm_pre_news_shield", "get_economic_calendar"])
+    if ChatToolPolicy.STRATEGY_LAB_PATTERNS.search(q_clean):
+        if re.search(r"\b(?:sealed\s+holdout|holdout)\b", q_clean, re.I):
+            anchors.append("audit_candidate_on_sealed_holdout")
+        if re.search(r"\bwalk[- ]?forward\b", q_clean, re.I):
+            anchors.append("run_walk_forward_validation")
+        if re.search(r"\b(?:portfolio|portofolio)\b", q_clean, re.I):
+            anchors.append("evaluate_strategy_portfolio")
+        if re.search(r"\b(?:custom|kustom|buat\s+strategi|simpan\s+strategi)\b", q_clean, re.I):
+            anchors.extend(
+                ["create_or_update_custom_strategy", "run_custom_strategy_backtest", "list_custom_strategies"]
+            )
+        if re.search(r"\b(?:indicator|indikator)\b", q_clean, re.I):
+            anchors.append("list_strategy_indicators")
+        if re.search(r"\b(?:profile|profil)\b", q_clean, re.I):
+            anchors.append("list_strategy_profiles")
+        if re.search(r"\b(?:sync|coverage|cakupan|data\s+historis)\b", q_clean, re.I):
+            anchors.extend(["inspect_historical_data_coverage", "sync_historical_data_for_backtest"])
+        if not any(
+            t in anchors
+            for t in (
+                "audit_candidate_on_sealed_holdout",
+                "run_walk_forward_validation",
+                "evaluate_strategy_portfolio",
+                "create_or_update_custom_strategy",
+                "list_strategy_indicators",
+                "list_strategy_profiles",
+                "inspect_historical_data_coverage",
+            )
+        ):
+            anchors.extend(["run_strategy_backtest", "list_custom_strategies"])
+    if ChatToolPolicy.QUOTE_PRICE_PATTERNS.search(q_clean):
+        anchors.append("get_market_quote")
+    return anchors
 
 
 def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
@@ -419,6 +507,10 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
 
     if power_b:
         buckets.insert(0, power_b)
+
+    mission_mt5_b = _extract_mission_strategy_mt5_anchors(q_clean)
+    if mission_mt5_b:
+        buckets.insert(0, mission_mt5_b)
 
     if ChatToolPolicy.DATABASE_PATTERNS.search(q_clean):
         _push(["query_database_sql", "read_database_records", "inspect_database_schema"])

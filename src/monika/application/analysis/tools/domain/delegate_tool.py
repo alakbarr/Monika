@@ -40,6 +40,24 @@ logger = logging.getLogger("TradingAgent.Tools.Delegate")
 MAX_TRACKED_SUBAGENTS = 128
 _ACTIVE_SUBAGENTS: OrderedDict[str, Dict[str, Any]] = OrderedDict()
 
+SANDBOXED_QUANT_SUBAGENT_TOOLS: frozenset[str] = frozenset(
+    {
+        "run_strategy_backtest",
+        "run_custom_strategy_backtest",
+        "evaluate_strategy_portfolio",
+        "run_walk_forward_validation",
+        "run_monte_carlo_simulation",
+        "list_custom_strategies",
+        "list_strategy_profiles",
+        "list_strategy_indicators",
+        "inspect_historical_data_coverage",
+        "audit_mt5_execution_quality",
+        "run_behavioral_discipline_audit",
+        "evaluate_prop_firm_readiness",
+        "scan_watchlist_setups",
+    }
+)
+
 
 def _prune_active_subagents() -> None:
     """Enforce bounded registry of active/recent subagent tasks."""
@@ -360,6 +378,7 @@ async def handle_delegate_task(
             is_mutating_mcp_tool,
         )
 
+        is_quant_research_role = str(params.role or "").strip().lower() in ("strategy_research", "quant_research")
         raw_scoped: list[Dict[str, Any]] = []
         seen_tool_names: set[str] = set()
         for ts_name in toolset_names:
@@ -369,16 +388,21 @@ async def handle_delegate_task(
                     continue
                 if is_broker_write_tool(t_name):
                     continue
+                if is_quant_research_role and t_name == "audit_candidate_on_sealed_holdout":
+                    continue
                 if current_depth + 1 >= coordinator.max_depth and t_name == "delegate_task":
                     continue
-                if is_chat_parent and (
-                    t_name in FILE_WRITE_TOOLS
-                    or t_name in MUTATING_ACTIONS_MAP
-                    or t_name in HITL_TOOL_EXECUTION_ALLOWLIST
-                    or t_name in ("terminal", "computer_use", "execute_code", "execute_analysis_code")
-                    or is_mutating_mcp_tool(t_name)
-                ):
-                    continue
+                if is_chat_parent:
+                    if is_quant_research_role and t_name in SANDBOXED_QUANT_SUBAGENT_TOOLS:
+                        pass
+                    elif (
+                        t_name in FILE_WRITE_TOOLS
+                        or t_name in MUTATING_ACTIONS_MAP
+                        or t_name in HITL_TOOL_EXECUTION_ALLOWLIST
+                        or t_name in ("terminal", "computer_use", "execute_code", "execute_analysis_code")
+                        or is_mutating_mcp_tool(t_name)
+                    ):
+                        continue
                 seen_tool_names.add(t_name)
                 raw_scoped.append(t)
         scoped_tools = raw_scoped

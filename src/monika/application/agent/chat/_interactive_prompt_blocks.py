@@ -29,6 +29,15 @@ MONIKA_SELF_HELP_GUIDANCE: str = (
     "`get_system_health`, or `get_mt5_broker_logs` before answering."
 )
 
+AUTONOMOUS_MISSION_DIRECTIVE: str = (
+    "## Long-Horizon Autonomous Missions\n"
+    "When the operator requests iterative, long-horizon, or multi-step goals (e.g. "
+    "'jangan berhenti sampai ketemu', 'iterasi riset & backtest', 'audit menyeluruh + DOCX/Excel', "
+    "'riset mendalam'), launch `start_autonomous_mission` instead of trying to finish inside a "
+    "single 20-turn sync chat turn. Keep chat responsive and enforce strict OOS anti-overfit rigor "
+    "(walk-forward, DSR/PBO, and sealed holdout discipline)."
+)
+
 
 def is_interactive_chat_role(task_role: Optional[str]) -> bool:
     """Return True for operator-facing interactive chat roles across all surfaces."""
@@ -85,6 +94,8 @@ def build_interactive_chat_role_directive(
         "defending prior assumptions.",
         "",
         MONIKA_SELF_HELP_GUIDANCE,
+        "",
+        AUTONOMOUS_MISSION_DIRECTIVE,
         "",
         "## Asset Analysis SOP (Tool-Grounded)",
         "When asked for market outlook, prediction, or setup on an instrument:",

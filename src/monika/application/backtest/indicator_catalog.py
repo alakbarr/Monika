@@ -336,6 +336,38 @@ INDICATOR_CATALOG: tuple[IndicatorSpec, ...] = (
         "smc_bearish_choch",
         "Confirmed bearish Change of Character within last 5 bars",
     ),
+    IndicatorSpec(
+        "htf_ema_50",
+        "Higher-Timeframe EMA (50)",
+        "Higher-Timeframe Context",
+        {},
+        "htf_ema_50",
+        "Strictly causal higher-timeframe 50-period EMA",
+    ),
+    IndicatorSpec(
+        "htf_ema_200",
+        "Higher-Timeframe EMA (200)",
+        "Higher-Timeframe Context",
+        {},
+        "htf_ema_200",
+        "Strictly causal higher-timeframe 200-period EMA",
+    ),
+    IndicatorSpec(
+        "htf_adx_14",
+        "Higher-Timeframe ADX (14)",
+        "Higher-Timeframe Context",
+        {},
+        "htf_adx_14",
+        "Strictly causal higher-timeframe 14-period ADX",
+    ),
+    IndicatorSpec(
+        "htf_atr_14",
+        "Higher-Timeframe ATR (14)",
+        "Higher-Timeframe Context",
+        {},
+        "htf_atr_14",
+        "Strictly causal higher-timeframe 14-period ATR",
+    ),
 )
 
 CATALOG_BY_ID: dict[str, IndicatorSpec] = {spec.id: spec for spec in INDICATOR_CATALOG}
@@ -392,7 +424,7 @@ def resolve_indicator_series_key(indicator_id: str, params: Mapping[str, Any] | 
         win = int(p.get("window", 20))
         mult = round(float(p.get("multiplier", 2.0)), 1)
         return f"{ind}_{win}_{mult}"
-    if ind in ("ichimoku_tenkan", "ichimoku_kijun"):
+    if ind in ("ichimoku_tenkan", "ichimoku_kijun", "htf_ema_50", "htf_ema_200", "htf_adx_14", "htf_atr_14"):
         return ind
     raise ValueError(f"Unsupported indicator '{indicator_id}'")
 

@@ -160,6 +160,73 @@ def _as_utc_dt(value: Any) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+def _resolve_htf_rule(timeframe: str) -> str:
+    tf = str(timeframe or "H1").strip().upper()
+    return {
+        "M1": "4h",
+        "M5": "4h",
+        "M15": "4h",
+        "M30": "4h",
+        "H1": "4h",
+        "H4": "1D",
+        "D1": "1W",
+        "W1": "1W",
+    }.get(tf, "4h")
+
+
+def _compute_causal_htf_series(
+    df: pd.DataFrame,
+    open_: pd.Series,
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+    timeframe: str,
+) -> dict[str, list[float | None]]:
+    n = len(df)
+    empty_out: dict[str, list[float | None]] = {
+        "htf_ema_50": [None] * n,
+        "htf_ema_200": [None] * n,
+        "htf_adx_14": [None] * n,
+        "htf_atr_14": [None] * n,
+    }
+    try:
+        dt_index = pd.to_datetime(df.index, utc=True)
+    except ValueError, TypeError:
+        return empty_out
+
+    htf_rule = _resolve_htf_rule(timeframe)
+    ohlc = pd.DataFrame(
+        {
+            "open": open_.to_numpy(dtype=float),
+            "high": high.to_numpy(dtype=float),
+            "low": low.to_numpy(dtype=float),
+            "close": close.to_numpy(dtype=float),
+        },
+        index=dt_index,
+    )
+    htf_df = (
+        ohlc.resample(htf_rule, label="right", closed="left")
+        .agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+        .dropna()
+    )
+    if not isinstance(htf_df, pd.DataFrame) or htf_df.empty:
+        return empty_out
+
+    htf_high = _col_series(htf_df, "high")
+    htf_low = _col_series(htf_df, "low")
+    htf_close = _col_series(htf_df, "close")
+    htf_mas = compute_moving_averages(htf_close, sma_periods=(), ema_periods=(50, 200))
+    htf_adx, _, _ = compute_adx(htf_high, htf_low, htf_close, period=14)
+    htf_atr = compute_atr(htf_high, htf_low, htf_close, period=14)
+
+    return {
+        "htf_ema_50": _series_to_nullable_list(htf_mas["EMA_50"].reindex(dt_index, method="ffill")),
+        "htf_ema_200": _series_to_nullable_list(htf_mas["EMA_200"].reindex(dt_index, method="ffill")),
+        "htf_adx_14": _series_to_nullable_list(htf_adx.reindex(dt_index, method="ffill")),
+        "htf_atr_14": _series_to_nullable_list(htf_atr.reindex(dt_index, method="ffill")),
+    }
+
+
 def compute_causal_indicator_matrix(
     df: pd.DataFrame,
     *,
@@ -229,6 +296,7 @@ def compute_causal_indicator_matrix(
     ichi = compute_ichimoku_series(high, low, close)
     series_map["ichimoku_tenkan"] = _series_to_nullable_list(ichi["tenkan_sen"])
     series_map["ichimoku_kijun"] = _series_to_nullable_list(ichi["kijun_sen"])
+    series_map.update(_compute_causal_htf_series(df, open_, high, low, close, timeframe))
 
     # Custom parameterized requests from visual rules
     if spec_dict:

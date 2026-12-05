@@ -51,12 +51,23 @@ class OutcomeEvaluator:
         commission_per_lot_usd: float = 0.0,
         settings: Optional[Dict[str, Any]] = None,
         apply_costs: bool = True,
+        friction_multiplier: float = 1.0,
     ):
         self.settings = dict(settings or {})
         bt_cfg = self.settings.get("backtest", {})
         self.max_holding_hours = bt_cfg.get("max_holding_hours", max_holding_hours)
         self.latency_ms = bt_cfg.get("latency_ms", latency_ms)
         self.commission_per_lot_usd = bt_cfg.get("commission_per_lot_usd", commission_per_lot_usd)
+        raw_fm = bt_cfg.get("friction_multiplier", friction_multiplier)
+        if isinstance(raw_fm, bool):
+            raise ValueError(f"Invalid friction_multiplier={raw_fm!r} (must be finite and >= 0.0)")
+        try:
+            fm = float(raw_fm)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid friction_multiplier={raw_fm!r} (must be finite and >= 0.0)") from exc
+        if not math.isfinite(fm) or fm < 0.0:
+            raise ValueError(f"Invalid friction_multiplier={raw_fm!r} (must be finite and >= 0.0)")
+        self.friction_multiplier = fm
         self.friction_profile = dict(ASSET_FRICTION_PROFILE)
         cfg_frictions = bt_cfg.get("friction_profiles", {})
         if cfg_frictions:
@@ -703,8 +714,11 @@ class OutcomeEvaluator:
         commission_usd = 0.0
         if apply_costs:
             friction_cfg = _default_friction_for_symbol(trade.symbol, self.friction_profile)
-            base_spread = friction_cfg.get("spread_pips", getattr(spec, "stops_level_pips", 1.5) or 1.5)
-            base_slippage = friction_cfg.get("slippage_pips", 0.5)
+            base_spread = (
+                friction_cfg.get("spread_pips", getattr(spec, "stops_level_pips", 1.5) or 1.5)
+                * self.friction_multiplier
+            )
+            base_slippage = friction_cfg.get("slippage_pips", 0.5) * self.friction_multiplier
 
             session_mult = self._get_session_spread_multiplier(exit_time)
             vol_spread_mult = self._get_volatility_spread_multiplier(bar, pip_size, atr_pips=atr_pips) if bar else 1.0
@@ -722,7 +736,7 @@ class OutcomeEvaluator:
                 latency_slippage_pips=latency_slippage_pips,
             )
             notional_per_lot = float(trade.entry_price or 0.0) * contract_size
-            raw_comm = self.commission_per_lot_usd * lots
+            raw_comm = (self.commission_per_lot_usd * self.friction_multiplier) * lots
             if resolve_instrument_identity(trade.symbol).is_24_7 and 0.0 < notional_per_lot < 10_000.0:
                 raw_comm = min(raw_comm, notional_per_lot * lots * 0.001)
             commission_usd = round(raw_comm, 2)

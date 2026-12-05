@@ -149,6 +149,42 @@ class ChatToolPolicy:
         "browser_session_navigate",
     )
 
+    PACK_MISSIONS = (
+        "start_autonomous_mission",
+        "get_autonomous_mission_status",
+        "control_autonomous_mission",
+    )
+
+    PACK_STRATEGY_LAB = (
+        "run_strategy_backtest",
+        "run_custom_strategy_backtest",
+        "create_or_update_custom_strategy",
+        "evaluate_strategy_portfolio",
+        "audit_candidate_on_sealed_holdout",
+        "run_walk_forward_validation",
+        "run_monte_carlo_simulation",
+        "list_custom_strategies",
+        "list_strategy_profiles",
+        "list_strategy_indicators",
+        "inspect_historical_data_coverage",
+        "sync_historical_data_for_backtest",
+        "rollback_strategy_profile",
+    )
+
+    PACK_MT5_TOOLKIT = (
+        "audit_mt5_execution_quality",
+        "run_behavioral_discipline_audit",
+        "evaluate_prop_firm_readiness",
+        "scan_watchlist_setups",
+        "arm_pre_news_shield",
+        "quarantine_symbol",
+        "create_price_alert",
+        "create_indicator_alert",
+        "place_pending_order",
+        "cancel_pending_order",
+        "get_market_quote",
+    )
+
     POWER_TOOL_PATTERNS = re.compile(
         r"\b((?:obrolan|chat|percakapan|diskusi)\s+(?:sebelumnya|kemarin|tadi|lalu|terdahulu|terakhir)|"
         r"cari\s+(?:obrolan|chat|percakapan|diskusi|riwayat)|"
@@ -294,6 +330,100 @@ class ChatToolPolicy:
 
     BACKTEST_PATTERNS = re.compile(
         r"\b(backtest|simulasi|monte\s*carlo|walk[- ]?forward|wfa|forward\s*test|harness|arena|plateau|curve[- ]?fitting|overfitting|optimasi\s*parameter)\b",
+        re.IGNORECASE,
+    )
+
+    MISSION_START_PATTERNS = re.compile(
+        r"\b(?:start\s+autonomous\s+mission|autonomous\s+mission|mulai\s+misi|jalankan\s+misi|misi\s+otonom|"
+        r"jangan\s+berhenti\s+sampai|iterasi\s+riset|backtest\s+otonom|continuous\s+research|"
+        r"riset\s+(?:strategi\s+)?(?:mendalam|otonom)|audit\s+menyeluruh\s*(?:\+|dan)\s*(?:docx|excel)|"
+        r"cari\s+strategi\s+terbaik)\b",
+        re.IGNORECASE,
+    )
+
+    MISSION_STATUS_PATTERNS = re.compile(
+        r"\b(?:status\s+misi|progress\s+misi|progres\s+misi|cek\s+misi|daftar\s+misi|list\s+missions?|"
+        r"mission\s+status|mission\s+progress|check\s+mission|get_autonomous_mission_status)\b",
+        re.IGNORECASE,
+    )
+
+    MISSION_CONTROL_PATTERNS = re.compile(
+        r"\b(?:pause|jeda|resume|lanjutkan|cancel|batalkan|hentikan|stop)\s+(?:misi|mission)\b|"
+        r"\bcontrol_autonomous_mission\b",
+        re.IGNORECASE,
+    )
+
+    STRATEGY_LAB_PATTERNS = re.compile(
+        r"\b(?:custom\s+strateg(?:y|ies)|strategi\s+kustom|buat\s+strategi|simpan\s+strategi|"
+        r"daftar\s+strategi|list_custom_strategies|list_strategy_profiles|list_strategy_indicators|"
+        r"strategy\s+profile|strategy\s+indicator|indikator\s+strategi|"
+        r"evaluate_strategy_portfolio|evaluasi\s+portofolio\s+strategi|portfolio\s+strategi|"
+        r"sealed\s+holdout|audit_candidate_on_sealed_holdout|walk[- ]?forward\s+validation|"
+        r"run_walk_forward_validation|sync_historical_data|inspect_historical_data_coverage|"
+        r"cakupan\s+data\s+historis|data\s+historis\s+backtest)\b",
+        re.IGNORECASE,
+    )
+
+    ROLLBACK_PROFILE_PATTERNS = re.compile(
+        r"\b(?:rollback\s+(?:strateg(?:y|i)|profile|profil|champion)|kembalikan\s+(?:profil|strategi)|"
+        r"revert\s+(?:strategy|profile)|rollback_strategy_profile)\b",
+        re.IGNORECASE,
+    )
+
+    STOP_ORDER_PATTERNS = re.compile(
+        r"\b(?:buy\s+stop|sell\s+stop|stop\s+order|pending\s+stop|limit\s+order|"
+        r"batalkan\s+(?:pending\s+)?order|cancel\s+pending\s+order|place_pending_order|cancel_pending_order)\b",
+        re.IGNORECASE,
+    )
+
+    ALERT_WATCH_PATTERNS = re.compile(
+        r"\b(?:kabari\s+(?:aku|saya)|ingatkan\s+(?:aku|saya)|ingetin\s+(?:aku|saya)|"
+        r"pantau\s+.{0,40}(?:kabari|kalau|jika|menyentuh|tembus)|"
+        r"(?:price|indicator|rsi|ema|macd)\s+alert|create_price_alert|create_indicator_alert|"
+        r"notify\s+me\s+(?:when|if)|alert\s+(?:me\s+)?(?:when|if))\b",
+        re.IGNORECASE,
+    )
+
+    QUARANTINE_PATTERNS = re.compile(
+        r"\b(?:karantina|quarantine|isolasi\s+(?:pair|symbol|simbol|strategi)|"
+        r"nonaktifkan\s+(?:sementara\s+)?(?:pair|symbol|simbol)|blacklist\s+(?:pair|symbol)|"
+        r"unquarantine|lepas\s+karantina)\b",
+        re.IGNORECASE,
+    )
+
+    MT5_EXEC_AUDIT_PATTERNS = re.compile(
+        r"\b(?:audit\s+(?:eksekusi|execution|slippage|fill|mt5)|kualitas\s+eksekusi|"
+        r"execution\s+quality|slippage\s+audit|requote|audit_mt5_execution_quality)\b",
+        re.IGNORECASE,
+    )
+
+    MT5_DISCIPLINE_PATTERNS = re.compile(
+        r"\b(?:disiplin\s+(?:trading|trader)?|discipline\s+audit|behavioral\s+(?:audit|discipline)|"
+        r"revenge\s+trading|overtrading|fomo|run_behavioral_discipline_audit|audit\s+perilaku)\b",
+        re.IGNORECASE,
+    )
+
+    MT5_PROP_FIRM_PATTERNS = re.compile(
+        r"\b(?:prop\s*firm|ftmo|funded\s+account|challenge\s+(?:rules?|readiness)|"
+        r"evaluasi\s+prop|siap\s+prop\s*firm|evaluate_prop_firm_readiness)\b",
+        re.IGNORECASE,
+    )
+
+    MT5_WATCHLIST_SCAN_PATTERNS = re.compile(
+        r"\b(?:scan\s+watchlist|watchlist\s+(?:scan|setups?)|pindai\s+watchlist|"
+        r"cek\s+setup\s+(?:semua\s+)?watchlist|scan_watchlist_setups)\b",
+        re.IGNORECASE,
+    )
+
+    MT5_PRE_NEWS_SHIELD_PATTERNS = re.compile(
+        r"\b(?:pre[- ]?news\s+shield|perisai\s+(?:berita|news)|lindungi\s+posisi\s+sebelum\s+(?:news|berita|nfp|cpi|fomc)|"
+        r"news\s+shield|proteksi\s+news|arm_pre_news_shield|pre_news_shield)\b",
+        re.IGNORECASE,
+    )
+
+    QUOTE_PRICE_PATTERNS = re.compile(
+        r"\b(?:harga\s+.{1,25}\s*(?:sekarang|saat\s+ini|berapa)|berapa\s+harga|"
+        r"current\s+price|live\s+quote|cek\s+harga|quote\s+(?:sekarang|live)|get_market_quote)\b",
         re.IGNORECASE,
     )
 

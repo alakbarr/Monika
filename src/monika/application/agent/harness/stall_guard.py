@@ -50,7 +50,6 @@ READ_ONLY_TOOLS: Set[str] = {
     "get_candles",
     "search_tools",
     "describe_tool",
-    "execute_analysis_code",
     "calculate_position_size",
     "calculate_optimal_sizing",
     "calculate_correlation",
@@ -71,6 +70,21 @@ STATE_ADVANCING_TOOLS: Set[str] = {
     "modify_position",
     "close_position",
 }
+
+COMPUTATION_EXPERIMENT_TOOLS: frozenset[str] = frozenset(
+    {
+        "execute_code",
+        "execute_analysis_code",
+        "run_strategy_backtest",
+        "run_custom_strategy_backtest",
+        "evaluate_strategy_portfolio",
+        "audit_candidate_on_sealed_holdout",
+        "run_walk_forward_validation",
+        "run_monte_carlo_simulation",
+        "create_or_update_custom_strategy",
+        "sync_historical_data_for_backtest",
+    }
+)
 
 
 class StallGuard:
@@ -93,7 +107,7 @@ class StallGuard:
         self._last_turn_idx: Optional[int] = None
 
     def is_read_only(self, tool_name: str) -> bool:
-        if tool_name in STATE_ADVANCING_TOOLS:
+        if tool_name in STATE_ADVANCING_TOOLS or tool_name in COMPUTATION_EXPERIMENT_TOOLS:
             return False
         if tool_name in READ_ONLY_TOOLS:
             return True
@@ -113,25 +127,13 @@ class StallGuard:
             )
         )
 
-    def record_call(
-        self,
-        tool_name: str,
-        tool_result: Any = None,
-        turn_idx: Optional[int] = None,
-        tool_args: Any = None,
-    ) -> None:
-        """Record execution of a tool and update stall counters per reasoning turn."""
-        if not self.is_read_only(tool_name):
-            # Mutating / state-advancing tool breaks the stall
-            self.reset()
-            return
+    @staticmethod
+    def _build_signature(tool_name: str, tool_args: Any) -> str:
+        """Build a normalized tool+args signature for redundancy detection."""
+        return f"{tool_name}:{json.dumps(tool_args, sort_keys=True, default=str)}" if tool_args else tool_name
 
-        sig = f"{tool_name}:{json.dumps(tool_args, sort_keys=True, default=str)}" if tool_args else tool_name
-        is_redundant = sig in self.seen_tool_signatures
-        self.seen_tool_signatures.append(sig)
-        if is_redundant:
-            self.redundant_read_count += 1
-
+    def _increment_turn_counters(self, turn_idx: Optional[int]) -> None:
+        """Advance consecutive read and post-warning counters once per reasoning turn."""
         if turn_idx is not None:
             if turn_idx != self._last_turn_idx:
                 self._last_turn_idx = turn_idx
@@ -143,7 +145,8 @@ class StallGuard:
             if self.warning_issued:
                 self.warning_turns_count += 1
 
-        # Track result hash to catch identical query loops
+    def _record_result_hash(self, tool_name: str, tool_result: Any) -> None:
+        """Track result hash to catch identical query loops."""
         if tool_result is not None:
             try:
                 res_str = f"{tool_name}:{json.dumps(tool_result, sort_keys=True, default=str)}"
@@ -151,6 +154,44 @@ class StallGuard:
                 self.seen_content_hashes.append(h)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
+
+    def record_call(
+        self,
+        tool_name: str,
+        tool_result: Any = None,
+        turn_idx: Optional[int] = None,
+        tool_args: Any = None,
+    ) -> None:
+        """Record execution of a tool and update stall counters per reasoning turn."""
+        if tool_name in COMPUTATION_EXPERIMENT_TOOLS:
+            sig = self._build_signature(tool_name, tool_args)
+            is_redundant = sig in self.seen_tool_signatures
+            self.seen_tool_signatures.append(sig)
+            if is_redundant:
+                self.redundant_read_count += 1
+                self._increment_turn_counters(turn_idx)
+            else:
+                self.consecutive_read_count = 0
+                self.warning_issued = False
+                self.warning_turns_count = 0
+                if turn_idx is not None:
+                    self._last_turn_idx = turn_idx
+            self._record_result_hash(tool_name, tool_result)
+            return
+
+        if not self.is_read_only(tool_name):
+            # Mutating / state-advancing tool breaks the stall
+            self.reset()
+            return
+
+        sig = self._build_signature(tool_name, tool_args)
+        is_redundant = sig in self.seen_tool_signatures
+        self.seen_tool_signatures.append(sig)
+        if is_redundant:
+            self.redundant_read_count += 1
+
+        self._increment_turn_counters(turn_idx)
+        self._record_result_hash(tool_name, tool_result)
 
     def check_stall(self) -> Tuple[bool, bool, Optional[str]]:
         """
@@ -208,6 +249,7 @@ class StallGuard:
 
 
 __all__ = [
+    "COMPUTATION_EXPERIMENT_TOOLS",
     "READ_ONLY_TOOLS",
     "STATE_ADVANCING_TOOLS",
     "RepeatToolGuard",

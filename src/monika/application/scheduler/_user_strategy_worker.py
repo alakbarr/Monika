@@ -8,12 +8,14 @@ per causal bar prefix ``bars[:t+1]``, and prints JSON signals on stdout.
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 import json
 import math
+import operator
 import statistics
 import sys
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 
@@ -337,6 +339,68 @@ def _normalize_signal(raw: Any, bar_index: int) -> dict[str, Any] | None:
     }
 
 
+def _make_causal_view(seq: tuple[Any, ...], cursor_box: list[int]) -> Any:
+    """Return an O(1) read-only causal prefix view over ``seq`` bounded by ``cursor_box[0]``."""
+
+    class _CausalView:
+        __slots__ = ()
+
+        def __len__(self) -> int:
+            return max(0, min(len(seq), cursor_box[0]))
+
+        def __getitem__(self, idx: int | slice) -> Any:
+            cur = max(0, min(len(seq), cursor_box[0]))
+            if isinstance(idx, slice):
+                return tuple(seq[i] for i in range(*idx.indices(cur)))
+            pos = operator.index(idx)
+            if pos < 0:
+                pos += cur
+            if pos < 0 or pos >= cur:
+                raise IndexError("Causal view index out of range")
+            return seq[pos]
+
+        def __iter__(self) -> Any:
+            cur = max(0, min(len(seq), cursor_box[0]))
+            return iter(seq[:cur])
+
+        def __repr__(self) -> str:
+            cur = max(0, min(len(seq), cursor_box[0]))
+            return f"_CausalView(len={cur})"
+
+    return _CausalView()
+
+
+def _enrich_bar(raw_bar: Mapping[str, Any]) -> MappingProxyType[str, Any]:
+    """Return an immutable bar copy enriched with UTC hour, weekday, and session when timestamp is valid."""
+    bar = dict(raw_bar)
+    ts_raw = bar.get("timestamp")
+    if ts_raw is not None:
+        try:
+            ts_str = str(ts_raw).strip()
+            if ts_str.endswith("Z"):
+                ts_str = ts_str[:-1] + "+00:00"
+            dt = datetime.fromisoformat(ts_str)
+            dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            utc_hour = dt.hour
+            minute_of_day = utc_hour * 60 + dt.minute
+            if 21 * 60 + 55 <= minute_of_day <= 22 * 60 + 15:
+                session = "rollover"
+            elif utc_hour <= 6:
+                session = "asia"
+            elif utc_hour <= 12:
+                session = "london"
+            elif utc_hour <= 20:
+                session = "ny"
+            else:
+                session = "off_peak"
+            bar["utc_hour"] = utc_hour
+            bar["weekday"] = dt.weekday()
+            bar["session"] = session
+        except ValueError, TypeError:
+            pass
+    return MappingProxyType(bar)
+
+
 def run_worker_payload(payload: dict[str, Any]) -> dict[str, Any]:
     code = str(payload.get("code") or "")
     bars_raw = payload.get("bars") or []
@@ -352,14 +416,17 @@ def run_worker_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if not callable(eval_fn):
         raise ValueError("Strategy must define callable `evaluate(bars, indicators)`")
 
-    frozen_bars = tuple(MappingProxyType(dict(b)) for b in bars_raw)
+    frozen_bars = tuple(_enrich_bar(b) for b in bars_raw)
     n_bars = len(frozen_bars)
     frozen_ind_series = {str(k): tuple(v) for k, v in indicators_raw.items() if isinstance(v, list)}
 
+    cursor = [start_index]
+    causal_bars = _make_causal_view(frozen_bars, cursor)
+    causal_ind = MappingProxyType({k: _make_causal_view(seq, cursor) for k, seq in frozen_ind_series.items()})
+
     signals: list[dict[str, Any]] = []
     for idx in range(start_index, n_bars):
-        causal_bars = frozen_bars[: idx + 1]
-        causal_ind = MappingProxyType({k: seq[: idx + 1] for k, seq in frozen_ind_series.items()})
+        cursor[0] = idx + 1
         sig = eval_fn(causal_bars, causal_ind)
         norm = _normalize_signal(sig, idx)
         if norm is not None:

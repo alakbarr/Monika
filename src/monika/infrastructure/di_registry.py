@@ -192,6 +192,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.delivery_ledger_repo",
         "SqlAlchemyDeliveryLedgerRepository",
     ),
+    "mission_store_port": (
+        "monika.infrastructure.database.repositories.mission_store_repo",
+        "SQLiteMissionStoreRepo",
+    ),
     "tool_runtime_port": (
         "monika.infrastructure.adapters.tool_runtime_adapter",
         "InfrastructureToolRuntimeAdapter",

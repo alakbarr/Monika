@@ -48,6 +48,57 @@ GENERAL_CODING_RESEARCH_SECTIONS: List[str] = [
     "next_steps_pending",
 ]
 
+EXPERIMENT_RESEARCH_SECTIONS: Tuple[str, ...] = (
+    "mission_acceptance_criteria",
+    "tried_hypotheses_and_params",
+    "best_oos_frontier",
+    "rejected_overfit_reasons",
+    "next_search_directions",
+)
+
+_EXPERIMENT_SIGNAL_RE = re.compile(
+    r"\b(?:PF|OOS|DSR|PBO|mission_id|strategy_id|backtest|walk[- ]?forward|monte\s*carlo|holdout|overfit)\b|trades/wk",
+    re.IGNORECASE,
+)
+
+_EXPERIMENT_SECTION_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("mission_acceptance_criteria", r"(mission_id\s*[:=]\s*[A-Za-z0-9_\-]+)"),
+    (
+        "mission_acceptance_criteria",
+        r"((?:acceptance|criteria|target|goal|min_pf|min_trades|max_dd)\s*[:=]\s*[^\n,;]+)",
+    ),
+    ("tried_hypotheses_and_params", r"(strategy_id\s*[:=]\s*[A-Za-z0-9_\-]+)"),
+    (
+        "tried_hypotheses_and_params",
+        r"((?:hypothesis|hipotesis|params?|parameters?|variant|candidate)\s*[:=]\s*[^\n]+)",
+    ),
+    (
+        "best_oos_frontier",
+        r"((?:OOS|best\s+OOS|frontier|PF\s*[:=]\s*\d+\.?\d*|DSR\s*[:=]\s*\d+\.?\d*|PBO\s*[:=]\s*\d+\.?\d*|trades/wk\s*[:=]\s*\d+\.?\d*)[^\n]{0,160})",
+    ),
+    (
+        "rejected_overfit_reasons",
+        r"((?:rejected|overfit(?:ting)?|disqualified|ditolak|failed\s+(?:OOS|holdout|gate|validation)|PBO\s*>\s*\d+\.?\d*|DSR\s*<\s*\d+\.?\d*)[^\n]{0,160})",
+    ),
+    (
+        "next_search_directions",
+        r"((?:next\s+(?:search|direction|hypothesis|experiment|iteration)|arah\s+(?:riset|pencarian)|try\s+next)\s*[:=\-]?\s*[^\n]{3,160})",
+    ),
+)
+
+_EXPERIMENT_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "run_strategy_backtest",
+        "run_custom_strategy_backtest",
+        "evaluate_strategy_portfolio",
+        "audit_candidate_on_sealed_holdout",
+        "run_walk_forward_validation",
+        "run_monte_carlo_simulation",
+        "create_or_update_custom_strategy",
+        "start_autonomous_mission",
+    }
+)
+
 _TRADING_SECTION_PATTERNS: Tuple[Tuple[str, str], ...] = (
     ("market_regime", r"(DXY\s*[:=]\s*\d+\.?\d*)"),
     ("market_regime", r"(VIX\s*[:=]\s*\d+\.?\d*)"),
@@ -91,6 +142,36 @@ _TRADING_FLAT_FACT_PATTERNS: Tuple[str, ...] = (
     r"(bias\s*[:=]\s*(?:bullish|bearish|neutral))",
     r"(regime\s*[:=]\s*[A-Z_]+)",
 )
+
+
+def extract_experiment_research_facts(messages_or_text: Any) -> Dict[str, List[str]]:
+    """Extract mission criteria, tried hypotheses/params, OOS frontier, rejection reasons, and next directions."""
+    categorized: Dict[str, List[str]] = {sec: [] for sec in EXPERIMENT_RESEARCH_SECTIONS}
+    seen: Dict[str, set[str]] = {sec: set() for sec in EXPERIMENT_RESEARCH_SECTIONS}
+
+    def _add(sec: str, value: str) -> None:
+        cleaned = value.strip()
+        key = cleaned.lower()
+        if key not in seen[sec] and len(categorized[sec]) < 20:
+            seen[sec].add(key)
+            categorized[sec].append(cleaned[:220])
+
+    items = [messages_or_text] if isinstance(messages_or_text, str) else list(messages_or_text or [])
+    for item in items:
+        if isinstance(item, dict):
+            text = SummaryCompactor.extract_message_text(item)
+            for fn_name, parsed in SummaryCompactor.extract_tool_calls(item):
+                if fn_name in _EXPERIMENT_TOOL_NAMES:
+                    compact_args = json.dumps(parsed, sort_keys=True, default=str)[:180]
+                    _add("tried_hypotheses_and_params", f"{fn_name}({compact_args})")
+        else:
+            text = str(item or "")
+        if not text or not _EXPERIMENT_SIGNAL_RE.search(text):
+            continue
+        for sec, pat in _EXPERIMENT_SECTION_PATTERNS:
+            for match in re.findall(pat, text, re.IGNORECASE):
+                _add(sec, str(match))
+    return categorized
 
 
 class SummaryCompactor:
@@ -410,6 +491,12 @@ class SummaryCompactor:
                         facts.append(f)
                         if len(facts) >= 25:
                             return facts
+        exp_facts = extract_experiment_research_facts(messages)
+        for sec in EXPERIMENT_RESEARCH_SECTIONS:
+            for item in exp_facts.get(sec, []):
+                facts.append(f"[{sec}] {item}")
+                if len(facts) >= 25:
+                    return facts
         return facts
 
     @staticmethod
@@ -500,6 +587,10 @@ class SummaryCompactor:
                     + "\n</established_levels>"
                 )
 
+        exp_lines = [f"- [{sec}] {item}" for sec in EXPERIMENT_RESEARCH_SECTIONS for item in categorized.get(sec, [])]
+        if exp_lines and "<experiment-research>" not in summary_str:
+            extra_blocks.append("<experiment-research>\n" + "\n".join(exp_lines) + "\n</experiment-research>")
+
         if extra_blocks:
             summary_str = f"{summary_str}\n" + "\n".join(extra_blocks)
         return summary_str
@@ -509,14 +600,20 @@ class SummaryCompactor:
     ) -> Tuple[Dict[str, List[str]], List[str], List[str], List[str]]:
         if resolved_profile == "general_coding_research":
             categorized = self.extract_structured_coding_research_sections(clean_middle)
-            section_order = GENERAL_CODING_RESEARCH_SECTIONS
+            section_order = list(GENERAL_CODING_RESEARCH_SECTIONS)
             read_files = categorized.get("read_files", [])
             modified_files = categorized.get("modified_files", [])
         else:
             categorized = self.extract_structured_trading_sections(clean_middle)
-            section_order = TRADING_SUMMARY_SECTIONS
+            section_order = list(TRADING_SUMMARY_SECTIONS)
             read_files = self.extract_read_files(clean_middle)
             modified_files = self.extract_modified_files(clean_middle)
+        exp_sections = extract_experiment_research_facts(clean_middle)
+        for sec in EXPERIMENT_RESEARCH_SECTIONS:
+            items = exp_sections.get(sec, [])
+            if items:
+                categorized[sec] = items
+                section_order.append(sec)
         return categorized, section_order, read_files, modified_files
 
     async def summarize_middle(
@@ -645,7 +742,9 @@ class SummaryCompactor:
 
 
 __all__ = [
+    "EXPERIMENT_RESEARCH_SECTIONS",
     "GENERAL_CODING_RESEARCH_SECTIONS",
     "SummaryCompactor",
     "TRADING_SUMMARY_SECTIONS",
+    "extract_experiment_research_facts",
 ]

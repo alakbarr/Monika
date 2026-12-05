@@ -742,6 +742,7 @@ class PromptBuilderComponent(_ChatAgentBase):
         client: Optional[Any] = None,
     ) -> str:
         """Construct a lightweight 4-block domain prompt for fast turn-around queries."""
+        from monika.application.agent.chat._interactive_prompt_blocks import AUTONOMOUS_MISSION_DIRECTIVE
         from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
 
         model_name, provider_name = self._safe_client_model_provider(client)
@@ -755,7 +756,8 @@ class PromptBuilderComponent(_ChatAgentBase):
             "or market catalysts. If asked about market events, price movements, trade rationale, or account data, "
             "you MUST call the appropriate tools before answering, or explicitly state if deeper verification is required.\n"
             "INTENT DISAMBIGUATION: Never fabricate missing values or assume unverified claims. "
-            "Answer in the user's language (Indonesian or English)."
+            "Answer in the user's language (Indonesian or English).\n"
+            f"{AUTONOMOUS_MISSION_DIRECTIVE}"
         )
         compiled = compile_four_block_prompt(
             task_role=task_role,
