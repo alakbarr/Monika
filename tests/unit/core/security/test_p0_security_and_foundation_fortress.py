@@ -134,9 +134,10 @@ def test_zero_lie_tool_docstrings_enums_and_risk_anchor() -> None:
     exec_code_desc = EXECUTE_ANALYSIS_CODE["input_schema"]["properties"]["code"]["description"]
     assert "get_chart(" in exec_code_desc
     assert "get_market_quote(" in exec_code_desc
-    assert "get_price_history" not in exec_code_desc
+    assert "get_price_history(" in exec_code_desc
     assert "get_chart" in DEFAULT_SANDBOX_TOOLS
     assert "get_market_quote" in DEFAULT_SANDBOX_TOOLS
+    assert "get_price_history" in DEFAULT_SANDBOX_TOOLS
 
     assert "strictly capped at 1.0% of account equity" not in CacheBreakpointManager.CANONICAL_TIER0_ANCHOR
     assert "risk_percent_per_trade" in CacheBreakpointManager.CANONICAL_TIER0_ANCHOR
