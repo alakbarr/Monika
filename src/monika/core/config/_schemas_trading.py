@@ -524,6 +524,8 @@ class EdgeStrategyConfig(SubscriptableConfig):
     volume_profile: EdgeVolumeProfileConfig | None = None
     volatility_regime: EdgeVolatilityRegimeConfig | None = None
     strategies: dict[str, Any] | None = None
+    custom_strategy_ids: list[str] = Field(default_factory=list)
+    custom_profile_certification_hmac: str | None = None
 
 
 class TradingScheduleConfig(SubscriptableConfig):
@@ -594,6 +596,7 @@ class MT5Config(SubscriptableConfig):
 
 class TradingConfig(SubscriptableConfig):
     strategy_profile: str | None = Field(default="ai_only")
+    previous_strategy_profile: str | None = Field(default=None)
     decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="ai_only")
     ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default="classic_confluence")
     allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
