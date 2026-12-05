@@ -180,16 +180,21 @@ class CustomEdgeStrategyAdapter(EdgeStrategy):
             else:
                 if not self.python_code:
                     return None
+                opens_arr = df["open"].to_numpy(dtype=float)
+                highs_arr = df["high"].to_numpy(dtype=float)
+                lows_arr = df["low"].to_numpy(dtype=float)
+                closes_arr = df["close"].to_numpy(dtype=float)
+                vols_arr = df["volume"].to_numpy(dtype=float)
                 serial_bars = [
                     {
-                        "timestamp": ts.isoformat(),
-                        "open": float(row["open"]),
-                        "high": float(row["high"]),
-                        "low": float(row["low"]),
-                        "close": float(row["close"]),
-                        "volume": float(row["volume"]),
+                        "timestamp": pd.Timestamp(str(ts)).isoformat(),
+                        "open": float(o),
+                        "high": float(h),
+                        "low": float(lo),
+                        "close": float(c),
+                        "volume": float(v),
                     }
-                    for ts, row in df.iterrows()
+                    for ts, o, h, lo, c, v in zip(df.index, opens_arr, highs_arr, lows_arr, closes_arr, vols_arr)
                 ]
                 raw_signals = await run_custom_python_strategy_sandbox(
                     self.python_code,
@@ -238,6 +243,8 @@ class CustomEdgeStrategyAdapter(EdgeStrategy):
             take_profit=take_profit,
             factor_family="custom",
             rationale=f"Custom {self.mode} signal on {self.timeframe}",
+            timeframe=self.timeframe,
+            cooldown_seconds=self.cooldown_seconds,
             meta={
                 "orthogonal_portfolio": True,
                 "is_custom_strategy": True,
@@ -246,8 +253,6 @@ class CustomEdgeStrategyAdapter(EdgeStrategy):
                 "cooldown_seconds": self.cooldown_seconds,
             },
         )
-        signal.timeframe = self.timeframe
-        signal.cooldown_seconds = self.cooldown_seconds
         return signal
 
 

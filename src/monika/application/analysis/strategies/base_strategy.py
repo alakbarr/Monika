@@ -83,6 +83,8 @@ class EdgeSignal:
     tags: list[str] = field(default_factory=list)  # e.g. "mean_reversion" | "trend"
     meta: dict = field(default_factory=dict)
     paired_leg: Optional["EdgeSignal"] = None  # Hedge leg for stat-arb pairs
+    timeframe: Optional[str] = None
+    cooldown_seconds: Optional[float] = None
 
     def is_executable(self, min_rr: float = 1.0) -> bool:
         """Validate physical geometry and completeness of executable trading signal."""
@@ -479,4 +481,4 @@ class EdgeStrategy(ABC):
         symbol: str,
         settings: dict,
         as_of: Optional[datetime] = None,
-    ) -> EdgeSignal: ...
+    ) -> Optional[EdgeSignal]: ...
