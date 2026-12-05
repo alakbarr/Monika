@@ -58,6 +58,9 @@ class StrategyProfileSpec:
     aliases: tuple[str, ...] = field(default_factory=tuple)
     auto_execute_min_confluence: int | None = None
     ai_engine: AIEngineMode = "classic_confluence"
+    is_custom: bool = False
+    custom_strategy_ids: tuple[str, ...] = field(default_factory=tuple)
+    custom_profile_certification_hmac: str | None = None
 
 
 DEFAULT_QUANT_SLOT_DECAY_12: list[float] = [
@@ -522,29 +525,23 @@ class StrategyProfileService:
     @staticmethod
     def resolve_profile_id(name: str) -> str:
         """Resolve a user-facing alias or profile ID into a canonical profile key."""
-        clean = (name or "").strip().lower().replace("-", "_").replace(" ", "_")
-        if clean not in _ALIAS_TO_PROFILE_ID:
-            valid = ", ".join(STRATEGY_PROFILES.keys())
-            raise ValueError(f"Unknown strategy profile '{name}'. Valid profiles: {valid}")
-        return _ALIAS_TO_PROFILE_ID[clean]
+        from monika.core.config._custom_profile_bridge import resolve_profile_id_with_custom
+
+        return resolve_profile_id_with_custom(name, STRATEGY_PROFILES, _ALIAS_TO_PROFILE_ID, StrategyProfileSpec)
 
     @classmethod
     def get_profile(cls, name: str) -> StrategyProfileSpec:
         """Return StrategyProfileSpec for a profile ID or alias."""
-        pid = cls.resolve_profile_id(name)
-        return STRATEGY_PROFILES[pid]
+        from monika.core.config._custom_profile_bridge import get_profile_with_custom
+
+        return get_profile_with_custom(name, STRATEGY_PROFILES, _ALIAS_TO_PROFILE_ID, StrategyProfileSpec)
 
     @staticmethod
     def list_profiles() -> list[StrategyProfileSpec]:
         """Return ordered list of all available strategy profiles."""
-        return [
-            STRATEGY_PROFILES["hybrid_macro_council"],
-            STRATEGY_PROFILES["hybrid_optimal"],
-            STRATEGY_PROFILES["profile_a_conservative"],
-            STRATEGY_PROFILES["profile_b_optimal"],
-            STRATEGY_PROFILES["profile_c_low_dd"],
-            STRATEGY_PROFILES["ai_only"],
-        ]
+        from monika.core.config._custom_profile_bridge import list_profiles_with_custom
+
+        return list_profiles_with_custom(STRATEGY_PROFILES, _ALIAS_TO_PROFILE_ID, StrategyProfileSpec)
 
     @classmethod
     def build_settings_patch(
@@ -578,6 +575,8 @@ class StrategyProfileService:
             "risk": risk_patch,
             "edge_strategy": {
                 "strategies": strategies_patch,
+                "custom_strategy_ids": list(spec.custom_strategy_ids) if spec.is_custom else [],
+                "custom_profile_certification_hmac": spec.custom_profile_certification_hmac if spec.is_custom else None,
             },
         }
         if spec.auto_execute_min_confluence is not None:
@@ -592,6 +591,9 @@ class StrategyProfileService:
         decision_mode_override: DecisionMode | None = None,
         max_risk_amount_usd_override: float | None | _UnsetSentinel = _UNSET,
         preserve_paper_trading: bool = True,
+        preserve_live_if_graduated: bool = False,
+        account_fr53_graduated: bool = False,
+        certification_verified: bool = False,
         target_path: str | Path | None = None,
         publish_reload: bool = True,
     ) -> Path:
@@ -599,9 +601,15 @@ class StrategyProfileService:
         Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.
         Strictly preserves paper_trading.enabled unless preserve_paper_trading=False is requested.
         """
+        from monika.core.config._custom_profile_bridge import (
+            apply_mode_aware_paper_preservation,
+            record_previous_profile_if_changed,
+        )
         from monika.core.config.atomic_writer import AtomicConfigWriter
         from monika.core.config.schemas import TradingAgentConfig
         from monika.core.config.settings import resolve_config_path
+
+        spec = cls.get_profile(profile_name)
 
         resolved_path = Path(target_path) if target_path is not None else Path(resolve_config_path())
         existing: dict[str, Any] = {}
@@ -639,9 +647,13 @@ class StrategyProfileService:
             elif k == "edge_strategy" and isinstance(merged_trading.get("edge_strategy"), dict):
                 merged_edge = {**merged_trading["edge_strategy"]}
                 merged_edge["strategies"] = {**merged_edge.get("strategies", {}), **v["strategies"]}
+                merged_edge["custom_strategy_ids"] = list(v.get("custom_strategy_ids", []))
+                merged_edge["custom_profile_certification_hmac"] = v.get("custom_profile_certification_hmac")
                 merged_trading["edge_strategy"] = merged_edge
             else:
                 merged_trading[k] = v
+
+        record_previous_profile_if_changed(existing, patch["trading"], merged_trading, spec.profile_id)
 
         raw_restricted = (
             existing.get("trading", {}).get("restricted_assets") if isinstance(existing.get("trading"), dict) else None
@@ -661,18 +673,17 @@ class StrategyProfileService:
                             patch["trading"][u_key] = list(filtered_u)
 
         # Fail-closed paper_trading preservation invariant (AGENTS.md §1)
-        if preserve_paper_trading:
-            root_pt = existing.get("paper_trading")
-            nested_pt = (
-                existing.get("trading", {}).get("paper_trading") if isinstance(existing.get("trading"), dict) else None
-            )
-            if isinstance(nested_pt, dict):
-                merged_trading["paper_trading"] = copy.deepcopy(nested_pt)
-            elif isinstance(root_pt, dict):
-                merged["paper_trading"] = copy.deepcopy(root_pt)
-            elif root_pt is None and nested_pt is None:
-                merged.setdefault("paper_trading", {"enabled": True})
-                merged_trading.setdefault("paper_trading", {"enabled": True})
+        apply_mode_aware_paper_preservation(
+            existing,
+            patch,
+            merged,
+            merged_trading,
+            is_custom=spec.is_custom,
+            preserve_paper_trading=preserve_paper_trading,
+            preserve_live_if_graduated=preserve_live_if_graduated,
+            account_fr53_graduated=account_fr53_graduated,
+            certification_verified=certification_verified,
+        )
 
         from monika.core.config.migrations import migrate_config
 
@@ -693,6 +704,22 @@ class StrategyProfileService:
 
         return written
 
+    @classmethod
+    def rollback_previous_profile(
+        cls,
+        *,
+        target_path: str | Path | None = None,
+        publish_reload: bool = True,
+    ) -> tuple[str, Path]:
+        """Roll back to trading.previous_strategy_profile recorded before the last profile switch."""
+        from monika.core.config._custom_profile_bridge import read_previous_profile_for_rollback
+        from monika.core.config.settings import resolve_config_path
+
+        resolved_path = Path(target_path) if target_path is not None else Path(resolve_config_path())
+        prev_pid = read_previous_profile_for_rollback(resolved_path)
+        written = cls.apply_profile(prev_pid, target_path=resolved_path, publish_reload=publish_reload)
+        return prev_pid, written
+
 
 def get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tuple[str, ...]:
     """Return active strategy IDs scoped for Paper Graduation under the current profile."""
@@ -708,6 +735,10 @@ def get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tupl
         for sid, scfg in spec.strategies.items():
             if isinstance(scfg, dict) and scfg.get("enabled", False):
                 ids.append(sid)
+    elif spec is None:
+        from monika.core.config._custom_profile_bridge import get_custom_graduation_strategy_ids
+
+        ids.extend(get_custom_graduation_strategy_ids(active_prof, decision_mode))
     if ai_engine == "macro_regime_council":
         ids.append("macro_regime_council")
     return tuple(dict.fromkeys(ids))

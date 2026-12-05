@@ -108,14 +108,72 @@ async def run_preflight_eligibility_checks(
             min_paper_trades = 0
 
         try:
+            from monika.core.config.custom_strategy_profiles import (
+                load_custom_profiles,
+                verify_profile_certification_signature,
+            )
             from monika.core.config.strategy_profiles import get_profile_graduation_strategy_ids
 
             profile_strat_ids = get_profile_graduation_strategy_ids(self.settings)
             ana_strat_id = getattr(analysis, "source_strategy_id", None)
+            active_prof = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip().lower()
             active_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").strip().lower()
             scope_to_profile = isinstance(ana_strat_id, str) and (
                 ana_strat_id in profile_strat_ids or active_mode == "quant_profile"
             )
+
+            custom_profiles = load_custom_profiles()
+            if active_prof in custom_profiles:
+                from monika.application.analysis.strategies.custom_adapter import compute_custom_strategy_code_hash
+                from monika.application.analysis.strategies.registry import StrategyRegistry
+                from monika.core.security.credential_vault import get_secret
+
+                cspec = custom_profiles[active_prof]
+                raw_sec = get_secret("MONIKA_CUSTOM_PROFILE_HMAC_SECRET") or ""
+                raw_prev = get_secret("MONIKA_CUSTOM_PROFILE_HMAC_PREV_SECRET") or ""
+                active_secret = raw_sec.encode("utf-8")
+                prev_secret = raw_prev.encode("utf-8") if raw_prev else None
+                code_hashes: dict[str, str] = {}
+                for cid in cspec.custom_strategy_ids:
+                    strat_cls = StrategyRegistry._registry.get(cid)
+                    raw_spec = getattr(strat_cls, "_custom_spec", None) if strat_cls is not None else None
+                    if isinstance(raw_spec, dict):
+                        code_hashes[cid] = compute_custom_strategy_code_hash(
+                            str(raw_spec.get("mode") or "visual"),
+                            raw_spec.get("visual_rules"),
+                            raw_spec.get("python_code") or raw_spec.get("compiled_code"),
+                        )
+                cert_ok, cert_reason = (
+                    verify_profile_certification_signature(
+                        cspec,
+                        active_secret=active_secret,
+                        previous_secret=prev_secret,
+                        current_strategy_code_hashes=code_hashes,
+                    )
+                    if active_secret
+                    else (False, "Missing MONIKA_CUSTOM_PROFILE_HMAC_SECRET for live custom profile verification")
+                )
+                if not cert_ok:
+                    logger.warning(f"Execution REJECTED for {symbol}: {cert_reason}")
+                    return ExecutionResult(
+                        symbol=symbol,
+                        analysis_id=analysis.id,
+                        decision=decision,
+                        sizing=None,
+                        risk_approved=False,
+                        risk_checks_passed=[],
+                        risk_checks_failed=["custom_profile_certification_failed"],
+                        risk_rejection_reasons=[cert_reason],
+                        executed=False,
+                        mt5_ticket=None,
+                        executed_price=None,
+                        executed_lots=None,
+                        mt5_error=None,
+                        position_id=None,
+                        timestamp=start,
+                        elapsed_ms=0,
+                    )
+                scope_to_profile = False
 
             counts = await order_store.get_paper_trade_counts(
                 strategy_ids=profile_strat_ids if scope_to_profile else None,

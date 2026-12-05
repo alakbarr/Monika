@@ -441,6 +441,10 @@ class StrategyRegistry:
             if loaded_synths_count > 0:
                 cls.log_summary()
 
+            from monika.application.analysis.strategies.custom_adapter import load_custom_strategies_into_registry
+
+            await load_custom_strategies_into_registry(session)
+
         except Exception as e:
             logger.warning(f"[StrategyRegistry] load_dynamic_parameters non-fatal error: {e}")
 

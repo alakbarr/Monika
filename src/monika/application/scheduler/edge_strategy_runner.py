@@ -126,9 +126,16 @@ class EdgeStrategyRunner:
             logger.warning(f"[EdgeStrategyRunner] Failed to reload strategies from DB: {e}")
             return {}
 
-    async def _is_in_cooldown(self, session, strategy_id: str, symbol: str, now_ts: float) -> bool:
+    async def _is_in_cooldown(
+        self,
+        session,
+        strategy_id: str,
+        symbol: str,
+        now_ts: float,
+        cooldown_override: float | None = None,
+    ) -> bool:
         """Cek cooldown sinyal menggunakan in-memory cache dengan fallback persistent ke database."""
-        eff_cooldown = self.cooldown_seconds
+        eff_cooldown = max(300.0, float(cooldown_override)) if cooldown_override is not None else self.cooldown_seconds
         # Dynamic Stoploss Guard: inspect consecutive stops from recent closed positions in DB
         key = (strategy_id, symbol)
         store = _risk_store()
@@ -282,10 +289,16 @@ class EdgeStrategyRunner:
             errors_accum: list[str] = []
 
             if tier1_non_eq:
+                t1_tfs = ["H4"]
+                for strat_cls in StrategyRegistry._registry.values():
+                    if getattr(strat_cls, "_custom_spec", None):
+                        ctf = str(getattr(strat_cls, "timeframe", "") or "").strip().upper()
+                        if ctf and ctf not in t1_tfs:
+                            t1_tfs.append(ctf)
                 freshness = await validate_data_freshness(
                     session,
                     symbols=tier1_non_eq,
-                    timeframes=["H4"],
+                    timeframes=t1_tfs,
                     max_ohlcv_age_hours=max_ohlcv,
                     log_warning=False,
                 )
@@ -429,7 +442,14 @@ class EdgeStrategyRunner:
                                 continue
 
                         # Cooldown check: Cegah materialisasi sinyal berulang dalam interval cooldown
-                        if await self._is_in_cooldown(session, sig.strategy_id, symbol, now_ts):
+                        sig_meta = getattr(sig, "meta", None) or {}
+                        raw_cd = getattr(sig, "cooldown_seconds", None)
+                        if raw_cd is None:
+                            raw_cd = sig_meta.get("cooldown_seconds")
+                        cd_override = max(300.0, float(raw_cd)) if raw_cd is not None else None
+                        if await self._is_in_cooldown(
+                            session, sig.strategy_id, symbol, now_ts, cooldown_override=cd_override
+                        ):
                             logger.debug(f"[{sig.strategy_id}] Signal for {symbol} in cooldown, skipping.")
                             continue
 

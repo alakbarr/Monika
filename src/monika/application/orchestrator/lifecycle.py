@@ -405,8 +405,7 @@ class AgentLifecycleComponent:
             _launch_task("MarketDataScheduler", self.market_data_scheduler.start, "market_data_scheduler")
         if self.macro_data_scheduler and hasattr(self.macro_data_scheduler, "start"):
             _launch_task("MacroDataScheduler", self.macro_data_scheduler.start, "macro_data_scheduler")
-        decision_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").lower()
-        if self.edge_strategy_runner and hasattr(self.edge_strategy_runner, "start") and decision_mode != "ai_only":
+        if self.edge_strategy_runner and hasattr(self.edge_strategy_runner, "start"):
             _launch_task("EdgeStrategyRunner", self.edge_strategy_runner.start, "edge_strategy_runner")
         if self.cycle_scheduler:
             _launch_task("CycleScheduler", self.cycle_scheduler.start, "cycle_scheduler")

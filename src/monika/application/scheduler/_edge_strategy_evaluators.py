@@ -84,7 +84,8 @@ async def arbitrate_and_route_candidates(
             reverse=True,
         )
         orthogonal_multi = any(
-            bool((getattr(c, "meta", None) or {}).get("pretrade_profile"))
+            bool((getattr(c, "meta", None) or {}).get("orthogonal_portfolio"))
+            or bool((getattr(c, "meta", None) or {}).get("pretrade_profile"))
             or c.strategy_id
             in (
                 "asia_brk_metals",

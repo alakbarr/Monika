@@ -146,10 +146,12 @@ async def handle_run_strategy_backtest(
     strategy_name = str(args.get("strategy") or "smc_fvg").lower()
 
     try:
-        from monika.application.analysis.strategies.registry import STRATEGY_REGISTRY, EdgeStrategy
-        from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
+        from dataclasses import asdict
 
-        # Resolve strategy class or fallback to base
+        from monika.application.analysis.strategies.registry import STRATEGY_REGISTRY
+        from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
+        from monika.application.backtest.weekly_consistency import compute_weekly_and_robustness_metrics
+
         strategy_cls = None
         for k, v in STRATEGY_REGISTRY.items():
             if strategy_name in k.lower() or k.lower() in strategy_name:
@@ -157,13 +159,11 @@ async def handle_run_strategy_backtest(
                 break
 
         if strategy_cls is None:
-            for k, v in STRATEGY_REGISTRY.items():
-                if isinstance(v, type) and issubclass(v, EdgeStrategy):
-                    strategy_cls = v
-                    break
-
-        if strategy_cls is None:
-            return {"status": "error", "message": f"Strategy '{strategy_name}' not found in registry."}
+            available_ids = sorted(STRATEGY_REGISTRY.keys())
+            return {
+                "error": f"Strategy '{strategy_name}' not found in STRATEGY_REGISTRY",
+                "available_strategies": available_ids,
+            }
 
         harness = IsolatedStrategyBacktestHarness(
             strategy_cls=strategy_cls,
@@ -200,7 +200,7 @@ async def handle_run_strategy_backtest(
             lookback_candles=min(5000, days_back * 24),
         )
 
-        return {
+        summary: dict[str, Any] = {
             "status": "success",
             "symbol": symbol,
             "strategy": strategy_cls.__name__ if hasattr(strategy_cls, "__name__") else strategy_name,
@@ -231,6 +231,9 @@ async def handle_run_strategy_backtest(
             if hasattr(metrics, "trades") and metrics.trades
             else [],
         }
+        if hasattr(metrics, "trades") and metrics.trades:
+            summary["weekly_metrics"] = asdict(compute_weekly_and_robustness_metrics(metrics.trades))
+        return summary
     except Exception as e:
         logger.error(f"Strategy backtest failed for {symbol}: {e}", exc_info=True)
         return {"status": "error", "error": str(e), "symbol": symbol, "strategy": strategy_name}

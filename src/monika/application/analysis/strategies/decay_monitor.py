@@ -9,6 +9,7 @@ ACTIVE -> (3 warnings) -> MONITORING -> (2 warnings) -> DECAYED -> (3 warnings) 
 import inspect
 import json
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -55,6 +56,7 @@ class StrategyHealth:
     is_incubation_passed: bool = False
     paper_gross_profit: float = 0.0
     paper_gross_loss: float = 0.0
+    rolling_live_pnls: list[float] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -70,6 +72,7 @@ class StrategyHealth:
             "is_incubation_passed": self.is_incubation_passed,
             "paper_gross_profit": self.paper_gross_profit,
             "paper_gross_loss": self.paper_gross_loss,
+            "rolling_live_pnls": list(self.rolling_live_pnls[-20:]),
         }
 
     @classmethod
@@ -89,6 +92,9 @@ class StrategyHealth:
         else:
             dt = datetime.now(timezone.utc)
 
+        raw_pnls = data.get("rolling_live_pnls") or []
+        clean_pnls = [float(x) for x in raw_pnls if isinstance(x, (int, float)) and math.isfinite(float(x))][-20:]
+
         return cls(
             strategy_id=data.get("strategy_id", "unknown"),
             state=state,
@@ -102,6 +108,7 @@ class StrategyHealth:
             is_incubation_passed=bool(data.get("is_incubation_passed", False)),
             paper_gross_profit=float(data.get("paper_gross_profit", 0.0)),
             paper_gross_loss=float(data.get("paper_gross_loss", 0.0)),
+            rolling_live_pnls=clean_pnls,
         )
 
 
@@ -263,6 +270,41 @@ class StrategyDecayMonitor(metaclass=ContainerSingletonMeta):
             if health.warning_count > 0:
                 health.warning_count = max(0, health.warning_count - 1)
 
+        if profit is not None and math.isfinite(float(profit)):
+            health.rolling_live_pnls.append(float(profit))
+            if len(health.rolling_live_pnls) > 20:
+                health.rolling_live_pnls = health.rolling_live_pnls[-20:]
+            if len(health.rolling_live_pnls) >= 10:
+                gross_profit = sum(p for p in health.rolling_live_pnls if p > 0)
+                gross_loss = abs(sum(p for p in health.rolling_live_pnls if p < 0))
+                rolling_pf = (gross_profit / gross_loss) if gross_loss > 0 else 99.0
+                rolling_wr = sum(1 for p in health.rolling_live_pnls if p > 0) / len(health.rolling_live_pnls)
+                if rolling_pf < 0.85 or rolling_wr < 0.35:
+                    health.warning_count += 1
+                    health.reason = (
+                        f"Rolling drift: PF={rolling_pf:.2f}, WR={rolling_wr:.1%} "
+                        f"over last {len(health.rolling_live_pnls)} trades"
+                    )
+                    self._check_transition(health)
+
+        health.last_evaluated = datetime.now(timezone.utc)
+        return health
+
+    def seed_certified_strategy(self, strategy_id: str, *, live_certified: bool = False) -> StrategyHealth:
+        """Seed StrategyDecayMonitor state for an HITL-approved custom strategy (Paper or Live-certified)."""
+        health = self.get_health(strategy_id)
+        if strategy_id in QUARANTINED_STRATEGY_IDS:
+            health.state = DecayState.DISABLED
+            health.is_incubation_passed = False
+            health.reason = "Quarantined strategy cannot be seeded"
+            return health
+        health.state = DecayState.ACTIVE
+        health.warning_count = 0
+        health.consecutive_losses = 0
+        health.is_incubation_passed = bool(live_certified)
+        health.reason = (
+            "Seeded certified custom strategy (live)" if live_certified else "Seeded certified custom strategy (paper)"
+        )
         health.last_evaluated = datetime.now(timezone.utc)
         return health
 

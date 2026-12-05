@@ -190,6 +190,7 @@ class ConfigManagementService:
         risk_parameter_reloader: Any = None,
         risk_gate: Any = None,
         runtime_settings: Any = None,
+        edge_strategy_runner: Any = None,
     ) -> bool:
         """Sync RiskGate, reloader, ConfigManager, StrategyRegistry, and CostTracker."""
         reloaded = False
@@ -210,6 +211,15 @@ class ConfigManagementService:
             if runtime_settings is not merged_settings:
                 runtime_settings.clear()
                 runtime_settings.update(merged_settings)
+            reloaded = True
+
+        if edge_strategy_runner is not None:
+            runner_settings = getattr(edge_strategy_runner, "settings", None)
+            if isinstance(runner_settings, dict) and runner_settings is not merged_settings:
+                runner_settings.clear()
+                runner_settings.update(merged_settings)
+            else:
+                edge_strategy_runner.settings = merged_settings
             reloaded = True
 
         try:
