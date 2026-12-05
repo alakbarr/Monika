@@ -161,6 +161,7 @@ async def handle_run_strategy_backtest(
         if strategy_cls is None:
             available_ids = sorted(STRATEGY_REGISTRY.keys())
             return {
+                "status": "error",
                 "error": f"Strategy '{strategy_name}' not found in STRATEGY_REGISTRY",
                 "available_strategies": available_ids,
             }
