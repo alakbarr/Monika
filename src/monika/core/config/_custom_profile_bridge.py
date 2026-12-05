@@ -202,7 +202,7 @@ def apply_mode_aware_paper_preservation(
         merged_trading["paper_trading"] = copy.deepcopy(dict(nested_pt))
     elif isinstance(root_pt, Mapping):
         merged["paper_trading"] = copy.deepcopy(dict(root_pt))
-    else:
+    elif root_pt is None and nested_pt is None:
         merged.setdefault("paper_trading", {"enabled": True})
         merged_trading.setdefault("paper_trading", {"enabled": True})
 

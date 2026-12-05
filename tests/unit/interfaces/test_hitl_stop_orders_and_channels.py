@@ -330,6 +330,7 @@ async def test_stop_order_fail_closed_validation(monkeypatch: pytest.MonkeyPatch
     from monika.application.agent.chat import action_execution as action_exec_mod
 
     monkeypatch.setattr(action_exec_mod, "_get_chat_store", lambda: fake_store)
+    monkeypatch.setattr(action_exec_mod, "get_session", lambda: _FakeTx())
     monkeypatch.setattr(action_exec_mod, "_get_chat_runtime", lambda: fake_runtime)
     with patch("monika.application.analysis.tools.tool_executor.ToolExecutor", fake_exec_cls):
         missing = await harness._execute_action(
@@ -392,8 +393,10 @@ async def test_execute_activate_and_rollback_profile_hermetic(tmp_path: Path, mo
             return None
 
     harness = _ChatHarness({"trading": {"paper_trading": {"enabled": False}}}, is_admin=True)
+    harness.execution_service = SimpleNamespace()
     configure_mandate_secret(b"test_secret_key_1234567890")
     monkeypatch.setattr(action_exec_mod, "_get_chat_store", lambda: SimpleNamespace(open_tx=lambda: _FakeTx()))
+    monkeypatch.setattr(action_exec_mod, "get_session", lambda: _FakeTx())
     try:
         with (
             patch(

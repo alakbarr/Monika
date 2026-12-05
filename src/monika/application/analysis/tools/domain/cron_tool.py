@@ -43,9 +43,13 @@ class CronActionInput(BaseModel):
         None, description="Instruction prompt or tool command to execute upon cron trigger."
     )
     description: Optional[str] = Field(None, description="Human-readable description of the schedule purpose.")
-    timezone: str = Field("Asia/Jakarta", description="IANA timezone for cron_expression (default Asia/Jakarta WIB).")
-    target_delivery: Optional[str] = Field(None, description="Target delivery channel (e.g. 'telegram', 'session').")
-    launch_mission: bool = Field(False, description="Escalate triggered job to AutonomousMissionService.")
+    timezone: str = Field(
+        default="Asia/Jakarta", description="IANA timezone for cron_expression (default Asia/Jakarta WIB)."
+    )
+    target_delivery: Optional[str] = Field(
+        default=None, description="Target delivery channel (e.g. 'telegram', 'session')."
+    )
+    launch_mission: bool = Field(default=False, description="Escalate triggered job to AutonomousMissionService.")
 
 
 @dataclass

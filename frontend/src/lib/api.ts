@@ -76,6 +76,15 @@ import type {
   McpClientsListResponse,
   McpToolsResponse,
   MemorySearchResponse,
+  MissionActionResponse,
+  MissionApprovalActionRequest,
+  MissionApprovalActionResponse,
+  MissionDeliverablesResponse,
+  MissionDetailResponse,
+  MissionExtendRequest,
+  MissionListResponse,
+  MissionSteerRequest,
+  MissionSteerResponse,
   ModelCatalogMutationResponse,
   ModelCatalogResponse,
   ModelTestResponse,
@@ -110,6 +119,7 @@ import type {
   StrategyAiDraftResponse,
   StrategyValidateRequest,
   StrategyValidateResponse,
+  StrategyProfileRollbackResponse,
   StrategyProfileSelectResponse,
   StrategyProfilesResponse,
   StrategyToggleResponse,
@@ -160,6 +170,8 @@ export const api = {
   }) => apiPost<StrategyProfileSelectResponse>('/config/strategy-profile', payload),
   toggleStrategy: (payload: { strategy_id: string; enabled: boolean; reason?: string }) =>
     apiPost<StrategyToggleResponse>('/config/strategy-toggle', payload),
+  rollbackStrategyProfile: () =>
+    apiPost<StrategyProfileRollbackResponse>('/config/strategy-profile/rollback', {}),
 
   graphState: (cycleId?: string, symbol?: string) => {
     const sp = new URLSearchParams();
@@ -538,4 +550,31 @@ export const api = {
     ),
   testCookieSession: (name: string) =>
     apiPost<CookieSessionTestResponse>(`/credentials/sessions/${encodeURIComponent(name)}/test`, {}),
+
+  // Autonomous Missions & HITL Profile Approval
+  listMissions: (status?: string, limit?: number) => {
+    const sp = new URLSearchParams();
+    if (status) sp.set('status', status);
+    if (limit !== undefined) sp.set('limit', String(limit));
+    const qs = sp.toString();
+    return apiGet<MissionListResponse>(`/missions${qs ? `?${qs}` : ''}`);
+  },
+  getMissionDetail: (missionId: string) =>
+    apiGet<MissionDetailResponse>(`/missions/${encodeURIComponent(missionId)}`),
+  steerMission: (missionId: string, body: MissionSteerRequest) =>
+    apiPost<MissionSteerResponse>(`/missions/${encodeURIComponent(missionId)}/steer`, body),
+  pauseMission: (missionId: string) =>
+    apiPost<MissionActionResponse>(`/missions/${encodeURIComponent(missionId)}/pause`, {}),
+  resumeMission: (missionId: string) =>
+    apiPost<MissionActionResponse>(`/missions/${encodeURIComponent(missionId)}/resume`, {}),
+  extendMission: (missionId: string, body?: MissionExtendRequest) =>
+    apiPost<MissionActionResponse>(`/missions/${encodeURIComponent(missionId)}/extend`, body ?? {}),
+  cancelMission: (missionId: string) =>
+    apiPost<MissionActionResponse>(`/missions/${encodeURIComponent(missionId)}/cancel`, {}),
+  approveMissionProfile: (missionId: string, body: MissionApprovalActionRequest) =>
+    apiPost<MissionApprovalActionResponse>(`/missions/${encodeURIComponent(missionId)}/approve-profile`, body),
+  rejectMissionProfile: (missionId: string, body: MissionApprovalActionRequest) =>
+    apiPost<MissionApprovalActionResponse>(`/missions/${encodeURIComponent(missionId)}/reject-profile`, body),
+  getMissionDeliverables: (missionId: string) =>
+    apiGet<MissionDeliverablesResponse>(`/missions/${encodeURIComponent(missionId)}/deliverables`),
 };

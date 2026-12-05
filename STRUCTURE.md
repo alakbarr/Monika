@@ -2348,6 +2348,7 @@ Monika/
 │   ├── e2e/
 │   │   ├── dashboard_e2e.spec.ts
 │   │   ├── global_teardown.ts
+│   │   ├── missions_and_profiles.spec.ts
 │   │   └── start_e2e_server.py
 │   ├── public/
 │   │   ├── favicon.svg
@@ -2433,6 +2434,7 @@ Monika/
 │   │   │   │   │   ├── Fase4TerminalAndHistory.test.tsx
 │   │   │   │   │   ├── GraphVisualizerPanel.test.tsx
 │   │   │   │   │   ├── MarketPerfPanels.test.tsx
+│   │   │   │   │   ├── MissionsAndCustomProfiles.test.tsx
 │   │   │   │   │   ├── ObservabilityPanel.test.tsx
 │   │   │   │   │   ├── OpsBenchmarkMemoryDebates.test.tsx
 │   │   │   │   │   ├── StrategyAndBenchmarkLab.test.tsx
@@ -2548,6 +2550,7 @@ Monika/
 │   │   │   │   ├── ActivityFeed.tsx
 │   │   │   │   ├── AgentChatPanel.tsx
 │   │   │   │   ├── AnalysisGrid.tsx
+│   │   │   │   ├── AutonomousMissionsTab.tsx
 │   │   │   │   ├── BacktestPanel.tsx
 │   │   │   │   ├── BenchmarkPanel.tsx
 │   │   │   │   ├── ClosedTradesHistoryPanel.tsx
@@ -4351,4 +4354,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 451 | **Total Tracked Files**: 3869
+**Total Tracked Directories**: 451 | **Total Tracked Files**: 3872

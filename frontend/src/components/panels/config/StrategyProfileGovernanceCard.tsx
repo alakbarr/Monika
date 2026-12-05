@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { api } from '../../../lib/api';
+import { formatErrorMessage } from '../../../lib/safeCollection';
 import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../../types/openapi';
 
 interface StrategyProfileGovernanceCardProps {
@@ -7,6 +9,7 @@ interface StrategyProfileGovernanceCardProps {
   getFieldValue: (path: string[], fallback?: unknown) => unknown;
   updateField: (path: string[], val: unknown) => void;
   setConfig: React.Dispatch<React.SetStateAction<Record<string, unknown>>>;
+  onProfilesRefresh?: () => Promise<void> | void;
 }
 
 const CORE_STRATEGIES = [
@@ -23,12 +26,48 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
   getFieldValue,
   updateField,
   setConfig,
+  onProfilesRefresh,
 }) => {
-  const currentProfile = String(getFieldValue(['trading', 'strategy_profile'], profilesInfo?.active_profile || 'ai_only'));
-  const currentMode = String(getFieldValue(['trading', 'decision_mode'], profilesInfo?.decision_mode || 'ai_only'));
+  const [localProfilesInfo, setLocalProfilesInfo] = useState<StrategyProfilesResponse | null>(profilesInfo);
+  const [rollingBack, setRollingBack] = useState(false);
+  const [rollbackNotice, setRollbackNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setLocalProfilesInfo(profilesInfo);
+  }, [profilesInfo]);
+
+  const currentProfile = String(getFieldValue(['trading', 'strategy_profile'], localProfilesInfo?.active_profile || 'ai_only'));
+  const currentMode = String(getFieldValue(['trading', 'decision_mode'], localProfilesInfo?.decision_mode || 'ai_only'));
   const paperEnabled = Boolean(
     getFieldValue(['trading', 'paper_trading', 'enabled'], getFieldValue(['paper_trading', 'enabled'], true)),
   );
+  const previousProfile = localProfilesInfo?.previous_strategy_profile;
+  const stagedCustomIds = getFieldValue(['trading', 'edge_strategy', 'custom_strategy_ids'], []);
+  const customStrategyIds = Array.from(
+    new Set([
+      ...(Array.isArray(localProfilesInfo?.custom_strategy_ids) ? localProfilesInfo.custom_strategy_ids : []),
+      ...(Array.isArray(stagedCustomIds) ? stagedCustomIds.map(String) : []),
+    ]),
+  ).filter((sid) => !CORE_STRATEGIES.some((core) => core.id === sid));
+
+  const handleRollback = async () => {
+    setRollingBack(true);
+    setRollbackNotice(null);
+    try {
+      const res = await api.rollbackStrategyProfile();
+      setRollbackNotice({
+        type: 'ok',
+        text: res.message || `Rolled back to ${res.rolled_back_to}`,
+      });
+      const refreshed = await api.strategyProfiles().catch(() => null);
+      if (refreshed) setLocalProfilesInfo(refreshed);
+      if (onProfilesRefresh) await onProfilesRefresh();
+    } catch (err: unknown) {
+      setRollbackNotice({ type: 'err', text: formatErrorMessage(err) });
+    } finally {
+      setRollingBack(false);
+    }
+  };
 
   const stageProfile = (prof: StrategyProfileSpec) => {
     setConfig((prev) => {
@@ -55,10 +94,25 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
           ? (prevEdge.strategies as Record<string, unknown>)
           : {};
       const disabledExisting = Object.fromEntries(Object.keys(prevStrategies).map((sid) => [sid, { enabled: false }]));
-      trading.edge_strategy = {
+      const certHmac =
+        prof.statistical_certification && typeof prof.statistical_certification === 'object'
+          ? (prof.statistical_certification as Record<string, unknown>).certification_hmac
+          : undefined;
+      const nextEdge: Record<string, unknown> = {
         ...prevEdge,
         strategies: { ...disabledExisting, ...(prof.strategies || {}) },
       };
+      if (prof.is_custom) {
+        nextEdge.custom_strategy_ids = Array.isArray(prof.custom_strategy_ids)
+          ? [...prof.custom_strategy_ids]
+          : Array.isArray(prevEdge.custom_strategy_ids)
+            ? [...prevEdge.custom_strategy_ids]
+            : [];
+        if (typeof certHmac === 'string' && certHmac) {
+          nextEdge.custom_profile_certification_hmac = certHmac;
+        }
+      }
+      trading.edge_strategy = nextEdge;
       const prevTrading =
         prev?.trading && typeof prev.trading === 'object' ? (prev.trading as Record<string, unknown>) : null;
       if (prevTrading?.paper_trading !== undefined) {
@@ -85,6 +139,24 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
           >
             {paperEnabled ? 'MODE: PAPER SAFE' : 'MODE: LIVE BROKER'}
           </span>
+          {previousProfile && (
+            <button
+              type="button"
+              disabled={!isAdmin || rollingBack}
+              onClick={() => void handleRollback()}
+              className="editorial-btn editorial-btn--ghost"
+              style={{
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                height: '28px',
+                padding: '0 10px',
+                borderRadius: '7px',
+                cursor: isAdmin && !rollingBack ? 'pointer' : 'not-allowed',
+              }}
+            >
+              {rollingBack ? 'Rolling back...' : `1-Click Rollback (${previousProfile})`}
+            </button>
+          )}
           <select
             aria-label="Decision Mode"
             disabled={!isAdmin}
@@ -105,14 +177,34 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
       </div>
 
       <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {profilesInfo?.profiles && (
+        {rollbackNotice && (
+          <div
+            role="alert"
+            style={{
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: `1px solid ${rollbackNotice.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+              background: rollbackNotice.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+              color: rollbackNotice.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+              fontSize: '12px',
+              fontFamily: 'var(--font-sans)',
+            }}
+          >
+            {rollbackNotice.text}
+          </div>
+        )}
+
+        {localProfilesInfo?.profiles && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
-            {profilesInfo.profiles.map((prof) => {
+            {localProfilesInfo.profiles.map((prof) => {
               const selected = currentProfile === prof.profile_id;
               const isRec =
                 prof.profile_id === 'hybrid_macro_council' ||
                 prof.profile_id === 'hybrid_optimal' ||
                 prof.profile_id === 'profile_b_optimal';
+              const certTooltip = prof.statistical_certification
+                ? JSON.stringify(prof.statistical_certification)
+                : undefined;
               return (
                 <button
                   key={prof.profile_id}
@@ -129,13 +221,24 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
                     gap: '6px',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-ink)' }}>{prof.short_name}</span>
-                    {isRec && (
-                      <span className="ws-pill ws-pill--gain">
-                        Recommended
-                      </span>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      {prof.is_custom && (
+                        <span
+                          className="ws-pill ws-pill--gain"
+                          title={certTooltip}
+                          style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}
+                        >
+                          CUSTOM · 8/8 CERTIFIED
+                        </span>
+                      )}
+                      {isRec && (
+                        <span className="ws-pill ws-pill--gain">
+                          Recommended
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', lineHeight: 1.45 }}>
                     {prof.expected_trades_per_year}/yr · WR {prof.expected_win_rate_pct} · {prof.expected_cagr_pct} CAGR · DD {prof.expected_max_dd_pct}
@@ -147,7 +250,10 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
         )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '12px' }}>
-          {CORE_STRATEGIES.map((st) => {
+          {[
+            ...CORE_STRATEGIES,
+            ...customStrategyIds.map((sid) => ({ id: sid, title: `Custom: ${sid}` })),
+          ].map((st) => {
             const enabled = Boolean(
               getFieldValue(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], currentMode !== 'ai_only'),
             );

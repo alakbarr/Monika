@@ -238,7 +238,9 @@ class ProgressiveToolRegistry:
                 tool_to_cat[t] = cat
 
         matches = []
-        tokens = [t for t in q.split() if len(t) > 1]
+        raw_tokens = [t for t in q.split() if len(t) > 1]
+        _stopwords = frozenset({"of", "to", "in", "on", "at", "by", "or", "as", "is", "an", "for", "the", "and"})
+        tokens = [t for t in raw_tokens if t not in _stopwords] or raw_tokens
         candidates: Dict[str, Dict[str, Any]] = dict(self._tool_by_name)
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry

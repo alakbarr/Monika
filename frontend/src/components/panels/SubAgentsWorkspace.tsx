@@ -15,6 +15,7 @@ import type {
   AgentTaskReportItem,
   ModelCatalogEntryItem,
 } from '../../types/openapi';
+import { AutonomousMissionsTab } from './AutonomousMissionsTab';
 import {
   ChevronDown,
   ChevronRight,
@@ -31,6 +32,7 @@ export const SubAgentsWorkspace: React.FC = () => {
   const isAdmin = userRole === 'admin';
   const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
 
+  const [workspaceTab, setWorkspaceTab] = useState<'agents' | 'missions'>('agents');
   const [groups, setGroups] = useState<AgentGroupItem[]>([]);
   const [criticalLocked, setCriticalLocked] = useState(false);
   const [criticalReason, setCriticalReason] = useState<string | null>(null);
@@ -157,6 +159,31 @@ export const SubAgentsWorkspace: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', height: 'calc(100vh - 188px)', minHeight: '460px' }}>
+      <div className="ws-seg-group" role="tablist" aria-label="Workspace mode" style={{ alignSelf: 'flex-start', flexShrink: 0 }}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceTab === 'agents'}
+          onClick={() => setWorkspaceTab('agents')}
+          className={`ws-seg-btn${workspaceTab === 'agents' ? ' ws-seg-btn--active' : ''}`}
+        >
+          Sub-Agents
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={workspaceTab === 'missions'}
+          onClick={() => setWorkspaceTab('missions')}
+          className={`ws-seg-btn${workspaceTab === 'missions' ? ' ws-seg-btn--active' : ''}`}
+        >
+          Autonomous Missions
+        </button>
+      </div>
+
+      {workspaceTab === 'missions' ? (
+        <AutonomousMissionsTab />
+      ) : (
+        <>
       {/* Slim Minimalist Toolbar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -645,6 +672,8 @@ export const SubAgentsWorkspace: React.FC = () => {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };
