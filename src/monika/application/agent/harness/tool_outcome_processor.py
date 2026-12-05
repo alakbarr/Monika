@@ -153,12 +153,23 @@ class ToolOutcomeProcessor:
                 return None
 
             newly_registered.sort(key=lambda item: harness._schema_tool_name(item))
-            native_additions = harness._promote_dynamic_tools_with_lru(
-                active_tools,
-                active_tool_name_set,
-                newly_registered,
-                dynamic_promoted_lru,
+            from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+            freeze_prefix = DynamicToolLoader.is_kv_cache_tool_freeze_enabled(
+                getattr(harness, "llm_client", None),
+                getattr(harness, "settings", None),
+                active_tool_name_set=active_tool_name_set,
             )
+            if freeze_prefix:
+                native_additions = newly_registered
+                loaded_payload["dispatch_mode"] = "invoke_deferred_tool"
+            else:
+                native_additions = harness._promote_dynamic_tools_with_lru(
+                    active_tools,
+                    active_tool_name_set,
+                    newly_registered,
+                    dynamic_promoted_lru,
+                )
             if not native_additions:
                 loaded_payload["activated"] = False
                 loaded_payload["reason"] = "CAPACITY_FULL"
@@ -170,10 +181,11 @@ class ToolOutcomeProcessor:
                     dynamic_tool_schemas[s_name] = added
             loaded_payload["activated"] = True
             loaded_payload["activated_tools"] = [harness._schema_tool_name(item) for item in native_additions]
+            dispatch_attr = ' dispatch_via="invoke_deferred_tool"' if freeze_prefix else ""
             schema_msg = {
                 "role": "user",
                 "content": (
-                    f'<loaded_tool_schemas category="{loaded_cat}">\n'
+                    f'<loaded_tool_schemas category="{loaded_cat}"{dispatch_attr}>\n'
                     f"{json.dumps(native_additions)}\n"
                     "</loaded_tool_schemas>"
                 ),
@@ -210,17 +222,27 @@ class ToolOutcomeProcessor:
             if entry is None:
                 return
             schema = entry.get_anthropic_schema()
-            added = harness._promote_dynamic_tools_with_lru(
-                active_tools,
-                active_tool_name_set,
-                [schema],
-                dynamic_promoted_lru,
+            from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+            freeze_prefix = DynamicToolLoader.is_kv_cache_tool_freeze_enabled(
+                getattr(harness, "llm_client", None),
+                getattr(harness, "settings", None),
+                active_tool_name_set=active_tool_name_set,
             )
-            if not added and "retrieve_spilled_context" not in active_tool_name_set:
-                active_tools.append(schema)
-                active_tool_name_set.add("retrieve_spilled_context")
-                dynamic_promoted_lru.append("retrieve_spilled_context")
-                added = [schema]
+            if freeze_prefix:
+                added = [schema] if "retrieve_spilled_context" not in active_tool_name_set else []
+            else:
+                added = harness._promote_dynamic_tools_with_lru(
+                    active_tools,
+                    active_tool_name_set,
+                    [schema],
+                    dynamic_promoted_lru,
+                )
+                if not added and "retrieve_spilled_context" not in active_tool_name_set:
+                    active_tools.append(schema)
+                    active_tool_name_set.add("retrieve_spilled_context")
+                    dynamic_promoted_lru.append("retrieve_spilled_context")
+                    added = [schema]
             if added:
                 dynamic_tool_schemas["retrieve_spilled_context"] = schema
                 schema_msg = {

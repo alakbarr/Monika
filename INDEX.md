@@ -6383,7 +6383,7 @@
 - **Top-Level Functions**:
   - `strip_internal_routing_wrappers(message: str) -> str`: Strip internal SessionPlan and volatile overlay headers before intent/tool routing.
   - `extract_interleaved_entity_anchors(q_clean: str) -> List[str]`: Extract high-precision entity anchors grouped by domain and interleaved round-robin.
-  - `fuse_intent_and_semantic_tools(router: ChatToolRouter, q_clean: str) -> Optional[List[Dict[str, Any]]]`: Fuse Decision Model intent + capability probabilities with entity anchors & semantic search.
+  - `fuse_intent_and_semantic_tools(router: ChatToolRouter, q_clean: str) -> Optional[List[Dict[str, Any]]]`: Fuse Stage-1 Decision pack probabilities, legacy capabilities, entity anchors, and semantic rank.
 
 #### `chat_tool_dispatcher.py` - *Semantic vector indexing and intent-to-tool dispatching for ChatToolRouter.*
 - **Path**: [`src/monika/application/agent/chat_tool_dispatcher.py`](src/monika/application/agent/chat_tool_dispatcher.py)
@@ -6758,8 +6758,8 @@
 - **Path**: [`src/monika/application/agent/harness/context_budget_manager.py`](src/monika/application/agent/harness/context_budget_manager.py)
 - **Classes**:
   - `class ContextBudgetManager`: Manages turn budgets, capacity adaptation, dynamic tool LRU, thinking budget, and fallback swap.
-    - `stub_exploration_tools(tools: List[Dict[str, Any]], called_tools: Set[str]) -> List[Dict[str, Any]]` - *Compress descriptions of already-called exploration tools to save context tokens.*
-    - `apply_truncation_guardrail(messages: List[Dict[str, Any]], system_prompt: Any, stage_name: str) -> List[Dict[str, Any]]` - *Preserve first user message and extract key quantitative facts before trimming.*
+    - `stub_exploration_tools(tools: List[Dict[str, Any]], called_tools: Set[str]) -> List[Dict[str, Any]]` - *Compress descriptions of called exploration tools when KV prefix caching is inactive.*
+    - `apply_truncation_guardrail(messages: List[Dict[str, Any]], system_prompt: Any, stage_name: str) -> List[Dict[str, Any]]` - *Preserve first user message and extract 8 cross-domain working state sections before trimming.*
     - `schema_tool_name(schema: Any) -> str`
     - `is_protected_from_dynamic_eviction(tool_name: str) -> bool`
     - `resolve_registered_tool_category(tool_name: str) -> Optional[str]`
@@ -6819,6 +6819,8 @@
     - `is_protected_from_dynamic_eviction(tool_name: str) -> bool` - *Identify core discovery, read, and terminal submission tools never evicted under LRU.*
     - `resolve_registered_tool_category(tool_name: str) -> Optional[str]` - *Resolve canonical ToolCategory for known registered tools; returns None for ad-hoc mock tools.*
     - `filter_loaded_tools_for_role(task_role: Optional[str], category: str, schemas: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Filter dynamically loaded category schemas against restricted RoleCapabilityProfile.*
+    - `is_kv_cache_tool_freeze_enabled(llm_client: Any, settings: Optional[Dict[str, Any]]) -> bool` - *Return True when active model supports KV prefix caching and deferred dispatch is available.*
+    - `ensure_deferred_dispatch_tool_if_caching(tools: List[Dict[str, Any]], llm_client: Any, settings: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Equip ``invoke_deferred_tool`` at Turn-0 when KV-caching freezes the active tool prefix.*
     - `resolve_compact_tool_cap(llm_client: Any, settings: Optional[Dict[str, Any]]) -> Optional[int]`
     - `cap_dynamic_tools_for_capacity(llm_client: Any, settings: Optional[Dict[str, Any]], candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Respect PromptCapacityTier budget when injecting dynamically loaded schemas into active_tools.*
     - `promote_dynamic_tools_with_lru(llm_client: Any, settings: Optional[Dict[str, Any]], active_tools: List[Dict[str, Any]], ...) -> List[Dict[str, Any]]` - *Promote newly loaded schemas into active_tools, evicting oldest LRU tools under COMPACT caps.*
@@ -10084,12 +10086,15 @@
   - `class ToolSearchInput(BaseModel)`: Input parameters for searching tools across the registry.
   - `class DescribeToolInput(BaseModel)`: Input parameters for retrieving full schema of a specific tool.
   - `class LoadToolCategoryInput(BaseModel)`: Input parameters for mounting an entire category pack.
+  - `class InvokeDeferredToolInput(BaseModel)`: Execute a deferred tool discovered via search_tools/describe_tool without mutating active tool schemas.
 - **Top-Level Functions**:
   - `get_tool_search_engine() -> ToolSearchEngine`: Return the global ToolSearchEngine singleton, synced with unified_tool_registry.
   - `get_non_admin_blocked_tools() -> frozenset[str]`: Return the canonical set of admin-only tool names hidden from non-admin users.
   - `async handle_tool_search(params: ToolSearchInput, context: Optional[Any]) -> str`: Search for relevant tools without loading their complete JSON schemas.
   - `async handle_describe_tool(params: DescribeToolInput, context: Optional[Any]) -> str`: Retrieve full schema and parameter specification for a tool, activating it in the session.
   - `async handle_load_tool_category(params: LoadToolCategoryInput, context: Optional[Any]) -> str`: Mount all tools in a specific category pack into active session context.
+  - `async execute_deferred_tool_call(tool_name: str, arguments: Optional[dict[str, Any]]) -> dict[str, Any]`: Safely dispatch a deferred tool call while preserving KV-cache frozen tool arrays and RBAC/HITL invariants.
+  - `async handle_invoke_deferred_tool(params: InvokeDeferredToolInput, context: Optional[Any], executor: Optional[Any], ...) -> str`: Invoke a deferred tool by name with structured arguments under full RBAC, HITL, and security enforcement.
 
 #### `web_tools.py` - *Web Research, Universal Search & Content Distillation Tools for Monika.*
 - **Path**: [`src/monika/application/analysis/tools/domain/web_tools.py`](src/monika/application/analysis/tools/domain/web_tools.py)

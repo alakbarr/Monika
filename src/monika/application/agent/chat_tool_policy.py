@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Dict, FrozenSet
 
+from monika.application.agent.routing.capability_packs import CapabilityPackRegistry
+
 
 class ChatToolPolicy:
     """Declarative intent-matching regexes, domain tool lists, and safety budgets."""
@@ -149,41 +151,21 @@ class ChatToolPolicy:
         "browser_session_navigate",
     )
 
-    PACK_MISSIONS = (
-        "start_autonomous_mission",
-        "get_autonomous_mission_status",
-        "control_autonomous_mission",
-    )
+    PACK_MISSIONS = CapabilityPackRegistry.get_tools("autonomous_missions")
 
-    PACK_STRATEGY_LAB = (
-        "run_strategy_backtest",
-        "run_custom_strategy_backtest",
-        "create_or_update_custom_strategy",
-        "evaluate_strategy_portfolio",
-        "audit_candidate_on_sealed_holdout",
-        "run_walk_forward_validation",
-        "run_monte_carlo_simulation",
-        "list_custom_strategies",
-        "list_strategy_profiles",
-        "list_strategy_indicators",
-        "inspect_historical_data_coverage",
-        "sync_historical_data_for_backtest",
-        "rollback_strategy_profile",
-    )
+    PACK_STRATEGY_LAB = CapabilityPackRegistry.get_tools("strategy_lab")
 
-    PACK_MT5_TOOLKIT = (
-        "audit_mt5_execution_quality",
-        "run_behavioral_discipline_audit",
-        "evaluate_prop_firm_readiness",
-        "scan_watchlist_setups",
-        "arm_pre_news_shield",
-        "quarantine_symbol",
-        "create_price_alert",
-        "create_indicator_alert",
-        "place_pending_order",
-        "cancel_pending_order",
-        "get_market_quote",
-    )
+    PACK_MT5_TOOLKIT = CapabilityPackRegistry.get_tools("mt5_toolkit")
+
+    PACK_MACRO_AND_CALENDAR = CapabilityPackRegistry.get_tools("macro_and_calendar")
+
+    PACK_SYSTEM_SELF_AWARENESS = CapabilityPackRegistry.get_tools("system_self_awareness")
+
+    PACK_UI_CONTROL_AND_CONFIG = CapabilityPackRegistry.get_tools("ui_control_and_config")
+
+    PACK_SKILL_LIFECYCLE = CapabilityPackRegistry.get_tools("skill_lifecycle")
+
+    PACK_CHART_VISUAL_REVIEW = CapabilityPackRegistry.get_tools("chart_visual_review")
 
     POWER_TOOL_PATTERNS = re.compile(
         r"\b((?:obrolan|chat|percakapan|diskusi)\s+(?:sebelumnya|kemarin|tadi|lalu|terdahulu|terakhir)|"
@@ -343,13 +325,13 @@ class ChatToolPolicy:
 
     MISSION_STATUS_PATTERNS = re.compile(
         r"\b(?:status\s+misi|progress\s+misi|progres\s+misi|cek\s+misi|daftar\s+misi|list\s+missions?|"
-        r"mission\s+status|mission\s+progress|check\s+mission|get_autonomous_mission_status)\b",
+        r"mission\s+status|mission\s+progress|check\s+mission|get_mission_status|list_missions)\b",
         re.IGNORECASE,
     )
 
     MISSION_CONTROL_PATTERNS = re.compile(
-        r"\b(?:pause|jeda|resume|lanjutkan|cancel|batalkan|hentikan|stop)\s+(?:misi|mission)\b|"
-        r"\bcontrol_autonomous_mission\b",
+        r"\b(?:pause|jeda|resume|lanjutkan|cancel|batalkan|hentikan|stop|extend|perpanjang|steer|arahkan)\s+(?:budget\s+)?(?:misi|mission)\b|"
+        r"\b(?:pause_mission|resume_mission|cancel_mission|steer_mission|extend_mission_budget)\b",
         re.IGNORECASE,
     )
 
@@ -358,8 +340,8 @@ class ChatToolPolicy:
         r"daftar\s+strategi|list_custom_strategies|list_strategy_profiles|list_strategy_indicators|"
         r"strategy\s+profile|strategy\s+indicator|indikator\s+strategi|"
         r"evaluate_strategy_portfolio|evaluasi\s+portofolio\s+strategi|portfolio\s+strategi|"
-        r"sealed\s+holdout|audit_candidate_on_sealed_holdout|walk[- ]?forward\s+validation|"
-        r"run_walk_forward_validation|sync_historical_data|inspect_historical_data_coverage|"
+        r"sealed\s+holdout|audit_candidate_on_sealed_holdout|walk[- ]?forward(?:\s+validation|\s+analysis|\s+optimization)?|"
+        r"run_walk_forward_analysis|run_walk_forward_optimization|sync_historical_data|inspect_historical_data_coverage|"
         r"cakupan\s+data\s+historis|data\s+historis\s+backtest)\b",
         re.IGNORECASE,
     )
@@ -372,14 +354,14 @@ class ChatToolPolicy:
 
     STOP_ORDER_PATTERNS = re.compile(
         r"\b(?:buy\s+stop|sell\s+stop|stop\s+order|pending\s+stop|limit\s+order|"
-        r"batalkan\s+(?:pending\s+)?order|cancel\s+pending\s+order|place_pending_order|cancel_pending_order)\b",
+        r"batalkan\s+(?:pending\s+)?order|cancel\s+pending\s+order|cancel_stale_pending_orders)\b",
         re.IGNORECASE,
     )
 
     ALERT_WATCH_PATTERNS = re.compile(
         r"\b(?:kabari\s+(?:aku|saya)|ingatkan\s+(?:aku|saya)|ingetin\s+(?:aku|saya)|"
         r"pantau\s+.{0,40}(?:kabari|kalau|jika|menyentuh|tembus)|"
-        r"(?:price|indicator|rsi|ema|macd)\s+alert|create_price_alert|create_indicator_alert|"
+        r"(?:price|indicator|rsi|ema|macd|behavioral)\s+alert|create_price_alert|create_behavioral_alert|"
         r"notify\s+me\s+(?:when|if)|alert\s+(?:me\s+)?(?:when|if))\b",
         re.IGNORECASE,
     )
@@ -417,7 +399,7 @@ class ChatToolPolicy:
 
     MT5_PRE_NEWS_SHIELD_PATTERNS = re.compile(
         r"\b(?:pre[- ]?news\s+shield|perisai\s+(?:berita|news)|lindungi\s+posisi\s+sebelum\s+(?:news|berita|nfp|cpi|fomc)|"
-        r"news\s+shield|proteksi\s+news|arm_pre_news_shield|pre_news_shield)\b",
+        r"news\s+shield|proteksi\s+news|schedule_pre_news_shield|pre_news_shield)\b",
         re.IGNORECASE,
     )
 

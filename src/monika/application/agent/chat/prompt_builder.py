@@ -467,29 +467,38 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         return "medium"
 
-    async def _invoke_decision_intent_classifier(self, msg: str) -> Optional[dict[str, Any]]:
-        """Invoke Decision Model intent classifier once and cache valid dict signals for turn tool routing."""
+    async def _invoke_decision_intent_classifier(
+        self,
+        msg: str,
+        *,
+        domain_hint: Optional[str] = None,
+        history: Optional[list[dict[str, Any]]] = None,
+        has_image: bool = False,
+        replied_text: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Invoke Stage-1 Decision Model intent classifier with 4k envelope and failover."""
         from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
-        from monika.core.primitives.decision_primitives import build_telegram_intent_questions
+        from monika.application.agent.routing.decision_tool_router import invoke_chat_decision_intent_classifier
 
-        decision_client = getattr(self, "_client_intent", None) or getattr(self, "_client_lite", None)
-        classify_fn = getattr(decision_client, "classify_json", None)
-        if not callable(classify_fn):
-            return None
         clean_key = strip_internal_routing_wrappers(str(msg or ""))
-        raw_res = classify_fn(
-            prompt="",
-            state={"user_message": clean_key[:600]},
-            decision_questions=build_telegram_intent_questions(),
-            timeout=4.0,
+        return await invoke_chat_decision_intent_classifier(
+            self,
+            clean_key,
+            domain_hint=domain_hint,
+            history=history,
+            has_image=has_image,
+            replied_text=replied_text,
         )
-        decision_res = await raw_res if inspect.isawaitable(raw_res) else raw_res
-        if isinstance(decision_res, dict) and decision_res:
-            self._last_intent_decision = (clean_key, decision_res)
-            return decision_res
-        return None
 
-    async def _ensure_intent_signals(self, msg: str) -> Optional[dict[str, Any]]:
+    async def _ensure_intent_signals(
+        self,
+        msg: str,
+        *,
+        domain_hint: Optional[str] = None,
+        history: Optional[list[dict[str, Any]]] = None,
+        has_image: bool = False,
+        replied_text: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
         """Return cached Decision Model intent signals for `msg`, invoking classifier at most once if absent."""
         from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
 
@@ -500,7 +509,13 @@ class PromptBuilderComponent(_ChatAgentBase):
         if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == clean_key and isinstance(cached[1], dict):
             return cached[1]
         try:
-            return await self._invoke_decision_intent_classifier(clean_key)
+            return await self._invoke_decision_intent_classifier(
+                clean_key,
+                domain_hint=domain_hint,
+                history=history,
+                has_image=has_image,
+                replied_text=replied_text,
+            )
         except Exception as err:
             logger.debug(f"[ChatAgent] Decision Model intent pre-fetch skipped: {err}")
             return None

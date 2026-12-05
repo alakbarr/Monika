@@ -266,34 +266,34 @@ class ChatToolRouter:
             logger.info("ChatToolRouter: Selected ZERO-TOOL mode for conversational greeting")
             return []
 
+        is_slash_cmd = q_clean.startswith("/")
+        if is_slash_cmd:
+            special_slash = self._dispatcher.route_special_intents(q_clean)
+            if special_slash is not None:
+                return special_slash
+
+        if intent_signals and not is_slash_cmd:
+            intent_val = str(intent_signals.get("intent") or "").strip().lower()
+            is_greeting = bool(
+                self.GREETING_PATTERNS.search(q_clean) and not self._dispatcher._has_functional_intent(q_clean)
+            )
+            if not is_greeting:
+                fused = fuse_intent_and_semantic_tools(
+                    self,
+                    q_clean,
+                    intent_signals=intent_signals,
+                    explicit_domain=domain,
+                )
+                if fused is not None:
+                    logger.info(
+                        f"ChatToolRouter: Two-stage Decision routing selected {len(fused)} tools (intent={intent_val})"
+                    )
+                    return fused
+
         if domain:
             explicit = self._dispatcher.route_explicit_domain(q_clean, domain)
             if explicit is not None:
                 return explicit
-
-        if intent_signals and (domain in (None, "", "trading")):
-            intent_val = str(intent_signals.get("intent") or "").strip().lower()
-            is_slash_or_special = q_clean.startswith("/") or bool(
-                self.GREETING_PATTERNS.search(q_clean) and not self._dispatcher._has_functional_intent(q_clean)
-            )
-            is_non_trading_vertical = bool(
-                self.CODING_PATTERNS.search(q_clean)
-                or self.DEVOPS_PATTERNS.search(q_clean)
-                or self.CUA_PATTERNS.search(q_clean)
-                or self.SKILL_PATTERNS.search(q_clean)
-                or self.WORKSPACE_PATTERNS.search(q_clean)
-                or self.BACKTEST_PATTERNS.search(q_clean)
-                or self.SCRIPTING_PATTERNS.search(q_clean)
-                or self.INTEL_PATTERNS.search(q_clean)
-                or intent_val in ("coding_workspace", "general_chat")
-            )
-            if not is_slash_or_special and not is_non_trading_vertical:
-                fused = fuse_intent_and_semantic_tools(self, q_clean, intent_signals=intent_signals)
-                if fused is not None:
-                    logger.info(
-                        f"ChatToolRouter: Intent-fused routing selected {len(fused)} tools (intent={intent_val})"
-                    )
-                    return fused
 
         special = self._dispatcher.route_special_intents(q_clean)
         if special is not None:

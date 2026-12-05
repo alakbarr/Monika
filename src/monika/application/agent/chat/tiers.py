@@ -315,11 +315,18 @@ class ExecutionTiersComponent(_ChatAgentBase):
             *(history or []),
             {"role": "user", "content": message_payload},
         ]
+        from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+        run_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+            list(tools),
+            client,
+            getattr(self, "settings", None),
+        )
         result = await loop.run_loop(
             session=session,
             system_prompt=eff_system_prompt,
             messages=messages,
-            tools=list(tools),
+            tools=run_tools,
             stage_name=stage_name,
             on_text_delta=getattr(self, "_active_stream_delta_cb", None),
         )

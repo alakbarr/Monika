@@ -525,13 +525,22 @@ class ChatAgent(
         elif preference == "auto":
             preference = "tier_deep"
 
-        if (
-            domain_profile == "trading"
-            and preference != "deep_research"
-            and not clean_message.lstrip().startswith("/")
-            and len(clean_message.strip()) >= 15
-        ):
-            await self._ensure_intent_signals(clean_message)
+        stripped_msg = clean_message.strip()
+        is_pure_greeting = bool(
+            len(stripped_msg) < 20
+            and re.match(
+                r"^(?:halo|hai|hi|hello|tes|ping|makasih|terima\s*kasih|thanks|ok|siap)[!.\s]*$",
+                stripped_msg,
+                re.I,
+            )
+        )
+        if stripped_msg and not stripped_msg.lstrip().startswith("/") and not is_pure_greeting:
+            await self._ensure_intent_signals(
+                clean_message,
+                domain_hint=domain_profile,
+                has_image=bool(image_bytes),
+                replied_text=replied_message_text,
+            )
 
         is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
             isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")

@@ -9,6 +9,24 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from monika.domain.ports.runtime_ports import PromptCapacityTier
+from monika.infrastructure.llm._prompt_tiers_tables import (
+    _COMPACT_CHAR_LIMIT,
+    _COMPACT_PARAM_TAG_RE,
+    _COMPACT_VARIANT_RE,
+    _CRITICAL_LINE_RE,
+    _ESSENTIAL_TOOL_PREFIXES,
+    _FULL_FRONTIER_MODEL_TAGS,
+    _GENERAL_ESSENTIAL_PREFIXES,
+    _MUST_KEEP_SECTION_HEADERS,
+    _P0_SECTION_RE,
+    _P1_SECTION_RE,
+    _P3_SECTION_RE,
+    _ROLE_DOMAIN_PRIORITY_TOOLS,
+    _SECTION_HEADER_RE,
+    _STANDARD_CHAR_LIMIT,
+    _STRICT_EIGHT_TOOL_TAG_RE,
+    _TRADING_ESSENTIAL_PREFIXES,
+)
 
 
 @dataclass
@@ -152,174 +170,7 @@ def build_tiered_prompt(
 # PromptCapacityTier imported from monika.domain.ports.runtime_ports
 
 
-_COMPACT_CHAR_LIMIT = 10000  # ~2,500-3,200 tokens (P1.1 compact upper ceiling)
-_STANDARD_CHAR_LIMIT = 36000  # ~9,000 tokens (P1.1 standard upper ceiling)
-_COMPACT_PARAM_TAG_RE = re.compile(
-    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|20b|22b|24b|27b|30b|32b|tiny|micro|nano)(?:$|[:/\-_])",
-    re.IGNORECASE,
-)
-_STRICT_EIGHT_TOOL_TAG_RE = re.compile(
-    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|tiny|micro|nano)(?:$|[:/\-_])",
-    re.IGNORECASE,
-)
-_GENERAL_ESSENTIAL_PREFIXES = (
-    "load_tool_category",
-    "retrieve_spilled_context",
-    "execute_analysis_code",
-    "inspect_workspace",
-    "read_file",
-    "write_file",
-    "apply_file_patch",
-    "edit_file",
-    "run_terminal_command",
-    "terminal",
-    "search_",
-    "web_search",
-    "fetch_url",
-)
-_TRADING_ESSENTIAL_PREFIXES = (
-    "retrieve_spilled_context",
-    "submit_",
-    "calculate_position_size",
-    "validate_trade_risk",
-    "get_asset_bundle",
-    "get_macro_rates",
-    "get_price_history",
-)
-_ESSENTIAL_TOOL_PREFIXES = _GENERAL_ESSENTIAL_PREFIXES + _TRADING_ESSENTIAL_PREFIXES
-_ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
-    "coding": (
-        "read_file",
-        "apply_file_patch",
-        "write_file",
-        "search_files",
-        "terminal",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "execute_code",
-        "lsp_query",
-        "present_deliverables",
-        "enter_plan_mode",
-        "inspect_workspace",
-    ),
-    "devops": (
-        "read_file",
-        "terminal",
-        "apply_file_patch",
-        "write_file",
-        "search_files",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "read_system_logs",
-        "process_manage",
-        "inspect_workspace",
-    ),
-    "research": (
-        "web_search",
-        "read_url",
-        "browser",
-        "search_academic",
-        "read_file",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "retrieve_spilled_context",
-        "search_historical_memories",
-        "get_fundamental_brief",
-        "get_macro_rates",
-    ),
-    "os_cua": (
-        "computer_use",
-        "terminal",
-        "browser",
-        "read_url",
-        "read_file",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "capture_terminal_screenshot",
-        "process_manage",
-        "write_file",
-        "inspect_workspace",
-    ),
-    "trading": (
-        "submit_asset_analysis",
-        "submit_fundamental_brief",
-        "calculate_position_size",
-        "get_market_context",
-        "get_price_data",
-        "get_institutional_data",
-        "get_macro_rates",
-        "get_macro_sentiment",
-        "get_macro_events",
-        "web_search",
-        "load_tool_category",
-        "search_tools",
-        "retrieve_spilled_context",
-        "get_price_history",
-        "get_technical_indicators",
-        "get_smc_zones",
-    ),
-    "general": (
-        "web_search",
-        "read_url",
-        "read_file",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "retrieve_spilled_context",
-        "get_system_health",
-        "present_deliverables",
-        "apply_file_patch",
-        "write_file",
-        "search_files",
-        "execute_code",
-    ),
-    "chat": (
-        "web_search",
-        "read_url",
-        "read_file",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "retrieve_spilled_context",
-        "get_system_health",
-        "present_deliverables",
-        "get_market_quote",
-        "get_account_info",
-    ),
-    "subagent": (
-        "read_file",
-        "search_files",
-        "apply_file_patch",
-        "write_file",
-        "terminal",
-        "web_search",
-        "read_url",
-        "search_tools",
-        "load_tool_category",
-        "describe_tool",
-        "present_deliverables",
-    ),
-}
-_MUST_KEEP_SECTION_HEADERS = (
-    "=== ROLE DIRECTIVE ===",
-    "=== SSoT RISK",
-    "=== SSoT EXECUTION INVARIANTS",
-    "=== NEGATIVE CONSTRAINTS ===",
-    "=== OUTPUT CONTRACT ===",
-    "=== COMPACT EXECUTION SCAFFOLD",
-    "=== PRE-ANSWER 3-POINT SELF-CHECK ===",
-    "MONIKA TRADING CONSTITUTION",
-)
-_CRITICAL_LINE_RE = re.compile(
-    r"(^###\s*PHASE\s+\d|riskgate|calculate_position_size|execute_analysis_code|outputverifier|read_file|fail[- ]closed|"
-    r"submit_fundamental_brief|submit_asset_analysis|adopted_bracket|LONG_OPTION_A|SHORT_OPTION_B|zero-arithmetic|"
-    r"role directive|constitution|schema|json|stop[- ]condition|mandatory|never\b|must\b|prohibit|r:r)",
-    re.IGNORECASE,
-)
+# Tier limits, priority tool tables, and regex patterns live in _prompt_tiers_tables.py.
 
 
 def strip_cache_anchor_padding(prompt_text: str) -> str:
@@ -353,6 +204,42 @@ def strip_cache_anchor_padding(prompt_text: str) -> str:
     return cleaned.strip()
 
 
+# Frontier tags live in _prompt_tiers_tables.py.
+
+
+def _lookup_catalog_entry(clean_model: str, settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Resolve model metadata from ``llm.models`` or ``llm.model_catalog`` with provider-prefix stripping."""
+    if not isinstance(settings, dict):
+        return {}
+    llm_cfg = settings.get("llm")
+    if not isinstance(llm_cfg, dict):
+        return {}
+    bare_model = clean_model.rsplit("/", 1)[-1]
+    for cfg_key in ("models", "model_catalog"):
+        section = llm_cfg.get(cfg_key)
+        if not isinstance(section, dict):
+            continue
+        for cand in (clean_model, bare_model):
+            entry = section.get(cand)
+            if isinstance(entry, dict):
+                return entry
+    return {}
+
+
+def _resolve_model_ctx_and_free(clean_model: str, settings: Optional[Dict[str, Any]]) -> Tuple[int, bool]:
+    """Return effective ``(context_window, is_free_cost_tier)`` from capabilities & catalog."""
+    from monika.infrastructure.providers.capabilities import get_model_capabilities
+
+    caps = get_model_capabilities(clean_model)
+    ctx_win = int(getattr(caps, "context_window", 200000) or 200000)
+    catalog_entry = _lookup_catalog_entry(clean_model, settings)
+    is_free = str(catalog_entry.get("cost_tier") or "").strip().lower() == "free"
+    cfg_ctx = catalog_entry.get("context_window")
+    if isinstance(cfg_ctx, int) and cfg_ctx > 0:
+        ctx_win = cfg_ctx
+    return ctx_win, is_free
+
+
 def resolve_prompt_capacity_tier(
     model_name: str,
     provider_name: str = "",
@@ -364,9 +251,11 @@ def resolve_prompt_capacity_tier(
     clean_prov = str(provider_name or "").strip().lower()
 
     if not clean_model and not clean_prov:
-        if isinstance(max_tokens, int) and 0 < max_tokens <= 2048:
-            return PromptCapacityTier.COMPACT
-        return PromptCapacityTier.STANDARD
+        return (
+            PromptCapacityTier.COMPACT
+            if (isinstance(max_tokens, int) and 0 < max_tokens <= 2048)
+            else PromptCapacityTier.STANDARD
+        )
 
     if (
         clean_model in ("openrouter/free", "free")
@@ -376,57 +265,24 @@ def resolve_prompt_capacity_tier(
     ):
         return PromptCapacityTier.COMPACT
 
-    from monika.infrastructure.providers.capabilities import get_model_capabilities
-
-    caps = get_model_capabilities(clean_model)
-    ctx_win = int(getattr(caps, "context_window", 200000) or 200000)
-    if isinstance(settings, dict):
-        llm_cfg = settings.get("llm", {})
-        if isinstance(llm_cfg, dict):
-            models_cfg = llm_cfg.get("models", {})
-            if isinstance(models_cfg, dict) and clean_model in models_cfg and isinstance(models_cfg[clean_model], dict):
-                cfg_ctx = models_cfg[clean_model].get("context_window")
-                if isinstance(cfg_ctx, int) and cfg_ctx > 0:
-                    ctx_win = cfg_ctx
-
-    if ctx_win <= 32768 or clean_prov == "ollama":
-        # Non-huge Ollama models (or anything <=32k context) default to COMPACT unless explicitly frontier >=65k non-small
-        if ctx_win <= 32768:
-            return PromptCapacityTier.COMPACT
-        if clean_prov == "ollama" and not any(tag in clean_model for tag in ("70b", "72b", "120b", "235b", "405b")):
-            return PromptCapacityTier.COMPACT
-
+    ctx_win, is_free_tier = _resolve_model_ctx_and_free(clean_model, settings)
+    if (
+        is_free_tier
+        or ctx_win <= 32768
+        or (clean_prov == "ollama" and not any(t in clean_model for t in ("70b", "72b", "120b", "235b", "405b")))
+    ):
+        return PromptCapacityTier.COMPACT
     if isinstance(max_tokens, int) and 0 < max_tokens <= 2048:
         return PromptCapacityTier.COMPACT
 
-    is_compact_variant = any(tag in clean_model for tag in ("flash", "haiku", "mini", "lite", "small", "fast"))
-    is_full_frontier = any(
-        tag in clean_model for tag in ("opus", "pro", "sonnet", "gpt-5", "gpt-4o", "o1", "o3", "reasoner", "r1")
-    )
+    is_compact_variant = bool(_COMPACT_VARIANT_RE.search(clean_model))
+    is_full_frontier = any(tag in clean_model for tag in _FULL_FRONTIER_MODEL_TAGS)
     if is_full_frontier and not is_compact_variant and ctx_win >= 128000:
         return PromptCapacityTier.FULL
-
     return PromptCapacityTier.STANDARD
 
 
-_SECTION_HEADER_RE = re.compile(
-    r"^(?:===\s+.+?\s*===|#{1,3}\s+\S.*|\[[A-Z0-9_ -]{3,}\](?:\s*:)?)$",
-    re.MULTILINE,
-)
-_P0_SECTION_RE = re.compile(
-    r"(?:role\s*directive|constitution|ssot\s*risk|ssot\s*execution|negative\s*constraints|"
-    r"output\s*contract|compact\s*execution\s*scaffold|pre-answer|self[- ]check|\[MUST_KEEP\]|"
-    r"fail[- ]closed|riskgate|schema|structured\s+response)",
-    re.IGNORECASE,
-)
-_P1_SECTION_RE = re.compile(
-    r"(?:workflow|verification|phase\s+\d|tool\s+usage|capabilities|execution|deliverable|invariant|rules?)",
-    re.IGNORECASE,
-)
-_P3_SECTION_RE = re.compile(
-    r"(?:example|examples|sample|few[- ]shot|verbose|historical|chronicle|filler|changelog|appendix)",
-    re.IGNORECASE,
-)
+# Section classification regexes live in _prompt_tiers_tables.py.
 
 
 def _split_semantic_prompt_sections(text: str) -> List[Tuple[str, str]]:
@@ -663,19 +519,9 @@ def resolve_adaptive_compact_tool_budget(
     ):
         return 8
 
-    from monika.infrastructure.providers.capabilities import get_model_capabilities
-
-    caps = get_model_capabilities(clean_model)
-    ctx_win = int(getattr(caps, "context_window", 200000) or 200000)
-    if isinstance(settings, dict):
-        llm_cfg = settings.get("llm", {})
-        if isinstance(llm_cfg, dict):
-            models_cfg = llm_cfg.get("models", {})
-            if isinstance(models_cfg, dict) and clean_model in models_cfg and isinstance(models_cfg[clean_model], dict):
-                cfg_ctx = models_cfg[clean_model].get("context_window")
-                if isinstance(cfg_ctx, int) and cfg_ctx > 0:
-                    ctx_win = cfg_ctx
-    if ctx_win <= 16384:
+    ctx_win, is_free_tier = _resolve_model_ctx_and_free(clean_model, settings)
+    if is_free_tier or ctx_win <= 16384:
+        return 8
         return 8
     if "flash" in clean_model or "lite" in clean_model:
         return 14

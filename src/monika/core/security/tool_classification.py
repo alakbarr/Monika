@@ -65,6 +65,7 @@ CORE_META_TOOLS: FrozenSet[str] = frozenset(
         "search_tools",
         "describe_tool",
         "load_tool_category",
+        "invoke_deferred_tool",
         "retrieve_spilled_context",
         "todo_write",
         "manage_todo",

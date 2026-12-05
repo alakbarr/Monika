@@ -162,6 +162,18 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
             "schemas": schemas,
         }
 
+    if normalized_name == "invoke_deferred_tool":
+        from monika.application.analysis.tools.domain.tool_search_tools import execute_deferred_tool_call
+
+        target_name = tool_input.get("tool_name", "") if isinstance(tool_input, dict) else ""
+        target_args = tool_input.get("arguments", {}) if isinstance(tool_input, dict) else {}
+        return await execute_deferred_tool_call(
+            str(target_name or ""),
+            target_args if isinstance(target_args, dict) else {},
+            executor=executor,
+            session=getattr(executor, "session", None),
+        )
+
     if (
         normalized_name in executor.prefetch_satisfied_tools
         and isinstance(tool_input, dict)

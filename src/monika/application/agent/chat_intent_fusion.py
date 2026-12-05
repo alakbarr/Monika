@@ -18,6 +18,11 @@ import re
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Tuple
 
 from monika.application.agent.chat_tool_policy import ChatToolPolicy
+from monika.application.agent.routing.capability_packs import CapabilityPackRegistry
+from monika.application.agent.routing.decision_tool_router import (
+    extract_pack_probabilities,
+    infer_effective_domain,
+)
 
 if TYPE_CHECKING:
     from monika.application.agent.chat_tool_router import ChatToolRouter
@@ -50,11 +55,28 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
         "read_system_logs",
     ),
     "raw_database_sql": ("query_database_sql", "read_database_records", "inspect_database_schema"),
-    "coding_workspace": ("read_file", "search_files", "terminal"),
+    "coding_workspace": ("read_file", "search_files", "apply_file_patch", "terminal"),
+    "quant_code_lab": ("execute_code", "save_script", "run_saved_script", "run_analytical_query"),
+    "web_research": ("web_search", "read_url", "search_academic", "save_market_intelligence"),
+    "cua_desktop": ("computer_use", "browser_session_navigate", "capture_terminal_screenshot"),
+    "chart_visual_review": (
+        "chart_vision_analyze",
+        "capture_mt5_chart_screenshot",
+        "get_mt5_chart_objects",
+        "plot_price_chart",
+    ),
+    "skill_lifecycle": ("skills_list", "skill_view", "create_skill", "skill_manage"),
+    "ui_config_control": (
+        "update_config_parameter",
+        "list_operator_commands",
+        "get_system_health",
+        "run_system_doctor_check",
+    ),
     "autonomous_mission": (
         "start_autonomous_mission",
-        "get_autonomous_mission_status",
-        "control_autonomous_mission",
+        "get_mission_status",
+        "pause_mission",
+        "list_missions",
     ),
     "strategy_lab": (
         "run_strategy_backtest",
@@ -165,28 +187,38 @@ def strip_internal_routing_wrappers(message: str) -> str:
 
 
 def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
-    """Extract high-priority anchors for Autonomous Missions, Strategy Lab, and MT5 Toolkit."""
+    """Extract high-priority anchors for Autonomous Missions, Strategy Lab, MT5 Toolkit, UI/Skills, and Chart Vision."""
     anchors: List[str] = []
     if ChatToolPolicy.MISSION_CONTROL_PATTERNS.search(q_clean):
-        anchors.extend(["control_autonomous_mission", "get_autonomous_mission_status"])
+        q_low = q_clean.lower()
+        if any(w in q_low for w in ("resume", "lanjut")):
+            anchors.extend(["resume_mission", "get_mission_status"])
+        elif any(w in q_low for w in ("cancel", "batalkan", "hentikan", "stop")):
+            anchors.extend(["cancel_mission", "get_mission_status"])
+        elif any(w in q_low for w in ("extend", "perpanjang")):
+            anchors.extend(["extend_mission_budget", "get_mission_status"])
+        elif any(w in q_low for w in ("steer", "arahkan")):
+            anchors.extend(["steer_mission", "get_mission_status"])
+        else:
+            anchors.extend(["pause_mission", "get_mission_status"])
     if ChatToolPolicy.MISSION_STATUS_PATTERNS.search(q_clean):
-        anchors.extend(["get_autonomous_mission_status", "control_autonomous_mission"])
+        anchors.extend(["get_mission_status", "list_missions", "pause_mission"])
     if ChatToolPolicy.MISSION_START_PATTERNS.search(q_clean):
-        anchors.extend(["start_autonomous_mission", "get_autonomous_mission_status"])
+        anchors.extend(["start_autonomous_mission", "get_mission_status"])
     if ChatToolPolicy.ROLLBACK_PROFILE_PATTERNS.search(q_clean):
         anchors.extend(["rollback_strategy_profile", "list_strategy_profiles"])
     if ChatToolPolicy.STOP_ORDER_PATTERNS.search(q_clean):
         if re.search(r"\b(?:batalkan|cancel)\b", q_clean, re.I):
-            anchors.extend(["cancel_pending_order", "place_pending_order", "propose_action"])
+            anchors.extend(["cancel_stale_pending_orders", "get_pending_orders", "propose_action"])
         else:
-            anchors.extend(["place_pending_order", "cancel_pending_order", "propose_action"])
+            anchors.extend(["propose_action", "get_pending_orders", "cancel_stale_pending_orders"])
     if ChatToolPolicy.ALERT_WATCH_PATTERNS.search(q_clean):
-        if re.search(r"\b(?:rsi|ema|macd|stochastic|atr|indikator|indicator)\b", q_clean, re.I):
-            anchors.extend(["create_indicator_alert", "create_price_alert", "propose_action"])
+        if re.search(r"\b(?:rsi|ema|macd|stochastic|atr|indikator|indicator|behavioral|psikologi)\b", q_clean, re.I):
+            anchors.extend(["create_behavioral_alert", "create_price_alert", "propose_action"])
         else:
-            anchors.extend(["create_price_alert", "create_indicator_alert", "propose_action"])
+            anchors.extend(["create_price_alert", "create_behavioral_alert", "propose_action"])
     if ChatToolPolicy.QUARANTINE_PATTERNS.search(q_clean):
-        anchors.extend(["quarantine_symbol", "get_risk_state"])
+        anchors.extend(["create_behavioral_alert", "get_active_negative_constraints", "get_risk_state"])
     if ChatToolPolicy.MT5_EXEC_AUDIT_PATTERNS.search(q_clean):
         anchors.extend(["audit_mt5_execution_quality", "get_trade_history"])
     if ChatToolPolicy.MT5_DISCIPLINE_PATTERNS.search(q_clean):
@@ -196,12 +228,12 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
     if ChatToolPolicy.MT5_WATCHLIST_SCAN_PATTERNS.search(q_clean):
         anchors.extend(["scan_watchlist_setups", "trigger_market_scan"])
     if ChatToolPolicy.MT5_PRE_NEWS_SHIELD_PATTERNS.search(q_clean):
-        anchors.extend(["arm_pre_news_shield", "get_economic_calendar"])
+        anchors.extend(["schedule_pre_news_shield", "get_economic_calendar"])
     if ChatToolPolicy.STRATEGY_LAB_PATTERNS.search(q_clean):
         if re.search(r"\b(?:sealed\s+holdout|holdout)\b", q_clean, re.I):
             anchors.append("audit_candidate_on_sealed_holdout")
         if re.search(r"\bwalk[- ]?forward\b", q_clean, re.I):
-            anchors.append("run_walk_forward_validation")
+            anchors.extend(["run_walk_forward_analysis", "run_walk_forward_optimization"])
         if re.search(r"\b(?:portfolio|portofolio)\b", q_clean, re.I):
             anchors.append("evaluate_strategy_portfolio")
         if re.search(r"\b(?:custom|kustom|buat\s+strategi|simpan\s+strategi)\b", q_clean, re.I):
@@ -218,7 +250,8 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
             t in anchors
             for t in (
                 "audit_candidate_on_sealed_holdout",
-                "run_walk_forward_validation",
+                "run_walk_forward_analysis",
+                "run_walk_forward_optimization",
                 "evaluate_strategy_portfolio",
                 "create_or_update_custom_strategy",
                 "list_strategy_indicators",
@@ -227,6 +260,16 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
             )
         ):
             anchors.extend(["run_strategy_backtest", "list_custom_strategies"])
+    if re.search(
+        r"\b(ganti\s+tema|dark\s*mode|light\s*mode|theme|ganti\s+model|ubah\s+risk|risk\s+per\s+trade|update_config)\b",
+        q_clean,
+        re.I,
+    ):
+        anchors.extend(["update_config_parameter", "list_operator_commands", "get_system_health"])
+    if re.search(r"\b(skill|elliott\s+wave|sambungkan\s+skill|buat\s+skill)\b", q_clean, re.I):
+        anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage"])
+    if re.search(r"\b(screenshot\s+chart|drawing|indikator\s+di\s+chart|review\s+chart|chart_vision)\b", q_clean, re.I):
+        anchors.extend(["chart_vision_analyze", "capture_mt5_chart_screenshot", "get_mt5_chart_objects"])
     if ChatToolPolicy.QUOTE_PRICE_PATTERNS.search(q_clean):
         anchors.append("get_market_quote")
     return anchors
@@ -532,12 +575,14 @@ def fuse_intent_and_semantic_tools(
     *,
     intent_signals: Mapping[str, Any],
     max_tools: int = ChatToolPolicy.MAX_ROUTED_TOOLS,
+    explicit_domain: Optional[str] = None,
 ) -> Optional[List[Dict[str, Any]]]:
-    """Fuse Decision Model intent + capability probabilities with entity anchors & semantic search."""
+    """Fuse Stage-1 Decision pack probabilities, legacy capabilities, entity anchors, and semantic rank."""
     intent = str(intent_signals.get("intent") or "").strip().lower()
     raw_probs = intent_signals.get("_probabilities")
     probs_map: Mapping[str, Any] = raw_probs if isinstance(raw_probs, Mapping) else {}
     has_explicit_db = bool(ChatToolPolicy.DATABASE_PATTERNS.search(q_clean))
+    pack_scores = extract_pack_probabilities(intent_signals)
 
     entity_anchors = extract_interleaved_entity_anchors(q_clean)
     ordered: List[str] = []
@@ -551,36 +596,35 @@ def fuse_intent_and_semantic_tools(
     for anchor in entity_anchors:
         _add_one(anchor)
 
+    raw_sql_prob = max(
+        float((probs_map.get("cap_raw_sql_admin") or {}).get("true", 0.0) or 0.0),
+        float(pack_scores.get("raw_database_sql", 0.0)),
+    )
     if intent in INTENT_PRIMARY_TOOLS:
-        raw_sql_prob = float((probs_map.get("cap_raw_sql_admin") or {}).get("true", 0.0) or 0.0)
         if intent != "raw_database_sql" or has_explicit_db or raw_sql_prob >= 0.75:
             for tool_name in INTENT_PRIMARY_TOOLS[intent][:4]:
                 _add_one(tool_name)
 
-    ranked_caps: List[Tuple[float, str]] = []
-    for cap_name in CAPABILITY_TOOLS:
-        cap_val = intent_signals.get(cap_name)
-        p_true = float((probs_map.get(cap_name) or {}).get("true", 0.0) or 0.0)
-        if p_true == 0.0 and str(cap_val).upper() in ("YES", "TRUE"):
-            p_true = 0.75
-        threshold = 0.75 if cap_name == "cap_raw_sql_admin" else 0.60
-        if p_true >= threshold:
-            ranked_caps.append((p_true, cap_name))
-    ranked_caps.sort(reverse=True)
+    ranked_packs = sorted(((prob, pid) for pid, prob in pack_scores.items()), reverse=True)[:4]
+    pack_tool_lists = [CapabilityPackRegistry.get_tools(pid) for _, pid in ranked_packs]
+    activated_pack_tools = {t for tools in pack_tool_lists for t in tools}
+    for depth in range(5):
+        for tools_for_pack in pack_tool_lists:
+            if depth < len(tools_for_pack):
+                _add_one(tools_for_pack[depth])
 
-    top_caps = [cap for _, cap in ranked_caps[:4]]
-    for depth in range(4):
-        for cap in top_caps:
-            tools_for_cap = CAPABILITY_TOOLS[cap]
-            if depth < len(tools_for_cap):
-                _add_one(tools_for_cap[depth])
-
+    eff_domain = infer_effective_domain(
+        intent=intent,
+        pack_scores=pack_scores,
+        explicit_domain=explicit_domain,
+    )
     sem_candidates = [
         t
         for t in router._semantic_vector_search(q_clean, top_k=6, min_score=0.14)
-        if t not in TRADING_SEMANTIC_BLOCKLIST and not t.startswith(("terminal_", "mcp_"))
+        if not t.startswith(("terminal_", "mcp_"))
+        and (eff_domain != "trading" or t in activated_pack_tools or t not in TRADING_SEMANTIC_BLOCKLIST)
     ]
-    for st in sem_candidates[:2]:
+    for st in sem_candidates[:3]:
         if st in router.tool_map and st not in seen:
             insert_idx = min(len(ordered), max(len(entity_anchors), 7))
             ordered.insert(insert_idx, st)
@@ -592,4 +636,4 @@ def fuse_intent_and_semantic_tools(
     selected = router._get_tools_by_names(ordered)
     if not selected:
         return None
-    return router._finalize_selected(selected, intent_domain="trading", max_tools=max_tools)
+    return router._finalize_selected(selected, intent_domain=eff_domain, max_tools=max_tools)

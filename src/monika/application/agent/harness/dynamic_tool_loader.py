@@ -24,6 +24,7 @@ _PRIORITY_PROTECTED_ORDER: tuple[str, ...] = (
     "describe_tool",
     "load_tool_category",
     "read_file",
+    "invoke_deferred_tool",
     "get_market_quote",
     "get_portfolio_state",
 )
@@ -115,6 +116,54 @@ class DynamicToolLoader:
             logger.warning(f"[UnifiedAgentLoop] Role tool filter failed closed for '{category}': {exc}")
             return []
         return schemas
+
+    @staticmethod
+    def is_kv_cache_tool_freeze_enabled(
+        llm_client: Any,
+        settings: Optional[Dict[str, Any]] = None,
+        *,
+        active_tool_name_set: Optional[Set[str]] = None,
+    ) -> bool:
+        """Return True when active model supports KV prefix caching and deferred dispatch is available."""
+        explicit_freeze: Any = None
+        if isinstance(settings, dict) and isinstance(settings.get("llm"), dict):
+            explicit_freeze = settings["llm"].get("freeze_cached_tool_array")
+            if explicit_freeze is False:
+                return False
+        if active_tool_name_set is not None and "invoke_deferred_tool" not in active_tool_name_set:
+            if explicit_freeze is not True:
+                return False
+        if llm_client is None:
+            return False
+        model_id = StreamRelay.get_client_str_attr(llm_client, "model_name", "model", default="")
+        if not model_id:
+            return False
+        from monika.domain.ports.runtime_ports import get_model_capabilities
+
+        return bool(getattr(get_model_capabilities(model_id), "supports_caching", False))
+
+    @classmethod
+    def ensure_deferred_dispatch_tool_if_caching(
+        cls,
+        tools: List[Dict[str, Any]],
+        llm_client: Any,
+        settings: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Equip ``invoke_deferred_tool`` at Turn-0 when KV-caching freezes the active tool prefix."""
+        base = list(tools or ())
+        if not base or not cls.is_kv_cache_tool_freeze_enabled(llm_client, settings):
+            return base
+        names = {cls.schema_tool_name(t) for t in base if isinstance(t, dict)}
+        has_discovery = bool(names & {"search_tools", "tool_search", "describe_tool", "load_tool_category"})
+        if not has_discovery or "invoke_deferred_tool" in names:
+            return base
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+        unified_tool_registry._ensure_builtins_loaded()
+        entry = unified_tool_registry.get_tool("invoke_deferred_tool")
+        if entry is None:
+            return base
+        return [*base, entry.get_anthropic_schema()]
 
     @staticmethod
     def resolve_compact_tool_cap(llm_client: Any, settings: Optional[Dict[str, Any]]) -> Optional[int]:

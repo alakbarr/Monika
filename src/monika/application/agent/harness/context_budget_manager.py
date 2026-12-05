@@ -46,8 +46,24 @@ class ContextBudgetManager:
     _PROTECTED_DYNAMIC_EVICTION_TOOLS = PROTECTED_DYNAMIC_EVICTION_TOOLS
 
     @staticmethod
-    def stub_exploration_tools(tools: List[Dict[str, Any]], called_tools: Set[str]) -> List[Dict[str, Any]]:
-        """Compress descriptions of already-called exploration tools to save context tokens."""
+    def stub_exploration_tools(
+        tools: List[Dict[str, Any]],
+        called_tools: Set[str],
+        *,
+        cache_enabled: Optional[bool] = None,
+        client: Any = None,
+        settings: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Compress descriptions of called exploration tools when KV prefix caching is inactive."""
+        freeze_for_cache = cache_enabled is True or (
+            cache_enabled is None
+            and client is not None
+            and DynamicToolLoader.is_kv_cache_tool_freeze_enabled(client, settings)
+        )
+        if freeze_for_cache:
+            # Keep every tool schema byte-identical across turns so provider KV-cache prefix hash stays 100% invariant.
+            return list(tools)
+
         non_stubbed = {
             "propose_action",
             "exit_plan_mode",
@@ -63,6 +79,7 @@ class ContextBudgetManager:
             "calculate_position_size",
             "validate_trade_risk",
             "load_tool_category",
+            "invoke_deferred_tool",
         }
         stubbed: List[Dict[str, Any]] = []
         for tool in tools:
@@ -92,10 +109,56 @@ class ContextBudgetManager:
         system_prompt: Any = "",
         stage_name: str = "general",
     ) -> List[Dict[str, Any]]:
-        """Preserve first user message and extract key quantitative facts before trimming."""
+        """Preserve first user message and extract 8 cross-domain working state sections before trimming."""
         if not messages:
             return []
+
         facts: List[str] = []
+        sections: Dict[str, List[str]] = {
+            "research_sources": [],
+            "indicator_code_version": [],
+            "oos_metrics": [],
+            "user_chart_drawings": [],
+            "active_mission_id": [],
+            "pending_goals": [],
+            "quant_facts": [],
+            "constraints": [],
+        }
+
+        def _append_unique(bucket: str, val: str) -> None:
+            clean = str(val or "").strip()[:160]
+            if clean and clean not in sections[bucket] and len(sections[bucket]) < 4:
+                sections[bucket].append(clean)
+
+        section_key_map: Dict[str, tuple[str, ...]] = {
+            "research_sources": ("url", "source", "sources", "citations"),
+            "indicator_code_version": ("script_name", "file_path", "path", "version"),
+            "oos_metrics": ("profit_factor", "sharpe", "oos_pf", "win_rate", "max_drawdown_pct"),
+            "user_chart_drawings": ("drawings", "zones", "chart_annotations", "symbol"),
+            "active_mission_id": ("mission_id", "active_mission_id"),
+            "pending_goals": ("goal", "pending_todos", "next_step"),
+            "constraints": ("negative_constraints", "risk_verdict", "constraint", "max_risk_pct"),
+        }
+
+        def _ingest_dict(data: Dict[str, Any]) -> None:
+            if "atr_14" in data:
+                facts.append(f"ATR_14={data['atr_14']}")
+                _append_unique("quant_facts", f"ATR_14={data['atr_14']}")
+            latest = data.get("latest")
+            if isinstance(latest, dict) and "close" in latest and "date" in latest:
+                facts.append(f"Latest_Close={latest['close']} on {latest['date']}")
+                _append_unique("quant_facts", f"Latest_Close={latest['close']} on {latest['date']}")
+            if "trend_5d" in data:
+                facts.append(f"Trend_5d={data['trend_5d']}")
+                _append_unique("quant_facts", f"Trend_5d={data['trend_5d']}")
+            if "risk_sentiment" in data:
+                facts.append(f"Risk_Sentiment={data['risk_sentiment']}")
+                _append_unique("quant_facts", f"Risk_Sentiment={data['risk_sentiment']}")
+            for sec_name, keys in section_key_map.items():
+                for k in keys:
+                    if k in data and data[k] not in (None, "", [], {}):
+                        _append_unique(sec_name, f"{k}={data[k]}")
+
         for m in messages:
             content = m.get("content")
             if isinstance(content, list):
@@ -103,20 +166,15 @@ class ContextBudgetManager:
                     if isinstance(b, dict) and b.get("type") == "tool_result":
                         raw = str(b.get("content", ""))
                         try:
-                            data = json.loads(raw)
-                            if isinstance(data, dict):
-                                if "atr_14" in data:
-                                    facts.append(f"ATR_14={data['atr_14']}")
-                                latest = data.get("latest")
-                                if isinstance(latest, dict) and "close" in latest and "date" in latest:
-                                    facts.append(f"Latest_Close={latest['close']} on {latest['date']}")
-                                if "trend_5d" in data:
-                                    facts.append(f"Trend_5d={data['trend_5d']}")
-                                if "risk_sentiment" in data:
-                                    facts.append(f"Risk_Sentiment={data['risk_sentiment']}")
+                            parsed = json.loads(raw)
+                            if isinstance(parsed, dict):
+                                _ingest_dict(parsed)
                         except Exception:
                             logging.getLogger("monika.suppressed").debug("suppressed")
-        summary = "CONTEXT WINDOW STATE SUMMARY: " + (", ".join(facts) if facts else "prior turns compacted")
+
+        section_parts = [f"{sec}: " + "; ".join(items) for sec, items in sections.items() if items]
+        all_parts = facts + [p for p in section_parts if p not in facts]
+        summary = "CONTEXT WINDOW STATE SUMMARY: " + (", ".join(all_parts) if all_parts else "prior turns compacted")
         first = dict(messages[0])
         tail = [dict(m) for m in messages[-2:]] if len(messages) > 2 else []
         return [first, {"role": "user", "content": summary}, *tail]

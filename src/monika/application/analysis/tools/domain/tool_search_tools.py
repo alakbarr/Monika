@@ -23,6 +23,12 @@ from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.tool_search_engine import ToolSearchEngine
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.core.security.tool_classification import (
+    PROTECTED_FINANCIAL_TOOLS,
+    ToolCapability,
+    classify_extended_hitl_tool,
+    is_autonomous_cron_safe_tool,
+)
 
 logger = logging.getLogger("TradingAgent.Tools.ToolSearchTools")
 
@@ -79,6 +85,16 @@ class LoadToolCategoryInput(BaseModel):
     category: str = Field(
         ...,
         description="Category name to mount into active tool context (e.g. 'MACRO', 'TECHNICAL', 'SENTIMENT', 'FILESYSTEM', 'SYSTEM').",
+    )
+
+
+class InvokeDeferredToolInput(BaseModel):
+    """Execute a deferred tool discovered via search_tools/describe_tool without mutating active tool schemas."""
+
+    tool_name: str = Field(..., description="Exact canonical tool name or registered alias.")
+    arguments: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured arguments matching the deferred tool input schema.",
     )
 
 
@@ -261,3 +277,100 @@ async def handle_load_tool_category(
         },
         indent=2,
     )
+
+
+async def execute_deferred_tool_call(
+    tool_name: str,
+    arguments: Optional[dict[str, Any]] = None,
+    *,
+    executor: Optional[Any] = None,
+    context: Optional[Any] = None,
+    session: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Safely dispatch a deferred tool call while preserving KV-cache frozen tool arrays and RBAC/HITL invariants."""
+    raw_name = str(tool_name or "").strip()
+    if not raw_name:
+        return {"status": "error", "error_type": "InvalidDeferredTarget", "message": "Deferred tool_name is required."}
+
+    canonical = (
+        executor._normalize_tool_name(raw_name)
+        if executor is not None and hasattr(executor, "_normalize_tool_name")
+        else ""
+    ) or unified_tool_registry.resolve_name(raw_name)
+    if canonical == "invoke_deferred_tool" or raw_name == "invoke_deferred_tool":
+        return {
+            "status": "error",
+            "error_type": "RecursiveDeferredDispatch",
+            "message": "invoke_deferred_tool cannot invoke itself.",
+        }
+
+    owner = executor if executor is not None else context
+    if getattr(owner, "is_admin", None) is False:
+        blocked = get_non_admin_blocked_tools()
+        if canonical in blocked or raw_name in blocked:
+            return {
+                "status": "blocked_by_rbac",
+                "error": f"Access denied: deferred tool '{canonical}' requires administrator privileges.",
+            }
+
+    if bool(getattr(context, "autonomous_cron", False) or getattr(context, "is_cron", False)):
+        if not is_autonomous_cron_safe_tool(canonical):
+            return {
+                "status": "blocked_by_cron_policy",
+                "error": f"Deferred tool '{canonical}' is not permitted in autonomous cron sessions.",
+            }
+
+    args_dict = dict(arguments) if isinstance(arguments, dict) else {}
+    unified_tool_registry._run_security_interceptors(canonical, args_dict)
+
+    if executor is not None and hasattr(executor, "execute"):
+        raw_res = await executor.execute(canonical, args_dict)
+        return raw_res if isinstance(raw_res, dict) else {"status": "success", "result": raw_res}
+
+    entry = unified_tool_registry.get_tool(canonical) or unified_tool_registry.get_tool(raw_name)
+    if entry is None:
+        return {
+            "status": "error",
+            "error_type": "ToolNotFound",
+            "message": f"Deferred tool '{raw_name}' is not registered.",
+        }
+
+    hitl_kind, hitl_reason = classify_extended_hitl_tool(entry.name, args_dict)
+    if hitl_kind or entry.name in PROTECTED_FINANCIAL_TOOLS:
+        return {
+            "status": "blocked_hitl_required",
+            "error": hitl_reason
+            or f"Deferred mutating/financial tool '{entry.name}' must run with full HITL/RiskGate executor confirmation.",
+        }
+
+    raw_res = await unified_tool_registry.execute_tool(
+        entry.name,
+        args_dict,
+        context=context,
+        session=session,
+    )
+    return raw_res if isinstance(raw_res, dict) else {"status": "success", "result": raw_res}
+
+
+@unified_tool_registry.register(
+    name="invoke_deferred_tool",
+    category="CORE",
+    capability=ToolCapability.EXTERNAL_NET,
+    parallel_safe=False,
+    input_model=InvokeDeferredToolInput,
+)
+async def handle_invoke_deferred_tool(
+    params: InvokeDeferredToolInput,
+    context: Optional[Any] = None,
+    executor: Optional[Any] = None,
+    session: Optional[Any] = None,
+) -> str:
+    """Invoke a deferred tool by name with structured arguments under full RBAC, HITL, and security enforcement."""
+    result = await execute_deferred_tool_call(
+        params.tool_name,
+        params.arguments,
+        executor=executor,
+        context=context,
+        session=session,
+    )
+    return json.dumps(result, default=str)
