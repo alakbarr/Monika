@@ -30,6 +30,8 @@ class ModelCapabilities:
     normalize_content: bool = False
     supports_native_thinking: bool = False
     supports_native_decisions: bool = False
+    supports_vision: bool = False
+    model_class: str = ""
 
     @property
     def supports_tool_calling(self) -> bool:

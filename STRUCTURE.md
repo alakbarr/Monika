@@ -95,6 +95,10 @@ Monika/
 │       │   │   │   ├── process_guardian.py
 │       │   │   │   ├── scraper_loop.py
 │       │   │   │   └── startup_watchdog.py
+│       │   │   ├── routing/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── capability_packs.py
+│       │   │   │   └── decision_tool_router.py
 │       │   │   ├── team/
 │       │   │   │   ├── __init__.py
 │       │   │   │   └── team_messaging.py
@@ -1962,6 +1966,7 @@ Monika/
 │       │   │   │   ├── openrouter_rate_limiter.py
 │       │   │   │   └── streaming.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _prompt_tiers_tables.py
 │       │   │   ├── adaptive_thinking.py
 │       │   │   ├── cache_breakpoint_manager.py
 │       │   │   ├── cache_miss_detector.py
@@ -3004,6 +3009,7 @@ Monika/
 │   │   │   │   ├── test_chat_audit_500_regressions_part1.py
 │   │   │   │   ├── test_chat_audit_500_regressions_part2.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
+│   │   │   │   ├── test_p1_decision_router_and_kv_invariance.py
 │   │   │   │   ├── test_phase1_grounding_and_streaming.py
 │   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
 │   │   │   │   ├── test_phase3_safety_and_routing.py
@@ -4357,4 +4363,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 451 | **Total Tracked Files**: 3875
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3880

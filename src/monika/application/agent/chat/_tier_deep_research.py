@@ -47,6 +47,7 @@ async def run_tier_deep_research(
         {
             "propose_action",
             "update_config_parameter",
+            "switch_agent_model",
             "restart_mt5_service",
             "close_positions_batch",
             "set_trailing_stop",

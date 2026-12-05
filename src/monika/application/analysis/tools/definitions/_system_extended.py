@@ -202,6 +202,44 @@ UPDATE_CONFIG_PARAMETER_TOOL = _tool(
 )
 
 
+SWITCH_AGENT_MODEL_TOOL = _tool(
+    name="switch_agent_model",
+    description=(
+        "Switch the active LLM model (and optional thinking level) for one or more canonical task roles "
+        "with model-class compatibility validation (decision vs generation vs transcription), "
+        "atomic settings.yaml persistence, runtime hot-reload, and live dashboard broadcast."
+    ),
+    properties={
+        "model_id": {
+            "type": "string",
+            "description": "Cataloged LLM model identifier (e.g. 'claude-opus-5.5', 'gemini-4-hydrogen').",
+        },
+        "target_roles": {
+            "type": "string",
+            "description": (
+                "Target task role or semantic alias: e.g. 'modelmu'/'chat' (updates chat_medium + chat_deep), "
+                "'agen fundamental' (stage1_fundamental), 'chat_fast', 'chat_medium', 'chat_deep', 'debate_judge'."
+            ),
+        },
+        "thinking": {
+            "type": "string",
+            "enum": ["none", "minimal", "low", "medium", "high", "max"],
+            "description": "Optional reasoning/thinking tier override (inherits or defaults to 'medium' if omitted).",
+        },
+        "provider": {
+            "type": "string",
+            "description": "Optional provider name (required only when auto_catalog=True for custom models).",
+        },
+        "auto_catalog": {
+            "type": "boolean",
+            "description": "Set True together with provider only when registering a brand-new uncataloged custom model.",
+        },
+        "reason": {"type": "string", "description": "Operator audit reason for switching the model."},
+    },
+    required=["model_id"],
+)
+
+
 QUERY_DATABASE_SQL = _tool(
     name="query_database_sql",
     description="Execute read-only SELECT query directly on PostgreSQL database with safety guardrails and 50 row limit (Admin only).",
@@ -566,6 +604,7 @@ __all__ = [
     "RUN_WALK_FORWARD_ANALYSIS",
     "RUN_WALK_FORWARD_OPTIMIZATION_TOOL",
     "SAVE_SCRIPT",
+    "SWITCH_AGENT_MODEL_TOOL",
     "TERMINAL_TOOL",
     "TODO_WRITE",
     "UPDATE_CONFIG_PARAMETER_TOOL",

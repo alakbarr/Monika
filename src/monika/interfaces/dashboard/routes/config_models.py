@@ -21,6 +21,7 @@ import yaml
 from monika.application.bootstrap import ensure_infra_ports_registered
 from monika.application.services.settings_vault_service import SettingsVaultService
 from monika.core.config.atomic_writer import AtomicConfigWriter
+from monika.core.config.model_role_compatibility import validate_model_role_compatibility
 from monika.core.config.role_profiles import ALL_TASK_ROLES, resolve_canonical_task_role
 from monika.core.config.schemas import CustomModelSpec, TradingAgentConfig
 from monika.core.config.settings import load_settings
@@ -380,6 +381,38 @@ async def patch_task_role_config(
             else:
                 role_cfg[field_name] = field_value
         task_roles[canonical_role] = role_cfg
+
+        # Anti-backdoor Model-to-Role Compatibility Guard (SSOT shared with switch_agent_model)
+        slot_candidates: list[tuple[str, Any]] = []
+        for field_name, field_value in patch_fields.items():
+            if field_value is None:
+                continue
+            if field_name == "primary":
+                slot_candidates.append(("primary", field_value))
+            elif field_name.startswith("fallback") and isinstance(field_value, str):
+                slot_candidates.append((field_name, field_value))
+            elif field_name in ("fallback", "fallbacks") and isinstance(field_value, list):
+                for idx, fb_item in enumerate(field_value):
+                    if isinstance(fb_item, str):
+                        slot_candidates.append((f"{field_name}[{idx}]", fb_item))
+        for slot_name, candidate_model in slot_candidates:
+            compat = validate_model_role_compatibility(
+                str(candidate_model),
+                canonical_role,
+                slot=slot_name,
+                settings=merged,
+            )
+            if not compat.ok:
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "status": "compatibility_error",
+                        "reason_code": compat.reason_code,
+                        "message": compat.error or f"Model '{candidate_model}' incompatible with '{canonical_role}'.",
+                        "role": canonical_role,
+                        "slot": slot_name,
+                    },
+                )
 
         try:
             TradingAgentConfig.model_validate(merged)

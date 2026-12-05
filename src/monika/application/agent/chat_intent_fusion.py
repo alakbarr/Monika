@@ -68,6 +68,7 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     "skill_lifecycle": ("skills_list", "skill_view", "create_skill", "skill_manage"),
     "ui_config_control": (
         "update_config_parameter",
+        "switch_agent_model",
         "list_operator_commands",
         "get_system_health",
         "run_system_doctor_check",
@@ -157,6 +158,7 @@ TRADING_SEMANTIC_BLOCKLIST: frozenset[str] = frozenset(ChatToolPolicy.DANGEROUS_
     {
         "update_scratchpad",
         "update_config_parameter",
+        "switch_agent_model",
         "backup_database",
         "restore_database",
         "reset_paper_trades",
@@ -265,7 +267,7 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
         q_clean,
         re.I,
     ):
-        anchors.extend(["update_config_parameter", "list_operator_commands", "get_system_health"])
+        anchors.extend(["update_config_parameter", "switch_agent_model", "list_operator_commands", "get_system_health"])
     if re.search(r"\b(skill|elliott\s+wave|sambungkan\s+skill|buat\s+skill)\b", q_clean, re.I):
         anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage"])
     if re.search(r"\b(screenshot\s+chart|drawing|indikator\s+di\s+chart|review\s+chart|chart_vision)\b", q_clean, re.I):

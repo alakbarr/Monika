@@ -123,6 +123,7 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "remove_file",
         "delete_file",
         "update_config_parameter",
+        "switch_agent_model",
         "restart_mt5_service",
         "memory",
         "manage_cron",
@@ -240,6 +241,7 @@ _EXTERNAL_MCP_HARD_DENY_EXACT: FrozenSet[str] = frozenset(
         "create_skill",
         "skill_manage",
         "update_config_parameter",
+        "switch_agent_model",
         "restart_mt5_service",
         "restart_service",
         "update_config",
@@ -332,6 +334,7 @@ def resolve_tool_capability(
 
     if clean in {
         "update_config_parameter",
+        "switch_agent_model",
         "restart_mt5_service",
         "restart_service",
         "update_config",

@@ -40,6 +40,7 @@ from monika.application.analysis.tools.definitions._system_extended import (
     RUN_WALK_FORWARD_ANALYSIS,
     RUN_WALK_FORWARD_OPTIMIZATION_TOOL,
     SAVE_SCRIPT,
+    SWITCH_AGENT_MODEL_TOOL,
     TERMINAL_TOOL,
     TODO_WRITE,
     UPDATE_CONFIG_PARAMETER_TOOL,
@@ -124,17 +125,19 @@ READ_DATABASE_RECORDS = _tool(
 EXECUTE_ANALYSIS_CODE = _tool(
     name="execute_analysis_code",
     description=(
-        "Execute a Python script to perform batch data operations efficiently. "
-        "Use when you need to call multiple tools with similar parameters (e.g., "
-        "fetching price history for 8 pairs, or computing indicators across timeframes). "
-        "The script has access to a 'tools' object where you can call any registered tool "
-        "as tools.tool_name(param=value). Print final results to stdout as JSON. "
-        "This avoids multiple LLM round-trips for repetitive operations."
+        "Execute a Python script in an isolated sandbox to perform batch read/compute data operations efficiently. "
+        "The script has access to a sandboxed 'tools' object exposing strictly allowlisted read-only and "
+        "pure-compute tools (e.g. tools.get_market_quote, tools.get_chart, tools.get_multi_timeframe_summary, "
+        "tools.get_open_positions, tools.get_trade_history, tools.calculate_position_size). "
+        "Print final structured results to stdout as JSON."
     ),
     properties={
         "code": {
             "type": "string",
-            "description": "Python code to execute. Use tools.get_chart(symbol='EURUSD', timeframe='H4') or tools.get_market_quote(symbol='EURUSD') etc.",
+            "description": (
+                "Python code to execute using allowlisted sandbox tools such as tools.get_chart(symbol='EURUSD', "
+                "timeframe='H4') or tools.get_market_quote(symbol='EURUSD')."
+            ),
         },
     },
     required=["code"],
@@ -508,6 +511,7 @@ __all__ = [
     "GET_GRADUATION_STATUS_TOOL",
     "READ_SYSTEM_LOGS_TOOL",
     "RESTART_MT5_SERVICE_TOOL",
+    "SWITCH_AGENT_MODEL_TOOL",
     "UPDATE_CONFIG_PARAMETER_TOOL",
     "QUERY_DATABASE_SQL",
     "CAPTURE_TERMINAL_SCREENSHOT",

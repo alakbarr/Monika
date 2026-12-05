@@ -18,87 +18,102 @@
       "max_output_tokens": 32768,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "opus-5.5": {
       "max_output_tokens": 32768,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-sonnet-5.5": {
       "max_output_tokens": 32768,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "sonnet-5.5": {
       "max_output_tokens": 32768,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-fable-5.1": {
       "max_output_tokens": 16384,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "fable-5.1": {
       "max_output_tokens": 16384,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-fable-5": {
       "max_output_tokens": 16384,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-haiku-5.5": {
       "prompt_cache_strategy": "anthropic_system_and_3",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "haiku-5.5": {
       "prompt_cache_strategy": "anthropic_system_and_3",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "claude-sonnet-5": {
       "max_output_tokens": 32768,
       "context_window": 500000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-5-sonnet": {
       "max_output_tokens": 32768,
       "context_window": 500000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-opus-5": {
       "max_output_tokens": 32768,
       "context_window": 500000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-3-5-sonnet": {
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-3-7-sonnet": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-3-5-haiku": {
       "prompt_cache_strategy": "anthropic_system_and_3",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "claude-3-haiku": {
       "max_output_tokens": 4096,
@@ -113,7 +128,8 @@
       "supports_native_thinking": false,
       "supports_native_decisions": true,
       "max_output_tokens": 4096,
-      "context_window": 262144
+      "context_window": 262144,
+      "model_class": "decision"
     },
     "antigravity-preview-latest": {
       "supports_tool_choice": false,
@@ -123,7 +139,8 @@
       "supports_caching": true,
       "supports_native_thinking": true,
       "max_output_tokens": 65536,
-      "context_window": 1048576
+      "context_window": 1048576,
+      "supports_vision": true
     },
     "antigravity-preview-09-2026": {
       "supports_tool_choice": false,
@@ -133,7 +150,8 @@
       "supports_caching": true,
       "supports_native_thinking": true,
       "max_output_tokens": 65536,
-      "context_window": 1048576
+      "context_window": 1048576,
+      "supports_vision": true
     },
     "antigravity-preview-05-2026": {
       "supports_tool_choice": false,
@@ -143,211 +161,247 @@
       "supports_caching": true,
       "supports_native_thinking": true,
       "max_output_tokens": 65536,
-      "context_window": 1048576
+      "context_window": 1048576,
+      "supports_vision": true
     },
     "gemini-4-hydrogen": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-4-neon": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-4-carbon": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-pro-orchestrator-g1-pro": {
       "max_output_tokens": 65536,
       "context_window": 1000000,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-4-argon": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.8-flash": {
       "max_output_tokens": 65536,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.7-flash": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.6-flash": {
       "max_output_tokens": 65536,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.5-flash": {
       "max_output_tokens": 65536,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.5-flash-lite": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.1-flash-lite": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.1-pro-preview": {
       "max_output_tokens": 32768,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.1-pro": {
       "max_output_tokens": 32768,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.8-live": {
-      "context_window": 1048576
+      "context_window": 1048576,
+      "supports_vision": true
     },
     "gemini-3.8-live-extended-thinking": {
       "max_output_tokens": 16384,
       "context_window": 1048576,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.5-transcribe-live": {
       "supports_structured_output": false,
       "max_output_tokens": 4096,
-      "context_window": 1048576
+      "context_window": 1048576,
+      "model_class": "transcription"
     },
     "gemini-3-flash-live": {
-      "context_window": 1048576
+      "context_window": 1048576,
+      "supports_vision": true
     },
     "gemini-3.8-pro": {
       "max_output_tokens": 32768,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3-flash": {
       "max_output_tokens": 16384,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3-flash-preview": {
       "max_output_tokens": 16384,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-2.5-pro": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-2.5-flash": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-2.5-flash-lite": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-2.0-flash": {
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gemini-1.5-pro": {
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gemini-1.5-flash": {
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gpt-6": {
       "max_output_tokens": 32768,
       "context_window": 500000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-6-astra": {
       "max_output_tokens": 32768,
       "context_window": 500000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-6.1-sol": {
       "max_output_tokens": 32768,
       "context_window": 1050000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-6-sol": {
       "max_output_tokens": 32768,
       "context_window": 500000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-6-luna": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "o3": {
       "requires_reasoning_split": true,
-      "max_output_tokens": 32768
+      "max_output_tokens": 32768,
+      "supports_vision": true
     },
     "o4": {
       "requires_reasoning_split": true,
       "max_output_tokens": 32768,
-      "context_window": 500000
+      "context_window": 500000,
+      "supports_vision": true
     },
     "gpt-4o": {
       "max_output_tokens": 16384,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gpt-4o-mini": {
       "max_output_tokens": 16384,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "o1": {
       "supports_tool_choice": false,
@@ -357,7 +411,8 @@
     "o3-mini": {
       "requires_reasoning_split": true,
       "max_output_tokens": 65536,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "deepseek-v4-pro": {
       "max_output_tokens": 32768,
@@ -495,7 +550,8 @@
     "grok-4.7-vision": {
       "max_output_tokens": 32768,
       "context_window": 256000,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "kimi-k3": {
       "max_output_tokens": 16384,
@@ -507,29 +563,34 @@
       "supports_streaming": false,
       "supports_native_decisions": true,
       "max_output_tokens": 2048,
-      "context_window": 64000
+      "context_window": 64000,
+      "model_class": "decision"
     },
     "jev-1.13": {
       "supports_tool_choice": false,
       "supports_streaming": false,
       "supports_native_decisions": true,
       "max_output_tokens": 2048,
-      "context_window": 64000
+      "context_window": 64000,
+      "model_class": "decision"
     },
     "jev-1.13-free": {
       "supports_tool_choice": false,
       "supports_streaming": false,
       "supports_native_decisions": true,
       "max_output_tokens": 4096,
-      "context_window": 64000
+      "context_window": 64000,
+      "model_class": "decision"
     },
     "kr/claude-sonnet-4.5": {
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "kr/claude-opus-5": {
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "oc/union-alpha": {
       "context_window": 128000
@@ -551,206 +612,242 @@
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "sonnet-4.5": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-sonnet-4.6": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "sonnet-4.6": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-sonnet-4-6": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-opus-4.5": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "opus-4.5": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-opus-4.6": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "opus-4.6": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-opus-4.7": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "opus-4.7": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-opus-4.8": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "opus-4.8": {
       "max_output_tokens": 64000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "opus-5": {
       "max_output_tokens": 64000,
       "context_window": 500000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "sonnet-5": {
       "max_output_tokens": 64000,
       "context_window": 500000,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "claude-haiku-4.5": {
       "prompt_cache_strategy": "anthropic_system_and_3",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "haiku-4.5": {
       "prompt_cache_strategy": "anthropic_system_and_3",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "claude-haiku-4-5": {
       "prompt_cache_strategy": "anthropic_system_and_3",
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "fable-5": {
       "max_output_tokens": 16384,
       "prompt_cache_strategy": "anthropic_system_and_3",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.0-flash": {
       "max_output_tokens": 65536,
       "context_window": 1048576,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gemini-3.8-flash-high": {
       "max_output_tokens": 65536,
       "context_window": 2097152,
       "prompt_cache_strategy": "gemini_context",
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.4": {
       "max_output_tokens": 32768,
       "context_window": 128000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.4-mini": {
       "max_output_tokens": 32768,
       "context_window": 128000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.4-nano": {
       "max_output_tokens": 16384,
       "context_window": 128000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.5": {
       "max_output_tokens": 32768,
       "context_window": 128000,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-luna": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-luna-max": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-luna-xhigh": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-sol": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-sol-high": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-sol-medium": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-5.6-terra": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-6-luna-decision": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "model_class": "decision"
     },
     "gpt-6-luna-max": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "gpt-6-luna-xhigh": {
       "max_output_tokens": 65536,
       "supports_caching": true,
-      "supports_native_thinking": true
+      "supports_native_thinking": true,
+      "supports_vision": true
     },
     "luna-decision": {
       "max_output_tokens": 65536,
       "context_window": 128000,
       "supports_caching": true,
       "supports_native_thinking": true,
-      "supports_native_decisions": true
+      "supports_native_decisions": true,
+      "model_class": "decision"
     },
     "gpt-oss-120b": {
       "max_output_tokens": 65536,
@@ -939,11 +1036,13 @@
     },
     "nemotron-nano-12b-vl": {
       "context_window": 128000,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "nemotron-nano-12b-v2-vl": {
       "context_window": 128000,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "nemotron-nano-9b": {
       "context_window": 128000,
@@ -956,22 +1055,26 @@
     "gemma-4-26b": {
       "max_output_tokens": 16384,
       "context_window": 262144,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gemma-4-26b-a4b-it": {
       "max_output_tokens": 16384,
       "context_window": 262144,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gemma-4-31b": {
       "max_output_tokens": 16384,
       "context_window": 262144,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "gemma-4-31b-it": {
       "max_output_tokens": 16384,
       "context_window": 262144,
-      "supports_caching": true
+      "supports_caching": true,
+      "supports_vision": true
     },
     "mimo-auto": {
       "max_output_tokens": 16384,
@@ -1027,12 +1130,14 @@
     "lfm-2.5-2.6b": {
       "max_output_tokens": 16384,
       "context_window": 64000,
-      "supports_caching": true
+      "supports_caching": true,
+      "model_class": "decision"
     },
     "liquid-d1": {
       "max_output_tokens": 16384,
       "context_window": 64000,
-      "supports_caching": true
+      "supports_caching": true,
+      "model_class": "decision"
     },
     "ling-3.0-flash-fin": {
       "max_output_tokens": 16384,
@@ -1045,7 +1150,8 @@
     },
     "mercury-decide": {
       "context_window": 64000,
-      "supports_caching": true
+      "supports_caching": true,
+      "model_class": "decision"
     },
     "north-mini-code": {
       "max_output_tokens": 16384,
@@ -1070,7 +1176,8 @@
     "kev-4b": {
       "supports_tool_choice": false,
       "supports_streaming": false,
-      "context_window": 64000
+      "context_window": 64000,
+      "model_class": "decision"
     },
     "whisper-large-v3": {
       "supports_tool_choice": false,
@@ -1078,7 +1185,8 @@
       "supports_structured_output": false,
       "supports_streaming": false,
       "max_output_tokens": 448,
-      "context_window": 16000
+      "context_window": 16000,
+      "model_class": "transcription"
     },
     "whisper-large-v3-turbo": {
       "supports_tool_choice": false,
@@ -1086,7 +1194,8 @@
       "supports_structured_output": false,
       "supports_streaming": false,
       "max_output_tokens": 448,
-      "context_window": 16000
+      "context_window": 16000,
+      "model_class": "transcription"
     },
     "free": {
       "max_output_tokens": 4096,
@@ -1101,7 +1210,8 @@
       "context_window": 32768
     },
     "google/gemma-4-31b:free": {
-      "context_window": 32768
+      "context_window": 32768,
+      "supports_vision": true
     },
     "nvidia/nemotron-3-ultra:free": {
       "max_output_tokens": 32768,

@@ -511,6 +511,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
         ),
         tools=(
             "update_config_parameter",
+            "switch_agent_model",
             "list_operator_commands",
             "get_system_health",
             "run_system_doctor_check",

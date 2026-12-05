@@ -65,7 +65,7 @@ class InfrastructureModelProviderAdapter(ModelProviderGatewayPort):
             max_output_tokens=int(caps.max_output_tokens),
             supports_tools=bool(caps.supports_tool_choice),
             supports_thinking=bool(caps.supports_native_thinking),
-            supports_vision=False,
+            supports_vision=bool(caps.supports_vision),
         )
 
     def list_candidate_models(

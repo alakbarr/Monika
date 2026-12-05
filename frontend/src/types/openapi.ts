@@ -757,6 +757,7 @@ export interface ConfigUpdateResponse {
   status?: string;
   timestamped_backup?: string | null;
   updated_keys?: string[];
+  warnings?: string[];
 }
 
 export interface ContextTrackerResponse {

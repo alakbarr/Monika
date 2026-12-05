@@ -180,6 +180,7 @@ PROTECTED_FINANCIAL_TOOLS: FrozenSet[str] = frozenset(
         "close_paper_trade",
         "modify_paper_sl_tp",
         "update_config_parameter",
+        "switch_agent_model",
         "restart_mt5_service",
     }
 )
@@ -199,6 +200,7 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "manage_cron",
         "schedule_cron_job",
         "update_config_parameter",
+        "switch_agent_model",
         "restart_mt5_service",
         "skill_manage",
         "run_system_doctor_check",
@@ -227,7 +229,14 @@ def classify_extended_hitl_tool(
         if act in ("kill", "terminate", "stop"):
             return "hitl_tool_execution", f"Process management mutation '{act}'"
         return None, None
-    if clean in ("save_script", "create_skill", "backup_database", "restart_mt5_service", "update_config_parameter"):
+    if clean in (
+        "save_script",
+        "create_skill",
+        "backup_database",
+        "restart_mt5_service",
+        "update_config_parameter",
+        "switch_agent_model",
+    ):
         return "hitl_tool_execution", f"Protected admin/workspace action '{clean}'"
     if clean == "skill_manage":
         act = str(args.get("action") or "").strip().lower()
@@ -391,6 +400,7 @@ MUTATING_ACTIONS_MAP: Dict[str, str] = {
     "close_paper_trade": "close_paper_trade",
     "modify_paper_sl_tp": "modify_paper_sl_tp",
     "update_config_parameter": "update_config",
+    "switch_agent_model": "switch_agent_model",
     "restart_mt5_service": "restart_service",
 }
 

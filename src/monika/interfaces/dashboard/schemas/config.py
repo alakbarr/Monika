@@ -29,6 +29,7 @@ class ConfigUpdateResponse(BaseSchema):
     timestamped_backup: Optional[str] = None
     reloaded: Optional[bool] = None
     paper_trading_enabled: Optional[bool] = None
+    warnings: List[str] = Field(default_factory=list)
 
 
 class StrategyProfileSpec(BaseSchema):

@@ -752,6 +752,7 @@ class ChatToolPolicy:
             "restart_mt5_service",
             "restart_service",
             "update_config_parameter",
+            "switch_agent_model",
             "update_config",
         }
     )

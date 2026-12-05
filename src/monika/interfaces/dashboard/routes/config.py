@@ -304,6 +304,7 @@ async def update_config_settings(
         "timestamped_backup": res["timestamped_backup"],
         "reloaded": res["reloaded"],
         "paper_trading_enabled": res["paper_trading_enabled"],
+        "warnings": res.get("warnings", []),
     }
 
 

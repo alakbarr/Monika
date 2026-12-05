@@ -53,6 +53,7 @@
 - [`src/monika/application/agent/harness`](#folder-srcmonikaapplicationagentharness)
 - [`src/monika/application/agent/missions`](#folder-srcmonikaapplicationagentmissions)
 - [`src/monika/application/agent/monitors`](#folder-srcmonikaapplicationagentmonitors)
+- [`src/monika/application/agent/routing`](#folder-srcmonikaapplicationagentrouting)
 - [`src/monika/application/agent/team`](#folder-srcmonikaapplicationagentteam)
 - [`src/monika/application/analysis`](#folder-srcmonikaapplicationanalysis)
 - [`src/monika/application/analysis/arbitration`](#folder-srcmonikaapplicationanalysisarbitration)
@@ -557,10 +558,14 @@
     - `async watch_and_reload(shutdown_event: asyncio.Event | None) -> None` - *Continuous background task watching config files.*
   - `class RiskParameterReloader(ConfigReloader)`: Backward-compatible alias for ConfigReloader focusing on RiskGate.
 
-#### `key_validator.py` - *Fuzzy configuration key validation with 'did you mean' suggestions.*
+#### `key_validator.py` - *Configuration key canonicalization, validation, and 4-way coupled risk guard.*
 - **Path**: [`src/monika/core/config/key_validator.py`](src/monika/core/config/key_validator.py)
 - **Top-Level Functions**:
-  - `validate_config_key(key: str, known_keys: set[str] | None) -> str | None`: Validates dot-separated configuration keys.
+  - `canonicalize_config_key(key: str) -> str`: Resolve legacy shorthand config keys (e.g. ``risk.*``) onto canonical YAML roots (``trading.risk.*``).
+  - `cast_config_scalar(value: Any) -> Any`: Coerce string scalars into native bool/int/float values identically to AtomicConfigWriter.
+  - `validate_config_key(key: str, known_keys: set[str] | None) -> str | None`: Validate dot-separated configuration keys.
+  - `detect_coupled_risk_constraints(effective_settings: Mapping[str, Any], canonical_key: str, proposed_value: Any) -> dict[str, Any]`: Inspect all 4 coupled risk constraints and high-risk HITL banner requirements.
+  - `validate_merged_config_update(dot_key: str, raw_value: Any, base_settings: Optional[Mapping[str, Any]]) -> dict[str, Any]`: Canonicalize key, validate Pydantic TradingAgentConfig delta + merged schema, and check risk coupling.
 
 #### `migrations.py` - *Configuration schema versioning and forward-compatible migration engine.*
 - **Path**: [`src/monika/core/config/migrations.py`](src/monika/core/config/migrations.py)
@@ -7588,6 +7593,36 @@
   - `async verify_data_feed_freshness(client, symbols: list, max_stale_sec: float) -> dict`: Verify that market data feeds are active and returning valid quotes.
   - `async run_cold_start_preflight(agent, max_wait_sec: float) -> dict`: PR-22: Cold-Start Pre-Flight Verification before enabling schedulers.
 
+### Folder: `src/monika/application/agent/routing` <a id="folder-srcmonikaapplicationagentrouting"></a>
+
+#### `__init__.py` - *Hierarchical capability-pack and two-stage Decision-Model tool routing.*
+- **Path**: [`src/monika/application/agent/routing/__init__.py`](src/monika/application/agent/routing/__init__.py)
+
+#### `capability_packs.py` - *Single-Source-of-Truth (SSOT) CapabilityPackRegistry for Monika chat & harness routing.*
+- **Path**: [`src/monika/application/agent/routing/capability_packs.py`](src/monika/application/agent/routing/capability_packs.py)
+- **Classes**:
+  - `class CapabilityPack`: Declarative grouping of verified domain tools exposed to Stage-1 Decision routing.
+  - `class CapabilityPackRegistry`: Typed SSOT lookup and validation helper over ``CAPABILITY_PACKS``.
+    - `all_packs() -> Tuple[CapabilityPack, ...]`
+    - `get_pack(pack_id: str) -> Optional[CapabilityPack]`
+    - `get_tools(pack_id: str) -> Tuple[str, ...]`
+    - `resolve_canonical_tool_name(tool_name: str) -> str`
+    - `find_packs_for_tool(tool_name: str) -> List[str]`
+    - `all_referenced_tools() -> Tuple[str, ...]`
+    - `find_ghost_tools(registered_names: Iterable[str]) -> List[str]` - *Return sorted list of referenced pack tools missing from registered tool catalog.*
+
+#### `decision_tool_router.py` - *Two-Stage Calibrated Decision-Model Router for Monika.*
+- **Path**: [`src/monika/application/agent/routing/decision_tool_router.py`](src/monika/application/agent/routing/decision_tool_router.py)
+- **Top-Level Functions**:
+  - `build_stage1_pack_questions() -> dict[str, Union[Choice, Noul]]`: Build Stage-1 Decision Model probe covering execution mode and all CapabilityPackRegistry packs.
+  - `build_stage2_tool_rerank_questions(query: str, candidates: Sequence[Dict[str, Any]]) -> dict[str, Noul]`: Build compact per-tool Noul scoring cards for Stage-2 Decision Model re-ranking.
+  - `build_routing_context_envelope(user_message: str) -> str`: Assemble a bounded (<= 4,000 chars) multi-turn + UI/attachment context envelope.
+  - `extract_pack_probabilities(intent_signals: Mapping[str, Any]) -> Dict[str, float]`: Normalize both new ``pack_*`` and legacy ``cap_*`` probability flags into pack weights.
+  - `infer_effective_domain() -> str`: Resolve effective routing domain without force-overriding non-trading intents.
+  - `async invoke_stage2_rerank(query: str, candidates: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]`: Re-rank candidate tools when ``len(candidates) > target_cap`` with Decision failover.
+  - `rank_candidates_hybrid_fallback(router: ChatToolRouter, query: str, candidates: Sequence[Dict[str, Any]], ...) -> List[Dict[str, Any]]`: Deterministic TF-IDF re-ranking fallback when Decision clients are unavailable.
+  - `async invoke_chat_decision_intent_classifier(host: Any, clean_key: str) -> Optional[Dict[str, Any]]`: Run Stage-1 Decision Model classification with bounded 4k context envelope & failover.
+
 ### Folder: `src/monika/application/agent/team` <a id="folder-srcmonikaapplicationagentteam"></a>
 
 #### `__init__.py` - *Multi-Agent Team & Subagent Swarm Collaboration Package.*
@@ -10656,7 +10691,7 @@
   - `async handle_get_token_usage_and_costs(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_run_system_doctor_check(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Run comprehensive diagnostic doctor check (directories, APIs, MT5, dependencies, database).
   - `async handle_restart_mt5_service(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Safely cycle MT5 terminal connection and poller threads.
-  - `async handle_update_config_parameter(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Safely update configuration parameter via AtomicConfigWriter.
+  - `async handle_update_config_parameter(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Safely update configuration parameter via AtomicConfigWriter with schema + coupled risk guards.
   - `async handle_get_market_session(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_get_market_regime(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`
   - `async handle_get_server_telemetry(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve detailed server hardware telemetry (CPU, RAM, disk usage, uptime, top PIDs).
@@ -17828,6 +17863,9 @@
 
 #### `__init__.py` - *LLM Utilities and Provider Abstractions for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/llm/__init__.py`](src/monika/infrastructure/llm/__init__.py)
+
+#### `_prompt_tiers_tables.py` - *Declarative tier limits, regex patterns, and role priority tables for prompt_tiers.*
+- **Path**: [`src/monika/infrastructure/llm/_prompt_tiers_tables.py`](src/monika/infrastructure/llm/_prompt_tiers_tables.py)
 
 #### `adaptive_thinking.py` - *Per-Symbol Adaptive Thinking Budget Allocator.*
 - **Path**: [`src/monika/infrastructure/llm/adaptive_thinking.py`](src/monika/infrastructure/llm/adaptive_thinking.py)

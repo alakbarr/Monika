@@ -306,6 +306,8 @@ class CustomModelSpec(SubscriptableConfig):
     supports_tool_calling: bool = True
     supports_caching: bool = False
     supports_vision: bool = False
+    supports_native_decisions: bool = False
+    model_class: str | None = Field(default=None, max_length=32)
     cost_tier: str | None = Field(default=None, max_length=32)
     default_thinking: str | None = Field(default=None, max_length=32)
     deprecated: bool = False

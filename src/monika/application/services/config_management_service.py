@@ -20,6 +20,7 @@ import yaml
 
 from monika.application.bootstrap import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
+from monika.core.config.key_validator import canonicalize_config_key, detect_coupled_risk_constraints
 from monika.core.config.settings import (
     _deep_merge,
     get_paper_graduation_thresholds,
@@ -303,7 +304,39 @@ class ConfigManagementService:
                 if existing_settings
                 else copy.deepcopy(incoming_settings)
             )
+            if isinstance(clean_payload.get("risk"), dict):
+                trading_sec = clean_payload.setdefault("trading", {})
+                if isinstance(trading_sec, dict):
+                    merged_risk_in = dict(clean_payload.pop("risk"))
+                    canonical_risk_in: Dict[str, Any] = {}
+                    for rk, rv in merged_risk_in.items():
+                        ck = canonicalize_config_key(f"risk.{rk}")
+                        canonical_leaf = ck.split(".")[-1] if ck.startswith("trading.risk.") else rk
+                        canonical_risk_in[canonical_leaf] = rv
+                    existing_tr_risk = trading_sec.get("risk")
+                    if isinstance(existing_tr_risk, dict):
+                        canonical_risk_in = _deep_merge(canonical_risk_in, existing_tr_risk)
+                    trading_sec["risk"] = canonical_risk_in
             merged_settings = _deep_merge(existing_settings, clean_payload) if existing_settings else clean_payload
+
+            coupled_warnings: list[str] = []
+            payload_tr = clean_payload.get("trading")
+            payload_tr_risk = payload_tr.get("risk") if isinstance(payload_tr, dict) else None
+            if isinstance(payload_tr_risk, dict):
+                probe_leaf = (
+                    "risk_percent_per_trade"
+                    if "risk_percent_per_trade" in payload_tr_risk
+                    else next(iter(payload_tr_risk.keys()), "risk_percent_per_trade")
+                )
+                coupling = detect_coupled_risk_constraints(
+                    merged_settings,
+                    f"trading.risk.{probe_leaf}",
+                    payload_tr_risk.get(probe_leaf),
+                )
+                hard_conflicts = coupling.get("hard_conflicts") or []
+                if hard_conflicts:
+                    raise ValueError("; ".join(str(item) for item in hard_conflicts))
+                coupled_warnings = list(coupling.get("warnings") or [])
 
             # Enforce canonical paper_trading sync + Paper Graduation Gate (FR-5.3)
             requested_paper = _extract_requested_paper_enabled(clean_payload)
@@ -366,6 +399,7 @@ class ConfigManagementService:
                 "reloaded": reloaded,
                 "paper_trading_enabled": will_be_paper,
                 "merged_settings": merged_settings,
+                "warnings": coupled_warnings,
             }
 
     @classmethod
