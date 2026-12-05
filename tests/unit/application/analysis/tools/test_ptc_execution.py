@@ -59,26 +59,40 @@ async def test_ptc_syntax_error_handling():
 
 @pytest.mark.asyncio
 async def test_ptc_env_sanitization_prevents_secret_leak(monkeypatch):
-    """P0-11: Verify sensitive environment variables are stripped from subprocess env."""
+    """P0-11: Verify sensitive environment variables are stripped from subprocess env & runtime import blocked."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-sensitive-secret-token")
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://admin:supersecret@localhost/db")
     monkeypatch.setenv("MT5_PASSWORD", "super_secret_password")
 
+    import subprocess
+
+    captured_envs: list[dict[str, str]] = []
+    orig_popen = subprocess.Popen
+
+    def spy_popen(*args, **kwargs):
+        if isinstance(kwargs.get("env"), dict):
+            captured_envs.append(dict(kwargs["env"]))
+        return orig_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", spy_popen)
+
     mock_executor = MagicMock()
     handler = PTCHandler(tool_executor=mock_executor)
-    monkeypatch.setattr(handler, "_validate_code_ast", lambda c: (True, ""))
 
-    code = """
-import os
-print("KEY=" + os.environ.get("ANTHROPIC_API_KEY", "NONE"))
-print("DB=" + os.environ.get("DATABASE_URL", "NONE"))
-print("MT5=" + os.environ.get("MT5_PASSWORD", "NONE"))
-"""
-    res = await handler.execute(code)
-    assert res["status"] == "success"
-    assert "KEY=NONE" in res["stdout"]
-    assert "DB=NONE" in res["stdout"]
-    assert "MT5=NONE" in res["stdout"]
+    res_ok = await handler.execute("print('PTC_OK')")
+    assert res_ok["status"] == "success"
+    assert "PTC_OK" in res_ok["stdout"]
+    assert captured_envs
+    child_env = captured_envs[-1]
+    assert "ANTHROPIC_API_KEY" not in child_env
+    assert "DATABASE_URL" not in child_env
+    assert "MT5_PASSWORD" not in child_env
+
+    # Even if AST validation is bypassed, runtime sandbox bootstrap blocks `import os` fail-closed
+    monkeypatch.setattr(handler, "_validate_code_ast", lambda c: (True, ""))
+    res_bypass = await handler.execute("import os")
+    assert res_bypass["status"] == "error"
+    assert "Sandbox import denied" in res_bypass["stderr"]
 
 
 @pytest.mark.asyncio

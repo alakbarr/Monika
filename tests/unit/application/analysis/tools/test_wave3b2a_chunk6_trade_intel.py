@@ -1423,21 +1423,23 @@ async def _chunk6_edge_gaps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
     assert (await ti_perf.GetPaperTradingPerformanceHandler().execute({"mode": "all"}, object()))["mode"] == "paper"
     assert isinstance(await ti_perf.GetDecisionQualityReportHandler().execute({}, object()), dict)
 
-    # reporting: ExportTrades without executor + ReadSystemLogs file read error
+    # reporting: ExportTrades without executor + ReadSystemLogs stream read error
     assert (await ti_rep.ExportTradesToExcelHandler().execute({"output_dir": str(tmp_path)}, None, executor=None))[
         "status"
     ] in ("success", "empty", "error")
-    orig_read_text = Path.read_text
+    from monika.application.services.log_stream_service import LogStreamService
 
-    def flaky_read_text(self: Path, *a: object, **kw: object) -> str:
+    orig_read_recent = LogStreamService.read_recent_lines
+
+    async def flaky_read_recent(*a: object, **kw: object) -> dict[str, object]:
         raise OSError("locked")
 
-    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    monkeypatch.setattr(LogStreamService, "read_recent_lines", flaky_read_recent)
     monkeypatch.setattr(ti_rep, "_store", lambda: SimpleNamespace(list_activity_logs=lambda **kw: _async_6([])))
     assert (await ti_rep.ReadSystemLogsHandler().execute({"source": "file"}, None))["logs"] == []
     assert (await ti_rep.ReadSystemLogsHandler().execute({}, object()))["logs"] == []
 
-    monkeypatch.setattr(Path, "read_text", orig_read_text)
+    monkeypatch.setattr(LogStreamService, "read_recent_lines", orig_read_recent)
     assert len((await ti_rep.ReadSystemLogsHandler().execute({}, object()))["logs"]) == 1
 
     # simulation: empty STRATEGY_REGISTRY (151->156, 157, 405->409, 410) + harness exception (225-227, 461-462)
