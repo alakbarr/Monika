@@ -1011,11 +1011,10 @@ async def test_trade_intel_performance_reporting_and_simulation(
             {"strategy": "smc_fvg_test", "start_date": "2026-01-01", "end_date": "2026-02-01"}, object()
         )
     )["status"] == "success"
-    assert (
-        await ti_sim.RunStrategyBacktestHandler().execute(
-            {"strategy": "unknown_strat", "start_date": "bad", "end_date": "bad"}, object()
-        )
-    )["status"] == "success"
+    unknown_res = await ti_sim.RunStrategyBacktestHandler().execute(
+        {"strategy": "unknown_strat", "start_date": "bad", "end_date": "bad"}, object()
+    )
+    assert "error" in unknown_res and "available_strategies" in unknown_res
 
     class WfaStub:
         def __init__(self, **kw: object) -> None:
