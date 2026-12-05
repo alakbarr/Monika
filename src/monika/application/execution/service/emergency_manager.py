@@ -18,6 +18,7 @@ from monika.application.bootstrap import resolve_port
 from monika.application.execution.service._emergency_kill_helpers import (
     cleanup_orphaned_paper_trades_on_kill,
     is_db_lock_or_timeout as _is_db_lock_or_timeout,
+    is_kill_switch_db_locked_hint,
     sync_kill_switch_db_audit,
 )
 from monika.application.execution.service._emergency_paper_close import (
@@ -454,7 +455,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             live_closed_count = 0
             closed_paper_record_ids: set[int] = set()
             closed_paper_analysis_ids: set[int] = set()
-            db_locked = False
+            db_locked = is_kill_switch_db_locked_hint()
             db_paused = False
 
             def _lock_ctx() -> Any:

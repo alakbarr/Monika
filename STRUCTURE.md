@@ -25,6 +25,7 @@ Monika/
 │       │   │   │   └── tiers.py
 │       │   │   ├── harness/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _grounding_anchors.py
 │       │   │   │   ├── _grounding_provenance.py
 │       │   │   │   ├── action_reviewer.py
 │       │   │   │   ├── anti_slop_gate.py
@@ -420,7 +421,8 @@ Monika/
 │       │   │   │   │   │   ├── performance.py
 │       │   │   │   │   │   ├── registry.py
 │       │   │   │   │   │   ├── reporting.py
-│       │   │   │   │   │   └── simulation.py
+│       │   │   │   │   │   ├── simulation.py
+│       │   │   │   │   │   └── system_awareness.py
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── _advanced_quant_regime_tools.py
 │       │   │   │   │   ├── _smc_structural_tools.py
@@ -517,6 +519,7 @@ Monika/
 │       │   │   └── subagent_spawner.py
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
+│       │   │   ├── _institutional_chart_renderer.py
 │       │   │   ├── _workspace_chart_renderer.py
 │       │   │   ├── adversarial_outcome_tracker.py
 │       │   │   ├── agent_performance_monitor.py
@@ -970,6 +973,7 @@ Monika/
 │       │   │   ├── hot_reload.py
 │       │   │   ├── key_validator.py
 │       │   │   ├── migrations.py
+│       │   │   ├── operator_commands.py
 │       │   │   ├── profile_applicator.py
 │       │   │   ├── protocols.py
 │       │   │   ├── risk_defaults.py
@@ -2901,6 +2905,7 @@ Monika/
 │   │   │   │   │   ├── test_di_ws_otlp_evals.py
 │   │   │   │   │   ├── test_error_classifier.py
 │   │   │   │   │   ├── test_foundations_and_budgets.py
+│   │   │   │   │   ├── test_grounding_hijack_and_outbound_awareness.py
 │   │   │   │   │   ├── test_harness_and_registry_consolidation.py
 │   │   │   │   │   ├── test_harness_effort_recovery_and_antislop.py
 │   │   │   │   │   ├── test_harness_enhancements.py
@@ -3286,6 +3291,7 @@ Monika/
 │   │   │   │   ├── test_cds_outcome_tracker.py
 │   │   │   │   ├── test_chart_generator.py
 │   │   │   │   ├── test_edge_tracker.py
+│   │   │   │   ├── test_institutional_chart_and_smc_coherence.py
 │   │   │   │   └── test_strategy_edge_tracker.py
 │   │   │   ├── backtest/
 │   │   │   │   ├── test_alpha_validation.py
@@ -3506,6 +3512,7 @@ Monika/
 │   │   │   │   ├── test_key_validator.py
 │   │   │   │   ├── test_migrations.py
 │   │   │   │   ├── test_modular_config.py
+│   │   │   │   ├── test_operator_commands_ssot.py
 │   │   │   │   ├── test_role_wall_clock_and_budgets.py
 │   │   │   │   ├── test_settings.py
 │   │   │   │   ├── test_settings_llm.py
@@ -3899,6 +3906,7 @@ Monika/
 │   │   │   ├── notifications/
 │   │   │   │   ├── test_notifications_hardening.py
 │   │   │   │   ├── test_notifier.py
+│   │   │   │   ├── test_outbound_system_awareness_and_rbac.py
 │   │   │   │   └── test_telegram_notifier_full_coverage.py
 │   │   │   ├── providers/
 │   │   │   │   ├── test_capabilities.py
@@ -4309,4 +4317,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 449 | **Total Tracked Files**: 3829
+**Total Tracked Directories**: 449 | **Total Tracked Files**: 3837

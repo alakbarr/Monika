@@ -194,9 +194,16 @@ def get_harness_state_db_path() -> Path:
     return get_state_dir() / "harness_state.db"
 
 
-def atomic_write_text(target: Union[str, Path], content: str, encoding: str = "utf-8", max_retries: int = 3) -> None:
+def atomic_write_text(
+    target: Union[str, Path],
+    content: str,
+    encoding: str = "utf-8",
+    max_retries: int = 3,
+    *,
+    fsync: bool = True,
+) -> None:
     """
-    Atomically writes text using a temporary file, fsync, and os.replace with backoff retry.
+    Atomically writes text using a temporary file, optional fsync, and os.replace with backoff retry.
     Prevents 0-byte truncation poisoning and Windows WinError 32 file lock conflicts.
     """
     target_path = Path(target).resolve()
@@ -206,7 +213,8 @@ def atomic_write_text(target: Union[str, Path], content: str, encoding: str = "u
         with open(tmp_path, "w", encoding=encoding) as f:
             f.write(content)
             f.flush()
-            os.fsync(f.fileno())
+            if fsync:
+                os.fsync(f.fileno())
         for attempt in range(max_retries):
             try:
                 os.replace(tmp_path, target_path)

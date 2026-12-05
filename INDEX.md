@@ -264,7 +264,7 @@
   - `get_session_db_path() -> Path`: Return canonical ADR-004 path for ``session_db.sqlite``.
   - `get_checkpoints_db_path() -> Path`: Return canonical ADR-004 path for LangGraph ``checkpoints.sqlite``.
   - `get_harness_state_db_path() -> Path`: Return canonical ADR-004 path for ``harness_state.db``.
-  - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file, fsync, and os.replace with backoff retry.
+  - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file, optional fsync, and os.replace with backoff retry.
   - `resolve_data_path(rel_or_name: str) -> Path`: Resolve a filename or sub-path safely inside the canonical data directory.
   - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename safely inside active config/ first, then repo config/.
   - `load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]`: Load exact & canonical US equity CFD symbols from curated config/universes/us_equities_303.json.
@@ -542,6 +542,16 @@
   - `require_parseable_config(path: Union[str, Path]) -> None`: Fail-closed validation: verify that the configuration file exists and has valid YAML syntax
   - `migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]`: Applies schema migrations to in-memory settings dictionary.
   - `migrate_config(config: dict[str, Any]) -> tuple[dict[str, Any], bool]`: Evaluates config schema version and applies sequential migrations up to CURRENT_CONFIG_VERSION.
+
+#### `operator_commands.py` - *Canonical Single Source of Truth for Monika operator commands across Telegram*
+- **Path**: [`src/monika/core/config/operator_commands.py`](src/monika/core/config/operator_commands.py)
+- **Classes**:
+  - `class CommandType(Enum)`
+  - `class CommandSpec`: Single Source of Truth metadata for one Telegram slash command.
+  - `class CliCommandSpec`: Single Source of Truth metadata for one Monika CLI subcommand.
+- **Top-Level Functions**:
+  - `format_quick_operator_commands() -> str`: Format verified Telegram quick-command reference derived strictly from DEFAULT_COMMAND_SPECS.
+  - `catalog_for_operator() -> dict[str, Any]`: Return RBAC-filtered Telegram and CLI command specs derived from the Single Source of Truth.
 
 #### `profile_applicator.py` - *Profile Applicator for Monika LLM Task Roles.*
 - **Path**: [`src/monika/core/config/profile_applicator.py`](src/monika/core/config/profile_applicator.py)
@@ -6629,6 +6639,14 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/agent/harness/__init__.py`](src/monika/application/agent/harness/__init__.py)
 
+#### `_grounding_anchors.py` - *Symbol extraction, wrapper-stripping, and trusted outbound-anchor helpers*
+- **Path**: [`src/monika/application/agent/harness/_grounding_anchors.py`](src/monika/application/agent/harness/_grounding_anchors.py)
+- **Top-Level Functions**:
+  - `strip_internal_prompt_wrappers(text: str) -> str`: Remove internal prompt wrappers, volatile overlays, and rubrics before NLP routing/audits.
+  - `is_synthetic_harness_user_message(text: str) -> bool`: Return True when a user-role message was injected internally by the agent harness.
+  - `extract_trusted_outbound_anchors(raw_user_text: str) -> List[float]`: Extract verified numeric anchors from injected `<recent_system_outbound>` or `<replied_message_context>`.
+  - `extract_requested_symbols(user_text: str) -> List[str]`: Extract explicitly requested market symbols (plus colloquial aliases and single-turn pronoun carry-over).
+
 #### `_grounding_provenance.py` - *Provider- and domain-agnostic grounding, numeric provenance, and requested-symbol*
 - **Path**: [`src/monika/application/agent/harness/_grounding_provenance.py`](src/monika/application/agent/harness/_grounding_provenance.py)
 - **Classes**:
@@ -10737,6 +10755,17 @@
   - `async handle_simulate_price_shock(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Simulates market price shocks (e.g. +/- 200 pips or +/- 2%) on currently open positions and equity.
   - `async handle_trigger_market_scan(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Trigger ad-hoc market opportunity scan across symbols and return top ranked opportunities.
 
+#### `system_awareness.py` - *Read-only system awareness and operator-command introspection tool handlers.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/system_awareness.py`](src/monika/application/analysis/tools/handlers/trade_intel/system_awareness.py)
+- **Classes**:
+  - `class GetRecentSystemMessagesHandler(ToolHandler)`: ToolHandler wrapper for `handle_get_recent_system_messages`.
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class ListOperatorCommandsHandler(ToolHandler)`: ToolHandler wrapper for `handle_list_operator_commands`.
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_get_recent_system_messages(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve recent delivered outbound system notifications and command replies scoped by caller RBAC.
+  - `async handle_list_operator_commands(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Return verified Telegram and CLI commands from the operator_commands Single Source of Truth.
+
 ### Folder: `src/monika/application/analysis/tools/kernel` <a id="folder-srcmonikaapplicationanalysistoolskernel"></a>
 
 #### `__init__.py` - *Persistent execution kernel and sandbox RPC components.*
@@ -10954,6 +10983,14 @@
 
 #### `__init__.py` - *Application-layer analytics, paper tracking, performance review, and charting services.*
 - **Path**: [`src/monika/application/analytics/__init__.py`](src/monika/application/analytics/__init__.py)
+
+#### `_institutional_chart_renderer.py` - *Institutional TradingView-dark candlestick & SMC chart renderer.*
+- **Path**: [`src/monika/application/analytics/_institutional_chart_renderer.py`](src/monika/application/analytics/_institutional_chart_renderer.py)
+- **Classes**:
+  - `class AnnotatedChartBuffer(io.BytesIO)`: BytesIO PNG buffer carrying caption HTML and exact rendered chart manifest.
+    - `__init__(initial_bytes: bytes) -> None`
+- **Top-Level Functions**:
+  - `generate_institutional_smc_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str) -> tuple[AnnotatedChartBuffer, Optional[str]]`: Render TradingView-dark OHLCV+SMC chart and return `(AnnotatedChartBuffer, saved_path)`.
 
 #### `_workspace_chart_renderer.py` - *Multi-panel workspace candlestick, SMC, volume profile, and TimesFM cone renderer.*
 - **Path**: [`src/monika/application/analytics/_workspace_chart_renderer.py`](src/monika/application/analytics/_workspace_chart_renderer.py)
@@ -11869,6 +11906,8 @@
 #### `_emergency_kill_helpers.py` - *Extracted kill-switch DB synchronization helpers (keeps EmergencyManager modular <=800 LOC).*
 - **Path**: [`src/monika/application/execution/service/_emergency_kill_helpers.py`](src/monika/application/execution/service/_emergency_kill_helpers.py)
 - **Top-Level Functions**:
+  - `is_kill_switch_db_locked_hint() -> bool`: Return True if an upstream emergency step already detected a DB lock/timeout.
+  - `kill_switch_db_locked_scope(locked: bool) -> Iterator[None]`: Propagate upstream DB write-lock detection into nested kill-switch execution.
   - `is_db_lock_or_timeout(exc: BaseException) -> bool`: Return True when DB persistence failed due to lock contention or timeout.
   - `async cleanup_orphaned_paper_trades_on_kill() -> tuple[int, bool]`: Close any remaining orphaned PaperTradeRecord rows best-effort during kill switch.
   - `async sync_kill_switch_db_audit() -> None`: Persist kill switch completion audit log and lockout SystemConfig flags.
@@ -13715,7 +13754,7 @@
     - `async apply_risk_override(session: Any, payload_dict: Dict[str, Any]) -> Dict[str, Any]` - *Validate, persist, and hot-reload risk parameter overrides.*
     - `async set_trailing_override(session: Any, ticket: int, params: Optional[Dict[str, Any]]) -> Dict[str, Any]` - *Validate strict finite trailing bounds and persist override via TradingService.*
 - **Top-Level Functions**:
-  - `latch_disk_kill_flag(reason: str, actor: str) -> tuple[bool, bool]`: Step 1 (<5ms): Arm in-memory ESTOP and atomically write+fsync ``data/kill_switch.flag``.
+  - `latch_disk_kill_flag(reason: str, actor: str) -> tuple[bool, bool]`: Step 1 (<5ms): Arm durable ESTOP sentinel and atomically write ``data/kill_switch.flag``.
 
 #### `session_history_service.py` - *Application facade for unified canonical AgentSession + legacy conversation history.*
 - **Path**: [`src/monika/application/services/session_history_service.py`](src/monika/application/services/session_history_service.py)

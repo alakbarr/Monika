@@ -104,7 +104,12 @@ def get_estop_details() -> Optional[Dict[str, Any]]:
     return {"reason": "ESTOP active (unreadable payload)", "armed_at": "unknown"}
 
 
-def arm_estop(reason: str = "Manual Emergency Stop initiated", actor: str = "operator") -> Path:
+def arm_estop(
+    reason: str = "Manual Emergency Stop initiated",
+    actor: str = "operator",
+    *,
+    fsync: bool = True,
+) -> Path:
     """Create the ESTOP sentinel file atomically with metadata."""
     path = get_estop_file_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +120,7 @@ def arm_estop(reason: str = "Manual Emergency Stop initiated", actor: str = "ope
         "armed_at": datetime.now(UTC).isoformat(),
         "pid": os.getpid(),
     }
-    atomic_write_text(path, json.dumps(payload, indent=2), encoding="utf-8")
+    atomic_write_text(path, json.dumps(payload, indent=2), encoding="utf-8", fsync=fsync)
     logger.critical(f"[ESTOP] *** ESTOP ARMED by {actor}: '{reason}' (sentinel: {path}) ***")
     return path
 

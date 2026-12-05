@@ -3,12 +3,34 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+import contextvars
 import json
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import monika.core.primitives.clock as clock
 from monika.domain.risk.position_sizing import get_instrument_spec
+
+_KILL_SWITCH_DB_LOCKED_HINT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_KILL_SWITCH_DB_LOCKED_HINT",
+    default=False,
+)
+
+
+def is_kill_switch_db_locked_hint() -> bool:
+    """Return True if an upstream emergency step already detected a DB lock/timeout."""
+    return bool(_KILL_SWITCH_DB_LOCKED_HINT.get())
+
+
+@contextmanager
+def kill_switch_db_locked_scope(locked: bool = True) -> Iterator[None]:
+    """Propagate upstream DB write-lock detection into nested kill-switch execution."""
+    token = _KILL_SWITCH_DB_LOCKED_HINT.set(bool(locked))
+    try:
+        yield
+    finally:
+        _KILL_SWITCH_DB_LOCKED_HINT.reset(token)
 
 
 def is_db_lock_or_timeout(exc: BaseException) -> bool:

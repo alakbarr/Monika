@@ -192,7 +192,7 @@ async def action_emergency_kill(request: Request, container: ServiceContainer = 
         session_factory=OnboardingService.get_async_session_factory(),
         execution_service=exec_svc,
         position_guardian=guardian,
-        db_timeout_seconds=0.25,
+        db_timeout_seconds=0.04,
         liquidation_timeout_seconds=15.0,
         timeout_factory=asyncio.timeout,
     )

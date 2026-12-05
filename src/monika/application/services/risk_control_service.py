@@ -19,6 +19,10 @@ from typing import Any, Callable, Dict, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from monika.application.bootstrap import resolve_port
+from monika.application.execution.service._emergency_kill_helpers import (
+    is_db_lock_or_timeout,
+    kill_switch_db_locked_scope,
+)
 from monika.core import paths as core_paths
 from monika.core.config.schemas import RiskConfig, TradingAgentConfig
 from monika.core.security.estop import arm_estop, disarm_estop, is_estop_active
@@ -80,11 +84,16 @@ class EmergencyKillOutcome:
     liquidation_result: Dict[str, Any] = field(default_factory=dict)
 
 
-def latch_disk_kill_flag(reason: str = "Emergency kill switch", actor: str = "operator") -> tuple[bool, bool]:
-    """Step 1 (<5ms): Arm in-memory ESTOP and atomically write+fsync ``data/kill_switch.flag``."""
+def latch_disk_kill_flag(
+    reason: str = "Emergency kill switch",
+    actor: str = "operator",
+    *,
+    sync_fsync: bool = True,
+) -> tuple[bool, bool]:
+    """Step 1 (<5ms): Arm durable ESTOP sentinel and atomically write ``data/kill_switch.flag``."""
     estop_ok = False
     try:
-        arm_estop(reason, actor=actor)
+        arm_estop(reason, actor=actor, fsync=sync_fsync)
         estop_ok = True
     except Exception as exc:
         logger.error("[RiskControl] Failed to arm ESTOP sentinel: %s", exc, exc_info=True)
@@ -99,7 +108,8 @@ def latch_disk_kill_flag(reason: str = "Emergency kill switch", actor: str = "op
         with open(tmp_flag, "w", encoding="utf-8") as fh:
             fh.write(payload)
             fh.flush()
-            os.fsync(fh.fileno())
+            if sync_fsync:
+                os.fsync(fh.fileno())
         os.replace(tmp_flag, flag_path)
         disk_ok = True
     except Exception as disk_err:
@@ -133,22 +143,25 @@ class RiskControlService:
         2. (<=3s) Persist kill switch state to DB (never blocks Step 3 if DB is locked)
         3. (<=15s) Liquidate open positions via ExecutionService
         """
-        estop_ok, disk_ok = latch_disk_kill_flag(reason=reason, actor=actor)
 
-        db_persisted = False
-        db_error: Optional[str] = None
-        try:
-            store = resolve_port("service_operator_store", ServiceOperatorStorePort)
-            async with asyncio.timeout(db_timeout_seconds):
-                await store.persist_kill_switch_activation(
-                    actor=actor,
-                    reason=reason,
-                    tx_opener=session_factory,
-                )
-                db_persisted = True
-        except Exception as exc:
-            db_error = str(exc)
-            logger.error("[RiskControl] DB kill persistence error (non-blocking): %s", exc)
+        async def _persist_db_step() -> tuple[bool, bool, Optional[str]]:
+            try:
+                store = resolve_port("service_operator_store", ServiceOperatorStorePort)
+                async with asyncio.timeout(db_timeout_seconds):
+                    await store.persist_kill_switch_activation(
+                        actor=actor,
+                        reason=reason,
+                        tx_opener=session_factory,
+                    )
+                return True, False, None
+            except Exception as exc:
+                logger.error("[RiskControl] DB kill persistence error (non-blocking): %s", exc)
+                return False, is_db_lock_or_timeout(exc), str(exc)
+
+        (estop_ok, disk_ok), (db_persisted, db_lock_contended, db_error) = await asyncio.gather(
+            asyncio.to_thread(latch_disk_kill_flag, reason=reason, actor=actor, sync_fsync=False),
+            _persist_db_step(),
+        )
 
         target_exec: Optional[Any] = None
         if execution_service is not None and hasattr(execution_service, "kill_switch"):
@@ -174,8 +187,9 @@ class RiskControlService:
 
         timeout_ctx = timeout_factory or asyncio.timeout
         try:
-            async with timeout_ctx(liquidation_timeout_seconds):
-                liq_res = await target_exec.kill_switch(reason)
+            with kill_switch_db_locked_scope(db_lock_contended):
+                async with timeout_ctx(liquidation_timeout_seconds):
+                    liq_res = await target_exec.kill_switch(reason)
                 return EmergencyKillOutcome(
                     estop_latched=estop_ok,
                     disk_flag_latched=disk_ok,

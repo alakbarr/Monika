@@ -3634,18 +3634,20 @@ async def test_emergency_kill_helpers_and_lock_fallback_100(bound_db: Any, monke
     monkeypatch.setattr(em_mod.asyncio, "sleep", _noop_sleep)
 
     class _Step2FailSessionCtx:
-        def __init__(self, exc: Exception) -> None:
+        def __init__(self, exc: Exception, *, fail_from_call: int = 2) -> None:
             self._exc = exc
+            self._fail_from = fail_from_call
             self._calls = 0
 
         def __call__(self) -> Any:
             self._calls += 1
             call_idx = self._calls
             exc = self._exc
+            fail_from = self._fail_from
 
             class _Ctx:
                 async def __aenter__(self) -> Any:
-                    if call_idx >= 2:
+                    if call_idx >= fail_from:
                         raise exc
                     return bound_db
 
@@ -3664,6 +3666,12 @@ async def test_emergency_kill_helpers_and_lock_fallback_100(bound_db: Any, monke
         dry_run=True,
     )
     try:
+        monkeypatch.setattr(
+            em_mod, "get_session", _Step2FailSessionCtx(TimeoutError("step1 db lock"), fail_from_call=1)
+        )
+        res_locked_s1 = await svc.kill_switch(reason="db_locked_step1")
+        assert res_locked_s1["failed"] == 1
+
         monkeypatch.setattr(em_mod, "get_session", _Step2FailSessionCtx(TimeoutError("step2 db lock")))
         res_locked = await svc.kill_switch(reason="db_locked_retry")
         assert res_locked["failed"] == 1
