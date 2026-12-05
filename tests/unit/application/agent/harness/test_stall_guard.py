@@ -12,7 +12,8 @@ def test_stall_guard_read_only_classification():
     assert guard.is_read_only("get_technical_indicators") is True
     assert guard.is_read_only("get_news_items") is True
     assert guard.is_read_only("search_tools") is True
-    assert guard.is_read_only("execute_analysis_code") is True
+    # execute_analysis_code moved to progress-aware COMPUTATION_EXPERIMENT_TOOLS
+    assert guard.is_read_only("execute_analysis_code") is False
 
     # State advancing tools
     assert guard.is_read_only("submit_asset_analysis") is False
@@ -45,16 +46,17 @@ def test_stall_guard_consecutive_read_trigger_and_reset():
     assert guard.consecutive_read_count == 0
 
 
-def test_stall_guard_execute_analysis_code_does_not_reset():
+def test_stall_guard_execute_analysis_code_progress_vs_identical_spin():
     guard = StallGuard(warning_threshold=3, force_terminate_threshold=5)
     guard.record_call("get_price_history", {"data": [1, 2, 3]})
     assert guard.consecutive_read_count == 1
-    # execute_analysis_code should NOT reset stall guard
-    guard.record_call("execute_analysis_code", {"stdout": "result"})
-    assert guard.consecutive_read_count == 2
-    # Check warning triggers on 3rd call
-    guard.record_call("execute_analysis_code", {"stdout": "result2"})
-    assert guard.consecutive_read_count == 3
+    # Novel execute_analysis_code experiment advances state and resets read stall
+    guard.record_call("execute_analysis_code", {"stdout": "result"}, tool_args={"code": "print(1)"})
+    assert guard.consecutive_read_count == 0
+    # Identical repeated execute_analysis_code spin increments stall counter
+    guard.record_call("execute_analysis_code", {"stdout": "result"}, tool_args={"code": "print(1)"})
+    guard.record_call("execute_analysis_code", {"stdout": "result"}, tool_args={"code": "print(1)"})
+    guard.record_call("execute_analysis_code", {"stdout": "result"}, tool_args={"code": "print(1)"})
     is_warn, is_term, msg = guard.check_stall()
     assert is_warn is True
     assert is_term is False
