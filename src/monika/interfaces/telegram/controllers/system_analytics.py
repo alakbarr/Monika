@@ -14,7 +14,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import render_unicode_table, sanitize_telegram_html
-from monika.interfaces.telegram.controllers.common import chunk_html_for_bot
+from monika.interfaces.telegram.controllers.common import chunk_html_for_bot, record_command_reply_outbound
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,7 @@ async def cmd_account(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
         )
         text = f"<b>● MT5 ACCOUNT OVERVIEW</b>\n<pre>{html.escape(table)}</pre>"
         await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+        await record_command_reply_outbound(update, command="account", text=text)
     except Exception as e:
         logger.error(f"Error handling /account: {e}", exc_info=True)
         await update.message.reply_text(f"Error retrieving account details: {e}")
@@ -176,6 +177,7 @@ async def cmd_tearsheet(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         html_text = sanitize_telegram_html(tearsheet.to_telegram_html())
         for chunk in bot._chunk_text(html_text, is_html=True):
             await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)
+        await record_command_reply_outbound(update, command="tearsheet", text=html_text)
 
         try:
             from monika.application.analytics.chart_generator import generate_equity_curve_chart
@@ -209,3 +211,4 @@ async def cmd_report(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
     text = sanitize_telegram_html(await bot._build_weekly_report())
     for chunk in chunk_html_for_bot(bot, text):
         await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="report", text=text, category="daily_desk_report")

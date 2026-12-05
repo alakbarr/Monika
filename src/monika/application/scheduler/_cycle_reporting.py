@@ -1,6 +1,7 @@
 import html
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -409,13 +410,26 @@ async def send_daily_report(scheduler: Any) -> None:
                 lines.append("\n<b>Top Recent Setups</b>\n<i>No recent actionable setups.</i>")
 
             if events:
+                deduped_events = []
+                seen_ev_keys: set[tuple[str, str, str]] = set()
+                for ev in events:
+                    t_key = ev.event_time.strftime("%H:%M") if ev.event_time else "TBD"
+                    c_key = str(ev.currency or "").strip().upper()
+                    n_key = " ".join(re.sub(r"[^a-z0-9]+", " ", str(ev.event_name or "").lower()).split())
+                    ev_key = (t_key, c_key, n_key)
+                    if ev_key in seen_ev_keys:
+                        continue
+                    seen_ev_keys.add(ev_key)
+                    deduped_events.append(ev)
+                    if len(deduped_events) >= 5:
+                        break
                 ev_rows = [
                     [
                         ev.event_time.strftime("%H:%M") if ev.event_time else "TBD",
                         str(ev.currency or ""),
                         str(ev.event_name or "")[:30],
                     ]
-                    for ev in events[:5]
+                    for ev in deduped_events
                 ]
                 ev_tbl = render_unicode_table(["UTC", "CCY", "High-Impact Event"], ev_rows, align=["l", "l", "l"])
                 lines.append(f"\n<b>Today's High-Impact Calendar</b>\n<pre>{html.escape(ev_tbl)}</pre>")
@@ -432,7 +446,11 @@ async def send_daily_report(scheduler: Any) -> None:
                     )
                     by_sym = stats.get("by_symbol", {})
                     worst_symbols = sorted(
-                        [(s, d) for s, d in by_sym.items() if d.get("trades", 0) >= 3],
+                        [
+                            (s, d)
+                            for s, d in by_sym.items()
+                            if d.get("trades", 0) >= 3 and float(d.get("win_rate", 50) or 0) < 50.0
+                        ],
                         key=lambda x: x[1].get("win_rate", 50),
                     )[:3]
                     if worst_symbols:

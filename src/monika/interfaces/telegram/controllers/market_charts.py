@@ -15,7 +15,11 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import render_unicode_table
-from monika.interfaces.telegram.controllers.common import authorized_admin_only, track_task
+from monika.interfaces.telegram.controllers.common import (
+    authorized_admin_only,
+    record_command_reply_outbound,
+    track_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +41,7 @@ async def cmd_chart(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
 
         ohlcv_res = await TelegramCommandService.get_ohlcv_and_smc_data(sym, tf, include_smc=False, limit=80)
         rows = list(ohlcv_res.get("rows") or [])
+        warmup_rows = list(ohlcv_res.get("warmup_rows") or rows)
 
         if not rows and bot.execution_service and hasattr(bot.execution_service, "mt5_client"):
             client = bot.execution_service.mt5_client
@@ -44,6 +49,7 @@ async def cmd_chart(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
                 raw_rates = await asyncio.to_thread(client.copy_rates_from_pos, sym, tf, 0, 80)
                 if raw_rates:
                     rows = raw_rates
+                    warmup_rows = raw_rates
 
         if not rows or len(rows) < 2:
             await update.message.reply_text(
@@ -52,8 +58,8 @@ async def cmd_chart(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
             )
             return
 
-        ohlcv_data = [
-            {
+        def _row_to_dict(r: Any) -> dict[str, Any]:
+            return {
                 "timestamp": getattr(r, "timestamp", getattr(r, "time", None)),
                 "open": float(getattr(r, "open", 0.0)),
                 "high": float(getattr(r, "high", 0.0)),
@@ -61,14 +67,26 @@ async def cmd_chart(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
                 "close": float(getattr(r, "close", 0.0)),
                 "volume": float(getattr(r, "volume", getattr(r, "tick_volume", 0.0))),
             }
-            for r in rows
-        ]
-        buf = await generate_candlestick_chart_async(ohlcv_data, symbol=sym, timeframe=tf)
+
+        ohlcv_data = [_row_to_dict(r) for r in rows]
+        warmup_data = [_row_to_dict(r) for r in warmup_rows]
+        buf = await generate_candlestick_chart_async(ohlcv_data, symbol=sym, timeframe=tf, ema_warmup_ohlcv=warmup_data)
         buf.seek(0)
+        raw_cap = getattr(buf, "caption", "") or (
+            f"<b>Candlestick Chart · {html.escape(sym)} ({html.escape(tf)})</b>\n{len(ohlcv_data)} bars · Moving Averages (20, 50)"
+        )
+        caption_txt = str(raw_cap)[:1024]
         await update.message.reply_photo(
             photo=buf,
-            caption=f"<b>Candlestick Chart · {html.escape(sym)} ({html.escape(tf)})</b>\n{len(ohlcv_data)} bars · Moving Averages (20, 50)",
+            caption=caption_txt,
             parse_mode=ParseMode.HTML,
+        )
+        await record_command_reply_outbound(
+            update,
+            command="chart",
+            text=caption_txt,
+            category="chart_artifact",
+            metadata={"symbol": sym, "timeframe": tf, "manifest": getattr(buf, "manifest", {})},
         )
     except asyncio.CancelledError:
         raise
@@ -96,8 +114,11 @@ async def cmd_smc(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
 
         smc_res = await TelegramCommandService.get_ohlcv_and_smc_data(sym, tf, include_smc=True, limit=80)
         rows = list(smc_res.get("rows") or [])
+        warmup_rows = list(smc_res.get("warmup_rows") or rows)
         fvg_list = list(smc_res.get("fvg_list") or [])
         ob_list = list(smc_res.get("ob_list") or [])
+        swing_points = list(smc_res.get("swing_points") or [])
+        structure_breaks = list(smc_res.get("structure_breaks") or [])
 
         if not rows or len(rows) < 2:
             await update.message.reply_text(
@@ -106,8 +127,8 @@ async def cmd_smc(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
             )
             return
 
-        ohlcv_data = [
-            {
+        def _row_to_dict(r: Any) -> dict[str, Any]:
+            return {
                 "timestamp": getattr(r, "timestamp", getattr(r, "time", None)),
                 "open": float(getattr(r, "open", 0.0)),
                 "high": float(getattr(r, "high", 0.0)),
@@ -115,27 +136,41 @@ async def cmd_smc(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
                 "close": float(getattr(r, "close", 0.0)),
                 "volume": float(getattr(r, "volume", getattr(r, "tick_volume", 0.0))),
             }
-            for r in rows
-        ]
+
+        ohlcv_data = [_row_to_dict(r) for r in rows]
+        warmup_data = [_row_to_dict(r) for r in warmup_rows]
         buf, _ = await asyncio.to_thread(
             generate_smc_candlestick_chart,
             ohlcv_data,
             symbol=sym,
             timeframe=tf,
             fvg_list=fvg_list,
+            swing_points=swing_points,
             order_blocks=ob_list,
+            structure_breaks=structure_breaks,
+            show_ma=(20, 50, 200),
+            ema_warmup_ohlcv=warmup_data,
             save_to_disk=False,
         )
         buf.seek(0)
+        raw_cap = getattr(buf, "caption", "") or (
+            f"<b>Smart Money Concepts (SMC) · {html.escape(sym)} ({html.escape(tf)})</b>\n"
+            f"• Order Blocks Detected: {len(ob_list)}\n"
+            f"• Fair Value Gaps (FVG): {len(fvg_list)}\n"
+            "<i>Solid Teal/Red: OB · Dashed Aqua/Orange: FVG · Dotted: BOS/CHoCH</i>"
+        )
+        caption_txt = str(raw_cap)[:1024]
         await update.message.reply_photo(
             photo=buf,
-            caption=(
-                f"<b>Smart Money Concepts (SMC) · {html.escape(sym)} ({html.escape(tf)})</b>\n"
-                f"• Order Blocks Detected: {len(ob_list)}\n"
-                f"• Fair Value Gaps (FVG): {len(fvg_list)}\n"
-                "<i>Green boxes: Demand/Bullish · Red boxes: Supply/Bearish</i>"
-            ),
+            caption=caption_txt,
             parse_mode=ParseMode.HTML,
+        )
+        await record_command_reply_outbound(
+            update,
+            command="smc",
+            text=caption_txt,
+            category="chart_artifact",
+            metadata={"symbol": sym, "timeframe": tf, "manifest": getattr(buf, "manifest", {})},
         )
     except asyncio.CancelledError:
         raise
@@ -174,10 +209,12 @@ async def cmd_regime(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         ],
         align=["l", "r"],
     )
+    regime_text = f"<b>● MARKET REGIME &amp; VOLATILITY · {html.escape(symbol)}</b>\n<pre>{html.escape(table)}</pre>"
     await update.message.reply_text(
-        f"<b>● MARKET REGIME &amp; VOLATILITY · {html.escape(symbol)}</b>\n<pre>{html.escape(table)}</pre>",
+        regime_text,
         parse_mode=ParseMode.HTML,
     )
+    await record_command_reply_outbound(update, command="regime", text=regime_text, metadata={"symbol": symbol})
 
 
 @authorized_admin_only
@@ -319,10 +356,12 @@ async def cmd_calendar(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
                 label = f"{label} ({' '.join(extra_parts)})"
             rows.append([t_str, str(e.currency or ""), tier, label])
         table = render_unicode_table(["UTC", "CCY", "Tier", "Event"], rows, align=["l", "l", "l", "l"])
+        cal_text = f"<b>● ECONOMIC CALENDAR · NEXT 36H</b>\n<pre>{html.escape(table)}</pre>"
         await update.message.reply_text(
-            f"<b>● ECONOMIC CALENDAR · NEXT 36H</b>\n<pre>{html.escape(table)}</pre>",
+            cal_text,
             parse_mode=ParseMode.HTML,
         )
+        await record_command_reply_outbound(update, command="calendar", text=cal_text)
     except Exception as e:
         logger.error(f"Error fetching calendar: {e}", exc_info=True)
         await update.message.reply_text(f"Failed to load economic calendar: {e}")

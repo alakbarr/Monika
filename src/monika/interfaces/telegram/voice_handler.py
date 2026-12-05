@@ -24,6 +24,7 @@ from monika.interfaces.telegram.command_router import CommandRouter
 from monika.interfaces.telegram.controllers.common import (
     chunk_html_for_bot,
     resolve_telegram_chat_scope,
+    send_pending_chart_photo,
     track_task,
 )
 from monika.interfaces.telegram.voice_transcribe import transcribe_audio_bytes
@@ -196,7 +197,7 @@ class VoiceHandler:
                 if hasattr(agent, "pop_pending_charts"):
                     for chart_buf in agent.pop_pending_charts():
                         try:
-                            await update.message.reply_photo(photo=chart_buf)
+                            await send_pending_chart_photo(update, chart_buf, command="get_chart")
                         except Exception as e:
                             logger.warning(f"[VoiceHandler] Failed sending chart photo: {e}")
 

@@ -72,6 +72,8 @@ DATA_READ_TOOLS: Set[str] = {
     "get_mt5_terminal_info",
     "get_active_triggers",
     "get_system_health",
+    "get_recent_system_messages",
+    "list_operator_commands",
     "get_paper_trading_performance",
     "get_verified_market_snapshot",
     "get_market_quote",

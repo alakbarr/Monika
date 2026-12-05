@@ -15,7 +15,7 @@ Monika is an institutional algorithmic trading platform and multi-domain AI assi
 This hub is a compact routing map, never an exhaustive feature list. **NEVER answer "Monika cannot do that" from memory.** Before claiming a feature, tool, setting, or command is missing, verify live against the repository and runtime tools below.
 
 ## Core Surfaces & Entrypoints
-- **Telegram Bot:** Conversational chat, voice memos, photos, multi-format documents (`.pdf`, `.csv`, `.xlsx`, `.docx`, `.txt`, `.md`, `.json`, `.yaml`, `.py`, `.log`), and slash commands (`/status`, `/positions`, `/risk`, `/macro`, `/chart`, `/trade`, `/research`, `/reset`, `/help`, `/kill`).
+- **Telegram Bot:** Conversational chat, voice memos, photos, multi-format documents (`.pdf`, `.csv`, `.xlsx`, `.docx`, `.txt`, `.md`, `.json`, `.yaml`, `.py`, `.log`), and slash commands (`/status`, `/positions`, `/risk`, `/calendar`, `/macro_weekly`, `/chart`, `/smc`, `/brief`, `/report`, `/tearsheet`, `/research`, `/reset`, `/help`, `/kill`). CLI-only diagnostics like `monika doctor --offline` run in terminal, not Telegram.
 - **CLI & Web Dashboard:** Local interactive CLI (`monika chat`), FastAPI WebSocket dashboard (`http://localhost:8000`), OpenAI-compatible Gateway API (`/v1/chat/completions`), ACP IDE bridge, and headless `UnifiedCronEngine`.
 - **Autonomous Trading Pipeline:** Scheduled LangGraph multi-stage analysis + quantitative strategy council + native Rust acceleration kernels (`src/monika/core/native/monika_core_rs/`).
 

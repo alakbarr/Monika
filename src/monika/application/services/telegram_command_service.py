@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import inspect
 import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
@@ -428,3 +429,39 @@ class TelegramCommandService:
     @staticmethod
     async def get_upcoming_calendar_36h(currency: Optional[str]) -> List[Any]:
         return list(await _trading_store().list_upcoming_calendar_36h(currency))
+
+    @staticmethod
+    async def record_outbound_delivery(
+        *,
+        platform: str,
+        recipient_id: str,
+        text: str,
+        prefix: str = "",
+        category: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Persist a delivered Telegram message, command output, or chart caption into DeliveryLedger (fail-safe)."""
+        try:
+            from monika.domain.ports.delivery_ledger_port import (
+                DeliveryLedgerPort,
+                classify_outbound_category,
+                html_to_plain_summary,
+            )
+
+            ledger = resolve_port("delivery_ledger_port", DeliveryLedgerPort)
+            title, plain = html_to_plain_summary(text)
+            if not plain and not title:
+                return
+            eff_cat = category or classify_outbound_category(plain, prefix=prefix)
+            res = ledger.record_delivered_message(
+                platform=platform,
+                recipient_id=str(recipient_id),
+                category=eff_cat,
+                title=title,
+                plain_text=plain,
+                metadata=metadata,
+            )
+            if inspect.isawaitable(res):
+                await res
+        except Exception as exc:
+            logger.debug(f"Outbound delivery ledger record skipped: {exc}")

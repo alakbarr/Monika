@@ -267,7 +267,7 @@ class ChatToolPolicy:
     )
 
     SYSTEM_PATTERNS = re.compile(
-        r"\b(status|health|server|token|biaya|cost|usage|log|aktivitas|activity|audit|koneksi|konek|restart|uptime|risk|resiko|circuit\s*breaker|doctor|diagnostik|cron|tiap|setiap|jadwal|schedule|rutin|remind|ingat\w*|ingetin|ingatkan|notif\w*|konfigurasi|setting\w*|settings|atur\w*|screenshot|layar|tangkap\s*layar|cpu|ram|memory|memori|disk|resource|resources|telemetri|telemetry|terminal|cmd|powershell|bash|shell|gui|mouse|klik|click|ketik|type|latency|latensi|rtt|backup|ngapain|lagi\s*apa|sedang\s*apa|compile|mql5|expert\s*advisor|\bea\b|broker\s*logs?|algo\s*trading)\b|\b(?:cek\s+)?ping\s+(?:server|bot|host|ip|jaringan|koneksi)\b",
+        r"\b(status|health|server|token|biaya|cost|usage|log|aktivitas|activity|audit|koneksi|konek|restart|uptime|risk|resiko|circuit\s*breaker|doctor|diagnostik|cron|tiap|setiap|jadwal|schedule|rutin|remind|ingat\w*|ingetin|ingatkan|notif\w*|konfigurasi|setting\w*|settings|atur\w*|screenshot|layar|tangkap\s*layar|cpu|ram|memory|memori|disk|resource|resources|telemetri|telemetry|terminal|cmd|powershell|bash|shell|gui|mouse|klik|click|ketik|type|latency|latensi|rtt|backup|ngapain|lagi\s*apa|sedang\s*apa|compile|mql5|expert\s*advisor|\bea\b|broker\s*logs?|algo\s*trading|commands?|slash\s*commands?|perintah|fitur\s*telegram|menu\s*telegram|pesan\s*(?:tadi|terakhir|sebelumnya)|laporan\s*(?:itu|tadi|terakhir|harian|desk))\b|\b(?:cek\s+)?ping\s+(?:server|bot|host|ip|jaringan|koneksi)\b",
         re.IGNORECASE,
     )
 

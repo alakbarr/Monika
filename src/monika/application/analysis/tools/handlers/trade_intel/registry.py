@@ -14,6 +14,7 @@ from monika.application.analysis.tools.handlers.trade_intel.simulation import *
 from monika.application.analysis.tools.handlers.trade_intel.debate import *
 from monika.application.analysis.tools.handlers.trade_intel.reporting import *
 from monika.application.analysis.tools.handlers.trade_intel.operations import *
+from monika.application.analysis.tools.handlers.trade_intel.system_awareness import *
 
 
 def register_trade_intel_tools():

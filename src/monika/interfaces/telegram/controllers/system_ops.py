@@ -13,7 +13,11 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import render_unicode_table, sanitize_telegram_html
-from monika.interfaces.telegram.controllers.common import authorized_admin_only, chunk_html_for_bot
+from monika.interfaces.telegram.controllers.common import (
+    authorized_admin_only,
+    chunk_html_for_bot,
+    record_command_reply_outbound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +79,9 @@ async def cmd_stats(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
     text = await bot._build_stats_text()
-    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
+    sanitized = sanitize_telegram_html(text)
+    await update.message.reply_text(sanitized, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="stats", text=sanitized)
 
 
 async def cmd_cost(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -181,7 +187,9 @@ async def cmd_status(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
     text = await bot._build_status_text()
-    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
+    sanitized = sanitize_telegram_html(text)
+    await update.message.reply_text(sanitized, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="status", text=sanitized)
 
 
 async def cmd_positions(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -223,6 +231,7 @@ async def cmd_positions(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         reply_markup = InlineKeyboardMarkup(keyboard)
 
     await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+    await record_command_reply_outbound(update, command="positions", text=text, category="position_alert")
 
 
 async def cmd_pipeline(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -252,7 +261,9 @@ async def cmd_risk(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
     text = await bot._build_risk_text()
-    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
+    sanitized = sanitize_telegram_html(text)
+    await update.message.reply_text(sanitized, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="risk", text=sanitized, category="risk_alert")
 
 
 async def cmd_risk_deep(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -262,7 +273,9 @@ async def cmd_risk_deep(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
         return await bot._reject_unauthorized(update)
     await update.message.chat.send_action(ChatAction.TYPING)
     text = await bot._build_risk_deep_text()
-    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
+    sanitized = sanitize_telegram_html(text)
+    await update.message.reply_text(sanitized, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="risk_deep", text=sanitized, category="risk_alert")
 
 
 async def cmd_tokens(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

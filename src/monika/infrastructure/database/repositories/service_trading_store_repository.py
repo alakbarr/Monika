@@ -37,6 +37,8 @@ from monika.infrastructure.database.models import (
     PlaybookRuleAttribution,
     Position,
     PriceOHLCV,
+    StructureBreak,
+    SwingPoint,
     TelegramConversation,
     UserMarketIntel,
     VIXData,
@@ -395,8 +397,13 @@ class SqlAlchemyServiceTradingStoreRepository:
         limit: int = 80,
     ) -> dict[str, object]:
         rows: list[object] = []
+        warmup_rows: list[object] = []
         fvg_list: list[dict[str, object]] = []
         ob_list: list[dict[str, object]] = []
+        swing_points: list[dict[str, object]] = []
+        structure_breaks: list[dict[str, object]] = []
+        eff_limit = max(2, int(limit or 80))
+        warmup_limit = max(eff_limit, 280)
         async with db_mod.get_session() as session:
             db_rows = (
                 (
@@ -404,20 +411,25 @@ class SqlAlchemyServiceTradingStoreRepository:
                         select(PriceOHLCV)
                         .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == tf)
                         .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(limit)
+                        .limit(warmup_limit)
                     )
                 )
                 .scalars()
                 .all()
             )
             if db_rows:
-                rows = list(reversed(db_rows))
+                warmup_rows = list(reversed(db_rows))
+                rows = warmup_rows[-eff_limit:]
             if include_smc:
                 fvg_rows = (
                     (
                         await session.execute(
                             select(FVGZone)
-                            .where(FVGZone.symbol == sym, FVGZone.timeframe == tf)
+                            .where(
+                                FVGZone.symbol == sym,
+                                FVGZone.timeframe == tf,
+                                FVGZone.filled_at.is_(None),
+                            )
                             .order_by(FVGZone.formed_at.desc())
                             .limit(10)
                         )
@@ -426,13 +438,24 @@ class SqlAlchemyServiceTradingStoreRepository:
                     .all()
                 )
                 fvg_list = [
-                    {"top": float(f.gap_high), "bottom": float(f.gap_low), "type": f.direction} for f in fvg_rows
+                    {
+                        "top": float(f.gap_high),
+                        "bottom": float(f.gap_low),
+                        "direction": f.direction,
+                        "type": f.direction,
+                        "formed_at": f.formed_at,
+                    }
+                    for f in fvg_rows
                 ]
                 ob_rows = (
                     (
                         await session.execute(
                             select(OrderBlock)
-                            .where(OrderBlock.symbol == sym, OrderBlock.timeframe == tf)
+                            .where(
+                                OrderBlock.symbol == sym,
+                                OrderBlock.timeframe == tf,
+                                OrderBlock.mitigated_at.is_(None),
+                            )
                             .order_by(OrderBlock.formed_at.desc())
                             .limit(10)
                         )
@@ -441,9 +464,60 @@ class SqlAlchemyServiceTradingStoreRepository:
                     .all()
                 )
                 ob_list = [
-                    {"high": float(o.price_high), "low": float(o.price_low), "type": o.direction} for o in ob_rows
+                    {
+                        "high": float(o.price_high),
+                        "low": float(o.price_low),
+                        "direction": o.direction,
+                        "type": o.direction,
+                        "formed_at": o.formed_at,
+                    }
+                    for o in ob_rows
                 ]
-        return {"rows": rows, "fvg_list": fvg_list, "ob_list": ob_list}
+                swing_rows = (
+                    (
+                        await session.execute(
+                            select(SwingPoint)
+                            .where(SwingPoint.symbol == sym, SwingPoint.timeframe == tf)
+                            .order_by(SwingPoint.timestamp.desc())
+                            .limit(20)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                swing_points = [
+                    {"timestamp": s.timestamp, "time": s.timestamp, "type": s.type, "price": float(s.price)}
+                    for s in swing_rows
+                ]
+                sb_rows = (
+                    (
+                        await session.execute(
+                            select(StructureBreak)
+                            .where(StructureBreak.symbol == sym, StructureBreak.timeframe == tf)
+                            .order_by(StructureBreak.formed_at.desc())
+                            .limit(6)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                structure_breaks = [
+                    {
+                        "type": sb.type,
+                        "direction": sb.direction,
+                        "price": float(sb.price),
+                        "formed_at": sb.formed_at,
+                    }
+                    for sb in sb_rows
+                ]
+        return {
+            "rows": rows,
+            "warmup_rows": warmup_rows,
+            "fvg_list": fvg_list,
+            "ob_list": ob_list,
+            "swing_points": swing_points,
+            "structure_breaks": structure_breaks,
+        }
 
     async def list_active_market_intel(self, *, now: datetime) -> list[object]:
         async with db_mod.get_session() as session:

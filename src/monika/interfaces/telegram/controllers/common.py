@@ -7,7 +7,9 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 import functools
+import html
 import logging
+import re
 import secrets
 import time
 from typing import Any, Callable, Optional
@@ -228,3 +230,99 @@ def lookup_cached_chat_agent(
         scope = topic_session or db_session_key
         return agents.get(f"{scope}:{user_id}:{role_flag}") or agents.get(scope)
     return agents.get(f"dm:{user_id}:{role_flag}") or agents.get(user_id) or agents.get(str(user_id))
+
+
+def extract_replied_message_context(update: Any, *, max_chars: int = 2500) -> Optional[str]:
+    """Safely extract, redact, and injection-scan text/caption from a Telegram replied-to message."""
+    msg = getattr(update, "message", None)
+    reply_msg = getattr(msg, "reply_to_message", None) if msg is not None else None
+    if reply_msg is None:
+        return None
+    raw_t = getattr(reply_msg, "text", None)
+    raw_c = getattr(reply_msg, "caption", None)
+    raw_text = (
+        raw_t.strip() if isinstance(raw_t, str) and raw_t.strip() else (raw_c.strip() if isinstance(raw_c, str) else "")
+    )
+    if not raw_text:
+        return None
+    try:
+        from monika.core.security.log_redactor import redact_sensitive_text
+        from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+        cleaned = redact_sensitive_text(raw_text)[:max_chars]
+        scan_res = PromptInjectionScanner.scan(cleaned, threshold=0.75)
+        if not scan_res.is_safe:
+            return "[Replied message content redacted by security scanner due to prompt injection risk]"
+        if scan_res.sanitized_text and scan_res.threat_score > 0.0:
+            return str(scan_res.sanitized_text)[:max_chars]
+        return cleaned
+    except Exception:
+        return raw_text[:max_chars]
+
+
+async def record_command_reply_outbound(
+    update: Any,
+    *,
+    command: str,
+    text: str,
+    category: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> None:
+    """Non-fatally record an informational slash-command reply into DeliveryLedger for later chat recall."""
+    if not str(text or "").strip():
+        return
+    eff_chat = getattr(update, "effective_chat", None)
+    eff_user = getattr(update, "effective_user", None)
+    chat_id = getattr(eff_chat, "id", None) if eff_chat is not None else None
+    if chat_id is None and eff_user is not None:
+        chat_id = getattr(eff_user, "id", None)
+    if chat_id is None:
+        return
+    try:
+        from monika.application.services.telegram_command_service import TelegramCommandService
+
+        meta: dict[str, Any] = {"command": command, "source": "telegram_command"}
+        if metadata:
+            meta.update(metadata)
+        await TelegramCommandService.record_outbound_delivery(
+            platform="telegram",
+            recipient_id=str(chat_id),
+            text=str(text),
+            prefix=f"/{command}",
+            category=category,
+            metadata=meta,
+        )
+    except Exception as exc:
+        logger.debug(f"Command outbound ledger record skipped (/{command}): {exc}")
+
+
+async def send_pending_chart_photo(update: Any, chart_buf: Any, *, command: str = "get_chart") -> None:
+    """Seek and send a chart buffer with optional HTML caption, BadRequest fallback, and ledger record."""
+    from telegram.constants import ParseMode
+    from telegram.error import BadRequest
+
+    if hasattr(chart_buf, "seek"):
+        chart_buf.seek(0)
+    raw_cap = getattr(chart_buf, "caption", None)
+    caption_txt = str(raw_cap).strip()[:1024] if isinstance(raw_cap, str) and raw_cap.strip() else None
+    if caption_txt:
+        try:
+            await update.message.reply_photo(
+                photo=chart_buf,
+                caption=caption_txt,
+                parse_mode=ParseMode.HTML,
+            )
+        except BadRequest:
+            if hasattr(chart_buf, "seek"):
+                chart_buf.seek(0)
+            plain_cap = html.unescape(re.sub(r"<[^>]+>", "", caption_txt))[:1024]
+            await update.message.reply_photo(photo=chart_buf, caption=plain_cap)
+        await record_command_reply_outbound(
+            update,
+            command=command,
+            text=caption_txt,
+            category="chart_artifact",
+            metadata={"manifest": getattr(chart_buf, "manifest", {})},
+        )
+    else:
+        await update.message.reply_photo(photo=chart_buf)

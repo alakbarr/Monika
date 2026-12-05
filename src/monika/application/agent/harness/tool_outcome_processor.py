@@ -23,6 +23,71 @@ from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 logger = logging.getLogger("Monika.Application.Agent.ToolOutcomeProcessor")
 
 
+_TEXT_ONLY_MODEL_TOKENS = (
+    "deepseek",
+    "llama-3",
+    "llama3",
+    "mixtral",
+    "mistral-",
+    "codestral",
+    "qwen-coder",
+    "qwen2.5-coder",
+    "qwen3-coder",
+    "command-r",
+    "phi-",
+)
+_VISION_MODEL_TOKENS = (
+    "gemini",
+    "claude",
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-4.5",
+    "gpt-5",
+    "o1",
+    "o3",
+    "o4",
+    "grok-2-vision",
+    "grok-vision",
+    "pixtral",
+    "qwen-vl",
+    "qwen2-vl",
+    "qwen2.5-vl",
+    "llava",
+    "glm-4v",
+)
+
+
+def _client_supports_vision(harness: Any) -> bool:
+    """Return True if the active LLM client supports image attachments (fail-safe for text-only models)."""
+    client = getattr(harness, "llm_client", None)
+    if client is None:
+        return True
+    explicit_flag = getattr(client, "supports_vision", None)
+    if isinstance(explicit_flag, bool):
+        return explicit_flag
+    raw_model = getattr(client, "model_name", None)
+    if not isinstance(raw_model, str):
+        raw_model = getattr(client, "model", "")
+    model_str = raw_model.strip().lower() if isinstance(raw_model, str) else ""
+    settings = getattr(harness, "settings", None)
+    if isinstance(settings, dict) and model_str:
+        catalog = (settings.get("llm") or {}).get("model_catalog") or {}
+        if isinstance(catalog, dict):
+            for key, entry in catalog.items():
+                if not isinstance(entry, dict):
+                    continue
+                e_name = str(entry.get("model_name") or key).strip().lower()
+                if e_name == model_str or str(key).strip().lower() == model_str:
+                    cat_sv = entry.get("supports_vision")
+                    if isinstance(cat_sv, bool):
+                        return cat_sv
+    if any(tok in model_str for tok in _TEXT_ONLY_MODEL_TOKENS):
+        return False
+    if any(tok in model_str for tok in _VISION_MODEL_TOKENS):
+        return True
+    return True
+
+
 class ToolOutcomeProcessor:
     """Processes executed tool outcomes onto SessionSurface and updates dynamic tool registries."""
 
@@ -295,17 +360,20 @@ class ToolOutcomeProcessor:
             )
         if turn_media_blocks:
             sources_label = ", ".join(dict.fromkeys(turn_media_sources))
-            active_surface.append_event(
-                event_type="user/message",
-                message={
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": f"[Visual tool output attached from {sources_label}]"},
-                        *turn_media_blocks,
-                    ],
-                },
-                surface_op="append",
-            )
+            if _client_supports_vision(harness):
+                active_surface.append_event(
+                    event_type="user/message",
+                    message={
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": f"[Visual tool output attached from {sources_label}]"},
+                            *turn_media_blocks,
+                        ],
+                    },
+                    surface_op="append",
+                )
+            else:
+                logger.info(f"Skipping image attachment for text-only model ({sources_label}); using textual manifest.")
         return tool_calls_made, escalation_steps
 
     @staticmethod

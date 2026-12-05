@@ -423,6 +423,9 @@ class ExecutionTiersComponent(_ChatAgentBase):
             sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
             payload = self._format_user_message_payload(user_msg, image_bytes)
 
+        from monika.application.agent.harness._grounding_provenance import strip_internal_prompt_wrappers
+
+        clean_original_q = strip_internal_prompt_wrappers(str(message or ""))
         return await self._execute_tier_via_harness(
             client=client,
             system_prompt=sys_prompt,
@@ -435,6 +438,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             domain_profile=domain_profile,
             max_turns=10,
             session=session,
+            extra_guard_context={"original_user_query": clean_original_q} if clean_original_q else None,
         )
 
     async def _run_tier_medium(
@@ -464,6 +468,9 @@ class ExecutionTiersComponent(_ChatAgentBase):
         )
         sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
         payload = self._format_user_message_payload(user_msg, image_bytes)
+        from monika.application.agent.harness._grounding_provenance import strip_internal_prompt_wrappers
+
+        clean_original_q = strip_internal_prompt_wrappers(str(message or ""))
         return await self._execute_tier_via_harness(
             client=client,
             system_prompt=sys_prompt,
@@ -476,6 +483,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             domain_profile=domain_profile,
             max_turns=16,
             session=session,
+            extra_guard_context={"original_user_query": clean_original_q} if clean_original_q else None,
         )
 
     async def _run_tier_deep(
@@ -507,8 +515,10 @@ class ExecutionTiersComponent(_ChatAgentBase):
         )
         sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
         payload = self._format_user_message_payload(user_msg, image_bytes)
+        from monika.application.agent.harness._grounding_provenance import strip_internal_prompt_wrappers
         from monika.core.config.role_profiles import get_role_capability_profile
 
+        clean_original_q = strip_internal_prompt_wrappers(str(message or ""))
         max_turns = max(20, get_role_capability_profile(resolved_role).max_turns)
         return await self._execute_tier_via_harness(
             client=client,
@@ -522,6 +532,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             domain_profile=domain_profile,
             max_turns=max_turns,
             session=session,
+            extra_guard_context={"original_user_query": clean_original_q} if clean_original_q else None,
         )
 
     async def _run_client_stream(
@@ -580,6 +591,9 @@ class ExecutionTiersComponent(_ChatAgentBase):
                     gc = getattr(self, "guardrail_controller", None)
                     if gc is not None and hasattr(gc, "reset_interactive_turn"):
                         gc.reset_interactive_turn()
+                    from monika.application.agent.harness._grounding_provenance import strip_internal_prompt_wrappers
+
+                    clean_original_q = strip_internal_prompt_wrappers(str(message or ""))
                     loop = UnifiedAgentLoop(
                         llm_client=client,
                         tool_executor=tool_executor,
@@ -594,6 +608,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
                             "domain_profile": normalized_domain,
                             "task_role": task_role or "",
                             "interactive_chat": True,
+                            "original_user_query": clean_original_q,
                             "hitl_interceptor_active": bool(getattr(tool_executor, "_monika_hitl_instrumented", False)),
                             "allow_unprompted_screenshot": bool(
                                 cua_cfg.get("allow_unprompted_screenshot", False)

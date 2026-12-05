@@ -554,6 +554,23 @@ class PromptBuilderComponent(_ChatAgentBase):
             raw_prov = getattr(client, "provider", "")
         return (raw_model if isinstance(raw_model, str) else "", raw_prov if isinstance(raw_prov, str) else "")
 
+    @staticmethod
+    def _sanitize_volatile_excerpt(raw_text: str, *, max_chars: int = 2500) -> str:
+        """Redact secrets and scan untrusted/outbound context before Block-3 volatile injection."""
+        from monika.application.agent.chat._interactive_prompt_blocks import sanitize_volatile_excerpt
+
+        return sanitize_volatile_excerpt(raw_text, max_chars=max_chars)
+
+    async def _build_recent_outbound_block(self, *, max_items: int = 3) -> str:
+        """Fetch recent delivered Telegram outbound messages strictly scoped by caller RBAC."""
+        from monika.application.agent.chat._interactive_prompt_blocks import build_recent_outbound_block
+
+        return await build_recent_outbound_block(
+            getattr(self, "user_id", ""),
+            bool(getattr(self, "is_admin", False)),
+            max_items=max_items,
+        )
+
     async def _build_system_prompt(
         self,
         session: Any,
@@ -562,6 +579,7 @@ class PromptBuilderComponent(_ChatAgentBase):
         task_role: Optional[str] = None,
         task_prompt: str = "",
         client: Optional[Any] = None,
+        replied_message_text: Optional[str] = None,
     ) -> str | tuple[str, str]:
         """Compile a 4-block domain-aware system prompt with immutable static prefix and adaptive tiering."""
         from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
@@ -580,6 +598,14 @@ class PromptBuilderComponent(_ChatAgentBase):
             )
         )
 
+        from monika.application.agent.chat._interactive_prompt_blocks import (
+            build_concise_runtime_snapshot,
+            build_interactive_chat_role_directive,
+            build_replied_message_block,
+        )
+
+        replied_block = build_replied_message_block(replied_message_text)
+
         # Non-trading domains (coding, CUA, general research): crisp 4-block compilation
         # WITHOUT MT5 trading persona or portfolio snapshot bleed.
         if normalized_domain in ("coding", "cua", "research"):
@@ -588,11 +614,12 @@ class PromptBuilderComponent(_ChatAgentBase):
                 "Respond in the operator's language (Bahasa Indonesia or English) with adaptive Markdown depth "
                 "(concise for simple checks, exhaustive for technical/architectural analysis)."
             )
+            volatile_parts = [replied_block, host_ctx] if replied_block else [host_ctx]
             compiled = compile_four_block_prompt(
                 task_role=resolved_role,
                 domain_profile=normalized_domain,
                 task_prompt=task_prompt,
-                extra_volatile=[host_ctx],
+                extra_volatile=volatile_parts,
                 settings=getattr(self, "settings", {}),
                 model_name=model_name,
                 provider_name=provider_name,
@@ -608,11 +635,6 @@ class PromptBuilderComponent(_ChatAgentBase):
                 if (compiled.block3_volatile_user or compiled.self_check_suffix)
                 else compiled.system_prompt
             )
-
-        from monika.application.agent.chat._interactive_prompt_blocks import (
-            build_concise_runtime_snapshot,
-            build_interactive_chat_role_directive,
-        )
 
         static_prompt = build_interactive_chat_role_directive(
             platform_info=platform_info,
@@ -679,6 +701,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                 "</user_memory_notes>"
             )
 
+        recent_outbound_block = await self._build_recent_outbound_block()
         dynamic_snapshot = build_concise_runtime_snapshot(
             paper_enabled=bool(self.settings.get("paper_trading", {}).get("enabled", True)),
             open_live_count=open_live_count,
@@ -687,13 +710,14 @@ class PromptBuilderComponent(_ChatAgentBase):
             risk_status=risk_status,
             user_memory_notes=(),
         )
+        trading_volatile = [blk for blk in (replied_block, recent_outbound_block, dynamic_snapshot) if blk]
         compiled = compile_four_block_prompt(
             task_role=resolved_role,
             domain_profile="trading",
             role_directive=static_prompt,
             core_memory=frozen_core_memory or "",
             task_prompt=task_prompt,
-            extra_volatile=[dynamic_snapshot] if dynamic_snapshot else None,
+            extra_volatile=trading_volatile or None,
             settings=getattr(self, "settings", {}),
             model_name=model_name,
             provider_name=provider_name,

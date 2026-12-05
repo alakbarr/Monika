@@ -15,7 +15,11 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import render_unicode_table, sanitize_telegram_html
-from monika.interfaces.telegram.controllers.common import authorized_admin_only, chunk_html_for_bot
+from monika.interfaces.telegram.controllers.common import (
+    authorized_admin_only,
+    chunk_html_for_bot,
+    record_command_reply_outbound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,7 @@ async def cmd_brief(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
     text = sanitize_telegram_html(await bot._build_brief_text())
     for chunk in chunk_html_for_bot(bot, text):
         await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="brief", text=text)
 
 
 async def cmd_analysis(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -59,6 +64,7 @@ async def cmd_analysis(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     text = sanitize_telegram_html(await bot._build_analysis_text(symbol))
     for chunk in chunk_html_for_bot(bot, text):
         await update.message.reply_text(chunk, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="analysis", text=text, metadata={"symbol": symbol})
 
 
 async def cmd_fedwatch(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -124,7 +130,9 @@ async def cmd_macro_weekly(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_T
 
     res = await TelegramCommandService.get_weekly_macro_summary(days, curr, bot.settings)
     text = res.get("formatted_summary") or "Unable to compile weekly macro summary."
-    await update.message.reply_text(sanitize_telegram_html(text), parse_mode=ParseMode.HTML)
+    sanitized = sanitize_telegram_html(text)
+    await update.message.reply_text(sanitized, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="macro_weekly", text=sanitized)
 
 
 async def cmd_monte_carlo(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -377,7 +385,9 @@ async def cmd_vix(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> N
         return
     if not bot._is_authorized(update):
         return await bot._reject_unauthorized(update)
-    await update.message.reply_text(sanitize_telegram_html(await bot._build_vix_text()), parse_mode=ParseMode.HTML)
+    vix_text = sanitize_telegram_html(await bot._build_vix_text())
+    await update.message.reply_text(vix_text, parse_mode=ParseMode.HTML)
+    await record_command_reply_outbound(update, command="vix", text=vix_text)
 
 
 async def cmd_intel(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

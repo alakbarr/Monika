@@ -41,7 +41,14 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
         "get_rejection_history",
     ),
     "trade_action": ("propose_action", "get_open_positions", "calculate_position_size", "get_risk_state"),
-    "system_ops": ("get_system_health", "get_token_usage_and_costs", "get_recent_activity", "read_system_logs"),
+    "system_ops": (
+        "get_system_health",
+        "get_recent_system_messages",
+        "list_operator_commands",
+        "get_token_usage_and_costs",
+        "get_recent_activity",
+        "read_system_logs",
+    ),
     "raw_database_sql": ("query_database_sql", "read_database_records", "inspect_database_schema"),
     "coding_workspace": ("read_file", "search_files", "terminal"),
     "general_chat": (),
@@ -132,6 +139,8 @@ def strip_internal_routing_wrappers(message: str) -> str:
     """Strip internal SessionPlan and volatile overlay headers before intent/tool routing."""
     cleaned = re.sub(r"^\[SESSION PLAN\][\s\S]*?\n---\n", "", message.strip())
     cleaned = re.sub(r"<volatile_overlay>[\s\S]*?</volatile_overlay>\s*", "", cleaned)
+    cleaned = re.sub(r"<recent_system_outbound[^>]*>[\s\S]*?</recent_system_outbound>\s*", "", cleaned)
+    cleaned = re.sub(r"<replied_message_context[^>]*>[\s\S]*?</replied_message_context>\s*", "", cleaned)
     return cleaned.strip()
 
 
@@ -315,6 +324,18 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
     _push(act_b)
 
     sys_b: List[str] = []
+    if re.search(
+        r"\b(command|commands|slash\s*command|perintah|menu\s+telegram|telegram\s+command|cli\s+command)\b",
+        q_clean,
+        re.I,
+    ):
+        sys_b.append("list_operator_commands")
+    if re.search(
+        r"\b(daily\s*desk\s*report|pesan\s*(?:tadi|itu|terakhir)|laporan\s*(?:tadi|itu|terakhir)|alert\s*(?:tadi|terakhir))\b",
+        q_clean,
+        re.I,
+    ):
+        sys_b.append("get_recent_system_messages")
     status_m = re.search(r"\b(sehat|health|status\s*(?:sistem|server|bot|layanan)|layanan\s*sehat)\b", q_clean, re.I)
     token_m = re.search(r"\b(token|biaya\s*(?:api|token)|cost|usage)\b", q_clean, re.I)
     if status_m and token_m:

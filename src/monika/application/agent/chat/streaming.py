@@ -424,6 +424,7 @@ class StreamingComponent(_ChatAgentBase):
         session_id: Optional[str] = None,
         typing_callback: Optional[Any] = None,
         status_callback: Optional[Any] = None,
+        replied_message_text: Optional[str] = None,
     ) -> tuple[str, Optional[PendingAction]]:
         """Headless fallback for streaming requests with external update objects."""
         return await self._handle_internal(
@@ -431,6 +432,7 @@ class StreamingComponent(_ChatAgentBase):
             session_id=session_id,
             typing_callback=typing_callback,
             status_callback=status_callback,
+            replied_message_text=replied_message_text,
         )
 
     async def _handle_token_callback_stream(
@@ -440,6 +442,7 @@ class StreamingComponent(_ChatAgentBase):
         session_id: Optional[str] = None,
         typing_callback: Optional[Any] = None,
         status_callback: Optional[Any] = None,
+        replied_message_text: Optional[str] = None,
     ) -> tuple[str, Optional[PendingAction]]:
         """Stream real LLM tokens to WebSocket/CLI caller via unified tool-aware _handle_internal."""
         raw_pref = self._detect_model_preference(user_message) or "auto"
@@ -478,6 +481,7 @@ class StreamingComponent(_ChatAgentBase):
                 typing_callback=typing_callback,
                 status_callback=status_callback,
                 explicit_preference=preference,
+                replied_message_text=replied_message_text,
             )
         finally:
             self._active_stream_delta_cb = prev_cb

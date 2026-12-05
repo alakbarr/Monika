@@ -341,6 +341,7 @@ class ChatAgent(
         update: Optional[Any] = None,
         token_callback: Optional[Any] = None,
         image_bytes: Optional[bytes] = None,
+        replied_message_text: Optional[str] = None,
         **kwargs: Any,
     ) -> tuple[str, Optional[PendingAction]]:
         """Memproses pesan dari user dengan dukungan active turn interruption, topic isolation, dan token streaming."""
@@ -360,6 +361,19 @@ class ChatAgent(
                 )
             else:
                 text = override_text if override_text is not None else user_message
+
+            eff_replied = replied_message_text
+            if not eff_replied and effective_update is not None:
+                upd_msg = getattr(effective_update, "message", None)
+                rep_obj = getattr(upd_msg, "reply_to_message", None) if upd_msg is not None else None
+                if rep_obj is not None:
+                    rt = getattr(rep_obj, "text", None)
+                    rc = getattr(rep_obj, "caption", None)
+                    eff_replied = (
+                        rt.strip()
+                        if isinstance(rt, str) and rt.strip()
+                        else (rc.strip() if isinstance(rc, str) and rc.strip() else None)
+                    )
 
             # Stream response if requested and update is available, provided it is not an action query requiring ToolExecutor and interactive cards
             is_action_query = bool(
@@ -383,6 +397,7 @@ class ChatAgent(
                     session_id=session_id,
                     typing_callback=typing_callback,
                     status_callback=status_callback,
+                    replied_message_text=eff_replied,
                 )
 
             if token_callback and not is_action_query and not image_bytes:
@@ -392,6 +407,7 @@ class ChatAgent(
                     session_id=session_id,
                     typing_callback=typing_callback,
                     status_callback=status_callback,
+                    replied_message_text=eff_replied,
                 )
 
             return await self._handle_internal(
@@ -400,6 +416,7 @@ class ChatAgent(
                 status_callback=status_callback,
                 session_id=session_id,
                 image_bytes=image_bytes,
+                replied_message_text=eff_replied,
             )
         except asyncio.CancelledError:
             interrupt_note = self._interrupt_message or "Turn was interrupted."
@@ -427,6 +444,7 @@ class ChatAgent(
         session_id: Optional[str] = None,
         image_bytes: Optional[bytes] = None,
         explicit_preference: Optional[str] = None,
+        replied_message_text: Optional[str] = None,
     ) -> tuple[str, Optional[PendingAction]]:
         """Logika internal pemrosesan pesan dari user."""
         self._last_turn_streamed = False
@@ -597,6 +615,7 @@ class ChatAgent(
                     task_role=resolved_task_role,
                     task_prompt=effective_message,
                     client=client,
+                    replied_message_text=replied_message_text,
                 )
                 executor = ToolExecutor(session, settings=self.settings)
                 executor.user_id = str(getattr(self, "user_id", "") or "") or None

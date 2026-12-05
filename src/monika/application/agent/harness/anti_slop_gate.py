@@ -79,6 +79,19 @@ _QUANT_ANCHOR_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DIRECTIONAL_PROPOSAL_RE = re.compile(
+    r"(?:\b(?:rekomendasi|sinyal|setup|entry|action|keputusan|arah|posisi|signal|recommendation|call|verdict)\b[^.!?\n:]{0,24}[:\-]\s*(?:buy|sell|long|short)\b"
+    r"|\b(?:rekomendasi|sinyal|setup|entry|action|signal|recommendation|call|verdict)\s+(?:buy|sell|long|short)\b"
+    r"|\b(?:buy|sell)\s+(?:limit|stop|sekarang|now|at|di\s+\d|setup|entry|signal|zone|area)\b"
+    r"|\b(?:ambil|buka|eksekusi|open|enter|place)\s+(?:posisi\s+)?(?:buy|sell|long|short)\b)",
+    re.IGNORECASE,
+)
+
+_INVALIDATION_TERM_RE = re.compile(
+    r"\b(?:invalidation|invalidasi|invalid|batal|stop[\s_-]*loss|sl|counter[\s_-]*thesis|risiko|risk)\b",
+    re.IGNORECASE,
+)
+
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
@@ -106,12 +119,18 @@ class AntiSlopQualityGate:
         require_quantitative_grounding: bool = False,
         forbid_emojis: bool = False,
         tool_calls_made: Optional[int] = None,
+        user_query: str = "",
     ) -> AntiSlopVerdict:
         """Evaluate text for banned AI slop phrases, unfinished placeholders, and grounding density."""
         if not text or not text.strip():
             return AntiSlopVerdict(passed=True)
 
-        from monika.application.agent.harness._grounding_provenance import is_fail_closed_unavailability_reply
+        from monika.application.agent.harness._grounding_provenance import (
+            _PURE_EDU_QUERY_RE,
+            _REPORT_OR_META_REF_RE,
+            is_fail_closed_unavailability_reply,
+            strip_internal_prompt_wrappers,
+        )
 
         is_unavail_disclosure = is_fail_closed_unavailability_reply(text)
         can_demand_numbers = (tool_calls_made is None or tool_calls_made > 0) and not is_unavail_disclosure
@@ -147,34 +166,33 @@ class AntiSlopQualityGate:
 
         # 5. Check trading directional recommendations (>= 250 chars) for falsification/invalidation terms
         stage_low = (stage_name or "").lower()
+        is_interactive_stage = stage_low.startswith("tier_")
+        cleaned_user_q = strip_internal_prompt_wrappers(user_query) if user_query else ""
+        skip_interactive_directional = is_interactive_stage and bool(
+            cleaned_user_q
+            and (_PURE_EDU_QUERY_RE.search(cleaned_user_q) or _REPORT_OR_META_REF_RE.search(cleaned_user_q))
+        )
         is_trading_stage = require_quantitative_grounding or any(
             k in stage_low for k in ("trading", "fundamental", "per_asset", "stage1", "stage2", "debate", "tier_")
+        )
+        has_directional_call = (
+            bool(_DIRECTIONAL_PROPOSAL_RE.search(text))
+            if is_interactive_stage
+            else bool(re.search(r"\b(?:buy|sell)\b", text_lower))
         )
         if (
             can_demand_numbers
             and is_trading_stage
+            and not skip_interactive_directional
             and len(text.strip()) >= 250
-            and re.search(r"\b(?:buy|sell)\b", text_lower)
+            and has_directional_call
         ):
             anchors = _QUANT_ANCHOR_RE.findall(text)
             if len(anchors) < 2:
                 violations.append(
                     "Directional trading recommendation lacks >= 2 quantitative anchors (price/ATR/ADR/level)."
                 )
-            if not any(
-                term in text_lower
-                for term in (
-                    "invalidation",
-                    "invalid",
-                    "batal",
-                    "stop loss",
-                    "stop_loss",
-                    "sl",
-                    "counter-thesis",
-                    "risiko",
-                    "risk",
-                )
-            ):
+            if not _INVALIDATION_TERM_RE.search(text):
                 violations.append(
                     "Directional trading recommendation lacks explicit falsification/invalidation or risk boundary terminology."
                 )

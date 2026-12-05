@@ -67,6 +67,7 @@ class TelegramChatAgent(CoreChatAgent):
         session_id: Optional[str] = None,
         typing_callback: Optional[Any] = None,
         status_callback: Optional[Any] = None,
+        replied_message_text: Optional[str] = None,
     ) -> tuple[str, Optional[PendingAction]]:
         """Handle chat turn with unified tool-aware execution and real-time Telegram streaming."""
         raw_pref = self._detect_model_preference(user_message) or "auto"
@@ -109,6 +110,7 @@ class TelegramChatAgent(CoreChatAgent):
                     typing_callback=typing_callback,
                     status_callback=status_callback,
                     explicit_preference=preference,
+                    replied_message_text=replied_message_text,
                 )
             finally:
                 self._active_stream_delta_cb = prev_cb

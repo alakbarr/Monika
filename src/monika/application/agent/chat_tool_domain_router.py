@@ -541,6 +541,7 @@ class ChatToolDomainRouter:
             ):
                 add_names(["save_market_intelligence"])
         if has_report:
+            add_names(["get_recent_system_messages"])
             if re.search(
                 r"\b(statistik|stats|winrate|win\s*rate|profit\s*factor|holding\s*time|sharpe|sortino|expectancy|breakdown|analitik|analytical)\b",
                 q_clean,
@@ -584,6 +585,18 @@ class ChatToolDomainRouter:
             if re.search(r"\b(funding|crypto|perpetual|fear|greed)\b", q_clean, re.I):
                 add_names(["get_funding_rate", "get_fear_greed_index"])
         if has_system:
+            if re.search(
+                r"\b(command|commands|slash|perintah|cli|telegram|daftar\s+perintah|menu)\b",
+                q_clean,
+                re.I,
+            ):
+                add_names(["list_operator_commands"])
+            if re.search(
+                r"\b(pesan|laporan|report|notif\w*|alert|brief|tearsheet|tadi|itu|terakhir|dikirim)\b",
+                q_clean,
+                re.I,
+            ):
+                add_names(["get_recent_system_messages"])
             if re.search(r"\b(token|biaya|cost|usage)\b", q_clean, re.I):
                 add_names(["get_token_usage_and_costs"])
             if re.search(r"\b(latency|latensi|rtt|ping)\b", q_clean, re.I):
@@ -674,6 +687,8 @@ class ChatToolDomainRouter:
         if has_system:
             add_names(
                 [
+                    "get_recent_system_messages",
+                    "list_operator_commands",
                     "get_server_telemetry",
                     "capture_terminal_screenshot",
                     "get_risk_state",

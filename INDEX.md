@@ -4338,6 +4338,7 @@
 - **Classes**:
   - `class DeliveryStatus(str, Enum)`
   - `class DeliveryEntry`
+  - `class OutboundRecord`: Normalized delivered outbound notification, command output, or chart artifact record.
   - `class DeliveryLedgerPort(Protocol)`: Port interface for idempotent outbound notification delivery tracking.
     - `async register_intent(idempotency_key: str, platform: str, recipient_id: str, ...) -> tuple[bool, Optional[DeliveryEntry]]`
     - `async mark_delivered(idempotency_key: str) -> None`
@@ -4347,9 +4348,13 @@
     - `async get_record(idempotency_key: str) -> Optional[DeliveryEntry]`
     - `async list_dead_letters(limit: int) -> list[DeliveryEntry]`
     - `async count_dead_letters() -> int`
+    - `async record_delivered_message() -> str`
+    - `async list_recent_delivered() -> list[OutboundRecord]`
 - **Top-Level Functions**:
   - `extract_flood_wait(error_str: str, default: float) -> Optional[float]`: Extract wait duration in seconds from HTTP 429 / RetryAfter errors.
   - `compute_idempotency_key(platform: str, recipient_id: str, content: str) -> str`: Compute deterministic SHA-256 idempotency key for outbound notifications.
+  - `html_to_plain_summary(raw_text: str) -> tuple[str, str]`: Strip HTML tags/entities and return `(title_line, plain_text)` for ledger indexing.
+  - `classify_outbound_category(plain_text: str) -> str`: Deterministically categorize an outbound system message for recall filtering.
 
 #### `diagnostics_runtime_port.py` - *Domain port for system diagnostics probes and plugin runtime infrastructure bridges.*
 - **Path**: [`src/monika/domain/ports/diagnostics_runtime_port.py`](src/monika/domain/ports/diagnostics_runtime_port.py)
@@ -6511,6 +6516,9 @@
   - `is_interactive_chat_role(task_role: Optional[str]) -> bool`: Return True for operator-facing interactive chat roles across all surfaces.
   - `build_interactive_chat_role_directive() -> str`: Construct the cache-invariant static role directive for interactive chat turns.
   - `build_concise_runtime_snapshot() -> str`: Build a compact runtime header that preserves focus on the user's actual request.
+  - `sanitize_volatile_excerpt(raw_text: str) -> str`: Redact secrets and scan untrusted/outbound context before Block-3 volatile injection.
+  - `build_replied_message_block(replied_message_text: Optional[str]) -> str`: Wrap an operator reply-to excerpt inside delimited volatile XML tags.
+  - `async build_recent_outbound_block(user_id: Any, is_admin: bool) -> str`: Fetch recent delivered Telegram outbound messages strictly scoped by caller RBAC.
 
 #### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
 - **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
@@ -6627,7 +6635,7 @@
   - `class GroundingVerdict`: Result of evaluating a candidate reply for live grounding, provenance, and symbol coverage.
 - **Top-Level Functions**:
   - `is_fail_closed_unavailability_reply(reply_text: str) -> bool`: Return True when the reply explicitly discloses missing live data rather than fabricating numbers.
-  - `extract_requested_symbols(user_text: str) -> List[str]`: Extract explicitly requested market symbols (plus colloquial aliases and pronoun carry-over).
+  - `reply_grounded_in_outbound_anchors(reply_text: str, raw_user_context: str) -> bool`: Return True when every numeric/price claim in `reply_text` is anchored inside injected outbound blocks.
   - `extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]`: Extract compact verified numeric facts from executed non-error tool results.
   - `extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]`: Extract candidate price claims `(value, is_target_level)` while filtering non-price metrics.
   - `audit_grounding_and_coverage() -> GroundingVerdict`: Audit an interactive or cron reply for symbol coverage, zero-tool fabrication, and price provenance.
@@ -8333,6 +8341,21 @@
 - **Classes**:
   - `class NewsDigestProcessor(MacroContextComponent, NewsClassificationVerificationComponent, NewsClassificationComponent, NewsDigestGenerationComponent)`: Memproses berita untuk disajikan ke tahap analisis.
     - `__init__(settings: dict)`
+
+#### `reconciliation.py` - *Deterministic surgical JSON-patch reconciliation helpers for NewsDigest.*
+- **Path**: [`src/monika/application/analysis/prefetch/news_digest/reconciliation.py`](src/monika/application/analysis/prefetch/news_digest/reconciliation.py)
+- **Classes**:
+  - `class PatchApplicationResult`: Outcome of applying surgical JSON patches or legacy full-digest reconciliation.
+- **Top-Level Functions**:
+  - `protected_line_indices(lines: Sequence[str]) -> set[int]`: Return 0-based line indices inside immutable ``digest_metadata`` / ``digest_delta`` fences.
+  - `normalize_with_span_map(text: str) -> tuple[str, list[int]]`: Normalize markdown emphasis/whitespace while mapping normalized chars to original indices.
+  - `replace_normalized_span(target_line: str, find_str: str, replace_str: str) -> Optional[str]`: Replace only the unique matching sentence/span inside ``target_line``, preserving neighbors.
+  - `extract_json_payload(raw: str) -> Optional[dict[str, object]]`: Extract the first valid JSON object from fenced or raw LLM output.
+  - `find_section_line_range(lines: Sequence[str], section_hint: str) -> tuple[int, int]`: Locate 0-based ``[start, end)`` line slice matching a digest section heading.
+  - `build_numbered_editable_digest(digest_text: str) -> str`: Format editable digest lines with ``[L###]`` markers, omitting immutable metadata blocks.
+  - `apply_surgical_digest_patches(digest_text: str, raw_llm_output: object) -> PatchApplicationResult`: Apply structured JSON patch edits or accept legacy full-digest ``[RECONCILED: ...]`` output.
+  - `select_unresolved_contradictions(indexed_material: Sequence[tuple[int, dict[str, str]]], result: PatchApplicationResult) -> list[tuple[int, dict[str, str]]]`: Identify 1-based material contradictions not yet resolved by a patch pass.
+  - `format_currency_signal_anchor(currency: str, currency_signals: str) -> str`: Format the quantitative signal anchor snippet for ``currency`` when present in ``currency_signals``.
 
 #### `summaries.py` - *Deterministic macro/currency fallback summary generators and classification health reports.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/summaries.py`](src/monika/application/analysis/prefetch/news_digest/summaries.py)
@@ -10977,9 +11000,9 @@
 #### `chart_generator.py` - *Generator Grafik Candlestick Headless (PNG) menggunakan mplfinance.*
 - **Path**: [`src/monika/application/analytics/chart_generator.py`](src/monika/application/analytics/chart_generator.py)
 - **Top-Level Functions**:
-  - `generate_candlestick_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str, ...) -> io.BytesIO`: Menghasilkan gambar PNG candlestick dari daftar baris data OHLCV.
+  - `generate_candlestick_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str, ...) -> io.BytesIO`: Render dark-theme TradingView-style candlestick chart with EMA overlays to in-memory PNG.
   - `async generate_candlestick_chart_async(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> io.BytesIO`: Async wrapper non-blocking untuk eksekusi render grafik di thread terpisah.
-  - `generate_smc_candlestick_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, str | None]`: Renders dark-theme candlestick chart with SMC overlays:
+  - `generate_smc_candlestick_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, str | None]`: Render TradingView-dark candlestick chart with SMA-seeded EMAs and full SMC structure overlays.
   - `generate_equity_curve_chart(records: list[dict], title: str, save_to_disk: bool) -> tuple[io.BytesIO, str | None]`: Renders a dark-themed portfolio equity curve with drawdown fill band.
 
 #### `edge_tracker.py` - *Edge Tracker — Statistical significance testing untuk memantau apakah sistem*
@@ -13801,6 +13824,7 @@
     - `async archive_market_intel(intel_id: int, user_id_str: str) -> str`
     - `async get_regime_snapshot(symbol: str, settings: Dict[str, Any]) -> Dict[str, Any]`
     - `async get_upcoming_calendar_36h(currency: Optional[str]) -> List[Any]`
+    - `async record_outbound_delivery() -> None` - *Persist a delivered Telegram message, command output, or chart caption into DeliveryLedger (fail-safe).*
 
 #### `telegram_query_service.py` - *Application query facade for Telegram bot formatters, telemetry slips, and voice providers.*
 - **Path**: [`src/monika/application/services/telegram_query_service.py`](src/monika/application/services/telegram_query_service.py)
@@ -16588,6 +16612,8 @@
     - `async get_record(idempotency_key: str) -> Optional[DeliveryEntry]`
     - `async list_dead_letters(limit: int) -> list[DeliveryEntry]`
     - `async count_dead_letters() -> int`
+    - `async record_delivered_message() -> str` - *Persist a redacted delivered system outbound message/artifact/command output.*
+    - `async list_recent_delivered() -> list[OutboundRecord]` - *Return newest-first delivered outbound records scoped strictly to `recipient_ids`.*
 
 #### `execution_order_store_repository.py` - *Concrete SQLAlchemy implementation of `ExecutionOrderStorePort` (PR R3.2 Wave A).*
 - **Path**: [`src/monika/infrastructure/database/repositories/execution_order_store_repository.py`](src/monika/infrastructure/database/repositories/execution_order_store_repository.py)
@@ -20709,9 +20735,6 @@
 
 #### `command_specs.py` - *SSOT CommandSpec Definitions & CommandType Enum for Telegram Bot.*
 - **Path**: [`src/monika/interfaces/telegram/command_specs.py`](src/monika/interfaces/telegram/command_specs.py)
-- **Classes**:
-  - `class CommandType(Enum)`
-  - `class CommandSpec`: Single Source of Truth metadata for one Telegram slash command.
 
 #### `fuzzy_router.py` - *File: telegram_bot/fuzzy_router.py*
 - **Path**: [`src/monika/interfaces/telegram/fuzzy_router.py`](src/monika/interfaces/telegram/fuzzy_router.py)
@@ -20842,6 +20865,9 @@
   - `authorized_admin_only(fn: Callable[..., Any]) -> Callable[..., Any]`: Decorator enforcing _is_authorized (silent drop) before _is_admin on Telegram handlers.
   - `async resolve_telegram_chat_scope(bot: Any, update: Any) -> tuple[Optional[str], str, int, int, bool]`: Resolve (topic_session, db_session_key, user_id, chat_id, is_admin_user) for Telegram updates.
   - `lookup_cached_chat_agent(bot: Any) -> Optional[Any]`: Look up an active cached ChatAgent matching a resolved Telegram scope.
+  - `extract_replied_message_context(update: Any) -> Optional[str]`: Safely extract, redact, and injection-scan text/caption from a Telegram replied-to message.
+  - `async record_command_reply_outbound(update: Any) -> None`: Non-fatally record an informational slash-command reply into DeliveryLedger for later chat recall.
+  - `async send_pending_chart_photo(update: Any, chart_buf: Any) -> None`: Seek and send a chart buffer with optional HTML caption, BadRequest fallback, and ledger record.
 
 #### `lifecycle.py` - *Telegram Bot Application Builder, Polling Loop, and Network Recovery Lifecycle Controller.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/lifecycle.py`](src/monika/interfaces/telegram/controllers/lifecycle.py)

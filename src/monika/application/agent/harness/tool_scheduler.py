@@ -88,6 +88,7 @@ _VISUAL_FILE_TOOL_NAMES = frozenset(
         "capture_mt5_chart_screenshot",
         "chart_vision_analyze",
         "computer_use",
+        "get_chart",
         "plot_price_chart",
     }
 )

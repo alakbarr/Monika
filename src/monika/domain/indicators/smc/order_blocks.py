@@ -38,6 +38,7 @@ def find_order_blocks(
     """
     bullish_obs: list[OrderBlockData] = []
     bearish_obs: list[OrderBlockData] = []
+    existing_unmitigated_keys: set[tuple[str, Any]] = set()
 
     if existing_obs:
         for item in existing_obs:
@@ -50,6 +51,8 @@ def find_order_blocks(
                 formed_at=item.formed_at,
                 mitigated_at=item.mitigated_at,
             )
+            if ob_data.mitigated_at is None:
+                existing_unmitigated_keys.add((ob_data.direction, ob_data.formed_at))
             if ob_data.direction == "bullish":
                 bullish_obs.append(ob_data)
             else:
@@ -166,7 +169,10 @@ def find_order_blocks(
     ][:max_ob_per_side]
 
     mitigated = [ob for ob in all_obs if ob.mitigated_at is not None]
-    return unmitigated_bullish + unmitigated_bearish + mitigated[-4:]
+    newly_mitigated_existing = [ob for ob in mitigated if (ob.direction, ob.formed_at) in existing_unmitigated_keys]
+    seen_mit_ids = {id(ob) for ob in newly_mitigated_existing}
+    recent_mitigated = newly_mitigated_existing + [ob for ob in mitigated[-4:] if id(ob) not in seen_mit_ids]
+    return unmitigated_bullish + unmitigated_bearish + recent_mitigated
 
 
 def detect_breaker_blocks(

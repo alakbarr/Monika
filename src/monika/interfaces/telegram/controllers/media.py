@@ -25,7 +25,9 @@ from monika.core.streaming.streaming_lease import keepalive_stream_lease
 from monika.interfaces.telegram.command_router import CommandRouter
 from monika.interfaces.telegram.controllers.common import (
     chunk_html_for_bot,
+    extract_replied_message_context,
     resolve_telegram_chat_scope,
+    send_pending_chart_photo,
     track_task,
 )
 from monika.interfaces.telegram.controllers.media_vision import (
@@ -115,15 +117,15 @@ class MediaController:
 
     @staticmethod
     async def send_agent_outputs(bot: Any, update: Any, agent: Any, reply: str, pending: Any, user_id: int) -> None:
-        if reply:
-            await MediaController.send_chunks(bot, update.message, reply, user_id)
-
         if hasattr(agent, "pop_pending_charts"):
             for chart_buf in agent.pop_pending_charts():
                 try:
-                    await update.message.reply_photo(photo=chart_buf)
+                    await send_pending_chart_photo(update, chart_buf, command="get_chart")
                 except Exception as e:
                     logger.warning(f"Failed sending chart photo to user {user_id}: {e}")
+
+        if reply:
+            await MediaController.send_chunks(bot, update.message, reply, user_id)
 
         if hasattr(agent, "pop_pending_files"):
             for filename, file_buf in agent.pop_pending_files():
@@ -214,6 +216,7 @@ class MediaController:
                     logger.debug(f"Failed to update status message: {st_err}")
 
         is_streaming_enabled = bot.settings.get("telegram", {}).get("streaming", False)
+        replied_text = extract_replied_message_context(update)
 
         async def _execute_chat_turn(combined_msg: str) -> tuple[str, Any]:
             stream_leases = getattr(bot, "_stream_leases", None)
@@ -233,6 +236,7 @@ class MediaController:
                             session_id=session_id,
                             stream=is_streaming_enabled,
                             update=update,
+                            replied_message_text=replied_text,
                         )
             return await agent.handle(
                 combined_msg,
@@ -242,11 +246,12 @@ class MediaController:
                 session_id=session_id,
                 stream=is_streaming_enabled,
                 update=update,
+                replied_message_text=replied_text,
             )
 
         try:
             debouncer = getattr(bot, "_message_debouncer", None)
-            if debouncer is not None and not user_msg.startswith("/"):
+            if debouncer is not None and not user_msg.startswith("/") and replied_text is None:
                 reply, pending = await debouncer.submit(canonical_lease_key, user_msg, _execute_chat_turn)
             else:
                 reply, pending = await _execute_chat_turn(user_msg)

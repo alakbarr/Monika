@@ -241,9 +241,17 @@ async def verify_and_finalize_chat_response(
     pending: Optional[PendingAction] = None
     proposed_call = response.get("proposed_action")
 
+    from monika.application.agent.harness._grounding_provenance import reply_grounded_in_outbound_anchors
+
     already_verified_inner = bool(response.get("grounding_verified", False))
     tool_calls_made = int(response.get("tool_calls_made", 0) or 0)
-    is_unfounded_price = not already_verified_inner and _reply_makes_unfounded_price_claim(reply_text, tool_calls_made)
+    sys_volatile = system_prompt[1] if isinstance(system_prompt, tuple) and len(system_prompt) > 1 else ""
+    outer_outbound_grounded = reply_grounded_in_outbound_anchors(reply_text, f"{sys_volatile}\n{clean_message}")
+    is_unfounded_price = (
+        not already_verified_inner
+        and not outer_outbound_grounded
+        and _reply_makes_unfounded_price_claim(reply_text, tool_calls_made)
+    )
     is_unfounded_driver = not already_verified_inner and _reply_makes_unfounded_market_driver_claim(
         clean_message, reply_text, tool_calls_made
     )
@@ -350,7 +358,7 @@ async def verify_and_finalize_chat_response(
             if is_unfounded_driver:
                 reply_text = (
                     "Saya tidak dapat memastikan penyebab pergerakan harga atau keputusan tersebut tanpa memverifikasi "
-                    "data riil dan rilis berita dari database sistem. Silakan periksa rilis berita atau gunakan /macro untuk jadwal data ekonomi."
+                    "data riil dan rilis berita dari database sistem. Silakan periksa rilis berita atau gunakan /calendar atau /macro_weekly untuk jadwal data ekonomi."
                 )
             else:
                 reply_text = (

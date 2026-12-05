@@ -138,6 +138,7 @@ class _ChatAgentBase:
             task_role: Optional[str] = None,
             task_prompt: str = "",
             client: Optional[Any] = None,
+            replied_message_text: Optional[str] = None,
         ) -> tuple[str, str] | str: ...
         def _build_lean_system_prompt(
             self,
@@ -154,6 +155,7 @@ class _ChatAgentBase:
             session_id: Optional[str] = None,
             typing_callback: Optional[Any] = None,
             status_callback: Optional[Any] = None,
+            replied_message_text: Optional[str] = None,
         ) -> tuple[str, Optional[PendingAction]]: ...
         async def _handle_token_callback_stream(
             self,
@@ -162,6 +164,7 @@ class _ChatAgentBase:
             session_id: Optional[str] = None,
             typing_callback: Optional[Any] = None,
             status_callback: Optional[Any] = None,
+            replied_message_text: Optional[str] = None,
         ) -> tuple[str, Optional[PendingAction]]: ...
         async def _stream_response(
             self,
@@ -177,6 +180,7 @@ class _ChatAgentBase:
             session_id: Optional[str] = None,
             image_bytes: Optional[bytes] = None,
             explicit_preference: Optional[str] = None,
+            replied_message_text: Optional[str] = None,
         ) -> tuple[str, Optional[PendingAction]]: ...
         async def handle(
             self,
@@ -189,6 +193,9 @@ class _ChatAgentBase:
             stream: bool = False,
             update: Optional[Any] = None,
             token_callback: Optional[Any] = None,
+            image_bytes: Optional[bytes] = None,
+            replied_message_text: Optional[str] = None,
+            **kwargs: Any,
         ) -> tuple[str, Optional[PendingAction]]: ...
         async def _run_tier_deep_research(
             self,

@@ -40,6 +40,7 @@ from monika.domain.ports.delivery_ledger_port import (
     DeliveryEntry,
     DeliveryLedgerPort,
     DeliveryStatus,
+    OutboundRecord,
     compute_idempotency_key,
     extract_flood_wait,
 )

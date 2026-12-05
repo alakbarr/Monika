@@ -221,6 +221,7 @@ Monika/
 │       │   │   │   │   ├── helpers.py
 │       │   │   │   │   ├── macro_context.py
 │       │   │   │   │   ├── processor.py
+│       │   │   │   │   ├── reconciliation.py
 │       │   │   │   │   ├── summaries.py
 │       │   │   │   │   ├── verification.py
 │       │   │   │   │   └── verification_escalation.py
@@ -3075,6 +3076,7 @@ Monika/
 │   │   │   │   │   ├── test_news_digest.py
 │   │   │   │   │   ├── test_news_digest_boundary_negation.py
 │   │   │   │   │   ├── test_news_digest_full_coverage.py
+│   │   │   │   │   ├── test_news_digest_reconciliation.py
 │   │   │   │   │   ├── test_news_digest_wave3.py
 │   │   │   │   │   ├── test_prefetch_core_full_coverage.py
 │   │   │   │   │   ├── test_sentiment_aggregator.py
@@ -4307,4 +4309,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 449 | **Total Tracked Files**: 3827
+**Total Tracked Directories**: 449 | **Total Tracked Files**: 3829

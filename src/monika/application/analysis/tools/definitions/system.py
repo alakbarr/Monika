@@ -421,6 +421,60 @@ RUN_HOSTILE_STRESS_TEST = _tool(
 )
 
 
+GET_RECENT_SYSTEM_MESSAGES = _tool(
+    name="get_recent_system_messages",
+    description=(
+        "Retrieve recent outbound system notifications, Daily Desk Reports, alerts, command outputs, "
+        "and chart captions actually delivered to the caller's Telegram chat within the requested window. "
+        "Always call this when the user asks about a previous report, notification, or message from Monika."
+    ),
+    properties={
+        "category": {
+            "type": "string",
+            "description": (
+                "Optional category filter: 'daily_desk_report', 'risk_alert', 'position_alert', "
+                "'chart_artifact', 'news_alert', 'trade_proposal', or 'system_info'."
+            ),
+        },
+        "query": {
+            "type": "string",
+            "description": "Optional search keywords inside message title or body (e.g. 'tearsheet', 'calendar').",
+        },
+        "hours": {
+            "type": "integer",
+            "description": "Lookback window in hours (default: 12, range: 1-168).",
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Maximum number of recent messages to return (default: 5, range: 1-20).",
+        },
+    },
+    required=[],
+)
+
+
+LIST_OPERATOR_COMMANDS = _tool(
+    name="list_operator_commands",
+    description=(
+        "List verified live Telegram slash commands (/...) and Monika CLI subcommands (monika ...) "
+        "directly from the registered Single Source of Truth, filtered by caller RBAC role. "
+        "Always call this before listing or recommending operator commands."
+    ),
+    properties={
+        "surface": {
+            "type": "string",
+            "enum": ["all", "telegram", "cli"],
+            "description": "Command surface filter: 'all', 'telegram', or 'cli'. Defaults to 'all'.",
+        },
+        "query": {
+            "type": "string",
+            "description": "Optional keyword filter across command names, aliases, and descriptions.",
+        },
+    },
+    required=[],
+)
+
+
 __all__ = [
     "ASK_QUESTION",
     "TODO_WRITE",
@@ -475,4 +529,6 @@ __all__ = [
     "OPTIMIZE_STRATEGY_PARAMETERS_TOOL",
     "RUN_MODEL_BENCHMARK_TOOL",
     "EVALUATE_DEBATE_EFFICACY_TOOL",
+    "GET_RECENT_SYSTEM_MESSAGES",
+    "LIST_OPERATOR_COMMANDS",
 ]

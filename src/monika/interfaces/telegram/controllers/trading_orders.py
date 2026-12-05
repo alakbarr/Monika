@@ -15,7 +15,11 @@ from telegram.ext import ContextTypes
 
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html
 from monika.interfaces.telegram.command_router import CommandRouter
-from monika.interfaces.telegram.controllers.common import authorized_admin_only, store_nonce
+from monika.interfaces.telegram.controllers.common import (
+    authorized_admin_only,
+    record_command_reply_outbound,
+    store_nonce,
+)
 
 
 @authorized_admin_only
@@ -97,11 +101,13 @@ async def cmd_orders(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
                 [InlineKeyboardButton(f"Cancel #{ticket} ({o.get('symbol', '')})", callback_data=f"cancel:{ticket}")]
             )
 
+    orders_text = "\n\n".join(lines)
     await update.message.reply_text(
-        "\n\n".join(lines),
+        orders_text,
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(kb) if kb else None,
     )
+    await record_command_reply_outbound(update, command="orders", text=orders_text, category="position_alert")
 
 
 @authorized_admin_only

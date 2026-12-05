@@ -15,50 +15,19 @@ import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from monika.application.agent.harness._grounding_anchors import (
+    _BASE_KNOWN_SYMBOLS,
+    _OUTBOUND_ANCHOR_NUM_RE,
+    _PURE_EDU_QUERY_RE,
+    _REPORT_OR_META_REF_RE,
+    _build_known_symbols,
+    _scan_text_for_symbols,
+    extract_requested_symbols,
+    extract_trusted_outbound_anchors,
+    is_synthetic_harness_user_message,
+    strip_internal_prompt_wrappers,
+)
 from monika.application.agent.harness.verification_evidence_ledger import _is_valid_price
-
-_BASE_KNOWN_SYMBOLS: frozenset[str] = frozenset(
-    {
-        "XAUUSD",
-        "XAGUSD",
-        "EURUSD",
-        "GBPUSD",
-        "USDJPY",
-        "AUDUSD",
-        "USDCAD",
-        "USDCHF",
-        "NZDUSD",
-        "BTCUSD",
-        "ETHUSD",
-        "SOLUSD",
-        "US500",
-        "SPX500",
-        "US100",
-        "NAS100",
-        "USTEC",
-        "US30",
-        "GER40",
-        "DE40",
-        "UK100",
-        "JP225",
-        "USOIL",
-        "UKOIL",
-        "XTIUSD",
-        "XBRUSD",
-        "NATGAS",
-        "DXY",
-        "VIX",
-    }
-)
-
-_COLLOQUIAL_SYMBOL_ALIASES: Tuple[Tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b(?:emas|gold)\b", re.IGNORECASE), "XAUUSD"),
-    (re.compile(r"\b(?:perak|silver)\b", re.IGNORECASE), "XAGUSD"),
-    (re.compile(r"\b(?:minyak|crude\s*oil|wti)\b", re.IGNORECASE), "USOIL"),
-    (re.compile(r"\b(?:nasdaq)\b", re.IGNORECASE), "US100"),
-    (re.compile(r"\b(?:s&p\s*500|sp500)\b", re.IGNORECASE), "US500"),
-    (re.compile(r"\b(?:bitcoin)\b", re.IGNORECASE), "BTCUSD"),
-)
 
 _SYMBOL_REVERSE_TERMS: Dict[str, Tuple[str, ...]] = {
     "XAUUSD": ("xauusd", "xau/usd", "emas", "gold"),
@@ -84,21 +53,6 @@ _SYMBOL_REVERSE_TERMS: Dict[str, Tuple[str, ...]] = {
     "VIX": ("vix", "volatility index", "fear index"),
 }
 
-_NEGATED_SYMBOL_CLAUSE_RE = re.compile(
-    r"\b(?:jangan|bukan|tanpa|tidak\s+usah|gak\s+usah|ga\s+usah|stop|hindari|kecuali|"
-    r"do\s+not|don't|without|except|instead\s+of)\s+"
-    r"(?:bahas|jelaskan|cek|tampilkan|analisis|analisa|mention|discuss|include|focus\s+on|talk\s+about)?"
-    r"[^.,;!?\n]{0,40}",
-    re.IGNORECASE,
-)
-
-_FOLLOWUP_PRONOUN_RE = re.compile(
-    r"\b(?:yang\s+tadi|lanjutannya|gimana\s+tadi|bagaimana\s+tadi|untuk\s+itu|that\s+one|same\s+pair|"
-    r"harga\s*(?:terkini|saat\s*ini|live|sekarang)|analisis(?:mu|nya)|prediksi(?:mu|nya)|"
-    r"current\s*price|live\s*price|your\s*analysis)\b",
-    re.IGNORECASE,
-)
-
 _PRICE_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_/.:#])(?:\$)?(\d{1,3}(?:,\d{3})+(?:\.\d{1,5})?|\d{4,6}(?:\.\d{1,5})?|\d{1,3}\.\d{2,5})(?![A-Za-z0-9_%])"
 )
@@ -107,6 +61,7 @@ _INDICATOR_CONTEXT_RE = re.compile(
     r"\b(?:rsi|atr|ema|sma|macd|stoch(?:astic)?|adx|cci|bbands?|bollinger|period|bar|candle|pip|pips|"
     r"spread|slippage|commission|swap|fee|balance|saldo|equity|ekuitas|margin(?:\s*(?:free|dibutuhkan|diperlukan|awal|total|required))?|notional|contract\s*size|profit|loss|pnl|floating|"
     r"lot|lots|volume|size|leverage|margin\s*level|win\s*rate|sharpe|sortino|calmar|kelly|hurst|drawdown|"
+    r"profit\s*factor|expectancy|max\s*(?:dd|drawdown)|tearsheet|avg\s*p&?l|cumulative\s*pnl|false\s*skip\s*rate|"
     r"risk|risiko|reward|ratio|rasio|r:r|rr|score|confidence|prob(?:ability)?|yields?|cpi|pmi|gdp|nfp|dxy|vix|funding|"
     r"ekspektasi|expectation|forecast|konsensus|consensus|previous|sebelumnya|actual|aktual|buffer|minimal|min|max|maksimal|maks|"
     r"rp|idr|bunga|interest|tahun|bulan|rate|"
@@ -181,13 +136,6 @@ _LIVE_PRICE_CLAIM_RE = re.compile(
     r"\b(?:harga\s*(?:terkini|saat\s*ini|sekarang|live|spot)|kutipan\s*(?:harga|saat\s*ini|terkini)|"
     r"current\s*price|live\s*price|spot\s*price|diperdagangkan\s*di|bergerak\s*di\s*kisaran|"
     r"posisi\s*(?:aktif|berjalan|terbuka)|open\s*position|running\s*pnl|floating|equity|saldo(?!\s+akhir)|balance)\b",
-    re.IGNORECASE,
-)
-
-_PURE_EDU_QUERY_RE = re.compile(
-    r"\b(?:jelaskan\s+perbedaan|apa\s+itu|apa\s+pengertian|definisi|cara\s+hitung|rumus|"
-    r"bunga\s+majemuk|compound\s+interest|hitung\s+(?:dengan\s+presisi|matematika|bunga|cicilan|investasi)|"
-    r"what\s+is\s+the\s+difference|explain\s+what|how\s+to\s+calculate)\b",
     re.IGNORECASE,
 )
 
@@ -271,57 +219,20 @@ def is_fail_closed_unavailability_reply(reply_text: str) -> bool:
     return bool(reply_text and _FAIL_CLOSED_UNAVAIL_RE.search(reply_text))
 
 
-def _build_known_symbols(extra_symbols: Optional[Iterable[str]] = None) -> Set[str]:
-    known = set(_BASE_KNOWN_SYMBOLS)
-    if extra_symbols:
-        for sym in extra_symbols:
-            clean = re.sub(r"[^A-Z0-9]", "", str(sym or "").upper())
-            if len(clean) >= 3:
-                known.add(clean)
-    return known
-
-
-def _scan_text_for_symbols(text: str, known: Iterable[str]) -> List[str]:
-    if not text:
-        return []
-    found: List[str] = []
-    upper_normalized = re.sub(r"[/_\-]", "", text.upper())
-    for sym in sorted(known, key=len, reverse=True):
-        if re.search(rf"(?<![A-Z0-9]){re.escape(sym)}(?![A-Z0-9])", upper_normalized) and sym not in found:
-            found.append(sym)
-    for pat, canonical in _COLLOQUIAL_SYMBOL_ALIASES:
-        if pat.search(text) and canonical not in found:
-            found.append(canonical)
-    return found
-
-
-def extract_requested_symbols(
-    user_text: str,
-    *,
-    prior_messages: Optional[Sequence[Dict[str, Any]]] = None,
-    extra_symbols: Optional[Iterable[str]] = None,
-) -> List[str]:
-    """Extract explicitly requested market symbols (plus colloquial aliases and pronoun carry-over)."""
-    known = _build_known_symbols(extra_symbols)
-    cleaned_user = re.sub(r"<volatile_overlay>[\s\S]*?</volatile_overlay>", "", user_text or "")
-    # Strip negated symbol clauses (e.g. "jangan bahas US500 saja!") before scanning
-    positive_user = _NEGATED_SYMBOL_CLAUSE_RE.sub(" ", cleaned_user)
-    found = _scan_text_for_symbols(positive_user, known)
-    if found:
-        return found
-    if prior_messages and _FOLLOWUP_PRONOUN_RE.search(cleaned_user):
-        for msg in reversed(prior_messages):
-            if str(msg.get("role", "")).lower() != "user":
-                continue
-            content = msg.get("content")
-            if isinstance(content, str):
-                prev_clean = _NEGATED_SYMBOL_CLAUSE_RE.sub(
-                    " ", re.sub(r"<volatile_overlay>[\s\S]*?</volatile_overlay>", "", content)
-                )
-                prev_syms = _scan_text_for_symbols(prev_clean, known)
-                if prev_syms:
-                    return prev_syms[:2]
-    return []
+def reply_grounded_in_outbound_anchors(reply_text: str, raw_user_context: str) -> bool:
+    """Return True when every numeric/price claim in `reply_text` is anchored inside injected outbound blocks."""
+    anchors = extract_trusted_outbound_anchors(raw_user_context or "")
+    if not anchors or not reply_text:
+        return False
+    claimed = extract_claimed_prices(reply_text)
+    if claimed:
+        return all(any(abs(v - r) / max(abs(r), 1e-9) <= 0.005 for r in anchors) for v, _ in claimed)
+    raw_nums = [
+        float(m.group(1).replace(",", ""))
+        for m in _OUTBOUND_ANCHOR_NUM_RE.finditer(reply_text[:8000])
+        if _is_valid_price(float(m.group(1).replace(",", "")))
+    ]
+    return bool(raw_nums) and all(any(abs(v - r) / max(abs(r), 1e-9) <= 0.005 for r in anchors) for v in raw_nums)
 
 
 def _collect_prices_from_payload(
@@ -597,6 +508,7 @@ def audit_grounding_and_coverage(
     prior_messages: Optional[Sequence[Dict[str, Any]]] = None,
     extra_symbols: Optional[Iterable[str]] = None,
     has_proposed_action: bool = False,
+    raw_user_context: Optional[str] = None,
 ) -> GroundingVerdict:
     """Audit an interactive or cron reply for symbol coverage, zero-tool fabrication, and price provenance."""
     if not reply_text or not reply_text.strip():
@@ -660,12 +572,19 @@ def audit_grounding_and_coverage(
 
     claimed_prices = extract_claimed_prices(reply_text)
     has_live_claim = bool(_LIVE_PRICE_CLAIM_RE.search(reply_text))
-    is_pure_edu = bool(_PURE_EDU_QUERY_RE.search(user_query or "")) and not requested_symbols and not has_live_claim
+    cleaned_query = strip_internal_prompt_wrappers(user_query or "")
+    is_pure_edu = (
+        bool(_PURE_EDU_QUERY_RE.search(cleaned_query) or _REPORT_OR_META_REF_RE.search(cleaned_query))
+        and not requested_symbols
+        and not has_live_claim
+    )
+    grounded_by_outbound = reply_grounded_in_outbound_anchors(reply_text, raw_user_context or user_query or "")
 
     # 2. Zero-tool / zero-verified-evidence live price fabrication check
     if (
         (tool_calls_made == 0 or not tool_evidence)
         and not is_pure_edu
+        and not grounded_by_outbound
         and claimed_prices
         and (requested_symbols or has_live_claim)
     ):
@@ -742,9 +661,14 @@ def audit_grounding_and_coverage(
 
 __all__ = [
     "GroundingVerdict",
+    "_REPORT_OR_META_REF_RE",
     "audit_grounding_and_coverage",
     "extract_claimed_prices",
     "extract_requested_symbols",
     "extract_tool_evidence",
+    "extract_trusted_outbound_anchors",
     "is_fail_closed_unavailability_reply",
+    "is_synthetic_harness_user_message",
+    "reply_grounded_in_outbound_anchors",
+    "strip_internal_prompt_wrappers",
 ]

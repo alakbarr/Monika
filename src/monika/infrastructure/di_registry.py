@@ -188,6 +188,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.scheduler_cycle_repository",
         "SqlAlchemySchedulerCycleRepository",
     ),
+    "delivery_ledger_port": (
+        "monika.infrastructure.database.repositories.delivery_ledger_repo",
+        "SqlAlchemyDeliveryLedgerRepository",
+    ),
     "tool_runtime_port": (
         "monika.infrastructure.adapters.tool_runtime_adapter",
         "InfrastructureToolRuntimeAdapter",

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import inspect
 import json
 import logging
 import os
@@ -33,7 +34,11 @@ from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import render_unicode_table, sanitize_telegram_html, split_telegram_html
 from monika.core.telemetry.activity_logger import get_activity_logger
 from monika.domain.ports import NotifierPort
-from monika.domain.ports.delivery_ledger_port import compute_idempotency_key
+from monika.domain.ports.delivery_ledger_port import (
+    classify_outbound_category,
+    compute_idempotency_key,
+    html_to_plain_summary,
+)
 
 logger = logging.getLogger("TradingAgent.Notifier")
 
@@ -188,6 +193,24 @@ class AgentNotifier(NotifierPort):
                     self._outbox.popleft()
                     sent_count += 1
                     await asyncio.to_thread(self._save_outbox_to_disk)
+                    outbox_ledger = self._get_delivery_ledger()
+                    if outbox_ledger is not None:
+                        try:
+                            prefix_val = str(item.get("prefix", ""))
+                            title, plain = html_to_plain_summary(msg_text)
+                            category = classify_outbound_category(plain, prefix=prefix_val)
+                            rec_coro = outbox_ledger.record_delivered_message(
+                                platform="telegram",
+                                recipient_id=str(self.admin_id),
+                                category=category,
+                                title=title,
+                                plain_text=plain,
+                                metadata={"prefix": prefix_val, "source": "outbox_flush"},
+                            )
+                            if inspect.isawaitable(rec_coro):
+                                await rec_coro
+                        except Exception as rec_err:
+                            logger.debug(f"Outbox ledger recording skipped: {rec_err}")
                 except (BadRequest, Forbidden) as poison_err:
                     # Drop deterministic 4xx poison-pill payloads so queue never head-of-line deadlocks
                     logger.error(f"Dropping unsendable poison-pill outbox alert: {poison_err}")
@@ -350,11 +373,19 @@ class AgentNotifier(NotifierPort):
         ledger_registered = False
         if ledger is not None:
             try:
+                title, plain_summary = html_to_plain_summary(full_msg)
+                category = classify_outbound_category(plain_summary, prefix=prefix)
                 is_new, _rec = await ledger.register_intent(
                     idem_key,
                     "telegram",
                     str(self.admin_id),
-                    {"prefix": prefix, "len": len(full_msg)},
+                    {
+                        "prefix": prefix,
+                        "len": len(full_msg),
+                        "category": category,
+                        "title": title,
+                        "plain_text": plain_summary,
+                    },
                 )
                 ledger_registered = True
                 if not is_new and not critical:

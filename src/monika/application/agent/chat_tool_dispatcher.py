@@ -465,6 +465,19 @@ class ChatToolDispatcher:
                 logger.info(f"ChatToolRouter: Selected SESSION_RECALL intent ({len(selected)} tools)")
                 return r._finalize_selected(selected, intent_domain="general")
 
+        if re.search(
+            r"\b(?:command|commands|slash\s*commands?|perintah\s+(?:telegram|cli|bot|operator)|"
+            r"daftar\s+(?:command|perintah)|menu\s+(?:telegram|bot))\b",
+            q_clean,
+            re.IGNORECASE,
+        ) and not r.CODING_PATTERNS.search(q_clean):
+            selected = r._get_tools_by_names(
+                ["list_operator_commands", "get_system_health", "skill_view", "search_tools", "describe_tool"]
+            )
+            if selected:
+                logger.info(f"ChatToolRouter: Selected OPERATOR_COMMANDS intent ({len(selected)} tools)")
+                return r._finalize_selected(selected, intent_domain="general")
+
         if re.search(r"\b(negative\s*constraint|aturan\s*pantangan)\b", q_clean, re.IGNORECASE):
             selected = r._get_tools_by_names(
                 ["get_active_negative_constraints", "trigger_learning_cycle", "memory", "get_risk_state"]

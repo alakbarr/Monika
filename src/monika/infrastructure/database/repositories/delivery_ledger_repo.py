@@ -9,15 +9,18 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from sqlalchemy import func, or_, select
 
+from monika.core.security.log_redactor import redact_sensitive_text
 from monika.domain.ports.delivery_ledger_port import (
     DeliveryEntry,
     DeliveryStatus,
+    OutboundRecord,
     compute_idempotency_key,
     extract_flood_wait,
+    html_to_plain_summary,
 )
 from monika.infrastructure.database.db import AsyncSessionLocal
 from monika.infrastructure.database.domain_models.system import DeliveryRecord
@@ -65,7 +68,8 @@ class SqlAlchemyDeliveryLedgerRepository:
         payload: Any,
         max_attempts: int = 3,
     ) -> tuple[bool, Optional[DeliveryEntry]]:
-        payload_str = json.dumps(payload, sort_keys=True) if not isinstance(payload, str) else payload
+        raw_payload = json.dumps(payload, sort_keys=True, default=str) if not isinstance(payload, str) else payload
+        payload_str = redact_sensitive_text(raw_payload)
         p_hash = hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
         now = time.time()
 
@@ -87,7 +91,7 @@ class SqlAlchemyDeliveryLedgerRepository:
                 max_attempts=max_attempts,
                 created_at=now,
                 updated_at=now,
-                payload_json=payload_str[:4000],
+                payload_json=payload_str[:16000],
                 flood_not_before=0.0,
             )
             session.add(rec)
@@ -179,10 +183,149 @@ class SqlAlchemyDeliveryLedgerRepository:
             val = (await session.execute(stmt)).scalar()
             return int(val or 0)
 
+    async def record_delivered_message(
+        self,
+        *,
+        platform: str,
+        recipient_id: str,
+        category: str,
+        title: str,
+        plain_text: str,
+        metadata: Optional[dict[str, Any]] = None,
+        tx: Optional[object] = None,
+    ) -> str:
+        """Persist a redacted delivered system outbound message/artifact/command output."""
+        now = time.time()
+        safe_title = redact_sensitive_text(str(title or ""))[:180]
+        safe_plain = redact_sensitive_text(str(plain_text or ""))[:12000]
+        payload_obj: dict[str, Any] = {
+            "category": str(category or "system_info")[:48],
+            "title": safe_title,
+            "plain_text": safe_plain,
+        }
+        if metadata:
+            payload_obj["metadata"] = metadata
+        payload_str = redact_sensitive_text(json.dumps(payload_obj, ensure_ascii=False, default=str))[:16000]
+        p_hash = hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
+        idem_key = hashlib.sha256(
+            f"{platform}:{recipient_id}:{category}:{time.time_ns()}:{p_hash[:16]}".encode("utf-8")
+        ).hexdigest()
+        rec = DeliveryRecord(
+            idempotency_key=idem_key,
+            platform=str(platform or "telegram")[:32],
+            recipient_id=str(recipient_id or "default")[:128],
+            payload_hash=p_hash,
+            status=DeliveryStatus.DELIVERED.value,
+            attempts=1,
+            max_attempts=1,
+            created_at=now,
+            updated_at=now,
+            delivered_at=now,
+            payload_json=payload_str,
+            flood_not_before=0.0,
+        )
+        if tx is not None:
+            session: Any = tx
+            session.add(rec)
+            await session.flush()
+            return idem_key
+        async with self._session_factory() as session:
+            session.add(rec)
+            await session.commit()
+        return idem_key
+
+    async def list_recent_delivered(
+        self,
+        *,
+        recipient_ids: Sequence[str],
+        since_ts: float,
+        category: Optional[str] = None,
+        query: Optional[str] = None,
+        limit: int = 10,
+        tx: Optional[object] = None,
+    ) -> list[OutboundRecord]:
+        """Return newest-first delivered outbound records scoped strictly to `recipient_ids`."""
+        clean_ids = [str(r).strip() for r in recipient_ids if str(r or "").strip()]
+        if not clean_ids:
+            return []
+        eff_limit = max(1, min(int(limit or 10), 50))
+        ts_col = func.coalesce(DeliveryRecord.delivered_at, DeliveryRecord.updated_at, DeliveryRecord.created_at)
+        stmt = (
+            select(DeliveryRecord)
+            .where(
+                DeliveryRecord.status == DeliveryStatus.DELIVERED.value,
+                DeliveryRecord.recipient_id.in_(clean_ids),
+                ts_col >= float(since_ts),
+            )
+            .order_by(ts_col.desc())
+            .limit(max(eff_limit * 4, 20))
+        )
+        if tx is not None:
+            session: Any = tx
+            rows = (await session.execute(stmt)).scalars().all()
+        else:
+            async with self._session_factory() as session:
+                rows = (await session.execute(stmt)).scalars().all()
+
+        cat_filter = str(category or "").strip().lower()
+        q_tokens = [tok for tok in str(query or "").lower().split() if len(tok) >= 2]
+        out: list[OutboundRecord] = []
+        for r in rows:
+            raw_pj = getattr(r, "payload_json", None) or ""
+            parsed: Any = None
+            if isinstance(raw_pj, str) and raw_pj.strip().startswith("{"):
+                try:
+                    parsed = json.loads(raw_pj)
+                except ValueError:
+                    parsed = None
+            rec_meta: dict[str, Any] = {}
+            if isinstance(parsed, dict):
+                rec_cat = str(parsed.get("category") or "system_info")
+                rec_title = str(parsed.get("title") or parsed.get("prefix") or "")
+                rec_plain = str(parsed.get("plain_text") or "")
+                raw_meta = parsed.get("metadata")
+                if isinstance(raw_meta, dict):
+                    rec_meta = {str(k): v for k, v in raw_meta.items()}
+            else:
+                rec_cat = "system_info"
+                rec_title, rec_plain = html_to_plain_summary(str(raw_pj))
+
+            if not rec_plain and not rec_title:
+                continue
+            if cat_filter and rec_cat.lower() != cat_filter:
+                continue
+            if q_tokens:
+                haystack = f"{rec_cat} {rec_title} {rec_plain}".lower()
+                if not all(tok in haystack for tok in q_tokens):
+                    continue
+
+            deliv_ts = float(
+                getattr(r, "delivered_at", None)
+                or getattr(r, "updated_at", None)
+                or getattr(r, "created_at", 0.0)
+                or 0.0
+            )
+            out.append(
+                OutboundRecord(
+                    idempotency_key=str(r.idempotency_key),
+                    platform=str(r.platform),
+                    recipient_id=str(r.recipient_id),
+                    category=rec_cat,
+                    title=rec_title,
+                    plain_text=rec_plain,
+                    delivered_at=deliv_ts,
+                    metadata=rec_meta,
+                )
+            )
+            if len(out) >= eff_limit:
+                break
+        return out
+
 
 __all__ = [
     "DeliveryEntry",
     "DeliveryStatus",
+    "OutboundRecord",
     "SqlAlchemyDeliveryLedgerRepository",
     "compute_idempotency_key",
     "extract_flood_wait",

@@ -163,6 +163,8 @@ class TurnStopAuditor:
         from monika.application.agent.harness._grounding_provenance import (
             audit_grounding_and_coverage,
             extract_tool_evidence,
+            is_synthetic_harness_user_message,
+            strip_internal_prompt_wrappers,
         )
 
         user_msgs = [
@@ -171,13 +173,14 @@ class TurnStopAuditor:
             if isinstance(m, dict)
             and str(m.get("role", "")).lower() == "user"
             and isinstance(m.get("content"), str)
-            and not str(m.get("content", ""))
-            .lstrip()
-            .startswith(("[GROUNDING VERIFICATION GUARD]", "[COMPACT SELF-VERIFICATION GUARD]", "<system-reminder"))
+            and not is_synthetic_harness_user_message(str(m.get("content", "")))
         ]
         if not user_msgs:
             return None, None
-        latest_user_text = str(guard_ctx.get("original_user_query") or user_msgs[-1].get("content", ""))
+        raw_latest_user_text = str(user_msgs[-1].get("content", ""))
+        latest_user_text = strip_internal_prompt_wrappers(
+            str(guard_ctx.get("original_user_query") or raw_latest_user_text)
+        )
         if re.search(
             r"```(?:python|py|ts|tsx|js|rust|sql|mql5)?\b|\b(?:review\s+kode|unit\s+test|pytest|tuliskan\s+contoh\s+unit\s+test)\b",
             latest_user_text,
@@ -207,6 +210,7 @@ class TurnStopAuditor:
             prior_messages=prior_msgs,
             extra_symbols=cfg_syms if isinstance(cfg_syms, (list, tuple, set)) else None,
             has_proposed_action=has_proposed,
+            raw_user_context=raw_latest_user_text,
         )
         if verdict.passed:
             return None, None
@@ -541,6 +545,25 @@ class TurnStopAuditor:
 
         # ── 6. Anti-Slop Quality Gate (Enforce Professional Zero-Slop Output) ──
         if final_text:
+            from monika.application.agent.harness._grounding_provenance import (
+                is_synthetic_harness_user_message,
+                strip_internal_prompt_wrappers,
+            )
+
+            guard_ctx_slop = getattr(harness, "guard_context", None) or {}
+            slop_user_q = str(guard_ctx_slop.get("original_user_query") or "")
+            if not slop_user_q:
+                real_u_msgs = [
+                    str(m.get("content", ""))
+                    for m in current_messages
+                    if isinstance(m, dict)
+                    and str(m.get("role", "")).lower() == "user"
+                    and isinstance(m.get("content"), str)
+                    and not is_synthetic_harness_user_message(str(m.get("content", "")))
+                ]
+                if real_u_msgs:
+                    slop_user_q = strip_internal_prompt_wrappers(real_u_msgs[-1])
+
             has_schema = getattr(harness, "_active_response_schema", None) is not None
             domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
             quality_policy = resolve_domain_quality_policy(
@@ -556,6 +579,7 @@ class TurnStopAuditor:
                 ),
                 forbid_emojis=(domain_profile in ("trading", "coding")),
                 tool_calls_made=tool_calls_made,
+                user_query=slop_user_q,
             )
             if not slop_verdict.passed:
                 if not slop_retry_done and turns < effective_max_turns + turns_added:

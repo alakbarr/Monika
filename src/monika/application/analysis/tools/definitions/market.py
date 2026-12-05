@@ -206,10 +206,10 @@ GET_PRICE_MOMENTUM = _tool(
 GET_CHART = _tool(
     name="get_chart",
     description=(
-        "Generate and send a high-resolution candlestick chart image (PNG) for a symbol and timeframe. "
-        "Includes volume bars, 20/50 period moving average overlays, and dark theme formatting. "
-        "Use this tool when the user asks to 'tampilkan chart/grafik', 'lihat chart XAUUSD', "
-        "'show me chart', or requests visual technical analysis."
+        "Generate and send a high-resolution TradingView-dark candlestick chart PNG for a symbol and timeframe. "
+        "Includes SMA-seeded EMA (20/50/200) overlays, unfilled Fair Value Gaps, unmitigated Order Blocks, "
+        "BOS/CHoCH structure breaks, swing points, non-overlapping price labels, and a live price pill, plus "
+        "`rendered_manifest` describing every rendered zone. Use when the user requests a chart/grafik."
     ),
     properties={
         "symbol": {

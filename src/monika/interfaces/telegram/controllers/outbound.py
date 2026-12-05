@@ -45,6 +45,28 @@ class OutboundDeliveryController:
     def __init__(self, bot: Any) -> None:
         self.bot = bot
 
+    async def _record_delivered_outbound(
+        self,
+        chat_id: Any,
+        text: Any,
+        *,
+        is_critical: bool = False,
+        source: str = "outbound_queue",
+    ) -> None:
+        if chat_id is None or not str(text or "").strip():
+            return
+        try:
+            from monika.application.services.telegram_command_service import TelegramCommandService
+
+            await TelegramCommandService.record_outbound_delivery(
+                platform="telegram",
+                recipient_id=str(chat_id),
+                text=str(text),
+                metadata={"source": source, "critical": bool(is_critical)},
+            )
+        except Exception as exc:
+            logger.debug(f"[TelegramOutbound] Outbound ledger record skipped: {exc}")
+
     async def process_outbound_queue(self) -> None:
         """Background worker consuming outbound queue with token-bucket rate limiter and RetryAfter backoff."""
         from telegram.error import NetworkError, RetryAfter, TimedOut
@@ -120,6 +142,8 @@ class OutboundDeliveryController:
                     )
                 bot._last_send_global = time.time()
                 bot._last_send_per_chat[chat_id] = time.time()
+                record_text = item["ledger_record_text"] if "ledger_record_text" in item else raw_text
+                await self._record_delivered_outbound(chat_id, record_text, is_critical=is_critical)
         except RetryAfter as ra:
             raw_retry = getattr(ra, "retry_after", 1.0)
             if isinstance(raw_retry, timedelta):
@@ -178,6 +202,8 @@ class OutboundDeliveryController:
                             )
                         bot._last_send_global = time.time()
                         bot._last_send_per_chat[chat_id] = time.time()
+                        record_text = item["ledger_record_text"] if "ledger_record_text" in item else raw_text
+                        await self._record_delivered_outbound(chat_id, record_text, is_critical=is_critical)
                 except Exception as plain_err:
                     logger.error(f"[TelegramOutbound] Plain text retry failed: {plain_err}")
                     if is_critical:
@@ -281,9 +307,10 @@ class OutboundDeliveryController:
             else:
                 chunks.append(c)
 
-        for chunk in chunks:
+        direct_sent = False
+        for chunk_idx, chunk in enumerate(chunks):
             if not bot._is_running:
-                return
+                break
             extra_kwargs: dict[str, Any] = {}
             if message_thread_id is not None:
                 extra_kwargs["message_thread_id"] = message_thread_id
@@ -302,6 +329,7 @@ class OutboundDeliveryController:
                     "parse_mode": parse_mode,
                     "extra_kwargs": extra_kwargs,
                     "is_critical": critical_alert,
+                    "ledger_record_text": prepared_text if chunk_idx == 0 else None,
                 }
                 try:
                     bot._outbound_queue.put_nowait(payload)
@@ -320,6 +348,7 @@ class OutboundDeliveryController:
                             parse_mode=parse_mode,
                             **extra_kwargs,
                         )
+                    direct_sent = True
                 except Exception as e:
                     err_low = str(e).lower()
                     if is_html and (
@@ -335,6 +364,7 @@ class OutboundDeliveryController:
                                         parse_mode=None,
                                         **extra_kwargs,
                                     )
+                            direct_sent = True
                             continue
                         except Exception as fb_err:
                             logger.warning(f"Direct plain-text fallback failed: {fb_err}")
@@ -348,6 +378,13 @@ class OutboundDeliveryController:
                                 "parse_mode": parse_mode,
                             }
                         )
+        if direct_sent:
+            await self._record_delivered_outbound(
+                target_chat_id,
+                prepared_text,
+                is_critical=critical_alert,
+                source="outbound_direct",
+            )
 
     async def request_fallback_consent(self, prompt_text: str, tg_event: asyncio.Event, tg_result: dict) -> None:
         """Send inline consent prompt to admin using bounded TTL fallback tracking."""
