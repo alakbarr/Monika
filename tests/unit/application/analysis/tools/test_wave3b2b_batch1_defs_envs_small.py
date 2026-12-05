@@ -126,9 +126,15 @@ def test_definitions_base_minify_and_strict():
 
 
 def test_definitions_groups_and_trading_helpers():
-    target = [{"name": "a"}]
-    defs_groups._extend_unique(target, [{"name": "a"}, {"name": "b"}])
-    assert [t["name"] for t in target] == ["a", "b"]
+    target = [{"name": "a", "description": "orig"}]
+    nameless = {"description": "anon"}
+    defs_groups._extend_unique(
+        target,
+        [{"name": "a", "description": "changed_copy"}, {"name": "b"}, nameless, nameless],
+    )
+    assert [t.get("name") for t in target] == ["a", "b", None]
+    assert target[0]["description"] == "orig"
+    assert defs_groups._schema_name("not_dict") == ""
 
     # _sync_unified_interactive_tools: missing tool + new tool + ALL_TOOLS sync + empty + non-list + exception path
     from monika.application.analysis.tools.unified_registry import UnifiedToolRegistry
@@ -152,6 +158,17 @@ def test_definitions_groups_and_trading_helpers():
 
             # Empty appended branch when already synced
             assert defs_groups._sync_unified_interactive_tools() == []
+
+            # ALL_TOOLS name-based deduplication when dict content differs from synced schema
+            defs_groups.OPERATOR_INTERACTIVE_TOOLS[:] = [{"name": "search_files"}]
+            defs_groups.ALL_TOOLS[:] = [
+                {"name": "search_files"},
+                {"name": "apply_file_patch", "description": "static"},
+            ]
+            appended_existing_name = defs_groups._sync_unified_interactive_tools()
+            assert len(appended_existing_name) == 1
+            assert [t["name"] for t in defs_groups.ALL_TOOLS] == ["search_files", "apply_file_patch"]
+            assert defs_groups.ALL_TOOLS[1]["description"] == "static"
 
             # Non-list ALL_TOOLS branch when appended is non-empty
             defs_groups.OPERATOR_INTERACTIVE_TOOLS[:] = [{"name": "search_files"}]

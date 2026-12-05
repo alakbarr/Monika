@@ -22,7 +22,8 @@ from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.subagent.isolated_harness import _subagent_depth
-from monika.application.analysis.subagent_spawner import SubagentResult, SubagentSpec, SubagentWorker
+from monika.application.analysis.subagent.spawner_models import SubagentResult, SubagentSpec
+from monika.application.analysis.subagent.spawner_worker import SubagentWorker
 from monika.application.analysis.tools.session_scope import bind_workspace_cwd, reset_workspace_cwd
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.config.role_profiles import (

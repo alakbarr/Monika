@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+import monika.application.bootstrap as _bootstrap
 from monika.application.execution.service.emergency_manager import EmergencyManagerComponent
 from monika.application.execution.service.order_executor import (
     _EXECUTED_ANALYSIS_IDS,
@@ -43,7 +43,7 @@ logger = logging.getLogger("TradingAgent.ExecutionService")
 
 def RateThrottler(settings: Optional[dict] = None) -> OrderRateThrottlerPort:
     """Resolve a configured OrderRateThrottlerPort through BrokerGatewayPort."""
-    return resolve_port("broker_gateway_port", BrokerGatewayPort).create_rate_throttler(settings or {})
+    return _bootstrap.resolve_port("broker_gateway_port", BrokerGatewayPort).create_rate_throttler(settings or {})
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +83,7 @@ class ExecutionService(
         from monika.application.execution.broker_registry import BrokerAdapterRegistry
 
         self.settings = settings
-        gateway = resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
+        gateway = _bootstrap.resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
         self._broker_gateway = gateway
         if mt5_client is not None:
             self.mt5 = mt5_client

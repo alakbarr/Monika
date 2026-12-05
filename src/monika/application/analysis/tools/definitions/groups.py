@@ -281,11 +281,27 @@ OPERATOR_INTERACTIVE_TOOLS: list[dict] = [
 ]
 
 
+def _schema_name(schema: object) -> str:
+    """Extract canonical tool name from an Anthropic or OpenAI tool schema dict."""
+    if not isinstance(schema, dict):
+        return ""
+    fn = schema.get("function")
+    fn_name = fn.get("name") if isinstance(fn, dict) else ""
+    return str(schema.get("name") or fn_name or "").strip()
+
+
 def _extend_unique(target: list[dict], items: list[dict]) -> None:
-    """Append items to target list while preserving order and avoiding duplicates."""
+    """Append items to target list while preserving order and avoiding duplicate tool names."""
+    existing_names = {t_name for t in target if (t_name := _schema_name(t))}
     for item in items:
-        if item not in target:
-            target.append(item)
+        t_name = _schema_name(item)
+        if t_name:
+            if t_name in existing_names:
+                continue
+            existing_names.add(t_name)
+        elif item in target:
+            continue
+        target.append(item)
 
 
 _extend_unique(OPERATOR_INTERACTIVE_TOOLS, FILE_TOOLS)
@@ -553,7 +569,7 @@ def _deduplicate_tool_schemas(schemas: list[dict]) -> list[dict]:
     for item in schemas:
         if not isinstance(item, dict):
             continue
-        t_name = str(item.get("name") or (item.get("function") or {}).get("name") or "").strip()
+        t_name = _schema_name(item)
         if t_name:
             if t_name in seen_names:
                 continue

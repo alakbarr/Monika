@@ -1112,3 +1112,38 @@ async def test_delegate_tool_full(tmp_path):
             delegate_tool.DelegateTaskInput(task="t", isolated_worktree=True),
         )
         assert "wt fail" in res_outer
+
+    # Near-ceiling depth strips recursive delegate_task tool while keeping safe sibling tools
+    captured_specs: list[object] = []
+
+    class _CaptureWorker:
+        def __init__(self, spec: object) -> None:
+            captured_specs.append(spec)
+
+        def run(self) -> str:
+            return "coro_tok"
+
+    fake_coord.wait_subagent = AsyncMock(return_value=SimpleNamespace(success=True, error="", content="leaf"))
+    tok_near = delegate_tool._subagent_depth.set(2)
+    try:
+        with (
+            patch(
+                "monika.application.analysis.subagent.isolated_harness.TreeBudgetTracker.get_instance",
+                return_value=fake_tracker,
+            ),
+            patch.object(delegate_tool, "SubagentWorker", _CaptureWorker),
+            patch(
+                "monika.application.analysis.tools.unified_registry.unified_tool_registry.get_toolset",
+                return_value=[{"name": "delegate_task"}, {"name": "read_file"}],
+            ),
+        ):
+            res_leaf = await delegate_tool.handle_delegate_task(
+                delegate_tool.DelegateTaskInput(task="leaf task", isolated_worktree=False),
+            )
+            assert "Status: Success" in res_leaf
+            assert len(captured_specs) == 1
+            leaf_tool_names = [t.get("name") for t in getattr(captured_specs[0], "tools", [])]
+            assert "delegate_task" not in leaf_tool_names
+            assert "read_file" in leaf_tool_names
+    finally:
+        delegate_tool._subagent_depth.reset(tok_near)

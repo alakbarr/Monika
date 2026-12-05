@@ -114,9 +114,10 @@ async def test_advanced_quant_and_regime_tools(monkeypatch: pytest.MonkeyPatch) 
             return [100.0 + i * 0.2 for i in range(40)]
 
     orig_aqt_store = advanced_quant_tools._market_store
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: StoreStub())
-    assert orig_aqt_store() is not None
-    assert _advanced_quant_regime_tools._market_store() is not None
+    with monkeypatch.context() as mp:
+        mp.setattr("monika.application.bootstrap.resolve_port", lambda n, p, *_a: StoreStub())
+        assert orig_aqt_store() is not None
+        assert _advanced_quant_regime_tools._market_store() is not None
 
     monkeypatch.setattr(advanced_quant_tools, "_market_store", lambda: StoreStub())
 
@@ -448,9 +449,10 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
             return [SimpleNamespace(timestamp=now, type="high", price=110.0)]
 
     orig_smc_store = smc_tools._market_store
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: SmcStoreStub())
-    assert orig_smc_store() is not None
-    assert _smc_structural_tools._market_store() is not None
+    with monkeypatch.context() as mp:
+        mp.setattr("monika.application.bootstrap.resolve_port", lambda n, p, *_a: SmcStoreStub())
+        assert orig_smc_store() is not None
+        assert _smc_structural_tools._market_store() is not None
 
     monkeypatch.setattr(smc_tools, "_market_store", lambda: SmcStoreStub())
     ex_res = SimpleNamespace(_resolve_symbol=lambda a: "EUR/USD", symbol="GBPUSD", session=object(), settings={})
@@ -852,9 +854,10 @@ async def test_system_info_trading_and_position_mgmt(monkeypatch: pytest.MonkeyP
 
     orig_sys_store = system_info._market_store
     orig_sys_rt = system_info._runtime_port
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: SysStore())
-    assert orig_sys_store() is not None
-    assert orig_sys_rt() is not None
+    with monkeypatch.context() as mp:
+        mp.setattr("monika.application.bootstrap.resolve_port", lambda n, p, *_a: SysStore())
+        assert orig_sys_store() is not None
+        assert orig_sys_rt() is not None
     assert system_info._get_session_and_settings({}, {}) == (None, {})
 
     monkeypatch.setattr(system_info, "_market_store", lambda: SysStore())
@@ -1268,11 +1271,14 @@ async def test_position_mgmt_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
 
     orig_pm_store = position_mgmt._store
     orig_pm_rt = position_mgmt._runtime
-    monkeypatch.setattr(
-        boot_mod, "resolve_port", lambda n, p: PosStoreStub() if n == "tool_trade_intel_store" else PosRtStub()
-    )
-    assert orig_pm_store() is not None
-    assert orig_pm_rt() is not None
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            boot_mod,
+            "resolve_port",
+            lambda n, p, *_a: PosStoreStub() if n == "tool_trade_intel_store" else PosRtStub(),
+        )
+        assert orig_pm_store() is not None
+        assert orig_pm_rt() is not None
 
     monkeypatch.setattr(position_mgmt, "_store", lambda: PosStoreStub())
     monkeypatch.setattr(position_mgmt, "_runtime", lambda: PosRtStub())

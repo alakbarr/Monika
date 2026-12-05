@@ -988,6 +988,16 @@
   - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: Decision Model validation questions for trade triggers before execution.
   - `build_thinking_tier_questions(symbol: str) -> dict[str, Union[Choice, Score]]`: Evaluates required reasoning complexity ceiling (low, medium, high)
 
+#### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
+- **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
+- **Top-Level Functions**:
+  - `get_session_lock(session: Optional[object]) -> asyncio.Lock`: Resolve or bind a canonical ``asyncio.Lock`` shared across a session, its proxies, and ``sync_session``.
+  - `async session_lock_scope(session: Optional[object]) -> AsyncIterator[None]`: Acquire the session's canonical async lock re-entrantly for the current ``asyncio.Task``.
+  - `get_active_tx_context_manager(session: Optional[object]) -> Optional[object]`: Return active SQLAlchemy ``TransactionalContext`` if ``session`` is inside ``begin()``/``begin_nested()``.
+  - `has_active_tx_context_manager(session: Optional[object]) -> bool`: Return True when ``session`` currently sits inside an active transaction context manager.
+  - `async safe_locked_rollback(session: Optional[object]) -> None`: Roll back ``session`` under its canonical lock unless an active tx context owns it.
+  - `async safe_locked_execute(session: Optional[object], stmt: object) -> Any`: Execute ``stmt`` on ``session`` under its canonical lock with atomic concurrency retry.
+
 #### `bounded_lru_cache.py`
 - **Path**: [`src/monika/core/primitives/bounded_lru_cache.py`](src/monika/core/primitives/bounded_lru_cache.py)
 - **Classes**:
