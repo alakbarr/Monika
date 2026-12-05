@@ -55,6 +55,8 @@ def _parse_rpc_json_strict(raw_text: str) -> Dict[str, Any]:
 DEFAULT_SANDBOX_TOOLS = frozenset(
     {
         "get_market_quote",
+        "get_price_history",
+        "get_technical_indicators",
         "get_chart",
         "get_multi_timeframe_summary",
         "get_spread_snapshot",
@@ -63,6 +65,16 @@ DEFAULT_SANDBOX_TOOLS = frozenset(
         "get_market_correlations",
         "get_eia_oil_inventory",
         "get_timesfm_forecast",
+        "get_atr",
+        "get_smc_zones",
+        "get_sr_zones",
+        "get_liquidity_zones",
+        "get_fvg_zones",
+        "get_order_blocks",
+        "run_strategy_backtest",
+        "run_monte_carlo_simulation",
+        "evaluate_custom_indicator",
+        "list_strategy_indicators",
         "calculate_position_size",
         "search_historical_memories",
         "inspect_database_schema",
@@ -79,6 +91,7 @@ DEFAULT_SANDBOX_TOOLS = frozenset(
         "get_mt5_broker_logs",
         "get_mt5_deal_history",
         "get_mt5_order_history",
+        "monika_api",
     }
 )
 
@@ -213,6 +226,19 @@ class CodeExecutionRpcServer:
                     f"Allowed: {', '.join(sorted(self.allowed_tools))}"
                 }
             )
+
+        if str(tool_name) == "monika_api":
+            req_action = str(tool_args.get("action") or "call").strip().lower()
+            req_method = str(tool_args.get("method") or "GET").strip().upper()
+            if req_action != "discover" and req_method != "GET":
+                return json.dumps(
+                    {
+                        "error": (
+                            f"PTC_CAPABILITY_DENIED: monika_api method '{req_method}' is forbidden "
+                            "in execute_code sandbox (read-only GET/discover only)."
+                        )
+                    }
+                )
 
         if self.dispatch_fn is None:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry

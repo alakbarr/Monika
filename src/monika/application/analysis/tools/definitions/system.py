@@ -128,16 +128,19 @@ EXECUTE_ANALYSIS_CODE = _tool(
     description=(
         "Execute a Python script in an isolated sandbox to perform batch read/compute data operations efficiently. "
         "The script has access to a sandboxed 'tools' object exposing strictly allowlisted read-only and "
-        "pure-compute tools (e.g. tools.get_market_quote, tools.get_chart, tools.get_multi_timeframe_summary, "
-        "tools.get_open_positions, tools.get_trade_history, tools.calculate_position_size). "
+        "pure-compute tools (e.g. tools.get_price_history, tools.get_technical_indicators, tools.get_chart, "
+        "tools.get_market_quote, tools.run_strategy_backtest, tools.evaluate_custom_indicator, "
+        "tools.run_monte_carlo_simulation, tools.calculate_position_size, and read-only GET/discover tools.monika_api). "
         "Print final structured results to stdout as JSON."
     ),
     properties={
         "code": {
             "type": "string",
             "description": (
-                "Python code to execute using allowlisted sandbox tools such as tools.get_chart(symbol='EURUSD', "
-                "timeframe='H4') or tools.get_market_quote(symbol='EURUSD')."
+                "Python code to execute using allowlisted sandbox tools such as "
+                "tools.get_chart(symbol='EURUSD', timeframe='H4'), tools.get_market_quote(symbol='EURUSD'), "
+                "tools.get_price_history(symbol='EURUSD', timeframe='H4'), or "
+                "tools.evaluate_custom_indicator(indicator='rsi', prices=[...])."
             ),
         },
     },

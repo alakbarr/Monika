@@ -5104,6 +5104,12 @@
   - `register_audit_ledger(factory: Any) -> None`: Register cryptographic audit ledger factory or instance from infrastructure layer.
   - `get_default_audit_ledger() -> Any`: Resolve default AuditLedgerPort instance or None.
 
+#### `runtime_introspection_port.py` - *Pure Domain Port for live runtime introspection (cooldowns, quotas, and MCP state).*
+- **Path**: [`src/monika/domain/ports/runtime_introspection_port.py`](src/monika/domain/ports/runtime_introspection_port.py)
+- **Classes**:
+  - `class RuntimeIntrospectionPort(Protocol)`: Read-only domain boundary exposing provider cooldowns, rate limits, and MCP state.
+    - `get_provider_cooldowns_and_quotas() -> dict[str, object]` - *Return structured provider circuit-breaker states and rate-limiter quota usage.*
+
 #### `runtime_ports.py` - *Domain runtime ports for LLM client creation, ML forecasting, prompt caching, and structured fallback.*
 - **Path**: [`src/monika/domain/ports/runtime_ports.py`](src/monika/domain/ports/runtime_ports.py)
 - **Classes**:
@@ -9905,6 +9911,14 @@
 #### `deliverables_tool.py` - *Deliverables Domain Tool Wrapper.*
 - **Path**: [`src/monika/application/analysis/tools/domain/deliverables_tool.py`](src/monika/application/analysis/tools/domain/deliverables_tool.py)
 
+#### `doc_index_tool.py` - *Indexed System & UI Documentation Navigation Tool (`search_system_docs`).*
+- **Path**: [`src/monika/application/analysis/tools/domain/doc_index_tool.py`](src/monika/application/analysis/tools/domain/doc_index_tool.py)
+- **Classes**:
+  - `class SearchSystemDocsInput(BaseModel)`: Input schema for searching Monika's indexed architecture, API, and UI documentation.
+- **Top-Level Functions**:
+  - `search_system_docs_impl() -> Dict[str, Any]`: Search indexed documentation and UI panels with heading weights and round-robin diversity.
+  - `async handle_search_system_docs(params: SearchSystemDocsInput, context: Optional[Any]) -> str`: Search Monika architecture docs, design sitemap, AST index, OpenAPI spec, and UI panels.
+
 #### `file_tools.py` - *Universal Filesystem Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/file_tools.py`](src/monika/application/analysis/tools/domain/file_tools.py)
 - **Classes**:
@@ -10572,6 +10586,14 @@
   - `async handle_calculate_position_size(args: dict, session: Optional[Any], settings: Optional[dict], ...) -> dict`
   - `async handle_calculate_margin(args: dict, session: Optional[Any], settings: Optional[dict], ...) -> dict`
   - `async handle_set_trailing_stop(args: dict, session: Optional[Any], settings: Optional[dict], ...) -> dict`
+
+#### `runtime_introspection_tools.py` - *Live Runtime Self-Introspection Tool (`inspect_monika_runtime`).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/runtime_introspection_tools.py`](src/monika/application/analysis/tools/handlers/runtime_introspection_tools.py)
+- **Classes**:
+  - `class RuntimeIntrospectionHandler(ToolHandler)`: Handler wrapper for live runtime self-introspection tool.
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_inspect_monika_runtime(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Inspect Monika's live configuration, LLM models/quotas, health, traces, plugins, MCP, skills, missions, surfaces.
 
 #### `scratchpad.py` - *Scratchpad tool handlers: working memory anchors for intermediate calculations.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/scratchpad.py`](src/monika/application/analysis/tools/handlers/scratchpad.py)
@@ -14782,6 +14804,12 @@
     - `events() -> EventStorePort`
     - `costs() -> CostTrackingPort`
     - `open_webhook_nonce_store(db_path: Path) -> WebhookNonceStorePort`
+
+#### `runtime_introspection_adapter.py` - *Concrete Infrastructure Adapter for RuntimeIntrospectionPort.*
+- **Path**: [`src/monika/infrastructure/adapters/runtime_introspection_adapter.py`](src/monika/infrastructure/adapters/runtime_introspection_adapter.py)
+- **Classes**:
+  - `class InfrastructureRuntimeIntrospectionAdapter(RuntimeIntrospectionPort)`: Collects thread-safe live provider cooldowns, blacklists, and rate-limiter snapshots.
+    - `get_provider_cooldowns_and_quotas() -> dict[str, object]`
 
 #### `sandbox_storage_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #7 (SandboxAndStoragePort).*
 - **Path**: [`src/monika/infrastructure/adapters/sandbox_storage_adapter.py`](src/monika/infrastructure/adapters/sandbox_storage_adapter.py)

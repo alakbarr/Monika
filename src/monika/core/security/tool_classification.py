@@ -206,6 +206,7 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "restart_mt5_service",
         "skill_manage",
         "run_system_doctor_check",
+        "monika_api",
     }
 )
 
@@ -255,6 +256,12 @@ def classify_extended_hitl_tool(
         act = str(args.get("action") or "").strip().lower()
         if act in ("add", "remove", "clear"):
             return "hitl_tool_execution", f"Cron schedule mutation '{act}'"
+        return None, None
+    if clean == "monika_api":
+        act = str(args.get("action") or "call").strip().lower()
+        method = str(args.get("method") or "GET").strip().upper()
+        if act != "discover" and method != "GET":
+            return "hitl_tool_execution", f"Mutating monika_api call '{method} {args.get('path', '')}'"
         return None, None
     return None, None
 

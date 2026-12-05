@@ -380,6 +380,7 @@ Monika/
 │       │   │   │   │   ├── cron_tool.py
 │       │   │   │   │   ├── delegate_tool.py
 │       │   │   │   │   ├── deliverables_tool.py
+│       │   │   │   │   ├── doc_index_tool.py
 │       │   │   │   │   ├── file_tools.py
 │       │   │   │   │   ├── kanban_tools.py
 │       │   │   │   │   ├── lsp_tool.py
@@ -460,6 +461,7 @@ Monika/
 │       │   │   │   │   ├── pattern_similarity_tools.py
 │       │   │   │   │   ├── phase_transition.py
 │       │   │   │   │   ├── position_mgmt.py
+│       │   │   │   │   ├── runtime_introspection_tools.py
 │       │   │   │   │   ├── scratchpad.py
 │       │   │   │   │   ├── sentiment_data.py
 │       │   │   │   │   ├── sentiment_tools.py
@@ -1595,6 +1597,7 @@ Monika/
 │       │   │   ├── protocol_store_port.py
 │       │   │   ├── repository.py
 │       │   │   ├── risk_ports.py
+│       │   │   ├── runtime_introspection_port.py
 │       │   │   ├── runtime_ports.py
 │       │   │   ├── sandbox_port.py
 │       │   │   ├── sandbox_storage_port.py
@@ -1673,6 +1676,7 @@ Monika/
 │       │   │   ├── model_provider_adapter.py
 │       │   │   ├── notification_adapter.py
 │       │   │   ├── persistence_adapter.py
+│       │   │   ├── runtime_introspection_adapter.py
 │       │   │   ├── sandbox_storage_adapter.py
 │       │   │   ├── scheduler_ingestion_adapter.py
 │       │   │   ├── settings_runtime_adapter.py
@@ -3239,6 +3243,7 @@ Monika/
 │   │   │   │   │   ├── test_mechanical_risk_gate.py
 │   │   │   │   │   ├── test_mission_lab_and_mt5_toolkit.py
 │   │   │   │   │   ├── test_news_tools.py
+│   │   │   │   │   ├── test_p2b_runtime_introspection_and_docs.py
 │   │   │   │   │   ├── test_progressive_tools.py
 │   │   │   │   │   ├── test_provider_and_tools_verification.py
 │   │   │   │   │   ├── test_ptc_and_sandboxes.py
@@ -4366,4 +4371,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3883
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3888

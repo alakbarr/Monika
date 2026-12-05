@@ -80,6 +80,10 @@ from monika.domain.ports.model_provider_port import (
     ModelProviderGatewayPort,
     StructuredGenerationResult,
 )
+from monika.domain.ports.monika_api_port import (
+    ApiInvocationResult,
+    MonikaApiGatewayPort,
+)
 from monika.domain.ports.notification_port import (
     NotificationDeliveryResult,
     NotificationPort,
@@ -336,6 +340,8 @@ __all__ = [
     "compute_goal_hash",
     "ModelCapabilitySpec",
     "ModelProviderGatewayPort",
+    "MonikaApiGatewayPort",
+    "ApiInvocationResult",
     "NeuralForecastSummary",
     "NotificationDeliveryResult",
     "NotificationPort",

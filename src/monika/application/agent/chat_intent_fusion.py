@@ -49,6 +49,7 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     "system_ops": (
         "inspect_monika_runtime",
         "search_system_docs",
+        "monika_api",
         "get_system_health",
         "get_recent_system_messages",
         "list_operator_commands",
@@ -58,7 +59,13 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     ),
     "raw_database_sql": ("query_database_sql", "read_database_records", "inspect_database_schema"),
     "coding_workspace": ("read_file", "search_files", "apply_file_patch", "terminal"),
-    "quant_code_lab": ("execute_code", "save_script", "run_saved_script", "run_analytical_query"),
+    "quant_code_lab": (
+        "execute_code",
+        "save_script",
+        "run_saved_script",
+        "run_analytical_query",
+        "evaluate_custom_indicator",
+    ),
     "web_research": ("web_search", "read_url", "search_academic", "save_market_intelligence"),
     "cua_desktop": ("computer_use", "browser_session_navigate", "capture_terminal_screenshot"),
     "chart_visual_review": (
@@ -73,6 +80,7 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
         "switch_agent_model",
         "inspect_monika_runtime",
         "search_system_docs",
+        "monika_api",
         "list_operator_commands",
         "get_system_health",
         "run_system_doctor_check",
@@ -147,6 +155,7 @@ CAPABILITY_TOOLS: Dict[str, tuple[str, ...]] = {
     "cap_system_ops": (
         "inspect_monika_runtime",
         "search_system_docs",
+        "monika_api",
         "get_system_health",
         "get_token_usage_and_costs",
         "get_recent_activity",

@@ -139,6 +139,7 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "generate_pptx_deck",
         "generate_tearsheet_report",
         "export_dataset_file",
+        "monika_api",
     }
 )
 
@@ -294,6 +295,9 @@ _PURE_COMPUTE_TOOL_NAMES: FrozenSet[str] = frozenset(
         "calculate_position_size",
         "calculate_margin",
         "simulate_price_shock",
+        "run_strategy_backtest",
+        "run_monte_carlo_simulation",
+        "evaluate_custom_indicator",
         "run_walk_forward_analysis",
         "run_parameter_plateau_optimization",
         "run_trade_counterfactual",

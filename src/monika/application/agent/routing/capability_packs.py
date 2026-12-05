@@ -273,6 +273,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "list_custom_strategies",
             "list_strategy_profiles",
             "list_strategy_indicators",
+            "evaluate_custom_indicator",
             "inspect_historical_data_coverage",
             "sync_historical_data_for_backtest",
             "rollback_strategy_profile",
@@ -483,6 +484,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
         tools=(
             "inspect_monika_runtime",
             "search_system_docs",
+            "monika_api",
             "get_system_health",
             "run_system_doctor_check",
             "get_server_telemetry",
@@ -515,6 +517,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "update_config_parameter",
             "switch_agent_model",
             "inspect_monika_runtime",
+            "monika_api",
             "list_operator_commands",
             "get_system_health",
             "run_system_doctor_check",
