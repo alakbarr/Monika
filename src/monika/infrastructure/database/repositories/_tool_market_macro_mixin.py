@@ -9,13 +9,13 @@ SqlAlchemyToolMarketRepository (PR R3.4 Slice D).
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import and_, func, or_, select
 
+from monika.core.primitives.async_session_lock import safe_locked_execute
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
@@ -42,47 +42,9 @@ from monika.infrastructure.database.models import (
 logger = logging.getLogger("TradingAgent.ToolMarketRepository")
 
 
-async def _safe_execute(session: Any, stmt: Any, max_retries: int = 2) -> Any:
-    """Execute a statement with session-lock synchronization and transient concurrency retry."""
-    if not session:
-        return None
-    lock = getattr(session, "_session_lock", None)
-    cur_task = asyncio.current_task()
-
-    attempt = 0
-    while True:
-        try:
-            if lock and getattr(lock, "_owner_task", None) is not cur_task:
-                async with lock:
-                    setattr(lock, "_owner_task", cur_task)
-                    try:
-                        return await session.execute(stmt)
-                    finally:
-                        setattr(lock, "_owner_task", None)
-            return await session.execute(stmt)
-        except Exception as exc:
-            err_str = str(exc).lower()
-            is_concurrency = (
-                "another operation is in progress" in err_str
-                or "cannot perform operation" in err_str
-                or "concurrent operations are not permitted" in err_str
-                or "provisioning a new connection" in err_str
-                or "operation already in progress" in err_str
-                or "recursive use of cursors not allowed" in err_str
-                or "database is locked" in err_str
-            )
-            if is_concurrency and attempt < max_retries - 1:
-                attempt += 1
-                try:
-                    await session.rollback()
-                except Exception:
-                    logger.debug("suppressed rollback error during concurrency retry")
-                await asyncio.sleep(0.05)
-                continue
-            if "has no attribute 'execute'" in err_str or "not bound" in err_str or "nonetype" in err_str:
-                logger.debug(f"_safe_execute session error (non-fatal, returning None): {exc}")
-                return None
-            raise
+async def _safe_execute(session: Optional[Any], stmt: Any, max_retries: int = 2) -> Any:
+    """Execute a statement with canonical session-lock synchronization and transient concurrency retry."""
+    return await safe_locked_execute(session, stmt, max_retries=max_retries, log=logger)
 
 
 class _ToolMarketMacroComponent:

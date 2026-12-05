@@ -176,6 +176,7 @@ class MarketStructureService:
                 try:
                     async with store.isolated_savepoint(self.session):
                         results[key] = await self.analyze(symbol, tf)
+                    await store.commit_tx(self.session)
                 except Exception as e:
                     logger.error(f"Structure analysis failed for {key}: {e}")
                     try:

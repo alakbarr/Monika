@@ -16208,6 +16208,7 @@
 - **Top-Level Functions**:
   - `is_aborted_tx_error(exc: BaseException | str) -> bool`: Return True when an exception or message indicates an aborted PostgreSQL/SQLAlchemy transaction.
   - `async isolated_savepoint(session: Any) -> AsyncIterator[None]`: Isolate a DB operation inside a SAVEPOINT when supported so SQL errors never abort the outer tx.
+  - `async safe_commit_or_flush(session: Any) -> None`: Flush inside an active transaction context manager; otherwise commit when supported.
   - `session_in_sync_transaction(session: Optional[AsyncSession]) -> bool`: Return True if session exposes a synchronous in_transaction() returning True.
   - `async rollback_if_unowned_tx(session: Optional[AsyncSession]) -> None`: Roll back only an implicit read snapshot opened by this helper, never a caller tx.
   - `async safe_db_op(session: AsyncSession, operation: Callable) -> Any`: Execute a DB operation with automatic rollback/savepoint isolation on failure.
@@ -17653,6 +17654,7 @@
 - **Classes**:
   - `class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort)`: Concrete SQLAlchemy store for technical indicator persistence and queries.
     - `isolated_savepoint(tx: Optional[object]) -> AsyncContextManager[None]`
+    - `async commit_tx(tx: Optional[object]) -> None`
     - `async fetch_latest_timestamps(symbols: Sequence[str], timeframes: Sequence[str]) -> tuple[dict[tuple[str, str], datetime], dict[tuple[str, str], datetime]]`
     - `async load_ohlcv_raw(symbol: str, timeframe: str) -> Optional[pd.DataFrame]`
     - `async save_indicators(symbol: str, timeframe: str, clean_indicators: Mapping[datetime, Sequence[Mapping[str, object]]]) -> int`

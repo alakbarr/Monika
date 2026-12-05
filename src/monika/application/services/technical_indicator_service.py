@@ -18,7 +18,7 @@ import copy
 import logging
 import threading
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, Protocol, runtime_checkable
 
 import pandas as pd
 
@@ -38,6 +38,13 @@ from monika.domain.ports.indicator_store_port import TechnicalIndicatorStorePort
 
 logger = logging.getLogger("TradingAgent.Services.TechnicalIndicator")
 _WARNED_INSUFFICIENT_BARS: set[str] = set()
+
+
+@runtime_checkable
+class _SupportsCommitTx(Protocol):
+    """Optional extension protocol for indicator stores exposing explicit transaction commit."""
+
+    async def commit_tx(self, tx: Optional[object] = None) -> None: ...
 
 
 class TechnicalIndicatorService:
@@ -274,6 +281,8 @@ class TechnicalIndicatorService:
 
                     async with store.isolated_savepoint(self.session):
                         n = await self.compute_and_save(symbol, tf)
+                    if isinstance(store, _SupportsCommitTx):
+                        await store.commit_tx(self.session)
                     if bus_ts is not None:
                         self._last_computed_epochs[key] = bus_ts
                     results[key] = n

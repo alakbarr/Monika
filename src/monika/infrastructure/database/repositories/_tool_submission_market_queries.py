@@ -9,13 +9,13 @@ SqlAlchemyToolSubmissionRepository (PR R3.4 Slice B).
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import func, select
 
+from monika.core.primitives.async_session_lock import safe_locked_execute
 from monika.domain.ports.tool_submission_store_port import (
     ToolFvgZone,
     ToolLiquidityZone,
@@ -60,45 +60,7 @@ class _ToolSubmissionMarketQueryComponent:
         if not session:
             return None
         stmt = select(SystemConfig).where(SystemConfig.key == key)
-        lock = getattr(session, "_session_lock", None)
-        cur_task = asyncio.current_task()
-        res: Any = None
-
-        for attempt in range(max_retries):
-            try:
-                if lock and getattr(lock, "_owner_task", None) is not cur_task:
-                    async with lock:
-                        setattr(lock, "_owner_task", cur_task)
-                        try:
-                            res = await session.execute(stmt)
-                        finally:
-                            setattr(lock, "_owner_task", None)
-                else:
-                    res = await session.execute(stmt)
-                break
-            except Exception as exc:
-                err_str = str(exc).lower()
-                is_concurrency = (
-                    "another operation is in progress" in err_str
-                    or "cannot perform operation" in err_str
-                    or "concurrent operations are not permitted" in err_str
-                    or "provisioning a new connection" in err_str
-                    or "operation already in progress" in err_str
-                    or "recursive use of cursors not allowed" in err_str
-                    or "database is locked" in err_str
-                )
-                if is_concurrency and attempt < max_retries - 1:
-                    try:
-                        await session.rollback()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-                    await asyncio.sleep(0.05)
-                    continue
-                if "has no attribute 'execute'" in err_str or "not bound" in err_str or "nonetype" in err_str:
-                    logger.debug(f"get_system_config_value_safe session error (non-fatal, returning None): {exc}")
-                    return None
-                raise
-
+        res = await safe_locked_execute(session, stmt, max_retries=max_retries, log=logger)
         cfg = res.scalar_one_or_none() if res is not None else None
         if cfg is None:
             return None

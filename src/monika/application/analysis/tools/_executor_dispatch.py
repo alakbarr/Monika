@@ -14,6 +14,8 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
+from monika.core.primitives.async_session_lock import get_session_lock, safe_locked_rollback, session_lock_scope
+
 if TYPE_CHECKING:
     from monika.application.analysis.tools.executor import ToolExecutor
 
@@ -355,12 +357,16 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                 if isinstance(val, str):
                     tool_input[list_key] = [s.strip() for s in val.split(",") if s.strip()]
 
+    session_lock = get_session_lock(executor.session, fallback_lock=getattr(executor, "_session_lock", None))
+    executor._session_lock = session_lock
+
     cacheable_tools = ["get_treasury_yields", "get_bond_yield_spreads", "get_interest_rates"]
     is_force_refresh = isinstance(tool_input, dict) and bool(tool_input.get("force_refresh"))
 
     if normalized_name in cacheable_tools and not is_force_refresh:
         try:
-            cached_result = await executor._get_cached_tool_result(normalized_name, tool_input)
+            async with session_lock_scope(executor.session, fallback_lock=session_lock):
+                cached_result = await executor._get_cached_tool_result(normalized_name, tool_input)
             if cached_result is not None:
                 logger.debug(f"Tool {normalized_name} returned from cache")
                 return cached_result
@@ -370,13 +376,6 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
     from monika.application.analysis.tools.registry import ToolRegistry
 
     concurrency_safe = ToolRegistry.is_tool_concurrency_safe(normalized_name, tool_input)
-
-    session_lock = getattr(executor.session, "_session_lock", None) or getattr(executor, "_session_lock", None)
-    if session_lock is None:
-        session_lock = asyncio.Lock()
-        executor._session_lock = session_lock
-        if executor.session is not None:
-            setattr(executor.session, "_session_lock", session_lock)
 
     STANDALONE_NON_DB_TOOLS = frozenset(
         {
@@ -391,8 +390,18 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
             "update_scratchpad",
         }
     )
+    ORCHESTRATOR_SUBAGENT_TOOLS = frozenset(
+        {
+            "delegate_task",
+            "delegate_specialist_analysis",
+        }
+    )
 
-    is_standalone_non_db = executor.session is None or (concurrency_safe and normalized_name in STANDALONE_NON_DB_TOOLS)
+    is_standalone_non_db = (
+        executor.session is None
+        or normalized_name in ORCHESTRATOR_SUBAGENT_TOOLS
+        or (concurrency_safe and normalized_name in STANDALONE_NON_DB_TOOLS)
+    )
 
     _ABORTED_TX_TERMS = (
         "infailedsqltransactionerror",
@@ -409,45 +418,34 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         "does not exist",
         "syntax error at or near",
         "sqlite3.operationalerror",
+        "closed transaction inside context manager",
+    )
+    _CONCURRENCY_ERROR_TERMS = (
+        "another operation is in progress",
+        "cannot perform operation",
+        "concurrent operations are not permitted",
+        "provisioning a new connection",
+        "operation already in progress",
+        "recursive use of cursors not allowed",
+        "database is locked",
+        "in 'prepared' state",
+        "unknown protocol state",
     )
 
     async def _safe_session_rollback() -> None:
-        if executor.session is None:
-            return
-        try:
-            if getattr(session_lock, "_owner_task", None) is _cur_task:
-                await executor.session.rollback()
-            else:
-                async with session_lock:
-                    setattr(session_lock, "_owner_task", _cur_task)
-                    try:
-                        await executor.session.rollback()
-                    finally:
-                        setattr(session_lock, "_owner_task", None)
-        except Exception as rb_err:
-            logger.debug(f"Session rollback non-fatal: {rb_err}")
+        await safe_locked_rollback(executor.session, fallback_lock=session_lock, log=logger)
 
     result = None
     max_db_attempts = 2
     force_session_lock = False
-
-    _cur_task = asyncio.current_task()
     db_attempt = 0
-    while True:
+
+    async def _run_attempt() -> tuple[Any, bool]:
+        nonlocal force_session_lock
         try:
-            if is_standalone_non_db and not force_session_lock:
-                result = await handler(tool_input)
-            elif getattr(session_lock, "_owner_task", None) is _cur_task:
-                result = await handler(tool_input)
-            else:
-                async with session_lock:
-                    setattr(session_lock, "_owner_task", _cur_task)
-                    try:
-                        result = await handler(tool_input)
-                    finally:
-                        setattr(session_lock, "_owner_task", None)
-            if executor.session is not None:
-                err_payload = str(result.get("error", "")).lower() if isinstance(result, dict) else ""
+            res_val = await handler(tool_input)
+            if executor.session is not None and (not is_standalone_non_db or force_session_lock):
+                err_payload = str(res_val.get("error", "")).lower() if isinstance(res_val, dict) else ""
                 is_aborted_payload = any(term in err_payload for term in _ABORTED_TX_TERMS)
                 is_db_err_payload = bool(err_payload) and any(term in err_payload for term in _DB_ERROR_TERMS)
                 is_inactive_sess = getattr(executor.session, "is_active", True) is False
@@ -458,43 +456,41 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                             f"Aborted transaction detected in '{normalized_name}' result "
                             f"(attempt {db_attempt + 1}/{max_db_attempts}). Rolled back and retrying..."
                         )
-                        await asyncio.sleep(0.05)
                         force_session_lock = True
-                        db_attempt += 1
-                        continue
-            break
+                        return res_val, True
+            return res_val, False
         except asyncio.CancelledError:
-            await _safe_session_rollback()
+            if not is_standalone_non_db or force_session_lock:
+                await _safe_session_rollback()
             raise
         except Exception as e:
             err_text = str(e).lower()
-            is_concurrency_error = (
-                "another operation is in progress" in err_text
-                or "cannot perform operation" in err_text
-                or "concurrent operations are not permitted" in err_text
-                or "provisioning a new connection" in err_text
-                or "operation already in progress" in err_text
-                or "recursive use of cursors not allowed" in err_text
-                or "database is locked" in err_text
-                or "in 'prepared' state" in err_text
-                or "unknown protocol state" in err_text
-                or any(term in err_text for term in _ABORTED_TX_TERMS)
+            is_concurrency_error = any(term in err_text for term in _CONCURRENCY_ERROR_TERMS) or any(
+                term in err_text for term in _ABORTED_TX_TERMS
             )
+            if not is_standalone_non_db or force_session_lock or is_concurrency_error:
+                await _safe_session_rollback()
             if is_concurrency_error and db_attempt < max_db_attempts - 1:
                 logger.warning(
                     f"Session contention on tool '{normalized_name}' (attempt {db_attempt + 1}/{max_db_attempts}): {e}. "
                     f"Rolling back and retrying in 50ms under serial session lock..."
                 )
-                await _safe_session_rollback()
-
-                await asyncio.sleep(0.05)
                 force_session_lock = True
-                db_attempt += 1
-                continue
-            await _safe_session_rollback()
-
+                return None, True
             logger.error(f"Tool {normalized_name} failed with {type(e).__name__}: {str(e)[:300]}", exc_info=True)
-            return {"error": str(e), "tool": normalized_name, "error_type": type(e).__name__}
+            return {"error": str(e), "tool": normalized_name, "error_type": type(e).__name__}, False
+
+    while True:
+        if is_standalone_non_db and not force_session_lock:
+            result, should_retry = await _run_attempt()
+        else:
+            async with session_lock_scope(executor.session, fallback_lock=session_lock):
+                result, should_retry = await _run_attempt()
+        if should_retry:
+            await asyncio.sleep(0.05)
+            db_attempt += 1
+            continue
+        break
 
     try:
         if isinstance(result, dict) and (result.get("risk_denied") or result.get("kill_switch_active")):
@@ -503,7 +499,8 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         if normalized_name in ("modify_position", "close_position", "execute_order_guard") and isinstance(result, dict):
             if result.get("retcode") == 10009 or result.get("status") in ("success", "executed"):
                 try:
-                    readback = await executor._tool_get_open_positions({})
+                    async with session_lock_scope(executor.session, fallback_lock=session_lock):
+                        readback = await executor._tool_get_open_positions({})
                     result["_readback_verified"] = True
                     result["_post_execution_positions"] = readback
                 except Exception as rb_err:
@@ -516,7 +513,8 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
         if normalized_name in cacheable_tools and isinstance(result, dict) and "error" not in result:
             try:
-                await executor._save_tool_cache(normalized_name, tool_input, result)
+                async with session_lock_scope(executor.session, fallback_lock=session_lock):
+                    await executor._save_tool_cache(normalized_name, tool_input, result)
             except Exception as ce:
                 logger.debug(f"Tool cache save non-fatal exception: {ce}")
 
@@ -524,13 +522,14 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
             result, (dict, list)
         ):
             try:
-                condensed_str = await _exec_mod._get_tool_submission_runtime().condense_tool_observation(
-                    tool_name=normalized_name,
-                    tool_output=result,
-                    tx=executor.session,
-                    symbol=executor.symbol,
-                    settings=executor.settings,
-                )
+                async with session_lock_scope(executor.session, fallback_lock=session_lock):
+                    condensed_str = await _exec_mod._get_tool_submission_runtime().condense_tool_observation(
+                        tool_name=normalized_name,
+                        tool_output=result,
+                        tx=executor.session,
+                        symbol=executor.symbol,
+                        settings=executor.settings,
+                    )
                 if isinstance(condensed_str, str) and condensed_str.strip().startswith(("{", "[")):
                     try:
                         result = json.loads(condensed_str)

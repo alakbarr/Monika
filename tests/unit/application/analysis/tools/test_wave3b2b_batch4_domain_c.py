@@ -97,11 +97,18 @@ async def test_macro_handlers_full(monkeypatch):
         mp.setattr(macro_handlers, "_market_store", lambda: fake_store2)
         await mh.get_economic_calendar(session=SimpleNamespace())
 
-    # DB error -> db_only when live scraper disabled
+    # Empty/no session -> db_only without error when live scraper disabled
+    no_sess_cal = await mh.get_economic_calendar(session=None)
+    assert no_sess_cal["source"] == "db_only"
+    assert "error" not in no_sess_cal
+
+    # DB error -> db_only WITH fail-closed error when live scraper disabled
     fake_store_err = SimpleNamespace(list_economic_calendar_events=AsyncMock(side_effect=RuntimeError("db down")))
     with monkeypatch.context() as mp:
         mp.setattr(macro_handlers, "_market_store", lambda: fake_store_err)
-        assert (await mh.get_economic_calendar(session=SimpleNamespace()))["source"] == "db_only"
+        err_cal = await mh.get_economic_calendar(session=SimpleNamespace())
+        assert err_cal["source"] == "db_only"
+        assert "db down" in err_cal["error"]
 
     # Live scraper enabled: success + exception
     mh_live = macro_handlers.MacroToolHandlers(

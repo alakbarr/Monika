@@ -107,6 +107,7 @@ class MacroToolHandlers:
         since = now - timedelta(hours=hours_behind)
         until = now + timedelta(hours=hours_ahead)
 
+        db_error: Optional[str] = None
         if session:
             try:
                 currencies = None
@@ -179,6 +180,7 @@ class MacroToolHandlers:
                     ],
                 }
             except Exception as e:
+                db_error = str(e)
                 logger.warning(f"Database economic calendar query error: {e}")
 
         # Fallback to live calendar scraper if DB empty or no session.
@@ -188,10 +190,14 @@ class MacroToolHandlers:
             (self.settings.get("data_sources", {}) or {}).get("calendar", {}).get("allow_live_scraper", False)
         )
         if not allow_live_scraper:
-            logger.info(
-                "Economic calendar DB empty and live scraper disabled (data_sources.calendar.allow_live_scraper=false)."
-            )
-            return {"events": [], "count": 0, "source": "db_only"}
+            payload: Dict[str, Any] = {"events": [], "count": 0, "source": "db_only"}
+            if db_error is not None:
+                payload["error"] = f"Database economic calendar query failed: {db_error}"
+            else:
+                logger.info(
+                    "Economic calendar DB empty and live scraper disabled (data_sources.calendar.allow_live_scraper=false)."
+                )
+            return payload
         try:
             runtime = _runtime_port()
 

@@ -28,6 +28,7 @@ from monika.application.analysis.tools.mixins import (
     _ToolExecutorBase,
 )
 from monika.application.analysis.tools.registry import ToolRegistry, default_tool_registry
+from monika.core.primitives.async_session_lock import get_session_lock, has_active_tx_context_manager
 import monika.core.primitives.clock as clock
 from monika.domain.ports.tool_submission_runtime_port import ToolSubmissionRuntimePort
 from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
@@ -126,14 +127,7 @@ class ToolExecutor(
             self.deduplicator = DataFetchDeduplicator()
         except Exception:
             self.deduplicator = None
-        if session is not None:
-            lock = getattr(session, "_session_lock", None)
-            if lock is None:
-                lock = asyncio.Lock()
-                setattr(session, "_session_lock", lock)
-            self._session_lock = lock
-        else:
-            self._session_lock = asyncio.Lock()
+        self._session_lock = get_session_lock(session)
         try:
             import monika.application.analysis.tools.handlers
         except Exception as _e:
@@ -291,7 +285,12 @@ class ToolExecutor(
         try:
             cache_key = f"cache_tool_{tool_name}_{json.dumps(tool_input, sort_keys=True)}"
             data_str = json.dumps({"timestamp": clock.now().isoformat(), "result": result})
-            await _get_tool_submission_store().upsert_system_config(cache_key, data_str, tx=self.session, commit=True)
+            await _get_tool_submission_store().upsert_system_config(
+                cache_key,
+                data_str,
+                tx=self.session,
+                commit=not has_active_tx_context_manager(self.session),
+            )
         except Exception as e:
             logger.debug(f"Tool cache save failed (non-fatal): {e}")
 

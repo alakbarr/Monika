@@ -7,14 +7,14 @@
 from __future__ import annotations
 
 import logging
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncContextManager, AsyncIterator, Mapping, Optional, Sequence
+from typing import Any, AsyncContextManager, Mapping, Optional, Sequence
 
 import pandas as pd
 from sqlalchemy import delete, or_, select
 
 from monika.core.primitives import clock
+from monika.core.primitives.async_session_lock import has_active_tx_context_manager
 from monika.domain.indicators.structure import (
     FVGData,
     LiquidityZoneData,
@@ -34,6 +34,10 @@ from monika.infrastructure.database.models import (
     StructureBreak,
     SwingPoint,
 )
+from monika.infrastructure.database.safe_ops import (
+    isolated_savepoint as _safe_isolated_savepoint,
+    safe_commit_or_flush,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,18 +52,7 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
     """Concrete SQLAlchemy store for market structure primitives."""
 
     def isolated_savepoint(self, tx: Optional[object] = None) -> AsyncContextManager[None]:
-        @asynccontextmanager
-        async def _scope() -> AsyncIterator[None]:
-            session: Any = tx
-            if session is not None and hasattr(session, "begin_nested"):
-                nested = session.begin_nested()
-                if hasattr(nested, "__aenter__"):
-                    async with nested:
-                        yield
-                    return
-            yield
-
-        return _scope()
+        return _safe_isolated_savepoint(tx)
 
     async def prune_old_data(
         self,
@@ -253,7 +246,7 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
         if swing_objects:
             session.add_all(swing_objects)
         if commit:
-            await session.commit()
+            await self.commit_tx(session)
         return len(swing_objects)
 
     async def save_sr_zones(
@@ -281,7 +274,7 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
                 )
             )
         if commit:
-            await session.commit()
+            await self.commit_tx(session)
         return len(zones)
 
     async def save_liquidity(
@@ -311,7 +304,7 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
                 )
             )
         if commit and zones:
-            await session.commit()
+            await self.commit_tx(session)
         return len(zones)
 
     async def save_fvg(
@@ -435,7 +428,7 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
                     await session.delete(fvg)
 
         if commit:
-            await session.commit()
+            await self.commit_tx(session)
         return new_count
 
     async def save_order_blocks(
@@ -506,7 +499,7 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
                 saved += 1
 
         if commit:
-            await session.commit()
+            await self.commit_tx(session)
         return saved
 
     async def save_structure_breaks(
@@ -536,17 +529,15 @@ class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):
                 )
             )
         if commit and breaks:
-            await session.commit()
+            await self.commit_tx(session)
         return len(breaks)
 
     async def commit_tx(self, tx: Optional[object] = None) -> None:
-        session: Any = tx
-        if session is not None and hasattr(session, "commit"):
-            await session.commit()
+        await safe_commit_or_flush(tx)
 
     async def rollback_tx(self, tx: Optional[object] = None) -> None:
         session: Any = tx
-        if session is not None and hasattr(session, "rollback"):
+        if session is not None and not has_active_tx_context_manager(session) and hasattr(session, "rollback"):
             await session.rollback()
 
     async def get_structure_snapshot(

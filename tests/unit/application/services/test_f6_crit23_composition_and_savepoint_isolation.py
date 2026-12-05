@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import AsyncIterator
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from monika.application.services.market_structure_service import MarketStructureService
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+from monika.core.primitives.async_session_lock import has_active_tx_context_manager
 from monika.domain.indicators.structure import MarketStructureAnalyzer as DomainMarketStructureAnalyzer
 from monika.domain.indicators.technical import TechnicalIndicatorCalculator as DomainTechnicalIndicatorCalculator
+from monika.domain.market.market_data_bus import MarketDataBus
+from monika.infrastructure.database.models import Base, PriceOHLCV, TechnicalIndicator
 from monika.infrastructure.database.repositories.market_structure_repository import (
     SqlAlchemyMarketStructureRepository,
 )
@@ -108,3 +114,72 @@ async def test_technical_indicator_compute_all_isolates_failures_via_savepoint(m
     assert results["BROKEN/H4"] == 0
     assert results["GBPUSD/H4"] == 12
     assert len(expunges) >= 1
+
+
+@pytest.mark.asyncio
+async def test_real_async_session_compute_all_symbols_and_analyze_all_no_closed_tx_error() -> None:
+    """Real AsyncSession compute_all_symbols (with OrderFlow) and analyze_all must never fail with closed tx."""
+    MarketDataBus.reset()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    async with sm() as seed:
+        for i in range(65):
+            ts = now - timedelta(hours=65 - i)
+            seed.add(
+                PriceOHLCV(
+                    symbol="EURUSD",
+                    timeframe="H1",
+                    timestamp=ts,
+                    canonical_timestamp=ts,
+                    open=1.08 + i * 0.0001,
+                    high=1.082 + i * 0.0001,
+                    low=1.078 + i * 0.0001,
+                    close=1.081 + i * 0.0001,
+                    volume=100.0 + i,
+                )
+            )
+        await seed.commit()
+
+    async with sm() as sess:
+        ti_svc = TechnicalIndicatorService(
+            session=sess,
+            settings={"trading": {"indicators": {"ma_periods": [20, 50]}}},
+            store=SqlAlchemyTechnicalIndicatorRepository(),
+        )
+        # First pair has no data -> 0; second pair saves indicators AND ORDER_FLOW_SNAPSHOT inside same savepoint
+        res_ti = await ti_svc.compute_all_symbols(["MISSING", "EURUSD"], ["H1"], force=True)
+        assert res_ti["MISSING/H1"] == 0
+        assert res_ti["EURUSD/H1"] > 0
+        assert has_active_tx_context_manager(sess) is False
+        assert sess.in_nested_transaction() is False
+
+        of_rows = (
+            (
+                await sess.execute(
+                    select(TechnicalIndicator).where(
+                        TechnicalIndicator.symbol == "EURUSD",
+                        TechnicalIndicator.indicator_name == "ORDER_FLOW_SNAPSHOT",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(of_rows) >= 1
+
+        ms_svc = MarketStructureService(
+            session=sess,
+            store=SqlAlchemyMarketStructureRepository(),
+        )
+        res_ms = await ms_svc.analyze_all(["MISSING", "EURUSD"], ["H1"])
+        assert res_ms["MISSING/H1"]["swing_points"] == 0
+        assert sum(res_ms["EURUSD/H1"].values()) >= 0
+        assert has_active_tx_context_manager(sess) is False
+        assert sess.in_nested_transaction() is False
+
+    await engine.dispose()
+    MarketDataBus.reset()

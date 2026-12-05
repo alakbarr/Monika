@@ -8,20 +8,25 @@ from __future__ import annotations
 
 import inspect
 import logging
-from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, AsyncContextManager, AsyncIterator, Mapping, Optional, Sequence
+from typing import Any, AsyncContextManager, Mapping, Optional, Sequence
 
 import numpy as np
 import pandas as pd
 from sqlalchemy import delete, func, select
 from sqlalchemy.engine import Row
 
+from monika.core.primitives.async_session_lock import has_active_tx_context_manager
 from monika.core.serialization import fast_json
 from monika.domain.market.market_data_bus import MarketDataBus
 from monika.domain.ports.indicator_store_port import TechnicalIndicatorStorePort
 from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
-from monika.infrastructure.database.safe_ops import safe_bulk_upsert, safe_expunge_all
+from monika.infrastructure.database.safe_ops import (
+    isolated_savepoint as _safe_isolated_savepoint,
+    safe_bulk_upsert,
+    safe_commit_or_flush,
+    safe_expunge_all,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,18 +66,10 @@ class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort):
     """Concrete SQLAlchemy store for technical indicator persistence and queries."""
 
     def isolated_savepoint(self, tx: Optional[object] = None) -> AsyncContextManager[None]:
-        @asynccontextmanager
-        async def _scope() -> AsyncIterator[None]:
-            session: Any = tx
-            if session is not None and hasattr(session, "begin_nested"):
-                nested = session.begin_nested()
-                if hasattr(nested, "__aenter__"):
-                    async with nested:
-                        yield
-                    return
-            yield
+        return _safe_isolated_savepoint(tx)
 
-        return _scope()
+    async def commit_tx(self, tx: Optional[object] = None) -> None:
+        await safe_commit_or_flush(tx)
 
     async def fetch_latest_timestamps(
         self,
@@ -242,7 +239,7 @@ class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort):
             update_cols=["value_json"],
             chunk_size=500,
         )
-        await session.commit()
+        await self.commit_tx(session)
         await safe_expunge_all(session)
         return int(saved)
 
@@ -269,7 +266,7 @@ class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort):
         )
         if inspect.isawaitable(add_res):
             await add_res
-        await session.commit()
+        await self.commit_tx(session)
 
     async def get_latest_indicator(
         self,
@@ -433,7 +430,7 @@ class SqlAlchemyTechnicalIndicatorRepository(TechnicalIndicatorStorePort):
         session: Any = tx
         if session is None:
             return
-        if hasattr(session, "rollback"):
+        if not has_active_tx_context_manager(session) and hasattr(session, "rollback"):
             await session.rollback()
         await self.expunge_tx(session)
 

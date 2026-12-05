@@ -603,7 +603,8 @@ async def execute_registry_tool(
         coro_or_val = entry.handler(**merged)
 
     if inspect.isawaitable(coro_or_val):
-        return await asyncio.wait_for(coro_or_val, timeout=entry.timeout_seconds)
+        async with asyncio.timeout(entry.timeout_seconds):
+            return await coro_or_val
     return coro_or_val
 
 

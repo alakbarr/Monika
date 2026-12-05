@@ -146,7 +146,8 @@ class ToolDefinition:
         effective_timeout = timeout_seconds if timeout_seconds is not None else self.timeout_seconds
         try:
             if inspect.iscoroutinefunction(self.handler):
-                return await asyncio.wait_for(self.handler(arguments, **ctx), timeout=effective_timeout)
+                async with asyncio.timeout(effective_timeout):
+                    return await self.handler(arguments, **ctx)
             return self.handler(arguments, **ctx)
         except asyncio.TimeoutError:
             logger.error(f"[ToolTimeout] Tool '{self.name}' exceeded {effective_timeout:.1f}s deadline.")
@@ -508,7 +509,7 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
             return False
 
         # Purely standalone read and computational tools known to be concurrency safe
-        if canonical in {"get_market_quote", "calculate_position_size"}:
+        if canonical in {"get_market_quote", "calculate_position_size", "web_search", "scrape_url"}:
             return True
 
         # If explicitly registered with concurrency flag, respect it

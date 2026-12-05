@@ -6,6 +6,7 @@ Supports post-mortem replay and audit trail queries.
 """
 
 import asyncio
+import inspect
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.primitives.async_session_lock import session_lock_scope
 from monika.infrastructure.database.models import TradingEvent
 
 logger = logging.getLogger("TradingAgent.EventStore")
@@ -58,20 +60,23 @@ class TradingEventStore:
             ts_created=datetime.now(timezone.utc),
         )
         is_strict = strict if strict is not None else event_type.startswith(("risk.", "order.", "kill_switch"))
-        if not is_strict and getattr(session, "is_active", True) is False:
-            logger.warning(f"Event flush skipped for {event_type} (corr={correlation_id}): session is inactive/aborted")
-            return ""
         try:
-            bn = session.begin_nested()
-            if asyncio.iscoroutine(bn):
-                bn = await bn
-            if hasattr(bn, "__aenter__"):
-                async with bn:
+            async with session_lock_scope(session):
+                if not is_strict and getattr(session, "is_active", True) is False:
+                    logger.warning(
+                        f"Event flush skipped for {event_type} (corr={correlation_id}): session is inactive/aborted"
+                    )
+                    return ""
+                bn = session.begin_nested()
+                if inspect.iscoroutine(bn) or (inspect.isawaitable(bn) and not hasattr(bn, "__aenter__")):
+                    bn = await bn
+                if hasattr(bn, "__aenter__"):
+                    async with bn:
+                        session.add(event)
+                        await session.flush()
+                else:
                     session.add(event)
                     await session.flush()
-            else:
-                session.add(event)
-                await session.flush()
         except Exception as e:
             if is_strict:
                 logger.error(f"Event flush failed for {event_type} (corr={correlation_id}): {e}", exc_info=True)

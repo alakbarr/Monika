@@ -86,11 +86,13 @@ class PostgresSpillSubsystem:
                 payload_text=output,
             )
             if session is not None:
+                from monika.core.primitives.async_session_lock import session_lock_scope
                 from monika.infrastructure.database.safe_ops import isolated_savepoint
 
-                async with isolated_savepoint(session):
-                    session.add(spill_record)
-                    await session.flush()
+                async with session_lock_scope(session):
+                    async with isolated_savepoint(session):
+                        session.add(spill_record)
+                        await session.flush()
             else:
                 from monika.infrastructure.database.db import get_write_session
 

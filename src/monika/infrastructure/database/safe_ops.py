@@ -21,6 +21,9 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
+from monika.core.primitives.async_session_lock import has_active_tx_context_manager, session_lock_scope
+
+
 logger = logging.getLogger("TradingAgent.SafeOps")
 T = TypeVar("T")
 
@@ -51,17 +54,51 @@ def is_aborted_tx_error(exc: BaseException | str) -> bool:
 @asynccontextmanager
 async def isolated_savepoint(session: Any) -> AsyncIterator[None]:
     """Isolate a DB operation inside a SAVEPOINT when supported so SQL errors never abort the outer tx."""
-    begin_nested = getattr(session, "begin_nested", None)
-    if callable(begin_nested):
-        ctx = begin_nested()
-        if inspect.isawaitable(ctx):
-            ctx = await ctx
-        aenter = getattr(ctx, "__aenter__", None)
-        if isinstance(ctx, AbstractAsyncContextManager) and callable(aenter) and inspect.iscoroutinefunction(aenter):
-            async with ctx:
-                yield
+    if session is None:
+        yield
+        return
+    async with session_lock_scope(session):
+        begin_nested = getattr(session, "begin_nested", None)
+        if callable(begin_nested):
+            ctx = begin_nested()
+            if inspect.iscoroutine(ctx) or (inspect.isawaitable(ctx) and not hasattr(ctx, "__aenter__")):
+                ctx = await ctx
+            aenter = getattr(ctx, "__aenter__", None)
+            if (
+                isinstance(ctx, AbstractAsyncContextManager)
+                and callable(aenter)
+                and inspect.iscoroutinefunction(aenter)
+            ):
+                async with ctx:
+                    yield
+                return
+        yield
+
+
+async def safe_commit_or_flush(session: Any) -> None:
+    """Flush inside an active transaction context manager; otherwise commit when supported."""
+    if session is None:
+        return
+    if has_active_tx_context_manager(session):
+        await session.flush()
+        return
+    if hasattr(session, "commit"):
+        await session.commit()
+
+
+async def _safe_rollback_and_expunge(session: Any, *, label: str, log_error: bool = False) -> None:
+    """Roll back and expunge a session under its canonical lock unless an active tx context owns it."""
+    async with session_lock_scope(session):
+        if has_active_tx_context_manager(session):
             return
-    yield
+        try:
+            await session.rollback()
+            await _safe_expunge_all(session)
+        except Exception as rb_err:
+            if log_error:
+                logger.error(f"safe_db_op [{label}] rollback failed: {rb_err}")
+            else:
+                logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def session_in_sync_transaction(session: Optional[AsyncSession]) -> bool:
@@ -111,14 +148,10 @@ async def safe_db_op(
 
     if nested:
         try:
-            async with session.begin_nested():
+            async with isolated_savepoint(session):
                 return await operation(session, *args, **kwargs)
         except asyncio.CancelledError:
-            try:
-                await asyncio.shield(session.rollback())
-                await _safe_expunge_all(session)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            await _safe_rollback_and_expunge(session, label=label)
             raise
         except Exception as e:
             logger.warning(f"safe_db_op [{label}] nested sub-op failed (rolled back to savepoint): {e}")
@@ -127,19 +160,11 @@ async def safe_db_op(
     try:
         return await operation(session, *args, **kwargs)
     except asyncio.CancelledError:
-        try:
-            await asyncio.shield(session.rollback())
-            await _safe_expunge_all(session)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        await _safe_rollback_and_expunge(session, label=label)
         raise
     except Exception as e:
         logger.warning(f"safe_db_op [{label}] failed: {e}")
-        try:
-            await asyncio.shield(session.rollback())
-            await _safe_expunge_all(session)
-        except Exception as rb_err:
-            logger.error(f"safe_db_op [{label}] rollback failed: {rb_err}")
+        await _safe_rollback_and_expunge(session, label=label, log_error=True)
         return default
 
 
