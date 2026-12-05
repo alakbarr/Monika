@@ -2264,6 +2264,7 @@ Monika/
 │       │   │   │   ├── mcp_clients.py
 │       │   │   │   ├── mcp_server.py
 │       │   │   │   ├── memory.py
+│       │   │   │   ├── missions.py
 │       │   │   │   ├── observability.py
 │       │   │   │   ├── observability_graph.py
 │       │   │   │   ├── plugins.py
@@ -2281,6 +2282,7 @@ Monika/
 │       │   │   │   ├── custom_backtest.py
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
+│       │   │   │   ├── missions.py
 │       │   │   │   ├── observability.py
 │       │   │   │   ├── risk.py
 │       │   │   │   ├── settings_vault.py
@@ -4057,6 +4059,7 @@ Monika/
 │   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
 │   │   │   │   ├── test_fase2b_routes.py
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
+│   │   │   │   ├── test_missions_and_custom_profiles_api.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
@@ -4348,4 +4351,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 451 | **Total Tracked Files**: 3866
+**Total Tracked Directories**: 451 | **Total Tracked Files**: 3869

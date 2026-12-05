@@ -34,6 +34,7 @@ from monika.interfaces.dashboard.routes.config_profiles import (
     StrategyToggleRequest,
     _read_text_sync,
     list_strategy_profiles_impl,
+    rollback_strategy_profile_impl,
     select_strategy_profile_impl,
     toggle_strategy_state_impl,
 )
@@ -48,6 +49,7 @@ from monika.interfaces.dashboard.routes.config_redaction import (
 from monika.interfaces.dashboard.schemas import (
     ConfigSettingsResponse,
     ConfigUpdateResponse,
+    StrategyProfileRollbackResponse,
     StrategyProfileSelectResponse,
     StrategyProfilesResponse,
     StrategyToggleResponse,
@@ -332,6 +334,20 @@ async def select_strategy_profile(
     )
 
 
+@router.post("/strategy-profile/rollback", response_model=StrategyProfileRollbackResponse, tags=["Config"])
+@require_role(Role.ADMIN)
+async def rollback_strategy_profile(
+    request: Request,
+    container: ServiceContainer = _CONTAINER_DEP,
+):
+    """Roll back to the previous strategy profile while preserving paper_trading.enabled."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    return await rollback_strategy_profile_impl(
+        _resolve_settings_path(),
+        lambda s: reload_runtime_components(s, container=eff_container),
+    )
+
+
 @router.post("/strategy-toggle", response_model=StrategyToggleResponse, tags=["Config"])
 @require_role(Role.ADMIN)
 async def toggle_strategy_state(
@@ -365,6 +381,7 @@ __all__ = [
     "get_plugin_config_schema",
     "list_strategy_profiles",
     "reload_runtime_components",
+    "rollback_strategy_profile",
     "router",
     "select_strategy_profile",
     "toggle_strategy_state",

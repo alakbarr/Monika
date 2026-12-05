@@ -1545,6 +1545,72 @@ export interface MemorySearchResponse {
   total_matches?: number;
 }
 
+export interface MissionActionResponse {
+  message?: string;
+  mission?: Record<string, unknown> | null;
+  mission_id: string;
+  mission_status: string;
+  status?: string;
+}
+
+export interface MissionApprovalActionRequest {
+  approval_id: string;
+  note?: string | null;
+}
+
+export interface MissionApprovalActionResponse {
+  action_type: string;
+  approval_id: string;
+  approval_status: string;
+  message?: string;
+  mission_id: string;
+  profile_id: string;
+  reloaded?: boolean | null;
+  status?: string;
+  target_mode?: string;
+}
+
+export interface MissionDeliverablesResponse {
+  count?: number;
+  deliverables?: Record<string, unknown>[];
+  mission_id: string;
+  status?: string;
+}
+
+export interface MissionDetailResponse {
+  deliverables?: Record<string, unknown>[];
+  mission?: Record<string, unknown>;
+  pareto_frontier?: Record<string, unknown>[];
+  pending_approvals?: Record<string, unknown>[];
+  remaining_holdout_audits?: number;
+  status?: string;
+  waves?: Record<string, unknown>[];
+}
+
+export interface MissionExtendRequest {
+  extra_hours?: number;
+  extra_paid_cost_usd?: number;
+  extra_waves?: number;
+}
+
+export interface MissionListResponse {
+  count?: number;
+  missions?: Record<string, unknown>[];
+  status?: string;
+}
+
+export interface MissionSteerRequest {
+  instruction: string;
+}
+
+export interface MissionSteerResponse {
+  event_id: number;
+  instruction: string;
+  message?: string;
+  mission_id: string;
+  status?: string;
+}
+
 export interface ModelCatalogEntryItem {
   api_key_env?: string | null;
   base_url?: string | null;
@@ -2200,6 +2266,15 @@ export interface StrategyAiDraftResponse {
   visual_rules?: Record<string, unknown> | null;
 }
 
+export interface StrategyProfileRollbackResponse {
+  message?: string;
+  paper_trading_enabled?: boolean;
+  previous_profile?: string | null;
+  reloaded?: boolean;
+  rolled_back_to: string;
+  status?: string;
+}
+
 export interface StrategyProfileSelectRequest {
   clear_max_risk_usd_cap?: boolean;
   decision_mode?: string | null;
@@ -2223,26 +2298,31 @@ export interface StrategyProfileSpec {
   aliases?: string[];
   asset_universe?: string[];
   auto_execute_min_confluence?: number | null;
+  custom_strategy_ids?: string[];
   decision_mode: string;
   description: string;
   expected_cagr_pct: string;
   expected_max_dd_pct: string;
   expected_trades_per_year: string;
   expected_win_rate_pct: string;
+  is_custom?: boolean;
   label: string;
   profile_id: string;
   risk?: Record<string, unknown>;
   short_name: string;
+  statistical_certification?: Record<string, unknown> | null;
   strategies?: Record<string, unknown>;
 }
 
 export interface StrategyProfilesResponse {
   active_profile: string;
   ai_engine?: string;
+  custom_strategy_ids?: string[];
   decision_mode: string;
   max_portfolio_heat_pct?: number;
   max_risk_amount_usd?: number | null;
   paper_trading_enabled?: boolean;
+  previous_strategy_profile?: string | null;
   profiles?: StrategyProfileSpec[];
   risk_percent_per_trade?: number;
   status?: string;
@@ -2989,6 +3069,9 @@ export interface ApiOperations {
     request: StrategyProfileSelectRequest;
     response: StrategyProfileSelectResponse;
   };
+  'POST /api/v1/config/strategy-profile/rollback': {
+    response: StrategyProfileRollbackResponse;
+  };
   'GET /api/v1/config/strategy-profiles': {
     response: StrategyProfilesResponse;
   };
@@ -3296,6 +3379,71 @@ export interface ApiOperations {
   };
   'GET /api/v1/metrics': {
     response: string;
+  };
+  'GET /api/v1/missions': {
+    query?: {
+      limit?: number;
+      status?: string | null;
+    };
+    response: MissionListResponse;
+  };
+  'GET /api/v1/missions/{mission_id}': {
+    params: {
+      mission_id: string;
+    };
+    response: MissionDetailResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/approve-profile': {
+    params: {
+      mission_id: string;
+    };
+    request: MissionApprovalActionRequest;
+    response: MissionApprovalActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/cancel': {
+    params: {
+      mission_id: string;
+    };
+    response: MissionActionResponse;
+  };
+  'GET /api/v1/missions/{mission_id}/deliverables': {
+    params: {
+      mission_id: string;
+    };
+    response: MissionDeliverablesResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/extend': {
+    params: {
+      mission_id: string;
+    };
+    request: MissionExtendRequest;
+    response: MissionActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/pause': {
+    params: {
+      mission_id: string;
+    };
+    response: MissionActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/reject-profile': {
+    params: {
+      mission_id: string;
+    };
+    request: MissionApprovalActionRequest;
+    response: MissionApprovalActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/resume': {
+    params: {
+      mission_id: string;
+    };
+    response: MissionActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/steer': {
+    params: {
+      mission_id: string;
+    };
+    request: MissionSteerRequest;
+    response: MissionSteerResponse;
   };
   'GET /api/v1/news/classified': {
     query?: {
@@ -4078,6 +4226,10 @@ export interface ApiEndpoints {
     summary: 'Select Strategy Profile';
     response: StrategyProfileSelectResponse;
   };
+  'POST /api/v1/config/strategy-profile/rollback': {
+    summary: 'Rollback Strategy Profile';
+    response: StrategyProfileRollbackResponse;
+  };
   'GET /api/v1/config/strategy-profiles': {
     summary: 'List Strategy Profiles';
     response: StrategyProfilesResponse;
@@ -4309,6 +4461,46 @@ export interface ApiEndpoints {
   'GET /api/v1/metrics': {
     summary: 'Get Metrics';
     response: string;
+  };
+  'GET /api/v1/missions': {
+    summary: 'List Missions';
+    response: MissionListResponse;
+  };
+  'GET /api/v1/missions/{mission_id}': {
+    summary: 'Get Mission Detail';
+    response: MissionDetailResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/approve-profile': {
+    summary: 'Approve Mission Profile';
+    response: MissionApprovalActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/cancel': {
+    summary: 'Cancel Mission';
+    response: MissionActionResponse;
+  };
+  'GET /api/v1/missions/{mission_id}/deliverables': {
+    summary: 'List Mission Deliverables';
+    response: MissionDeliverablesResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/extend': {
+    summary: 'Extend Mission';
+    response: MissionActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/pause': {
+    summary: 'Pause Mission';
+    response: MissionActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/reject-profile': {
+    summary: 'Reject Mission Profile';
+    response: MissionApprovalActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/resume': {
+    summary: 'Resume Mission';
+    response: MissionActionResponse;
+  };
+  'POST /api/v1/missions/{mission_id}/steer': {
+    summary: 'Steer Mission';
+    response: MissionSteerResponse;
   };
   'GET /api/v1/news/classified': {
     summary: 'Get Classified News';

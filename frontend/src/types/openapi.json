@@ -9452,6 +9452,312 @@
         "title": "MemorySearchResponse",
         "type": "object"
       },
+      "MissionActionResponse": {
+        "properties": {
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "mission": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mission"
+          },
+          "mission_id": {
+            "title": "Mission Id",
+            "type": "string"
+          },
+          "mission_status": {
+            "title": "Mission Status",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mission_id",
+          "mission_status"
+        ],
+        "title": "MissionActionResponse",
+        "type": "object"
+      },
+      "MissionApprovalActionRequest": {
+        "properties": {
+          "approval_id": {
+            "minLength": 1,
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "approval_id"
+        ],
+        "title": "MissionApprovalActionRequest",
+        "type": "object"
+      },
+      "MissionApprovalActionResponse": {
+        "properties": {
+          "action_type": {
+            "title": "Action Type",
+            "type": "string"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "approval_status": {
+            "title": "Approval Status",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "mission_id": {
+            "title": "Mission Id",
+            "type": "string"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "reloaded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reloaded"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "target_mode": {
+            "default": "PAPER",
+            "title": "Target Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mission_id",
+          "approval_id",
+          "action_type",
+          "profile_id",
+          "approval_status"
+        ],
+        "title": "MissionApprovalActionResponse",
+        "type": "object"
+      },
+      "MissionDeliverablesResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "deliverables": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Deliverables",
+            "type": "array"
+          },
+          "mission_id": {
+            "title": "Mission Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mission_id"
+        ],
+        "title": "MissionDeliverablesResponse",
+        "type": "object"
+      },
+      "MissionDetailResponse": {
+        "properties": {
+          "deliverables": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Deliverables",
+            "type": "array"
+          },
+          "mission": {
+            "additionalProperties": true,
+            "title": "Mission",
+            "type": "object"
+          },
+          "pareto_frontier": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pareto Frontier",
+            "type": "array"
+          },
+          "pending_approvals": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pending Approvals",
+            "type": "array"
+          },
+          "remaining_holdout_audits": {
+            "default": 0,
+            "title": "Remaining Holdout Audits",
+            "type": "integer"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "waves": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Waves",
+            "type": "array"
+          }
+        },
+        "title": "MissionDetailResponse",
+        "type": "object"
+      },
+      "MissionExtendRequest": {
+        "properties": {
+          "extra_hours": {
+            "default": 2.0,
+            "maximum": 48.0,
+            "minimum": 0.0,
+            "title": "Extra Hours",
+            "type": "number"
+          },
+          "extra_paid_cost_usd": {
+            "default": 5.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Extra Paid Cost Usd",
+            "type": "number"
+          },
+          "extra_waves": {
+            "default": 12,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Extra Waves",
+            "type": "integer"
+          }
+        },
+        "title": "MissionExtendRequest",
+        "type": "object"
+      },
+      "MissionListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "missions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Missions",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "MissionListResponse",
+        "type": "object"
+      },
+      "MissionSteerRequest": {
+        "properties": {
+          "instruction": {
+            "description": "Mid-mission steering directive",
+            "title": "Instruction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction"
+        ],
+        "title": "MissionSteerRequest",
+        "type": "object"
+      },
+      "MissionSteerResponse": {
+        "properties": {
+          "event_id": {
+            "title": "Event Id",
+            "type": "integer"
+          },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "mission_id": {
+            "title": "Mission Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mission_id",
+          "event_id",
+          "instruction"
+        ],
+        "title": "MissionSteerResponse",
+        "type": "object"
+      },
       "ModelCatalogEntryItem": {
         "properties": {
           "api_key_env": {
@@ -13464,6 +13770,50 @@
         "title": "StrategyAiDraftResponse",
         "type": "object"
       },
+      "StrategyProfileRollbackResponse": {
+        "properties": {
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "paper_trading_enabled": {
+            "default": true,
+            "title": "Paper Trading Enabled",
+            "type": "boolean"
+          },
+          "previous_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Profile"
+          },
+          "reloaded": {
+            "default": false,
+            "title": "Reloaded",
+            "type": "boolean"
+          },
+          "rolled_back_to": {
+            "title": "Rolled Back To",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rolled_back_to"
+        ],
+        "title": "StrategyProfileRollbackResponse",
+        "type": "object"
+      },
       "StrategyProfileSelectRequest": {
         "properties": {
           "clear_max_risk_usd_cap": {
@@ -13598,6 +13948,13 @@
             ],
             "title": "Auto Execute Min Confluence"
           },
+          "custom_strategy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Custom Strategy Ids",
+            "type": "array"
+          },
           "decision_mode": {
             "title": "Decision Mode",
             "type": "string"
@@ -13622,6 +13979,11 @@
             "title": "Expected Win Rate Pct",
             "type": "string"
           },
+          "is_custom": {
+            "default": false,
+            "title": "Is Custom",
+            "type": "boolean"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -13638,6 +14000,18 @@
           "short_name": {
             "title": "Short Name",
             "type": "string"
+          },
+          "statistical_certification": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statistical Certification"
           },
           "strategies": {
             "additionalProperties": true,
@@ -13670,6 +14044,13 @@
             "title": "Ai Engine",
             "type": "string"
           },
+          "custom_strategy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Custom Strategy Ids",
+            "type": "array"
+          },
           "decision_mode": {
             "title": "Decision Mode",
             "type": "string"
@@ -13694,6 +14075,17 @@
             "default": true,
             "title": "Paper Trading Enabled",
             "type": "boolean"
+          },
+          "previous_strategy_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Strategy Profile"
           },
           "profiles": {
             "items": {
@@ -18996,6 +19388,29 @@
         ]
       }
     },
+    "/api/v1/config/strategy-profile/rollback": {
+      "post": {
+        "description": "Roll back to the previous strategy profile while preserving paper_trading.enabled.",
+        "operationId": "rollback_strategy_profile_api_v1_config_strategy_profile_rollback_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyProfileRollbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Rollback Strategy Profile",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
     "/api/v1/config/strategy-profiles": {
       "get": {
         "description": "List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.",
@@ -21437,6 +21852,493 @@
         "tags": [
           "System",
           "Observability"
+        ]
+      }
+    },
+    "/api/v1/missions": {
+      "get": {
+        "description": "List durable autonomous missions with optional status filter.",
+        "operationId": "list_missions_api_v1_missions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Missions",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}": {
+      "get": {
+        "description": "Return full mission telemetry, waves, Pareto frontier, pending approvals, and deliverables.",
+        "operationId": "get_mission_detail_api_v1_missions__mission_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mission Detail",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/approve-profile": {
+      "post": {
+        "description": "Approve a pending HITL profile activation or rollback request.",
+        "operationId": "approve_mission_profile_api_v1_missions__mission_id__approve_profile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissionApprovalActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionApprovalActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Mission Profile",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/cancel": {
+      "post": {
+        "description": "Cancel an autonomous mission and its active runner task.",
+        "operationId": "cancel_mission_api_v1_missions__mission_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Mission",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/deliverables": {
+      "get": {
+        "description": "List sanitized deliverable paths and metadata for a mission.",
+        "operationId": "list_mission_deliverables_api_v1_missions__mission_id__deliverables_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionDeliverablesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mission Deliverables",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/extend": {
+      "post": {
+        "description": "Extend mission wave, wall-clock, and paid cost budget ceilings.",
+        "operationId": "extend_mission_api_v1_missions__mission_id__extend_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissionExtendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extend Mission",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/pause": {
+      "post": {
+        "description": "Pause a running or queued autonomous mission.",
+        "operationId": "pause_mission_api_v1_missions__mission_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Mission",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/reject-profile": {
+      "post": {
+        "description": "Reject a pending HITL profile activation or rollback request.",
+        "operationId": "reject_mission_profile_api_v1_missions__mission_id__reject_profile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissionApprovalActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionApprovalActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Mission Profile",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/resume": {
+      "post": {
+        "description": "Resume a paused autonomous mission.",
+        "operationId": "resume_mission_api_v1_missions__mission_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Mission",
+        "tags": [
+          "Missions"
+        ]
+      }
+    },
+    "/api/v1/missions/{mission_id}/steer": {
+      "post": {
+        "description": "Inject an operator steering instruction into an active mission.",
+        "operationId": "steer_mission_api_v1_missions__mission_id__steer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissionSteerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionSteerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Steer Mission",
+        "tags": [
+          "Missions"
         ]
       }
     },

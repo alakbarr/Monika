@@ -37,6 +37,7 @@ from monika.interfaces.dashboard.routes.intelligence import intelligence_router
 from monika.interfaces.dashboard.routes.mcp_clients import mcp_clients_router
 from monika.interfaces.dashboard.routes.mcp_server import mcp_router
 from monika.interfaces.dashboard.routes.memory import memory_router
+from monika.interfaces.dashboard.routes.missions import missions_router
 from monika.interfaces.dashboard.routes.observability import (
     _build_graph_state_for_cycle,
     observability_router,
@@ -63,6 +64,7 @@ all_routers = [
     backtest_router,
     custom_backtest_router,
     memory_router,
+    missions_router,
     intelligence_router,
     plugins_router,
     benchmark_router,
@@ -87,6 +89,7 @@ __all__ = [
     "backtest_router",
     "custom_backtest_router",
     "memory_router",
+    "missions_router",
     "intelligence_router",
     "plugins_router",
     "benchmark_router",

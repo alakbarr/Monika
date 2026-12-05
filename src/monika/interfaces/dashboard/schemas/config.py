@@ -47,17 +47,22 @@ class StrategyProfileSpec(BaseSchema):
     strategies: Dict[str, Any] = Field(default_factory=dict)
     aliases: List[str] = Field(default_factory=list)
     auto_execute_min_confluence: Optional[float] = None
+    is_custom: bool = False
+    custom_strategy_ids: List[str] = Field(default_factory=list)
+    statistical_certification: Optional[Dict[str, Any]] = None
 
 
 class StrategyProfilesResponse(BaseSchema):
     status: str = "success"
     active_profile: str
+    previous_strategy_profile: Optional[str] = None
     decision_mode: str
     ai_engine: str = "classic_confluence"
     paper_trading_enabled: bool = True
     risk_percent_per_trade: float = 1.25
     max_risk_amount_usd: Optional[float] = None
     max_portfolio_heat_pct: float = 20.0
+    custom_strategy_ids: List[str] = Field(default_factory=list)
     strategies: Dict[str, Any] = Field(default_factory=dict)
     profiles: List[StrategyProfileSpec] = Field(default_factory=list)
 
@@ -67,6 +72,15 @@ class StrategyProfileSelectResponse(BaseSchema):
     strategy_profile: str
     decision_mode: str
     ai_engine: str = "classic_confluence"
+    paper_trading_enabled: bool = True
+    reloaded: bool = False
+    message: str = ""
+
+
+class StrategyProfileRollbackResponse(BaseSchema):
+    status: str = "success"
+    rolled_back_to: str
+    previous_profile: Optional[str] = None
     paper_trading_enabled: bool = True
     reloaded: bool = False
     message: str = ""

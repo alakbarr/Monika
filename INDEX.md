@@ -20313,6 +20313,7 @@
   - `async update_config_settings(payload: ConfigUpdateRequest, request: Request, container: ServiceContainer)`: Validate payload, enforce FR-5.3 Paper Graduation Gate, rotate backups, write settings.yaml, and reload.
   - `async list_strategy_profiles(request: Request, container: ServiceContainer)`: List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.
   - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request, container: ServiceContainer)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
+  - `async rollback_strategy_profile(request: Request, container: ServiceContainer)`: Roll back to the previous strategy profile while preserving paper_trading.enabled.
   - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request, container: ServiceContainer)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
 
 #### `config_budget.py`
@@ -20340,6 +20341,7 @@
   - `async list_strategy_profiles_impl(settings_path: str) -> Dict[str, Any]`
   - `async select_strategy_profile_impl(payload: StrategyProfileSelectRequest, settings_path: str, reload_fn: Callable[[Dict[str, Any]], bool]) -> Any`
   - `async toggle_strategy_state_impl(payload: StrategyToggleRequest, settings_path: Path, reload_fn: Callable[[Dict[str, Any]], bool]) -> Any`
+  - `async rollback_strategy_profile_impl(settings_path: str, reload_fn: Callable[[Dict[str, Any]], bool]) -> Any`
 
 #### `config_redaction.py` - *Secret & Credential Redaction Helpers for Dashboard Config Routes.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_redaction.py`](src/monika/interfaces/dashboard/routes/config_redaction.py)
@@ -20444,6 +20446,20 @@
   - `async upsert_agent_memory(agent_id: str, payload: AgentMemoryUpsertRequest, request: Request)`: Create or upsert an isolated memory entry for a specific agent (scans PromptInjectionScanner).
   - `async update_agent_memory(agent_id: str, memory_id: int, payload: AgentMemoryUpdateRequest, ...)`: Update an existing isolated memory entry for a specific agent.
   - `async delete_agent_memory(agent_id: str, memory_id: int, request: Request)`: Delete an isolated memory entry belonging to a specific agent.
+
+#### `missions.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/missions.py`](src/monika/interfaces/dashboard/routes/missions.py)
+- **Top-Level Functions**:
+  - `async list_missions(request: Request, status: Optional[str], limit: int, ...) -> Any`: List durable autonomous missions with optional status filter.
+  - `async get_mission_detail(mission_id: str, request: Request, container: ServiceContainer) -> Any`: Return full mission telemetry, waves, Pareto frontier, pending approvals, and deliverables.
+  - `async steer_mission(mission_id: str, payload: MissionSteerRequest, request: Request, ...) -> Any`: Inject an operator steering instruction into an active mission.
+  - `async pause_mission(mission_id: str, request: Request, container: ServiceContainer) -> Any`: Pause a running or queued autonomous mission.
+  - `async resume_mission(mission_id: str, request: Request, container: ServiceContainer) -> Any`: Resume a paused autonomous mission.
+  - `async extend_mission(mission_id: str, payload: MissionExtendRequest, request: Request, ...) -> Any`: Extend mission wave, wall-clock, and paid cost budget ceilings.
+  - `async cancel_mission(mission_id: str, request: Request, container: ServiceContainer) -> Any`: Cancel an autonomous mission and its active runner task.
+  - `async approve_mission_profile(mission_id: str, payload: MissionApprovalActionRequest, request: Request, ...) -> Any`: Approve a pending HITL profile activation or rollback request.
+  - `async reject_mission_profile(mission_id: str, payload: MissionApprovalActionRequest, request: Request, ...) -> Any`: Reject a pending HITL profile activation or rollback request.
+  - `async list_mission_deliverables(mission_id: str, request: Request, container: ServiceContainer) -> Any`: List sanitized deliverable paths and metadata for a mission.
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/observability.py`](src/monika/interfaces/dashboard/routes/observability.py)
@@ -20720,6 +20736,7 @@
   - `class StrategyProfileSpec(BaseSchema)`
   - `class StrategyProfilesResponse(BaseSchema)`
   - `class StrategyProfileSelectResponse(BaseSchema)`
+  - `class StrategyProfileRollbackResponse(BaseSchema)`
   - `class StrategyToggleResponse(BaseSchema)`
   - `class PluginItem(BaseSchema)`
   - `class PluginsResponse(BaseSchema)`
@@ -20821,6 +20838,19 @@
   - `class CoreMemoryDocument(BaseSchema)`
   - `class MarketChronicleLayerItem(BaseSchema)`
   - `class CoreMemoryLayersResponse(BaseSchema)`
+
+#### `missions.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/missions.py`](src/monika/interfaces/dashboard/schemas/missions.py)
+- **Classes**:
+  - `class MissionSteerRequest(BaseSchema)`
+  - `class MissionExtendRequest(BaseSchema)`
+  - `class MissionApprovalActionRequest(BaseSchema)`
+  - `class MissionListResponse(BaseSchema)`
+  - `class MissionDetailResponse(BaseSchema)`
+  - `class MissionActionResponse(BaseSchema)`
+  - `class MissionSteerResponse(BaseSchema)`
+  - `class MissionApprovalActionResponse(BaseSchema)`
+  - `class MissionDeliverablesResponse(BaseSchema)`
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/observability.py`](src/monika/interfaces/dashboard/schemas/observability.py)

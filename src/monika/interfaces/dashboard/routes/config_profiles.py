@@ -88,6 +88,7 @@ async def list_strategy_profiles_impl(
     *,
     container: Optional[ServiceContainer] = None,
 ) -> Dict[str, Any]:
+    from monika.core.config.custom_strategy_profiles import load_custom_profiles
     from monika.core.config.settings import load_settings
     from monika.core.config.strategy_profiles import StrategyProfileService
 
@@ -103,23 +104,20 @@ async def list_strategy_profiles_impl(
 
     trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
     risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
-    strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
+    edge_cfg = trading_cfg.get("edge_strategy", {}) if isinstance(trading_cfg, dict) else {}
+    strats_cfg = edge_cfg.get("strategies", {}) if isinstance(edge_cfg, dict) else {}
+    custom_sids_cfg = list(edge_cfg.get("custom_strategy_ids") or []) if isinstance(edge_cfg, dict) else []
     pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
         settings.get("paper_trading") if isinstance(settings, dict) else {}
     )
     is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+    custom_map = load_custom_profiles()
 
-    return {
-        "status": "success",
-        "active_profile": trading_cfg.get("strategy_profile", "ai_only"),
-        "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
-        "ai_engine": trading_cfg.get("ai_engine", "classic_confluence"),
-        "paper_trading_enabled": is_paper,
-        "risk_percent_per_trade": risk_cfg.get("risk_percent_per_trade", 1.25),
-        "max_risk_amount_usd": risk_cfg.get("max_risk_amount_usd"),
-        "max_portfolio_heat_pct": risk_cfg.get("max_portfolio_heat_pct", 20.0),
-        "strategies": strats_cfg if isinstance(strats_cfg, dict) else {},
-        "profiles": [
+    profile_items = []
+    for p in StrategyProfileService.list_profiles():
+        is_custom = bool(getattr(p, "is_custom", False))
+        custom_spec = custom_map.get(p.profile_id) if is_custom else None
+        profile_items.append(
             {
                 "profile_id": p.profile_id,
                 "label": p.label,
@@ -136,9 +134,27 @@ async def list_strategy_profiles_impl(
                 "strategies": p.strategies,
                 "aliases": list(p.aliases),
                 "auto_execute_min_confluence": p.auto_execute_min_confluence,
+                "is_custom": is_custom,
+                "custom_strategy_ids": list(getattr(p, "custom_strategy_ids", ()) or ()),
+                "statistical_certification": (
+                    custom_spec.statistical_certification.model_dump(mode="json") if custom_spec is not None else None
+                ),
             }
-            for p in StrategyProfileService.list_profiles()
-        ],
+        )
+
+    return {
+        "status": "success",
+        "active_profile": trading_cfg.get("strategy_profile", "ai_only"),
+        "previous_strategy_profile": trading_cfg.get("previous_strategy_profile"),
+        "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
+        "ai_engine": trading_cfg.get("ai_engine", "classic_confluence"),
+        "paper_trading_enabled": is_paper,
+        "risk_percent_per_trade": risk_cfg.get("risk_percent_per_trade", 1.25),
+        "max_risk_amount_usd": risk_cfg.get("max_risk_amount_usd"),
+        "max_portfolio_heat_pct": risk_cfg.get("max_portfolio_heat_pct", 20.0),
+        "custom_strategy_ids": custom_sids_cfg,
+        "strategies": strats_cfg if isinstance(strats_cfg, dict) else {},
+        "profiles": profile_items,
     }
 
 
@@ -265,4 +281,58 @@ async def toggle_strategy_state_impl(
         "enabled": bool(payload.enabled),
         "reloaded": reloaded,
         "message": f"Strategy '{sid}' {'enabled' if payload.enabled else 'disabled'}.",
+    }
+
+
+async def rollback_strategy_profile_impl(
+    settings_path: str,
+    reload_fn: Callable[[Dict[str, Any]], bool],
+) -> Any:
+    from monika.application.services.dashboard_query_service import DashboardQueryService
+    from monika.core.config.settings import load_settings
+    from monika.core.config.strategy_profiles import StrategyProfileService
+
+    def _rollback_and_load_sync() -> tuple[str, Dict[str, Any]]:
+        prev_pid, written = StrategyProfileService.rollback_previous_profile(
+            target_path=Path(settings_path),
+            publish_reload=True,
+        )
+        return prev_pid, load_settings(str(written))
+
+    try:
+        async with _SETTINGS_FILE_LOCK:
+            prev_pid, updated_settings = await asyncio.to_thread(_rollback_and_load_sync)
+    except Exception as e:
+        return JSONResponse(status_code=422, content={"status": "error", "message": f"Rollback failed: {e}"})
+
+    reloaded = reload_fn(updated_settings)
+    trading_cfg = updated_settings.get("trading", {}) if isinstance(updated_settings, dict) else {}
+    previous_profile = trading_cfg.get("previous_strategy_profile") if isinstance(trading_cfg, dict) else None
+    pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
+        updated_settings.get("paper_trading") if isinstance(updated_settings, dict) else {}
+    )
+    is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+
+    await DashboardQueryService.record_activity(
+        category="system",
+        description=f"Strategy profile rolled back to {prev_pid}",
+        actor="dashboard_admin",
+    )
+    await broadcast_live_event(
+        "config_updated",
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "strategy_profile": prev_pid,
+            "previous_profile": previous_profile,
+            "reloaded": reloaded,
+            "rollback": True,
+        },
+    )
+    return {
+        "status": "success",
+        "rolled_back_to": prev_pid,
+        "previous_profile": previous_profile,
+        "paper_trading_enabled": is_paper,
+        "reloaded": reloaded,
+        "message": f"Rolled back strategy profile to '{prev_pid}'.",
     }
