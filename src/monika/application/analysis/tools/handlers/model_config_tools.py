@@ -20,7 +20,8 @@ from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.application.bootstrap import ensure_infra_ports_registered
 from monika.application.services.config_management_service import ConfigManagementService
-from monika.core.config.atomic_writer import AtomicConfigWriter
+import monika.core.config.atomic_writer as _atomic_writer_mod
+from monika.core.config.atomic_writer import AtomicConfigWriter as AtomicConfigWriter
 from monika.core.config.key_validator import canonicalize_config_key, validate_merged_config_update
 from monika.core.config.model_role_compatibility import (
     resolve_effective_thinking,
@@ -213,7 +214,9 @@ async def handle_switch_agent_model(
             "conflicts": role_conflicts,
         }
 
-    await asyncio.to_thread(AtomicConfigWriter.write, settings_path, base_settings, create_backup=True)
+    await asyncio.to_thread(
+        _atomic_writer_mod.AtomicConfigWriter.write, settings_path, base_settings, create_backup=True
+    )
     updated_settings = await asyncio.to_thread(load_settings, str(settings_path))
 
     if executor is not None:
@@ -344,7 +347,8 @@ async def execute_validated_config_update(
 
     try:
         writer_path = getattr(executor, "settings_path", None) if executor is not None else None
-        writer = AtomicConfigWriter(str(writer_path)) if writer_path else AtomicConfigWriter()
+        writer_cls = _atomic_writer_mod.AtomicConfigWriter
+        writer = writer_cls(str(writer_path)) if writer_path else writer_cls()
         success = writer.update_setting(canonical_key, val)
         if not success:
             return {"status": "FAILED", "error": "AtomicConfigWriter failed to update setting."}
