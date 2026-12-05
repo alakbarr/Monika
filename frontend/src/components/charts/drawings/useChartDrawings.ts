@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../../lib/api';
+import { UI_REFRESH_DRAWINGS_EVENT } from '../../../store/uiBridgeCommands';
 import { normalizeDrawingItem, requiredPointsForTool } from './geometry';
 import { ChartDrawingsPrimitive } from './DrawingPrimitive';
 import type { ChartDrawingPoint, DrawingToolId, NormalizedChartDrawing } from './types';
@@ -37,30 +38,36 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   useEffect(() => {
     let active = true;
-    const sym = (symbol || '').trim().toUpperCase();
-    setDraftPoints([]);
-    setSelectedDrawingId(null);
-    setDrawingError(null);
-    if (!sym) {
-      setDrawings([]);
-      return;
-    }
-    api
-      .marketDrawings(sym)
-      .then((res) => {
-        if (!active) return;
-        const parsed = (res.items ?? [])
-          .map(normalizeDrawingItem)
-          .filter((d): d is NormalizedChartDrawing => d !== null);
-        setDrawings(parsed);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setDrawingError(err instanceof Error ? err.message : 'Unable to load chart drawings.');
+    const loadDrawings = () => {
+      const sym = (symbol || '').trim().toUpperCase();
+      setDraftPoints([]);
+      setSelectedDrawingId(null);
+      setDrawingError(null);
+      if (!sym) {
         setDrawings([]);
-      });
+        return;
+      }
+      api
+        .marketDrawings(sym)
+        .then((res) => {
+          if (!active) return;
+          const parsed = (res.items ?? [])
+            .map(normalizeDrawingItem)
+            .filter((d): d is NormalizedChartDrawing => d !== null);
+          setDrawings(parsed);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setDrawingError(err instanceof Error ? err.message : 'Unable to load chart drawings.');
+          setDrawings([]);
+        });
+    };
+    loadDrawings();
+    const handleRefreshEvent = () => loadDrawings();
+    window.addEventListener(UI_REFRESH_DRAWINGS_EVENT, handleRefreshEvent);
     return () => {
       active = false;
+      window.removeEventListener(UI_REFRESH_DRAWINGS_EVENT, handleRefreshEvent);
     };
   }, [symbol]);
 

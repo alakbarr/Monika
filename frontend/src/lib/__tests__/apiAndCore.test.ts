@@ -304,8 +304,11 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await api.clearTwitterQuarantine();
     await api.clearTwitterQuarantine('acct1');
     await api.testCookieSession('tv_session.json');
+    await api.getUiPreferences();
+    await api.updateUiPreferences({ theme: 'dark', active_tab: 'trading_terminal' });
 
     const calledUrls = fetchMock.mock.calls.map((c) => c[0]);
+    expect(calledUrls).toContain('/api/v1/config/ui-preferences');
     expect(calledUrls).toContain('/api/v1/observability/graph-state');
     expect(calledUrls).toContain('/api/v1/observability/graph-state?cycle_id=cyc-2&symbol=EURUSD');
     expect(calledUrls).toContain(

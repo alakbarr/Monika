@@ -378,6 +378,7 @@ Monika/
 │       │   │   │   │   ├── code_search_tool.py
 │       │   │   │   │   ├── computer_use_tool.py
 │       │   │   │   │   ├── cron_tool.py
+│       │   │   │   │   ├── custom_indicator_tool.py
 │       │   │   │   │   ├── delegate_tool.py
 │       │   │   │   │   ├── deliverables_tool.py
 │       │   │   │   │   ├── doc_index_tool.py
@@ -386,6 +387,7 @@ Monika/
 │       │   │   │   │   ├── lsp_tool.py
 │       │   │   │   │   ├── macro_handlers.py
 │       │   │   │   │   ├── memory_tool.py
+│       │   │   │   │   ├── monika_api_tool.py
 │       │   │   │   │   ├── multimodal_tools.py
 │       │   │   │   │   ├── plan_mode_tools.py
 │       │   │   │   │   ├── position_handlers.py
@@ -1133,6 +1135,7 @@ Monika/
 │       │   ├── security/
 │       │   │   ├── __init__.py
 │       │   │   ├── _tool_safety_predicates.py
+│       │   │   ├── api_route_policy.py
 │       │   │   ├── credential_vault.py
 │       │   │   ├── env_sanitizer.py
 │       │   │   ├── estop.py
@@ -1590,6 +1593,7 @@ Monika/
 │       │   │   ├── memory_store_port.py
 │       │   │   ├── mission_store_port.py
 │       │   │   ├── model_provider_port.py
+│       │   │   ├── monika_api_port.py
 │       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
 │       │   │   ├── orchestrator_store_port.py
@@ -2302,6 +2306,7 @@ Monika/
 │       │   │   │   └── trading.py
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
+│       │   │   ├── api_gateway_adapter.py
 │       │   │   ├── middleware.py
 │       │   │   └── rbac.py
 │       │   ├── gateway/
@@ -2699,6 +2704,7 @@ Monika/
 │   │   ├── test_hierarchical_risk_parity.py
 │   │   ├── test_langgraph_backtest_parity.py
 │   │   ├── test_layer_contracts.py
+│   │   ├── test_p2c_monika_api_route_contract.py
 │   │   ├── test_provider_resilience_contracts.py
 │   │   ├── test_regime_and_factor_parity.py
 │   │   ├── test_risk_contract_sync.py
@@ -3244,6 +3250,7 @@ Monika/
 │   │   │   │   │   ├── test_mission_lab_and_mt5_toolkit.py
 │   │   │   │   │   ├── test_news_tools.py
 │   │   │   │   │   ├── test_p2b_runtime_introspection_and_docs.py
+│   │   │   │   │   ├── test_p2c_monika_api_and_ptc.py
 │   │   │   │   │   ├── test_progressive_tools.py
 │   │   │   │   │   ├── test_provider_and_tools_verification.py
 │   │   │   │   │   ├── test_ptc_and_sandboxes.py
@@ -4371,4 +4378,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3888
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3895

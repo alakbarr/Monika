@@ -15982,6 +15982,175 @@
         "title": "TwitterSessionHealth",
         "type": "object"
       },
+      "UiPreferencesPayload": {
+        "properties": {
+          "active_tab": {
+            "default": "chat",
+            "title": "Active Tab",
+            "type": "string"
+          },
+          "chart_timeframe": {
+            "default": "H4",
+            "enum": [
+              "M1",
+              "M5",
+              "M15",
+              "M30",
+              "H1",
+              "H4",
+              "D1",
+              "W1",
+              "MN1"
+            ],
+            "title": "Chart Timeframe",
+            "type": "string"
+          },
+          "indicators": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Indicators",
+            "type": "array"
+          },
+          "selected_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Symbol"
+          },
+          "theme": {
+            "default": "light",
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "title": "Theme",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "UiPreferencesPayload",
+        "type": "object"
+      },
+      "UiPreferencesResponse": {
+        "properties": {
+          "preferences": {
+            "$ref": "#/components/schemas/UiPreferencesPayload"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "ws_dispatched": {
+            "default": 0,
+            "title": "Ws Dispatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "preferences"
+        ],
+        "title": "UiPreferencesResponse",
+        "type": "object"
+      },
+      "UiPreferencesUpdateRequest": {
+        "properties": {
+          "active_tab": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Tab"
+          },
+          "chart_timeframe": {
+            "anyOf": [
+              {
+                "enum": [
+                  "M1",
+                  "M5",
+                  "M15",
+                  "M30",
+                  "H1",
+                  "H4",
+                  "D1",
+                  "W1",
+                  "MN1"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Timeframe"
+          },
+          "indicators": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indicators"
+          },
+          "selected_symbol": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Symbol"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "light",
+                  "dark"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          }
+        },
+        "title": "UiPreferencesUpdateRequest",
+        "type": "object"
+      },
       "UnifiedSignalItem": {
         "properties": {
           "arbitration_reason": {
@@ -19532,6 +19701,70 @@
           }
         },
         "summary": "Patch Task Role Config",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
+    "/api/v1/config/ui-preferences": {
+      "get": {
+        "description": "Return persisted dashboard UI preferences (theme, active tab, chart view, indicators).",
+        "operationId": "get_ui_preferences_api_v1_config_ui_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreferencesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Ui Preferences",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      },
+      "put": {
+        "description": "Persist dashboard UI preferences atomically and broadcast real-time sync to active browser WS.",
+        "operationId": "update_ui_preferences_api_v1_config_ui_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UiPreferencesUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPreferencesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Ui Preferences",
         "tags": [
           "Config",
           "Config"

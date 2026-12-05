@@ -2636,6 +2636,29 @@ export interface TwitterSessionHealth {
   total_sessions?: number;
 }
 
+export interface UiPreferencesPayload {
+  active_tab?: string;
+  chart_timeframe?: "M1" | "M5" | "M15" | "M30" | "H1" | "H4" | "D1" | "W1" | "MN1";
+  indicators?: string[];
+  selected_symbol?: string | null;
+  theme?: "light" | "dark";
+  updated_at?: string | null;
+}
+
+export interface UiPreferencesResponse {
+  preferences: UiPreferencesPayload;
+  status?: string;
+  ws_dispatched?: number;
+}
+
+export interface UiPreferencesUpdateRequest {
+  active_tab?: string | null;
+  chart_timeframe?: "M1" | "M5" | "M15" | "M30" | "H1" | "H4" | "D1" | "W1" | "MN1" | null;
+  indicators?: string[] | null;
+  selected_symbol?: string | null;
+  theme?: "light" | "dark" | null;
+}
+
 export interface UnifiedSignalItem {
   arbitration_reason?: string | null;
   confidence?: number | null;
@@ -3086,6 +3109,13 @@ export interface ApiOperations {
     };
     request: TaskRolePatchRequest;
     response: TaskRoleUpdateResponse;
+  };
+  'GET /api/v1/config/ui-preferences': {
+    response: UiPreferencesResponse;
+  };
+  'PUT /api/v1/config/ui-preferences': {
+    request: UiPreferencesUpdateRequest;
+    response: UiPreferencesResponse;
   };
   'GET /api/v1/credentials/env': {
     response: CredentialEnvListResponse;
@@ -4242,6 +4272,14 @@ export interface ApiEndpoints {
   'PATCH /api/v1/config/task-roles/{role}': {
     summary: 'Patch Task Role Config';
     response: TaskRoleUpdateResponse;
+  };
+  'GET /api/v1/config/ui-preferences': {
+    summary: 'Get Ui Preferences';
+    response: UiPreferencesResponse;
+  };
+  'PUT /api/v1/config/ui-preferences': {
+    summary: 'Update Ui Preferences';
+    response: UiPreferencesResponse;
   };
   'GET /api/v1/credentials/env': {
     summary: 'List Env Credentials';

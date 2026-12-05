@@ -106,6 +106,7 @@ from monika.core.config._schemas_trading import (
     MT5Config as MT5Config,
     TradingConfig as TradingConfig,
     UIConfig as UIConfig,
+    UiPreferencesConfig as UiPreferencesConfig,
 )
 from monika.core.config.risk_defaults import (
     DEFAULT_AI_RISK_MULTIPLIER as DEFAULT_AI_RISK_MULTIPLIER,
@@ -136,6 +137,7 @@ class TradingAgentConfig(SubscriptableConfig):
     llm: LLMConfig | None = None
     scheduler: SchedulerConfig | None = None
     ui: UIConfig | None = None
+    ui_preferences: UiPreferencesConfig | None = Field(default_factory=UiPreferencesConfig)
     harness: HarnessConfig | None = None
     evals: EvalsConfig | None = None
     benchmark: BenchmarkConfig | None = None
@@ -228,4 +230,6 @@ class TradingAgentConfig(SubscriptableConfig):
             MemorySupervisorConfig.model_validate(self.memory_supervisor)
         if self.observability:
             ObservabilityConfig.model_validate(self.observability)
+        if self.ui_preferences:
+            UiPreferencesConfig.model_validate(self.ui_preferences)
         return self

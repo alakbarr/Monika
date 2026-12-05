@@ -457,4 +457,37 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('Journey 9: Persists UI preferences via API and hydrates across browser reload', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg: ConsoleMessage) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const adminToken = readLocalAdminToken();
+    await page.goto('/');
+
+    // Persist dark theme + Terminal tab via P2-D PUT /api/v1/config/ui-preferences
+    const putResp = await page.request.put('/api/v1/config/ui-preferences', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: { theme: 'dark', active_tab: 'trading_terminal', chart_timeframe: 'H1' },
+    });
+    expect(putResp.status()).toBe(200);
+
+    try {
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark', { timeout: 10_000 });
+      await expect(page.getByRole('main')).toContainText(/POSITION LEDGER/i, { timeout: 10_000 });
+    } finally {
+      await page.request.put('/api/v1/config/ui-preferences', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        data: { theme: 'light', active_tab: 'chat', chart_timeframe: 'H4' },
+      });
+    }
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -283,15 +283,23 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
         ):
             anchors.extend(["run_strategy_backtest", "list_custom_strategies"])
     if re.search(
-        r"\b(ganti\s+tema|dark\s*mode|light\s*mode|theme|ganti\s+model|ubah\s+risk|risk\s+per\s+trade|update_config)\b",
+        r"\b(ganti\s+tema|ubah\s+tema|dark\s*mode|light\s*mode|theme|buka\s+tab|open\s+tab|navigate\s+tab|ganti\s+model|ubah\s+risk|risk\s+per\s+trade|update_config)\b",
         q_clean,
         re.I,
     ):
-        anchors.extend(["update_config_parameter", "switch_agent_model", "list_operator_commands", "get_system_health"])
+        anchors.extend(
+            [
+                "ui_bridge",
+                "update_config_parameter",
+                "switch_agent_model",
+                "list_operator_commands",
+                "get_system_health",
+            ]
+        )
     if re.search(r"\b(skill|elliott\s+wave|sambungkan\s+skill|buat\s+skill)\b", q_clean, re.I):
         anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage"])
     if re.search(r"\b(screenshot\s+chart|drawing|indikator\s+di\s+chart|review\s+chart|chart_vision)\b", q_clean, re.I):
-        anchors.extend(["chart_vision_analyze", "capture_mt5_chart_screenshot", "get_mt5_chart_objects"])
+        anchors.extend(["ui_bridge", "chart_vision_analyze", "capture_mt5_chart_screenshot", "get_mt5_chart_objects"])
     if ChatToolPolicy.QUOTE_PRICE_PATTERNS.search(q_clean):
         anchors.append("get_market_quote")
     return anchors

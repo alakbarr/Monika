@@ -514,6 +514,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "active LLM model/role assignments, strategy profiles, or checking system doctor status"
         ),
         tools=(
+            "ui_bridge",
             "update_config_parameter",
             "switch_agent_model",
             "inspect_monika_runtime",

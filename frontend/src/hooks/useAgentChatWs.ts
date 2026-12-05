@@ -6,6 +6,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { AUTH_TOKEN_CHANGED_EVENT, api } from '../lib/api';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
+import { useDashboardStore } from '../store/dashboardStore';
 import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ui';
 
 let fallbackMessageSeq = 0;
@@ -387,6 +388,23 @@ export function useAgentChatWs() {
             setActiveToolEvents([]);
             setMessages([]);
             break;
+
+          case 'ui_command': {
+            const cmdRes = useDashboardStore.getState().applyUiBridgeCommand(data as Record<string, unknown>);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'ui_state',
+                  command_id: data.command_id,
+                  ok: cmdRes.ok,
+                  state: cmdRes.state,
+                  snapshot: cmdRes.snapshot,
+                  error: cmdRes.error,
+                }),
+              );
+            }
+            break;
+          }
         }
       } catch (err) {
         console.error('Failed processing WebSocket message:', err);

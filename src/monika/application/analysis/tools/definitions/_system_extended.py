@@ -273,6 +273,58 @@ SWITCH_AGENT_MODEL_TOOL = _tool(
 )
 
 
+UI_BRIDGE_TOOL = _tool(
+    name="ui_bridge",
+    description=(
+        "Safely control the Monika React Dashboard UI using structured allowlisted commands "
+        "(set_theme, navigate_tab, set_chart_view, toggle_indicator, capture_chart_canvas, "
+        "refresh_drawings, get_ui_state) with live WebSocket ACK and atomic headless ui_preferences persistence."
+    ),
+    properties={
+        "action": {
+            "type": "string",
+            "enum": [
+                "set_theme",
+                "navigate_tab",
+                "set_chart_view",
+                "toggle_indicator",
+                "capture_chart_canvas",
+                "refresh_drawings",
+                "get_ui_state",
+            ],
+            "description": "Allowlisted UI command action to perform.",
+        },
+        "theme": {
+            "type": "string",
+            "enum": ["light", "dark"],
+            "description": "Theme mode when action='set_theme'.",
+        },
+        "tab": {
+            "type": "string",
+            "description": "Target dashboard tab ID/alias when action='navigate_tab' (e.g. 'trading_terminal').",
+        },
+        "symbol": {
+            "type": "string",
+            "description": "Trading symbol for chart actions (e.g. 'EURUSD', 'XAUUSD').",
+        },
+        "timeframe": {
+            "type": "string",
+            "enum": ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"],
+            "description": "Chart timeframe for set_chart_view or refresh_drawings.",
+        },
+        "indicator": {
+            "type": "string",
+            "description": "Indicator name when action='toggle_indicator' (e.g. 'ema', 'rsi', 'macd', 'smc_bos').",
+        },
+        "enabled": {
+            "type": "boolean",
+            "description": "Optional explicit on/off boolean when action='toggle_indicator'.",
+        },
+    },
+    required=["action"],
+)
+
+
 QUERY_DATABASE_SQL = _tool(
     name="query_database_sql",
     description="Execute read-only SELECT query directly on PostgreSQL database with safety guardrails and 50 row limit (Admin only).",
@@ -641,5 +693,6 @@ __all__ = [
     "SWITCH_AGENT_MODEL_TOOL",
     "TERMINAL_TOOL",
     "TODO_WRITE",
+    "UI_BRIDGE_TOOL",
     "UPDATE_CONFIG_PARAMETER_TOOL",
 ]

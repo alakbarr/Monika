@@ -475,6 +475,7 @@
   - `class MT5Config(SubscriptableConfig)`
   - `class TradingConfig(SubscriptableConfig)`
   - `class UIConfig(SubscriptableConfig)`
+  - `class UiPreferencesConfig(SubscriptableConfig)`: Typed persistent dashboard UI preferences (isolated from CLI TUI theme config).
 
 #### `_section_resolvers.py` - *Normalized config section resolution helpers re-exported by `monika.core.config.settings`.*
 - **Path**: [`src/monika/core/config/_section_resolvers.py`](src/monika/core/config/_section_resolvers.py)
@@ -1252,6 +1253,15 @@
   - `is_tool_error_payload(res: Any) -> bool`: Determine if a tool return payload (dict or str) represents an error or block.
   - `resolve_tool_capability(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> ToolCapability`: Resolve a deterministic fail-closed ToolCapability for any tool lacking explicit metadata.
   - `is_external_mcp_safe(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> bool`: Fail-closed capability allowlist for tools exposed over external MCP servers/dispatchers.
+
+#### `api_route_policy.py` - *Exhaustive 3-Class Default-Deny Security Policy for `monika_api` Gateway.*
+- **Path**: [`src/monika/core/security/api_route_policy.py`](src/monika/core/security/api_route_policy.py)
+- **Classes**:
+  - `class RoutePolicyDecision`: Deterministic 3-class classification result for an HTTP method + path.
+- **Top-Level Functions**:
+  - `canonicalize_api_request_path(raw_path: str) -> tuple[bool, str, str]`: NFKC + single-% decode canonicalizer rejecting obfuscation, traversal, and override headers.
+  - `classify_api_route(method: str, canonical_path: str) -> RoutePolicyDecision`: Classify `(method, canonical_path)` strictly via Exhaustive 3-Class Policy (Default-Deny).
+  - `validate_api_mutation_body(canonical_path: str, body: Any) -> Optional[str]`: Extra fail-closed body guard preventing safety-flag weakening via generic settings PUT.
 
 #### `credential_vault.py` - *Secure Credential Vault & Sensitive Output Masking for Monika Trading Agent.*
 - **Path**: [`src/monika/core/security/credential_vault.py`](src/monika/core/security/credential_vault.py)
@@ -4824,6 +4834,14 @@
     - `list_candidate_models(settings: Optional[Mapping[str, object]]) -> list[str]` - *Return ordered runtime candidate model identifiers.*
     - `async generate_structured_with_repair(task_role: str, prompt: str) -> StructuredGenerationResult` - *Invoke an LLM role client and return validated/repaired JSON structure.*
     - `resolve_voice_client_and_keys(settings: Mapping[str, object]) -> dict[str, object]` - *Resolve voice transcription LLM client and provider API keys.*
+
+#### `monika_api_port.py` - *Pure Domain Port for unified in-process Dashboard FastAPI gateway access.*
+- **Path**: [`src/monika/domain/ports/monika_api_port.py`](src/monika/domain/ports/monika_api_port.py)
+- **Classes**:
+  - `class ApiInvocationResult`: Typed response envelope from in-process ASGI execution.
+  - `class MonikaApiGatewayPort(Protocol)`: Domain gateway port bridging `application` tools to the FastAPI ASGI app.
+    - `get_openapi_spec() -> dict[str, Any]` - *Return live in-process OpenAPI 3.1 schema dict from the FastAPI app.*
+    - `async invoke() -> ApiInvocationResult` - *Execute an ASGI HTTP request against the live FastAPI app.*
 
 #### `notification_port.py` - *Canonical Domain Port #4: Notification & Outbound Alerting Port.*
 - **Path**: [`src/monika/domain/ports/notification_port.py`](src/monika/domain/ports/notification_port.py)
@@ -9901,6 +9919,14 @@
 - **Top-Level Functions**:
   - `async handle_manage_cron(params: CronActionInput, context: Optional[Any]) -> Dict[str, Any]`: Schedules, lists, or removes dynamic recurring cron tasks.
 
+#### `custom_indicator_tool.py` - *Pure-Compute Custom Technical Indicator Evaluator (`evaluate_custom_indicator`).*
+- **Path**: [`src/monika/application/analysis/tools/domain/custom_indicator_tool.py`](src/monika/application/analysis/tools/domain/custom_indicator_tool.py)
+- **Classes**:
+  - `class EvaluateCustomIndicatorInput(BaseModel)`: Input schema for deterministic indicator computation on numeric price arrays.
+- **Top-Level Functions**:
+  - `compute_custom_indicator(params: EvaluateCustomIndicatorInput) -> Dict[str, Any]`: Compute a deterministic technical indicator from finite price vectors.
+  - `async handle_evaluate_custom_indicator(params: EvaluateCustomIndicatorInput, context: Optional[Any]) -> str`: Evaluate a pure-compute technical indicator over supplied OHLC/close price arrays.
+
 #### `delegate_tool.py` - *Subagent Delegation Tool for Autonomous Parallel Problem Solving.*
 - **Path**: [`src/monika/application/analysis/tools/domain/delegate_tool.py`](src/monika/application/analysis/tools/domain/delegate_tool.py)
 - **Classes**:
@@ -9977,6 +10003,14 @@
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_memory_tool(params: MemoryActionInput, context: Optional[Any], session: Optional[Any], ...) -> Dict[str, Any]`: Manage curated, isolated per-user, admin-agent, or per-agent persistent memory notes.
+
+#### `monika_api_tool.py` - *Safe Exhaustive 3-Class FastAPI Gateway Tool (`monika_api`).*
+- **Path**: [`src/monika/application/analysis/tools/domain/monika_api_tool.py`](src/monika/application/analysis/tools/domain/monika_api_tool.py)
+- **Classes**:
+  - `class MonikaApiInput(BaseModel)`: Input schema for unified Monika REST API discovery and execution.
+- **Top-Level Functions**:
+  - `async invoke_monika_api(params: MonikaApiInput, context: Optional[Any], port_override: Optional[MonikaApiGatewayPort]) -> Dict[str, Any]`: Execute Monika API discovery or fail-closed 3-class gateway call.
+  - `async handle_monika_api(params: MonikaApiInput, context: Optional[Any]) -> str`: Inspect live OpenAPI endpoints or execute policy-approved REST calls against Monika's API.
 
 #### `multimodal_tools.py` - *Multimodal Vision & Financial Chart Analysis Tool for Monika.*
 - **Path**: [`src/monika/application/analysis/tools/domain/multimodal_tools.py`](src/monika/application/analysis/tools/domain/multimodal_tools.py)
@@ -20324,6 +20358,14 @@
   - `run_dashboard(host: Optional[str], port: Optional[int], reload: bool)`: Start API server from main script (sync mode).
   - `async run_dashboard_async(host: Optional[str], port: Optional[int], shutdown_event: Optional[asyncio.Event])`: Start API server inside active event loop (async mode).
 
+#### `api_gateway_adapter.py` - *In-process FastAPI ASGI Adapter backing MonikaApiGatewayPort.*
+- **Path**: [`src/monika/interfaces/dashboard/api_gateway_adapter.py`](src/monika/interfaces/dashboard/api_gateway_adapter.py)
+- **Classes**:
+  - `class InterfacesMonikaApiGatewayAdapter(MonikaApiGatewayPort)`: Bridges `monika_api` domain calls directly to the unified FastAPI ASGI app.
+    - `__init__(app: Any) -> None`
+    - `get_openapi_spec() -> dict[str, Any]`
+    - `async invoke() -> ApiInvocationResult`
+
 #### `middleware.py` - *Dashboard API Authentication Middleware & Static Frontend Mount Helpers.*
 - **Path**: [`src/monika/interfaces/dashboard/middleware.py`](src/monika/interfaces/dashboard/middleware.py)
 - **Top-Level Functions**:
@@ -20423,6 +20465,8 @@
   - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request, container: ServiceContainer)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
   - `async rollback_strategy_profile(request: Request, container: ServiceContainer)`: Roll back to the previous strategy profile while preserving paper_trading.enabled.
   - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request, container: ServiceContainer)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
+  - `async get_ui_preferences(request: Request)`: Return persisted dashboard UI preferences (theme, active tab, chart view, indicators).
+  - `async update_ui_preferences(payload: UiPreferencesUpdateRequest, request: Request)`: Persist dashboard UI preferences atomically and broadcast real-time sync to active browser WS.
 
 #### `config_budget.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_budget.py`](src/monika/interfaces/dashboard/routes/config_budget.py)
@@ -20748,6 +20792,8 @@
 #### `agent_chat.py` - *Agent Chat WebSocket Endpoint (/ws/agent-chat).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/agent_chat.py`](src/monika/interfaces/dashboard/routes/ws/agent_chat.py)
 - **Top-Level Functions**:
+  - `get_latest_live_ui_state() -> dict[str, Any]`: Return latest reported live UI state snapshot from connected AgentChat WebSocket.
+  - `async dispatch_ui_command_to_ws(command: dict[str, Any]) -> tuple[int, Optional[dict[str, Any]]]`: Broadcast a structured `ui_command` over active AgentChat sockets and optionally await ACK.
   - `async downgrade_agent_chat_sessions_for_fingerprint(fingerprint: str, target_role: Role) -> int`: Apply Safe-Mode role downgrade live onto active AgentChat WebSockets.
   - `extract_tier_models(cfg: dict[str, Any]) -> dict[str, str]`: Extract live 4-tier chat + deep_research primary models from settings.
   - `refresh_active_chat_agents_settings(new_settings: dict[str, Any]) -> int`: Hot-refresh LLM tier clients on all active WebSocket ChatAgent instances.
@@ -20873,6 +20919,9 @@
   - `class SkillDetailResponse(BaseSchema)`
   - `class SkillConsumersUpdateRequest(BaseSchema)`
   - `class SkillConsumersResponse(BaseSchema)`
+  - `class UiPreferencesPayload(BaseSchema)`
+  - `class UiPreferencesUpdateRequest(BaseSchema)`
+  - `class UiPreferencesResponse(BaseSchema)`
 
 #### `custom_backtest.py` - *Pydantic schemas for Lab Custom Strategies, Validation, Indicators & Analytics (Fase 5).*
 - **Path**: [`src/monika/interfaces/dashboard/schemas/custom_backtest.py`](src/monika/interfaces/dashboard/schemas/custom_backtest.py)

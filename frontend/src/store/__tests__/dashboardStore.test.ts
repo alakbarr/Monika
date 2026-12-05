@@ -37,6 +37,7 @@ function resetStoreState() {
     activeTab: 'overview',
     wsConnected: false,
     userRole: null,
+    uiPreferencesLoaded: false,
     theme: 'light',
     timeZoneDisplay: 'UTC',
   });
@@ -556,5 +557,122 @@ describe('dashboardStore', () => {
     refreshSpy.mockRejectedValueOnce(new Error('network fail'));
     expect(await useDashboardStore.getState().refreshBrief()).toBeNull();
     expect(useDashboardStore.getState().briefRefreshing).toBe(false);
+  });
+
+  it('executes P2-D ui_bridge commands, indicator toggles, canvas capture, and server preference hydration', async () => {
+    const prefsSpy = vi.spyOn(api, 'getUiPreferences');
+
+    // loadUiPreferencesFromServer rejects silently & ignores missing preferences
+    prefsSpy.mockRejectedValueOnce(new Error('prefs offline'));
+    await useDashboardStore.getState().loadUiPreferencesFromServer();
+    prefsSpy.mockResolvedValueOnce({ status: 'success' } as never);
+    await useDashboardStore.getState().loadUiPreferencesFromServer();
+
+    // loadUiPreferencesFromServer hydrates full state cleanly only when updated_at is present
+    prefsSpy.mockResolvedValueOnce({
+      status: 'success',
+      preferences: {
+        theme: 'dark',
+        active_tab: 'terminal',
+        selected_symbol: 'xauusd',
+        chart_timeframe: 'H1',
+        indicators: ['ema', 'sma', 'bb', 'order_blocks', 'fvg', 'smc', 'liquidity', 'rsi', 'macd', 'volume'],
+        updated_at: '2026-12-06T00:00:00Z',
+      },
+    } as never);
+    await useDashboardStore.getState().loadUiPreferencesFromServer();
+    expect(useDashboardStore.getState().theme).toBe('dark');
+    expect(useDashboardStore.getState().activeTab).toBe('trading_terminal');
+    expect(useDashboardStore.getState().selectedSymbol).toBe('XAUUSD');
+    expect(useDashboardStore.getState().chartConfigs.global.timeframe).toBe('H1');
+
+    // Race guard: if user switches tab while getUiPreferences is in-flight, user activeTab is preserved
+    prefsSpy.mockImplementationOnce(async () => {
+      useDashboardStore.getState().setActiveTab('sys_risk_monitor');
+      return {
+        status: 'success',
+        preferences: {
+          theme: 'dark',
+          active_tab: 'chat',
+          updated_at: '2026-12-06T00:00:01Z',
+        },
+      } as never;
+    });
+    await useDashboardStore.getState().loadUiPreferencesFromServer();
+    expect(useDashboardStore.getState().activeTab).toBe('sys_risk_monitor');
+
+    // Empty hydrate_preferences object leaves existing state intact
+    const emptyHydrate = useDashboardStore.getState().applyUiBridgeCommand({ action: 'hydrate_preferences' });
+    expect(emptyHydrate.ok).toBe(true);
+
+    // Partial hydrate (invalid theme / tab / blank symbol / invalid timeframe / non-array indicators)
+    const partialHydrate = useDashboardStore.getState().applyUiBridgeCommand({
+      action: 'hydrate_preferences',
+      preferences: {
+        theme: 'sepia',
+        active_tab: 'nonexistent_tab',
+        selected_symbol: '   ',
+        chart_timeframe: 'INVALID_TF',
+      },
+    });
+    expect(partialHydrate.ok).toBe(true);
+    expect(partialHydrate.state.indicators).toEqual(
+      expect.arrayContaining(['ema', 'sma', 'bollinger', 'smc_order_blocks', 'smc_fvg', 'smc_bos', 'smc_liquidity', 'rsi', 'macd', 'volume']),
+    );
+
+    // Individual allowlisted actions + validations
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'set_theme', theme: 'light' }).state.theme).toBe('light');
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'set_theme', theme: 'invalid' }).ok).toBe(false);
+
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'navigate_tab', tab: 'sys_risk_monitor' }).state.active_tab).toBe('sys_risk_monitor');
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'navigate_tab', tab: 'bad_tab' }).ok).toBe(false);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'navigate_tab', tab: 123 }).ok).toBe(false);
+
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'set_chart_view' }).ok).toBe(false);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'set_chart_view', symbol: 'GBPUSD' }).state.selected_symbol).toBe('GBPUSD');
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'set_chart_view', timeframe: 'M15' }).state.chart_timeframe).toBe('M15');
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'set_chart_view', timeframe: 'H99' }).ok).toBe(false);
+
+    // toggle_indicator across overlay, smc, oscillator, non-boolean flip, explicit bool, invalid
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'toggle_indicator', indicator: 'ema', enabled: false }).ok).toBe(true);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'toggle_indicator', indicator: 'smc_bos' }).ok).toBe(true);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'toggle_indicator', indicator: 'rsi' }).ok).toBe(true);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'toggle_indicator', indicator: 42 }).ok).toBe(false);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'toggle_indicator', indicator: 'unknown' }).ok).toBe(false);
+
+    // refresh_drawings custom event
+    const evSpy = vi.spyOn(window, 'dispatchEvent');
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'refresh_drawings', symbol: 'EURUSD', timeframe: 'H4' }).ok).toBe(true);
+    expect(evSpy).toHaveBeenCalled();
+
+    // capture_chart_canvas absent, canvas without toDataURL, canvas with toDataURL
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'capture_chart_canvas' }).ok).toBe(false);
+    const canvasNoFn = document.createElement('canvas');
+    (canvasNoFn as unknown as { toDataURL?: unknown }).toDataURL = undefined;
+    document.body.appendChild(canvasNoFn);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'capture_chart_canvas' }).snapshot?.data_url_prefix).toBe('');
+    canvasNoFn.remove();
+
+    const canvasWithFn = document.createElement('canvas');
+    canvasWithFn.width = 800;
+    canvasWithFn.height = 400;
+    canvasWithFn.toDataURL = () => 'data:image/png;base64,iVBORw0KGgo=';
+    document.body.appendChild(canvasWithFn);
+    const capRes = useDashboardStore.getState().applyUiBridgeCommand({ action: 'capture_chart_canvas' });
+    expect(capRes.ok).toBe(true);
+    expect(capRes.snapshot?.width).toBe(800);
+    canvasWithFn.remove();
+
+    // get_ui_state & unknown / missing action
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'get_ui_state' }).ok).toBe(true);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'exec_js' }).ok).toBe(false);
+    expect(useDashboardStore.getState().applyUiBridgeCommand({}).ok).toBe(false);
+
+    // Unset all indicators back cleanly so readActiveIndicators false-branches are also exercised
+    useDashboardStore.getState().applyUiBridgeCommand({
+      action: 'hydrate_preferences',
+      preferences: { indicators: [] },
+    });
+    expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'get_ui_state' }).state.indicators).toEqual([]);
   });
 });

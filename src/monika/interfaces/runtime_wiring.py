@@ -15,6 +15,7 @@ from monika.core.container import get_container
 from monika.interfaces.dashboard.api import app as dashboard_app
 from monika.interfaces.dashboard.api import run_dashboard_async, set_dashboard_dependencies
 from monika.interfaces.dashboard.api_gateway_adapter import InterfacesMonikaApiGatewayAdapter
+from monika.interfaces.dashboard.ui_bridge_adapter import InterfacesUiBridgeAdapter
 from monika.interfaces.gateway.api_server import gateway_router
 from monika.interfaces.gateway.webhook_ingress import get_webhook_router
 from monika.interfaces.telegram.bot import TelegramBot
@@ -39,7 +40,9 @@ def assemble_unified_dashboard_app() -> FastAPI:
     except Exception as wh_err:
         logger.warning(f"[RuntimeWiring] WebhookSignalService wiring skipped: {wh_err}")
 
-    get_container().set_port("monika_api_gateway_port", InterfacesMonikaApiGatewayAdapter(dashboard_app))
+    container = get_container()
+    container.set_port("monika_api_gateway_port", InterfacesMonikaApiGatewayAdapter(dashboard_app))
+    container.set_port("ui_bridge_port", InterfacesUiBridgeAdapter())
     return dashboard_app
 
 

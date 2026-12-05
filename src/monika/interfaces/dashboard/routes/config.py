@@ -53,6 +53,8 @@ from monika.interfaces.dashboard.schemas import (
     StrategyProfileSelectResponse,
     StrategyProfilesResponse,
     StrategyToggleResponse,
+    UiPreferencesResponse,
+    UiPreferencesUpdateRequest,
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Config")
@@ -365,6 +367,48 @@ async def toggle_strategy_state(
     )
 
 
+@router.get("/ui-preferences", response_model=UiPreferencesResponse, tags=["Config"])
+@require_role(Role.VIEWER)
+async def get_ui_preferences(request: Request):
+    """Return persisted dashboard UI preferences (theme, active tab, chart view, indicators)."""
+    from monika.interfaces.dashboard.ui_bridge_adapter import load_persisted_ui_preferences
+
+    prefs = await asyncio.to_thread(load_persisted_ui_preferences, Path(_resolve_settings_path()))
+    return {"status": "success", "preferences": prefs, "ws_dispatched": 0}
+
+
+@router.put("/ui-preferences", response_model=UiPreferencesResponse, tags=["Config"])
+@require_role(Role.ADMIN)
+async def update_ui_preferences(payload: UiPreferencesUpdateRequest, request: Request):
+    """Persist dashboard UI preferences atomically and broadcast real-time sync to active browser WS."""
+    from monika.interfaces.dashboard.routes.ws.agent_chat import dispatch_ui_command_to_ws
+    from monika.interfaces.dashboard.ui_bridge_adapter import (
+        VALID_DASHBOARD_TABS,
+        save_persisted_ui_preferences,
+    )
+
+    updates = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if "active_tab" in updates and str(updates["active_tab"]) not in VALID_DASHBOARD_TABS:
+        return JSONResponse(
+            status_code=422,
+            content={"status": "validation_error", "message": f"Invalid active_tab '{updates['active_tab']}'."},
+        )
+    try:
+        saved = await save_persisted_ui_preferences(updates, Path(_resolve_settings_path()))
+    except Exception as exc:
+        err_id = uuid.uuid4().hex[:8]
+        logger.warning(f"[UiPreferences] Validation/save failed [ErrorID: {err_id}]: {exc}")
+        return JSONResponse(
+            status_code=422,
+            content={"status": "validation_error", "message": "Invalid UI preferences payload", "error_id": err_id},
+        )
+    sent, _ = await dispatch_ui_command_to_ws(
+        {"command_id": f"prefs-{uuid.uuid4().hex[:8]}", "action": "hydrate_preferences", "preferences": saved},
+        await_ack=False,
+    )
+    return {"status": "success", "preferences": saved, "ws_dispatched": sent}
+
+
 __all__ = [
     "NON_SENSITIVE_KEYS",
     "SENSITIVE_KEY_PATTERN",
@@ -380,6 +424,7 @@ __all__ = [
     "get_config_schema",
     "get_config_settings",
     "get_plugin_config_schema",
+    "get_ui_preferences",
     "list_strategy_profiles",
     "reload_runtime_components",
     "rollback_strategy_profile",
@@ -387,4 +432,5 @@ __all__ = [
     "select_strategy_profile",
     "toggle_strategy_state",
     "update_config_settings",
+    "update_ui_preferences",
 ]

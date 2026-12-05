@@ -133,6 +133,8 @@ import type {
   TradingActionResponse,
   TrajectoriesResponse,
   TwitterFeedResponse,
+  UiPreferencesResponse,
+  UiPreferencesUpdateRequest,
   UnifiedSignalsResponse,
   YieldsResponse,
 } from '../types/openapi';
@@ -577,4 +579,7 @@ export const api = {
     apiPost<MissionApprovalActionResponse>(`/missions/${encodeURIComponent(missionId)}/reject-profile`, body),
   getMissionDeliverables: (missionId: string) =>
     apiGet<MissionDeliverablesResponse>(`/missions/${encodeURIComponent(missionId)}/deliverables`),
+  getUiPreferences: () => apiGet<UiPreferencesResponse>('/config/ui-preferences'),
+  updateUiPreferences: (payload: UiPreferencesUpdateRequest) =>
+    apiPut<UiPreferencesResponse>('/config/ui-preferences', payload),
 };

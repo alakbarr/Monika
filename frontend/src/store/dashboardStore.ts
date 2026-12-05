@@ -34,6 +34,11 @@ import {
   deriveExecutionMode,
   applyTickBatchToState,
 } from './chartConfigStoreHelpers';
+import {
+  buildUiSnapshot,
+  executeUiBridgeCommand,
+  type UiCommandResult,
+} from './uiBridgeCommands';
 
 export { deriveExecutionMode };
 
@@ -73,6 +78,7 @@ interface DashboardState {
   userRole: UserRole | null;
   authenticatedRole: UserRole | null;
   safeMode: boolean;
+  uiPreferencesLoaded: boolean;
   theme: 'light' | 'dark';
   timeZoneDisplay: 'UTC' | 'LOCAL';
 
@@ -96,6 +102,8 @@ interface DashboardState {
   saveChartWorkspaceConfig: (symbol: string, config: ChartWorkspaceConfig, scope: 'global' | 'symbol') => Promise<void>;
   applyChartPreset: (symbol: string, presetId: ChartPresetId, scope: 'global' | 'symbol') => Promise<void>;
   resetSymbolChartOverride: (symbol: string) => Promise<void>;
+  applyUiBridgeCommand: (command: Record<string, unknown>) => UiCommandResult;
+  loadUiPreferencesFromServer: () => Promise<void>;
 }
 
 let pendingTicks: Record<string, Record<string, unknown>> = {};
@@ -131,6 +139,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   userRole: null,
   authenticatedRole: null,
   safeMode: false,
+  uiPreferencesLoaded: false,
   theme:
     (typeof window !== 'undefined' &&
       ((new URLSearchParams(window.location.search).get('theme') as 'light' | 'dark') ||
@@ -249,6 +258,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       }));
 
       get().loadChartConfigsFromServer().catch(() => {});
+      if (!get().uiPreferencesLoaded) {
+        set({ uiPreferencesLoaded: true });
+        get().loadUiPreferencesFromServer().catch(() => {});
+      }
       get().loadBriefHistory(15).catch(() => {});
 
       Promise.allSettled([
@@ -489,6 +502,43 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       await api.deleteChartConfigOverride(symbol);
     } catch {
       // Local removal remains effective
+    }
+  },
+
+  applyUiBridgeCommand: (command) => {
+    const buildHandles = () => {
+      const s = get();
+      return {
+        theme: s.theme,
+        activeTab: s.activeTab,
+        selectedSymbol: s.selectedSymbol,
+        chartConfigs: s.chartConfigs,
+        setTheme: s.setTheme,
+        setActiveTab: s.setActiveTab,
+        setSelectedSymbol: s.setSelectedSymbol,
+        setChartGlobalConfig: (config: ChartWorkspaceConfig) => {
+          const prev = get().chartConfigs;
+          persistChartConfigsLocally({ global: config, symbols: prev.symbols });
+          set({ chartConfigs: { ...prev, global: config } });
+        },
+      };
+    };
+    return executeUiBridgeCommand(buildHandles(), command, () => buildUiSnapshot(buildHandles()));
+  },
+
+  loadUiPreferencesFromServer: async () => {
+    try {
+      const bootTab = get().activeTab;
+      const res = await api.getUiPreferences();
+      if (res?.preferences?.updated_at) {
+        const prefs =
+          get().activeTab !== bootTab
+            ? { ...res.preferences, active_tab: get().activeTab }
+            : res.preferences;
+        get().applyUiBridgeCommand({ action: 'hydrate_preferences', preferences: prefs });
+      }
+    } catch {
+      // Offline/uninitialized preference endpoint leaves local defaults intact
     }
   },
 }));

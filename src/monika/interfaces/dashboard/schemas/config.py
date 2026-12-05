@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import Field
 
@@ -380,3 +380,26 @@ class SkillConsumersResponse(BaseSchema):
     slug: str
     consumers: List[str] = Field(default_factory=list)
     count: int = 0
+
+
+class UiPreferencesPayload(BaseSchema):
+    theme: Literal["light", "dark"] = "light"
+    active_tab: str = "chat"
+    selected_symbol: Optional[str] = None
+    chart_timeframe: Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"] = "H4"
+    indicators: List[str] = Field(default_factory=lambda: ["ema", "smc_bos"])
+    updated_at: Optional[str] = None
+
+
+class UiPreferencesUpdateRequest(BaseSchema):
+    theme: Optional[Literal["light", "dark"]] = None
+    active_tab: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    selected_symbol: Optional[str] = Field(default=None, max_length=32)
+    chart_timeframe: Optional[Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"]] = None
+    indicators: Optional[List[str]] = None
+
+
+class UiPreferencesResponse(BaseSchema):
+    status: str = "success"
+    preferences: UiPreferencesPayload
+    ws_dispatched: int = 0

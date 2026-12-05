@@ -198,6 +198,7 @@ from monika.domain.ports.risk_ports import (
     register_unified_threshold_calculator,
 )
 from monika.domain.ports.terminal_store_port import TerminalStorePort
+from monika.domain.ports.ui_bridge_port import UiBridgeCommandResult, UiBridgePort
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
 
 __all__ = [
@@ -228,6 +229,8 @@ __all__ = [
     "SystemConfigRepositoryPort",
     "TerminalStorePort",
     "TradeProposalRepositoryPort",
+    "UiBridgeCommandResult",
+    "UiBridgePort",
     "UnitOfWorkPort",
     "UserPreferenceRepositoryPort",
     "emit_risk_hook",

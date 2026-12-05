@@ -47,6 +47,57 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
 
 _active_chat_agents: set[Any] = set()
 _active_chat_sessions: dict[WebSocket, tuple[Any, str, Role]] = {}
+_pending_ui_acks: dict[str, asyncio.Future[dict[str, Any]]] = {}
+_latest_ui_state: dict[str, Any] = {}
+
+
+def get_latest_live_ui_state() -> dict[str, Any]:
+    """Return latest reported live UI state snapshot from connected AgentChat WebSocket."""
+    return copy.deepcopy(_latest_ui_state)
+
+
+async def dispatch_ui_command_to_ws(
+    command: dict[str, Any],
+    *,
+    await_ack: bool = False,
+    timeout_seconds: float = 2.0,
+) -> tuple[int, Optional[dict[str, Any]]]:
+    """Broadcast a structured `ui_command` over active AgentChat sockets and optionally await ACK."""
+    targets = list(_active_chat_sessions.keys()) or list(_active_websockets)
+    if not targets:
+        return 0, None
+
+    cmd_id = str(command.get("command_id") or "")
+    ack_future: Optional[asyncio.Future[dict[str, Any]]] = None
+    if await_ack and cmd_id:
+        loop = asyncio.get_running_loop()
+        ack_future = loop.create_future()
+        _pending_ui_acks[cmd_id] = ack_future
+
+    payload = {"type": "ui_command", **command}
+    sent = 0
+    for ws in targets:
+        try:
+            await ws.send_json(payload)
+            sent += 1
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+    if sent == 0:
+        if ack_future is not None:
+            _pending_ui_acks.pop(cmd_id, None)
+        return 0, None
+
+    if ack_future is None:
+        return sent, None
+
+    try:
+        ack_payload = await asyncio.wait_for(ack_future, timeout=timeout_seconds)
+        return sent, ack_payload
+    except asyncio.TimeoutError:
+        return sent, None
+    finally:
+        _pending_ui_acks.pop(cmd_id, None)
 
 
 async def downgrade_agent_chat_sessions_for_fingerprint(fingerprint: str, target_role: Role) -> int:
@@ -300,6 +351,18 @@ async def websocket_agent_chat(
                 continue
 
             event_type = msg.get("type", "message")
+            if event_type == "ui_state":
+                cmd_id = str(msg.get("command_id") or "")
+                state_snap = msg.get("state")
+                if isinstance(state_snap, dict):
+                    _latest_ui_state.clear()
+                    _latest_ui_state.update(state_snap)
+                if cmd_id and cmd_id in _pending_ui_acks:
+                    fut = _pending_ui_acks.pop(cmd_id)
+                    if not fut.done():
+                        fut.set_result(dict(msg))
+                continue
+
             if event_type == "authenticate":
                 token = msg.get("token") or msg.get("api_key") or ""
                 try:

@@ -44,6 +44,7 @@ from monika.application.analysis.tools.definitions._system_extended import (
     SWITCH_AGENT_MODEL_TOOL,
     TERMINAL_TOOL,
     TODO_WRITE,
+    UI_BRIDGE_TOOL,
     UPDATE_CONFIG_PARAMETER_TOOL,
 )
 from monika.application.analysis.tools.definitions.base import _tool
@@ -516,6 +517,7 @@ __all__ = [
     "READ_SYSTEM_LOGS_TOOL",
     "RESTART_MT5_SERVICE_TOOL",
     "SWITCH_AGENT_MODEL_TOOL",
+    "UI_BRIDGE_TOOL",
     "UPDATE_CONFIG_PARAMETER_TOOL",
     "QUERY_DATABASE_SQL",
     "CAPTURE_TERMINAL_SCREENSHOT",

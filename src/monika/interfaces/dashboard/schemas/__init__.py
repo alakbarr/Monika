@@ -85,6 +85,9 @@ from monika.interfaces.dashboard.schemas.config import (
     StrategyToggleResponse,
     TaskRolePatchRequest,
     TaskRoleUpdateResponse,
+    UiPreferencesPayload,
+    UiPreferencesResponse,
+    UiPreferencesUpdateRequest,
 )
 from monika.interfaces.dashboard.schemas.market import (
     AggregatedSentimentResponse,
@@ -511,6 +514,9 @@ __all__ = [
     "TwitterFeedItem",
     "TwitterFeedResponse",
     "TwitterSessionHealth",
+    "UiPreferencesPayload",
+    "UiPreferencesResponse",
+    "UiPreferencesUpdateRequest",
     "UnifiedSignalItem",
     "UnifiedSignalsResponse",
     "UnifiedSignalsSummary",

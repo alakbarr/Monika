@@ -40,6 +40,7 @@ from monika.application.analysis.tools.handlers import (
     timesfm,
     trade_intel,
     trading_tools,
+    ui_control_tools,
     verified_snapshot,
 )
 
@@ -75,4 +76,5 @@ __all__ = [
     "mt5_trader_toolkit",
     "runtime_introspection_tools",
     "strategy_lab_tools",
+    "ui_control_tools",
 ]

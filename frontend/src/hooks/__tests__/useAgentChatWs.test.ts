@@ -710,6 +710,39 @@ describe('useAgentChatWs', () => {
     expect(MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1].url).toContain(
       'session_id=dash%3Aadmin%3Aresumed99',
     );
+
+    // P2-D: ui_command dispatches to dashboardStore & responds with ui_state ACK when WS is OPEN
+    const latestWs = MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1];
+    latestWs.send.mockClear();
+    act(() => {
+      latestWs.onopen?.();
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'ui_command',
+          command_id: 'uicmd-test-1',
+          action: 'set_theme',
+          theme: 'dark',
+        }),
+      });
+    });
+    expect(latestWs.send).toHaveBeenCalledWith(expect.stringContaining('"type":"ui_state"'));
+    expect(latestWs.send).toHaveBeenCalledWith(expect.stringContaining('"command_id":"uicmd-test-1"'));
+
+    // ui_command while socket CLOSED applies state locally without attempting send()
+    latestWs.send.mockClear();
+    latestWs.readyState = MockChatWebSocket.CLOSED;
+    act(() => {
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'ui_command',
+          command_id: 'uicmd-test-2',
+          action: 'set_theme',
+          theme: 'light',
+        }),
+      });
+    });
+    expect(latestWs.send).not.toHaveBeenCalled();
+
     unmount();
   });
 });

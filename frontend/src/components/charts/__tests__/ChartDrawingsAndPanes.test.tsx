@@ -679,6 +679,11 @@ describe('Fase 4B Chart Drawings, Panes & Draft Order Overlay coverage', () => {
     await act(async () => {
       await result.current.handleChartCoordinateClick({ time: 1, price: 1.09 }, null);
     });
+    const drawingsSpyRefresh = vi.spyOn(api, 'marketDrawings').mockResolvedValueOnce({ symbol: 'EURUSD', items: [] } as never);
+    act(() => {
+      window.dispatchEvent(new CustomEvent('monika:refresh-drawings', { detail: { symbol: 'EURUSD' } }));
+    });
+    expect(drawingsSpyRefresh).toHaveBeenCalledWith('EURUSD');
     unmountHook();
     rejectLate(new Error('late err'));
     await Promise.resolve();
