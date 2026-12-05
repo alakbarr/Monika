@@ -3,6 +3,7 @@
 import json
 from typing import Any, Dict, List, Optional
 
+from monika.core.security.tool_classification import format_scoped_tool_call
 from monika.infrastructure.llm.compaction.spill import _estimate_image_block_tokens
 from monika.infrastructure.llm.prompt_compressor import estimate_tokens
 
@@ -54,9 +55,12 @@ DEFAULT_FAMILY_QUOTA = 4
 
 
 def check_tool_family_quota(
-    tool_name: str, session_calls: List[str], max_quota: Optional[int] = None
+    tool_name: str,
+    session_calls: List[str],
+    max_quota: Optional[int] = None,
+    tool_args: Optional[Dict[str, Any]] = None,
 ) -> tuple[bool, Optional[str]]:
-    """Guard against parameter-variant oscillation loops within the same tool family."""
+    """Guard against parameter-variant oscillation loops while isolating quotas per symbol."""
     normalized_name = (tool_name or "").strip().lower()
     target_family = None
     for fam_name, members in TOOL_FAMILIES.items():
@@ -68,8 +72,15 @@ def check_tool_family_quota(
         return True, None
 
     limit = max_quota if max_quota is not None else FAMILY_QUOTAS.get(target_family, DEFAULT_FAMILY_QUOTA)
+    scoped_key = format_scoped_tool_call(tool_name, tool_args).lower()
+    is_scoped = "::" in scoped_key
+    primary_sym = scoped_key.split("::", 1)[1].split(":", 1)[0] if is_scoped else ""
 
-    same_tool_count = sum(1 for c in session_calls if (c or "").strip().lower() == normalized_name)
+    same_tool_count = sum(
+        1
+        for c in session_calls
+        if ((c or "").strip().lower() == scoped_key if is_scoped else (c or "").strip().lower() == normalized_name)
+    )
     if same_tool_count >= 2:
         return False, (
             f"Tool repetition limit reached for '{tool_name}' ({same_tool_count} calls). "
@@ -78,7 +89,17 @@ def check_tool_family_quota(
         )
 
     family_members = set(m.lower() for m in TOOL_FAMILIES[target_family])
-    call_count = sum(1 for c in session_calls if (c or "").strip().lower() in family_members)
+    call_count = 0
+    for c in session_calls:
+        c_norm = (c or "").strip().lower()
+        c_base = c_norm.split("::", 1)[0]
+        if c_base not in family_members:
+            continue
+        if is_scoped and "::" in c_norm:
+            c_sym = c_norm.split("::", 1)[1].split(":", 1)[0]
+            if c_sym != primary_sym:
+                continue
+        call_count += 1
 
     if call_count >= limit:
         return False, (
@@ -389,6 +410,7 @@ __all__ = [
     "calculate_history_tokens",
     "check_tool_family_quota",
     "extract_decisive_state",
+    "format_scoped_tool_call",
     "is_clean_boundary",
     "snap_tool_boundary",
 ]

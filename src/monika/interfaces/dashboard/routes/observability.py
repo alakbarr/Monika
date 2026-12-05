@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.core.paths import get_repo_root
 from monika.interfaces.dashboard.routes.observability_graph import (
     build_graph_state_for_cycle as _build_graph_state_for_cycle,
 )
@@ -89,7 +90,7 @@ async def get_playbook_tree():
     """Retrieve Playbook lineage tree combining DB rules and playbook markdown files."""
     from monika.application.services.observability_query_service import ObservabilityQueryService
 
-    base_dir = Path(__file__).resolve().parent.parent.parent.parent
+    base_dir = get_repo_root()
     return await ObservabilityQueryService.get_playbook_tree(skills_base_dir=base_dir)
 
 

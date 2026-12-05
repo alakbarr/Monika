@@ -134,7 +134,7 @@ EXECUTE_ANALYSIS_CODE = _tool(
     properties={
         "code": {
             "type": "string",
-            "description": "Python code to execute. Use tools.get_price_history(symbol='EURUSD', timeframe='H4') etc.",
+            "description": "Python code to execute. Use tools.get_chart(symbol='EURUSD', timeframe='H4') or tools.get_market_quote(symbol='EURUSD') etc.",
         },
     },
     required=["code"],

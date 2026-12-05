@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.bootstrap import resolve_port
+from monika.core.security.terminal_guard import assert_safe_read_path
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.LspTool")
@@ -63,10 +64,15 @@ async def handle_lsp_query(
     context: Optional[Any] = None,
 ) -> str:
     """Execute semantic code navigation and type query via Language Server Protocol."""
+    try:
+        safe_file_path = assert_safe_read_path(params.file_path)
+    except Exception as exc:
+        return json.dumps({"status": "error", "error": f"Path access denied: {exc}", "locations": []})
+
     service = get_lsp_service()
     res = await service.query(
         operation=params.operation,
-        file_path=params.file_path,
+        file_path=safe_file_path,
         line=params.line,
         character=params.character,
     )

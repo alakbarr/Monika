@@ -1410,6 +1410,7 @@
   - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
   - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
   - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
+  - `format_scoped_tool_call(tool_name: str, tool_args: Optional[Dict[str, Any]]) -> str`: Attach canonical symbol/table + timeframe scope to a tool call key when present.
 
 ### Folder: `src/monika/core/serialization` <a id="folder-srcmonikacoreserialization"></a>
 
@@ -7062,7 +7063,7 @@
 - **Path**: [`src/monika/application/agent/harness/stall_guard.py`](src/monika/application/agent/harness/stall_guard.py)
 - **Classes**:
   - `class StallGuard`: State-Aware Stall Guard (H-8).
-    - `__init__(warning_threshold: int, force_terminate_threshold: int)`
+    - `__init__(warning_threshold: int, force_terminate_threshold: int, novel_research_allowance: int)`
     - `is_read_only(tool_name: str) -> bool`
     - `record_call(tool_name: str, tool_result: Any, turn_idx: Optional[int], ...) -> None` - *Record execution of a tool and update stall counters per reasoning turn.*
     - `check_stall() -> Tuple[bool, bool, Optional[str]]` - *Evaluate current execution state for stall conditions.*
@@ -7228,7 +7229,7 @@
     - `async execute_batch(calls: Sequence[PlannedToolCall], prepare_fn: Callable[[PlannedToolCall], Awaitable[None] | None] | None, execute_fn: Callable[[PlannedToolCall], Awaitable[ToolCallOutcome]] | None, ...) -> list[ToolCallOutcome]`
 - **Top-Level Functions**:
   - `normalize_tool_outcome(raw: Any) -> ToolOutcome`: Normalize legacy string/dict tool returns into a structured ToolOutcome.
-  - `extract_media_blocks_from_tool_result(res: Any) -> tuple[Any, list[dict[str, Any]]]`: Extract native image blocks from a tool result and strip base64 bloat from text payloads.
+  - `extract_media_blocks_from_tool_result(res: Any) -> tuple[Any, list[dict[str, Any]]]`: Extract native image blocks from a tool result and recursively strip base64 bloat.
 
 #### `tool_shield_executor.py` - *Financial-Shielded Tool Executor, Proposal Sizing Auditor, Schema Validator, & Side-Effect Recorder.*
 - **Path**: [`src/monika/application/agent/harness/tool_shield_executor.py`](src/monika/application/agent/harness/tool_shield_executor.py)
@@ -7398,6 +7399,7 @@
   - `check_broker_reconciliation_lock(journal: Any, tool_name: str, session_id: str, ...) -> Optional[Dict[str, Any]]`: Fail-closed block when a financial mutation is attempted while broker reconciliation is pending.
   - `async emit_pre_tool_call_hook(tool_name: str, tool_args: Dict[str, Any], stage_name: str) -> Optional[Dict[str, Any]]`: Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts.
   - `evaluate_guardrail_verdict(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Validate call against GuardrailController; returns error tool_result dict or None.
+  - `invoke_tool_family_quota_check(compactor: Any, tool_name: str, scoped_calls: List[str]) -> Tuple[bool, Optional[str]]`: Invoke compactor.check_tool_family_quota safely across real engines and 2-arg test lambdas.
   - `check_submission_safety_gates(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Enforce Turn-1 technical inspection and verification ledger checks on submit_asset_analysis.
 
 #### `turn_tool_pipeline.py` - *File: src/monika/application/agent/harness/turn_tool_pipeline.py*
@@ -10968,7 +10970,7 @@
   - `async handle_export_dataset_file(args: dict, session: Optional[Any]) -> dict`: Exports database tables and decisions into CSV or Apache Parquet format.
   - `async handle_add_journal_entry(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Adds a qualitative trader journal / psychology reflection entry.
   - `async handle_get_journal_entries(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieves qualitative trader journal entries and reflections.
-  - `async handle_read_system_logs(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Reads system runtime and activity logs for diagnosing system behavior and rejections.
+  - `async handle_read_system_logs(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Reads system runtime and activity logs safely via LogStreamService with redaction & injection filtering.
 
 #### `simulation.py` - *Monte Carlo, strategy backtest, walk-forward, and stress-test simulation handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/simulation.py`](src/monika/application/analysis/tools/handlers/trade_intel/simulation.py)
@@ -11062,10 +11064,11 @@
 - **Path**: [`src/monika/application/analysis/tools/kernel/sandbox_runner.py`](src/monika/application/analysis/tools/kernel/sandbox_runner.py)
 - **Classes**:
   - `class SandboxedKernel`: Subprocess sandbox runner ensuring that untrusted or generated Python code
-    - `__init__(session_id: str, timeout_seconds: float, max_output_chars: int)`
-    - `execute(code_str: str, timeout_seconds: Optional[float], custom_env: Optional[Dict[str, str]]) -> Tuple[str, bool]` - *Executes code in an isolated Python subprocess.*
+    - `__init__(session_id: str, timeout_seconds: float)`
+    - `execute(code_str: str, timeout_seconds: Optional[float], custom_env: Optional[Dict[str, str]]) -> Tuple[str, bool]` - *Execute Python script string cleanly inside an isolated subprocess.*
 - **Top-Level Functions**:
-  - `validate_code_ast(code: str) -> Tuple[bool, str]`: Statically inspects Python code using AST to block dangerous system modules and calls.
+  - `validate_code_ast(code: str) -> Tuple[bool, str]`: Statically inspect Python code via AST using strict module allowlisting,
+  - `build_sandbox_runtime_bootstrap() -> str`: Generate self-contained child-process runtime lockdown code defining `_SAFE_BUILTINS`
 
 ### Folder: `src/monika/application/analysis/tools/mixins` <a id="folder-srcmonikaapplicationanalysistoolsmixins"></a>
 
@@ -13953,7 +13956,8 @@
     - `get_database_models() -> Any`
     - `get_pty_bridge_manager() -> Any`
     - `get_database_module() -> Any`
-    - `async run_dashboard_startup_recovery() -> None` - *Non-blocking TurnJournal and RepairLedger recovery on API startup.*
+    - `async warm_startup_caches() -> None` - *Warm in-memory agent memory and skill consumer caches non-destructively at startup.*
+    - `async run_dashboard_startup_recovery() -> None` - *Non-blocking TurnJournal, RepairLedger, and runtime cache hydration on API startup.*
     - `build_sqlite_url(db_file: Path) -> str`
     - `async test_database_connectivity(db_url: str) -> Optional[str]` - *Verify async storage connectivity (`SELECT 1`). Returns None on success, else error text.*
     - `async run_alembic_upgrade(repo_root: Optional[Path]) -> tuple[bool, str]` - *Execute `python -m alembic upgrade head` asynchronously without blocking the event loop.*
@@ -18013,7 +18017,7 @@
     - `prune_tool_result_text(text: str, threshold_chars: int, head_chars: int, ...) -> tuple[str, bool]`
     - `prune_session_tool_results(messages: list[dict[str, Any]], threshold_chars: int, head_chars: int, ...) -> tuple[list[dict[str, Any]], int]`
     - `find_tool_pairing_balanced_cut(messages: list[dict[str, Any]], target_keep_from_idx: int, min_first_idx: int) -> int`
-    - `check_tool_family_quota(tool_name: str, session_calls: List[str], max_quota: Optional[int]) -> tuple[bool, Optional[str]]`
+    - `check_tool_family_quota(tool_name: str, session_calls: List[str], max_quota: Optional[int], ...) -> tuple[bool, Optional[str]]`
     - `__init__(settings: Optional[dict], domain_profile: Optional[str])`
     - `micro_prune(tool_output: str, tool_name: str) -> str` - *Apply deterministic micro-compaction to raw tool output.*
     - `calculate_history_tokens(messages: List[Dict[str, Any]], last_usage_tokens: Optional[int], trailing_delta_count: Optional[int]) -> int`
@@ -18045,7 +18049,7 @@
 #### `state_anchors.py` - *Decisive state extraction, tool family quotas, token counting, and boundary snapping.*
 - **Path**: [`src/monika/infrastructure/llm/compaction/state_anchors.py`](src/monika/infrastructure/llm/compaction/state_anchors.py)
 - **Top-Level Functions**:
-  - `check_tool_family_quota(tool_name: str, session_calls: List[str], max_quota: Optional[int]) -> tuple[bool, Optional[str]]`: Guard against parameter-variant oscillation loops within the same tool family.
+  - `check_tool_family_quota(tool_name: str, session_calls: List[str], max_quota: Optional[int], ...) -> tuple[bool, Optional[str]]`: Guard against parameter-variant oscillation loops while isolating quotas per symbol.
   - `calculate_history_tokens(messages: List[Dict[str, Any]], last_usage_tokens: Optional[int], trailing_delta_count: Optional[int]) -> int`: Calculate total token load of a message list with full block-type coverage and delta support.
   - `extract_decisive_state(tool_name: str, raw_content: Any) -> str`: Extract decisive numerical anchors from old tool outputs for anti-hallucination retention.
   - `is_clean_boundary(messages: List[Dict[str, Any]], i: int) -> bool`: Return True if index i does not separate an assistant tool call from its matching tool result.

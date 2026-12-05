@@ -65,8 +65,24 @@ class OnboardingService:
         return _operator_store().get_storage_backend()
 
     @staticmethod
+    async def warm_startup_caches() -> None:
+        """Warm in-memory agent memory and skill consumer caches non-destructively at startup."""
+        try:
+            from monika.application.services.agent_memory_service import AgentMemoryService
+
+            await AgentMemoryService.warm_cache()
+        except Exception as err:
+            logger.warning("[OnboardingService] AgentMemoryService cache warmup skipped: %s", err)
+        try:
+            from monika.application.services.skill_workspace_service import SkillWorkspaceService
+
+            await SkillWorkspaceService.hydrate_consumer_cache()
+        except Exception as err:
+            logger.warning("[OnboardingService] SkillWorkspaceService cache hydration skipped: %s", err)
+
+    @staticmethod
     async def run_dashboard_startup_recovery() -> None:
-        """Non-blocking TurnJournal and RepairLedger recovery on API startup."""
+        """Non-blocking TurnJournal, RepairLedger, and runtime cache hydration on API startup."""
         try:
             from monika.application.agent.harness.turn_journal import get_turn_journal
 
@@ -75,6 +91,7 @@ class OnboardingService:
             await asyncio.to_thread(store.run_storage_repair_ledger)
         except Exception as err:
             logger.warning("[OnboardingService] Startup journal/ledger recovery skipped: %s", err)
+        await OnboardingService.warm_startup_caches()
 
     @staticmethod
     def build_sqlite_url(db_file: Path) -> str:

@@ -25,6 +25,12 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.core.security.log_redactor import redact_sensitive_text
+from monika.core.security.terminal_guard import (
+    PROTECTED_DIRECTORIES,
+    assert_safe_read_path,
+    is_secret_credential_file,
+)
 
 logger = logging.getLogger("TradingAgent.Tools.CodeSearch")
 
@@ -119,6 +125,52 @@ def sample_across_top_level(matches: List[Dict[str, Any]], limit: int) -> List[D
     return sampled
 
 
+def _is_secret_search_filename(name: str) -> bool:
+    """Block secrets and unredacted settings variants while keeping .example files readable."""
+    low = name.lower()
+    return is_secret_credential_file(low) or low.startswith("settings.yaml") or low.startswith("settings.yml")
+
+
+def _is_blocked_search_path(fpath: Path, root_resolved: Path) -> bool:
+    """Fail closed on secret files, protected dirs, or symlink escapes outside search root."""
+    try:
+        if fpath.is_symlink():
+            return True
+        resolved = fpath.resolve()
+        rel = resolved.relative_to(root_resolved)
+    except OSError, ValueError:
+        return True
+
+    if _is_secret_search_filename(resolved.name):
+        return True
+
+    for part in rel.parts[:-1]:
+        low_part = part.lower()
+        if low_part.startswith(".") or low_part in PROTECTED_DIRECTORIES or low_part in _DEFAULT_IGNORE_DIRS:
+            return True
+    return False
+
+
+def _resolve_safe_search_root(base_path: str) -> Path:
+    """Validate search base path against repo/temp containment, symlinks, and secret files."""
+    raw = str(base_path or "").strip()
+    low = raw.lower()
+    if low.startswith(("\\\\?\\", "\\\\.\\", "\\??\\", "file://", "smb://")):
+        raise PermissionError(f"Rejected unsafe namespace path: {base_path}")
+    candidate = Path(raw)
+    if candidate.is_symlink():
+        raise PermissionError(f"Symlink target rejected: {base_path}")
+    # Check directory anchor with assert_safe_read_path so regular binary test files like 'nul.txt' inside tmp_path remain skippable
+    anchor = candidate.parent if candidate.suffix else candidate
+    assert_safe_read_path(str(anchor))
+    root = candidate.resolve()
+    if root.is_symlink():
+        raise PermissionError(f"Symlink target rejected: {base_path}")
+    if _is_secret_search_filename(root.name):
+        raise PermissionError(f"Access denied to sensitive file: {root.name}")
+    return root
+
+
 class CodeSearchEngine:
     """Core search engine scanning filesystem directories with safety filters."""
 
@@ -148,7 +200,7 @@ class CodeSearchEngine:
         is_regex: bool = True,
     ) -> List[Dict[str, Any]]:
         """Scans filesystem and returns structured search matches with context."""
-        root = Path(base_path).resolve()
+        root = _resolve_safe_search_root(base_path)
         if not root.exists():
             return []
 
@@ -168,10 +220,19 @@ class CodeSearchEngine:
             files_to_scan.append(root)
         else:
             for dirpath, dirnames, filenames in os.walk(root):
-                # Filter out ignored directories in-place
-                dirnames[:] = [d for d in dirnames if d not in _DEFAULT_IGNORE_DIRS and not d.startswith(".")]
+                # Filter out ignored, protected, hidden, and symlink directories in-place
+                dirnames[:] = [
+                    d
+                    for d in dirnames
+                    if d not in _DEFAULT_IGNORE_DIRS
+                    and d.lower() not in PROTECTED_DIRECTORIES
+                    and not d.startswith(".")
+                    and not (Path(dirpath) / d).is_symlink()
+                ]
                 for fname in filenames:
                     fpath = Path(dirpath) / fname
+                    if _is_blocked_search_path(fpath, root):
+                        continue
                     if file_pattern and not fpath.match(file_pattern):
                         continue
                     if fpath.suffix.lower() in _BINARY_EXTENSIONS:
@@ -211,8 +272,8 @@ class CodeSearchEngine:
                         {
                             "file": rel_path,
                             "line_number": idx + 1,
-                            "line_content": line.rstrip("\r\n"),
-                            "snippet": "".join(snippet),
+                            "line_content": redact_sensitive_text(line.rstrip("\r\n")),
+                            "snippet": redact_sensitive_text("".join(snippet)),
                         }
                     )
 
@@ -234,6 +295,9 @@ async def _search_with_ripgrep(
     import shutil
     import json
 
+    root_resolved = _resolve_safe_search_root(base_path)
+    safe_base = str(root_resolved)
+
     rg_bin = shutil.which("rg")
     if not rg_bin:
         return None
@@ -241,16 +305,34 @@ async def _search_with_ripgrep(
     cmd = [
         rg_bin,
         "--json",
+        "--no-follow",
         "--max-count",
         str(max_results * 2),
         "--context",
         str(context_lines),
     ]
+    for blocked_glob in (
+        "!.env",
+        "!.env.local",
+        "!.env.prod*",
+        "!.env.dev*",
+        "!.env.staging*",
+        "!.env.backup*",
+        "!settings.yaml*",
+        "!settings.yml*",
+        "!*.key",
+        "!*.pem",
+        "!*credentials*.json",
+    ):
+        cmd.extend(["--glob", blocked_glob])
     if not is_regex:
         cmd.append("--fixed-strings")
     if file_pattern:
-        cmd.extend(["--glob", file_pattern])
-    cmd.extend([pattern, base_path])
+        clean_fp = file_pattern.strip()
+        if clean_fp.startswith("-"):
+            raise ValueError("Invalid file_pattern: leading '-' is disallowed.")
+        cmd.extend(["--glob", clean_fp])
+    cmd.extend(["--", pattern, safe_base])
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -268,6 +350,7 @@ async def _search_with_ripgrep(
         return None
 
     matches: List[Dict[str, Any]] = []
+    block_anchor = root_resolved.parent if root_resolved.is_file() else root_resolved
     for raw_line in stdout_bytes.decode("utf-8", errors="replace").splitlines():
         if not raw_line.strip():
             continue
@@ -279,8 +362,13 @@ async def _search_with_ripgrep(
             continue
         data = evt.get("data") or {}
         path_text = str((data.get("path") or {}).get("text") or "")
+        candidate_path = Path(path_text)
+        if not candidate_path.is_absolute():
+            candidate_path = block_anchor / candidate_path
+        if _is_blocked_search_path(candidate_path, block_anchor):
+            continue
         line_num = int(data.get("line_number") or 0)
-        line_text = str((data.get("lines") or {}).get("text") or "").rstrip("\r\n")
+        line_text = redact_sensitive_text(str((data.get("lines") or {}).get("text") or "").rstrip("\r\n"))
         matches.append(
             {
                 "file": path_text,
@@ -311,6 +399,7 @@ async def handle_search_files(
 
     effective_base_path = resolve_workspace_path(params.path, context=context)
     try:
+        assert_safe_read_path(effective_base_path)
         results = await _search_with_ripgrep(
             pattern=params.pattern,
             base_path=effective_base_path,

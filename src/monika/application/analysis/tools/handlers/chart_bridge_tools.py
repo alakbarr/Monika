@@ -116,6 +116,7 @@ async def handle_capture_mt5_chart_screenshot(args: dict, **ctx) -> dict:
                 except Exception as direct_err:
                     logger.debug(f"Direct plot_price_chart error: {direct_err}")
 
+            capture_err = str(res.get("error") or res.get("message") or "MT5 GUI screenshot unavailable")
             if isinstance(fallback_res, dict) and (
                 fallback_res.get("status") == "success" or "file_path" in fallback_res
             ):
@@ -139,9 +140,18 @@ async def handle_capture_mt5_chart_screenshot(args: dict, **ctx) -> dict:
                         "timeframe": timeframe,
                         "screenshot_path": filepath,
                         "vision_payload": vision_res,
+                        "fallback_used": True,
+                        "capture_source": "synthetic_smc_fallback",
+                        "includes_user_drawings": False,
+                        "original_capture_error": capture_err,
                         "message": "SMC Candlestick chart rendered and processed for multimodal vision analysis.",
                     }
-                return fallback_res
+                fb_annotated = dict(fallback_res)
+                fb_annotated.setdefault("fallback_used", True)
+                fb_annotated.setdefault("capture_source", "synthetic_smc_fallback")
+                fb_annotated.setdefault("includes_user_drawings", False)
+                fb_annotated.setdefault("original_capture_error", capture_err)
+                return fb_annotated
             return res
 
         filepath = str(res.get("filepath") or "")
@@ -167,6 +177,9 @@ async def handle_capture_mt5_chart_screenshot(args: dict, **ctx) -> dict:
             "timeframe": timeframe,
             "screenshot_path": filepath,
             "vision_payload": vision_res,
+            "fallback_used": False,
+            "capture_source": "mt5_terminal_gui",
+            "includes_user_drawings": True,
             "message": f"MT5 chart screenshot captured and processed for multimodal vision analysis.",
         }
     except Exception as e:

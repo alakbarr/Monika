@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import collections
+import inspect
 import json
 import logging
 import re
@@ -77,6 +78,7 @@ UNTRUSTED_EXTERNAL_TOOLS = frozenset(
         "browser_get_markdown",
         "browser_extract_content",
         "get_economic_calendar",
+        "read_system_logs",
         "mcp_call",
     }
 )
@@ -344,6 +346,31 @@ def evaluate_guardrail_verdict(
         "content": json.dumps(guard_payload),
         "is_error": guard_verdict.action in ("reject", "nudge"),
     }
+
+
+def invoke_tool_family_quota_check(
+    compactor: Any,
+    tool_name: str,
+    scoped_calls: List[str],
+    *,
+    max_quota: Optional[int] = None,
+    tool_args: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, Optional[str]]:
+    """Invoke compactor.check_tool_family_quota safely across real engines and 2-arg test lambdas."""
+    fn = getattr(compactor, "check_tool_family_quota", None)
+    if fn is None:
+        return True, None
+    try:
+        params = inspect.signature(fn).parameters
+    except TypeError, ValueError:
+        params = {}
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if "tool_args" in params or accepts_var_kw:
+        return fn(tool_name, list(scoped_calls), max_quota=max_quota, tool_args=tool_args)
+    plain_calls = [str(c).split("::", 1)[0] for c in scoped_calls]
+    if "max_quota" in params:
+        return fn(tool_name, plain_calls, max_quota=max_quota)
+    return fn(tool_name, plain_calls)
 
 
 def check_submission_safety_gates(

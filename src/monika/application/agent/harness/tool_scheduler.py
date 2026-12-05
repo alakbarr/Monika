@@ -127,12 +127,48 @@ def _normalize_image_block(block: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _strip_nested_media(
+    obj: Any,
+    media_blocks: list[dict[str, Any]],
+) -> Any:
+    """Recursively extract image blocks and strip base64 bloat from nested payload structures."""
+    if isinstance(obj, str):
+        if obj.startswith("data:image/") and ";base64," in obj:
+            header, b64 = obj.split(";base64,", 1)
+            mime = header[5:] or "image/png"
+            if b64:
+                media_blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+            return "[image attached natively for multimodal inference]"
+        return obj
+    if isinstance(obj, list):
+        kept: list[Any] = []
+        for item in obj:
+            if isinstance(item, dict):
+                norm = _normalize_image_block(item)
+                if norm is not None:
+                    media_blocks.append(norm)
+                    continue
+            kept.append(_strip_nested_media(item, media_blocks))
+        return kept
+    if isinstance(obj, dict):
+        cleaned_obj: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k in ("image_base64", "base64_image") and isinstance(v, str) and len(v) > 256:
+                mime = str(obj.get("media_type") or obj.get("mime_type") or "image/png")
+                media_blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": v}})
+                cleaned_obj[k] = "[image attached natively for multimodal inference]"
+            else:
+                cleaned_obj[k] = _strip_nested_media(v, media_blocks)
+        return cleaned_obj
+    return obj
+
+
 def extract_media_blocks_from_tool_result(
     res: Any,
     *,
     tool_name: str = "",
 ) -> tuple[Any, list[dict[str, Any]]]:
-    """Extract native image blocks from a tool result and strip base64 bloat from text payloads."""
+    """Extract native image blocks from a tool result and recursively strip base64 bloat."""
     parsed = res
     was_json_str = False
     if isinstance(res, str):
@@ -176,6 +212,10 @@ def extract_media_blocks_from_tool_result(
             if b64:
                 media_blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
         cleaned["image_data_uri"] = "[image attached natively for multimodal inference]"
+
+    for k, v in list(cleaned.items()):
+        if isinstance(v, (dict, list)) and k not in ("content_blocks", "media_blocks"):
+            cleaned[k] = _strip_nested_media(v, media_blocks)
 
     if not media_blocks:
         t_low = (tool_name or "").strip().lower()

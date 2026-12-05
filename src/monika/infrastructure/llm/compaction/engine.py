@@ -80,9 +80,13 @@ class ContextCompactionEngine:
 
     @classmethod
     def check_tool_family_quota(
-        cls, tool_name: str, session_calls: List[str], max_quota: Optional[int] = None
+        cls,
+        tool_name: str,
+        session_calls: List[str],
+        max_quota: Optional[int] = None,
+        tool_args: Optional[Dict[str, Any]] = None,
     ) -> tuple[bool, Optional[str]]:
-        return check_tool_family_quota(tool_name, session_calls, max_quota=max_quota)
+        return check_tool_family_quota(tool_name, session_calls, max_quota=max_quota, tool_args=tool_args)
 
     def __init__(self, settings: Optional[dict] = None, domain_profile: Optional[str] = None):
         self.settings = settings or {}

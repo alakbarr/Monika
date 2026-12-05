@@ -580,57 +580,95 @@ class GetJournalEntriesHandler(ToolHandler):
 async def handle_read_system_logs(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
-    """Reads system runtime and activity logs for diagnosing system behavior and rejections."""
+    """Reads system runtime and activity logs safely via LogStreamService with redaction & injection filtering."""
+    import re
+
+    from monika.application.services.log_stream_service import LogStreamService
+    from monika.core.paths import get_logs_dir, get_repo_root
+    from monika.core.security.log_redactor import redact_sensitive_text
+    from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+    def _sanitize_line(text: str) -> str:
+        return PromptInjectionScanner.sanitize_or_block(redact_sensitive_text(text), source="system_logs")
+
     effective_session = session or getattr(executor, "session", None)
     limit = min(2000, max(1, int(args.get("lines") or args.get("limit") or 50)))
     category = args.get("category")
     search = str(args.get("filter_query") or args.get("search") or "").strip()
     source = str(args.get("source") or "").lower().strip()
+    raw_file_name = args.get("file_name") or args.get("filename")
+    min_level = str(args.get("min_level") or "DEBUG")
+    default_repo_logs = (get_repo_root() / "logs").resolve()
+    logs_dir = get_logs_dir().resolve()
+    cwd_logs = (Path.cwd() / "logs").resolve()
+    if logs_dir == default_repo_logs and Path.cwd().resolve() != get_repo_root().resolve() and cwd_logs.is_dir():
+        logs_dir = cwd_logs
 
-    from pathlib import Path
-
-    base_dir = Path(__file__).resolve().parent.parent.parent.parent
-    possible_log_paths = [
-        base_dir / "logs" / "monika.log",
-        Path("logs/monika.log"),
-        base_dir / "trading_agent.log",
-    ]
-    log_file = next((p for p in possible_log_paths if p.exists()), None)
-
-    # If source is explicitly file, or search includes ERROR/WARNING, prioritize physical file:
-    if log_file and (
-        source == "file" or (search and any(w in search.upper() for w in ["ERROR", "WARN", "FAIL", "EXCEPTION"]))
-    ):
+    async def _read_file_entries() -> Optional[dict]:
         try:
-            all_lines = (
-                await asyncio.to_thread(Path(log_file).read_text, encoding="utf-8", errors="ignore")
-            ).splitlines()
-            if search:
-                import re
+            stream_limit = 1000 if search else min(limit, 1000)
+            res = await LogStreamService.read_recent_lines(
+                filename=str(raw_file_name) if raw_file_name else None,
+                min_level=min_level,
+                limit=stream_limit,
+                allowed_dir=logs_dir,
+            )
+        except (PermissionError, ValueError) as sec_err:
+            return {
+                "status": "error",
+                "error": str(sec_err),
+                "count": 0,
+                "total_count": 0,
+                "limit": limit,
+                "truncated": False,
+                "logs": [],
+            }
+        except Exception as read_err:
+            logger.warning(f"Error reading log stream: {read_err}")
+            return None
 
+        raw_val = res.get("lines") if isinstance(res, dict) else None
+        raw_entries: list[Any] = raw_val if isinstance(raw_val, list) else []
+        lines_text = [str(e.get("line") or "").strip() for e in raw_entries if isinstance(e, dict)]
+        if search:
+            try:
                 pattern = (
                     re.compile(re.escape(search), re.IGNORECASE)
                     if not any(c in search for c in "|[]*")
                     else re.compile(search, re.IGNORECASE)
                 )
-                matched_lines = [l.strip() for l in all_lines if pattern.search(l)]
-            else:
-                matched_lines = [l.strip() for l in all_lines]
-            logs = [{"line": l} for l in matched_lines[-limit:]]
-            return {
-                "status": "success",
-                "source": "file",
-                "file_path": str(log_file),
-                "count": len(logs),
-                "total_count": len(matched_lines),
-                "limit": limit,
-                "truncated": len(matched_lines) > len(logs),
-                "logs": logs,
-            }
-        except Exception as e:
-            logger.warning(f"Error reading log file {log_file}: {e}")
+                matched = [ln for ln in lines_text if pattern.search(ln)]
+            except re.error:
+                matched = [ln for ln in lines_text if search.lower() in ln.lower()]
+        else:
+            matched = lines_text
 
-    logs = []
+        if not matched and not raw_file_name and source != "file":
+            return None
+
+        safe_logs = [{"line": _sanitize_line(ln)} for ln in matched[-limit:]]
+        return {
+            "status": "success",
+            "source": "file",
+            "file_path": str(logs_dir / str((res or {}).get("file") or "monika.log")),
+            "count": len(safe_logs),
+            "total_count": len(matched),
+            "limit": limit,
+            "truncated": len(matched) > len(safe_logs),
+            "logs": safe_logs,
+        }
+
+    # If source is explicitly file, file_name is specified, or search includes ERROR/WARNING, prioritize physical file
+    if (
+        raw_file_name
+        or source == "file"
+        or (search and any(w in search.upper() for w in ["ERROR", "WARN", "FAIL", "EXCEPTION"]))
+    ):
+        file_res = await _read_file_entries()
+        if file_res is not None:
+            return file_res
+
+    logs: list[dict[str, Any]] = []
     db_truncated = False
     if effective_session and source != "file":
         categories = [str(category).lower().strip()] if category and category != "all" else None
@@ -644,47 +682,31 @@ async def handle_read_system_logs(
                 )
             )
             db_truncated = len(raw_rows) > limit
-            rows = raw_rows[:limit]
-            for r in rows:
+            for r in raw_rows[:limit]:
                 logs.append(
                     {
                         "id": r.id,
                         "timestamp": r.timestamp.isoformat() if r.timestamp else None,
                         "category": r.category,
-                        "actor": r.actor,
-                        "description": r.description,
+                        "actor": _sanitize_line(str(r.actor or "")),
+                        "description": _sanitize_line(str(r.description or "")),
                     }
                 )
         except Exception as db_err:
             logger.debug(f"DB log query note: {db_err}")
 
-    file_total = 0
-    if not logs and log_file:
-        try:
-            all_lines = (
-                await asyncio.to_thread(Path(log_file).read_text, encoding="utf-8", errors="ignore")
-            ).splitlines()
-            if search:
-                import re
+    if not logs:
+        file_res = await _read_file_entries()
+        if file_res is not None:
+            return file_res
 
-                pattern = re.compile(re.escape(search), re.IGNORECASE)
-                matched = [l.strip() for l in all_lines if pattern.search(l)]
-            else:
-                matched = [l.strip() for l in all_lines]
-            file_total = len(matched)
-            logs = [{"line": l} for l in matched[-limit:]]
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
-
-    total_count = file_total if file_total else len(logs)
-    truncated = (file_total > len(logs)) if file_total else db_truncated
     return {
         "status": "success",
         "source": "file" if not effective_session or source == "file" else "db_activity_log",
         "count": len(logs),
-        "total_count": total_count,
+        "total_count": len(logs),
         "limit": limit,
-        "truncated": truncated,
+        "truncated": db_truncated,
         "logs": logs,
     }
 

@@ -189,11 +189,11 @@ RESTART_MT5_SERVICE_TOOL = _tool(
 
 UPDATE_CONFIG_PARAMETER_TOOL = _tool(
     name="update_config_parameter",
-    description="Safely update a configuration parameter in settings.yaml using atomic writes (e.g. 'trading.risk.risk_per_trade_pct').",
+    description="Safely update a configuration parameter in settings.yaml using atomic writes (e.g. 'trading.risk.risk_percent_per_trade').",
     properties={
         "key": {
             "type": "string",
-            "description": "Dot-separated configuration key path (e.g. 'trading.risk.risk_per_trade_pct' or 'paper_trading.enabled').",
+            "description": "Dot-separated configuration key path (e.g. 'trading.risk.risk_percent_per_trade' or 'paper_trading.enabled').",
         },
         "value": {"type": "string", "description": "New value to set (will be auto-cast to number, bool, or string)."},
         "reason": {"type": "string", "description": "Reason for the configuration change (for audit logs)."},

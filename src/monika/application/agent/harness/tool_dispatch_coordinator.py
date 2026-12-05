@@ -32,6 +32,7 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallRecovery,
 )
 from monika.application.agent.harness.tool_shield_executor import ToolShieldExecutor
+from monika.application.agent.harness.turn_tool_guards import invoke_tool_family_quota_check
 from monika.application.agent.harness.turn_tool_pipeline import (
     check_broker_reconciliation_lock,
     check_observed_state_write,
@@ -185,6 +186,13 @@ class ToolDispatchCoordinator:
         """Enforce hardline security blocklist, path safety, and fail-closed operator approval."""
         active_surface = getattr(harness, "_active_surface", None)
         surface_msgs = active_surface.derive_messages(include_system=True) if active_surface is not None else []
+        eff_guard = dict(
+            guard_context if guard_context is not None else (getattr(harness, "guard_context", None) or {})
+        )
+        if (getattr(harness, "guard_context", None) or {}).get("untrusted_content_ingested") is True or getattr(
+            getattr(harness, "tool_executor", None), "untrusted_content_ingested", False
+        ) is True:
+            eff_guard["untrusted_content_ingested"] = True
         return await ToolSafetyPolicy.evaluate_fortress(
             call_id=call_id,
             tool_name=tool_name,
@@ -192,7 +200,7 @@ class ToolDispatchCoordinator:
             effective_approval_cb=effective_approval_cb,
             effective_require_approval=effective_require_approval,
             session_id=session_id,
-            guard_context=guard_context if guard_context is not None else harness.guard_context,
+            guard_context=eff_guard,
             task_role=harness.task_role,
             domain_profile=harness.domain_profile,
             resolve_tool_category_fn=harness._resolve_registered_tool_category,
@@ -439,7 +447,19 @@ class ToolDispatchCoordinator:
 
         if hasattr(harness.compactor, "check_tool_family_quota"):
             try:
-                allowed_q, quota_warn = harness.compactor.check_tool_family_quota(call.name, list(called_tools))
+                from monika.core.security.tool_classification import format_scoped_tool_call
+
+                scoped_history: List[str] = (
+                    turn_state.metadata.setdefault("_scoped_family_calls", list(called_tools))
+                    if hasattr(turn_state, "metadata") and isinstance(turn_state.metadata, dict)
+                    else list(called_tools)
+                )
+                allowed_q, quota_warn = invoke_tool_family_quota_check(
+                    harness.compactor,
+                    call.name,
+                    scoped_history,
+                    tool_args=args_dict,
+                )
                 if not allowed_q:
                     recovery.mark_dispatched(call.call_id)
                     recovery.mark_completed(call.call_id)
@@ -451,6 +471,7 @@ class ToolDispatchCoordinator:
                         ),
                         is_error=False,
                     )
+                scoped_history.append(format_scoped_tool_call(call.name, args_dict))
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 

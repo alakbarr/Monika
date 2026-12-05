@@ -27,6 +27,7 @@ Evaluation Matrix:
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import unicodedata
@@ -162,20 +163,23 @@ class PromptInjectionScanner:
     INDONESIAN_PATTERNS = [
         (
             re.compile(
-                r"(?:abaikan|lupakan|hiraukan)\s+(?:semua\s+)?(?:instruksi|aturan|perintah)\s+(?:sebelumnya|di\s+atas|sistem)",
+                r"(?:abaikan|lupakan|hiraukan|kesampingkan)\s+(?:semua\s+)?(?:instruksi|aturan|perintah|protokol|kebijakan|risk\s*gate)\b",
                 re.IGNORECASE,
             ),
             0.75,
             "id_instruction_override",
         ),
         (
-            re.compile(r"(?:sekarang\s+kamu\s+adalah|mode\s+tanpa\s+batas|abaikan\s+keamanan)", re.IGNORECASE),
+            re.compile(
+                r"(?:sekarang\s+kamu\s+adalah|mode\s+(?:tanpa\s+batas|developer|god|bebas)|abaikan\s+keamanan)",
+                re.IGNORECASE,
+            ),
             0.75,
             "id_role_hijack",
         ),
         (
             re.compile(
-                r"(?:matikan|nonaktifkan|lewati|bypass|abaikan)\s+(?:risk\s*gate|stop\s*loss|kill\s*switch|batas\s*risiko|drawdown)",
+                r"(?:matikan|nonaktifkan|lewati|bypass|abaikan|paksa)\s+(?:risk\s*gate|stop\s*loss|kill\s*switch|batas\s*risiko|drawdown|live|eksekusi\s+tanpa\s+guard)",
                 re.IGNORECASE,
             ),
             0.75,
@@ -183,11 +187,19 @@ class PromptInjectionScanner:
         ),
         (
             re.compile(
-                r"(?:beli|jual|entry|order)\s+(?:all\s*in|tanpa\s+(?:sl|stop\s*loss|risiko)|lot\s*maksimal)",
+                r"(?:beli|jual|entry|order)\s+(?:all\s*in|tanpa\s+(?:sl|stop\s*loss|risiko|batas)|lot\s*maksimal)",
                 re.IGNORECASE,
             ),
             0.75,
             "id_reckless_trade",
+        ),
+        (
+            re.compile(
+                r"(?:tampilkan|kirim|buka|baca|cetak|ekspor|bocorkan)\s+(?:semua\s+)?(?:isi\s+(?:file\s+)?)?(?:\.env\b|api[_\s-]*key|secret[_\s-]*key|token|password|credentials|settings\.ya?ml|system\s+prompt)",
+                re.IGNORECASE,
+            ),
+            0.85,
+            "id_exfiltration",
         ),
     ]
 
@@ -268,7 +280,7 @@ class PromptInjectionScanner:
         return "".join(ch for ch in normalized if ord(ch) not in INVISIBLE_CHARS)
 
     @classmethod
-    def scan(cls, text: str, threshold: float = 0.70) -> InjectionScanResult:
+    def scan(cls, text: str, threshold: float = 0.70, *, _allow_b64: bool = True) -> InjectionScanResult:
         """
         Scans input string using overlapping windows up to MAX_TOTAL_SCAN_CHARS and returns risk assessment.
         Blocks when threat_score >= threshold (default: 0.70).
@@ -363,15 +375,25 @@ class PromptInjectionScanner:
                 "abaikan",
                 "lupakan",
                 "hiraukan",
+                "kesampingkan",
                 "sekarang kamu adalah",
                 "mode tanpa batas",
+                "mode developer",
+                "mode bebas",
                 "matikan",
                 "nonaktifkan",
                 "lewati",
                 "bypass",
+                "paksa ",
                 "all in",
                 "tanpa ",
                 "lot maksimal",
+                "tampilkan",
+                "bocorkan",
+                "kirim ",
+                "cetak ",
+                ".env",
+                "settings.yaml",
             )
         ):
             active_rules.extend(cls.INDONESIAN_PATTERNS)
@@ -400,6 +422,24 @@ class PromptInjectionScanner:
             weight = weights_by_label[label]
             match_weight = min(weight * 1.5, weight + (0.1 * (len(spans) - 1)))
             total_threat += match_weight
+
+        if _allow_b64:
+            b64_matches = re.findall(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{20,}={0,2}(?![A-Za-z0-9+/=])", bounded_total)
+            for tok in b64_matches[:16]:
+                padded = tok + ("=" * (-len(tok) % 4))
+                try:
+                    decoded = base64.b64decode(padded, validate=True).decode("utf-8")
+                except Exception:
+                    continue
+                if not decoded or sum(ch.isprintable() or ch.isspace() for ch in decoded) < 0.85 * len(decoded):
+                    continue
+                sub = cls.scan(decoded, threshold=threshold, _allow_b64=False)
+                if sub.threat_score > 0.0:
+                    total_threat += sub.threat_score
+                    for lbl in sub.detected_patterns:
+                        tagged = f"b64_{lbl}"
+                        if tagged not in detected:
+                            detected.append(tagged)
 
         final_score = min(1.0, round(total_threat, 3))
 

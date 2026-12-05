@@ -33,6 +33,7 @@ from monika.application.agent.harness.turn_tool_guards import (
     check_broker_reconciliation_lock,
     check_observed_state_write,
     check_submission_safety_gates,
+    invoke_tool_family_quota_check,
     emit_pre_tool_call_hook,
     evaluate_guardrail_verdict,
     record_observed_state_side_effect,
@@ -313,9 +314,13 @@ class TurnToolPipeline:
             )
             tracking.sliding_window_sigs.append(call_sig)
 
+            from monika.core.security.tool_classification import format_scoped_tool_call
+
             max_q = (harness.settings.get("family_quotas") or {}).get(c_name)
-            allowed, quota_warn = harness.compactor.check_tool_family_quota(c_name, direct_calls, max_quota=max_q)
-            direct_calls.append(c_name)
+            allowed, quota_warn = invoke_tool_family_quota_check(
+                harness.compactor, c_name, direct_calls, max_quota=max_q, tool_args=c_input
+            )
+            direct_calls.append(format_scoped_tool_call(c_name, c_input))
             if not allowed:
                 logger.warning(f"[{stage_name}][AgentHarness] Tool Family Quota Exceeded for '{c_name}': {quota_warn}")
                 tracking.tool_calls_made += 1

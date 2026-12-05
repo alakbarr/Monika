@@ -91,6 +91,7 @@ async def _acli_run(args: Any) -> None:
     global_startup_watchdog.report_progress("database_initialization", lease_seconds=60.0)
     logger.info("Initializing database...")
     await cli_main.init_db()
+    await OnboardingService.warm_startup_caches()
 
     global_startup_watchdog.report_progress("startup_health_checks", lease_seconds=120.0)
     logger.info("Running startup health checks...")

@@ -96,6 +96,10 @@ class ToolSafetyPolicy:
             action_type = "mcp_write"
             action_desc = f"MCP write tool '{tool_name}'"
         else:
+            tainted = guard_ctx.get("untrusted_content_ingested") is True
+            taint_escalated_sinks = FILE_WRITE_TOOLS | frozenset(
+                {"execute_code", "execute_analysis_code", "propose_action"}
+            )
             ext_type, ext_desc = classify_extended_hitl_tool(tool_name, arguments)
             if ext_type is not None:
                 action_type = ext_type
@@ -105,6 +109,12 @@ class ToolSafetyPolicy:
                 or (
                     require_approval is None
                     and domain_profile == "chat"
+                    and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
+                )
+                or (
+                    require_approval is None
+                    and tainted
+                    and (tool_name in taint_escalated_sinks or tool_name in MUTATING_ACTIONS_MAP)
                     and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
                 )
                 or (
@@ -125,6 +135,12 @@ class ToolSafetyPolicy:
                 elif tool_name in MUTATING_ACTIONS_MAP:
                     action_type = MUTATING_ACTIONS_MAP[tool_name]
                     action_desc = f"Mutating tool '{tool_name}' ({action_type})"
+                elif tainted and tool_name in ("execute_code", "execute_analysis_code"):
+                    action_type = "execute_code"
+                    action_desc = f"Code execution '{tool_name}' escalated after untrusted content ingestion"
+                elif tainted and tool_name == "propose_action":
+                    action_type = "propose_action"
+                    action_desc = "Trade proposal escalated after untrusted content ingestion"
 
         return action_type, action_desc
 

@@ -197,6 +197,10 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "backup_database",
         "manage_cron",
         "schedule_cron_job",
+        "update_config_parameter",
+        "restart_mt5_service",
+        "skill_manage",
+        "run_system_doctor_check",
     }
 )
 
@@ -228,6 +232,12 @@ def classify_extended_hitl_tool(
         act = str(args.get("action") or "").strip().lower()
         if act in ("create", "edit", "patch", "delete", "write_file", "remove_file", "remove"):
             return "hitl_tool_execution", f"Skill workspace mutation '{act}'"
+        return None, None
+    if clean == "run_system_doctor_check":
+        raw_live = args.get("live_probes")
+        is_live = raw_live.strip().lower() in ("true", "1", "yes") if isinstance(raw_live, str) else bool(raw_live)
+        if is_live:
+            return "hitl_tool_execution", "Live broker/network diagnostics probe requested (live_probes=true)"
         return None, None
     if clean in ("manage_cron", "schedule_cron_job"):
         act = str(args.get("action") or "").strip().lower()
@@ -329,6 +339,28 @@ def is_broker_write_tool(name: str, capability: ToolCapability | None = None) ->
 def is_parallel_safe_capability(capability: ToolCapability | None) -> bool:
     """Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution."""
     return capability in PTC_ALLOWED_CAPABILITIES
+
+
+def format_scoped_tool_call(tool_name: str, tool_args: Optional[Dict[str, Any]] = None) -> str:
+    """Attach canonical symbol/table + timeframe scope to a tool call key when present."""
+    base = (tool_name or "").strip().lower()
+    if not isinstance(tool_args, dict) or not tool_args:
+        return base
+    target = ""
+    for key in ("symbol", "pair", "ticker", "asset", "table_name"):
+        val = tool_args.get(key)
+        if isinstance(val, str) and val.strip():
+            target = val.strip().upper()
+            break
+    if not target:
+        return base
+    tf = ""
+    for tf_key in ("timeframe", "tf"):
+        tf_val = tool_args.get(tf_key)
+        if isinstance(tf_val, str) and tf_val.strip():
+            tf = tf_val.strip().upper()
+            break
+    return f"{base}::{target}:{tf}" if tf else f"{base}::{target}"
 
 
 FILE_WRITE_TOOLS: FrozenSet[str] = frozenset(

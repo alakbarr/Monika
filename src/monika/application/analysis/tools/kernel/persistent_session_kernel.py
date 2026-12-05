@@ -38,7 +38,14 @@ from monika.application.analysis.tools.kernel.code_execution_rpc import (
 )
 from monika.application.analysis.tools.kernel.env_sanitizer import get_sanitized_environment
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
-from monika.application.analysis.tools.kernel.sandbox_runner import validate_code_ast
+from monika.application.analysis.tools.kernel.sandbox_runner import (
+    ALLOWED_SANDBOX_MODULES,
+    DANGEROUS_ATTRIBUTES,
+    FORBIDDEN_CALLS,
+    build_sandbox_runtime_bootstrap,
+    validate_code_ast,
+)
+from monika.core.security.log_redactor import redact_sensitive_text
 
 logger = logging.getLogger("TradingAgent.Tools.PersistentSessionKernel")
 
@@ -56,14 +63,12 @@ import sys
 import threading
 import traceback
 
-_SENTINEL = os.environ["MONIKA_KERNEL_SENTINEL"]
+_SENTINEL = os.environ.pop("MONIKA_KERNEL_SENTINEL", "")
 _CAPTURE_LIMIT = 500000
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
-
-GLOBALS = {"__name__": "__main__", "__builtins__": __builtins__}
 
 def _clip(text):
     if len(text) <= _CAPTURE_LIMIT:
@@ -116,6 +121,10 @@ if sys.platform == "win32":
 else:
     _start_watchdog_posix()
 
+__MONIKA_RUNTIME_SANDBOX_BOOTSTRAP__
+
+GLOBALS = {"__name__": "__main__", "__builtins__": _SAFE_BUILTINS}
+
 def _handle_matplotlib_figures():
     saved = []
     if "matplotlib" in sys.modules:
@@ -136,6 +145,11 @@ def _handle_matplotlib_figures():
             pass
     return saved
 
+_CELL_ALLOWED_MODS = __MONIKA_ALLOWED_MODS__
+_CELL_FORBIDDEN_CALLS = __MONIKA_FORBIDDEN_CALLS__
+_CELL_DANGEROUS_ATTRS = __MONIKA_DANGEROUS_ATTRS__
+
+
 def run_cell(code):
     out_buf, err_buf = io.StringIO(), io.StringIO()
     status, trace = "ok", ""
@@ -146,16 +160,24 @@ def run_cell(code):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     mod_root = alias.name.split(".")[0].lower()
-                    if mod_root in ("ctypes", "subprocess", "socket", "metatrader5", "winreg", "_winapi", "shutil"):
-                        raise PermissionError(f"Restricted module '{mod_root}' blocked by AST sandbox")
-            elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    mod_root = node.module.split(".")[0].lower()
-                    if mod_root in ("ctypes", "subprocess", "socket", "metatrader5", "winreg", "_winapi", "shutil"):
-                        raise PermissionError(f"Restricted module '{mod_root}' blocked by AST sandbox")
+                    if mod_root not in _CELL_ALLOWED_MODS:
+                        raise PermissionError(f"Non-allowlisted module '{mod_root}' blocked by AST sandbox")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mod_root = node.module.split(".")[0].lower()
+                if mod_root not in _CELL_ALLOWED_MODS:
+                    raise PermissionError(f"Non-allowlisted module '{mod_root}' blocked by AST sandbox")
             elif isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Attribute) and node.func.attr in ("order_send", "place_order", "close_position"):
-                    raise PermissionError(f"Restricted broker call '{node.func.attr}' blocked by AST sandbox")
+                if isinstance(node.func, ast.Name) and node.func.id in _CELL_FORBIDDEN_CALLS:
+                    raise PermissionError(f"Restricted builtin '{node.func.id}' blocked by AST sandbox")
+                if isinstance(node.func, ast.Attribute) and (
+                    node.func.attr in _CELL_DANGEROUS_ATTRS
+                    or node.func.attr in _CELL_FORBIDDEN_CALLS
+                    or node.func.attr.startswith("_")
+                ):
+                    raise PermissionError(f"Restricted attribute call '{node.func.attr}' blocked by AST sandbox")
+            elif isinstance(node, ast.Attribute):
+                if node.attr in _CELL_DANGEROUS_ATTRS or node.attr.startswith("_"):
+                    raise PermissionError(f"Restricted attribute '{node.attr}' blocked by AST sandbox")
         with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
             compiled = compile(code, "<monika_cell>", "exec")
             exec(compiled, GLOBALS)
@@ -190,7 +212,7 @@ while True:
         req = json.loads(line)
         if req.get("action") == "reset":
             GLOBALS.clear()
-            GLOBALS.update({"__name__": "__main__", "__builtins__": __builtins__})
+            GLOBALS.update({"__name__": "__main__", "__builtins__": _SAFE_BUILTINS})
             payload = {"status": "ok", "stdout": "[Kernel state reset]", "stderr": "", "traceback": ""}
         else:
             payload = run_cell(req.get("code", ""))
@@ -244,18 +266,34 @@ class PersistentSessionKernel:
             self.cwd = Path(self._temp_dir.name)
 
         # Inject monika_tools.py into session CWD if RPC server is present
+        rpc_port: Optional[int] = None
+        preimports: Tuple[str, ...] = ("numpy", "pandas", "scipy.stats")
         if self.rpc_server and self.rpc_server.port > 0:
+            rpc_port = self.rpc_server.port
             client_code = generate_monika_tools_client_code(
-                port=self.rpc_server.port,
+                port=rpc_port,
                 token=self.rpc_server.rpc_token,
                 allowed_tools=self.rpc_server.allowed_tools,
             )
             stub_path = self.cwd / "monika_tools.py"
             stub_path.write_text(client_code, encoding="utf-8")
+            preimports = ("numpy", "pandas", "scipy.stats", "monika_tools")
+
+        bootstrap_code = build_sandbox_runtime_bootstrap(
+            sandbox_root=str(self.cwd),
+            allowed_rpc_port=rpc_port,
+            preimport_modules=preimports,
+        )
+        runner_script = (
+            _RUNNER_CODE.replace("__MONIKA_RUNTIME_SANDBOX_BOOTSTRAP__", bootstrap_code)
+            .replace("__MONIKA_ALLOWED_MODS__", repr(tuple(sorted(ALLOWED_SANDBOX_MODULES))))
+            .replace("__MONIKA_FORBIDDEN_CALLS__", repr(tuple(sorted(FORBIDDEN_CALLS))))
+            .replace("__MONIKA_DANGEROUS_ATTRS__", repr(tuple(sorted(DANGEROUS_ATTRIBUTES))))
+        )
 
         # Prepare runner script
         runner_path = self.cwd / "_runner.py"
-        runner_path.write_text(_RUNNER_CODE, encoding="utf-8")
+        runner_path.write_text(runner_script, encoding="utf-8")
 
         child_env = get_sanitized_environment()
         child_env["MONIKA_KERNEL_SENTINEL"] = self.sentinel
@@ -395,7 +433,7 @@ class PersistentSessionKernel:
             if traceback_txt and status != "ok":
                 output_parts.append(f"[TRACEBACK]:\n{traceback_txt}")
 
-            full_output = "\n".join(output_parts).strip()
+            full_output = redact_sensitive_text("\n".join(output_parts).strip())
             if not full_output:
                 full_output = "[Execution succeeded with no output]"
 

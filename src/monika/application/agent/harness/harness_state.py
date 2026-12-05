@@ -502,6 +502,8 @@ def init_loop_run_state(
     merged_guard_ctx: Dict[str, Any] = dict(harness.guard_context)
     if guard_context:
         merged_guard_ctx.update(guard_context)
+    if getattr(harness.tool_executor, "untrusted_content_ingested", False) is True:
+        merged_guard_ctx["untrusted_content_ingested"] = True
     merged_guard_ctx.setdefault("stage_name", stage_name)
     merged_guard_ctx.setdefault("task_role", harness.task_role or stage_name)
     merged_guard_ctx.setdefault("domain_profile", harness.domain_profile)

@@ -86,6 +86,17 @@ COMPUTATION_EXPERIMENT_TOOLS: frozenset[str] = frozenset(
     }
 )
 
+RESEARCH_DISCOVERY_TOOLS: frozenset[str] = frozenset(
+    {
+        "web_search",
+        "read_url",
+        "search_academic",
+        "web_fetch",
+        "fetch_web_page",
+        "scrape_url",
+    }
+)
+
 
 class StallGuard:
     """
@@ -95,11 +106,15 @@ class StallGuard:
     if agent fails to advance state after warnings.
     """
 
-    def __init__(self, warning_threshold: int = 10, force_terminate_threshold: int = 16):
+    def __init__(
+        self, warning_threshold: int = 10, force_terminate_threshold: int = 16, novel_research_allowance: int = 8
+    ):
         self.warning_threshold = warning_threshold
         self.force_terminate_threshold = force_terminate_threshold
+        self.novel_research_allowance = novel_research_allowance
         self.consecutive_read_count = 0
         self.redundant_read_count = 0
+        self._novel_research_streak = 0
         self.warning_issued = False
         self.warning_turns_count = 0
         self.seen_content_hashes: deque[str] = deque(maxlen=20)
@@ -179,6 +194,26 @@ class StallGuard:
             self._record_result_hash(tool_name, tool_result)
             return
 
+        if tool_name in RESEARCH_DISCOVERY_TOOLS:
+            sig = self._build_signature(tool_name, tool_args)
+            is_redundant = sig in self.seen_tool_signatures
+            self.seen_tool_signatures.append(sig)
+            if is_redundant:
+                self.redundant_read_count += 1
+                self._increment_turn_counters(turn_idx)
+            else:
+                self._novel_research_streak += 1
+                if self._novel_research_streak <= self.novel_research_allowance:
+                    self.consecutive_read_count = 0
+                    self.warning_issued = False
+                    self.warning_turns_count = 0
+                    if turn_idx is not None:
+                        self._last_turn_idx = turn_idx
+                else:
+                    self._increment_turn_counters(turn_idx)
+            self._record_result_hash(tool_name, tool_result)
+            return
+
         if not self.is_read_only(tool_name):
             # Mutating / state-advancing tool breaks the stall
             self.reset()
@@ -241,6 +276,7 @@ class StallGuard:
         """Reset stall counters upon state-advancing actions."""
         self.consecutive_read_count = 0
         self.redundant_read_count = 0
+        self._novel_research_streak = 0
         self.warning_issued = False
         self.warning_turns_count = 0
         self.seen_tool_signatures.clear()
@@ -251,6 +287,7 @@ class StallGuard:
 __all__ = [
     "COMPUTATION_EXPERIMENT_TOOLS",
     "READ_ONLY_TOOLS",
+    "RESEARCH_DISCOVERY_TOOLS",
     "STATE_ADVANCING_TOOLS",
     "RepeatToolGuard",
     "StallGuard",

@@ -71,8 +71,7 @@ _INSPECT_FUNCTION_CODE = '''def inspect(*values: Any, max_depth: int = 2, max_it
             s = s[: max_chars - 20] + f"... [truncated at {max_chars} chars]"
         formatted.append(s)
     out = " ".join(formatted)
-    import sys as _sys
-    _sys.stdout.write(out + "\\n")
+    print(out)
     return out'''
 
 
@@ -415,6 +414,11 @@ class PTCExecutor:
 
     @staticmethod
     def _validate_code_ast(code: str) -> tuple[bool, str]:
+        from monika.application.analysis.tools.kernel.sandbox_runner import (
+            ALLOWED_SANDBOX_MODULES,
+            DANGEROUS_ATTRIBUTES,
+        )
+
         try:
             tree = ast.parse(code)
         except SyntaxError as exc:
@@ -424,18 +428,41 @@ class PTCExecutor:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     root_mod = alias.name.split(".")[0]
+                    root_low = root_mod.lower()
                     if root_mod in _BLOCKED_PTC_MODULES or "execution" in alias.name or "mt5" in alias.name.lower():
                         return (
                             False,
-                            f"SecurityViolation: Blocked restricted module '{root_mod.lower()}' in PTC sandbox",
+                            f"SecurityViolation: Blocked restricted module '{root_low}' in PTC sandbox",
+                        )
+                    if root_low not in ALLOWED_SANDBOX_MODULES:
+                        return (
+                            False,
+                            f"SecurityViolation: Blocked non-allowlisted module '{root_low}' in PTC sandbox",
                         )
             elif isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
                 root_mod = mod.split(".")[0]
+                root_low = root_mod.lower()
                 if root_mod in _BLOCKED_PTC_MODULES or "execution" in mod or "mt5" in mod.lower():
-                    return False, f"SecurityViolation: Blocked restricted module '{root_mod.lower()}' in PTC sandbox"
+                    return False, f"SecurityViolation: Blocked restricted module '{root_low}' in PTC sandbox"
+                if mod and root_low not in ALLOWED_SANDBOX_MODULES:
+                    return False, f"SecurityViolation: Blocked non-allowlisted module '{root_low}' in PTC sandbox"
+                if not mod:
+                    for alias in node.names:
+                        imp_root = alias.name.split(".")[0]
+                        imp_low = imp_root.lower()
+                        if imp_root in _BLOCKED_PTC_MODULES or "execution" in alias.name or "mt5" in alias.name.lower():
+                            return (
+                                False,
+                                f"SecurityViolation: Blocked restricted module '{imp_low}' in PTC sandbox",
+                            )
+                        if imp_low not in ALLOWED_SANDBOX_MODULES:
+                            return (
+                                False,
+                                f"SecurityViolation: Blocked non-allowlisted module '{imp_low}' in PTC sandbox",
+                            )
             elif isinstance(node, ast.Attribute):
-                if node.attr.startswith("_") or node.attr in _BLOCKED_PTC_ATTRS:
+                if node.attr.startswith("_") or node.attr in _BLOCKED_PTC_ATTRS or node.attr in DANGEROUS_ATTRIBUTES:
                     return False, f"SecurityViolation: Blocked dangerous attribute '{node.attr}' in PTC sandbox"
             elif isinstance(node, ast.Name):
                 if node.id.startswith("_") or node.id in _BLOCKED_PTC_CALLS:
@@ -446,7 +473,9 @@ class PTCExecutor:
                 ):
                     return False, f"SecurityViolation: Blocked builtin call '{node.func.id}' in PTC sandbox"
                 if isinstance(node.func, ast.Attribute) and (
-                    node.func.attr in _BLOCKED_PTC_CALLS or node.func.attr.startswith("_")
+                    node.func.attr in _BLOCKED_PTC_CALLS
+                    or node.func.attr in DANGEROUS_ATTRIBUTES
+                    or node.func.attr.startswith("_")
                 ):
                     return False, f"SecurityViolation: Blocked dangerous attribute '{node.func.attr}' in PTC sandbox"
         return True, ""
@@ -480,14 +509,26 @@ class PTCExecutor:
         return rpc_server, port
 
     async def execute(self, code: str, allowed_tools: Optional[List[str]] = None) -> Dict[str, Any]:
+        import shutil
+        from monika.application.analysis.tools.kernel.sandbox_runner import (
+            _detect_preimport_modules,
+            build_sandbox_runtime_bootstrap,
+        )
         from monika.core.security.env_sanitizer import get_sanitized_environment
+        from monika.core.security.log_redactor import redact_sensitive_text
 
         is_safe, err = self._validate_code_ast(code)
         if not is_safe:
             return {"status": "error", "error": err, "stdout": "", "stderr": err}
 
         rpc_server, port = await self._start_tool_rpc_server(allowed_tools=allowed_tools)
+        ptc_sandbox_dir = Path(tempfile.mkdtemp(prefix="monika_ptc_root_"))
         try:
+            bootstrap = build_sandbox_runtime_bootstrap(
+                sandbox_root=str(ptc_sandbox_dir),
+                allowed_rpc_port=port,
+                preimport_modules=_detect_preimport_modules(code),
+            )
             script_body = (
                 "import json, math, statistics, datetime\n"
                 "def _init_ptc_tools():\n"
@@ -520,7 +561,9 @@ class PTCExecutor:
                 "            return lambda **kw: _call(name, **kw)\n"
                 "    return _ToolsProxy()\n"
                 "tools = _init_ptc_tools()\n"
-                "del _init_ptc_tools\n" + code + "\n"
+                "del _init_ptc_tools\n" + bootstrap + f"\n_monika_ptc_code = {code!r}\n"
+                "_monika_ptc_ns = {'__name__': '__main__', '__builtins__': _SAFE_BUILTINS, 'tools': tools, 'json': json, 'math': math, 'statistics': statistics, 'datetime': datetime}\n"
+                "exec(compile(_monika_ptc_code, '<ptc_cell>', 'exec'), _monika_ptc_ns)\n"
             )
             with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
                 tmp.write(script_body)
@@ -540,6 +583,7 @@ class PTCExecutor:
                     "stderr": subprocess.PIPE,
                     "text": True,
                     "env": env,
+                    "cwd": str(ptc_sandbox_dir),
                     "creationflags": flags,
                 }
                 if sys.platform != "win32":
@@ -575,9 +619,10 @@ class PTCExecutor:
             return {
                 "status": "success" if proc.returncode == 0 else "error",
                 "returncode": proc.returncode,
-                "stdout": proc.stdout,
-                "stderr": proc.stderr,
+                "stdout": redact_sensitive_text(proc.stdout or ""),
+                "stderr": redact_sensitive_text(proc.stderr or ""),
                 "tool_calls_made": rpc_server.tool_call_counter[0],
             }
         finally:
             rpc_server.stop()
+            shutil.rmtree(ptc_sandbox_dir, ignore_errors=True)

@@ -330,6 +330,9 @@ class ToolOutcomeProcessor:
                 exec_ref = getattr(harness, "tool_executor", None)
                 if exec_ref is not None and hasattr(exec_ref, "untrusted_content_ingested"):
                     setattr(exec_ref, "untrusted_content_ingested", True)
+                harness_guard_ctx = getattr(harness, "guard_context", None)
+                if isinstance(harness_guard_ctx, dict):
+                    harness_guard_ctx["untrusted_content_ingested"] = True
                 try:
                     pruned_content = PromptInjectionScanner.sanitize_or_block(pruned_content, source=outcome.name)
                 except Exception as ex:

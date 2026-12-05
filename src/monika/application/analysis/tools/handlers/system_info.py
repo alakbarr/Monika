@@ -267,7 +267,8 @@ async def handle_run_system_doctor_check(
     try:
         from monika.application.diagnostics.doctor import SystemDoctor
 
-        live_probes = bool(args.get("live_probes", False))
+        raw_live = args.get("live_probes", False)
+        live_probes = raw_live.strip().lower() in ("true", "1", "yes") if isinstance(raw_live, str) else bool(raw_live)
         doctor = SystemDoctor(fix=False, live_probes=live_probes, verbose=False)
         await doctor.run_diagnostics()
 
