@@ -9,8 +9,9 @@ Risk Gate — Thin coordinator composing injected pre-execution risk evaluators.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -673,6 +674,39 @@ class RiskGate:
 
     async def _check_edge_status_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
         return await self.intelligence_checks.check_edge_status_not_paused(session, is_backtest=is_backtest)
+
+    async def _check_behavioral_quarantine(
+        self, session: Any, *, as_of: Any | None = None, is_backtest: bool = False
+    ) -> tuple[bool, str]:
+        if is_backtest or session is None:
+            return True, "OK"
+        provider = self.data_provider()
+        if provider is None or not hasattr(provider, "list_user_preferences_by_prefix"):
+            return True, "OK"
+        rows = await provider.list_user_preferences_by_prefix("quarantine_", tx=session)
+        now_utc = as_of if isinstance(as_of, datetime) else datetime.now(timezone.utc)
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        for row in rows or []:
+            if not isinstance(row, dict):
+                return False, "Malformed behavioral quarantine preference (fail-closed)"
+            raw_val = row.get("value")
+            try:
+                val = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+            except TypeError, ValueError, json.JSONDecodeError:
+                return False, "Malformed behavioral quarantine preference (fail-closed)"
+            if not isinstance(val, dict) or not val.get("cooldown_until"):
+                return False, "Malformed behavioral quarantine preference (fail-closed)"
+            try:
+                dt = datetime.fromisoformat(str(val["cooldown_until"]).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            except TypeError, ValueError:
+                return False, "Malformed behavioral quarantine preference (fail-closed)"
+            if now_utc < dt:
+                alert_type = val.get("alert_type") or row.get("key") or "quarantine"
+                return False, f"Behavioral quarantine active ({alert_type}) until {dt.isoformat()}"
+        return True, "OK"
 
     async def _check_evidence_gate(
         self, session: Any, symbol: str, analysis: Any | None = None, is_backtest: bool = False

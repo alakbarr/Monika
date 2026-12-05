@@ -230,7 +230,15 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "profile",
         "_cmd_profile",
-        "[Admin] Pilih profil strategi quant (/profile [a|b|c|ai_only] [hybrid|quant_profile])",
+        "[Admin] Pilih atau rollback profil strategi quant (/profile [a|b|c|ai_only|rollback] [hybrid|quant_profile])",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "missions",
+        "_cmd_missions",
+        "[Admin] Pantau & kendalikan misi otonom (/missions, /mission status|steer|pause|resume|extend|cancel <id>)",
+        aliases=("mission",),
         admin_only=True,
         command_type=CommandType.ADMIN,
     ),
@@ -452,9 +460,16 @@ CLI_COMMAND_SPECS: tuple[CliCommandSpec, ...] = (
     ),
     CliCommandSpec(
         "strategy",
-        "Select strategy profiles and enable or disable strategies",
+        "Select or roll back strategy profiles and enable or disable strategies",
         category="trading",
-        subcommands=("list", "profile", "enable", "disable"),
+        subcommands=("list", "profile", "rollback", "enable", "disable"),
+    ),
+    CliCommandSpec(
+        "missions",
+        "Inspect, steer, extend, and cancel autonomous missions",
+        category="ops",
+        admin_only=True,
+        subcommands=("list", "status", "steer", "extend", "cancel"),
     ),
 )
 

@@ -15,7 +15,7 @@ Monika is an institutional algorithmic trading platform and multi-domain AI assi
 This hub is a compact routing map, never an exhaustive feature list. **NEVER answer "Monika cannot do that" from memory.** Before claiming a feature, tool, setting, or command is missing, verify live against the repository and runtime tools below.
 
 ## Core Surfaces & Entrypoints
-- **Telegram Bot:** Conversational chat, voice memos, photos, multi-format documents (`.pdf`, `.csv`, `.xlsx`, `.docx`, `.txt`, `.md`, `.json`, `.yaml`, `.py`, `.log`), and slash commands (`/status`, `/positions`, `/risk`, `/calendar`, `/macro_weekly`, `/chart`, `/smc`, `/brief`, `/report`, `/tearsheet`, `/research`, `/reset`, `/help`, `/kill`). CLI-only diagnostics like `monika doctor --offline` run in terminal, not Telegram.
+- **Telegram Bot:** Conversational chat, voice memos, photos, multi-format documents (`.pdf`, `.csv`, `.xlsx`, `.docx`, `.txt`, `.md`, `.json`, `.yaml`, `.py`, `.log`), and slash commands (`/status`, `/positions`, `/risk`, `/calendar`, `/macro_weekly`, `/chart`, `/smc`, `/brief`, `/report`, `/tearsheet`, `/research`, `/missions`, `/profile`, `/reset`, `/help`, `/kill`). CLI-only diagnostics like `monika doctor --offline` run in terminal, not Telegram.
 - **CLI & Web Dashboard:** Local interactive CLI (`monika chat`), FastAPI WebSocket dashboard (`http://localhost:8000`), OpenAI-compatible Gateway API (`/v1/chat/completions`), ACP IDE bridge, and headless `UnifiedCronEngine`.
 - **Autonomous Trading Pipeline:** Scheduled LangGraph multi-stage analysis + quantitative strategy council + native Rust acceleration kernels (`src/monika/core/native/monika_core_rs/`).
 
@@ -35,5 +35,7 @@ This hub is a compact routing map, never an exhaustive feature list. **NEVER ans
 | "How do I configure models, MCP, or risk?" | `read_file("config/settings.example.yaml")` (NEVER read `.env` or secrets!) |
 | "Why did an order get rejected or MT5 fail?" | `get_rejection_history`, `get_system_health`, `get_mt5_broker_logs`, `get_server_telemetry` |
 | "Remember my rule / find past chat?" | `memory(action=...)` for durable preferences; `session_search(query=...)` for past chats |
-| "Schedule a recurring reminder/brief?" | `manage_cron(action="add"\|"list"\|"remove", ...)` (backed by `UnifiedCronEngine`) |
+| "Schedule a recurring reminder/brief?" | `manage_cron(action="add"\|"list"\|"remove", ...)` (backed by `UnifiedCronEngine`, supports `launch_mission=True` & WIB timezone) |
 | "Run parallel read-only research?" | `delegate_task(action="spawn", role=..., task=...)` |
+| "Run multi-wave strategy research / long autonomous mission?" | `start_autonomous_mission`, `get_mission_status`, `steer_mission`, `evaluate_strategy_portfolio`, `audit_candidate_on_sealed_holdout`, `create_custom_strategy_profile`, `propose_activate_strategy_profile`, `rollback_strategy_profile` |
+| "Audit MT5 execution, discipline, prop-firm rules, or scan setups?" | `audit_mt5_execution_quality`, `run_behavioral_discipline_audit`, `evaluate_prop_firm_readiness`, `scan_watchlist_setups`, `schedule_pre_news_shield` |

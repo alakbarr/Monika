@@ -80,6 +80,11 @@ Monika/
 │       │   │   │   ├── unified_agent_loop.py
 │       │   │   │   ├── user_approval_service.py
 │       │   │   │   └── verification_evidence_ledger.py
+│       │   │   ├── missions/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── mission_acceptance_verifier.py
+│       │   │   │   ├── mission_runner.py
+│       │   │   │   └── mission_service.py
 │       │   │   ├── monitors/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── db_health.py
@@ -313,6 +318,7 @@ Monika/
 │       │   │   │   ├── connors_rsi2_equity.py
 │       │   │   │   ├── crude_london_breakout.py
 │       │   │   │   ├── cta_d1_trend.py
+│       │   │   │   ├── custom_adapter.py
 │       │   │   │   ├── decay_monitor.py
 │       │   │   │   ├── evidence_store.py
 │       │   │   │   ├── gap_fade.py
@@ -348,6 +354,7 @@ Monika/
 │       │   │   ├── tools/
 │       │   │   │   ├── definitions/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _strategy_lab.py
 │       │   │   │   │   ├── _system_extended.py
 │       │   │   │   │   ├── base.py
 │       │   │   │   │   ├── files.py
@@ -415,6 +422,7 @@ Monika/
 │       │   │   │   │   ├── trade_intel/
 │       │   │   │   │   │   ├── __init__.py
 │       │   │   │   │   │   ├── _performance_helpers.py
+│       │   │   │   │   │   ├── _user_alert_helpers.py
 │       │   │   │   │   │   ├── base.py
 │       │   │   │   │   │   ├── debate.py
 │       │   │   │   │   │   ├── operations.py
@@ -441,6 +449,8 @@ Monika/
 │       │   │   │   │   ├── macro_tools.py
 │       │   │   │   │   ├── market_data.py
 │       │   │   │   │   ├── market_data_tools.py
+│       │   │   │   │   ├── mission_tools.py
+│       │   │   │   │   ├── mt5_trader_toolkit.py
 │       │   │   │   │   ├── news_tools.py
 │       │   │   │   │   ├── pattern_similarity_tools.py
 │       │   │   │   │   ├── phase_transition.py
@@ -450,6 +460,7 @@ Monika/
 │       │   │   │   │   ├── sentiment_tools.py
 │       │   │   │   │   ├── skills_tools.py
 │       │   │   │   │   ├── smc_tools.py
+│       │   │   │   │   ├── strategy_lab_tools.py
 │       │   │   │   │   ├── system_info.py
 │       │   │   │   │   ├── timesfm.py
 │       │   │   │   │   ├── trading_tools.py
@@ -544,6 +555,7 @@ Monika/
 │       │   │   ├── batch_scenario_runner.py
 │       │   │   ├── benchmark_tracker.py
 │       │   │   ├── custom_strategy_backtester.py
+│       │   │   ├── historical_data_provisioner.py
 │       │   │   ├── indicator_catalog.py
 │       │   │   ├── isolated_harness_candle_sim.py
 │       │   │   ├── isolated_harness_models.py
@@ -559,11 +571,13 @@ Monika/
 │       │   │   ├── pit_quant_runner.py
 │       │   │   ├── pit_replay_runner.py
 │       │   │   ├── point_in_time_engine.py
+│       │   │   ├── portfolio_strategy_evaluator.py
 │       │   │   ├── price_series.py
 │       │   │   ├── report_generator.py
 │       │   │   ├── statistical_tests.py
 │       │   │   ├── visual_strategy_compiler.py
-│       │   │   └── walk_forward_engine.py
+│       │   │   ├── walk_forward_engine.py
+│       │   │   └── weekly_consistency.py
 │       │   ├── benchmark/
 │       │   │   ├── fixtures/
 │       │   │   │   ├── debate/
@@ -963,12 +977,14 @@ Monika/
 │       │   │   └── cot_thresholds.py
 │       │   ├── config/
 │       │   │   ├── __init__.py
+│       │   │   ├── _custom_profile_bridge.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_trading.py
 │       │   │   ├── _section_resolvers.py
 │       │   │   ├── antigravity_spec.py
 │       │   │   ├── atomic_writer.py
 │       │   │   ├── config_manager.py
+│       │   │   ├── custom_strategy_profiles.py
 │       │   │   ├── env_file_manager.py
 │       │   │   ├── hot_reload.py
 │       │   │   ├── key_validator.py
@@ -1563,6 +1579,7 @@ Monika/
 │       │   │   ├── market_data_feed_port.py
 │       │   │   ├── mcp.py
 │       │   │   ├── memory_store_port.py
+│       │   │   ├── mission_store_port.py
 │       │   │   ├── model_provider_port.py
 │       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
@@ -1866,6 +1883,7 @@ Monika/
 │       │   │   │   ├── market_data_repository.py
 │       │   │   │   ├── market_structure_repository.py
 │       │   │   │   ├── memory_store_repository.py
+│       │   │   │   ├── mission_store_repo.py
 │       │   │   │   ├── orchestrator_repository.py
 │       │   │   │   ├── paper_tracker_repository.py
 │       │   │   │   ├── paper_trade_repository.py
@@ -2197,6 +2215,7 @@ Monika/
 │       │   │   ├── generated_tokens.py
 │       │   │   ├── harness_audit.py
 │       │   │   ├── main.py
+│       │   │   ├── missions_cmd.py
 │       │   │   ├── onboarding_trader.py
 │       │   │   ├── platform_compat.py
 │       │   │   ├── plugins.py
@@ -2282,6 +2301,7 @@ Monika/
 │       │   ├── telegram/
 │       │   │   ├── controllers/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── admin_missions.py
 │       │   │   │   ├── admin_ops.py
 │       │   │   │   ├── admin_plugins.py
 │       │   │   │   ├── admin_strategies.py
@@ -2926,6 +2946,7 @@ Monika/
 │   │   │   │   │   ├── test_stage2_react_deadlock_prevention.py
 │   │   │   │   │   ├── test_stall_guard.py
 │   │   │   │   │   ├── test_stall_guard_and_final_synthesis.py
+│   │   │   │   │   ├── test_stall_guard_compactor_and_routing.py
 │   │   │   │   │   ├── test_structured_context_engine.py
 │   │   │   │   │   ├── test_subagents_taskboard_plan_cron_skills.py
 │   │   │   │   │   ├── test_tool_batch_and_repair.py
@@ -2943,6 +2964,8 @@ Monika/
 │   │   │   │   │   ├── test_wave3c2a_group4_context_and_compaction.py
 │   │   │   │   │   ├── test_wave3c2a_group5_pipeline_and_loop.py
 │   │   │   │   │   └── test_windows_shell_and_multimodal_vision.py
+│   │   │   │   ├── missions/
+│   │   │   │   │   └── test_autonomous_mission_engine.py
 │   │   │   │   ├── moa_alternation/
 │   │   │   │   │   └── test_moa_loop.py
 │   │   │   │   ├── monitors/
@@ -3200,6 +3223,7 @@ Monika/
 │   │   │   │   │   ├── test_market_quote_tool.py
 │   │   │   │   │   ├── test_mcp_client_manager.py
 │   │   │   │   │   ├── test_mechanical_risk_gate.py
+│   │   │   │   │   ├── test_mission_lab_and_mt5_toolkit.py
 │   │   │   │   │   ├── test_news_tools.py
 │   │   │   │   │   ├── test_progressive_tools.py
 │   │   │   │   │   ├── test_provider_and_tools_verification.py
@@ -3300,6 +3324,7 @@ Monika/
 │   │   │   │   ├── test_backtest_pit_and_reports_full_coverage.py
 │   │   │   │   ├── test_benchmark_tracker.py
 │   │   │   │   ├── test_canonical_price_loader.py
+│   │   │   │   ├── test_causal_sandbox_htf_and_weekly.py
 │   │   │   │   ├── test_core_remediation_invariants.py
 │   │   │   │   ├── test_execution_invariants.py
 │   │   │   │   ├── test_indicators_and_session_remediation.py
@@ -3308,6 +3333,7 @@ Monika/
 │   │   │   │   ├── test_outcome_evaluator.py
 │   │   │   │   ├── test_outcome_evaluator_dynamic_friction.py
 │   │   │   │   ├── test_point_in_time_engine.py
+│   │   │   │   ├── test_portfolio_and_sealed_holdout.py
 │   │   │   │   ├── test_purged_wfe_and_pbo.py
 │   │   │   │   ├── test_statistical_tests.py
 │   │   │   │   ├── test_visual_strategy_and_backtester.py
@@ -3424,6 +3450,7 @@ Monika/
 │   │   │   │   ├── test_friday_gap_protection.py
 │   │   │   │   ├── test_macro_data_scheduler.py
 │   │   │   │   ├── test_market_data_scheduler.py
+│   │   │   │   ├── test_mt5_quarantine_triggers_and_cron.py
 │   │   │   │   ├── test_news_watcher.py
 │   │   │   │   ├── test_playbook_curator.py
 │   │   │   │   ├── test_position_exit_reviewer.py
@@ -3507,10 +3534,12 @@ Monika/
 │   │   │   │   ├── test_config_runtime_wiring.py
 │   │   │   │   ├── test_config_schemas.py
 │   │   │   │   ├── test_config_settings_full_coverage.py
+│   │   │   │   ├── test_custom_profiles_and_runtime_bridge.py
 │   │   │   │   ├── test_env_file_manager.py
 │   │   │   │   ├── test_hybrid_core_primitives.py
 │   │   │   │   ├── test_key_validator.py
 │   │   │   │   ├── test_migrations.py
+│   │   │   │   ├── test_mission_contracts_and_profile_specs.py
 │   │   │   │   ├── test_modular_config.py
 │   │   │   │   ├── test_operator_commands_ssot.py
 │   │   │   │   ├── test_role_wall_clock_and_budgets.py
@@ -3817,6 +3846,7 @@ Monika/
 │   │   │   │   ├── test_memory_and_cleanup.py
 │   │   │   │   ├── test_memory_skills_and_traps.py
 │   │   │   │   ├── test_migration_0010_downgrade.py
+│   │   │   │   ├── test_mission_store_and_data_provisioner.py
 │   │   │   │   ├── test_models.py
 │   │   │   │   ├── test_multi_stage_trade_plan.py
 │   │   │   │   ├── test_outcome_evaluator_realism.py
@@ -4057,6 +4087,7 @@ Monika/
 │   │   │   │   ├── test_telegram_streaming_tools.py
 │   │   │   │   └── test_voice_handler.py
 │   │   │   ├── test_chat_session_reset_regressions.py
+│   │   │   ├── test_hitl_stop_orders_and_channels.py
 │   │   │   └── test_phase4c_runtime_wiring.py
 │   │   ├── perf/
 │   │   │   └── test_microstructure_perf.py
@@ -4317,4 +4348,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 449 | **Total Tracked Files**: 3837
+**Total Tracked Directories**: 451 | **Total Tracked Files**: 3866

@@ -8,6 +8,7 @@ Tool collections and stage groupings for AI Trading Agent pipelines.
 
 from __future__ import annotations
 
+from monika.application.analysis.tools.definitions._strategy_lab import ALL_MISSION_LAB_AND_MT5_TOOLS
 from monika.application.analysis.tools.definitions.base import *
 from monika.application.analysis.tools.definitions.macro import *
 from monika.application.analysis.tools.definitions.market import *
@@ -490,6 +491,7 @@ _extend_unique(
     [t for t in PORTFOLIO_RISK_AND_SCANNER_TOOLS if t is not RUN_MODEL_BENCHMARK_TOOL],
 )
 _extend_unique(OPERATOR_INTERACTIVE_TOOLS, [DIFF_CENTRAL_BANK_DOCUMENTS, TODO_WRITE])
+_extend_unique(OPERATOR_INTERACTIVE_TOOLS, ALL_MISSION_LAB_AND_MT5_TOOLS)
 
 
 _INTERACTIVE_EXCLUDED_TOOLS: frozenset[str] = frozenset(

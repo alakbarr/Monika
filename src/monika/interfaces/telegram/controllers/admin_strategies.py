@@ -132,6 +132,12 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
     if not bot._is_admin(update):
         return await bot._reject_non_admin(update)
 
+    if args and args[0].strip().lower() == "rollback":
+        from monika.interfaces.telegram.controllers.admin_missions import handle_profile_rollback_command
+
+        await handle_profile_rollback_command(bot, update, ctx)
+        return
+
     force_flag = any(a in ("-y", "--force") for a in args)
     clean_args = [a for a in args if a not in ("-y", "--force")]
     target_name = clean_args[0] if clean_args else ""

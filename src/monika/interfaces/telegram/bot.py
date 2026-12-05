@@ -26,6 +26,7 @@ from monika.core.streaming.message_debouncer import MessageDebouncer
 from monika.core.streaming.streaming_lease import StreamWriterLeaseCoordinator
 from monika.interfaces.telegram.command_router import COMMAND_REGISTRY, CommandRouter
 from monika.interfaces.telegram.controllers import (
+    admin_missions,
     admin_ops,
     admin_plugins,
     admin_strategies,
@@ -419,6 +420,7 @@ def _bind_controller_commands() -> None:
         admin_ops,
         admin_plugins,
         admin_strategies,
+        admin_missions,
     ):
         for attr_name in dir(mod):
             if attr_name.startswith("cmd_"):

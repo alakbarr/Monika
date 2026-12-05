@@ -35,44 +35,16 @@ def _runtime() -> ToolTradeIntelRuntimePort:
     return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
 
+from monika.application.analysis.tools.handlers.trade_intel._user_alert_helpers import (
+    handle_create_price_alert_impl,
+    handle_schedule_pre_news_shield,
+)
+
+
 async def handle_create_price_alert(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
-    effective_session = session or getattr(executor, "session", None)
-    symbol = (args.get("symbol") or getattr(executor, "symbol", "") or "").strip().upper().replace("/", "")
-    price_level = float(args.get("price_level") or 0.0)
-    condition = (args.get("condition") or "above").lower()
-    note = args.get("note") or "Ad-hoc user price alert"
-
-    if not symbol or price_level <= 0:
-        return {"error": "Valid symbol and positive price_level are required"}
-    if not effective_session:
-        return {"status": "no_session"}
-
-    trigger: Any = await _store().create_price_alert_trigger(
-        tx=effective_session,
-        condition_json=json.dumps(
-            {
-                "symbol": symbol,
-                "price": price_level,
-                "target_price": price_level,
-                "direction": condition,
-                "condition": condition,
-                "is_user_alert": True,
-                "note": note,
-            }
-        ),
-        created_at=clock.now(),
-    )
-
-    return {
-        "status": "created",
-        "trigger_id": trigger.id,
-        "symbol": symbol,
-        "condition": condition,
-        "price_level": price_level,
-        "message": f"Price alert #{trigger.id} berhasil dibuat untuk {symbol} saat harga {condition} {price_level}",
-    }
+    return await handle_create_price_alert_impl(args, session=session, executor=executor, **kwargs)
 
 
 @register_tool(

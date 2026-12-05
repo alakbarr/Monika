@@ -424,12 +424,14 @@ PROPOSE_ACTION = _tool(
                 "execute_terminal_command",
                 "desktop_gui_action",
                 "partial_close_and_breakeven",
+                "activate_strategy_profile",
+                "rollback_strategy_profile",
             ],
             "description": "Type of action to propose.",
         },
         "params": {
             "type": "object",
-            "description": "Action parameters. For place_order: {symbol, direction: 'buy'|'sell', order_type: 'market'|'limit', entry_price, stop_loss, take_profit, rationale}. For close_position: {ticket, volume (optional float for partial close)}. For partial_close_and_breakeven: {ticket, volume: float, reason}. For bulk_breakeven/secure_positions: {symbol (optional), only_profit: bool}. For set_trailing_stop: {symbol (optional), trailing_pips: float}. For close_all_positions: {reason (optional)}. For close_paper_trade: {paper_trade_id or symbol, volume (optional)}. For modify_sl_tp/modify_paper_sl_tp: {ticket or paper_trade_id, sl, tp}. For cancel_order: {ticket (integer MT5 order ticket), symbol (optional)}. For cancel_trigger: {trigger_id}. For save_market_intelligence: {title, summary, intel_type, affected_symbols, directive, target_cycle}. For db_mutation: {table_name: str, operation: 'insert'|'update'|'delete', target_id: Optional[str|int], data: Optional[dict], reason: str}. For execute_terminal_command: {command: str}. For desktop_gui_action: {action: 'screenshot'|'left_click'|'type_text'|'key_press', coordinate, text, key}.",
+            "description": "Action parameters. For place_order: {symbol, direction: 'buy'|'sell', order_type: 'buy_stop'|'sell_stop'|'buy_limit'|'sell_limit'|'market', entry_price, stop_loss, take_profit, rationale}. For close_position: {ticket, volume (optional float for partial close)}. For partial_close_and_breakeven: {ticket, volume: float, reason}. For bulk_breakeven/secure_positions: {symbol (optional), only_profit: bool}. For set_trailing_stop: {symbol (optional), trailing_pips: float}. For close_all_positions: {reason (optional)}. For close_paper_trade: {paper_trade_id or symbol, volume (optional)}. For modify_sl_tp/modify_paper_sl_tp: {ticket or paper_trade_id, sl, tp}. For cancel_order: {ticket (integer MT5 order ticket), symbol (optional)}. For cancel_trigger: {trigger_id}. For save_market_intelligence: {title, summary, intel_type, affected_symbols, directive, target_cycle}. For db_mutation: {table_name: str, operation: 'insert'|'update'|'delete', target_id: Optional[str|int], data: Optional[dict], reason: str}. For execute_terminal_command: {command: str}. For desktop_gui_action: {action: 'screenshot'|'left_click'|'type_text'|'key_press', coordinate, text, key}.",
         },
         "reason": {
             "type": "string",

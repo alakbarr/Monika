@@ -634,9 +634,11 @@ async def test_runtime_bridge_cooldown_orthogonal_preflight_reload_and_lifecycle
     mock_store = MagicMock()
     mock_store.list_recent_closed_positions = AsyncMock(return_value=[])
     mock_store.get_recent_strategy_analysis_time = AsyncMock(return_value=None)
-    with patch("monika.application.scheduler.edge_strategy_runner._risk_store", return_value=mock_store):
-        assert await runner._is_in_cooldown(None, "cust_1", "XAUUSD", 1250.0, cooldown_override=60.0) is True
-        assert await runner._is_in_cooldown(None, "cust_1", "XAUUSD", 1350.0, cooldown_override=60.0) is False
+    from monika.application.scheduler import edge_strategy_runner as esr_mod
+
+    monkeypatch.setattr(esr_mod, "_risk_store", lambda: mock_store)
+    assert await runner._is_in_cooldown(None, "cust_1", "XAUUSD", 1250.0, cooldown_override=60.0) is True
+    assert await runner._is_in_cooldown(None, "cust_1", "XAUUSD", 1350.0, cooldown_override=60.0) is False
 
     # 2. _edge_strategy_evaluators orthogonal_portfolio routing
     runner._materialize_and_route = AsyncMock()

@@ -197,6 +197,23 @@ class _RiskStateComponent(_RiskRepositoryBase):
             return pref.value_json
         return default
 
+    async def list_user_preferences_by_prefix(
+        self, prefix: str, *, user_id: str = "default", tx: Any = None
+    ) -> list[dict[str, Any]]:
+        """List active user preferences whose key starts with prefix."""
+        return await self._run_read(tx, lambda s: self._query_user_preferences_by_prefix(s, prefix, user_id))
+
+    async def _query_user_preferences_by_prefix(
+        self, session: AsyncSession, prefix: str, user_id: str
+    ) -> list[dict[str, Any]]:
+        stmt = select(UserPreference).where(
+            UserPreference.user_id == user_id,
+            UserPreference.key.startswith(prefix),
+            UserPreference.is_active.is_(True),
+        )
+        res = await session.execute(stmt)
+        return [{"key": row.key, "value": row.value_json} for row in res.scalars().all()]
+
     async def get_loss_streak(
         self,
         is_paper: bool = False,

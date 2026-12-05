@@ -22,6 +22,8 @@ from monika.application.analysis.tools.handlers import (
     market_data,
     # Phase 5 modular handlers
     market_data_tools,
+    mission_tools,
+    mt5_trader_toolkit,
     news_tools,
     pattern_similarity_tools,
     phase_transition,
@@ -31,6 +33,7 @@ from monika.application.analysis.tools.handlers import (
     sentiment_tools,
     skills_tools,
     smc_tools,
+    strategy_lab_tools,
     system_info,
     timesfm,
     trade_intel,
@@ -65,4 +68,7 @@ __all__ = [
     "analytical_query_builder",
     "behavioral_alert_tool",
     "broker_profile_tool",
+    "mission_tools",
+    "mt5_trader_toolkit",
+    "strategy_lab_tools",
 ]

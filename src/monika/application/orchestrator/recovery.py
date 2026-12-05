@@ -417,6 +417,16 @@ class AgentRecoveryComponent:
                         logger.info("[Recovery] StrategyDecayMonitor health state restored from DB")
                     except Exception as decay_err:
                         logger.debug(f"[Recovery] Failed to restore StrategyDecayMonitor state: {decay_err}")
+
+                    # 1e. Recover interrupted autonomous missions from SQLite WAL store
+                    try:
+                        from monika.application.agent.missions import get_autonomous_mission_service
+
+                        recovered = await get_autonomous_mission_service().recover_interrupted_missions()
+                        if recovered:
+                            logger.info(f"[Recovery] Recovered {len(recovered)} interrupted autonomous mission(s)")
+                    except Exception as mission_err:
+                        logger.debug(f"[Recovery] Failed to recover interrupted autonomous missions: {mission_err}")
                 finally:
                     warmup_evt = getattr(self, "_warmup_complete", None)
                     if warmup_evt is not None:

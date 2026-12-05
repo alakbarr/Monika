@@ -408,6 +408,30 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                         logger.error(f"[UnifiedCronEngine] Callback execution error for '{job.job_id}': {cb_exc}")
                         exit_code = 1
                         execution_output = str(cb_exc)
+            elif (
+                not job.no_agent
+                and job.prompt
+                and isinstance(job.metadata, dict)
+                and bool(job.metadata.get("launch_mission"))
+            ):
+                try:
+                    from monika.application.agent.missions.mission_service import get_autonomous_mission_service
+
+                    mission_svc = get_autonomous_mission_service()
+                    record, created = run_coro_sync(
+                        mission_svc.start_mission(
+                            goal=job.prompt,
+                            origin_channel=job.target_delivery or "telegram",
+                            origin_chat_id=job.target_destination or "default",
+                        ),
+                        self._loop,
+                        timeout=job.timeout_seconds,
+                    )
+                    execution_output = f"Mission {'started' if created else 'already active'}: {record.mission_id}"
+                except Exception as m_exc:
+                    logger.error(f"[UnifiedCronEngine] Mission launch failed for '{job.job_id}': {m_exc}")
+                    exit_code = 1
+                    execution_output = str(m_exc)
             elif not job.no_agent and job.prompt:
                 try:
                     from monika.application.agent.chat_tool_router import ChatToolRouter

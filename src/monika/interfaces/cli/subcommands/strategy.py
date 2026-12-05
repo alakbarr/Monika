@@ -66,6 +66,9 @@ class StrategySubcommand(Subcommand):
         dis_p.add_argument("strategy_id", help="Strategy ID")
         dis_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
 
+        rb_p = act_sub.add_parser("rollback", help="Roll back to previous_strategy_profile with hot-reload.")
+        rb_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+
         return parser
 
     async def execute(self, args: argparse.Namespace) -> int:
@@ -221,6 +224,22 @@ class StrategySubcommand(Subcommand):
 
             state_word = "ENABLED" if enable_flag else "DISABLED"
             console.print(f"[green]Strategy '[cyan]{sid}[/cyan]' {state_word} -> {written}[/green]")
+            return 0
+
+        if action == "rollback":
+            from monika.interfaces.cli.missions_cmd import run_profile_rollback
+
+            try:
+                prev_pid, written, reloaded = await run_profile_rollback(
+                    target_path=Path(cfg_path_arg) if cfg_path_arg else None
+                )
+            except Exception as exc:
+                console.print(f"[red]Failed rolling back strategy profile: {exc}[/red]")
+                return 1
+            console.print(
+                f"[green]Rolled back strategy profile to '[cyan]{prev_pid}[/cyan]' -> {written} "
+                f"(reloaded={reloaded})[/green]"
+            )
             return 0
 
         console.print(f"[yellow]Unknown strategy action: {action}[/yellow]")

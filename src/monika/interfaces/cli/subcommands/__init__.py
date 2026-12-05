@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable, List, Optional
 from monika.interfaces.cli.subcommands.base import Subcommand
 
 if TYPE_CHECKING:
+    from monika.interfaces.cli.missions_cmd import MissionsSubcommand
     from monika.interfaces.cli.subcommands.daemon import DaemonSubcommand
     from monika.interfaces.cli.subcommands.desks import DesksSubcommand
     from monika.interfaces.cli.subcommands.mcp import McpSubcommand
@@ -183,6 +184,28 @@ def _register_strategy_subparser(subparsers: argparse._SubParsersAction) -> argp
     dis_p = act_sub.add_parser("disable", help="Disable a specific strategy in settings.yaml")
     dis_p.add_argument("strategy_id", help="Strategy ID")
     dis_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+    rb_p = act_sub.add_parser("rollback", help="Roll back to previous_strategy_profile with hot-reload")
+    rb_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+    return parser
+
+
+def _register_missions_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    parser = subparsers.add_parser(
+        "missions",
+        help="Inspect, steer, extend, and cancel autonomous missions.",
+    )
+    act_sub = parser.add_subparsers(dest="missions_action")
+    act_sub.add_parser("list", help="List autonomous missions.")
+    st_p = act_sub.add_parser("status", help="Show mission status and Pareto frontier.")
+    st_p.add_argument("mission_id", help="Mission ID")
+    steer_p = act_sub.add_parser("steer", help="Send a steering directive to a running mission.")
+    steer_p.add_argument("mission_id", help="Mission ID")
+    steer_p.add_argument("instruction", help="Steering instruction text")
+    ext_p = act_sub.add_parser("extend", help="Extend mission wave/time/cost budget.")
+    ext_p.add_argument("mission_id", help="Mission ID")
+    ext_p.add_argument("--waves", type=int, default=12, help="Additional waves")
+    can_p = act_sub.add_parser("cancel", help="Cancel an autonomous mission.")
+    can_p.add_argument("mission_id", help="Mission ID")
     return parser
 
 
@@ -243,6 +266,13 @@ AVAILABLE_SUBCOMMANDS: List[Subcommand] = [
         "StrategySubcommand",
         _register_strategy_subparser,
     ),
+    _LazySubcommand(
+        "missions",
+        "Inspect, steer, extend, and cancel autonomous missions.",
+        "monika.interfaces.cli.missions_cmd",
+        "MissionsSubcommand",
+        _register_missions_subparser,
+    ),
 ]
 
 
@@ -256,6 +286,7 @@ def __getattr__(name: str) -> Any:
         "UpgradeSubcommand": ("monika.interfaces.cli.subcommands.upgrade", "UpgradeSubcommand"),
         "DesksSubcommand": ("monika.interfaces.cli.subcommands.desks", "DesksSubcommand"),
         "StrategySubcommand": ("monika.interfaces.cli.subcommands.strategy", "StrategySubcommand"),
+        "MissionsSubcommand": ("monika.interfaces.cli.missions_cmd", "MissionsSubcommand"),
     }
     if name in _mapping:
         mod_name, cls_name = _mapping[name]
@@ -277,4 +308,5 @@ __all__ = [
     "UpgradeSubcommand",
     "DesksSubcommand",
     "StrategySubcommand",
+    "MissionsSubcommand",
 ]

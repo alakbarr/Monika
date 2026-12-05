@@ -90,6 +90,12 @@ class RiskDataProviderProtocol(Protocol):
         """Retrieve user configuration preference value."""
         ...
 
+    async def list_user_preferences_by_prefix(
+        self, prefix: str, *, user_id: str = "default", tx: Any = None
+    ) -> list[dict[str, Any]]:
+        """List active user preferences whose key starts with prefix."""
+        ...
+
     async def get_recent_price_bars(
         self,
         symbol: str,

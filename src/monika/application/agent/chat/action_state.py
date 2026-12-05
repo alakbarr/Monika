@@ -308,6 +308,8 @@ class ActionStateComponent(_ChatAgentBase):
             "exit_plan_mode",
             "partial_close_and_breakeven",
             "hitl_tool_execution",
+            "activate_strategy_profile",
+            "rollback_strategy_profile",
         ):
             logger.warning(f"Unknown proposed action type: {action_type}")
             return None
@@ -321,6 +323,8 @@ class ActionStateComponent(_ChatAgentBase):
             "db_mutation",
             "update_config",
             "hitl_tool_execution",
+            "activate_strategy_profile",
+            "rollback_strategy_profile",
         )
         if action_type in _ADMIN_ONLY_ACTIONS and not getattr(self, "is_admin", False):
             logger.warning(f"[ChatAgent] {action_type} proposal rejected: admin access is required.")
@@ -385,6 +389,32 @@ class ActionStateComponent(_ChatAgentBase):
             t_name = params.get("tool_name", "unknown")
             t_args = params.get("args", {})
             description = f"Aksi Terproteksi (HITL):\n• Tool: {t_name}\n• Detail: {proposed.get('description') or json.dumps(t_args, default=str)[:200]}"
+        elif action_type == "activate_strategy_profile":
+            pid = params.get("profile_id", "unknown")
+            mode_raw = str(params.get("target_mode") or params.get("mode") or "PAPER").upper()
+            mode_lbl = "LIVE — FR-5.3 Graduated" if mode_raw == "LIVE" else "PAPER"
+            pos_cnt = params.get("open_positions_count", 0)
+            fpnl = params.get("floating_pnl")
+            pos_line = f"• Posisi Aktif: {pos_cnt}" + (
+                f" (Floating PnL: ${float(fpnl):+,.2f})" if fpnl is not None else ""
+            )
+            sc = params.get("scorecard") or params.get("metrics") or {}
+            sc_lines = [
+                f"  - OOS Profit Factor: {sc.get('oos_pf', 'N/A')} | Trades/Minggu: {sc.get('trades_per_week', 'N/A')}",
+                f"  - Minggu Profit: {sc.get('profitable_weeks_pct', 'N/A')}% | Max DD: {sc.get('max_drawdown_pct', 'N/A')}%",
+                f"  - DSR: {sc.get('dsr', 'N/A')} | FDR q: {sc.get('fdr_q', 'N/A')} | PBO: {sc.get('cscv_pbo', 'N/A')}",
+            ]
+            description = (
+                f"Aktivasi Profil Strategi:\n"
+                f"• Profil: {pid}\n"
+                f"• Mode: {mode_lbl}\n"
+                f"{pos_line}\n"
+                f"• 8-Point Statistical Scorecard:\n" + "\n".join(sc_lines)
+            )
+        elif action_type == "rollback_strategy_profile":
+            pid = params.get("previous_profile_id") or params.get("profile_id") or "previous"
+            rsn = proposed.get("reason") or params.get("reason") or "Rollback ke profil sebelumnya"
+            description = f"Rollback Profil Strategi:\n• Target Profil: {pid}\n• Alasan: {rsn}"
 
         # HIGH-2: Tool Guardrail validation
         verdict = self.guardrail_controller.validate_tool_call(

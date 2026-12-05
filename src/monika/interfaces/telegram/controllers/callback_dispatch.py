@@ -11,6 +11,7 @@ from typing import Any
 from telegram import Message, Update
 from telegram.ext import ContextTypes
 
+from monika.interfaces.telegram.controllers.admin_missions import handle_mission_callback
 from monika.interfaces.telegram.controllers.callback_execution import (
     handle_approval_callback,
     handle_position_callback,
@@ -249,6 +250,8 @@ async def handle_callback_query(bot: Any, update: Update, ctx: ContextTypes.DEFA
             await query.edit_message_text("Kill switch latched in database. ExecutionService is not connected.")
         return
 
+    if await handle_mission_callback(bot, update, query, user_id, data):
+        return
     if await handle_position_callback(bot, update, query, data):
         return
     if await handle_approval_callback(bot, update, query, user_id, data):

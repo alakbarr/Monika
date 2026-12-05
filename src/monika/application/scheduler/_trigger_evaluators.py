@@ -22,14 +22,24 @@ async def evaluate_trigger(checker: Any, trigger: Any) -> "bool | str":
         logger.warning(f"Trigger {trigger.id} has invalid condition_json")
         return "invalid"
 
+    if condition.get("pre_news_shield") or trigger_type == "pre_news_shield":
+        return check_pre_news_shield(trigger, condition)
+
     if trigger_type in ("price_level", "price", "indicator", "news"):
-        if checker._trigger_age_exceeded(trigger, max_hours=checker.max_age_hours):
+        max_h = checker.max_age_hours
+        if condition.get("is_user_alert"):
+            try:
+                raw_ttl = float(condition.get("expires_in_hours") or 168.0)
+            except TypeError, ValueError:
+                raw_ttl = 168.0
+            max_h = max(1.0, min(720.0, raw_ttl))
+        if checker._trigger_age_exceeded(trigger, max_hours=max_h):
             return "expired"
 
-    if trigger_type in ("price_level", "price"):
-        return await checker._check_price_level(trigger, condition)
-    elif trigger_type == "indicator":
+    if trigger_type == "indicator" or (trigger_type in ("price_level", "price") and condition.get("indicator")):
         return await checker._check_indicator(trigger, condition)
+    elif trigger_type in ("price_level", "price"):
+        return await checker._check_price_level(trigger, condition)
     elif trigger_type in ("time", "force_close", "cancel_pending", "order_ttl", "cancel_pending_order"):
         return checker._check_time(trigger, condition)
     elif trigger_type in ("macro_event", "macro", "post_news"):
@@ -39,6 +49,32 @@ async def evaluate_trigger(checker: Any, trigger: Any) -> "bool | str":
     else:
         logger.debug(f"Unknown trigger type: {trigger_type}")
         return "invalid"
+
+
+def check_pre_news_shield(trigger: Any, condition: dict) -> "bool | str":
+    """Evaluate pre_news_shield trigger firing lead_minutes before event_time and expiring 30m after."""
+    from monika.application.scheduler import trigger_checker as _tc
+
+    raw_time = condition.get("event_time") or condition.get("time") or condition.get("release_time")
+    if not raw_time:
+        return "invalid"
+    try:
+        if isinstance(raw_time, (int, float)):
+            event_dt = datetime.fromtimestamp(raw_time, tz=timezone.utc)
+        else:
+            event_dt = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+            if event_dt.tzinfo is None:
+                event_dt = event_dt.replace(tzinfo=timezone.utc)
+        lead_minutes = max(1.0, float(condition.get("lead_minutes") or 30.0))
+    except TypeError, ValueError:
+        return "invalid"
+
+    now_dt = _tc.clock.now()
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    if now_dt > event_dt + timedelta(minutes=30):
+        return "expired"
+    return now_dt >= event_dt - timedelta(minutes=lead_minutes)
 
 
 def check_macro_event(trigger: Any, condition: dict) -> "bool | str":

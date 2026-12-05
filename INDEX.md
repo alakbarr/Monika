@@ -51,6 +51,7 @@
 - [`src/monika/application/agent`](#folder-srcmonikaapplicationagent)
 - [`src/monika/application/agent/chat`](#folder-srcmonikaapplicationagentchat)
 - [`src/monika/application/agent/harness`](#folder-srcmonikaapplicationagentharness)
+- [`src/monika/application/agent/missions`](#folder-srcmonikaapplicationagentmissions)
 - [`src/monika/application/agent/monitors`](#folder-srcmonikaapplicationagentmonitors)
 - [`src/monika/application/agent/team`](#folder-srcmonikaapplicationagentteam)
 - [`src/monika/application/analysis`](#folder-srcmonikaapplicationanalysis)
@@ -353,6 +354,19 @@
 #### `__init__.py` - *Monika Core Configuration Package.*
 - **Path**: [`src/monika/core/config/__init__.py`](src/monika/core/config/__init__.py)
 
+#### `_custom_profile_bridge.py` - *Bridge helpers integrating validated custom strategy profiles into StrategyProfileService.*
+- **Path**: [`src/monika/core/config/_custom_profile_bridge.py`](src/monika/core/config/_custom_profile_bridge.py)
+- **Top-Level Functions**:
+  - `custom_spec_to_profile_spec(custom: CustomStrategyProfileSpec, spec_cls: type[StrategyProfileSpec]) -> StrategyProfileSpec`: Convert a CustomStrategyProfileSpec into a StrategyProfileSpec.
+  - `load_custom_profile_map(spec_cls: type[StrategyProfileSpec], builtin_aliases: Mapping[str, str]) -> tuple[dict[str, StrategyProfileSpec], dict[str, str]]`: Load custom profiles from disk and build converted specs plus non-colliding alias map.
+  - `resolve_profile_id_with_custom(name: str, builtin_profiles: Mapping[str, StrategyProfileSpec], builtin_aliases: Mapping[str, str], ...) -> str`: Resolve built-in or custom profile ID / alias into canonical profile_id.
+  - `get_profile_with_custom(name: str, builtin_profiles: Mapping[str, StrategyProfileSpec], builtin_aliases: Mapping[str, str], ...) -> StrategyProfileSpec`: Return StrategyProfileSpec for a built-in or custom profile ID / alias.
+  - `list_profiles_with_custom(builtin_profiles: Mapping[str, StrategyProfileSpec], builtin_aliases: Mapping[str, str], spec_cls: type[StrategyProfileSpec]) -> list[StrategyProfileSpec]`: Return ordered built-in profiles followed by sorted custom profiles.
+  - `get_custom_graduation_strategy_ids(active_prof: str, decision_mode: str) -> list[str]`: Return graduation strategy IDs for an active custom profile.
+  - `record_previous_profile_if_changed(existing: Mapping[str, Any], patch_trading: dict[str, Any], merged_trading: dict[str, Any], ...) -> None`: Record trading.previous_strategy_profile before overwriting when switching profiles.
+  - `apply_mode_aware_paper_preservation(existing: Mapping[str, Any], patch: dict[str, Any], merged: dict[str, Any], ...) -> None`: Enforce fail-closed paper_trading preservation when applying a profile.
+  - `read_previous_profile_for_rollback(resolved_path: Path) -> str`: Read trading.previous_strategy_profile from settings YAML or raise ValueError fail-closed.
+
 #### `_schemas_platform.py` - *Platform, harness, security, workspace, and MCP Pydantic configuration schemas.*
 - **Path**: [`src/monika/core/config/_schemas_platform.py`](src/monika/core/config/_schemas_platform.py)
 - **Classes**:
@@ -508,6 +522,20 @@
     - `stop_watcher() -> None` - *Stops background file watcher.*
     - `stop() -> None` - *Standard lifecycle stop alias.*
 
+#### `custom_strategy_profiles.py` - *Dynamic Custom Strategy Profiles Registry, Hard Safety Bounds, and HMAC-SHA256 Certification.*
+- **Path**: [`src/monika/core/config/custom_strategy_profiles.py`](src/monika/core/config/custom_strategy_profiles.py)
+- **Classes**:
+  - `class StatisticalCertification(BaseModel)`: Cryptographically bound 8-Point Institutional Statistical Proof scorecard.
+  - `class CustomStrategyProfileSpec(BaseModel)`: Validated custom trading strategy profile persisted atomically in custom_profiles.json.
+- **Top-Level Functions**:
+  - `canonical_certification_payload(profile_id: str, cert: StatisticalCertification | Mapping[str, Any]) -> bytes`: Build deterministic canonical JSON bytes signed by HMAC-SHA256.
+  - `compute_certification_hmac(profile_id: str, cert: StatisticalCertification | Mapping[str, Any], secret: bytes) -> str`: Compute HMAC-SHA256 hex digest binding a custom profile's statistical proof to the server secret.
+  - `verify_profile_certification_signature(spec: CustomStrategyProfileSpec) -> tuple[bool, str]`: Verify key-rotation-aware HMAC-SHA256 certification and optional runtime code-hash integrity.
+  - `get_custom_profiles_path(path: Path | str | None) -> Path`: Resolve canonical custom_profiles.json path under get_data_dir().
+  - `load_custom_profiles(path: Path | str | None) -> dict[str, CustomStrategyProfileSpec]`: Load validated custom profiles from disk, skipping corrupt entries safely.
+  - `save_custom_profile(spec: CustomStrategyProfileSpec) -> Path`: Validate and atomically persist a custom strategy profile to custom_profiles.json.
+  - `delete_custom_profile(profile_id: str) -> bool`: Delete a custom profile by ID atomically. Built-in IDs can never be deleted.
+
 #### `env_file_manager.py` - *Atomic .env file manager.*
 - **Path**: [`src/monika/core/config/env_file_manager.py`](src/monika/core/config/env_file_manager.py)
 - **Classes**:
@@ -640,6 +668,7 @@
     - `list_profiles() -> list[StrategyProfileSpec]` - *Return ordered list of all available strategy profiles.*
     - `build_settings_patch(profile_name: str) -> dict[str, Any]` - *Construct the atomic configuration update dict for a given profile.*
     - `apply_profile(profile_name: str) -> Path` - *Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.*
+    - `rollback_previous_profile() -> tuple[str, Path]` - *Roll back to trading.previous_strategy_profile recorded before the last profile switch.*
 - **Top-Level Functions**:
   - `get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tuple[str, ...]`: Return active strategy IDs scoped for Paper Graduation under the current profile.
   - `is_macro_regime_council_mode(settings: Mapping[str, Any] | None) -> bool`: Return True when `ai_engine` is configured as `macro_regime_council`.
@@ -4714,6 +4743,46 @@
   - `register_memory_store_port_factory(factory: Any) -> None`
   - `get_memory_store_port(session: Any) -> Optional[MemoryStorePort]`
 
+#### `mission_store_port.py` - *Pure domain port and typed DTO contracts for the Durable Multi-Wave Autonomous Mission Engine.*
+- **Path**: [`src/monika/domain/ports/mission_store_port.py`](src/monika/domain/ports/mission_store_port.py)
+- **Classes**:
+  - `class MissionArchetype(str, Enum)`: Canonical mission archetypes supported by AutonomousMissionService.
+  - `class MissionStatus(str, Enum)`: Durable lifecycle states for long-horizon autonomous missions.
+  - `class MissionBudgetPolicy`: Safety & plateau budget governor defaults (Owner Decision A1).
+    - `to_dict() -> dict[str, Any]`
+    - `from_dict(data: Mapping[str, Any] | None) -> MissionBudgetPolicy`
+  - `class MissionAcceptanceCriteria`: Deterministic completion contract across all 4 mission archetypes.
+    - `to_dict() -> dict[str, Any]`
+    - `from_dict(data: Mapping[str, Any] | None) -> MissionAcceptanceCriteria`
+  - `class MissionRecord`: Durable top-level mission row persisted in missions.db.
+    - `to_dict() -> dict[str, Any]`
+  - `class MissionWaveRecord`: Checkpoint record for one completed or timed-out mission wave.
+  - `class ExperimentTrialRecord`: Immutable audit record for one Stage-1 exploration or Stage-2 holdout trial.
+  - `class MissionSteeringEvent`: Operator steering directive injected mid-mission.
+  - `class MissionApprovalRecord`: Durable cross-channel HITL approval record surviving daemon restarts.
+  - `class MissionStorePort(Protocol)`: Domain persistence protocol for autonomous missions (implemented by SQLite WAL repo).
+    - `async create_mission(record: MissionRecord) -> MissionRecord`
+    - `async get_mission(mission_id: str) -> MissionRecord | None`
+    - `async find_active_by_goal_hash(goal_hash: str) -> MissionRecord | None`
+    - `async list_missions() -> list[MissionRecord]`
+    - `async list_recoverable_missions() -> list[MissionRecord]`
+    - `async update_mission_state(mission_id: str) -> MissionRecord | None`
+    - `async extend_mission_budget(mission_id: str) -> MissionRecord | None`
+    - `async record_wave(wave: MissionWaveRecord) -> None`
+    - `async list_waves(mission_id: str) -> list[MissionWaveRecord]`
+    - `async record_experiment(trial: ExperimentTrialRecord) -> tuple[bool, int]`
+    - `async list_experiments(mission_id: str) -> list[ExperimentTrialRecord]`
+    - `async list_pareto_frontier(mission_id: str) -> list[ExperimentTrialRecord]`
+    - `async increment_holdout_audits(mission_id: str) -> tuple[bool, int, int]`
+    - `async add_steering_event(mission_id: str, instruction: str) -> int`
+    - `async pop_pending_steering_events(mission_id: str) -> list[MissionSteeringEvent]`
+    - `async create_approval(approval: MissionApprovalRecord) -> MissionApprovalRecord`
+    - `async get_approval(approval_id: str) -> MissionApprovalRecord | None`
+    - `async list_pending_approvals(mission_id: str | None) -> list[MissionApprovalRecord]`
+    - `async resolve_approval(approval_id: str) -> MissionApprovalRecord | None`
+- **Top-Level Functions**:
+  - `compute_goal_hash(goal: str, archetype: MissionArchetype | str) -> str`: Compute a deterministic normalized dedup hash for an autonomous mission goal.
+
 #### `model_provider_port.py` - *Canonical Domain Port #5: Model Provider & LLM Client Gateway Port.*
 - **Path**: [`src/monika/domain/ports/model_provider_port.py`](src/monika/domain/ports/model_provider_port.py)
 - **Classes**:
@@ -4927,6 +4996,7 @@
     - `async get_recent_vix(session: Any | None, as_of: datetime | None) -> float | None` - *Return latest available VIX index level.*
     - `async get_system_config_value(key: str, default: Any, session: Any | None) -> Any` - *Retrieve dynamic configuration override by key.*
     - `async get_user_preference(key: str, default: Any, session: Any | None) -> Any` - *Retrieve user configuration preference value.*
+    - `async list_user_preferences_by_prefix(prefix: str) -> list[dict[str, Any]]` - *List active user preferences whose key starts with prefix.*
     - `async get_recent_price_bars(symbol: str, timeframe: str, limit: int, ...) -> list[dict[str, Any]]` - *Retrieve OHLCV price bars for volatility, correlation, or indicator checks.*
     - `async get_loss_streak(is_paper: bool, session: Any | None, as_of: datetime | None, ...) -> int` - *Return count of consecutive realized losses.*
     - `async get_economic_calendar_events(start_time: datetime, end_time: datetime, currencies: list[str] | None, ...) -> list[dict[str, Any]]` - *Retrieve high and medium impact economic calendar events in time window.*
@@ -7042,6 +7112,8 @@
     - `append_profile_meta_blocks(summary_str: str, resolved_profile: str, read_files: List[str], ...) -> str` - *Append deterministic XML meta-blocks if omitted by auxiliary LLM output.*
     - `async summarize_middle(middle_messages: List[dict], domain_profile: Optional[str]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
     - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any], ...) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
+- **Top-Level Functions**:
+  - `extract_experiment_research_facts(messages_or_text: Any) -> Dict[str, List[str]]`: Extract mission criteria, tried hypotheses/params, OOS frontier, rejection reasons, and next directions.
 
 #### `symbol_segment_planner.py` - *Symbol Concurrency Segment Planner for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/symbol_segment_planner.py`](src/monika/application/agent/harness/symbol_segment_planner.py)
@@ -7376,6 +7448,52 @@
     - `get_passed_records(symbol: Optional[str]) -> List[VerificationRecord]` - *Return list of passed records for a symbol.*
 - **Top-Level Functions**:
   - `compute_evidence_hash(symbol: str, entry: float, stop_loss: float, ...) -> str`: Produces canonical SHA-256 fingerprint for verified trading parameters.
+
+### Folder: `src/monika/application/agent/missions` <a id="folder-srcmonikaapplicationagentmissions"></a>
+
+#### `__init__.py` - *Autonomous multi-wave mission engine package.*
+- **Path**: [`src/monika/application/agent/missions/__init__.py`](src/monika/application/agent/missions/__init__.py)
+
+#### `mission_acceptance_verifier.py` - *Deterministic 8-Point Statistical Proof Gate and multi-archetype mission verifiers.*
+- **Path**: [`src/monika/application/agent/missions/mission_acceptance_verifier.py`](src/monika/application/agent/missions/mission_acceptance_verifier.py)
+- **Classes**:
+  - `class VerificationResult`: Outcome of deterministic mission acceptance verification.
+- **Top-Level Functions**:
+  - `verify_strategy_8_point_proof(profile_id: str, verified_run_id: str, mission_id: str | None, ...) -> VerificationResult`: Evaluate all 8 institutional statistical proof gates and sign certification on pass.
+  - `verify_deliverable_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify deep-research deliverables for existence, extensions, placeholders, sections, and sources.
+  - `verify_general_checklist_mission(completed_checks: Mapping[str, str], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify that every required checklist item has non-empty evidence.
+
+#### `mission_runner.py` - *Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and steering.*
+- **Path**: [`src/monika/application/agent/missions/mission_runner.py`](src/monika/application/agent/missions/mission_runner.py)
+- **Classes**:
+  - `class WaveExecutionOutcome`: Result returned by a single bounded wave execution.
+  - `class MissionCapabilityPack`: Focused tool allowlist per mission archetype to prevent context bloat.
+    - `tools_for(archetype: MissionArchetype) -> tuple[str, ...]` - *Return the focused tool allowlist for the given mission archetype.*
+  - `class MissionRunner`: Async multi-wave mission runner with budget governor, E-Stop, and steering.
+    - `__init__() -> None`
+    - `async push_steering(mission_id: str, instruction: str) -> int` - *Persist a steering directive and enqueue it for an active wave if running.*
+    - `async run_mission(mission_id: str) -> MissionRecord` - *Execute bounded mission waves until completion, approval, decision gate, or halt.*
+- **Top-Level Functions**:
+  - `build_hydrated_wave_context(mission: MissionRecord, pareto: Sequence[ExperimentTrialRecord], recent_trials: Sequence[ExperimentTrialRecord], ...) -> str`: Build a bounded (< 4000 char) wave prompt context from durable mission state.
+
+#### `mission_service.py` - *Autonomous mission lifecycle service, deduplication, concurrency cap, and recovery.*
+- **Path**: [`src/monika/application/agent/missions/mission_service.py`](src/monika/application/agent/missions/mission_service.py)
+- **Classes**:
+  - `class AutonomousMissionService`: Orchestrates durable autonomous missions with dedup, concurrency limits, and recovery.
+    - `__init__() -> None`
+    - `active_task_count() -> int` - *Return count of currently active in-process mission tasks.*
+    - `async start_mission(goal: str) -> tuple[MissionRecord, bool]` - *Create and optionally launch a mission, deduplicating active goals by goal_hash.*
+    - `async get_status(mission_id: str) -> MissionRecord | None` - *Return current durable state for a mission.*
+    - `async list_missions() -> list[MissionRecord]` - *List durable missions filtered by optional statuses.*
+    - `async steer_mission(mission_id: str, instruction: str) -> int` - *Inject a mid-mission steering directive into the runner and durable store.*
+    - `async pause_mission(mission_id: str) -> MissionRecord | None` - *Transition a mission to PAUSED.*
+    - `async resume_mission(mission_id: str) -> MissionRecord | None` - *Transition a mission back to QUEUED and optionally launch its runner task.*
+    - `async extend_mission_budget(mission_id: str) -> MissionRecord | None` - *Extend mission budget ceilings and optionally resume execution.*
+    - `async cancel_mission(mission_id: str) -> MissionRecord | None` - *Cancel a mission and its active background task if running.*
+    - `async recover_interrupted_missions() -> list[MissionRecord]` - *Recover QUEUED/RUNNING missions after daemon restart up to the concurrency cap.*
+- **Top-Level Functions**:
+  - `get_autonomous_mission_service() -> AutonomousMissionService`: Resolve the container-managed AutonomousMissionService singleton.
+  - `clear_autonomous_mission_service() -> None`: Clear the container-managed AutonomousMissionService singleton for test isolation.
 
 ### Folder: `src/monika/application/agent/monitors` <a id="folder-srcmonikaapplicationagentmonitors"></a>
 
@@ -8913,7 +9031,7 @@
     - `async get_historical_candles(session: Any, symbol: str, timeframe: str, ...) -> list[CandleDict]` - *Built-in helper for quantitative strategies to retrieve historical OHLCV candles.*
     - `derive_atr_brackets(entry_price: float, candles: list[CandleDict], direction: str, ...) -> tuple[float, float]` - *Compute robust ATR-based Stop Loss and Take Profit levels.*
     - `build_bracket(entry_price: float, direction: str, atr: float, ...) -> tuple[float, float]` - *Compute robust, geometrically sound Stop Loss and Take Profit levels using InstrumentIdentity digits.*
-    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> EdgeSignal`
+    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> Optional[EdgeSignal]`
 
 #### `bb_volume_profile.py`
 - **Path**: [`src/monika/application/analysis/strategies/bb_volume_profile.py`](src/monika/application/analysis/strategies/bb_volume_profile.py)
@@ -8970,6 +9088,16 @@
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
+#### `custom_adapter.py` - *Runtime adapter bridging validated Custom Strategies into StrategyRegistry & EdgeStrategyRunner.*
+- **Path**: [`src/monika/application/analysis/strategies/custom_adapter.py`](src/monika/application/analysis/strategies/custom_adapter.py)
+- **Classes**:
+  - `class CustomEdgeStrategyAdapter(EdgeStrategy)`: EdgeStrategy adapter executing a validated visual or Python custom strategy.
+    - `__init__(settings: Optional[dict], custom_spec: Optional[Mapping[str, Any]]) -> None`
+    - `async evaluate(session: Any, symbol: str, settings: dict, ...) -> Optional[EdgeSignal]`
+- **Top-Level Functions**:
+  - `compute_custom_strategy_code_hash(mode: str, visual_rules: Mapping[str, Any] | None, python_code: str | None) -> str`: Compute canonical SHA-256 hex digest of a custom strategy's executable definition.
+  - `async load_custom_strategies_into_registry(session: Any, settings: Optional[Mapping[str, Any]]) -> list[str]`: Load custom strategies referenced by active profile/settings into StrategyRegistry.
+
 #### `decay_monitor.py` - *Strategy Decay Monitor: Automated strategy degradation detection & state machine.*
 - **Path**: [`src/monika/application/analysis/strategies/decay_monitor.py`](src/monika/application/analysis/strategies/decay_monitor.py)
 - **Classes**:
@@ -8987,6 +9115,7 @@
     - `is_tradeable(strategy_id: str) -> bool` - *ACTIVE and MONITORING states are allowed to emit signals.*
     - `is_live_ready(strategy_id: str) -> bool` - *Check if strategy is healthy, unquarantined, and has passed the paper incubation gate.*
     - `record_trade_outcome(strategy_id: str, win: bool, is_paper: bool, ...) -> StrategyHealth` - *Update state upon individual trade completion (paper or live).*
+    - `seed_certified_strategy(strategy_id: str) -> StrategyHealth` - *Seed StrategyDecayMonitor state for an HITL-approved custom strategy (Paper or Live-certified).*
     - `evaluate(strategy_id: str, recent_trades: List[Any], baseline_win_rate: float) -> StrategyHealth` - *Evaluate strategy against a window of recent trades.*
     - `to_dict() -> Dict[str, Dict[str, Any]]`
     - `from_dict(data: Dict[str, Any]) -> None`
@@ -9574,6 +9703,9 @@
 
 #### `__init__.py` - *Modular tool definitions for AI Trading Agent pipelines.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/__init__.py`](src/monika/application/analysis/tools/definitions/__init__.py)
+
+#### `_strategy_lab.py` - *Tool definitions for Autonomous Missions, Strategy Lab, and MT5 Trader Toolkit.*
+- **Path**: [`src/monika/application/analysis/tools/definitions/_strategy_lab.py`](src/monika/application/analysis/tools/definitions/_strategy_lab.py)
 
 #### `_system_extended.py` - *Extended system analytics, reporting, terminal, browser, script persistence,*
 - **Path**: [`src/monika/application/analysis/tools/definitions/_system_extended.py`](src/monika/application/analysis/tools/definitions/_system_extended.py)
@@ -10264,6 +10396,55 @@
 #### `market_data_tools.py` - *Backward-compatible facade for market data tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/market_data_tools.py`](src/monika/application/analysis/tools/handlers/market_data_tools.py)
 
+#### `mission_tools.py` - *Tool handlers for Autonomous Multi-Wave Mission lifecycle management.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/mission_tools.py`](src/monika/application/analysis/tools/handlers/mission_tools.py)
+- **Classes**:
+  - `class StartAutonomousMissionHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class GetMissionStatusHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ListMissionsHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class SteerMissionHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class PauseMissionHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ResumeMissionHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ExtendMissionBudgetHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class CancelMissionHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+- **Top-Level Functions**:
+  - `async handle_start_autonomous_mission(args: dict[str, object], session: object) -> dict[str, object]`: Start or deduplicate an autonomous mission.
+  - `async handle_get_mission_status(args: dict[str, object], session: object) -> dict[str, object]`: Return mission state, waves, Pareto frontier, pending approvals, and holdout budget.
+  - `async handle_list_missions(args: dict[str, object], session: object) -> dict[str, object]`: List durable missions with optional status filter.
+  - `async handle_steer_mission(args: dict[str, object], session: object) -> dict[str, object]`: Inject a mid-mission steering directive.
+  - `async handle_pause_mission(args: dict[str, object], session: object) -> dict[str, object]`: Pause an active mission.
+  - `async handle_resume_mission(args: dict[str, object], session: object) -> dict[str, object]`: Resume a paused or interrupted mission.
+  - `async handle_extend_mission_budget(args: dict[str, object], session: object) -> dict[str, object]`: Extend budget ceilings for an autonomous mission.
+  - `async handle_cancel_mission(args: dict[str, object], session: object) -> dict[str, object]`: Cancel an autonomous mission.
+
+#### `mt5_trader_toolkit.py` - *Tool handlers for the 5-tool MT5-native Trader Completeness Toolkit.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/mt5_trader_toolkit.py`](src/monika/application/analysis/tools/handlers/mt5_trader_toolkit.py)
+- **Classes**:
+  - `class AuditMt5ExecutionQualityHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class RunBehavioralDisciplineAuditHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class EvaluatePropFirmReadinessHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ScanWatchlistSetupsHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class SchedulePreNewsShieldHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+- **Top-Level Functions**:
+  - `async handle_audit_mt5_execution_quality(args: dict[str, object], session: object) -> dict[str, object]`: Audit slippage by symbol/session, commission+swap %, Wednesday triple-swap, and ECN vs Standard.
+  - `async handle_run_behavioral_discipline_audit(args: dict[str, object], session: object) -> dict[str, object]`: Audit merged bot + manual MT5 deals for discipline leaks, time edge, and MAE/MFE tuning.
+  - `async handle_evaluate_prop_firm_readiness(args: dict[str, object], session: object) -> dict[str, object]`: Evaluate prop-firm DD headroom, 30% consistency rule, min days, news compliance, and MC pass odds.
+  - `async handle_scan_watchlist_setups(args: dict[str, object], session: object) -> dict[str, object]`: Scan watchlist symbols for HTF alignment, LTF trigger, ATR R:R, spread survival, and news filter.
+  - `async handle_schedule_pre_news_shield(args: dict[str, object], session: object) -> dict[str, object]`: Build a pre-news blackout and protective action schedule for upcoming macro events.
+
 #### `news_tools.py` - *News tool handlers and self-registration.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/news_tools.py`](src/monika/application/analysis/tools/handlers/news_tools.py)
 - **Top-Level Functions**:
@@ -10382,6 +10563,47 @@
   - `async handle_get_volume_profile_context(args: dict) -> dict`
   - `async handle_get_liquidity_sweep_context(args: dict) -> dict`
   - `register_smc_tools()`
+
+#### `strategy_lab_tools.py` - *Tool handlers for Strategy Lab, Historical Data, Sealed Holdout, and Custom Profiles.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/strategy_lab_tools.py`](src/monika/application/analysis/tools/handlers/strategy_lab_tools.py)
+- **Classes**:
+  - `class InspectHistoricalDataCoverageHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class SyncHistoricalDataForBacktestHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ListStrategyIndicatorsHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ListCustomStrategiesHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class CreateOrUpdateCustomStrategyHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class RunCustomStrategyBacktestHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class EvaluateStrategyPortfolioHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class AuditCandidateOnSealedHoldoutHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ListStrategyProfilesHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class CreateCustomStrategyProfileHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class ProposeActivateStrategyProfileHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+  - `class RollbackStrategyProfileHandler(ToolHandler)`
+    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
+- **Top-Level Functions**:
+  - `async handle_inspect_historical_data_coverage(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_sync_historical_data_for_backtest(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_list_strategy_indicators(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_list_custom_strategies(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_create_or_update_custom_strategy(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_run_custom_strategy_backtest(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_evaluate_strategy_portfolio(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_audit_candidate_on_sealed_holdout(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_list_strategy_profiles(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_create_custom_strategy_profile(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_propose_activate_strategy_profile(args: dict[str, object], session: object) -> dict[str, object]`
+  - `async handle_rollback_strategy_profile(args: dict[str, object], session: object) -> dict[str, object]`
 
 #### `system_info.py` - *System status, observability, and calibration tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/system_info.py`](src/monika/application/analysis/tools/handlers/system_info.py)
@@ -10595,6 +10817,15 @@
   - `build_broker_unavailable_expenses_payload(days: int, symbol_filter: str) -> dict[str, Any]`: Build deterministic fail-closed expenses summary when broker terminal is offline.
   - `build_paper_isolated_expenses_payload(days: int, symbol_filter: str) -> dict[str, Any]`: Build deterministic paper-mode expenses payload isolating live broker commissions.
   - `build_expenses_success_payload() -> dict[str, Any]`: Build aggregated broker expenses summary response payload.
+
+#### `_user_alert_helpers.py` - *Enhanced user alert helpers (7-day TTL, indicator alerts, pre-news shield).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/_user_alert_helpers.py`](src/monika/application/analysis/tools/handlers/trade_intel/_user_alert_helpers.py)
+- **Classes**:
+  - `class SchedulePreNewsShieldHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_create_price_alert_impl(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Create a 7-day (configurable 1-720h) price or indicator alert.
+  - `async handle_schedule_pre_news_shield(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Schedule pre_news_shield triggers lead_minutes before upcoming high-impact events.
 
 #### `base.py` - *Base typing and session helpers for Trade Intel handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/base.py`](src/monika/application/analysis/tools/handlers/trade_intel/base.py)
@@ -11218,6 +11449,17 @@
 - **Classes**:
   - `class CustomStrategyBacktestRunner`: Executes custom Visual or Sandboxed Python strategies with zero look-ahead and live friction parity.
     - `async run() -> int`
+    - `async run_walk_forward_oos() -> dict[str, Any]` - *Run Two-Stage Sealed Holdout Walk-Forward backtest (IS 50% / Val 25% / Locked OOS 25%).*
+
+#### `historical_data_provisioner.py` - *Historical OHLCV data coverage inspector and fail-closed provisioner for 3-way split backtesting.*
+- **Path**: [`src/monika/application/backtest/historical_data_provisioner.py`](src/monika/application/backtest/historical_data_provisioner.py)
+- **Classes**:
+  - `class SymbolTimeframeCoverage`: Coverage snapshot for a single (symbol, timeframe) pair.
+  - `class HistoricalCoverageReport`: Aggregated historical data sufficiency report across all requested targets.
+  - `class HistoricalDataProvisioner`: Fail-closed historical OHLCV coverage inspector and backfill/fallback provisioner.
+    - `__init__() -> None`
+    - `async inspect_coverage(symbols: Sequence[str], timeframes: Sequence[str]) -> HistoricalCoverageReport` - *Inspect local OHLCV coverage for all (symbol, timeframe) targets.*
+    - `async ensure_backtest_history(symbols: Sequence[str], timeframes: Sequence[str]) -> HistoricalCoverageReport` - *Inspect coverage and invoke primary backfill or fallback provider if targets are insufficient.*
 
 #### `indicator_catalog.py` - *Indicator specification catalog and canonical series key resolution (Fase 5).*
 - **Path**: [`src/monika/application/backtest/indicator_catalog.py`](src/monika/application/backtest/indicator_catalog.py)
@@ -11327,6 +11569,16 @@
     - `async build_aligned_market_matrix() -> Any`
     - `async get_point_in_time_data() -> Any`
 
+#### `portfolio_strategy_evaluator.py` - *Chronological event-driven multi-symbol shared-equity portfolio simulator & Two-Stage Holdout.*
+- **Path**: [`src/monika/application/backtest/portfolio_strategy_evaluator.py`](src/monika/application/backtest/portfolio_strategy_evaluator.py)
+- **Classes**:
+  - `class PortfolioStrategyInput`: Single (strategy, symbol) input stream for portfolio simulation.
+  - `class PortfolioRiskConfig`: Portfolio-level risk, friction, and circuit-breaker configuration.
+- **Top-Level Functions**:
+  - `simulate_portfolio(inputs: Sequence[PortfolioStrategyInput]) -> dict[str, object]`: Run chronological event-driven shared-equity multi-symbol portfolio simulation.
+  - `evaluate_portfolio_stage1_explore(inputs: Sequence[PortfolioStrategyInput]) -> dict[str, object]`: Stage 1 Explore: evaluates ONLY IS (50%) and WF Validation (25%); holdout is physically excluded.
+  - `audit_portfolio_sealed_holdout(inputs: Sequence[PortfolioStrategyInput]) -> dict[str, object]`: Stage 2 Sealed Holdout: unlocks Locked OOS (25%), 2x friction stress, PBO plateau, & weekly metrics.
+
 #### `price_series.py` - *Canonical Price Series Provider for Backtesting and Alpha Discovery.*
 - **Path**: [`src/monika/application/backtest/price_series.py`](src/monika/application/backtest/price_series.py)
 - **Classes**:
@@ -11395,6 +11647,13 @@
     - `detect_boundary_leakage(is_end: datetime, oos_start: datetime, purge_days: int) -> tuple[bool, str]` - *Validates that there is no boundary leakage or label horizon overlap*
     - `async run() -> WalkForwardResult` - *Execute Walk-Forward Optimization across all generated folds.*
     - `generate_markdown_report(result: WalkForwardResult) -> str` - *Generate formatted Markdown analysis report for WFO results.*
+
+#### `weekly_consistency.py` - *Scale-invariant weekly consistency, bootstrap, jackknife, and multiplicative Monte Carlo analytics.*
+- **Path**: [`src/monika/application/backtest/weekly_consistency.py`](src/monika/application/backtest/weekly_consistency.py)
+- **Classes**:
+  - `class WeeklyConsistencyMetrics`: Scale-invariant weekly consistency and robustness metrics.
+- **Top-Level Functions**:
+  - `compute_weekly_and_robustness_metrics(trades: Sequence[object]) -> WeeklyConsistencyMetrics`: Compute scale-invariant weekly consistency and robustness analytics.
 
 ### Folder: `src/monika/application/benchmark` <a id="folder-srcmonikaapplicationbenchmark"></a>
 
@@ -12850,6 +13109,7 @@
 - **Path**: [`src/monika/application/scheduler/_trigger_evaluators.py`](src/monika/application/scheduler/_trigger_evaluators.py)
 - **Top-Level Functions**:
   - `async evaluate_trigger(checker: Any, trigger: Any) -> 'bool | str'`: Evaluasi apakah kondisi terpenuhi (True), belum (False), kedaluwarsa ('expired'), atau cacat ('invalid').
+  - `check_pre_news_shield(trigger: Any, condition: dict) -> 'bool | str'`: Evaluate pre_news_shield trigger firing lead_minutes before event_time and expiring 30m after.
   - `check_macro_event(trigger: Any, condition: dict) -> 'bool | str'`: Evaluates macro_event triggers (e.g. post-NFP/CPI settlement).
   - `async check_price_level(checker: Any, trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi harga crossing level (above/below).
   - `async check_indicator(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi nilai indikator crossing threshold.
@@ -16866,6 +17126,31 @@
     - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
     - `async list_settled_council_precedents(asset_class: str, archetype: str, closed_before_utc: datetime, ...) -> List[Dict[str, Any]]`
 
+#### `mission_store_repo.py` - *SQLite WAL-backed durable repository implementing MissionStorePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/mission_store_repo.py`](src/monika/infrastructure/database/repositories/mission_store_repo.py)
+- **Classes**:
+  - `class SQLiteMissionStoreRepo`: Thread-safe SQLite WAL persistence repository implementing MissionStorePort.
+    - `__init__(db_path: Path | str | None) -> None`
+    - `async create_mission(record: MissionRecord) -> MissionRecord`
+    - `async get_mission(mission_id: str) -> MissionRecord | None`
+    - `async find_active_by_goal_hash(goal_hash: str) -> MissionRecord | None`
+    - `async list_missions() -> list[MissionRecord]`
+    - `async list_recoverable_missions() -> list[MissionRecord]`
+    - `async update_mission_state(mission_id: str) -> MissionRecord | None`
+    - `async extend_mission_budget(mission_id: str) -> MissionRecord | None`
+    - `async record_wave(wave: MissionWaveRecord) -> None`
+    - `async list_waves(mission_id: str) -> list[MissionWaveRecord]`
+    - `async record_experiment(trial: ExperimentTrialRecord) -> tuple[bool, int]`
+    - `async list_experiments(mission_id: str) -> list[ExperimentTrialRecord]`
+    - `async list_pareto_frontier(mission_id: str) -> list[ExperimentTrialRecord]`
+    - `async increment_holdout_audits(mission_id: str) -> tuple[bool, int, int]`
+    - `async add_steering_event(mission_id: str, instruction: str) -> int`
+    - `async pop_pending_steering_events(mission_id: str) -> list[MissionSteeringEvent]`
+    - `async create_approval(approval: MissionApprovalRecord) -> MissionApprovalRecord`
+    - `async get_approval(approval_id: str) -> MissionApprovalRecord | None`
+    - `async list_pending_approvals(mission_id: str | None) -> list[MissionApprovalRecord]`
+    - `async resolve_approval(approval_id: str) -> MissionApprovalRecord | None`
+
 #### `orchestrator_repository.py` - *SQLAlchemy Concrete Repository for OrchestratorStorePort (PR R3.3 Wave B2 / F6-HIGH-06).*
 - **Path**: [`src/monika/infrastructure/database/repositories/orchestrator_repository.py`](src/monika/infrastructure/database/repositories/orchestrator_repository.py)
 - **Classes**:
@@ -19257,6 +19542,20 @@
   - `parse_args(args_list: Optional[List[str]]) -> argparse.Namespace`
   - `run() -> None`
 
+#### `missions_cmd.py` - *CLI Async Helpers for Autonomous Missions & Strategy Profile Rollback.*
+- **Path**: [`src/monika/interfaces/cli/missions_cmd.py`](src/monika/interfaces/cli/missions_cmd.py)
+- **Classes**:
+  - `class MissionsSubcommand(Subcommand)`: CLI subcommand for inspecting, steering, extending, and cancelling autonomous missions.
+    - `register_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+    - `async execute(args: argparse.Namespace) -> int`
+- **Top-Level Functions**:
+  - `async run_missions_list() -> list[MissionRecord]`: List autonomous missions from the durable MissionStorePort.
+  - `async run_mission_status(mission_id: str) -> tuple[MissionRecord | None, list[ExperimentTrialRecord]]`: Fetch a mission record and its top Pareto frontier trials.
+  - `async run_mission_steer(mission_id: str, instruction: str) -> int`: Push a durable steering directive to an active mission.
+  - `async run_mission_extend(mission_id: str) -> MissionRecord | None`: Extend a mission's wave, wall-clock, and paid-cost budget.
+  - `async run_mission_cancel(mission_id: str) -> MissionRecord | None`: Cancel an autonomous mission.
+  - `async run_profile_rollback() -> tuple[str, Path, bool]`: Roll back to previous_strategy_profile and reload runtime components.
+
 #### `onboarding_trader.py` - *File: cli/onboarding_trader.py*
 - **Path**: [`src/monika/interfaces/cli/onboarding_trader.py`](src/monika/interfaces/cli/onboarding_trader.py)
 - **Classes**:
@@ -20841,6 +21140,17 @@
 
 #### `__init__.py` - *Modular Telegram Bot Controllers Package (Composition over Mixin Inheritance).*
 - **Path**: [`src/monika/interfaces/telegram/controllers/__init__.py`](src/monika/interfaces/telegram/controllers/__init__.py)
+
+#### `admin_missions.py` - *Durable Cross-Channel Telegram Controllers & Renderers for Autonomous Missions.*
+- **Path**: [`src/monika/interfaces/telegram/controllers/admin_missions.py`](src/monika/interfaces/telegram/controllers/admin_missions.py)
+- **Top-Level Functions**:
+  - `render_mission_status_text(mission: MissionRecord, pareto: Sequence[ExperimentTrialRecord]) -> str`: Render plain-Indonesian mission status summary with traffic-light indicators and Pareto frontier.
+  - `render_profile_approval_card(approval: MissionApprovalRecord) -> str`: Render plain-Indonesian HITL approval card with 8-Point Scorecard and Paper/Live badge.
+  - `build_mission_decision_keyboard(mission_id: str) -> InlineKeyboardMarkup`: Build inline keyboard for mission budget extension, stop, and detail inspection.
+  - `build_mission_approval_keyboard(approval_id: str) -> InlineKeyboardMarkup`: Build inline keyboard for HITL profile activation/rollback approval.
+  - `async handle_mission_callback(bot: Any, update: Update, query: Any, ...) -> bool`: Handle durable mission:* inline callbacks directly against MissionStorePort.
+  - `async handle_missions_command(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Handle /missions and /mission <status|steer|pause|resume|extend|cancel> commands.
+  - `async handle_profile_rollback_command(bot: Any, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None`: Handle /profile rollback to restore previous_strategy_profile safely.
 
 #### `admin_ops.py` - *Operator Administration, Counterfactual, Chat Export, Backup, Playbooks, and Cron Handlers.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/admin_ops.py`](src/monika/interfaces/telegram/controllers/admin_ops.py)

@@ -93,7 +93,36 @@ async def dispatch_fired_trigger_actions(
         except Exception:
             trigger_cond = {}
 
-    if trigger_cond.get("is_user_alert"):
+    if trigger_cond.get("pre_news_shield"):
+        try:
+            from monika.application.bootstrap import resolve_port
+
+            event_title = trigger_cond.get("event_title") or trigger_cond.get("note") or "High-Impact News"
+            lead_mins = int(float(trigger_cond.get("lead_minutes") or 30))
+            raw_ev_time = trigger_cond.get("event_time") or trigger_cond.get("time")
+            if raw_ev_time:
+                try:
+                    ev_dt = datetime.fromisoformat(str(raw_ev_time).replace("Z", "+00:00"))
+                    if ev_dt.tzinfo is None:
+                        ev_dt = ev_dt.replace(tzinfo=timezone.utc)
+                    now_dt = _tc.clock.now()
+                    if now_dt.tzinfo is None:
+                        now_dt = now_dt.replace(tzinfo=timezone.utc)
+                    lead_mins = max(0, int((ev_dt - now_dt).total_seconds() // 60))
+                except (TypeError, ValueError) as parse_err:
+                    logger.debug(f"Pre-news event time parse fallback: {parse_err}")
+            shield_msg = (
+                f"🛡️ <b>Peringatan Pre-News Shield</b>\n\n"
+                f"<b>Agenda:</b> {event_title}\n"
+                f"<b>Hitung Mundur:</b> {lead_mins} menit lagi\n"
+                f"<b>Rekomendasi 1-Tap:</b> Pertimbangkan <code>secure_positions</code> atau <code>pause_trading</code> sebelum volatilitas rilis."
+            )
+            notifier_alert: Any = resolve_port("notification_port", NotificationPort).create_notifier()
+            await notifier_alert.send_message(shield_msg)
+            logger.info(f"Pre-news shield notification sent for trigger #{trigger.id} ({event_title})")
+        except Exception as shield_notify_err:
+            logger.error(f"Failed to send pre-news shield notification: {shield_notify_err}")
+    elif trigger_cond.get("is_user_alert"):
         try:
             from monika.application.bootstrap import resolve_port
 

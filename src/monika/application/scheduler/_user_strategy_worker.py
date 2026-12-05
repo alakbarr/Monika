@@ -397,7 +397,7 @@ def _enrich_bar(raw_bar: Mapping[str, Any]) -> MappingProxyType[str, Any]:
             bar["weekday"] = dt.weekday()
             bar["session"] = session
         except ValueError, TypeError:
-            pass
+            bar.pop("utc_hour", None)
     return MappingProxyType(bar)
 
 

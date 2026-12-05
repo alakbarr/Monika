@@ -15,7 +15,9 @@ import logging
 import os
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Union
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field
 
@@ -41,6 +43,9 @@ class CronActionInput(BaseModel):
         None, description="Instruction prompt or tool command to execute upon cron trigger."
     )
     description: Optional[str] = Field(None, description="Human-readable description of the schedule purpose.")
+    timezone: str = Field("Asia/Jakarta", description="IANA timezone for cron_expression (default Asia/Jakarta WIB).")
+    target_delivery: Optional[str] = Field(None, description="Target delivery channel (e.g. 'telegram', 'session').")
+    launch_mission: bool = Field(False, description="Escalate triggered job to AutonomousMissionService.")
 
 
 @dataclass
@@ -52,6 +57,9 @@ class CronJobRecord:
     enabled: bool
     created_at: float
     last_run_at: Optional[float] = None
+    timezone: str = "Asia/Jakarta"
+    target_delivery: Optional[str] = None
+    launch_mission: bool = False
 
 
 class CronRegistry:
@@ -82,7 +90,14 @@ class CronRegistry:
             logger.debug(f"[CronRegistry] Could not save schedules: {e}")
 
     def add_job(
-        self, name: Union[str, CronJobRecord], cron_expr: str = "", instruction: str = "", description: str = ""
+        self,
+        name: Union[str, CronJobRecord],
+        cron_expr: str = "",
+        instruction: str = "",
+        description: str = "",
+        timezone: str = "Asia/Jakarta",
+        target_delivery: Optional[str] = None,
+        launch_mission: bool = False,
     ) -> CronJobRecord:
         if isinstance(name, CronJobRecord):
             job = name
@@ -96,6 +111,9 @@ class CronRegistry:
             description=str(description).strip(),
             enabled=True,
             created_at=time.time(),
+            timezone=timezone,
+            target_delivery=target_delivery,
+            launch_mission=launch_mission,
         )
         self._jobs[job.name] = job
         self._save()
@@ -150,6 +168,52 @@ def _validate_cron_schedule_and_instruction(cron_expr: str, instruction: str) ->
     return None
 
 
+def _shift_dow_field(dow_f: str, day_shift: int) -> str:
+    if day_shift == 0 or dow_f == "*":
+        return dow_f
+    if dow_f.isdigit():
+        return str((int(dow_f) + day_shift) % 7)
+    if "-" in dow_f:
+        a_s, b_s = dow_f.split("-", 1)
+        if a_s.isdigit() and b_s.isdigit():
+            return f"{(int(a_s) + day_shift) % 7}-{(int(b_s) + day_shift) % 7}"
+    return dow_f
+
+
+def _convert_cron_to_utc(cron_expr: str, tz_name: str) -> str:
+    """Convert 5-field cron hour/minute from tz_name to UTC; raises ZoneInfoNotFoundError/ValueError on bad tz."""
+    tz = ZoneInfo(tz_name)
+    offset = datetime.now(tz).utcoffset() or timedelta(0)
+    offset_mins = int(offset.total_seconds() // 60)
+    if offset_mins == 0:
+        return cron_expr.strip()
+    parts = [p for p in cron_expr.strip().split() if p]
+    if len(parts) != 5:
+        return cron_expr.strip()
+    minute_f, hour_f, dom_f, month_f, dow_f = parts
+    offset_h, offset_m = divmod(offset_mins, 60)
+    if minute_f.isdigit() and offset_m != 0:
+        new_min = int(minute_f) - offset_m
+        borrow = 0
+        if new_min < 0:
+            new_min += 60
+            borrow = 1
+        minute_f = str(new_min)
+        offset_h += borrow
+    if hour_f.isdigit():
+        h = int(hour_f) - offset_h
+        day_shift = -1 if h < 0 else (1 if h >= 24 else 0)
+        hour_f = str(h % 24)
+        dow_f = _shift_dow_field(dow_f, day_shift)
+    elif "," in hour_f and all(p.isdigit() for p in hour_f.split(",")):
+        hour_f = ",".join(str((int(p) - offset_h) % 24) for p in hour_f.split(","))
+    elif "-" in hour_f:
+        a_s, b_s = hour_f.split("-", 1)
+        if a_s.isdigit() and b_s.isdigit():
+            hour_f = f"{(int(a_s) - offset_h) % 24}-{(int(b_s) - offset_h) % 24}"
+    return " ".join([minute_f, hour_f, dom_f, month_f, dow_f])
+
+
 @unified_tool_registry.register(
     name="schedule_cron_job",
     category="TASK_MANAGEMENT",
@@ -177,15 +241,29 @@ async def handle_manage_cron(
         validation_err = _validate_cron_schedule_and_instruction(params.cron_expression, params.instruction)
         if validation_err:
             return {"success": False, "error": validation_err}
+        tz_name = (params.timezone or "Asia/Jakarta").strip()
+        try:
+            utc_cron_expr = _convert_cron_to_utc(params.cron_expression, tz_name)
+        except (ZoneInfoNotFoundError, ValueError, KeyError) as tz_err:
+            return {"success": False, "error": f"Invalid timezone '{tz_name}': {tz_err}"}
         existing_names = {j.name for j in _cron_registry.list_jobs()}
         if params.name not in existing_names and len(existing_names) >= MAX_CRON_JOBS:
             return {"success": False, "error": f"Cron job limit reached ({MAX_CRON_JOBS} max scheduled jobs)."}
 
+        effective_delivery = (
+            params.target_delivery
+            or getattr(context, "origin_channel", None)
+            or getattr(context, "channel", None)
+            or "telegram"
+        )
         job = _cron_registry.add_job(
             name=params.name,
             cron_expr=params.cron_expression,
             instruction=params.instruction,
             description=params.description or "",
+            timezone=tz_name,
+            target_delivery=effective_delivery,
+            launch_mission=bool(params.launch_mission),
         )
         try:
             from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
@@ -193,11 +271,12 @@ async def handle_manage_cron(
             engine = get_unified_cron_engine()
             engine.register_job(
                 job_id=job.name,
-                schedule_expression=params.cron_expression,
+                schedule_expression=utc_cron_expr,
                 prompt=params.instruction,
                 name=params.name,
-                target_delivery="telegram",
-                target_destination="telegram",
+                target_delivery=effective_delivery,
+                target_destination=effective_delivery,
+                metadata={"launch_mission": bool(params.launch_mission), "timezone": tz_name},
             )
         except Exception as e:
             _cron_registry.remove_job(job.name)
