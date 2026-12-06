@@ -55,6 +55,7 @@ class ClosedTradeWithAnalysis:
     analysis_source_strategy_id: Optional[str] = None
     analysis_symbol: Optional[str] = None
     rationale: Optional[str] = None
+    confidence: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -268,6 +269,8 @@ class AnalyticsQueryStorePort(Protocol):
         require_confluence_score: bool = False,
         inner_join: bool = False,
         order_asc: bool = False,
+        order_desc: bool = False,
+        limit: Optional[int] = None,
         tx: Optional[object] = None,
     ) -> list[ClosedTradeWithAnalysis]: ...
 

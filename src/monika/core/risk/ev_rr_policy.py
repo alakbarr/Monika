@@ -24,6 +24,8 @@ MIN_CALIBRATED_WIN_PROB = Decimal("0.80")
 MIN_EV_SAFETY_MARGIN = Decimal("0.02")
 FIXED_HORIZON_LOSS_SEVERITY = Decimal("0.65")
 DEFAULT_MAX_SPREAD_TO_TP_RATIO = Decimal("0.06")
+DEFAULT_BAYESIAN_PRIOR_N = Decimal("20")
+MIN_LIVE_TRADES_FOR_DECAY = 5
 
 # Server-derived calibrated win probabilities from 7-year zero-lookahead CAP8 parity
 # (never trusted from LLM outputs or untrusted caller payloads).
@@ -76,6 +78,34 @@ def to_non_negative_decimal(value: Any) -> Decimal | None:
     return dec
 
 
+def compute_bayesian_live_win_prob(
+    prior_prob: Any,
+    *,
+    live_wins: int = 0,
+    live_losses: int = 0,
+    prior_effective_n: Decimal = DEFAULT_BAYESIAN_PRIOR_N,
+) -> Decimal:
+    """Compute Beta-Binomial posterior win probability using pure Decimal arithmetic; fail closed on invalid args."""
+    p0 = to_positive_decimal(prior_prob)
+    n0 = to_positive_decimal(prior_effective_n)
+    if p0 is None or p0 > Decimal("1") or n0 is None:
+        return Decimal("0")
+    if (
+        isinstance(live_wins, bool)
+        or not isinstance(live_wins, int)
+        or isinstance(live_losses, bool)
+        or not isinstance(live_losses, int)
+        or live_wins < 0
+        or live_losses < 0
+    ):
+        return Decimal("0")
+    if live_wins == 0 and live_losses == 0:
+        return p0
+    alpha0 = p0 * n0
+    total = n0 + Decimal(live_wins + live_losses)
+    return (alpha0 + Decimal(live_wins)) / total
+
+
 def lookup_server_win_prob(asset_class: str | None, archetype_id: str | None) -> Decimal | None:
     """Return server-derived calibrated win probability for ``(asset_class, archetype_id)``."""
     ac = str(asset_class or "").strip()
@@ -89,8 +119,11 @@ def resolve_effective_min_rr(
     settings: dict[str, Any] | None,
     *,
     source_strategy_id: str | None = None,
+    live_wins: int = 0,
+    live_losses: int = 0,
+    prior_prob: Decimal | None = None,
 ) -> Decimal:
-    """Resolve effective minimum R:R ratio as Decimal (global default 1.50; scoped override only for whitelist)."""
+    """Resolve effective minimum R:R ratio as Decimal (reverts to global 1.50 on Bayesian live EV decay)."""
     risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
     if not isinstance(risk_cfg, dict):
         risk_cfg = {}
@@ -111,6 +144,26 @@ def resolve_effective_min_rr(
     scoped = to_positive_decimal(overrides.get(strat))
     if scoped is None or scoped < MIN_SCOPED_RR_FLOOR or scoped > MAX_SCOPED_RR_CEILING:
         return base_min
+
+    if (
+        isinstance(live_wins, bool)
+        or isinstance(live_losses, bool)
+        or not isinstance(live_wins, int)
+        or not isinstance(live_losses, int)
+        or live_wins < 0
+        or live_losses < 0
+    ):
+        return base_min
+    if (live_wins + live_losses) >= MIN_LIVE_TRADES_FOR_DECAY:
+        eff_prior = prior_prob if prior_prob is not None else Decimal("0.50")
+        posterior = compute_bayesian_live_win_prob(
+            eff_prior,
+            live_wins=live_wins,
+            live_losses=live_losses,
+        )
+        if posterior < MIN_CALIBRATED_WIN_PROB:
+            return base_min
+
     return scoped
 
 
@@ -118,9 +171,20 @@ def resolve_effective_min_rr_float(
     settings: dict[str, Any] | None,
     *,
     source_strategy_id: str | None = None,
+    live_wins: int = 0,
+    live_losses: int = 0,
+    prior_prob: Decimal | None = None,
 ) -> float:
     """Float convenience wrapper around :func:`resolve_effective_min_rr`."""
-    return float(resolve_effective_min_rr(settings, source_strategy_id=source_strategy_id))
+    return float(
+        resolve_effective_min_rr(
+            settings,
+            source_strategy_id=source_strategy_id,
+            live_wins=live_wins,
+            live_losses=live_losses,
+            prior_prob=prior_prob,
+        )
+    )
 
 
 def validate_spread_to_tp_ratio(
@@ -152,8 +216,10 @@ def validate_ev_positive_rr(
     archetype_id: str | None,
     settings: dict[str, Any] | None,
     source_strategy_id: str | None,
+    live_wins: int = 0,
+    live_losses: int = 0,
 ) -> tuple[bool, str]:
-    """Fail-closed validation of strategy-scoped EV-positive R:R contract."""
+    """Fail-closed validation of strategy-scoped EV-positive R:R contract with Bayesian live decay."""
     strat = str(source_strategy_id or "").strip().lower()
     if strat not in EV_RR_ALLOWED_STRATEGIES:
         return False, f"strategy '{strat or 'unknown'}' is not eligible for EV-positive R:R override"
@@ -178,22 +244,46 @@ def validate_ev_positive_rr(
     else:
         return False, f"EV-positive R:R rejected: invalid direction '{direction}'"
 
-    rr = tp_dist / sl_dist
-    min_rr = resolve_effective_min_rr(settings, source_strategy_id=strat)
-    if rr < min_rr:
-        return False, f"EV-positive R:R rejected: rr={rr:.4f} < min_rr={min_rr:.4f}"
-
     p_cal = lookup_server_win_prob(asset_class, archetype_id)
     if p_cal is None:
         return False, f"EV-positive R:R rejected: unknown server calibration for ({asset_class}, {archetype_id})"
 
+    total_live = (
+        live_wins + live_losses
+        if isinstance(live_wins, int)
+        and not isinstance(live_wins, bool)
+        and isinstance(live_losses, int)
+        and not isinstance(live_losses, bool)
+        and live_wins >= 0
+        and live_losses >= 0
+        else -1
+    )
+    p_effective = (
+        compute_bayesian_live_win_prob(p_cal, live_wins=live_wins, live_losses=live_losses)
+        if total_live >= MIN_LIVE_TRADES_FOR_DECAY
+        else (Decimal("0") if total_live < 0 else p_cal)
+    )
+    rr = tp_dist / sl_dist
+    min_rr = resolve_effective_min_rr(
+        settings,
+        source_strategy_id=strat,
+        live_wins=live_wins,
+        live_losses=live_losses,
+        prior_prob=p_cal,
+    )
+    if rr < min_rr:
+        return False, f"EV-positive R:R rejected: rr={rr:.4f} < min_rr={min_rr:.4f}"
+
     effective_sl = sl_dist * FIXED_HORIZON_LOSS_SEVERITY
     breakeven_wr = effective_sl / (effective_sl + tp_dist)
     required_wr = max(MIN_CALIBRATED_WIN_PROB, breakeven_wr + MIN_EV_SAFETY_MARGIN)
-    if p_cal < required_wr:
-        return False, f"EV-positive R:R rejected: p_cal={p_cal:.4f} < required={required_wr:.4f}"
+    if p_effective < required_wr:
+        return False, (
+            f"EV-positive R:R rejected: p_cal={p_effective:.4f} (prior={p_cal:.4f}, w={live_wins}, l={live_losses}) "
+            f"< required={required_wr:.4f}"
+        )
 
-    ev_r = p_cal * rr - (Decimal("1") - p_cal) * FIXED_HORIZON_LOSS_SEVERITY
+    ev_r = p_effective * rr - (Decimal("1") - p_effective) * FIXED_HORIZON_LOSS_SEVERITY
     if ev_r <= Decimal("0"):
         return False, f"EV-positive R:R rejected: non-positive expectancy ev_r={ev_r:.4f}"
 
@@ -211,10 +301,11 @@ def validate_ev_positive_rr(
     if not sp_ok:
         return False, f"EV-positive R:R rejected: {sp_reason}"
 
-    return True, f"ev_positive_rr_ok(rr={rr:.4f}, p_cal={p_cal:.3f}, ev_r={ev_r:+.4f}, {sp_reason})"
+    return True, f"ev_positive_rr_ok(rr={rr:.4f}, p_cal={p_effective:.3f}, ev_r={ev_r:+.4f}, {sp_reason})"
 
 
 __all__ = [
+    "DEFAULT_BAYESIAN_PRIOR_N",
     "DEFAULT_MAX_SPREAD_TO_TP_RATIO",
     "EV_RR_ALLOWED_STRATEGIES",
     "FIXED_HORIZON_LOSS_SEVERITY",
@@ -222,8 +313,10 @@ __all__ = [
     "MAX_SCOPED_RR_CEILING",
     "MIN_CALIBRATED_WIN_PROB",
     "MIN_EV_SAFETY_MARGIN",
+    "MIN_LIVE_TRADES_FOR_DECAY",
     "MIN_SCOPED_RR_FLOOR",
     "SERVER_CALIBRATED_WIN_PROB",
+    "compute_bayesian_live_win_prob",
     "lookup_server_win_prob",
     "resolve_effective_min_rr",
     "resolve_effective_min_rr_float",

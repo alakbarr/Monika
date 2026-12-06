@@ -49,6 +49,13 @@ def _savepoint(tx: Any) -> Any:
     return isolated_savepoint(tx)
 
 
+def _first_nonempty_str(*values: object) -> str:
+    for val in values:
+        if isinstance(val, str) and val:
+            return val
+    return ""
+
+
 class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort):
     """Concrete SQLAlchemy store for calibration and temporal/freshness validation workflows."""
 
@@ -152,17 +159,26 @@ class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort):
                 .where(PaperTradeRecord.status == "closed")
                 .where(PaperTradeRecord.exit_reason.in_(list(exit_reasons)))
                 .where(AssetAnalysis.confidence.isnot(None))
+                .order_by(PaperTradeRecord.closed_at.asc(), PaperTradeRecord.id.asc())
             )
         ).all()
         outcomes: list[ConfidenceOutcomeRecord] = []
         for record, analysis in rows:
             if not analysis or getattr(analysis, "confidence", None) is None:
                 continue
+            raw_pnl = getattr(record, "pnl_pct", None)
+            pnl_pct = float(raw_pnl) if isinstance(raw_pnl, (int, float)) and not isinstance(raw_pnl, bool) else None
+            market_regime = _first_nonempty_str(
+                getattr(record, "market_regime", None),
+                getattr(analysis, "market_regime_at_analysis", None),
+                getattr(analysis, "market_regime", None),
+            )
             outcomes.append(
                 ConfidenceOutcomeRecord(
                     confidence=float(analysis.confidence),
                     exit_reason=str(getattr(record, "exit_reason", "") or ""),
-                    market_regime=str(getattr(analysis, "market_regime", "") or ""),
+                    market_regime=market_regime,
+                    pnl_pct=pnl_pct,
                 )
             )
         return outcomes

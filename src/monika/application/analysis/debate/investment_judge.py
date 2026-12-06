@@ -326,6 +326,7 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             "adjusted_entry": {"type": ["number", "null"]},
             "adjusted_sl": {"type": ["number", "null"]},
             "adjusted_tp": {"type": ["number", "null"]},
+            "rebuttal_verified_by_facts": {"type": "boolean"},
             "final_decision": {"type": "string", "enum": ["buy", "sell", "avoid"]},
         },
         "required": ["reason", "risk_multiplier", "final_decision"],
@@ -516,15 +517,15 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             pro_strength = int((bull_claim or {}).get("strength_score", 5) or 5)
 
         active_rebuttal = _extract_active_rebuttal(bull_rebuttal, is_sell=is_sell)
-        bull_reb_str = int((active_rebuttal or {}).get("rebuttal_strength", 0) or 0) if active_rebuttal else 0
-        proposer_rebuttal_score = max(bull_reb_str, pro_strength) if is_conflict_mode else bull_reb_str
+        rebuttal_verified = bool(
+            parsed.get("rebuttal_verified_by_facts")
+            or (isinstance(active_rebuttal, dict) and active_rebuttal.get("rebuttal_verified_by_facts"))
+        )
 
-        # Effective counter threat is downgraded if strong factual defense was presented,
-        # but absolute fatal flaws (10/10) cannot be neutralized by rhetoric alone.
+        # Effective counter threat is downgraded ONLY when Judge/rebuttal confirms factual verification,
+        # never from unverified self-claimed strength; absolute fatal flaws (10/10) are never downgraded.
         effective_counter_threat = counter_threat
-        if counter_threat < 10 and (
-            (active_rebuttal and bull_reb_str >= 7) or (is_conflict_mode and proposer_rebuttal_score >= 7)
-        ):
+        if counter_threat < 10 and rebuttal_verified:
             effective_counter_threat = max(1, counter_threat - 3)
 
         raw_multiplier = float(parsed.get("risk_multiplier", 1.0) or 1.0)
@@ -553,7 +554,7 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             else:
                 raw_multiplier = max(0.20, raw_multiplier - regime_weights["volatility_penalty"])
 
-        fatal_flaw_override = (decision in ("BUY", "SELL")) and (effective_counter_threat >= 9)
+        fatal_flaw_override = (final_dec in ("buy", "sell")) and (effective_counter_threat >= 9)
         if final_dec == "avoid" or fatal_flaw_override:
             parsed["final_decision"] = "avoid"
             parsed["risk_multiplier"] = 0.0
@@ -566,6 +567,7 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             parsed["risk_multiplier"] = max(0.20, min(1.0, raw_multiplier))
 
         parsed["regime_weights_used"] = regime_weights
+        parsed["same_model_groupthink_warning"] = bool(original_context.get("same_model_groupthink_warning", False))
         parsed["brier_calibration"] = {
             "bull_brier": bull_brier,
             "bear_brier": bear_brier,

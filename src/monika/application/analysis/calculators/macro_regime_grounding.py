@@ -405,6 +405,16 @@ async def build_grounding_packet(
         tp_distance=tp_dist,
         max_ratio=Decimal(str(max_ratio_raw)),
     )
+    precedents: list[dict[str, Any]] = []
+    if memory_store is not None:
+        precedents = await memory_store.list_settled_council_precedents(
+            asset_class=asset_class,
+            archetype=setup["archetype_id"],
+            closed_before_utc=decision_time_utc,
+            limit=20,
+        )
+    prec_wins = sum(1 for p in precedents if p.get("was_profitable"))
+    prec_losses = len(precedents) - prec_wins
     ev_ok, _ = validate_ev_positive_rr(
         entry_price=setup["entry_price"],
         stop_loss=setup["stop_loss"],
@@ -415,6 +425,8 @@ async def build_grounding_packet(
         archetype_id=setup["archetype_id"],
         settings=dict(settings),
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+        live_wins=prec_wins,
+        live_losses=prec_losses,
     )
     if not spread_ok or not ev_ok:
         return None
@@ -453,15 +465,6 @@ async def build_grounding_packet(
         decision_time_utc,
         horizon_hours=4.0,
     )
-    precedents: list[dict[str, Any]] = []
-    if memory_store is not None:
-        precedents = await memory_store.list_settled_council_precedents(
-            asset_class=asset_class,
-            archetype=setup["archetype_id"],
-            closed_before_utc=decision_time_utc,
-            limit=20,
-        )
-    prec_wins = sum(1 for p in precedents if p.get("was_profitable"))
     hard_veto = bool(news_4h and pillars["macro_regime"] == "RISK_OFF")
     return {
         **setup,
@@ -473,6 +476,8 @@ async def build_grounding_packet(
         "hard_veto": hard_veto,
         "precedents_count": len(precedents),
         "precedents_win_rate": round(prec_wins / len(precedents), 4) if precedents else None,
+        "live_wins": prec_wins,
+        "live_losses": prec_losses,
         "trailing_override": build_macro_council_exit_override(asset_class),
         "decision_time_utc": decision_time_utc.isoformat(),
     }

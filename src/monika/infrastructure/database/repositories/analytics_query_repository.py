@@ -238,6 +238,8 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
         require_confluence_score: bool = False,
         inner_join: bool = False,
         order_asc: bool = False,
+        order_desc: bool = False,
+        limit: Optional[int] = None,
         tx: Optional[object] = None,
     ) -> list[ClosedTradeWithAnalysis]:
         session: Any = tx
@@ -264,7 +266,11 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
         if require_confluence_score:
             stmt = stmt.where(AssetAnalysis.confluence_score.is_not(None))
         if order_asc:
-            stmt = stmt.order_by(PaperTradeRecord.closed_at.asc())
+            stmt = stmt.order_by(PaperTradeRecord.closed_at.asc(), PaperTradeRecord.id.asc())
+        elif order_desc:
+            stmt = stmt.order_by(PaperTradeRecord.closed_at.desc(), PaperTradeRecord.id.desc())
+        if limit is not None and int(limit) > 0:
+            stmt = stmt.limit(int(limit))
         rows = (await session.execute(stmt)).all()
         out: list[ClosedTradeWithAnalysis] = []
         for trade, analysis in rows:
@@ -298,6 +304,7 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
                     else None,
                     analysis_symbol=_opt_str(getattr(analysis, "symbol", None)) if analysis is not None else None,
                     rationale=_opt_str(getattr(analysis, "rationale", None)) if analysis is not None else None,
+                    confidence=_opt_float(getattr(analysis, "confidence", None)) if analysis is not None else None,
                 )
             )
         return out

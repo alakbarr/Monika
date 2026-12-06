@@ -71,6 +71,14 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
     investment_verdicts = dict(state.get("investment_verdicts", {}))
     judge_client = get_client_for_task("debate_judge", settings)
 
+    from monika.application.analysis.debate.analyst_brier_ledger import (
+        compute_analyst_brier_snapshot,
+        inject_brier_context,
+    )
+
+    opt_session = configurable.get("session") if isinstance(configurable, dict) else None
+    brier_snap = await compute_analyst_brier_snapshot(opt_session, settings=settings)
+
     surviving_trades: List[Tuple[str, dict]] = []
     semaphore = asyncio.Semaphore(3)
 
@@ -121,6 +129,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
             )
 
         fact_sheet = deb.get("fact_sheet") or {}
+        enriched_context = inject_brier_context(original_context, brier_snap)
 
         turn_timeout = resolve_debate_timeout(settings, judge_client)
         async with semaphore:
@@ -130,7 +139,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                         verdict = await evaluate_debate(
                             judge_client,
                             sym,
-                            original_context,
+                            enriched_context,
                             verified_bull_claim,
                             bear_dissent,
                             bull_rebuttal=bull_rebuttal,
@@ -144,7 +153,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                         verdict = await evaluate_debate(
                             judge_client,
                             sym,
-                            original_context,
+                            enriched_context,
                             verified_bull_claim,
                             bear_dissent,
                             bull_rebuttal=bull_rebuttal,

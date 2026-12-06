@@ -32,6 +32,7 @@ class ConfidenceOutcomeRecord:
     confidence: float
     exit_reason: str
     market_regime: str = ""
+    pnl_pct: Optional[float] = None
 
 
 @dataclass(frozen=True)

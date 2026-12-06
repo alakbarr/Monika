@@ -364,10 +364,18 @@ class DebateOrchestrator:
                 "bear_rebuttal": bear_rebuttal or {},
             }
 
+        from monika.application.analysis.debate.analyst_brier_ledger import (
+            compute_analyst_brier_snapshot,
+            inject_brier_context,
+        )
+
+        brier_snap = await compute_analyst_brier_snapshot(session, settings=self.settings)
+        enriched_context = inject_brier_context(original_context, brier_snap)
+
         judge_verdict = await evaluate_debate(
             client=judge_client,
             symbol=clean_symbol,
-            original_context=original_context,
+            original_context=enriched_context,
             bull_claim=bull_claim,
             bear_dissent=bear_dissent,
             bull_rebuttal=rebuttal_payload,

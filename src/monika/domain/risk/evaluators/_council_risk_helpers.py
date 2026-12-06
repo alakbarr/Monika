@@ -12,6 +12,7 @@ import math
 from typing import Any
 
 from monika.core.risk.ev_rr_policy import (
+    lookup_server_win_prob,
     resolve_effective_min_rr,
     validate_ev_positive_rr,
     validate_spread_to_tp_ratio,
@@ -228,11 +229,50 @@ def evaluate_min_rr_with_council(
         )
     strat, dec = extract_analysis_strategy_slots(analysis)
     eff_slot = resolve_effective_strategy_slot(strat, dec) or strat
-    min_rr = float(resolve_effective_min_rr(settings, source_strategy_id=eff_slot))
+    sc = extract_macro_council_scorecard(analysis) if is_macro_council_source(strat, dec) else None
+    live_wins = 0
+    live_losses = 0
+    prior_p = None
+    if isinstance(sc, dict):
+        prior_p = lookup_server_win_prob(sc.get("asset_class"), sc.get("archetype_id") or sc.get("archetype"))
+        raw_w = sc.get("live_wins")
+        raw_l = sc.get("live_losses")
+        if (
+            isinstance(raw_w, int)
+            and not isinstance(raw_w, bool)
+            and isinstance(raw_l, int)
+            and not isinstance(raw_l, bool)
+            and raw_w >= 0
+            and raw_l >= 0
+        ):
+            live_wins, live_losses = raw_w, raw_l
+        else:
+            p_cnt = sc.get("precedents_count")
+            p_wr = sc.get("precedents_win_rate")
+            if (
+                isinstance(p_cnt, int)
+                and not isinstance(p_cnt, bool)
+                and p_cnt > 0
+                and isinstance(p_wr, (int, float))
+                and not isinstance(p_wr, bool)
+                and math.isfinite(float(p_wr))
+                and 0.0 <= float(p_wr) <= 1.0
+            ):
+                live_wins = round(float(p_wr) * p_cnt)
+                live_losses = max(0, p_cnt - live_wins)
+
+    min_rr = float(
+        resolve_effective_min_rr(
+            settings,
+            source_strategy_id=eff_slot,
+            live_wins=live_wins,
+            live_losses=live_losses,
+            prior_prob=prior_p,
+        )
+    )
     if rr < min_rr:
         return False, f"Risk-to-reward ratio {rr:.2f} is below minimum requirement {min_rr:.2f}"
     if is_macro_council_source(strat, dec):
-        sc = extract_macro_council_scorecard(analysis)
         if not isinstance(sc, dict):
             return False, "macro_regime_council requires macro_council_scorecard for EV R:R check (fail-closed)"
         ev_ok, ev_reason = validate_ev_positive_rr(
@@ -245,6 +285,8 @@ def evaluate_min_rr_with_council(
             archetype_id=sc.get("archetype_id") or sc.get("archetype"),
             settings=settings,
             source_strategy_id=eff_slot,
+            live_wins=live_wins,
+            live_losses=live_losses,
         )
         if not ev_ok:
             return False, ev_reason
