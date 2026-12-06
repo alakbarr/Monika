@@ -14,6 +14,7 @@ from monika.application.analysis.tools.handlers.trade_intel.simulation import *
 from monika.application.analysis.tools.handlers.trade_intel.debate import *
 from monika.application.analysis.tools.handlers.trade_intel.reporting import *
 from monika.application.analysis.tools.handlers.trade_intel.operations import *
+from monika.application.analysis.tools.handlers.trade_intel._condition_trigger_helpers import *
 from monika.application.analysis.tools.handlers.trade_intel.system_awareness import *
 
 
@@ -227,6 +228,28 @@ def register_trade_intel_tools():
             handler=handle_get_broker_expenses_summary,
             toolset="trade_intel",
             requires_db=False,
+        ),
+        ToolDefinition(
+            name="create_indicator_alert",
+            description="Create causal built-in or custom:<slug> indicator condition trigger with optional R:R-validated preplanned order.",
+            parameters={
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}, "indicator": {"type": "string"}},
+            },
+            handler=handle_create_indicator_alert_impl,
+            toolset="trade_intel",
+            requires_db=True,
+        ),
+        ToolDefinition(
+            name="schedule_event_rule",
+            description="Schedule pre/post-event macro protection or reanalysis rule.",
+            parameters={
+                "type": "object",
+                "properties": {"event_keyword": {"type": "string"}, "event_time": {"type": "string"}},
+            },
+            handler=handle_schedule_event_rule_impl,
+            toolset="trade_intel",
+            requires_db=True,
         ),
     ]
     for t in tools:

@@ -202,6 +202,14 @@ def _check_ast_node(node: ast.AST) -> str | None:
                 for kw in node.keywords:
                     if kw.arg == "periods" and _negative_literal_arg(kw.value):
                         return "Negative `.shift(periods=-k)` future look-ahead is strictly forbidden."
+            if method == "roll":
+                if len(node.args) >= 2 and _negative_literal_arg(node.args[1]):
+                    return "Negative `np.roll(..., -k)` future look-ahead is strictly forbidden."
+                for kw in node.keywords:
+                    if kw.arg == "shift" and _negative_literal_arg(kw.value):
+                        return "Negative `np.roll(shift=-k)` future look-ahead is strictly forbidden."
+    if isinstance(node, ast.Slice) and _negative_literal_arg(node.step):
+        return "Negative slice stepping `[::-k]` reverse look-ahead is strictly forbidden."
     return None
 
 

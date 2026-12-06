@@ -185,11 +185,13 @@ class _ToolTradeIntelOpsComponent:
         tx: object,
         condition_json: str,
         created_at: datetime,
+        trigger_type: str = "price_level",
+        asset_analysis_id: Optional[int] = None,
     ) -> object:
         session: Any = tx
         trigger = TradeTrigger(
-            asset_analysis_id=None,
-            trigger_type="price_level",
+            asset_analysis_id=asset_analysis_id,
+            trigger_type=str(trigger_type or "price_level"),
             condition_json=condition_json,
             status="pending",
             created_at=created_at,

@@ -9,6 +9,11 @@ Tool collections and stage groupings for AI Trading Agent pipelines.
 from __future__ import annotations
 
 from monika.application.analysis.tools.definitions._strategy_lab import ALL_MISSION_LAB_AND_MT5_TOOLS
+from monika.application.analysis.tools.definitions._triggers import (
+    CREATE_INDICATOR_ALERT,
+    SCHEDULE_EVENT_RULE,
+    TRIGGER_EXTENSION_TOOLS,
+)
 from monika.application.analysis.tools.definitions.base import *
 from monika.application.analysis.tools.definitions.macro import *
 from monika.application.analysis.tools.definitions.market import *
@@ -307,6 +312,7 @@ def _extend_unique(target: list[dict], items: list[dict]) -> None:
 _extend_unique(OPERATOR_INTERACTIVE_TOOLS, FILE_TOOLS)
 OPERATOR_INTERACTIVE_TOOLS.append(CALCULATE_MARGIN)
 OPERATOR_INTERACTIVE_TOOLS.append(CREATE_PRICE_ALERT)
+_extend_unique(OPERATOR_INTERACTIVE_TOOLS, TRIGGER_EXTENSION_TOOLS)
 
 ASSET_CORE_TOOLS.append(GET_VERIFIED_MARKET_SNAPSHOT)
 ASSET_RESTRICTED_TOOLS.append(GET_VERIFIED_MARKET_SNAPSHOT)

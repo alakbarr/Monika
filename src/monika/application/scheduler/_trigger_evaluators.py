@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -29,12 +30,26 @@ async def evaluate_trigger(checker: Any, trigger: Any) -> "bool | str":
         max_h = checker.max_age_hours
         if condition.get("is_user_alert"):
             try:
-                raw_ttl = float(condition.get("expires_in_hours") or 168.0)
+                raw_ttl = float(condition.get("ttl_hours") or condition.get("expires_in_hours") or 168.0)
             except TypeError, ValueError:
                 raw_ttl = 168.0
             max_h = max(1.0, min(720.0, raw_ttl))
         if checker._trigger_age_exceeded(trigger, max_hours=max_h):
             return "expired"
+
+    if trigger_type == "event_rule":
+        from monika.application.scheduler import trigger_checker as _tc
+        from monika.application.scheduler._condition_event_rules import (
+            evaluate_event_rule_condition,
+        )
+
+        now_dt = _tc.clock.now()
+        if now_dt.tzinfo is None:
+            now_dt = now_dt.replace(tzinfo=timezone.utc)
+        ev_state = evaluate_event_rule_condition(condition, now_dt)
+        if ev_state == "expired":
+            return "expired"
+        return ev_state == "fire"
 
     if trigger_type == "indicator" or (trigger_type in ("price_level", "price") and condition.get("indicator")):
         return await checker._check_indicator(trigger, condition)
@@ -234,7 +249,7 @@ async def check_price_level(checker: Any, trigger: Any, condition: dict) -> "boo
         return True
 
 
-async def check_indicator(trigger: Any, condition: dict) -> "bool | str":
+async def check_indicator(trigger: Any, condition: dict, *, checker: Any = None) -> "bool | str":
     """Evaluasi nilai indikator crossing threshold."""
     from monika.application.scheduler import trigger_checker as _tc
 
@@ -244,7 +259,48 @@ async def check_indicator(trigger: Any, condition: dict) -> "bool | str":
 
     timeframe = condition.get("timeframe", "H4")
     raw_threshold = condition.get("threshold")
+    cond_op = condition.get("condition")
     direction = condition.get("direction")
+
+    if cond_op is not None or str(indicator_name or "").lower().startswith("custom:"):
+        from monika.application.scheduler._condition_event_rules import evaluate_indicator_condition
+
+        if not indicator_name or not symbol or raw_threshold is None:
+            return "invalid"
+        op_clean = str(cond_op or direction or "above").strip().lower()
+        if op_clean not in ("above", "below", "cross_above", "cross_below"):
+            return "invalid"
+        try:
+            thresh_chk = float(raw_threshold)
+        except ValueError, TypeError:
+            return "invalid"
+        if isinstance(raw_threshold, bool) or not math.isfinite(thresh_chk):
+            return "invalid"
+        cond_payload = dict(condition)
+        cond_payload.setdefault("symbol", symbol)
+        cond_payload.setdefault("timeframe", timeframe)
+        cond_payload["condition"] = op_clean
+        async with _tc.get_session() as session:
+            now_dt = _tc.clock.now()
+            if now_dt.tzinfo is None:
+                now_dt = now_dt.replace(tzinfo=timezone.utc)
+            fired, updated_cond = await evaluate_indicator_condition(
+                trigger=trigger,
+                cond=cond_payload,
+                store=store,
+                now_utc=now_dt,
+                tx=session,
+                checker=checker,
+            )
+            updater = getattr(store, "update_trigger_condition", None)
+            if not fired and updated_cond != condition and updater is not None:
+                await updater(
+                    trigger_id=trigger.id,
+                    condition_json=json.dumps(updated_cond),
+                    tx=session,
+                )
+                await _tc.safe_commit(session, label="trigger_indicator_last_value")
+            return fired
 
     if not indicator_name or not symbol or not direction or raw_threshold is None:
         return "invalid"

@@ -93,6 +93,12 @@ async def dispatch_fired_trigger_actions(
         except Exception:
             trigger_cond = {}
 
+    if getattr(trigger, "trigger_type", "") == "event_rule":
+        from monika.application.scheduler._condition_event_rules import dispatch_event_rule_action
+
+        await dispatch_event_rule_action(checker, trigger, store, reanalyzed)
+        return
+
     if trigger_cond.get("pre_news_shield"):
         try:
             from monika.application.bootstrap import resolve_port

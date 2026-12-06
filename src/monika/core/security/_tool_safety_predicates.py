@@ -142,6 +142,8 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "generate_tearsheet_report",
         "export_dataset_file",
         "monika_api",
+        "create_indicator_alert",
+        "schedule_event_rule",
     }
 )
 

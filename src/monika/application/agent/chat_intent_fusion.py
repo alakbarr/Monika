@@ -237,10 +237,18 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
         else:
             anchors.extend(["propose_action", "get_pending_orders", "cancel_stale_pending_orders"])
     if ChatToolPolicy.ALERT_WATCH_PATTERNS.search(q_clean):
-        if re.search(r"\b(?:rsi|ema|macd|stochastic|atr|indikator|indicator|behavioral|psikologi)\b", q_clean, re.I):
-            anchors.extend(["create_behavioral_alert", "create_price_alert", "propose_action"])
+        if re.search(r"\b(?:rsi|ema|sma|macd|stochastic|atr|indikator|indicator|custom:)\b", q_clean, re.I):
+            anchors.extend(
+                ["create_indicator_alert", "create_behavioral_alert", "create_price_alert", "propose_action"]
+            )
+        elif re.search(r"\b(?:behavioral|psikologi)\b", q_clean, re.I):
+            anchors.extend(
+                ["create_behavioral_alert", "create_indicator_alert", "create_price_alert", "propose_action"]
+            )
         else:
-            anchors.extend(["create_price_alert", "create_behavioral_alert", "propose_action"])
+            anchors.extend(
+                ["create_price_alert", "create_indicator_alert", "create_behavioral_alert", "propose_action"]
+            )
     if ChatToolPolicy.QUARANTINE_PATTERNS.search(q_clean):
         anchors.extend(["create_behavioral_alert", "get_active_negative_constraints", "get_risk_state"])
     if ChatToolPolicy.MT5_EXEC_AUDIT_PATTERNS.search(q_clean):
@@ -252,7 +260,7 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
     if ChatToolPolicy.MT5_WATCHLIST_SCAN_PATTERNS.search(q_clean):
         anchors.extend(["scan_watchlist_setups", "trigger_market_scan"])
     if ChatToolPolicy.MT5_PRE_NEWS_SHIELD_PATTERNS.search(q_clean):
-        anchors.extend(["schedule_pre_news_shield", "get_economic_calendar"])
+        anchors.extend(["schedule_event_rule", "schedule_pre_news_shield", "get_economic_calendar"])
     if ChatToolPolicy.STRATEGY_LAB_PATTERNS.search(q_clean):
         if re.search(r"\b(?:sealed\s+holdout|holdout)\b", q_clean, re.I):
             anchors.append("audit_candidate_on_sealed_holdout")

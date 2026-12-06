@@ -400,12 +400,17 @@ class ChatToolDispatcher:
                 return []
 
         if re.search(
-            r"\b(konfigurasi|setting|settings|parameter\s*risk|config|ubah\s+config|naikin\s+risk|turunin\s+risk)\b",
+            r"\b(konfigurasi|setting|settings|parameter\s*risk|config|ubah\s+config|naikin\s+risk|turunin\s+risk|"
+            r"runtime\s+config|inspect_monika_runtime|monika_api|search_system_docs|dokumentasi\s+prd)\b",
             q_clean,
             re.IGNORECASE,
-        ) and not re.search(r"\b(chart|grafik|candle|indikator|indicator)\b", q_clean, re.IGNORECASE):
+        ) and not re.search(r"\b(chart|grafik|candle)\b", q_clean, re.IGNORECASE):
             selected = r._get_tools_by_names(
                 [
+                    "inspect_monika_runtime",
+                    "monika_api",
+                    "search_system_docs",
+                    "list_operator_commands",
                     "get_system_health",
                     "get_risk_state",
                     "run_system_doctor_check",
@@ -467,15 +472,26 @@ class ChatToolDispatcher:
 
         if re.search(
             r"\b(?:command|commands|slash\s*commands?|perintah\s+(?:telegram|cli|bot|operator)|"
-            r"daftar\s+(?:command|perintah)|menu\s+(?:telegram|bot))\b",
+            r"daftar\s+(?:command|perintah)|menu\s+(?:telegram|bot)|web\s+dashboard|dokumentasi|prd|clean\s+architecture|"
+            r"monika_api|rest\s+api\s+endpoint)\b",
             q_clean,
             re.IGNORECASE,
         ) and not r.CODING_PATTERNS.search(q_clean):
             selected = r._get_tools_by_names(
-                ["list_operator_commands", "get_system_health", "skill_view", "search_tools", "describe_tool"]
+                [
+                    "list_operator_commands",
+                    "search_system_docs",
+                    "inspect_monika_runtime",
+                    "monika_api",
+                    "get_system_health",
+                    "read_system_logs",
+                    "skill_view",
+                    "search_tools",
+                    "describe_tool",
+                ]
             )
             if selected:
-                logger.info(f"ChatToolRouter: Selected OPERATOR_COMMANDS intent ({len(selected)} tools)")
+                logger.info(f"ChatToolRouter: Selected OPERATOR_COMMANDS/DOCS intent ({len(selected)} tools)")
                 return r._finalize_selected(selected, intent_domain="general")
 
         if re.search(r"\b(negative\s*constraint|aturan\s*pantangan)\b", q_clean, re.IGNORECASE):
@@ -520,6 +536,13 @@ class ChatToolDispatcher:
 
         if r.CODING_PATTERNS.search(q_clean) or re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE):
             coding_names: List[str] = list(r.CODING_TOOL_NAMES)
+            if re.search(r"\b(custom\s+indicator|indikator|backtest|walk[- ]?forward|z[- ]?score)\b", q_clean, re.I):
+                coding_names = [
+                    "manage_custom_indicator",
+                    "run_walk_forward_analysis",
+                    "run_custom_strategy_backtest",
+                    *coding_names,
+                ]
             if re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE):
                 coding_names = ["compile_mql5_ea", *coding_names]
             has_hybrid_market = bool(
@@ -581,6 +604,25 @@ class ChatToolDispatcher:
             selected = r._get_tools_by_names(skill_tool_names)
             logger.info(f"ChatToolRouter: Selected SKILL intent ({len(selected)} tools)")
             return r._finalize_selected(selected, intent_domain="skill")
+
+        if re.search(
+            r"\b(?:slippage|requote|kualitas\s+eksekusi|execution\s+quality|audit_mt5_execution_quality)\b",
+            q_clean,
+            re.IGNORECASE,
+        ):
+            exec_audit_names = [
+                "audit_mt5_execution_quality",
+                "get_slippage_summary",
+                "get_open_positions",
+                "get_trade_history",
+                "get_mt5_deal_history",
+                "get_smc_zones",
+                "get_asset_analysis",
+                "get_broker_expenses_summary",
+            ]
+            selected = r._get_tools_by_names(exec_audit_names)
+            if selected:
+                return r._finalize_selected(selected, intent_domain="trading")
 
         if r.CUA_PATTERNS.search(q_clean):
             is_mt5_cua = bool(re.search(r"\b(mt5|metatrader|broker|chart|algo\s*trading|deal)\b", q_clean, re.I))

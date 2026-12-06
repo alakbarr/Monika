@@ -212,7 +212,7 @@ def validate_code_ast(code: str) -> Tuple[bool, str]:
             else:
                 for alias in node.names:
                     imp_root = alias.name.split(".")[0].lower()
-                    if imp_root in FORBIDDEN_MODULES:
+                    if imp_root in FORBIDDEN_MODULES or imp_root in {"io", "marshal", "pickle", "builtins"}:
                         return False, f"Security Violation: Import from restricted module '{imp_root}' is prohibited."
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_CALLS:

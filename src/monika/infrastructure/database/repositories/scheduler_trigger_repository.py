@@ -65,6 +65,18 @@ class SqlAlchemySchedulerTriggerRepository(SchedulerTriggerStorePort):
             vals["fired_at"] = fired_at
         await session.execute(update(TradeTrigger).where(TradeTrigger.id == trigger_id).values(**vals))
 
+    async def update_trigger_condition(
+        self,
+        *,
+        trigger_id: int,
+        condition_json: str,
+        tx: object,
+    ) -> None:
+        session: Any = tx
+        await session.execute(
+            update(TradeTrigger).where(TradeTrigger.id == trigger_id).values(condition_json=condition_json)
+        )
+
     async def expire_stale_triggers(
         self,
         *,

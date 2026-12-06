@@ -406,8 +406,10 @@ class ToolTradeIntelStorePort(Protocol):
         tx: object,
         condition_json: str,
         created_at: datetime,
+        trigger_type: str = "price_level",
+        asset_analysis_id: Optional[int] = None,
     ) -> object:
-        """Create and commit a standalone pending price-level trade trigger."""
+        """Create and commit a standalone pending alert/event trade trigger."""
         ...
 
     async def list_active_trade_triggers(

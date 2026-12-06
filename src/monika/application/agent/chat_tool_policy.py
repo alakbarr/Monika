@@ -361,7 +361,8 @@ class ChatToolPolicy:
     ALERT_WATCH_PATTERNS = re.compile(
         r"\b(?:kabari\s+(?:aku|saya)|ingatkan\s+(?:aku|saya)|ingetin\s+(?:aku|saya)|"
         r"pantau\s+.{0,40}(?:kabari|kalau|jika|menyentuh|tembus)|"
-        r"(?:price|indicator|rsi|ema|macd|behavioral)\s+alert|create_price_alert|create_behavioral_alert|"
+        r"(?:price|indicator|rsi|ema|sma|macd|atr|behavioral)\s+alert|create_price_alert|create_indicator_alert|create_behavioral_alert|"
+        r"alert\s+.{0,35}(?:tembus|cross_above|cross_below|cross|rsi|ema|macd|custom:)|"
         r"notify\s+me\s+(?:when|if)|alert\s+(?:me\s+)?(?:when|if))\b",
         re.IGNORECASE,
     )
@@ -399,7 +400,8 @@ class ChatToolPolicy:
 
     MT5_PRE_NEWS_SHIELD_PATTERNS = re.compile(
         r"\b(?:pre[- ]?news\s+shield|perisai\s+(?:berita|news)|lindungi\s+posisi\s+sebelum\s+(?:news|berita|nfp|cpi|fomc)|"
-        r"news\s+shield|proteksi\s+news|schedule_pre_news_shield|pre_news_shield)\b",
+        r"news\s+shield|proteksi\s+news|schedule_pre_news_shield|pre_news_shield|"
+        r"schedule_event_rule|event\s+rule|block\s+(?:new\s+)?entr(?:y|ies)|tighten\s+sl|close\s+exposed)\b",
         re.IGNORECASE,
     )
 

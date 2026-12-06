@@ -209,6 +209,8 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "run_system_doctor_check",
         "monika_api",
         "manage_custom_indicator",
+        "create_indicator_alert",
+        "schedule_event_rule",
     }
 )
 
@@ -270,6 +272,20 @@ def classify_extended_hitl_tool(
         act = str(args.get("action") or "").strip().lower()
         if act in ("create", "update", "delete"):
             return "hitl_tool_execution", f"Custom indicator mutation '{act}'"
+        return None, None
+    if clean == "create_indicator_alert":
+        act = str(args.get("action_on_trigger") or "notify_only").strip().lower()
+        preplanned = args.get("preplanned_order")
+        has_preplanned = (isinstance(preplanned, dict) and len(preplanned) > 0) or (
+            isinstance(preplanned, str) and len(preplanned.strip()) > 0
+        )
+        if act == "preplanned_order" or has_preplanned:
+            return "hitl_tool_execution", "Indicator alert armed with preplanned order execution"
+        return None, None
+    if clean == "schedule_event_rule":
+        act = str(args.get("action_on_trigger") or "block_new_entries").strip().lower()
+        if act in ("block_new_entries", "tighten_sl_to_be", "close_exposed"):
+            return "hitl_tool_execution", f"Event protection rule action '{act}'"
         return None, None
     return None, None
 

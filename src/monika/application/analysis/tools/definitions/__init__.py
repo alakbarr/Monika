@@ -17,6 +17,7 @@ from monika.application.analysis.tools.definitions.trading import (
     _asset_analysis_schema,
     _fundamental_brief_schema,
 )
+from monika.application.analysis.tools.definitions._triggers import *
 from monika.application.analysis.tools.definitions.intelligence import *
 from monika.application.analysis.tools.definitions.system import *
 from monika.application.analysis.tools.definitions.groups import *

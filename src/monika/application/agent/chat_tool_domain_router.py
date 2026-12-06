@@ -47,6 +47,10 @@ class ChatToolDomainRouter:
             )
             research_tool_names = (
                 [
+                    "get_news_items",
+                    "get_news_digest",
+                    "get_vix",
+                    "get_fear_greed",
                     "search_academic",
                     "search_social_sentiment",
                     "read_url",
@@ -58,12 +62,7 @@ class ChatToolDomainRouter:
                     "get_interest_rates",
                     "get_eia_oil_inventory",
                     "get_economic_calendar",
-                    "get_news_digest",
                     "get_cot_report",
-                    "diff_central_bank_documents",
-                    "get_earnings_calendar",
-                    "get_indonesia_macro",
-                    "save_market_intelligence",
                     "propose_action",
                 ]
                 if is_academic_or_social
@@ -135,51 +134,61 @@ class ChatToolDomainRouter:
             return r._finalize_selected(selected)
 
         if r.SCRIPTING_PATTERNS.search(q_clean):
-            selected = r._get_tools_by_names(
-                [
-                    "execute_analysis_code",
-                    "execute_code",
-                    "save_script",
-                    "list_saved_scripts",
-                    "run_saved_script",
-                    "get_price_history",
-                    "get_technical_indicators",
-                    "get_market_quote",
-                    "get_spread_snapshot",
-                    "get_treasury_yields",
-                    "get_dxy",
-                    "get_vix",
-                    "get_market_correlations",
-                    "run_analytical_query",
-                ]
-            )
+            script_tools = [
+                "execute_analysis_code",
+                "execute_code",
+                "save_script",
+                "list_saved_scripts",
+                "run_saved_script",
+                "get_price_history",
+                "get_technical_indicators",
+                "get_market_quote",
+                "get_spread_snapshot",
+                "get_treasury_yields",
+                "get_dxy",
+                "get_vix",
+                "get_market_correlations",
+                "run_analytical_query",
+            ]
+            if re.search(r"\b(backtest|walk[- ]?forward)\b", q_clean, re.I):
+                script_tools = ["run_walk_forward_analysis", "run_custom_strategy_backtest", *script_tools]
+            if re.search(r"\b(custom\s*indicator|indikator\s+kustom)\b", q_clean, re.I):
+                script_tools = ["manage_custom_indicator", *script_tools]
+            selected = r._get_tools_by_names(script_tools)
             logger.info(f"ChatToolRouter: Selected SCRIPTING intent ({len(selected)} tools)")
             return r._finalize_selected(selected)
 
         if r.BACKTEST_PATTERNS.search(q_clean):
-            selected = r._get_tools_by_names(
-                [
-                    "run_strategy_backtest",
-                    "run_monte_carlo_simulation",
-                    "run_walk_forward_analysis",
-                    "run_parameter_plateau_optimization",
-                    "get_edge_tracker_status",
-                    "query_signal_performance",
-                    "get_active_negative_constraints",
-                    "export_historical_data_csv",
-                    "get_price_history",
-                    "get_technical_indicators",
-                    "get_market_regime",
-                    "get_seasonality",
-                    "save_script",
-                    "run_saved_script",
-                ]
-            )
+            bt_names = [
+                "run_strategy_backtest",
+                "run_monte_carlo_simulation",
+                "run_walk_forward_analysis",
+                "run_parameter_plateau_optimization",
+                "get_edge_tracker_status",
+                "query_signal_performance",
+                "get_active_negative_constraints",
+                "export_historical_data_csv",
+                "get_price_history",
+                "get_technical_indicators",
+                "get_market_regime",
+                "get_seasonality",
+                "save_script",
+                "run_saved_script",
+            ]
+            if re.search(r"\b(custom|kustom|indikator|indicator|z[- ]?score)\b", q_clean, re.I):
+                bt_names = ["manage_custom_indicator", "run_custom_strategy_backtest", *bt_names]
+            selected = r._get_tools_by_names(bt_names)
             logger.info(f"ChatToolRouter: Selected BACKTEST intent ({len(selected)} tools)")
             return r._finalize_selected(selected)
 
-        if r.PRE_EVENT_PATTERNS.search(q_clean):
+        if r.PRE_EVENT_PATTERNS.search(q_clean) or re.search(
+            r"\b(schedule_event_rule|event\s*rule|event_rule|block\s+new\s+entries|tighten_sl|close_exposed)\b",
+            q_clean,
+            re.I,
+        ):
             pre_event_tools = [
+                "schedule_event_rule",
+                "schedule_pre_news_shield",
                 "get_economic_calendar",
                 "get_macro_priced_in_score",
                 "get_fedwatch_probabilities",
@@ -286,7 +295,7 @@ class ChatToolDomainRouter:
         if re.search(r"\bmargin\b", q_clean, re.I):
             trade_tool_names.append("calculate_margin")
         if re.search(r"\b(alert|notifikasi|notif|ingat)\b", q_clean, re.I):
-            trade_tool_names.append("create_price_alert")
+            trade_tool_names.extend(["create_price_alert", "create_indicator_alert", "schedule_event_rule"])
         if re.search(r"\btrailing\b", q_clean, re.I):
             trade_tool_names.append("set_trailing_stop")
         if re.search(r"\b(close|tutup)\b", q_clean, re.I):
@@ -302,6 +311,8 @@ class ChatToolDomainRouter:
                 "get_price_history",
                 "calculate_margin",
                 "create_price_alert",
+                "create_indicator_alert",
+                "schedule_event_rule",
                 "set_trailing_stop",
                 "close_positions_batch",
                 "get_chart",
@@ -591,6 +602,12 @@ class ChatToolDomainRouter:
                 re.I,
             ):
                 add_names(["list_operator_commands"])
+            if re.search(r"\b(prd|dokumentasi|docs|arsitektur|architecture)\b", q_clean, re.I):
+                add_names(["search_system_docs"])
+            if re.search(r"\b(runtime|config|parameter)\b", q_clean, re.I):
+                add_names(["inspect_monika_runtime"])
+            if re.search(r"\b(api|endpoint|monika_api)\b", q_clean, re.I):
+                add_names(["monika_api"])
             if re.search(
                 r"\b(pesan|laporan|report|notif\w*|alert|brief|tearsheet|tadi|itu|terakhir|dikirim)\b",
                 q_clean,

@@ -139,7 +139,7 @@ class TriggerChecker:
                         "order_ttl",
                         "cancel_pending_order",
                     )
-                    if not is_exit_or_cancel_trigger:
+                    if not is_exit_or_cancel_trigger and trigger.trigger_type != "event_rule":
                         still_valid = await _trigger_actions.validate_non_exit_trigger_with_decision_model(
                             self, trigger, store
                         )
@@ -286,7 +286,7 @@ class TriggerChecker:
         return await _trigger_evaluators.check_price_level(self, trigger, condition)
 
     async def _check_indicator(self, trigger: Any, condition: dict) -> "bool | str":
-        return await _trigger_evaluators.check_indicator(trigger, condition)
+        return await _trigger_evaluators.check_indicator(trigger, condition, checker=self)
 
     @staticmethod
     def _check_time(trigger: Any, condition: dict) -> "bool | str":
