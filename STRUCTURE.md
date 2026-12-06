@@ -365,6 +365,7 @@ Monika/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── _strategy_lab.py
 │       │   │   │   │   ├── _system_extended.py
+│       │   │   │   │   ├── _triggers.py
 │       │   │   │   │   ├── base.py
 │       │   │   │   │   ├── files.py
 │       │   │   │   │   ├── groups.py
@@ -435,6 +436,7 @@ Monika/
 │       │   │   │   │   │   └── technicals.py
 │       │   │   │   │   ├── trade_intel/
 │       │   │   │   │   │   ├── __init__.py
+│       │   │   │   │   │   ├── _condition_trigger_helpers.py
 │       │   │   │   │   │   ├── _performance_helpers.py
 │       │   │   │   │   │   ├── _user_alert_helpers.py
 │       │   │   │   │   │   ├── base.py
@@ -859,6 +861,7 @@ Monika/
 │       │   │   └── ssvp_coordinator.py
 │       │   ├── scheduler/
 │       │   │   ├── __init__.py
+│       │   │   ├── _condition_event_rules.py
 │       │   │   ├── _cycle_maintenance.py
 │       │   │   ├── _cycle_reporting.py
 │       │   │   ├── _edge_strategy_evaluators.py
@@ -1000,6 +1003,7 @@ Monika/
 │       │   ├── config/
 │       │   │   ├── __init__.py
 │       │   │   ├── _custom_profile_bridge.py
+│       │   │   ├── _operator_surfaces.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_trading.py
 │       │   │   ├── _section_resolvers.py
@@ -2751,6 +2755,8 @@ Monika/
 │   │   ├── test_full_trading_lifecycle_e2e.py
 │   │   ├── test_golden_eval_replay_e2e.py
 │   │   └── test_real_functional_verification.py
+│   ├── evals/
+│   │   └── test_decision_tool_routing_eval.py
 │   ├── fixtures/
 │   │   ├── benchmark/
 │   │   │   └── model_all.csv
@@ -3511,6 +3517,7 @@ Monika/
 │   │   │   │   ├── test_market_data_scheduler.py
 │   │   │   │   ├── test_mt5_quarantine_triggers_and_cron.py
 │   │   │   │   ├── test_news_watcher.py
+│   │   │   │   ├── test_p6_condition_event_rules_and_surfaces.py
 │   │   │   │   ├── test_playbook_curator.py
 │   │   │   │   ├── test_position_exit_reviewer.py
 │   │   │   │   ├── test_post_release_analyzer.py
@@ -3662,6 +3669,7 @@ Monika/
 │   │   │   │   ├── test_log_redactor_and_container.py
 │   │   │   │   ├── test_log_streamer.py
 │   │   │   │   ├── test_p0_security_and_foundation_fortress.py
+│   │   │   │   ├── test_p6_redteam_and_api_bypass.py
 │   │   │   │   ├── test_security_full_coverage.py
 │   │   │   │   ├── test_security_guards.py
 │   │   │   │   ├── test_security_hardening.py
@@ -4308,6 +4316,7 @@ Monika/
 │   │   ├── nextgen_agent_harness_architecture.md
 │   │   ├── opencode_v2_dual_transport_overhaul.md
 │   │   ├── p5_diagnosis_debate_calibration_mt5_fortress.md
+│   │   ├── p6_triggers_platform_guide_benchmark_prd.md
 │   │   ├── phase1_core_architecture_hardening.md
 │   │   ├── phase2_domain_fortress_remediation.md
 │   │   ├── polars_adoption_architecture.md
@@ -4419,4 +4428,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3936
+**Total Tracked Directories**: 453 | **Total Tracked Files**: 3944

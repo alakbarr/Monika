@@ -368,6 +368,12 @@
   - `apply_mode_aware_paper_preservation(existing: Mapping[str, Any], patch: dict[str, Any], merged: dict[str, Any], ...) -> None`: Enforce fail-closed paper_trading preservation when applying a profile.
   - `read_previous_profile_for_rollback(resolved_path: Path) -> str`: Read trading.previous_strategy_profile from settings YAML or raise ValueError fail-closed.
 
+#### `_operator_surfaces.py` - *Pure configuration specs for Monika Web Dashboard workspaces and REST/WS API surfaces.*
+- **Path**: [`src/monika/core/config/_operator_surfaces.py`](src/monika/core/config/_operator_surfaces.py)
+- **Classes**:
+  - `class DashboardPanelSpec`: Declarative specification for one Web Dashboard navigation tab.
+  - `class RestApiSurfaceSpec`: Declarative specification for one Monika REST/WS API surface group.
+
 #### `_schemas_platform.py` - *Platform, harness, security, workspace, and MCP Pydantic configuration schemas.*
 - **Path**: [`src/monika/core/config/_schemas_platform.py`](src/monika/core/config/_schemas_platform.py)
 - **Classes**:
@@ -9892,6 +9898,9 @@
 #### `_system_extended.py` - *Extended system analytics, reporting, terminal, browser, script persistence,*
 - **Path**: [`src/monika/application/analysis/tools/definitions/_system_extended.py`](src/monika/application/analysis/tools/definitions/_system_extended.py)
 
+#### `_triggers.py` - *Tool schemas for indicator condition alerts and macro/event protection rules.*
+- **Path**: [`src/monika/application/analysis/tools/definitions/_triggers.py`](src/monika/application/analysis/tools/definitions/_triggers.py)
+
 #### `base.py` - *Base schema helpers and JSON definition minifiers for LLM tools.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/base.py`](src/monika/application/analysis/tools/definitions/base.py)
 - **Top-Level Functions**:
@@ -11081,6 +11090,18 @@
 
 #### `__init__.py` - *Trade intelligence and history tool handler subpackage.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/__init__.py`](src/monika/application/analysis/tools/handlers/trade_intel/__init__.py)
+
+#### `_condition_trigger_helpers.py` - *Handlers & fail-closed bracket/event validators for P6 indicator alerts & event rules.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/_condition_trigger_helpers.py`](src/monika/application/analysis/tools/handlers/trade_intel/_condition_trigger_helpers.py)
+- **Classes**:
+  - `class CreateIndicatorAlertHandler(ToolHandler)`: ToolHandler for `create_indicator_alert`.
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class ScheduleEventRuleHandler(ToolHandler)`: ToolHandler for `schedule_event_rule`.
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `validate_preplanned_bracket_fail_closed(preplanned: Any, settings: Optional[dict[str, Any]]) -> tuple[Optional[dict[str, Any]], Optional[str]]`: Validate optional trigger preplanned order geometry and minimum R:R ratio via pure Decimal.
+  - `async handle_create_indicator_alert_impl(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Validate and persist a causal indicator alert trigger (`trigger_type='indicator'`).
+  - `async handle_schedule_event_rule_impl(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Validate and persist a time-relative macro/event protection or reanalysis rule.
 
 #### `_performance_helpers.py` - *Formatting and deal-aggregation helpers shared by trade_intel performance handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/_performance_helpers.py`](src/monika/application/analysis/tools/handlers/trade_intel/_performance_helpers.py)
@@ -13273,6 +13294,13 @@
     - `build_reconciliation_context(symbol: Optional[str], cds: Optional[float], breakdown: Optional[dict[str, Any]]) -> str` - *Build reconciliation context string for a symbol.*
 
 ### Folder: `src/monika/application/scheduler` <a id="folder-srcmonikaapplicationscheduler"></a>
+
+#### `_condition_event_rules.py` - *Causal indicator condition & macro/event rule evaluators for TriggerChecker.*
+- **Path**: [`src/monika/application/scheduler/_condition_event_rules.py`](src/monika/application/scheduler/_condition_event_rules.py)
+- **Top-Level Functions**:
+  - `async evaluate_indicator_condition() -> tuple[bool, dict[str, Any]]`: Evaluate built-in or sandboxed `custom:<slug>` indicator conditions cleanly.
+  - `evaluate_event_rule_condition(cond: dict[str, Any], now_utc: datetime) -> str`: Evaluate event rule timing window: return `'expired'`, `'fire'`, or `'pending'`.
+  - `async dispatch_event_rule_action(checker: Any, trigger: Any, store: Any, ...) -> None`: Execute deterministic event-rule protection or notification when fired.
 
 #### `_cycle_maintenance.py`
 - **Path**: [`src/monika/application/scheduler/_cycle_maintenance.py`](src/monika/application/scheduler/_cycle_maintenance.py)
