@@ -31,11 +31,32 @@ async def cmd_approvals(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE
     from monika.interfaces.telegram.message_formatter import format_approvals_slip
 
     try:
-        open_reqs = ApprovalHub.get_instance().get_open_requests()
+        from monika.application.agent.chat.pending_actions import list_active_persisted_pending_actions
+
+        open_reqs: list[Any] = list(ApprovalHub.get_instance().get_open_requests())
+        seen_tokens: set[str] = {
+            str(getattr(r, "token", None) or (r.get("id") if isinstance(r, dict) else "")) for r in open_reqs
+        }
+        for persisted in await list_active_persisted_pending_actions():
+            if persisted.action_id not in seen_tokens:
+                seen_tokens.add(persisted.action_id)
+                open_reqs.append(
+                    {
+                        "id": persisted.action_id,
+                        "action_id": persisted.action_id,
+                        "symbol": str(persisted.params.get("symbol") or "ALL"),
+                        "action_type": persisted.action_type,
+                        "description": persisted.description,
+                    }
+                )
         safe_text = sanitize_telegram_html(format_approvals_slip(open_reqs))
         kb = []
         for req in open_reqs:
-            token = getattr(req, "token", getattr(req, "request_id", ""))
+            token = str(
+                (req.get("id") or req.get("action_id") or "")
+                if isinstance(req, dict)
+                else getattr(req, "token", getattr(req, "request_id", ""))
+            )
             short_id = token[:6]
             kb.append(
                 [

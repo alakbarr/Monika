@@ -306,8 +306,11 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await api.testCookieSession('tv_session.json');
     await api.getUiPreferences();
     await api.updateUiPreferences({ theme: 'dark', active_tab: 'trading_terminal' });
+    await api.uploadChatFile(new File(['hello'], 'note.txt', { type: 'text/plain' }));
+    await api.uploadChatFile(new File(['hello'], 'note2.txt', { type: 'text/plain' }), 'sess-9');
 
     const calledUrls = fetchMock.mock.calls.map((c) => c[0]);
+    expect(calledUrls).toContain('/api/v1/uploads');
     expect(calledUrls).toContain('/api/v1/config/ui-preferences');
     expect(calledUrls).toContain('/api/v1/observability/graph-state');
     expect(calledUrls).toContain('/api/v1/observability/graph-state?cycle_id=cyc-2&symbol=EURUSD');

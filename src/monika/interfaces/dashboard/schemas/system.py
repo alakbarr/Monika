@@ -255,6 +255,10 @@ class UploadRefResponse(BaseSchema):
     width: int
     height: int
     sha256: str
+    kind: Literal["image", "document"] = "image"
+    filename: Optional[str] = None
+    meta_label: Optional[str] = None
+    extracted_text: Optional[str] = None
 
 
 class McpToolsResponse(BaseSchema):

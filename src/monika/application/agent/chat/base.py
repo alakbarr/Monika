@@ -41,6 +41,7 @@ class _ChatAgentBase:
     if TYPE_CHECKING:
         settings: dict
         user_id: int | str
+        principal_id: str
         is_admin: bool
         _client_lite: Any
         _client_medium: Any

@@ -1,4 +1,4 @@
-import { apiDel, apiGet, apiGetText, apiPatch, apiPost, apiPut, ensureLocalSessionToken } from './apiClient';
+import { apiDel, apiGet, apiGetText, apiPatch, apiPost, apiPostForm, apiPut, ensureLocalSessionToken } from './apiClient';
 import { coreAndTradingApi } from './apiCore';
 import type {
   AgentGroupChatRequest,
@@ -136,6 +136,7 @@ import type {
   UiPreferencesResponse,
   UiPreferencesUpdateRequest,
   UnifiedSignalsResponse,
+  UploadRefResponse,
   YieldsResponse,
 } from '../types/openapi';
 import type { ChartWorkspaceConfig } from '../types/ui';
@@ -582,4 +583,10 @@ export const api = {
   getUiPreferences: () => apiGet<UiPreferencesResponse>('/config/ui-preferences'),
   updateUiPreferences: (payload: UiPreferencesUpdateRequest) =>
     apiPut<UiPreferencesResponse>('/config/ui-preferences', payload),
+  uploadChatFile: (file: File, sessionId: string = 'default') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('session_id', sessionId);
+    return apiPostForm<UploadRefResponse>('/uploads', fd);
+  },
 };

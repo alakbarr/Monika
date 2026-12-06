@@ -8,7 +8,7 @@ import asyncio
 import base64
 from datetime import datetime, timezone
 import logging
-from typing import Any
+from typing import Any, Optional
 import uuid
 
 from fastapi import WebSocket
@@ -26,6 +26,8 @@ async def run_chat_turn_impl(
     session_id: str,
     input_text: str,
     tools_used: list[str],
+    *,
+    image_bytes: Optional[bytes] = None,
 ) -> None:
     """Execute one Agent Chat turn under streaming lease and dispatch coalesced frames."""
     try:
@@ -41,12 +43,14 @@ async def run_chat_turn_impl(
                 async def _leased_token_cb(chunk: str) -> None:
                     await stream_lease.write(chunk, writer_fn=coalescer.push)
 
+                handle_kwargs: dict[str, Any] = {
+                    "session_id": session_id,
+                    "token_callback": _leased_token_cb,
+                }
+                if image_bytes is not None:
+                    handle_kwargs["image_bytes"] = image_bytes
                 try:
-                    reply_text, pending = await agent.handle(
-                        input_text,
-                        session_id=session_id,
-                        token_callback=_leased_token_cb,
-                    )
+                    reply_text, pending = await agent.handle(input_text, **handle_kwargs)
                 except TypeError:
                     try:
                         reply_text, pending = await agent.handle(input_text, token_callback=_leased_token_cb)

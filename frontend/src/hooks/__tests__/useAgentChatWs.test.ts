@@ -743,6 +743,153 @@ describe('useAgentChatWs', () => {
     });
     expect(latestWs.send).not.toHaveBeenCalled();
 
+    // P3-D: open_approvals hydration across reload, approval_resolved clearing, and attachment sendMessage
+    latestWs.readyState = MockChatWebSocket.OPEN;
+    act(() => {
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'open_approvals',
+          requests: [
+            {
+              action_id: 'reloaded-act-1',
+              action_type: 'place_order',
+              description: 'BUY XAUUSD 0.1',
+              params: { symbol: 'XAUUSD', volume: 0.1 },
+            },
+            {
+              token: 'reloaded-act-2',
+              details: { symbol: 'EURUSD', volume: 0.2 },
+            },
+            { action_id: '' },
+          ],
+        }),
+      });
+    });
+    expect(result.current.messages.some((m) => m.pendingAction?.action_id === 'reloaded-act-1')).toBe(true);
+    expect(result.current.messages.some((m) => m.pendingAction?.action_id === 'reloaded-act-2')).toBe(true);
+
+    // Duplicate / empty open_approvals skipped cleanly + approval_resolved clears active card (and handles missing id/status)
+    act(() => {
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'open_approvals',
+        }),
+      });
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'open_approvals',
+          requests: [{ action_id: '' }],
+        }),
+      });
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'open_approvals',
+          requests: [{ id: 'reloaded-act-1' }],
+        }),
+      });
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'approval_resolved',
+        }),
+      });
+      latestWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'approval_resolved',
+          action_id: 'reloaded-act-1',
+        }),
+      });
+    });
+    const resolvedCard = result.current.messages.find((m) => m.id === 'appr-reloaded-act-1');
+    expect(resolvedCard?.pendingAction).toBeUndefined();
+    expect(resolvedCard?.text).toContain('[Resolved: RESOLVED]');
+
+    // sendMessage with empty text + attachment covers filename/kind fallbacks cleanly too
+    latestWs.send.mockClear();
+    act(() => {
+      result.current.sendMessage('  ', 'auto', [
+        {
+          upload_id: 'doc_123',
+          locator: 'spill/doc_123.json',
+          mime_type: 'application/pdf',
+          bytes_total: 100,
+          width: 0,
+          height: 0,
+          sha256: 'abc',
+          kind: 'document',
+          filename: 'fomc.pdf',
+          meta_label: '2 pages',
+        },
+        {
+          upload_id: 'img_no_meta',
+          locator: 'spill/img_no_meta.png',
+          mime_type: 'image/png',
+          bytes_total: 50,
+          width: 10,
+          height: 10,
+          sha256: 'def',
+        },
+      ]);
+    });
+    expect(latestWs.send).toHaveBeenCalledWith(expect.stringContaining('"upload_id":"doc_123"'));
+
+    // Also cover open_approvals merge both when open_approvals arrives BEFORE sessionMessages resolves AND when user already typed
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:hydrate_appr');
+    let resolveHist!: (rows: Array<{ role: string; message: string; timestamp?: string }>) => void;
+    vi.spyOn(api, 'sessionMessages').mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveHist = res;
+        }) as never,
+    );
+    const { result: resHydrate, unmount: uHydrate } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsHyd = MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1];
+    act(() => {
+      wsHyd.onopen?.();
+      wsHyd.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:hydrate_appr' }) });
+      wsHyd.onmessage?.({
+        data: JSON.stringify({
+          type: 'open_approvals',
+          requests: [{ action_id: 'hyd-1', action_type: 'place_order', description: 'BUY' }],
+        }),
+      });
+    });
+    await act(async () => {
+      resolveHist([{ role: 'user', message: 'Check XAUUSD' }]);
+      await Promise.resolve();
+    });
+    expect(resHydrate.current.messages.some((m) => m.text === 'Check XAUUSD')).toBe(true);
+    expect(resHydrate.current.messages.some((m) => m.pendingAction?.action_id === 'hyd-1')).toBe(true);
+    uHydrate();
+
+    // And case where open_approvals arrives first with an extra unrendered openApprovalsRef entry
+    window.sessionStorage.setItem('monika.agentChat.sessionId', 'dash:admin:hydrate_userfirst');
+    let resolveHist2!: (rows: Array<{ role: string; message: string; timestamp?: string }>) => void;
+    vi.spyOn(api, 'sessionMessages').mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveHist2 = res;
+        }) as never,
+    );
+    const { result: resUFirst, unmount: uUFirst } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const wsUFirst = MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1];
+    act(() => {
+      wsUFirst.onopen?.();
+      resUFirst.current.sendMessage('User already sent before history resolved');
+      wsUFirst.onmessage?.({ data: JSON.stringify({ type: 'connection_established', session_id: 'dash:admin:hydrate_userfirst' }) });
+    });
+    await act(async () => {
+      resolveHist2([{ role: 'user', message: 'Older history' }]);
+      await Promise.resolve();
+    });
+    expect(resUFirst.current.messages.some((m) => m.text.includes('User already sent'))).toBe(true);
+    uUFirst();
+
     unmount();
   });
 });

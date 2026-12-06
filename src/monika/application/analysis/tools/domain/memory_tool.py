@@ -56,7 +56,8 @@ def _normalize_key(raw_key: Optional[str]) -> str:
 
 
 def _resolve_caller_context(context: Optional[Any], executor: Optional[Any]) -> tuple[str, bool, bool, Optional[Any]]:
-    """Extract (user_id, is_admin, untrusted_ingested, db_session) from executor or dict context."""
+    """Extract (principal_or_user_id, is_admin, untrusted_ingested, db_session) from executor or dict context."""
+    principal_id = ""
     user_id = ""
     is_admin = False
     untrusted_ingested = False
@@ -66,6 +67,8 @@ def _resolve_caller_context(context: Optional[Any], executor: Optional[Any]) -> 
         if src is None:
             continue
         if isinstance(src, dict):
+            if not principal_id and src.get("principal_id"):
+                principal_id = str(src["principal_id"]).strip()
             if not user_id and src.get("user_id"):
                 user_id = str(src["user_id"]).strip()
             if src.get("is_admin"):
@@ -75,6 +78,9 @@ def _resolve_caller_context(context: Optional[Any], executor: Optional[Any]) -> 
             if db_session is None and src.get("session") is not None:
                 db_session = src["session"]
         else:
+            pid_attr = getattr(src, "principal_id", None)
+            if not principal_id and pid_attr:
+                principal_id = str(pid_attr).strip()
             uid_attr = getattr(src, "user_id", None)
             if not user_id and uid_attr:
                 user_id = str(uid_attr).strip()
@@ -85,7 +91,7 @@ def _resolve_caller_context(context: Optional[Any], executor: Optional[Any]) -> 
             if db_session is None and getattr(src, "session", None) is not None:
                 db_session = getattr(src, "session", None)
 
-    return user_id, is_admin, untrusted_ingested, db_session
+    return principal_id or user_id, is_admin, untrusted_ingested, db_session
 
 
 class MemoryActionInput(BaseModel):

@@ -113,6 +113,7 @@ class ToolExecutor(
         self.model_name = model_name
         self.symbol = symbol.strip().upper().replace("/", "") if symbol and isinstance(symbol, str) else None
         self.user_id: Optional[str] = str(user_id) if user_id is not None and str(user_id).strip() else None
+        self.principal_id: Optional[str] = None
         self.session_id: Optional[str] = str(session_id) if session_id is not None and str(session_id).strip() else None
         self.untrusted_content_ingested: bool = False
         self._submitted_analysis_id: Optional[int] = None

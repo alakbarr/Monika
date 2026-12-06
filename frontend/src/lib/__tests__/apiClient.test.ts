@@ -7,6 +7,7 @@ import {
   apiGetText,
   apiPatch,
   apiPost,
+  apiPostForm,
   apiPut,
   clearStoredToken,
   ensureLocalSessionToken,
@@ -268,5 +269,37 @@ describe('apiClient token storage and HTTP helpers', () => {
     expect(isAuthStatusError(new ApiError('forbidden', 403))).toBe(true);
     expect(isAuthStatusError(new ApiError('server', 500))).toBe(false);
     expect(isAuthStatusError(new Error('plain'))).toBe(false);
+  });
+
+  it('apiPostForm sends multipart FormData with X-API-Key header and handles HTTP error branches', async () => {
+    setStoredToken('form-tok', 'memory');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ upload_id: 'u1' }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ detail: 'Bad file format' }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: async () => {
+          throw new Error('non-json');
+        },
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const fd = new FormData();
+    fd.append('session_id', 's1');
+    await expect(apiPostForm('/uploads', fd)).resolves.toEqual({ upload_id: 'u1' });
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'X-API-Key': 'form-tok' });
+    await expect(apiPostForm('/uploads', fd)).rejects.toThrow('Bad file format');
+    clearStoredToken();
+    await expect(apiPostForm('/uploads', fd)).rejects.toThrow('API POST /uploads: 401');
   });
 });

@@ -9,8 +9,26 @@ PendingAction state container with presentation-anchored expiration lifecycle.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+import inspect
+import json
+import logging
+import time
+from typing import Any, Optional, Protocol, runtime_checkable
+
+logger = logging.getLogger("TradingAgent.PendingActions")
+
+
+@runtime_checkable
+class _PendingActionListableStore(Protocol):
+    def open_tx(self) -> Any: ...
+
+    def list_pending_action_payloads(
+        self, *, tx: object
+    ) -> Awaitable[list[tuple[str, str]]] | list[tuple[str, str]]: ...
+
+    def delete_pending_action(self, *, tx: object, action_id: str) -> Awaitable[int]: ...
 
 
 class PendingAction:
@@ -142,3 +160,64 @@ async def mark_and_collect_pending_actions(
                 await mark_res
         prepared.append((item, resolve_pending_ttl_seconds(item, default=default_ttl)))
     return prepared
+
+
+def serialize_open_approval_item(item: Any) -> dict[str, Any]:
+    """Serialize an ApprovalRequest, PendingAction, or dict into a canonical WebSocket approval payload."""
+    if isinstance(item, dict):
+        return dict(item)
+    if isinstance(item, PendingAction):
+        now_utc = datetime.now(timezone.utc)
+        rem_sec = max(1, int((item.expires_at - now_utc).total_seconds()))
+        return {
+            **item.to_dict(),
+            "status": "pending",
+            "expires_in": rem_sec,
+        }
+    token = str(getattr(item, "token", None) or getattr(item, "action_id", "") or "")
+    raw_details = getattr(item, "details", None)
+    details: dict[str, Any] = dict(raw_details) if isinstance(raw_details, dict) else {}
+    symbol = getattr(item, "symbol", None)
+    if isinstance(symbol, str) and symbol and symbol != "ALL" and "symbol" not in details:
+        details["symbol"] = symbol
+    raw_status = getattr(item, "status", "pending")
+    status_str = str(getattr(raw_status, "value", raw_status)).lower()
+    exp_ts = getattr(item, "expires_at", None)
+    rem_sec = max(1, int(float(exp_ts) - time.time())) if isinstance(exp_ts, (int, float)) else 120
+    return {
+        "action_id": token,
+        "action_type": str(getattr(item, "action_type", "trade_proposal") or "trade_proposal"),
+        "description": str(getattr(item, "description", "") or ""),
+        "params": details,
+        "status": status_str,
+        "expires_in": rem_sec,
+    }
+
+
+async def list_active_persisted_pending_actions(store: Optional[Any] = None) -> list[PendingAction]:
+    """Load unexpired persisted PendingAction records from database storage and prune expired ones."""
+    if store is None:
+        from monika.application.agent.chat.base import _get_chat_store
+
+        store = _get_chat_store()
+    if not isinstance(store, _PendingActionListableStore):
+        return []
+    try:
+        async with store.open_tx() as tx:
+            raw_res = store.list_pending_action_payloads(tx=tx)
+            rows = (await raw_res) if inspect.isawaitable(raw_res) else raw_res
+            active: list[PendingAction] = []
+            for aid, payload in rows:
+                try:
+                    restored = PendingAction.from_dict(json.loads(payload))
+                except ValueError, TypeError, KeyError:
+                    await store.delete_pending_action(tx=tx, action_id=aid)
+                    continue
+                if restored.is_expired():
+                    await store.delete_pending_action(tx=tx, action_id=aid)
+                    continue
+                active.append(restored)
+            return active
+    except Exception as exc:
+        logger.debug(f"Could not restore persisted pending actions: {exc}")
+        return []

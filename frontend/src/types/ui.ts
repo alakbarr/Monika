@@ -47,8 +47,12 @@ export interface ChatMessage {
     filename: string;
   };
   attachments?: Array<{
+    upload_id?: string;
+    locator?: string;
+    kind?: 'image' | 'document';
     name?: string;
     mime_type?: string;
+    meta_label?: string | null;
     url?: string;
   }>;
   model_used?: string;

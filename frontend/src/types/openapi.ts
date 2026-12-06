@@ -2701,8 +2701,12 @@ export interface UnifiedSignalsSummary {
 
 export interface UploadRefResponse {
   bytes_total: number;
+  extracted_text?: string | null;
+  filename?: string | null;
   height: number;
+  kind?: "image" | "document";
   locator: string;
+  meta_label?: string | null;
   mime_type: string;
   sha256: string;
   upload_id: string;

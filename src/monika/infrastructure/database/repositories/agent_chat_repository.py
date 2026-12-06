@@ -192,6 +192,18 @@ class SqlAlchemyAgentChatRepository(AgentChatStorePort):
         cfg = (await session.execute(stmt)).scalar_one_or_none()
         return str(cfg.value) if cfg is not None and getattr(cfg, "value", None) else None
 
+    async def list_pending_action_payloads(self, *, tx: object) -> list[tuple[str, str]]:
+        """List all persisted `(action_id, payload_json)` rows stored in SystemConfig."""
+        session: Any = tx
+        cfg_cls = models_mod.SystemConfig
+        stmt = select(cfg_cls).where(cfg_cls.key.like("pending_action:%"))
+        rows = (await session.execute(stmt)).scalars().all()
+        return [
+            (str(row.key).removeprefix("pending_action:"), str(row.value))
+            for row in rows
+            if getattr(row, "value", None)
+        ]
+
     async def log_activity(
         self, *, tx: object, category: str, description: str, actor: str, commit: bool = True
     ) -> None:

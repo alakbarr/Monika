@@ -5,150 +5,37 @@ Photo Vision and Multi-Format Document Processing Controller for Telegram Bot.
 from __future__ import annotations
 
 import asyncio
-import csv
 import html
 import io
-import json
 import logging
 from pathlib import Path
 from typing import Any
-import zipfile
 
 from telegram import Update
 from telegram.constants import ChatAction
 from telegram.ext import ContextTypes
 
+from monika.application.analysis.tools.domain.document_parser import (
+    MAX_DOCUMENT_BYTES,
+    MAX_EXTRACTED_DOC_CHARS,
+    MAX_XLSX_ROWS_PER_SHEET,
+    MAX_XLSX_SHEETS,
+    MAX_ZIP_UNCOMPRESSED_BYTES,
+    PARSE_TIMEOUT_SECONDS,
+    SUPPORTED_DOC_EXTENSIONS as _SUPPORTED_EXTENSIONS,
+    TEXT_DOC_EXTENSIONS as _TEXT_EXTENSIONS,
+    check_zip_bomb as _check_zip_bomb,
+    extract_csv_sync as _extract_csv_sync,
+    extract_document_sync as _extract_document_sync,
+    extract_docx_sync as _extract_docx_sync,
+    extract_pdf_pages_sync as _extract_pdf_pages_sync,
+    extract_plain_text_sync as _extract_plain_text_sync,
+    extract_xlsx_sync as _extract_xlsx_sync,
+)
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.interfaces.telegram.controllers.common import resolve_telegram_chat_scope
 
 logger = logging.getLogger(__name__)
-
-MAX_DOCUMENT_BYTES = 5 * 1024 * 1024  # 5 MB pre-download cap
-MAX_ZIP_UNCOMPRESSED_BYTES = 25 * 1024 * 1024  # 25 MB ZIP-bomb cap for .xlsx/.docx
-MAX_XLSX_SHEETS = 5
-MAX_XLSX_ROWS_PER_SHEET = 500
-MAX_EXTRACTED_DOC_CHARS = 12000
-PARSE_TIMEOUT_SECONDS = 15.0
-
-_TEXT_EXTENSIONS = frozenset({".txt", ".md", ".json", ".yaml", ".yml", ".py", ".log"})
-_SUPPORTED_EXTENSIONS = frozenset({".pdf", ".csv", ".xlsx", ".docx", *_TEXT_EXTENSIONS})
-
-
-def _check_zip_bomb(raw_bytes: bytes) -> None:
-    """Reject malformed or oversized ZIP-backed Office files (.xlsx/.docx) before decompression."""
-    try:
-        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-            total_uncompressed = sum(info.file_size for info in zf.infolist())
-    except zipfile.BadZipFile as exc:
-        raise ValueError("File arsip dokumen korup atau tidak valid.") from exc
-    if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
-        raise ValueError(
-            f"Ukuran dokumen setelah dekompresi ({total_uncompressed // (1024 * 1024)} MB) "
-            f"melebihi batas aman {MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB."
-        )
-
-
-def _extract_pdf_pages_sync(pdf_bytes: bytes) -> tuple[str, int]:
-    """Extract text from up to 25 PDF pages inside a worker thread."""
-    try:
-        from pypdf import PdfReader
-    except ImportError as exc:
-        raise RuntimeError("Parser PDF (pypdf) tidak terpasang di environment ini.") from exc
-
-    reader = PdfReader(io.BytesIO(pdf_bytes))
-    pages_text: list[str] = []
-    for idx, page in enumerate(reader.pages[:25]):
-        txt = page.extract_text() or ""
-        if txt.strip():
-            pages_text.append(f"[Halaman {idx + 1}]\n{txt.strip()}")
-    return "\n\n".join(pages_text), len(reader.pages)
-
-
-def _extract_docx_sync(raw_bytes: bytes) -> tuple[str, str]:
-    """Extract paragraphs and tables from a .docx document with ZIP-bomb protection."""
-    _check_zip_bomb(raw_bytes)
-    try:
-        from docx import Document
-    except ImportError as exc:
-        raise RuntimeError("Parser Word (python-docx) tidak terpasang di environment ini.") from exc
-
-    doc = Document(io.BytesIO(raw_bytes))
-    parts: list[str] = [p.text.strip() for p in doc.paragraphs if p.text and p.text.strip()]
-    for tbl in doc.tables[:10]:
-        for row in tbl.rows[:100]:
-            cells = [c.text.strip() for c in row.cells]
-            if any(cells):
-                parts.append(" | ".join(cells))
-    return "\n".join(parts), f"{len(doc.paragraphs)} paragraphs"
-
-
-def _extract_xlsx_sync(raw_bytes: bytes) -> tuple[str, str]:
-    """Extract bounded read-only spreadsheet data from .xlsx with ZIP-bomb protection."""
-    _check_zip_bomb(raw_bytes)
-    try:
-        import openpyxl
-    except ImportError as exc:
-        raise RuntimeError("Parser Excel (openpyxl) tidak terpasang di environment ini.") from exc
-
-    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
-    try:
-        sheet_names = list(wb.sheetnames[:MAX_XLSX_SHEETS])
-        sections: list[str] = []
-        total_rows = 0
-        for sname in sheet_names:
-            ws = wb[sname]
-            rows_out: list[str] = []
-            for row_idx, row in enumerate(ws.iter_rows(values_only=True)):
-                if row_idx >= MAX_XLSX_ROWS_PER_SHEET:
-                    break
-                vals = ["" if v is None else str(v).strip() for v in row]
-                if any(vals):
-                    rows_out.append(" | ".join(vals))
-                    total_rows += 1
-            if rows_out:
-                sections.append(f"[Sheet: {sname}]\n" + "\n".join(rows_out))
-        return "\n\n".join(sections), f"{len(sheet_names)} sheet(s), {total_rows} rows"
-    finally:
-        wb.close()
-
-
-def _extract_csv_sync(raw_bytes: bytes) -> tuple[str, str]:
-    """Extract bounded CSV rows into readable pipe-delimited text."""
-    text = raw_bytes.decode("utf-8", errors="replace")
-    reader = csv.reader(io.StringIO(text))
-    rows_out: list[str] = []
-    for idx, row in enumerate(reader):
-        if idx >= MAX_XLSX_ROWS_PER_SHEET:
-            break
-        if any(cell.strip() for cell in row):
-            rows_out.append(" | ".join(cell.strip() for cell in row))
-    return "\n".join(rows_out), f"{len(rows_out)} rows"
-
-
-def _extract_plain_text_sync(raw_bytes: bytes, ext: str) -> tuple[str, str]:
-    """Decode plain-text/code/config files safely, pretty-validating JSON when possible."""
-    text = raw_bytes.decode("utf-8", errors="replace").strip()
-    if ext == ".json" and text:
-        try:
-            parsed = json.loads(text)
-            text = json.dumps(parsed, indent=2, ensure_ascii=False)
-        except ValueError:
-            logger.debug("JSON document was not strictly valid JSON; falling back to raw text.")
-    return text, f"{len(text.splitlines())} lines"
-
-
-def _extract_document_sync(raw_bytes: bytes, ext: str) -> tuple[str, str]:
-    """Dispatch document extraction by normalized lowercase extension."""
-    if ext == ".pdf":
-        text, page_count = _extract_pdf_pages_sync(raw_bytes)
-        return text, f"{page_count} pages"
-    if ext == ".docx":
-        return _extract_docx_sync(raw_bytes)
-    if ext == ".xlsx":
-        return _extract_xlsx_sync(raw_bytes)
-    if ext == ".csv":
-        return _extract_csv_sync(raw_bytes)
-    return _extract_plain_text_sync(raw_bytes, ext)
 
 
 async def handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE, media_ctrl: Any) -> None:

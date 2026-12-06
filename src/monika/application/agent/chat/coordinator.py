@@ -65,12 +65,22 @@ class ChatAgent(
         is_admin: bool = False,
         interface: str = "telegram",
         execution_service: Optional[Any] = None,
+        principal_id: Optional[str] = None,
     ):
+        from monika.core.security.owner_principal import resolve_owner_principal_id
+
         self.settings = settings
         self.user_id = user_id
         self.is_admin = is_admin
         self.interface = interface
         self.execution_service = execution_service
+        self.principal_id = resolve_owner_principal_id(
+            user_id,
+            settings=settings,
+            is_admin=is_admin,
+            interface=interface,
+            explicit_principal=principal_id,
+        )
 
         # Unified 4-tier Monika chat roles (zero split-brain across Web/CLI/Telegram):
         # Tier 1 (Fast/Simple): quick queries & low latency
@@ -628,6 +638,7 @@ class ChatAgent(
                 )
                 executor = ToolExecutor(session, settings=self.settings)
                 executor.user_id = str(getattr(self, "user_id", "") or "") or None
+                executor.principal_id = getattr(self, "principal_id", None) or executor.user_id
                 executor.session_id = str(session_id) if session_id else None
                 executor.is_admin = getattr(self, "is_admin", False)
                 if "<untrusted_document" in clean_message:

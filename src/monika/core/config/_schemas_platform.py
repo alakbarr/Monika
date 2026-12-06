@@ -123,6 +123,7 @@ class SecurityConfig(SubscriptableConfig):
     ssrf_allowed_ports: list[int] | None = Field(default_factory=lambda: [80, 443])
     denial_breaker_threshold: int | None = Field(default=5, ge=1, le=50)
     audit_logging: bool | None = True
+    owner_principal_id: str | None = Field(default="owner", max_length=64)
 
 
 class HitlConfig(SubscriptableConfig):

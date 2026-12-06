@@ -83,7 +83,15 @@ async def handle_approval_callback(bot: Any, update: Update, query: Any, user_id
         token = data.split(":", 1)[1]
         from monika.domain.risk.approval_hub import ApprovalHub
 
-        success, msg = await ApprovalHub.get_instance().approve(token, operator=f"tg_{user_id}")
+        hub = ApprovalHub.get_instance()
+        if hub.get_request(token) is None and hasattr(bot, "_resolve_action_agent"):
+            agent = await bot._resolve_action_agent(user_id, token, query)
+            if agent is not None:
+                success, msg = await agent.confirm_action(token)
+                status = "Approved:" if success else "Approval failed:"
+                await query.edit_message_text(f"{status} {msg}")
+                return True
+        success, msg = await hub.approve(token, operator=f"tg_{user_id}")
         status = "Approved:" if success else "Approval failed:"
         await query.edit_message_text(f"{status} {msg}")
         return True
@@ -95,7 +103,14 @@ async def handle_approval_callback(bot: Any, update: Update, query: Any, user_id
         token = data.split(":", 1)[1]
         from monika.domain.risk.approval_hub import ApprovalHub
 
-        await ApprovalHub.get_instance().reject(token, operator=f"tg_{user_id}", reason="Rejected via Telegram button")
+        hub = ApprovalHub.get_instance()
+        if hub.get_request(token) is None and hasattr(bot, "_resolve_action_agent"):
+            agent = await bot._resolve_action_agent(user_id, token, query)
+            if agent is not None:
+                rej_msg = await agent.reject_action(token)
+                await query.edit_message_text(rej_msg)
+                return True
+        await hub.reject(token, operator=f"tg_{user_id}", reason="Rejected via Telegram button")
         await query.edit_message_text(f"Approval request #{token[:8]} rejected.")
         return True
 

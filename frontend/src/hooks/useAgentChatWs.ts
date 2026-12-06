@@ -7,6 +7,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { AUTH_TOKEN_CHANGED_EVENT, api } from '../lib/api';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 import { useDashboardStore } from '../store/dashboardStore';
+import type { UploadRefResponse } from '../types/openapi';
 import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ui';
 
 let fallbackMessageSeq = 0;
@@ -168,16 +169,16 @@ export function useAgentChatWs() {
                   .then((rows) => {
                     if (!isMountedRef.current || sessionIdRef.current !== resolvedSid) return;
                     if (Array.isArray(rows) && rows.length > 0) {
-                      setMessages((prev) =>
-                        prev.length === 0
-                          ? rows.map((r, idx) => ({
-                              id: `hist-${resolvedSid}-${idx}`,
-                              role: r.role === 'user' ? 'user' : 'assistant',
-                              text: r.message,
-                              timestamp: r.timestamp ?? new Date().toISOString(),
-                            }))
-                          : prev,
-                      );
+                      setMessages((prev) => {
+                        if (prev.some((m) => !m.id.startsWith('appr-'))) return prev;
+                        const histMsgs: ChatMessage[] = rows.map((r, idx) => ({
+                          id: `hist-${resolvedSid}-${idx}`,
+                          role: r.role === 'user' ? 'user' : 'assistant',
+                          text: r.message,
+                          timestamp: r.timestamp ?? new Date().toISOString(),
+                        }));
+                        return [...histMsgs, ...prev];
+                      });
                     }
                   })
                   .catch(() => {});
@@ -344,6 +345,40 @@ export function useAgentChatWs() {
             });
             break;
 
+          case 'open_approvals': {
+            const rawList = Array.isArray(data.requests) ? data.requests : [];
+            const normalized: ChatProposedAction[] = rawList
+              .map((req: Record<string, unknown>) => ({
+                action_id: String(req.action_id || req.token || req.id || ''),
+                action_type: String(req.action_type || 'trade_proposal'),
+                description: typeof req.description === 'string' ? req.description : undefined,
+                params:
+                  req.params && typeof req.params === 'object'
+                    ? (req.params as Record<string, unknown>)
+                    : req.details && typeof req.details === 'object'
+                      ? (req.details as Record<string, unknown>)
+                      : undefined,
+                status: 'pending' as const,
+              }))
+              .filter((a: ChatProposedAction) => Boolean(a.action_id));
+            if (normalized.length > 0) {
+              setMessages((prev) => {
+                const existingIds = new Set(prev.map((m) => m.pendingAction?.action_id).filter(Boolean));
+                const additions: ChatMessage[] = normalized
+                  .filter((a) => !existingIds.has(a.action_id))
+                  .map((a) => ({
+                    id: `appr-${a.action_id}`,
+                    role: 'assistant',
+                    text: `📋 Pending Approval: ${a.description || a.action_type}`,
+                    timestamp: new Date().toISOString(),
+                    pendingAction: a,
+                  }));
+                return additions.length > 0 ? [...prev, ...additions] : prev;
+              });
+            }
+            break;
+          }
+
           case 'approval_request':
             setMessages((prev) => [
               ...prev,
@@ -356,6 +391,21 @@ export function useAgentChatWs() {
               },
             ]);
             break;
+
+          case 'approval_resolved': {
+            const resolvedId = String(data.action_id || '');
+            if (resolvedId) {
+              const resolvedStatus = String(data.status || 'resolved').toUpperCase();
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.pendingAction?.action_id === resolvedId
+                    ? { ...m, pendingAction: undefined, text: `${m.text} [Resolved: ${resolvedStatus}]` }
+                    : m,
+                ),
+              );
+            }
+            break;
+          }
 
           case 'interrupted':
             setIsProcessing(false);
@@ -496,28 +546,58 @@ export function useAgentChatWs() {
     };
   }, [connect]);
 
-  const sendMessage = useCallback((text: string, model: string = 'auto') => {
-    if (!text.trim() || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) return;
+  const sendMessage = useCallback(
+    (text: string, model: string = 'auto', attachments: UploadRefResponse[] = []) => {
+      const cleanText = text.trim();
+      const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
+      if ((!cleanText && !hasAttachments) || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+        return;
+      }
 
-    const userMsg: ChatMessage = {
-      id: newMessageId(),
-      role: 'user',
-      text: text.trim(),
-      timestamp: new Date().toISOString(),
-    };
+      const displayText =
+        cleanText ||
+        `Attached ${attachments.map((a) => a.filename || a.upload_id).join(', ')}`;
+      const userMsg: ChatMessage = {
+        id: newMessageId(),
+        role: 'user',
+        text: displayText,
+        timestamp: new Date().toISOString(),
+        ...(hasAttachments
+          ? {
+              attachments: attachments.map((a) => ({
+                upload_id: a.upload_id,
+                locator: a.locator,
+                kind: a.kind,
+                name: a.filename || a.upload_id,
+                mime_type: a.mime_type,
+                meta_label: a.meta_label,
+              })),
+            }
+          : {}),
+      };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setIsProcessing(true);
-    setActiveToolEvents([]);
+      setMessages((prev) => [...prev, userMsg]);
+      setIsProcessing(true);
+      setActiveToolEvents([]);
 
-    socketRef.current.send(
-      JSON.stringify({
+      const payload: Record<string, unknown> = {
         type: 'message',
-        text: text.trim(),
+        text: cleanText,
         model,
-      })
-    );
-  }, []);
+      };
+      if (hasAttachments) {
+        payload.attachments = attachments.map((a) => ({
+          upload_id: a.upload_id,
+          locator: a.locator,
+          kind: a.kind || 'image',
+          mime_type: a.mime_type,
+          filename: a.filename,
+        }));
+      }
+      socketRef.current.send(JSON.stringify(payload));
+    },
+    [],
+  );
 
   const interrupt = useCallback(() => {
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {

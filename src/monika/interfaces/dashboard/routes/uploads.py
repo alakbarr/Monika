@@ -12,13 +12,21 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
+from monika.application.analysis.tools.domain.document_parser import (
+    MAX_DOCUMENT_BYTES,
+    PARSE_TIMEOUT_SECONDS,
+    SUPPORTED_DOC_EXTENSIONS,
+    normalize_document_extension,
+    store_validated_document_upload,
+)
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.schemas import UploadRefResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Uploads")
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB dashboard upload cap
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB dashboard image upload cap
 store_validated_upload: Any = None
+store_validated_document: Any = None
 
 
 def _get_store_validated_upload() -> Any:
@@ -27,6 +35,12 @@ def _get_store_validated_upload() -> Any:
     from monika.application.analysis.tools.domain.multimodal_tools import store_validated_upload as _impl
 
     return _impl
+
+
+def _get_store_validated_document() -> Any:
+    if store_validated_document is not None:
+        return store_validated_document
+    return store_validated_document_upload
 
 
 uploads_router = APIRouter(
@@ -43,7 +57,7 @@ async def upload_image(
     file: Annotated[UploadFile, File(...)],
     session_id: Annotated[str, Form()] = "default",
 ) -> UploadRefResponse:
-    """Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB)."""
+    """Validate and persist an uploaded image (EXIF-stripped) or ZIP-bomb-guarded document into SpillStore."""
     safe_session_id = re.sub(r"[^a-zA-Z0-9_.:-]", "", session_id)[:64] or "default"
     chunks: list[bytes] = []
     total = 0
@@ -63,19 +77,35 @@ async def upload_image(
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
+    filename = str(getattr(file, "filename", None) or "upload")
+    content_type = getattr(file, "content_type", None)
+    ext = normalize_document_extension(filename, mime_type=content_type)
+
     try:
-        metadata = await asyncio.to_thread(
-            _get_store_validated_upload(),
-            raw_bytes,
-            session_id=safe_session_id,
-            max_bytes=MAX_UPLOAD_BYTES,
-        )
+        if ext == ".xls" or ext in SUPPORTED_DOC_EXTENSIONS:
+            doc_cap = min(MAX_UPLOAD_BYTES, MAX_DOCUMENT_BYTES)
+            async with asyncio.timeout(PARSE_TIMEOUT_SECONDS):
+                metadata = await asyncio.to_thread(
+                    _get_store_validated_document(),
+                    raw_bytes,
+                    filename=filename,
+                    mime_type=content_type,
+                    session_id=safe_session_id,
+                    max_bytes=doc_cap,
+                )
+        else:
+            metadata = await asyncio.to_thread(
+                _get_store_validated_upload(),
+                raw_bytes,
+                session_id=safe_session_id,
+                max_bytes=MAX_UPLOAD_BYTES,
+            )
     except ValueError as exc:
         from monika.core.security.log_redactor import redact_sensitive_text
 
         raise HTTPException(status_code=400, detail=redact_sensitive_text(str(exc))) from exc
     except Exception as exc:
-        logger.warning(f"[Uploads] Failed to decode uploaded image: {exc}")
-        raise HTTPException(status_code=400, detail="Invalid or corrupted image payload.") from exc
+        logger.warning(f"[Uploads] Failed to decode uploaded payload: {exc}")
+        raise HTTPException(status_code=400, detail="Invalid or corrupted uploaded file payload.") from exc
 
     return UploadRefResponse(**metadata)

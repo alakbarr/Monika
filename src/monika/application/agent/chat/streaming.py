@@ -48,6 +48,8 @@ class StreamingComponent(_ChatAgentBase):
 
     def _instrument_executor(self, executor: Any):
         """Wrap ToolExecutor.execute to notify tool_event_listener if set and enforce Safety Fortress gating."""
+        if getattr(self, "principal_id", None) and not getattr(executor, "principal_id", None):
+            executor.principal_id = str(getattr(self, "principal_id", "")).strip() or None
         orig_exec = executor.execute
         listener = self.tool_event_listener
 

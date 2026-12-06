@@ -6742,6 +6742,8 @@
 - **Top-Level Functions**:
   - `resolve_pending_ttl_seconds(pending: Any) -> int`: Safely extract positive integer confirmation TTL from a PendingAction or test stub.
   - `async mark_and_collect_pending_actions(agent: Any, primary_pending: Any) -> list[tuple[Any, int]]`: Collect turn pending actions (primary + queued extras), start presentation TTLs, and return (item, ttl) pairs.
+  - `serialize_open_approval_item(item: Any) -> dict[str, Any]`: Serialize an ApprovalRequest, PendingAction, or dict into a canonical WebSocket approval payload.
+  - `async list_active_persisted_pending_actions(store: Optional[Any]) -> list[PendingAction]`: Load unexpired persisted PendingAction records from database storage and prune expired ones.
 
 #### `prompt_builder.py` - *Dynamic system prompt assembly, query complexity classification, and playbook injection.*
 - **Path**: [`src/monika/application/agent/chat/prompt_builder.py`](src/monika/application/agent/chat/prompt_builder.py)
@@ -10823,6 +10825,21 @@
 - **Top-Level Functions**:
   - `async invoke_ui_bridge(params: UiBridgeInput, port_override: Optional[UiBridgePort]) -> Dict[str, Any]`: Dispatch a validated UI bridge command via the registered UiBridgePort.
   - `async handle_ui_bridge(params: UiBridgeInput, context: Optional[Any]) -> str`: Control Dashboard UI theme, tab navigation, chart timeframe/indicators, or read UI state.
+
+#### `user_chart_review_tools.py` - *High-Resolution Co-Charting & Collaborative Drawing Tools.*
+- **Path**: [`src/monika/application/analysis/tools/handlers/user_chart_review_tools.py`](src/monika/application/analysis/tools/handlers/user_chart_review_tools.py)
+- **Classes**:
+  - `class InspectUserChartInput(BaseModel)`: Schema for inspecting user's active chart workspace, indicators, and drawings.
+  - `class ManageChartDrawingsInput(BaseModel)`: Schema for collaborative co-charting (list/create/update/delete chart drawings).
+  - `class InspectUserChartHandler(ToolHandler)`
+    - `async execute(args: dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
+  - `class ManageChartDrawingsHandler(ToolHandler)`
+    - `async execute(args: dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_inspect_user_chart(args: dict[str, Any]) -> dict[str, Any]`: Render HD user workspace chart with drawings + indicator telemetry for visual review.
+  - `async handle_manage_chart_drawings(args: dict[str, Any]) -> dict[str, Any]`: Create, update, list, or delete persisted user chart drawings and refresh Dashboard UI.
+  - `async unified_inspect_user_chart(params: InspectUserChartInput, context: Optional[Any]) -> str`: Inspect user's chart canvas with overlaid indicators and drawings in HD PNG.
+  - `async unified_manage_chart_drawings(params: ManageChartDrawingsInput, context: Optional[Any]) -> str`: Manage user chart drawings collaboratively and refresh the Dashboard canvas.
 
 #### `verified_snapshot.py`
 - **Path**: [`src/monika/application/analysis/tools/handlers/verified_snapshot.py`](src/monika/application/analysis/tools/handlers/verified_snapshot.py)
@@ -16857,6 +16874,7 @@
     - `async upsert_pending_action() -> None`
     - `async delete_pending_action() -> int`
     - `async get_pending_action_payload() -> Optional[str]`
+    - `async list_pending_action_payloads() -> list[tuple[str, str]]` - *List all persisted `(action_id, payload_json)` rows stored in SystemConfig.*
     - `async log_activity() -> None`
     - `async create_manual_order_analysis() -> object`
     - `async close_open_paper_trade() -> Optional[ChatClosedPaperTradeResult]`
@@ -20735,7 +20753,7 @@
 #### `uploads.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/uploads.py`](src/monika/interfaces/dashboard/routes/uploads.py)
 - **Top-Level Functions**:
-  - `async upload_image(request: Request, file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).
+  - `async upload_image(request: Request, file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate and persist an uploaded image (EXIF-stripped) or ZIP-bomb-guarded document into SpillStore.
 
 #### `websocket.py` - *WebSocket streaming & conversation session router facade.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/websocket.py`](src/monika/interfaces/dashboard/routes/websocket.py)

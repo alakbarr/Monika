@@ -2,9 +2,11 @@ import React, { useEffect, useState, useRef } from 'react';
 import { MarkdownRenderer } from '../ui/MarkdownRenderer';
 import { ApprovalModal, type TradeApprovalRequest } from '../ui/ApprovalModal';
 import { MonikaInfiniteIcon } from '../ui/MonikaInfiniteIcon';
+import { api } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { useAgentChatWs } from '../../hooks/useAgentChatWs';
-import { Plus, Send, Square, Wrench } from 'lucide-react';
+import type { UploadRefResponse } from '../../types/openapi';
+import { Paperclip, Plus, Send, Square, Wrench, X } from 'lucide-react';
 import { ChatApprovalCard } from './chat/ChatApprovalCard';
 
 export const AgentChatPanel: React.FC = () => {
@@ -15,6 +17,7 @@ export const AgentChatPanel: React.FC = () => {
     isProcessing,
     activeToolEvents,
     tierModels,
+    sessionId,
     sendMessage,
     interrupt,
     respondApproval,
@@ -25,8 +28,12 @@ export const AgentChatPanel: React.FC = () => {
   const [selectedModel, setSelectedModel] = useState<string>('auto');
   const [modalRequest, setModalRequest] = useState<TradeApprovalRequest | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [attachedFiles, setAttachedFiles] = useState<UploadRefResponse[]>([]);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
   const hasPendingApprovals = messages.some((m) => Boolean(m.pendingAction));
@@ -59,9 +66,32 @@ export const AgentChatPanel: React.FC = () => {
   }, [fetchUserRole]);
 
   const handleSendMessage = () => {
-    if (!inputText.trim() || !wsConnected || isProcessing) return;
-    sendMessage(inputText.trim(), selectedModel);
+    const cleanText = inputText.trim();
+    if ((!cleanText && attachedFiles.length === 0) || !wsConnected || isProcessing) return;
+    if (attachedFiles.length > 0) {
+      sendMessage(cleanText, selectedModel, attachedFiles);
+      setAttachedFiles([]);
+    } else {
+      sendMessage(cleanText, selectedModel);
+    }
     setInputText('');
+    setUploadError(null);
+  };
+
+  const handleFileChange = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    setIsUploading(true);
+    setUploadError(null);
+    try {
+      const uploaded = await api.uploadChatFile(file, sessionId || 'default');
+      setAttachedFiles((prev) => [...prev, uploaded]);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to upload attachment');
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handleApproval = (actionId: string, decision: 'allow_once' | 'allow_session' | 'deny') => {
@@ -260,6 +290,27 @@ export const AgentChatPanel: React.FC = () => {
             >
               <MarkdownRenderer content={msg.text} isStreaming={msg.isStreaming} />
 
+              {msg.attachments && msg.attachments.length > 0 && (
+                <div style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {msg.attachments.map((att, idx) => (
+                    <span
+                      key={`${att.name}-${idx}`}
+                      style={{
+                        fontSize: '11px',
+                        padding: '2px 8px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--color-surface)',
+                        border: '1px solid var(--color-rule)',
+                        color: 'var(--color-ink-muted)',
+                        fontFamily: 'var(--font-mono)',
+                      }}
+                    >
+                      {att.kind === 'document' ? 'DOC' : 'IMG'} · {att.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
               {msg.pendingAction && (
                 <ChatApprovalCard
                   pendingAction={msg.pendingAction}
@@ -329,10 +380,70 @@ export const AgentChatPanel: React.FC = () => {
         <div ref={messagesEndRef} />
       </div>
 
+      {uploadError && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: '6px',
+            padding: '6px 10px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--color-loss-bg)',
+            border: '1px solid var(--color-loss-border)',
+            color: 'var(--color-loss)',
+            fontSize: '11.5px',
+          }}
+        >
+          {uploadError}
+        </div>
+      )}
+
+      {attachedFiles.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
+          {attachedFiles.map((att) => {
+            const attLabel = att.filename || att.upload_id;
+            return (
+              <span
+                key={att.upload_id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '3px 8px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--color-well)',
+                  border: '1px solid var(--color-rule)',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--color-ink)',
+                }}
+              >
+                <span>{attLabel}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove attachment ${attLabel}`}
+                  onClick={() => setAttachedFiles((prev) => prev.filter((item) => item.upload_id !== att.upload_id))}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    color: 'var(--color-ink-muted)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
       {/* Minimalist Composer */}
       <div
         style={{
-          padding: '8px 8px 8px 16px',
+          padding: '8px 8px 8px 12px',
           background: 'var(--color-well)',
           border: '1px solid var(--color-rule)',
           borderRadius: '14px',
@@ -341,6 +452,35 @@ export const AgentChatPanel: React.FC = () => {
           alignItems: 'flex-end',
         }}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          aria-label="Upload image or document"
+          accept="image/png,image/jpeg,image/webp,.pdf,.docx,.xlsx,.csv,.txt,.md,.json,.yaml,.yml,.py,.log"
+          style={{ display: 'none' }}
+          onChange={handleFileChange}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!wsConnected || isUploading}
+          aria-label="Attach image or document"
+          data-tooltip="Attach chart image or document"
+          className="editorial-btn monika-tooltip monika-tooltip--top"
+          style={{
+            width: '36px',
+            height: '36px',
+            padding: 0,
+            borderRadius: '10px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+            cursor: !wsConnected || isUploading ? 'not-allowed' : 'pointer',
+          }}
+        >
+          <Paperclip size={15} />
+        </button>
         <textarea
           ref={textareaRef}
           value={inputText}
@@ -391,10 +531,10 @@ export const AgentChatPanel: React.FC = () => {
             <Square size={14} />
           </button>
         ) : (
-          <button
+            <button
             type="button"
             onClick={handleSendMessage}
-            disabled={!inputText.trim() || !wsConnected}
+            disabled={(!inputText.trim() && attachedFiles.length === 0) || !wsConnected}
             aria-label="Send message"
             data-tooltip="Send (Enter)"
             className="editorial-btn editorial-btn-primary monika-tooltip monika-tooltip--top monika-tooltip--right"
@@ -407,7 +547,7 @@ export const AgentChatPanel: React.FC = () => {
               alignItems: 'center',
               justifyContent: 'center',
               flexShrink: 0,
-              cursor: !inputText.trim() || !wsConnected ? 'not-allowed' : 'pointer',
+              cursor: (!inputText.trim() && attachedFiles.length === 0) || !wsConnected ? 'not-allowed' : 'pointer',
             }}
           >
             <Send size={15} />

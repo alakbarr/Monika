@@ -3538,6 +3538,7 @@ security:
     - 443
   denial_breaker_threshold: 5
   audit_logging: true
+  owner_principal_id: "owner"
 
 # Human-in-the-Loop Confirmation TTLs (clock starts when UI renders approval buttons)
 hitl:

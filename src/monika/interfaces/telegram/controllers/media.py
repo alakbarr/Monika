@@ -70,6 +70,7 @@ class MediaController:
             agent_key = f"dm:{user_id}:{1 if is_admin_user else 0}"
         existing = bot._chat_agents.get(agent_key)
         if existing is None or bool(getattr(existing, "is_admin", False)) != bool(is_admin_user):
+            from monika.core.security.owner_principal import resolve_owner_principal_id
             from monika.interfaces.telegram.chat_agent import ChatAgent
 
             existing = ChatAgent(
@@ -78,6 +79,15 @@ class MediaController:
                 is_admin=is_admin_user,
                 execution_service=getattr(bot, "execution_service", None),
             )
+            try:
+                existing.principal_id = resolve_owner_principal_id(
+                    agent_key,
+                    settings=bot.settings if isinstance(getattr(bot, "settings", None), dict) else None,
+                    is_admin=is_admin_user,
+                    interface="telegram",
+                )
+            except Exception as _pid_err:
+                logger.debug(f"Could not set Telegram ChatAgent principal_id: {_pid_err}")
             bot._chat_agents[agent_key] = existing
         existing.last_active = datetime.now(timezone.utc)
         return existing

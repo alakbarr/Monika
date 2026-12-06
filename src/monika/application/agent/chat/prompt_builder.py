@@ -678,7 +678,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                 )
 
             try:
-                caller_uid = str(getattr(self, "user_id", "") or "")
+                caller_uid = str(getattr(self, "principal_id", None) or getattr(self, "user_id", "") or "")
                 cache = getattr(self, "_frozen_memory_snapshots", None)
                 if not isinstance(cache, dict):
                     cache = {}

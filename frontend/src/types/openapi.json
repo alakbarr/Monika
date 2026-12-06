@@ -16438,13 +16438,55 @@
             "title": "Bytes Total",
             "type": "integer"
           },
+          "extracted_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Text"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
           "height": {
             "title": "Height",
             "type": "integer"
           },
+          "kind": {
+            "default": "image",
+            "enum": [
+              "image",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "locator": {
             "title": "Locator",
             "type": "string"
+          },
+          "meta_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Label"
           },
           "mime_type": {
             "title": "Mime Type",
@@ -26469,7 +26511,7 @@
     },
     "/api/v1/uploads": {
       "post": {
-        "description": "Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).",
+        "description": "Validate and persist an uploaded image (EXIF-stripped) or ZIP-bomb-guarded document into SpillStore.",
         "operationId": "upload_image_api_v1_uploads_post",
         "requestBody": {
           "content": {

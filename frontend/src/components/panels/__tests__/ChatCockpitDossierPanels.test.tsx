@@ -218,6 +218,27 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     });
     expect(screen.getByText('ONLINE')).toBeInTheDocument();
 
+    // Upload before connection_established hits sessionId || 'default' branch cleanly
+    const preUploadSpy = vi.spyOn(api, 'uploadChatFile').mockResolvedValueOnce({
+      upload_id: 'pre-img-1',
+      locator: 'spill/pre-img-1.png',
+      mime_type: 'image/png',
+      bytes_total: 10,
+      width: 10,
+      height: 10,
+      sha256: 'prehash',
+      kind: 'image',
+      filename: 'early.png',
+    });
+    const earlyInput = screen.getByLabelText('Upload image or document') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(earlyInput, { target: { files: [new File(['p'], 'early.png', { type: 'image/png' })] } });
+      await Promise.resolve();
+    });
+    expect(preUploadSpy).toHaveBeenCalledWith(expect.any(File), 'default');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove attachment early.png' }));
+    preUploadSpy.mockRestore();
+
     // Test Model selector before and after tier_models arrive (Light, Medium, Complex, Auto)
     const modelSelect = screen.getByRole('combobox', { name: 'Model' });
     expect(screen.getByRole('option', { name: 'Auto' })).toBeInTheDocument();
@@ -401,6 +422,80 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     });
     fireEvent.click(screen.getByRole('button', { name: /EXPAND ORDER LADDER/i }));
     fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button')[0]);
+
+    // P3-D: Attachment upload error (Error & non-Error), empty file guard, valid doc & image upload, remove pill, send
+    const uploadSpy = vi
+      .spyOn(api, 'uploadChatFile')
+      .mockRejectedValueOnce(new Error('ZIP bomb rejected'))
+      .mockRejectedValueOnce('Non-error string failure')
+      .mockResolvedValueOnce({
+        upload_id: 'doc-p3d-1',
+        locator: 'spill/doc-p3d-1.json',
+        mime_type: 'application/pdf',
+        bytes_total: 42,
+        width: 0,
+        height: 0,
+        sha256: 'hash1',
+        kind: 'document',
+        filename: 'fomc.pdf',
+        meta_label: '1 pages',
+      })
+      .mockResolvedValueOnce({
+        upload_id: 'img-p3d-2',
+        locator: 'spill/img-p3d-2.png',
+        mime_type: 'image/png',
+        bytes_total: 24,
+        width: 24,
+        height: 18,
+        sha256: 'hash2',
+        kind: 'image',
+      })
+      .mockResolvedValueOnce({
+        upload_id: 'img-p3d-3',
+        locator: 'spill/img-p3d-3.png',
+        mime_type: 'image/png',
+        bytes_total: 24,
+        width: 24,
+        height: 18,
+        sha256: 'hash3',
+        kind: 'image',
+        filename: 'chart.png',
+      });
+    const fileInput = screen.getByLabelText('Upload image or document') as HTMLInputElement;
+    // Empty file change safely ignored
+    fireEvent.change(fileInput, { target: { files: [] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Attach image or document' }));
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [new File(['bad'], 'bomb.xlsx')] } });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('ZIP bomb rejected');
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [new File(['bad2'], 'corrupt.pdf')] } });
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to upload attachment');
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [new File(['pdf'], 'fomc.pdf', { type: 'application/pdf' })] } });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [new File(['png1'], 'nameless.png', { type: 'image/png' })] } });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [new File(['png'], 'chart.png', { type: 'image/png' })] } });
+      await Promise.resolve();
+    });
+    expect(uploadSpy).toHaveBeenCalledTimes(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove attachment chart.png' }));
+    expect(screen.queryByRole('button', { name: 'Remove attachment chart.png' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(ws.send).toHaveBeenCalledWith(expect.stringContaining('"upload_id":"doc-p3d-1"'));
+    expect(screen.getByText(/DOC · fomc\.pdf/)).toBeInTheDocument();
+    expect(screen.getByText(/IMG · img-p3d-2/)).toBeInTheDocument();
 
     // New Session starts fresh socket cleanly (CLEAR button removed)
     fireEvent.click(screen.getByRole('button', { name: 'New Session' }));

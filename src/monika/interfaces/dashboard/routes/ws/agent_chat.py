@@ -24,6 +24,7 @@ from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 from monika.interfaces.dashboard.routes.common import (
     _active_websockets,
     _CONTAINER_DEP,
+    broadcast_live_event,
     get_buffered_events_since,
     get_current_stream_seq,
     get_dashboard_dependency,
@@ -294,20 +295,47 @@ async def websocket_agent_chat(
                         await websocket.send_text(fast_json.dumps(ev))
             except ValueError, TypeError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
+        merged_approvals: list[dict[str, Any]] = []
+        seen_aids: set[str] = set()
         try:
+            from monika.application.agent.chat.pending_actions import (
+                list_active_persisted_pending_actions,
+                serialize_open_approval_item,
+            )
             from monika.domain.risk.approval_hub import ApprovalHub
 
-            open_reqs = ApprovalHub.get_instance().get_open_requests()
-            if open_reqs:
-                await websocket.send_json({"type": "open_approvals", "requests": open_reqs})
+            for req in ApprovalHub.get_instance().get_open_requests():
+                item_dict = serialize_open_approval_item(req)
+                aid = str(item_dict.get("action_id") or item_dict.get("id") or "")
+                if aid:
+                    seen_aids.add(aid)
+                merged_approvals.append(item_dict)
+            if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) >= ROLE_HIERARCHY.get(Role.OPERATOR, 1):
+                for persisted in await list_active_persisted_pending_actions():
+                    if persisted.action_id not in seen_aids:
+                        seen_aids.add(persisted.action_id)
+                        merged_approvals.append(serialize_open_approval_item(persisted))
+            if merged_approvals:
+                await websocket.send_json({"type": "open_approvals", "requests": merged_approvals})
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
         raw_settings = raw_dep_settings or loaded_cfg
         settings: dict[str, Any] = dict(raw_settings) if isinstance(raw_settings, dict) else raw_settings.model_dump()
         from monika.application.agent.chat_agent import ChatAgent
+        from monika.core.security.owner_principal import resolve_owner_principal_id
 
+        owner_pid = resolve_owner_principal_id(
+            principal_uid,
+            settings=settings,
+            is_admin=(role == Role.ADMIN),
+            interface="web",
+        )
         agent = ChatAgent(settings=settings, user_id=session_id, is_admin=(role == Role.ADMIN), interface="interactive")
+        try:
+            agent.principal_id = owner_pid
+        except Exception as _pid_err:
+            logger.debug(f"[AgentChat WS] Could not bind principal_id on ChatAgent: {_pid_err}")
         active_agent = agent
         _active_chat_agents.add(agent)
         ws_fp, ws_base_role = read_ws_security_state(websocket, default_role=role)
@@ -446,29 +474,36 @@ async def websocket_agent_chat(
 
                 if decision == "allow_once":
                     ok, res_text = await agent.confirm_action(action_id)
+                    status_lbl = "approved" if ok else "failed"
                     await websocket.send_json(
                         {
                             "type": "complete",
                             "text": res_text,
                             "action_id": action_id,
-                            "status": "approved" if ok else "failed",
+                            "status": status_lbl,
                         }
                     )
+                    if ok:
+                        await broadcast_live_event("approval_resolved", {"action_id": action_id, "status": "approved"})
                 elif decision == "allow_session":
                     ok, res_text = await agent.approve_for_session(action_id)
+                    status_lbl = "session_approved" if ok else "failed"
                     await websocket.send_json(
                         {
                             "type": "complete",
                             "text": res_text,
                             "action_id": action_id,
-                            "status": "session_approved" if ok else "failed",
+                            "status": status_lbl,
                         }
                     )
+                    if ok:
+                        await broadcast_live_event("approval_resolved", {"action_id": action_id, "status": "approved"})
                 elif decision in ("deny", "reject"):
                     res_text = await agent.reject_action(action_id)
                     await websocket.send_json(
                         {"type": "complete", "text": res_text, "action_id": action_id, "status": "denied"}
                     )
+                    await broadcast_live_event("approval_resolved", {"action_id": action_id, "status": "rejected"})
                 else:
                     await websocket.send_json(
                         {
@@ -497,23 +532,44 @@ async def websocket_agent_chat(
                         }
                     )
                     continue
-                text = msg.get("text", "").strip()
-                if not text:
+                text = str(msg.get("text") or "").strip()
+                raw_attachments = msg.get("attachments")
+                attach_img_bytes: Optional[bytes] = None
+                doc_blocks: list[str] = []
+                if isinstance(raw_attachments, list) and raw_attachments:
+                    from monika.application.analysis.tools.domain.document_parser import (
+                        load_session_upload_attachments,
+                    )
+
+                    attach_img_bytes, doc_blocks = await asyncio.to_thread(
+                        load_session_upload_attachments, session_id, raw_attachments
+                    )
+                if not text and attach_img_bytes is None and not doc_blocks:
                     continue
                 model_pref = msg.get("model", "auto")
-                processed_text = text
-                if not text.startswith("/"):
+                processed_text = text or (
+                    "Analyze the attached image accurately based on what it shows, and respond in the user's language."
+                    if attach_img_bytes is not None
+                    else ""
+                )
+                if processed_text and not processed_text.startswith("/"):
                     if model_pref in ("fast", "tier_lite"):
-                        processed_text = f"/fast {text}"
+                        processed_text = f"/fast {processed_text}"
                     elif model_pref in ("deep_research", "research"):
-                        processed_text = f"/research {text}"
+                        processed_text = f"/research {processed_text}"
                     elif model_pref in ("medium", "tier_medium"):
-                        processed_text = f"/medium {text}"
+                        processed_text = f"/medium {processed_text}"
                     elif model_pref in ("deep", "complex", "tier_deep"):
-                        processed_text = f"/analyze {text}"
+                        processed_text = f"/analyze {processed_text}"
+                if doc_blocks:
+                    doc_section = "\n\n".join(doc_blocks)
+                    processed_text = f"{processed_text}\n\n{doc_section}".strip() if processed_text else doc_section
                 tools_used.clear()
+                turn_kwargs: dict[str, Any] = {}
+                if attach_img_bytes is not None:
+                    turn_kwargs["image_bytes"] = attach_img_bytes
                 turn_task = asyncio.create_task(
-                    _run_chat_turn_impl(websocket, agent, session_id, processed_text, tools_used)
+                    _run_chat_turn_impl(websocket, agent, session_id, processed_text, tools_used, **turn_kwargs)
                 )
     except WebSocketDisconnect:
         logger.info(f"[AgentChat WS] Disconnected {session_id}")

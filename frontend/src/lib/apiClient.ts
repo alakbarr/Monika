@@ -130,6 +130,24 @@ export const apiPatch = <T>(endpoint: string, body?: unknown): Promise<T> =>
 
 export const apiDel = <T>(endpoint: string): Promise<T> => apiRequest<T>('DELETE', endpoint);
 
+export async function apiPostForm<T>(endpoint: string, formData: FormData): Promise<T> {
+  const headers: Record<string, string> = {};
+  const apiKey = getStoredToken();
+  if (apiKey) headers['X-API-Key'] = apiKey;
+  const res = await fetch(`${BASE}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: formData,
+    credentials: 'same-origin',
+  });
+  notifyAuthErrorIfNeeded(res.status);
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
+    throw new ApiError(errData.detail || errData.message || `API POST ${endpoint}: ${res.status}`, res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
 export async function ensureLocalSessionToken(): Promise<boolean> {
   if (getStoredToken()) return true;
   try {

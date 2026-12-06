@@ -474,6 +474,7 @@ Monika/
 │       │   │   │   │   ├── timesfm.py
 │       │   │   │   │   ├── trading_tools.py
 │       │   │   │   │   ├── ui_control_tools.py
+│       │   │   │   │   ├── user_chart_review_tools.py
 │       │   │   │   │   └── verified_snapshot.py
 │       │   │   │   ├── kernel/
 │       │   │   │   │   ├── __init__.py
@@ -3346,6 +3347,7 @@ Monika/
 │   │   │   │   ├── test_chart_generator.py
 │   │   │   │   ├── test_edge_tracker.py
 │   │   │   │   ├── test_institutional_chart_and_smc_coherence.py
+│   │   │   │   ├── test_p3c_chart_review_and_vision.py
 │   │   │   │   └── test_strategy_edge_tracker.py
 │   │   │   ├── backtest/
 │   │   │   │   ├── test_alpha_validation.py
@@ -4385,4 +4387,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3902
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3904
