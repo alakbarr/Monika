@@ -25,9 +25,13 @@ logger = logging.getLogger("TradingAgent.Interfaces.RuntimeWiring")
 
 def assemble_unified_dashboard_app() -> FastAPI:
     """Mount gateway routes and wire WebhookSignalService onto the Dashboard FastAPI app (idempotent)."""
-    existing_paths = {getattr(r, "path", None) for r in dashboard_app.routes}
-    if "/v1/chat/completions" not in existing_paths:
+    already_mounted = any(
+        getattr(r, "original_router", None) is gateway_router or getattr(r, "path", None) == "/v1/chat/completions"
+        for r in dashboard_app.routes
+    )
+    if not already_mounted:
         dashboard_app.include_router(gateway_router)
+        dashboard_app.openapi_schema = None
         # Keep SPA catch-all route last so GET gateway routes (/health, /v1/models) match first.
         catch_all = [r for r in dashboard_app.router.routes if getattr(r, "path", None) == "/{full_path:path}"]
         if catch_all:

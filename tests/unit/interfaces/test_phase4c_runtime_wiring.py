@@ -4,6 +4,7 @@ import asyncio
 import importlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+import warnings
 
 import pytest
 from fastapi import APIRouter
@@ -13,26 +14,38 @@ from monika.core.container import ServiceContainer
 
 
 def test_assemble_unified_dashboard_app_idempotent_and_error_branch(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 1. Include a synthetic /{full_path:path} catch-all and remove /v1/chat/completions to exercise reordering
+    def _is_gateway_or_catch_all(route: object) -> bool:
+        return getattr(route, "original_router", None) is rw.gateway_router or getattr(route, "path", None) in (
+            "/v1/chat/completions",
+            "/{full_path:path}",
+        )
+
+    # 1. Include a synthetic /{full_path:path} catch-all and strip gateway mounts to exercise reordering
     fake_catch_all = SimpleNamespace(path="/{full_path:path}")
     orig_routes = list(rw.dashboard_app.router.routes)
+    orig_schema = rw.dashboard_app.openapi_schema
     try:
-        rw.dashboard_app.router.routes[:] = [
-            r for r in orig_routes if getattr(r, "path", None) not in ("/v1/chat/completions", "/{full_path:path}")
-        ] + [fake_catch_all]
+        rw.dashboard_app.router.routes[:] = [r for r in orig_routes if not _is_gateway_or_catch_all(r)] + [
+            fake_catch_all
+        ]
         app = rw.assemble_unified_dashboard_app()
         assert getattr(app.router.routes[-1], "path", None) == "/{full_path:path}"
+        route_count = len(app.router.routes)
+        assert any(getattr(r, "original_router", None) is rw.gateway_router for r in app.router.routes)
 
-        # 2. Second call exercises False branch of `if "/v1/chat/completions" not in existing_paths`
-        rw.dashboard_app.router.routes.append(SimpleNamespace(path="/v1/chat/completions"))
+        # 2. Second real call must be genuinely idempotent without duplicate gateway routes or OpenAPI warnings
         app2 = rw.assemble_unified_dashboard_app()
         assert app2 is app
+        assert len(app2.router.routes) == route_count
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            _ = app2.openapi()
+        dup_warnings = [w for w in caught if "Duplicate Operation ID" in str(w.message)]
+        assert dup_warnings == []
 
         # 3. Also cover `if catch_all:` False branch when no catch-all route exists
         rw.dashboard_app.router.routes[:] = [
-            r
-            for r in rw.dashboard_app.router.routes
-            if getattr(r, "path", None) not in ("/v1/chat/completions", "/{full_path:path}")
+            r for r in rw.dashboard_app.router.routes if not _is_gateway_or_catch_all(r)
         ]
         rw.assemble_unified_dashboard_app()
 
@@ -41,6 +54,7 @@ def test_assemble_unified_dashboard_app_idempotent_and_error_branch(monkeypatch:
             rw.assemble_unified_dashboard_app()
     finally:
         rw.dashboard_app.router.routes[:] = orig_routes
+        rw.dashboard_app.openapi_schema = orig_schema
 
 
 @pytest.mark.asyncio

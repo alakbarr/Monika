@@ -125,10 +125,19 @@ async def test_real_async_session_compute_all_symbols_and_analyze_all_no_closed_
         await conn.run_sync(Base.metadata.create_all)
     sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
+    # Seed 65 FX market-open hourly bars (skip Fri 22:00 - Sun 20:59 UTC weekend filter) so CI never flakes on weekends
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    market_hours: list[datetime] = []
+    cursor = now - timedelta(hours=1)
+    while len(market_hours) < 65:
+        dow, hr = cursor.weekday(), cursor.hour
+        if not (dow == 5 or (dow == 6 and hr < 21) or (dow == 4 and hr >= 22)):
+            market_hours.append(cursor)
+        cursor -= timedelta(hours=1)
+    market_hours.reverse()
+
     async with sm() as seed:
-        for i in range(65):
-            ts = now - timedelta(hours=65 - i)
+        for i, ts in enumerate(market_hours):
             seed.add(
                 PriceOHLCV(
                     symbol="EURUSD",
