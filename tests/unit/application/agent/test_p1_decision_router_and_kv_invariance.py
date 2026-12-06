@@ -59,18 +59,18 @@ def test_capability_pack_registry_zero_ghosts_and_aliases() -> None:
     ghosts = CapabilityPackRegistry.find_ghost_tools(op_names | uni_names)
     assert ghosts == []
 
-    # Verify all 8 legacy ghost tools are completely eradicated
+    # Verify remaining legacy ghost tools remain eradicated, while P6 real trigger tools are wired cleanly
     eliminated_ghosts = {
         "arm_pre_news_shield",
         "get_autonomous_mission_status",
         "control_autonomous_mission",
         "run_walk_forward_validation",
-        "create_indicator_alert",
         "place_pending_order",
         "cancel_pending_order",
         "quarantine_symbol",
     }
     assert not (eliminated_ghosts & set(CapabilityPackRegistry.all_referenced_tools()))
+    assert {"create_indicator_alert", "schedule_event_rule"}.issubset(op_names)
     assert not (eliminated_ghosts & set(ChatToolPolicy.PACK_MISSIONS))
     assert not (eliminated_ghosts & set(ChatToolPolicy.PACK_STRATEGY_LAB))
     assert not (eliminated_ghosts & set(ChatToolPolicy.PACK_MT5_TOOLKIT))
