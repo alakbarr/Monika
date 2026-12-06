@@ -356,3 +356,90 @@ class ChartDrawingMutationResponse(BaseSchema):
     drawing: Optional[ChartDrawingItem] = None
     deleted: Optional[bool] = None
     id: Optional[str] = None
+
+
+class CustomIndicatorItem(BaseSchema):
+    id: str
+    slug: str
+    name: str
+    description: Optional[str] = None
+    render_mode: str = "oscillator"
+    default_params: Dict[str, Any] = Field(default_factory=dict)
+    python_code: str
+    mql5_code: Optional[str] = None
+    validation_status: str = "unvalidated"
+    validation_report: Optional[Dict[str, Any]] = None
+    wilson_lcb: Optional[float] = None
+    brier_score: Optional[float] = None
+    ece: Optional[float] = None
+    honest_feasibility_stop: bool = False
+    is_active: bool = True
+    created_by: str = "user"
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class CustomIndicatorListResponse(BaseSchema):
+    indicators: List[CustomIndicatorItem] = Field(default_factory=list)
+
+
+class CustomIndicatorUpsertRequest(BaseSchema):
+    name: str = Field(..., min_length=1, max_length=120)
+    slug: Optional[str] = Field(default=None, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=2000)
+    render_mode: str = Field(default="oscillator", pattern="^(overlay|oscillator|probability_band)$")
+    default_params: Dict[str, Any] = Field(default_factory=dict)
+    python_code: str = Field(..., min_length=10, max_length=65536)
+    symbol: str = Field(default="EURUSD", min_length=2, max_length=20)
+    timeframe: str = Field(default="H1", min_length=2, max_length=10)
+    horizon_bars: int = Field(default=5, ge=1, le=48)
+    target_accuracy: float = Field(default=0.80, gt=0.5, lt=1.0)
+    min_signals: int = Field(default=20, ge=5, le=200)
+    is_active: bool = True
+
+
+class CustomIndicatorMutationResponse(BaseSchema):
+    status: str = "success"
+    indicator: CustomIndicatorItem
+
+
+class CustomIndicatorDeleteResponse(BaseSchema):
+    status: str = "deleted"
+    indicator_id: str
+
+
+class CustomIndicatorValidateRequest(BaseSchema):
+    python_code: str = Field(..., min_length=10, max_length=65536)
+    render_mode: str = Field(default="oscillator", pattern="^(overlay|oscillator|probability_band)$")
+    symbol: str = Field(default="EURUSD", min_length=2, max_length=20)
+    timeframe: str = Field(default="H1", min_length=2, max_length=10)
+    horizon_bars: int = Field(default=5, ge=1, le=48)
+    target_accuracy: float = Field(default=0.80, gt=0.5, lt=1.0)
+    min_signals: int = Field(default=20, ge=5, le=200)
+    ohlcv_rows: Optional[List[Dict[str, Any]]] = None
+
+
+class CustomIndicatorValidateResponse(BaseSchema):
+    passed_security_and_causality: bool
+    validation_status: str
+    honest_feasibility_stop: bool
+    reason: str = ""
+    total_bars: int = 0
+    oos_signals: int = 0
+    holdout_signals: int = 0
+    oos_accuracy: float = 0.0
+    holdout_accuracy: float = 0.0
+    wilson_lcb_95: float = 0.0
+    brier_score: float = 1.0
+    ece: float = 1.0
+    selective_signals: int = 0
+    selective_accuracy: Optional[float] = None
+    selective_wilson_lcb: Optional[float] = None
+    walk_forward_accuracies: List[float] = Field(default_factory=list)
+
+
+class CustomIndicatorExportMql5Response(BaseSchema):
+    indicator_id: str
+    slug: str
+    filename: str
+    mql5_code: str

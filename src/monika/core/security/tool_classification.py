@@ -208,6 +208,7 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "skill_manage",
         "run_system_doctor_check",
         "monika_api",
+        "manage_custom_indicator",
     }
 )
 
@@ -264,6 +265,11 @@ def classify_extended_hitl_tool(
         method = str(args.get("method") or "GET").strip().upper()
         if act != "discover" and method != "GET":
             return "hitl_tool_execution", f"Mutating monika_api call '{method} {args.get('path', '')}'"
+        return None, None
+    if clean == "manage_custom_indicator":
+        act = str(args.get("action") or "").strip().lower()
+        if act in ("create", "update", "delete"):
+            return "hitl_tool_execution", f"Custom indicator mutation '{act}'"
         return None, None
     return None, None
 

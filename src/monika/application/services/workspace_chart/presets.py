@@ -242,6 +242,35 @@ def _normalize_oscillators(raw_oscillators: Any, config: dict[str, Any]) -> None
                 cur["window"] = _clamp_int(val["window"], 2, 500, 20)
 
 
+def _normalize_custom_indicators(raw_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, (list, tuple)):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        slug = str(item.get("slug") or item.get("id") or "").strip().lower()
+        ind_id = str(item.get("id") or "").strip()
+        key = ind_id or slug
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        raw_mode = str(item.get("render_mode") or "oscillator").strip().lower()
+        mode = raw_mode if raw_mode in {"overlay", "oscillator", "probability_band"} else "oscillator"
+        entry: dict[str, Any] = {
+            "id": ind_id or slug,
+            "slug": slug or ind_id,
+            "name": str(item.get("name") or slug or ind_id)[:120],
+            "render_mode": mode,
+            "enabled": bool(item.get("enabled", False)),
+        }
+        if isinstance(item.get("color"), str) and item["color"].strip():
+            entry["color"] = item["color"].strip()[:24]
+        out.append(entry)
+    return out[:12]
+
+
 def normalize_chart_workspace_config(raw: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Deep-merge raw chart workspace configuration against canonical JSON presets with strict bounds clamping."""
     if raw is None or not isinstance(raw, dict):
@@ -268,4 +297,6 @@ def normalize_chart_workspace_config(raw: Optional[dict[str, Any]] = None) -> di
         cleaned_slots = [str(s).lower() for s in raw["pane_oscillators"] if str(s).lower() in allowed_osc][:2]
         if cleaned_slots:
             config["pane_oscillators"] = cleaned_slots
+    if "custom_indicators" in raw:
+        config["custom_indicators"] = _normalize_custom_indicators(raw.get("custom_indicators"))
     return config

@@ -335,6 +335,19 @@ class MarketWorkspaceService:
                 ]
             )
             eval_res = await asyncio.to_thread(evaluate_workspace_indicators, full_df, workspace_config, count)
+            if workspace_config.get("custom_indicators"):
+                from monika.application.services.custom_indicator_service import CustomIndicatorService
+
+                custom_series, custom_summary = await CustomIndicatorService.evaluate_workspace_custom_indicators(
+                    full_df,
+                    workspace_config,
+                    max_bars=count,
+                    session_getter=session_factory,
+                )
+                if custom_series:
+                    eval_res["series"].update(custom_series)
+                if custom_summary:
+                    eval_res["summary"].update(custom_summary)
 
         raw_smc = db_bundle.get("smc")
         smc: dict[str, Any] = dict(raw_smc) if isinstance(raw_smc, dict) else {}

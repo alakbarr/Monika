@@ -52,6 +52,14 @@ import type {
   CredentialEnvMutationResponse,
   CrystallizedSkillsResponse,
   CustomBacktestAnalyticsResponse,
+  CustomIndicatorDeleteResponse,
+  CustomIndicatorExportMql5Response,
+  CustomIndicatorItem,
+  CustomIndicatorListResponse,
+  CustomIndicatorMutationResponse,
+  CustomIndicatorUpsertRequest,
+  CustomIndicatorValidateRequest,
+  CustomIndicatorValidateResponse,
   CustomModelCreateRequest,
   CustomStrategiesListResponse,
   CustomStrategyDeleteResponse,
@@ -423,6 +431,20 @@ export const api = {
   deleteChartConfigOverride: (symbol: string) => apiDel<ChartConfigDeleteResponse>(`/market/chart-config/${encodeURIComponent(symbol)}`),
   marketChartWorkspace: (symbol: string, timeframe?: string, count = 250) =>
     apiGet<ChartWorkspaceResponse>(`/market/chart-workspace/${encodeURIComponent(symbol)}?count=${count}${timeframe ? `&timeframe=${encodeURIComponent(timeframe)}` : ''}`),
+  customIndicators: (activeOnly = false) =>
+    apiGet<CustomIndicatorListResponse>(activeOnly ? '/market/custom-indicators?active_only=true' : '/market/custom-indicators'),
+  customIndicator: (indicatorId: string) =>
+    apiGet<CustomIndicatorItem>(`/market/custom-indicators/${encodeURIComponent(indicatorId)}`),
+  validateCustomIndicator: (body: CustomIndicatorValidateRequest) =>
+    apiPost<CustomIndicatorValidateResponse>('/market/custom-indicators/validate', body),
+  createCustomIndicator: (body: CustomIndicatorUpsertRequest) =>
+    apiPost<CustomIndicatorMutationResponse>('/market/custom-indicators', body),
+  updateCustomIndicator: (indicatorId: string, body: CustomIndicatorUpsertRequest) =>
+    apiPut<CustomIndicatorMutationResponse>(`/market/custom-indicators/${encodeURIComponent(indicatorId)}`, body),
+  deleteCustomIndicator: (indicatorId: string) =>
+    apiDel<CustomIndicatorDeleteResponse>(`/market/custom-indicators/${encodeURIComponent(indicatorId)}`),
+  exportCustomIndicatorMql5: (indicatorId: string) =>
+    apiGet<CustomIndicatorExportMql5Response>(`/market/custom-indicators/${encodeURIComponent(indicatorId)}/export-mql5`),
 
   // Workspace 1: Model Catalog & Live Task-Role Sync
   configModels: () => apiGet<ModelCatalogResponse>('/config/models'),

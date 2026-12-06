@@ -228,6 +228,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.calibration_validation_repository",
         "SqlAlchemyCalibrationValidationRepository",
     ),
+    "custom_indicator_store": (
+        "monika.infrastructure.database.repositories.custom_indicator_store_repository",
+        "SqlAlchemyCustomIndicatorRepository",
+    ),
     "diagnostics_runtime_port": (
         "monika.infrastructure.adapters.diagnostics_runtime_adapter",
         "InfrastructureDiagnosticsRuntimeAdapter",

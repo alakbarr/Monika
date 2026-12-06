@@ -4,6 +4,7 @@ import {
   DEFAULT_CHART_WORKSPACE_CONFIG,
   TIMEFRAME_SECONDS,
   countActiveIndicators,
+  countCustomIndicators,
   mergeRealtimeTickIntoCandles,
   normalizeChartWorkspaceConfig,
   resolveChartPanes,
@@ -318,5 +319,27 @@ describe('chartWorkspaceHelpers', () => {
       paneCount: 3,
       activeOscillators: ['macd', 'rsi'],
     });
+  });
+
+  it('normalizes and counts custom_indicators entries fail-closed', () => {
+    const norm = normalizeChartWorkspaceConfig({
+      custom_indicators: [
+        null as unknown as NonNullable<ChartWorkspaceConfig['custom_indicators']>[number],
+        { id: '', slug: '', render_mode: 'oscillator', enabled: true },
+        { id: 'i1', slug: '', render_mode: 'overlay', enabled: true },
+        { id: 'i1', slug: 'i1', render_mode: 'oscillator', enabled: false },
+        { id: '', slug: 'PROB_MOD', name: '  Prob Band ', render_mode: 'probability_band', enabled: undefined as unknown as boolean },
+        { id: 123 as unknown as string, slug: undefined as unknown as string, render_mode: 'oscillator', enabled: false },
+        { id: 'i3', slug: 'other', render_mode: 'unknown' as 'oscillator', enabled: false },
+      ],
+    });
+    expect(norm.custom_indicators).toEqual([
+      { id: 'i1', slug: 'i1', name: 'i1', render_mode: 'overlay', enabled: true },
+      { id: 'prob_mod', slug: 'prob_mod', name: 'Prob Band', render_mode: 'probability_band', enabled: true },
+      { id: 'i3', slug: 'other', name: 'other', render_mode: 'oscillator', enabled: false },
+    ]);
+    const counts = countActiveIndicators(norm);
+    expect(countCustomIndicators(norm)).toBe(2);
+    expect(counts.total).toBeGreaterThanOrEqual(2);
   });
 });

@@ -274,6 +274,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "list_strategy_profiles",
             "list_strategy_indicators",
             "evaluate_custom_indicator",
+            "manage_custom_indicator",
             "inspect_historical_data_coverage",
             "sync_historical_data_for_backtest",
             "rollback_strategy_profile",

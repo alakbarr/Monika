@@ -105,6 +105,14 @@ export interface DraftOrderOverlay {
   orderType?: string;
 }
 
+export interface CustomChartIndicatorEntry {
+  id: string;
+  slug: string;
+  name?: string;
+  render_mode: 'overlay' | 'oscillator' | 'probability_band';
+  enabled: boolean;
+}
+
 export interface ChartWorkspaceConfig {
   preset_id: ChartPresetId;
   timeframe: string;
@@ -115,6 +123,7 @@ export interface ChartWorkspaceConfig {
   symbol?: string;
   overlays: ChartOverlaysConfig;
   oscillators: ChartOscillatorsConfig;
+  custom_indicators?: CustomChartIndicatorEntry[];
 }
 
 export interface IndicatorTimePoint {

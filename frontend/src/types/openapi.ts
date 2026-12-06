@@ -935,6 +935,93 @@ export interface CustomBacktestAnalyticsResponse {
   timeframe?: string | null;
 }
 
+export interface CustomIndicatorDeleteResponse {
+  indicator_id: string;
+  status?: string;
+}
+
+export interface CustomIndicatorExportMql5Response {
+  filename: string;
+  indicator_id: string;
+  mql5_code: string;
+  slug: string;
+}
+
+export interface CustomIndicatorItem {
+  brier_score?: number | null;
+  created_at?: string | null;
+  created_by?: string;
+  default_params?: Record<string, unknown>;
+  description?: string | null;
+  ece?: number | null;
+  honest_feasibility_stop?: boolean;
+  id: string;
+  is_active?: boolean;
+  mql5_code?: string | null;
+  name: string;
+  python_code: string;
+  render_mode?: string;
+  slug: string;
+  updated_at?: string | null;
+  validation_report?: Record<string, unknown> | null;
+  validation_status?: string;
+  wilson_lcb?: number | null;
+}
+
+export interface CustomIndicatorListResponse {
+  indicators?: CustomIndicatorItem[];
+}
+
+export interface CustomIndicatorMutationResponse {
+  indicator: CustomIndicatorItem;
+  status?: string;
+}
+
+export interface CustomIndicatorUpsertRequest {
+  default_params?: Record<string, unknown>;
+  description?: string | null;
+  horizon_bars?: number;
+  is_active?: boolean;
+  min_signals?: number;
+  name: string;
+  python_code: string;
+  render_mode?: string;
+  slug?: string | null;
+  symbol?: string;
+  target_accuracy?: number;
+  timeframe?: string;
+}
+
+export interface CustomIndicatorValidateRequest {
+  horizon_bars?: number;
+  min_signals?: number;
+  ohlcv_rows?: Record<string, unknown>[] | null;
+  python_code: string;
+  render_mode?: string;
+  symbol?: string;
+  target_accuracy?: number;
+  timeframe?: string;
+}
+
+export interface CustomIndicatorValidateResponse {
+  brier_score?: number;
+  ece?: number;
+  holdout_accuracy?: number;
+  holdout_signals?: number;
+  honest_feasibility_stop: boolean;
+  oos_accuracy?: number;
+  oos_signals?: number;
+  passed_security_and_causality: boolean;
+  reason?: string;
+  selective_accuracy?: number | null;
+  selective_signals?: number;
+  selective_wilson_lcb?: number | null;
+  total_bars?: number;
+  validation_status: string;
+  walk_forward_accuracies?: number[];
+  wilson_lcb_95?: number;
+}
+
 export interface CustomModelCreateRequest {
   api_key_env?: string | null;
   base_url?: string | null;
@@ -3236,6 +3323,45 @@ export interface ApiOperations {
     };
     response: COTReportItem[];
   };
+  'GET /api/v1/market/custom-indicators': {
+    query?: {
+      active_only?: boolean;
+    };
+    response: CustomIndicatorListResponse;
+  };
+  'POST /api/v1/market/custom-indicators': {
+    request: CustomIndicatorUpsertRequest;
+    response: CustomIndicatorMutationResponse;
+  };
+  'POST /api/v1/market/custom-indicators/validate': {
+    request: CustomIndicatorValidateRequest;
+    response: CustomIndicatorValidateResponse;
+  };
+  'DELETE /api/v1/market/custom-indicators/{indicator_id}': {
+    params: {
+      indicator_id: string;
+    };
+    response: CustomIndicatorDeleteResponse;
+  };
+  'GET /api/v1/market/custom-indicators/{indicator_id}': {
+    params: {
+      indicator_id: string;
+    };
+    response: CustomIndicatorItem;
+  };
+  'PUT /api/v1/market/custom-indicators/{indicator_id}': {
+    params: {
+      indicator_id: string;
+    };
+    request: CustomIndicatorUpsertRequest;
+    response: CustomIndicatorMutationResponse;
+  };
+  'GET /api/v1/market/custom-indicators/{indicator_id}/export-mql5': {
+    params: {
+      indicator_id: string;
+    };
+    response: CustomIndicatorExportMql5Response;
+  };
   'DELETE /api/v1/market/drawings/{drawing_id}': {
     params: {
       drawing_id: string;
@@ -4384,6 +4510,34 @@ export interface ApiEndpoints {
   'GET /api/v1/market/cot': {
     summary: 'Get Cot Reports';
     response: COTReportItem[];
+  };
+  'GET /api/v1/market/custom-indicators': {
+    summary: 'List Custom Indicators';
+    response: CustomIndicatorListResponse;
+  };
+  'POST /api/v1/market/custom-indicators': {
+    summary: 'Create Custom Indicator';
+    response: CustomIndicatorMutationResponse;
+  };
+  'POST /api/v1/market/custom-indicators/validate': {
+    summary: 'Validate Custom Indicator Code';
+    response: CustomIndicatorValidateResponse;
+  };
+  'DELETE /api/v1/market/custom-indicators/{indicator_id}': {
+    summary: 'Delete Custom Indicator';
+    response: CustomIndicatorDeleteResponse;
+  };
+  'GET /api/v1/market/custom-indicators/{indicator_id}': {
+    summary: 'Get Custom Indicator';
+    response: CustomIndicatorItem;
+  };
+  'PUT /api/v1/market/custom-indicators/{indicator_id}': {
+    summary: 'Update Custom Indicator';
+    response: CustomIndicatorMutationResponse;
+  };
+  'GET /api/v1/market/custom-indicators/{indicator_id}/export-mql5': {
+    summary: 'Export Custom Indicator Mql5';
+    response: CustomIndicatorExportMql5Response;
   };
   'DELETE /api/v1/market/drawings/{drawing_id}': {
     summary: 'Delete Chart Drawing';

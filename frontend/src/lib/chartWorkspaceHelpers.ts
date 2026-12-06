@@ -10,6 +10,7 @@ import type {
   ChartOverlaysConfig,
   ChartPresetId,
   ChartWorkspaceConfig,
+  CustomChartIndicatorEntry,
 } from '../types/ui';
 import workspacePresetsJson from '../data/workspace_presets.json';
 
@@ -212,6 +213,32 @@ export function normalizeChartWorkspaceConfig(
     normalized.pane_oscillators = cleaned;
   }
 
+  if (Array.isArray(raw.custom_indicators)) {
+    const cleanedCustom: CustomChartIndicatorEntry[] = [];
+    const seen = new Set<string>();
+    for (const item of raw.custom_indicators) {
+      if (!item || typeof item !== 'object') continue;
+      const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+      const rawSlug = typeof item.slug === 'string' ? item.slug.trim().toLowerCase() : '';
+      const slug = rawSlug || rawId.toLowerCase();
+      const id = rawId || slug;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const mode: CustomChartIndicatorEntry['render_mode'] =
+        item.render_mode === 'overlay' || item.render_mode === 'probability_band'
+          ? item.render_mode
+          : 'oscillator';
+      cleanedCustom.push({
+        id,
+        slug,
+        name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : slug,
+        render_mode: mode,
+        enabled: Boolean(item.enabled ?? true),
+      });
+    }
+    normalized.custom_indicators = cleanedCustom;
+  }
+
   return normalized;
 }
 
@@ -263,6 +290,12 @@ export function resolveChartPanes(config: ChartWorkspaceConfig): {
   return { paneCount, activeOscillators: selected.slice(0, targetOscCount) };
 }
 
+export function countCustomIndicators(config: ChartWorkspaceConfig): number {
+  return Array.isArray(config.custom_indicators)
+    ? config.custom_indicators.filter((c) => Boolean(c.enabled)).length
+    : 0;
+}
+
 export function countActiveIndicators(config: ChartWorkspaceConfig): {
   overlaysCount: number;
   oscillatorsCount: number;
@@ -302,11 +335,13 @@ export function countActiveIndicators(config: ChartWorkspaceConfig): {
   if (osc.atr?.enabled) oscillatorsCount += 1;
   if (osc.cvd_volatility?.enabled) oscillatorsCount += 1;
 
+  const customCount = countCustomIndicators(config);
+
   return {
     overlaysCount,
     oscillatorsCount,
     smcCount,
-    total: overlaysCount + oscillatorsCount + smcCount,
+    total: overlaysCount + oscillatorsCount + smcCount + customCount,
   };
 }
 

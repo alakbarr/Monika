@@ -218,6 +218,32 @@ class CustomStrategyService:
         return False, f"Unsupported mode '{mode}'", None
 
     @classmethod
+    async def _enforce_custom_indicator_gate(
+        cls,
+        payload: Mapping[str, Any],
+        *,
+        session_getter: Optional[Callable[[], Any]] = None,
+    ) -> Optional[str]:
+        refs: list[str] = []
+        raw_ids = payload.get("custom_indicator_ids")
+        if isinstance(raw_ids, Sequence) and not isinstance(raw_ids, (str, bytes)):
+            refs.extend(str(r) for r in raw_ids if str(r).strip())
+        vr = payload.get("visual_rules")
+        if isinstance(vr, Mapping):
+            vr_ids = vr.get("custom_indicator_ids")
+            if isinstance(vr_ids, Sequence) and not isinstance(vr_ids, (str, bytes)):
+                refs.extend(str(r) for r in vr_ids if str(r).strip())
+        if not refs:
+            return None
+        from monika.application.services.custom_indicator_service import CustomIndicatorService
+
+        try:
+            await CustomIndicatorService.assert_indicators_strategy_eligible(refs, session_getter=session_getter)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    @classmethod
     async def create_strategy(
         cls,
         payload: Mapping[str, Any],
@@ -231,6 +257,10 @@ class CustomStrategyService:
             visual_rules=payload.get("visual_rules"),
             python_code=payload.get("python_code"),
         )
+        if ok:
+            ind_err = await cls._enforce_custom_indicator_gate(payload, session_getter=session_getter)
+            if ind_err is not None:
+                ok, err = False, ind_err
         enriched = dict(payload)
         enriched["mode"] = mode
         enriched["symbol"] = str(payload.get("symbol") or "XAUUSD").upper()
@@ -255,6 +285,10 @@ class CustomStrategyService:
             visual_rules=payload.get("visual_rules"),
             python_code=payload.get("python_code"),
         )
+        if ok:
+            ind_err = await cls._enforce_custom_indicator_gate(payload, session_getter=session_getter)
+            if ind_err is not None:
+                ok, err = False, ind_err
         enriched = dict(payload)
         enriched["mode"] = mode
         enriched["symbol"] = str(payload.get("symbol") or "XAUUSD").upper()

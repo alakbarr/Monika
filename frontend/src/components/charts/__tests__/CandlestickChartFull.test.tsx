@@ -323,4 +323,33 @@ describe('CandlestickChart workstation integration coverage', () => {
       unmount();
     }
   });
+
+  it('allocates dynamic panes and renders enabled custom_indicators on CandlestickChart', async () => {
+    const customCfg = structuredClone(DEFAULT_CHART_WORKSPACE_CONFIG);
+    customCfg.custom_indicators = [
+      { id: 'c1', slug: 'my_prob', name: 'My Prob', render_mode: 'probability_band', enabled: true },
+      { id: 'c2', slug: 'my_ov', name: 'My Ov', render_mode: 'overlay', enabled: true },
+    ];
+    act(() => {
+      useDashboardStore.setState((s) => ({
+        selectedSymbol: 'EURUSD',
+        chartConfigs: { ...s.chartConfigs, global: customCfg },
+      }));
+    });
+    vi.spyOn(api, 'marketChartWorkspace').mockResolvedValue({
+      symbol: 'EURUSD',
+      timeframe: 'H4',
+      source: 'database',
+      candles: [{ time: 1700000000, open: 1.08, high: 1.09, low: 1.07, close: 1.085 }],
+      indicator_series: {
+        custom_my_prob: [{ time: 1700000000, value: 0.72 }],
+        custom_my_ov: [{ time: 1700000000, value: 1.082 }],
+      },
+    } as never);
+    const { unmount } = render(<CandlestickChart initialSymbol="EURUSD" initialTimeframe="H4" />);
+    await waitFor(() => expect(screen.getByText('DB HISTORICAL')).toBeInTheDocument());
+    await waitFor(() => expect(mockCandleSeries.setData).toHaveBeenCalled());
+    expect(mockCandleSeries.createPriceLine).toHaveBeenCalled();
+    unmount();
+  });
 });

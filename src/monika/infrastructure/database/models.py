@@ -44,6 +44,7 @@ from monika.infrastructure.database.domain_models import (
     ContextSpillBlob,
     COTReport,
     CronJob,
+    CustomIndicator,
     CustomStrategy,
     CycleEvent,
     CyclePerformance,
@@ -125,6 +126,7 @@ import monika.infrastructure.database.domain_models.news as _news_mod
 import monika.infrastructure.database.domain_models.numeric_sync as _numeric_sync_mod
 import monika.infrastructure.database.domain_models.system as _system_mod
 import monika.infrastructure.database.domain_models.trading as _trading_mod
+import monika.infrastructure.database.domain_models.custom_indicators as _custom_indicators_mod
 import monika.infrastructure.database.domain_models.custom_strategies as _custom_strategies_mod
 import monika.infrastructure.database.domain_models.workspace as _workspace_mod
 
@@ -236,5 +238,6 @@ __all__ = [
     "mirrored_update_columns",
     # Workspace
     "ChartDrawing",
+    "CustomIndicator",
     "CustomStrategy",
 ]

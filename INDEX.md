@@ -7526,8 +7526,14 @@
 
 ### Folder: `src/monika/application/agent/missions` <a id="folder-srcmonikaapplicationagentmissions"></a>
 
-#### `__init__.py` - *Autonomous multi-wave mission engine package.*
+#### `__init__.py` - *Autonomous multi-wave mission engine package (lazy LLM executor import for cold-start safety).*
 - **Path**: [`src/monika/application/agent/missions/__init__.py`](src/monika/application/agent/missions/__init__.py)
+
+#### `llm_wave_executor.py` - *Real LLM-backed multi-wave executor for AutonomousMissionService.*
+- **Path**: [`src/monika/application/agent/missions/llm_wave_executor.py`](src/monika/application/agent/missions/llm_wave_executor.py)
+- **Classes**:
+  - `class LlmMissionWaveExecutor`: Bounded LLM wave executor wired into UnifiedAgentLoop + read/eval Mission tools.
+    - `__init__() -> None`
 
 #### `mission_acceptance_verifier.py` - *Deterministic 8-Point Statistical Proof Gate and multi-archetype mission verifiers.*
 - **Path**: [`src/monika/application/agent/missions/mission_acceptance_verifier.py`](src/monika/application/agent/missions/mission_acceptance_verifier.py)
@@ -7569,6 +7575,11 @@
 - **Top-Level Functions**:
   - `get_autonomous_mission_service() -> AutonomousMissionService`: Resolve the container-managed AutonomousMissionService singleton.
   - `clear_autonomous_mission_service() -> None`: Clear the container-managed AutonomousMissionService singleton for test isolation.
+
+#### `omnichannel_notifier.py` - *Omnichannel notification broadcaster (WebSocket + Telegram/NotifierPort) for autonomous missions.*
+- **Path**: [`src/monika/application/agent/missions/omnichannel_notifier.py`](src/monika/application/agent/missions/omnichannel_notifier.py)
+- **Top-Level Functions**:
+  - `async dispatch_mission_notification(mission: MissionRecord, event_type: str, message: str, ...) -> None`: Broadcast mission lifecycle progress across Dashboard WebSocket and external NotifierPort.
 
 ### Folder: `src/monika/application/agent/monitors` <a id="folder-srcmonikaapplicationagentmonitors"></a>
 
@@ -21061,6 +21072,14 @@
   - `class ChartDrawingItem(BaseSchema)`
   - `class ChartDrawingListResponse(BaseSchema)`
   - `class ChartDrawingMutationResponse(BaseSchema)`
+  - `class CustomIndicatorItem(BaseSchema)`
+  - `class CustomIndicatorListResponse(BaseSchema)`
+  - `class CustomIndicatorUpsertRequest(BaseSchema)`
+  - `class CustomIndicatorMutationResponse(BaseSchema)`
+  - `class CustomIndicatorDeleteResponse(BaseSchema)`
+  - `class CustomIndicatorValidateRequest(BaseSchema)`
+  - `class CustomIndicatorValidateResponse(BaseSchema)`
+  - `class CustomIndicatorExportMql5Response(BaseSchema)`
 
 #### `memory.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/memory.py`](src/monika/interfaces/dashboard/schemas/memory.py)

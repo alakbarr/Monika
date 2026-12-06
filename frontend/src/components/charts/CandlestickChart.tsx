@@ -29,6 +29,7 @@ import { ChartStatusBar } from './candlestick/ChartStatusBar';
 import { renderOverlaySeries } from './candlestick/renderOverlaySeries';
 import { renderPriceLinesAndMarkers, renderDraftOrderLines } from './candlestick/renderPriceLines';
 import { renderOscillatorPanes, type OscillatorPaneId } from './candlestick/renderOscillatorPanes';
+import { renderCustomIndicatorSeries } from './candlestick/renderCustomIndicatorSeries';
 import { useChartWorkspaceData } from './candlestick/useChartWorkspaceData';
 
 interface CandlestickChartProps {
@@ -115,6 +116,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     () => resolvedOscillators as OscillatorPaneId[],
     [resolvedOscillators]
   );
+  const enabledCustomPanesCount = useMemo(
+    () =>
+      (activeConfig.custom_indicators ?? []).filter(
+        (c) => c.enabled && c.render_mode !== 'overlay'
+      ).length,
+    [activeConfig.custom_indicators]
+  );
   const paneOscillatorSelections = useMemo(
     () =>
       activeConfig.pane_oscillators && activeConfig.pane_oscillators.length > 0
@@ -171,7 +179,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const computeChartHeight = () =>
       isFullscreen
         ? Math.max(320, container.clientHeight || window.innerHeight - 160)
-        : height + activeOscillatorList.length * 115;
+        : height + (activeOscillatorList.length + enabledCustomPanesCount) * 115;
 
     const prevRange = prevRangeRef.current;
     prevRangeRef.current = null;
@@ -237,6 +245,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       palette,
     });
     renderOscillatorPanes(chart, activeOscillatorList, activeConfig, serverSeries, palette);
+    renderCustomIndicatorSeries(
+      chart,
+      activeConfig.custom_indicators,
+      serverSeries,
+      palette,
+      1 + activeOscillatorList.length
+    );
 
     const panes = chart.panes();
     if (panes[0]) panes[0].setStretchFactor(3000);
@@ -360,6 +375,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     activePositions,
     latestAiProposal,
     activeOscillatorList,
+    enabledCustomPanesCount,
     activeConfig,
     isFullscreen,
     height,
@@ -461,7 +477,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     commitOscillatorSlots(paneCount, updated);
   };
 
-  const normalChartHeight = height + activeOscillatorList.length * 115;
+  const normalChartHeight = height + (activeOscillatorList.length + enabledCustomPanesCount) * 115;
   const isDrawBarVisible = showDrawBar || drawings.drawings.length > 0;
 
   return (

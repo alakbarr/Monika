@@ -8,6 +8,7 @@ from monika.interfaces.dashboard.routes.backtest import backtest_router
 from monika.interfaces.dashboard.routes.benchmark import benchmark_router
 from monika.interfaces.dashboard.routes.benchmark_actions import benchmark_actions_router
 from monika.interfaces.dashboard.routes.custom_backtest import custom_backtest_router
+from monika.interfaces.dashboard.routes.custom_indicators import custom_indicators_router
 from monika.interfaces.dashboard.routes.common import (
     ClosePositionRequest,
     CrystallizeSkillRequest,
@@ -63,6 +64,7 @@ all_routers = [
     websocket_router,
     backtest_router,
     custom_backtest_router,
+    custom_indicators_router,
     memory_router,
     missions_router,
     intelligence_router,
@@ -88,6 +90,7 @@ __all__ = [
     "trace_search_router",
     "backtest_router",
     "custom_backtest_router",
+    "custom_indicators_router",
     "memory_router",
     "missions_router",
     "intelligence_router",

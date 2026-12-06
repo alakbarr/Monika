@@ -254,6 +254,14 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await api.deleteChartConfigOverride('XAU/USD');
     await api.marketChartWorkspace('EURUSD');
     await api.marketChartWorkspace('EUR/USD', 'M15', 300);
+    await api.customIndicators();
+    await api.customIndicators(true);
+    await api.customIndicator('ind/1');
+    await api.validateCustomIndicator({ python_code: 'def compute(df):\n    return df["close"]' });
+    await api.createCustomIndicator({ name: 'Prob Ind', python_code: 'def compute(df):\n    return df["close"]' });
+    await api.updateCustomIndicator('ind/1', { name: 'Prob Ind V2', python_code: 'def compute(df):\n    return df["close"]' });
+    await api.deleteCustomIndicator('ind/1');
+    await api.exportCustomIndicatorMql5('ind/1');
     await api.pendingOrders();
     await api.pendingOrders({ symbol: 'EURUSD', is_paper: true });
     await api.modifyPendingOrder(701, { trigger_price: 1.09, sl: 1.08, tp: 1.11 });

@@ -9,6 +9,7 @@ import { ChartStatusBar } from '../candlestick/ChartStatusBar';
 import { renderOverlaySeries } from '../candlestick/renderOverlaySeries';
 import { renderPriceLinesAndMarkers } from '../candlestick/renderPriceLines';
 import { renderOscillatorPanes } from '../candlestick/renderOscillatorPanes';
+import { renderCustomIndicatorSeries } from '../candlestick/renderCustomIndicatorSeries';
 import { useChartWorkspaceData } from '../candlestick/useChartWorkspaceData';
 import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
@@ -511,5 +512,37 @@ describe('Candlestick modular helpers coverage', () => {
     resolveLate({ candles: [] });
     await pendingLoad;
     await result.current.loadData();
+  });
+
+  it('renderCustomIndicatorSeries handles empty, disabled, overlay bands, oscillator, and probability_band panes', () => {
+    const palette = getChartPalette(false);
+    const { chart, addSeries, seriesRecords } = makeMockChart();
+
+    expect(renderCustomIndicatorSeries(chart, undefined, {}, palette, 1)).toBe(0);
+    expect(renderCustomIndicatorSeries(chart, [], {}, palette, 1)).toBe(0);
+
+    const added = renderCustomIndicatorSeries(
+      chart,
+      [
+        { id: 'skip1', slug: 'skip1', render_mode: 'oscillator', enabled: false },
+        { id: 'skip2', slug: '', render_mode: 'oscillator', enabled: true },
+        { id: 'ov1', slug: 'ov_ema', render_mode: 'overlay', enabled: true },
+        { id: 'osc1', slug: 'osc_empty', render_mode: 'oscillator', enabled: true },
+        { id: 'prob1', slug: 'prob_regime', render_mode: 'probability_band', enabled: true },
+      ],
+      {
+        custom_ov_ema: [{ time: 100, value: 1.08 }],
+        custom_ov_ema__upper: [{ time: 100, value: 1.09 }],
+        custom_ov_ema__lower: [{ time: 100, value: 1.07 }],
+        custom_prob_regime: [{ time: 100, value: 0.72 }],
+      },
+      palette,
+      2,
+    );
+
+    expect(added).toBe(2);
+    expect(addSeries).toHaveBeenCalledTimes(5); // ov main+upper+lower + osc main + prob main
+    const probSeries = seriesRecords[seriesRecords.length - 1];
+    expect(probSeries.createPriceLine).toHaveBeenCalledTimes(3);
   });
 });

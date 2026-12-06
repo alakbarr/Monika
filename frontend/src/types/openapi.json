@@ -5629,6 +5629,499 @@
         "title": "CustomBacktestAnalyticsResponse",
         "type": "object"
       },
+      "CustomIndicatorDeleteResponse": {
+        "properties": {
+          "indicator_id": {
+            "title": "Indicator Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "deleted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "indicator_id"
+        ],
+        "title": "CustomIndicatorDeleteResponse",
+        "type": "object"
+      },
+      "CustomIndicatorExportMql5Response": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "indicator_id": {
+            "title": "Indicator Id",
+            "type": "string"
+          },
+          "mql5_code": {
+            "title": "Mql5 Code",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "indicator_id",
+          "slug",
+          "filename",
+          "mql5_code"
+        ],
+        "title": "CustomIndicatorExportMql5Response",
+        "type": "object"
+      },
+      "CustomIndicatorItem": {
+        "properties": {
+          "brier_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brier Score"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "default": "user",
+            "title": "Created By",
+            "type": "string"
+          },
+          "default_params": {
+            "additionalProperties": true,
+            "title": "Default Params",
+            "type": "object"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "ece": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ece"
+          },
+          "honest_feasibility_stop": {
+            "default": false,
+            "title": "Honest Feasibility Stop",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "mql5_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mql5 Code"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "python_code": {
+            "title": "Python Code",
+            "type": "string"
+          },
+          "render_mode": {
+            "default": "oscillator",
+            "title": "Render Mode",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "validation_report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Report"
+          },
+          "validation_status": {
+            "default": "unvalidated",
+            "title": "Validation Status",
+            "type": "string"
+          },
+          "wilson_lcb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wilson Lcb"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "python_code"
+        ],
+        "title": "CustomIndicatorItem",
+        "type": "object"
+      },
+      "CustomIndicatorListResponse": {
+        "properties": {
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/CustomIndicatorItem"
+            },
+            "title": "Indicators",
+            "type": "array"
+          }
+        },
+        "title": "CustomIndicatorListResponse",
+        "type": "object"
+      },
+      "CustomIndicatorMutationResponse": {
+        "properties": {
+          "indicator": {
+            "$ref": "#/components/schemas/CustomIndicatorItem"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "indicator"
+        ],
+        "title": "CustomIndicatorMutationResponse",
+        "type": "object"
+      },
+      "CustomIndicatorUpsertRequest": {
+        "properties": {
+          "default_params": {
+            "additionalProperties": true,
+            "title": "Default Params",
+            "type": "object"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "horizon_bars": {
+            "default": 5,
+            "maximum": 48.0,
+            "minimum": 1.0,
+            "title": "Horizon Bars",
+            "type": "integer"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "min_signals": {
+            "default": 20,
+            "maximum": 200.0,
+            "minimum": 5.0,
+            "title": "Min Signals",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "python_code": {
+            "maxLength": 65536,
+            "minLength": 10,
+            "title": "Python Code",
+            "type": "string"
+          },
+          "render_mode": {
+            "default": "oscillator",
+            "pattern": "^(overlay|oscillator|probability_band)$",
+            "title": "Render Mode",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "symbol": {
+            "default": "EURUSD",
+            "maxLength": 20,
+            "minLength": 2,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "target_accuracy": {
+            "default": 0.8,
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.5,
+            "title": "Target Accuracy",
+            "type": "number"
+          },
+          "timeframe": {
+            "default": "H1",
+            "maxLength": 10,
+            "minLength": 2,
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "python_code"
+        ],
+        "title": "CustomIndicatorUpsertRequest",
+        "type": "object"
+      },
+      "CustomIndicatorValidateRequest": {
+        "properties": {
+          "horizon_bars": {
+            "default": 5,
+            "maximum": 48.0,
+            "minimum": 1.0,
+            "title": "Horizon Bars",
+            "type": "integer"
+          },
+          "min_signals": {
+            "default": 20,
+            "maximum": 200.0,
+            "minimum": 5.0,
+            "title": "Min Signals",
+            "type": "integer"
+          },
+          "ohlcv_rows": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ohlcv Rows"
+          },
+          "python_code": {
+            "maxLength": 65536,
+            "minLength": 10,
+            "title": "Python Code",
+            "type": "string"
+          },
+          "render_mode": {
+            "default": "oscillator",
+            "pattern": "^(overlay|oscillator|probability_band)$",
+            "title": "Render Mode",
+            "type": "string"
+          },
+          "symbol": {
+            "default": "EURUSD",
+            "maxLength": 20,
+            "minLength": 2,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "target_accuracy": {
+            "default": 0.8,
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.5,
+            "title": "Target Accuracy",
+            "type": "number"
+          },
+          "timeframe": {
+            "default": "H1",
+            "maxLength": 10,
+            "minLength": 2,
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "python_code"
+        ],
+        "title": "CustomIndicatorValidateRequest",
+        "type": "object"
+      },
+      "CustomIndicatorValidateResponse": {
+        "properties": {
+          "brier_score": {
+            "default": 1.0,
+            "title": "Brier Score",
+            "type": "number"
+          },
+          "ece": {
+            "default": 1.0,
+            "title": "Ece",
+            "type": "number"
+          },
+          "holdout_accuracy": {
+            "default": 0.0,
+            "title": "Holdout Accuracy",
+            "type": "number"
+          },
+          "holdout_signals": {
+            "default": 0,
+            "title": "Holdout Signals",
+            "type": "integer"
+          },
+          "honest_feasibility_stop": {
+            "title": "Honest Feasibility Stop",
+            "type": "boolean"
+          },
+          "oos_accuracy": {
+            "default": 0.0,
+            "title": "Oos Accuracy",
+            "type": "number"
+          },
+          "oos_signals": {
+            "default": 0,
+            "title": "Oos Signals",
+            "type": "integer"
+          },
+          "passed_security_and_causality": {
+            "title": "Passed Security And Causality",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "selective_accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selective Accuracy"
+          },
+          "selective_signals": {
+            "default": 0,
+            "title": "Selective Signals",
+            "type": "integer"
+          },
+          "selective_wilson_lcb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selective Wilson Lcb"
+          },
+          "total_bars": {
+            "default": 0,
+            "title": "Total Bars",
+            "type": "integer"
+          },
+          "validation_status": {
+            "title": "Validation Status",
+            "type": "string"
+          },
+          "walk_forward_accuracies": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Walk Forward Accuracies",
+            "type": "array"
+          },
+          "wilson_lcb_95": {
+            "default": 0.0,
+            "title": "Wilson Lcb 95",
+            "type": "number"
+          }
+        },
+        "required": [
+          "passed_security_and_causality",
+          "validation_status",
+          "honest_feasibility_stop"
+        ],
+        "title": "CustomIndicatorValidateResponse",
+        "type": "object"
+      },
       "CustomModelCreateRequest": {
         "properties": {
           "api_key_env": {
@@ -20731,6 +21224,310 @@
         "summary": "Get Cot Reports",
         "tags": [
           "Intelligence & Market Data",
+          "Market Data"
+        ]
+      }
+    },
+    "/api/v1/market/custom-indicators": {
+      "get": {
+        "description": "List persisted user/agent custom quantitative indicators.",
+        "operationId": "list_custom_indicators_api_v1_market_custom_indicators_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "active_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Active Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Custom Indicators",
+        "tags": [
+          "Market Data"
+        ]
+      },
+      "post": {
+        "description": "Create and persist a validated custom quantitative indicator.",
+        "operationId": "create_custom_indicator_api_v1_market_custom_indicators_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomIndicatorUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Custom Indicator",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/v1/market/custom-indicators/validate": {
+      "post": {
+        "description": "Run AST sandbox, Win32-Job confined check, Dual Invariance & statistical Fortress scoring.",
+        "operationId": "validate_custom_indicator_code_api_v1_market_custom_indicators_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomIndicatorValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorValidateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Custom Indicator Code",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/v1/market/custom-indicators/{indicator_id}": {
+      "delete": {
+        "description": "Delete a custom indicator by ID.",
+        "operationId": "delete_custom_indicator_api_v1_market_custom_indicators__indicator_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "indicator_id",
+            "required": true,
+            "schema": {
+              "title": "Indicator Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Custom Indicator",
+        "tags": [
+          "Market Data"
+        ]
+      },
+      "get": {
+        "description": "Fetch a single persisted custom indicator by ID or slug.",
+        "operationId": "get_custom_indicator_api_v1_market_custom_indicators__indicator_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "indicator_id",
+            "required": true,
+            "schema": {
+              "title": "Indicator Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Custom Indicator",
+        "tags": [
+          "Market Data"
+        ]
+      },
+      "put": {
+        "description": "Update and re-validate an existing custom indicator.",
+        "operationId": "update_custom_indicator_api_v1_market_custom_indicators__indicator_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "indicator_id",
+            "required": true,
+            "schema": {
+              "title": "Indicator Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomIndicatorUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Custom Indicator",
+        "tags": [
+          "Market Data"
+        ]
+      }
+    },
+    "/api/v1/market/custom-indicators/{indicator_id}/export-mql5": {
+      "get": {
+        "description": "Export deterministic MQL5 (.mq5) indicator scaffold documenting the Quantitative Fortress scorecard.",
+        "operationId": "export_custom_indicator_mql5_api_v1_market_custom_indicators__indicator_id__export_mql5_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "indicator_id",
+            "required": true,
+            "schema": {
+              "title": "Indicator Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomIndicatorExportMql5Response"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Custom Indicator Mql5",
+        "tags": [
           "Market Data"
         ]
       }

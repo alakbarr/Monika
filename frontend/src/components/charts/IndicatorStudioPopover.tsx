@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { Layers, Activity, Cpu, TrendingUp } from 'lucide-react';
+import { Layers, Activity, Cpu, TrendingUp, Sliders } from 'lucide-react';
 import { useDashboardStore } from '../../store/dashboardStore';
 import type { ChartPresetId, ChartWorkspaceConfig } from '../../types/ui';
-import { countActiveIndicators } from '../../lib/chartWorkspaceHelpers';
+import { countActiveIndicators, countCustomIndicators } from '../../lib/chartWorkspaceHelpers';
 import { IndicatorStudioHeader } from './IndicatorStudioHeader';
 import { OverlaysTab } from './indicator_studio/tabs/OverlaysTab';
 import { OscillatorsTab } from './indicator_studio/tabs/OscillatorsTab';
 import { SmcTab } from './indicator_studio/tabs/SmcTab';
 import { ExecutionTab } from './indicator_studio/tabs/ExecutionTab';
+import { CustomIndicatorsTab } from './indicator_studio/tabs/CustomIndicatorsTab';
 
 interface IndicatorStudioPopoverProps {
   isOpen: boolean;
@@ -15,7 +16,7 @@ interface IndicatorStudioPopoverProps {
   symbol: string;
 }
 
-type StudioTab = 'overlays' | 'oscillators' | 'smc' | 'execution';
+type StudioTab = 'overlays' | 'oscillators' | 'smc' | 'execution' | 'custom';
 
 export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ isOpen, onClose, symbol }) => {
   useDashboardStore((s) => s.chartConfigs);
@@ -47,6 +48,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
   if (!isOpen) return null;
 
   const counts = countActiveIndicators(activeConfig);
+  const customCount = countCustomIndicators(activeConfig);
   const commitConfig = (mutator: (prev: ChartWorkspaceConfig) => ChartWorkspaceConfig) => {
     const updated = mutator(JSON.parse(JSON.stringify(activeConfig)));
     updated.preset_id = 'custom';
@@ -140,6 +142,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
             {tabButton('oscillators', <Activity size={13} />, 'Oscillators', counts.oscillatorsCount)}
             {tabButton('smc', <TrendingUp size={13} />, 'SMC & Structure', counts.smcCount)}
             {tabButton('execution', <Cpu size={13} />, 'AI & Execution')}
+            {tabButton('custom', <Sliders size={13} />, 'Custom', customCount)}
           </div>
         </div>
 
@@ -156,6 +159,9 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({ 
             {activeTab === 'oscillators' && <OscillatorsTab activeConfig={activeConfig} commitConfig={commitConfig} />}
             {activeTab === 'smc' && <SmcTab activeConfig={activeConfig} commitConfig={commitConfig} />}
             {activeTab === 'execution' && <ExecutionTab activeConfig={activeConfig} commitConfig={commitConfig} />}
+            {activeTab === 'custom' && (
+              <CustomIndicatorsTab activeConfig={activeConfig} commitConfig={commitConfig} symbol={symbol} />
+            )}
           </div>
         </div>
 

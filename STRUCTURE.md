@@ -82,9 +82,11 @@ Monika/
 │       │   │   │   └── verification_evidence_ledger.py
 │       │   │   ├── missions/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── llm_wave_executor.py
 │       │   │   │   ├── mission_acceptance_verifier.py
 │       │   │   │   ├── mission_runner.py
-│       │   │   │   └── mission_service.py
+│       │   │   │   ├── mission_service.py
+│       │   │   │   └── omnichannel_notifier.py
 │       │   │   ├── monitors/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── db_health.py
@@ -2995,7 +2997,8 @@ Monika/
 │   │   │   │   │   ├── test_wave3c2a_group5_pipeline_and_loop.py
 │   │   │   │   │   └── test_windows_shell_and_multimodal_vision.py
 │   │   │   │   ├── missions/
-│   │   │   │   │   └── test_autonomous_mission_engine.py
+│   │   │   │   │   ├── test_autonomous_mission_engine.py
+│   │   │   │   │   └── test_p4a_llm_executor_and_notifier.py
 │   │   │   │   ├── moa_alternation/
 │   │   │   │   │   └── test_moa_loop.py
 │   │   │   │   ├── monitors/
@@ -4270,6 +4273,7 @@ Monika/
 │   │   ├── llm_reliability_and_timeout_hardening.md
 │   │   ├── macro_regime_archetype_council.md
 │   │   ├── main_pipeline_edge_optimization_v2.md
+│   │   ├── mission_runner_and_custom_indicators.md
 │   │   ├── modular_refactor_of_god_modules.md
 │   │   ├── monika_autonomous_agent_harness_evolution.md
 │   │   ├── monika_performance_and_architecture_hardening.md
@@ -4390,4 +4394,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3907
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3911
