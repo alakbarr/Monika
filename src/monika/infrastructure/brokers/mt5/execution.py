@@ -16,6 +16,7 @@ from monika.infrastructure.database.models import Position
 
 from .base import MT5ClientBase
 from .constants import PRIORITY_CRITICAL, PRIORITY_STANDARD, logger
+from ._order_reconciliation import reconcile_async_timeout_submission
 from ._pending_ops import _modify_pending_order
 from .order_ops import (
     _cancel_order,
@@ -116,112 +117,23 @@ class MT5ExecutionComponent(MT5ClientBase):
                 timeout=3.0,
             )
         except (TimeoutError, asyncio.TimeoutError) as te:
-            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                self.pending_action_manager.mark_unconfirmed(pending_act.client_order_id, f"Timeout 3.0s: {te}")
+            pam = getattr(self, "pending_action_manager", None)
+            if pending_act and pam:
+                pam.mark_unconfirmed(pending_act.client_order_id, f"Timeout 3.0s: {te}")
             logger.warning(
                 f"MT5 place_order timed out after 3.0s for {symbol}. Performing in-flight order reconciliation..."
             )
-            # Reconcile: check exact m:<16-hex> nonce first across open positions and pending orders
-            try:
-                await asyncio.sleep(0.5)
-                open_positions = await self.get_open_positions(symbol)
-                active_orders = await self.get_orders(symbol)
-                now_ts = time.time()
-                expected_type = "buy" if direction == "buy" else "sell"
-
-                def _nonce_matches(item: dict[str, Any]) -> bool:
-                    return bool(expected_marker) and expected_marker in str(item.get("comment", "") or "")
-
-                for items, is_pos in ((open_positions, True), (active_orders, False)):
-                    for item in items:
-                        if not _nonce_matches(item):
-                            continue
-                        logger.critical(
-                            f"MT5 in-flight nonce reconciliation SUCCESS: Found {'position' if is_pos else 'order'} "
-                            f"ticket={item.get('ticket')} ({expected_marker}) for {symbol}"
-                        )
-                        if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                            self.pending_action_manager.commit_action(
-                                pending_act.client_order_id, broker_ticket=item.get("ticket")
-                            )
-                        return {
-                            "success": True,
-                            "ticket": item.get("ticket"),
-                            "price": item.get("price_open") or item.get("open_price"),
-                            "sl": item.get("sl"),
-                            "tp": item.get("tp"),
-                            "retcode": 10009,
-                            "recovered_from_timeout": True,
-                        }
-
-                if not expected_marker:
-                    for op in open_positions:
-                        pos_type = str(
-                            op.get("direction")
-                            or ("buy" if op.get("type") == 0 else "sell" if op.get("type") == 1 else op.get("type", ""))
-                        ).lower()
-                        raw_time = op.get("time", 0)
-                        pos_ts = raw_time.timestamp() if isinstance(raw_time, datetime) else float(raw_time or 0.0)
-                        if (
-                            pos_type == expected_type
-                            and abs(float(op.get("volume", 0.0)) - float(volume)) < 0.001
-                            and 0.0 <= (now_ts - pos_ts) < 15.0
-                        ):
-                            logger.critical(
-                                f"MT5 in-flight reconciliation SUCCESS: Found open position ticket={op.get('ticket')} for {symbol}"
-                            )
-                            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                                self.pending_action_manager.commit_action(
-                                    pending_act.client_order_id, broker_ticket=op.get("ticket")
-                                )
-                            return {
-                                "success": True,
-                                "ticket": op.get("ticket"),
-                                "price": op.get("price_open") or op.get("open_price"),
-                                "sl": op.get("sl"),
-                                "tp": op.get("tp"),
-                                "retcode": 10009,
-                                "recovered_from_timeout": True,
-                            }
-
-                    for ord_item in active_orders:
-                        ord_type = str(ord_item.get("direction", "")).lower()
-                        raw_time = ord_item.get("time", 0)
-                        ord_ts = raw_time.timestamp() if isinstance(raw_time, datetime) else float(raw_time or 0.0)
-                        if (
-                            ord_type == expected_type
-                            and abs(float(ord_item.get("volume", 0.0)) - float(volume)) < 0.001
-                            and 0.0 <= (now_ts - ord_ts) < 15.0
-                        ):
-                            logger.critical(
-                                f"MT5 in-flight reconciliation SUCCESS: Found active pending order ticket={ord_item.get('ticket')} for {symbol}"
-                            )
-                            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                                self.pending_action_manager.commit_action(
-                                    pending_act.client_order_id, broker_ticket=ord_item.get("ticket")
-                                )
-                            return {
-                                "success": True,
-                                "ticket": ord_item.get("ticket"),
-                                "price": ord_item.get("price_open"),
-                                "sl": ord_item.get("sl"),
-                                "tp": ord_item.get("tp"),
-                                "retcode": 10009,
-                                "recovered_from_timeout": True,
-                            }
-            except Exception as rec_err:
-                logger.error(f"In-flight reconciliation error for {symbol}: {rec_err}")
-            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                self.pending_action_manager.mark_ambiguous(
-                    pending_act.client_order_id,
-                    f"MT5 order placement timed out for {symbol} and in-flight state unconfirmed",
-                )
-            return {
-                "success": False,
-                "status": "AMBIGUOUS_RECONCILE_REQUIRED",
-                "error": f"MT5 order placement timed out for {symbol} (in-flight not detected)",
-                "retcode": -999,
-            }
+            await asyncio.sleep(0.5)
+            return await reconcile_async_timeout_submission(
+                symbol=symbol,
+                direction=direction,
+                volume=volume,
+                expected_marker=expected_marker,
+                pending_act=pending_act,
+                pending_action_manager=pam,
+                get_open_positions=self.get_open_positions,
+                get_orders=self.get_orders,
+            )
         except Exception as general_err:
             if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
                 self.pending_action_manager.mark_unconfirmed(
@@ -240,7 +152,7 @@ class MT5ExecutionComponent(MT5ClientBase):
             )
         else:
             if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                if result.get("status") == "AMBIGUOUS_RECONCILE_REQUIRED":
+                if str(result.get("status") or "").startswith("AMBIGUOUS_"):
                     self.pending_action_manager.mark_ambiguous(
                         pending_act.client_order_id,
                         str(result.get("error") or "Ambiguous broker order_send result"),

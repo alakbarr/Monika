@@ -20,6 +20,11 @@ from ._history_helpers import (
     _normalize_mt5_order_dict,
     _to_mt5_server_dt,
 )
+from ._order_reconciliation import (
+    capture_pre_submit_snapshot,
+    negotiate_filling_mode_order_check,
+    reconcile_post_submit_state,
+)
 from .primitives import _calculate_dom_vwap, format_mt5_error
 
 _NONCE_RE = re.compile(r"m:[0-9a-fA-F]{8,16}")
@@ -256,23 +261,13 @@ def _place_order(
     if exp_ts is not None:
         request["expiration"] = exp_ts
 
-    # Pre-flight order_check validation
-    try:
-        check_result = mt5.order_check(request)
-        if check_result is not None:
-            check_retcode = getattr(check_result, "retcode", 0)
-            if isinstance(check_retcode, int) and check_retcode not in (0, 10008, 10009):
-                err_msg = f"Pre-flight order_check rejected: {format_mt5_error(check_retcode, getattr(check_result, 'comment', ''))}"
-                logger.warning(f"[{resolved_symbol}] {err_msg}")
-                return {
-                    "success": False,
-                    "ticket": None,
-                    "price": None,
-                    "error": err_msg,
-                    "retcode": check_retcode,
-                }
-    except Exception as chk_ex:
-        logger.debug(f"[{resolved_symbol}] order_check non-fatal: {chk_ex}")
+    # Capture point-in-time ticket snapshot & broker tick timestamp strictly BEFORE order_check/order_send
+    pre_snapshot = capture_pre_submit_snapshot(mt5, resolved_symbol, tick)
+
+    # Read-only order_check validation & 10030 filling-mode negotiation (never retries order_send)
+    chk_err = negotiate_filling_mode_order_check(mt5, resolved_symbol, request, format_mt5_error)
+    if chk_err is not None:
+        return chk_err
 
     # AGENTS.md §5.5: Single order submission, never add automatic retries.
     result = mt5.order_send(request)
@@ -280,37 +275,17 @@ def _place_order(
         last_err = mt5.last_error()
         logger.error(
             f"[{resolved_symbol}] order_send returned None: {last_err}. "
-            "Performing nonce-verified reconciliation check for unconfirmed broker state..."
+            "Performing nonce & pre-submit snapshot reconciliation check..."
         )
-        try:
-            positions = mt5.positions_get(symbol=resolved_symbol)
-            orders = mt5.orders_get(symbol=resolved_symbol)
-            candidates = list(positions or ()) + list(orders or ())
-            if candidates and nonce_match:
-                expected_nonce = nonce_match.group(0)
-                for cand in candidates:
-                    if expected_nonce in str(getattr(cand, "comment", "") or ""):
-                        logger.warning(
-                            f"[{resolved_symbol}] Reconciled ticket {cand.ticket} via exact nonce {expected_nonce} after order_send returned None"
-                        )
-                        return {
-                            "success": True,
-                            "ticket": cand.ticket,
-                            "price": getattr(cand, "price_open", getattr(cand, "price_current", None)),
-                            "error": None,
-                            "retcode": 10009,
-                        }
-        except Exception as recon_ex:
-            logger.error(f"[{resolved_symbol}] Reconciliation after None order_send failed: {recon_ex}")
-
-        return {
-            "success": False,
-            "status": "AMBIGUOUS_RECONCILE_REQUIRED",
-            "ticket": None,
-            "price": None,
-            "error": f"order_send returned None: {last_err}",
-            "retcode": -1,
-        }
+        return reconcile_post_submit_state(
+            mt5,
+            resolved_symbol,
+            direction,
+            float(final_volume),
+            nonce_match.group(0) if nonce_match else None,
+            pre_snapshot,
+            last_error=last_err,
+        )
 
     done_code = getattr(mt5, "TRADE_RETCODE_DONE", 10009)
     placed_code = getattr(mt5, "TRADE_RETCODE_PLACED", 10008)

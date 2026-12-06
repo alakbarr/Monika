@@ -39,6 +39,10 @@ datetime eaInitTime        = 0;
 datetime lastHeartbeatTime = 0;
 datetime lastCheckTime     = 0;
 bool     emergencyClosed   = false;
+ulong    slMissTickets[];
+datetime slMissFirstSeenGMT[];
+string   EA_COMMAND_FILE   = "monika_ea_cmd.json";
+string   EA_ACK_FILE       = "monika_ea_cmd_ack.json";
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                    |
@@ -92,6 +96,9 @@ void OnTimer()
     {
         EnforceSLOnAIPositions();
     }
+
+    // Non-blocking remote EA command execution runs strictly AFTER safety checks
+    ProcessEACommandsNonBlocking();
 }
 
 //+------------------------------------------------------------------+
@@ -382,10 +389,86 @@ int EmergencyCloseAllAIPositions()
 }
 
 //+------------------------------------------------------------------+
-//| Ensure every AI position has a valid SL set                       |
+//| Track per-ticket missing-SL observation time in GMT (immune to broker DST/offset) |
+//+------------------------------------------------------------------+
+datetime GetOrTrackSLMissingGMT(const ulong ticket, const datetime nowGMT)
+{
+    int sz = ArraySize(slMissTickets);
+    for(int i = 0; i < sz; i++)
+    {
+        if(slMissTickets[i] == ticket)
+            return slMissFirstSeenGMT[i];
+    }
+    ArrayResize(slMissTickets, sz + 1);
+    ArrayResize(slMissFirstSeenGMT, sz + 1);
+    slMissTickets[sz] = ticket;
+    slMissFirstSeenGMT[sz] = nowGMT;
+    return nowGMT;
+}
+
+void ClearSLMissingTrack(const ulong ticket)
+{
+    int sz = ArraySize(slMissTickets);
+    for(int i = sz - 1; i >= 0; i--)
+    {
+        if(slMissTickets[i] == ticket)
+        {
+            for(int j = i; j < sz - 1; j++)
+            {
+                slMissTickets[j] = slMissTickets[j + 1];
+                slMissFirstSeenGMT[j] = slMissFirstSeenGMT[j + 1];
+            }
+            ArrayResize(slMissTickets, sz - 1);
+            ArrayResize(slMissFirstSeenGMT, sz - 1);
+            return;
+        }
+    }
+}
+
+bool TryReapplySLFromSidecar(const ulong ticket, const string sym)
+{
+    string sidecar = "sl_guard_" + IntegerToString((long)ticket) + ".txt";
+    if(!FileIsExist(sidecar, FILE_COMMON))
+        return false;
+
+    int handle = FileOpen(sidecar, FILE_READ | FILE_TXT | FILE_COMMON | FILE_ANSI | FILE_SHARE_READ);
+    if(handle == INVALID_HANDLE)
+        return false;
+
+    string rawContent = "";
+    while(!FileIsEnding(handle))
+        rawContent += FileReadString(handle);
+    FileClose(handle);
+    FileDelete(sidecar, FILE_COMMON);  // Single-attempt guarantee
+
+    double targetSL = StringToDouble(rawContent);
+    if(targetSL <= 0.0)
+        return false;
+
+    double currentTP = PositionGetDouble(POSITION_TP);
+    MqlTradeRequest modReq = {};
+    MqlTradeResult  modRes = {};
+    modReq.action   = TRADE_ACTION_SLTP;
+    modReq.symbol   = sym;
+    modReq.position = ticket;
+    modReq.sl       = targetSL;
+    modReq.tp       = currentTP;
+    modReq.magic    = AI_MAGIC_NUMBER;
+
+    if(OrderSend(modReq, modRes) && (modRes.retcode == TRADE_RETCODE_DONE || modRes.retcode == 10009))
+    {
+        Print("[AIAgent EA] Re-applied emergency SL from sidecar ", sidecar, " for ticket=", ticket, " sl=", targetSL);
+        return true;
+    }
+    return false;
+}
+
+//+------------------------------------------------------------------+
+//| Ensure every AI position has a valid SL set (GMT-clock anchored)  |
 //+------------------------------------------------------------------+
 void EnforceSLOnAIPositions()
 {
+    datetime nowGMT = TimeGMT();
     int total = PositionsTotal();
     for(int i = total - 1; i >= 0; i--)
     {
@@ -394,13 +477,26 @@ void EnforceSLOnAIPositions()
         if((int)PositionGetInteger(POSITION_MAGIC) != AI_MAGIC_NUMBER) continue;
 
         double sl = PositionGetDouble(POSITION_SL);
+        if(sl > 0.0)
+        {
+            ClearSLMissingTrack(ticket);
+            continue;
+        }
 
-        // If SL is 0 (not set), verify age first: allow 10s grace period for two-step ECN execution
-        datetime posTime = (datetime)PositionGetInteger(POSITION_TIME);
-        datetime nowTime = TimeCurrent();
-        if(sl == 0.0 && (nowTime - posTime) >= 10)
+        // Track first-seen missing-SL timestamp strictly in TimeGMT() to prevent broker timezone drift false-closes
+        datetime firstMissingGMT = GetOrTrackSLMissingGMT(ticket, nowGMT);
+        if((nowGMT - firstMissingGMT) >= 10)
         {
             string sym = PositionGetString(POSITION_SYMBOL);
+            if(TryReapplySLFromSidecar(ticket, sym))
+            {
+                if(PositionSelectByTicket(ticket) && PositionGetDouble(POSITION_SL) > 0.0)
+                {
+                    ClearSLMissingTrack(ticket);
+                    continue;
+                }
+            }
+
             Print("[AIAgent EA] CRITICAL: Position ", ticket, " (", sym,
                   ") has NO stop loss! CLOSING POSITION IMMEDIATELY.");
 
@@ -533,49 +629,161 @@ void OnTick()
 }
 
 //+------------------------------------------------------------------+
-//| Export user chart graphical objects to shared JSON file (Q151)   |
+//| Minimal JSON string/integer extractors for EA command file        |
+//+------------------------------------------------------------------+
+string ExtractJsonStringValue(const string rawJson, const string key)
+{
+    string needle = "\"" + key + "\"";
+    int kPos = StringFind(rawJson, needle);
+    if(kPos < 0) return "";
+    int colonPos = StringFind(rawJson, ":", kPos + StringLen(needle));
+    if(colonPos < 0) return "";
+    int qStart = StringFind(rawJson, "\"", colonPos + 1);
+    if(qStart < 0) return "";
+    int qEnd = StringFind(rawJson, "\"", qStart + 1);
+    if(qEnd <= qStart) return "";
+    return StringSubstr(rawJson, qStart + 1, qEnd - qStart - 1);
+}
+
+int ExtractJsonIntValue(const string rawJson, const string key, const int fallback)
+{
+    string needle = "\"" + key + "\"";
+    int kPos = StringFind(rawJson, needle);
+    if(kPos < 0) return fallback;
+    int colonPos = StringFind(rawJson, ":", kPos + StringLen(needle));
+    if(colonPos < 0) return fallback;
+    string tail = StringSubstr(rawJson, colonPos + 1, 24);
+    StringTrimLeft(tail);
+    int parsed = (int)StringToInteger(tail);
+    return parsed > 0 ? parsed : fallback;
+}
+
+//+------------------------------------------------------------------+
+//| Non-blocking command processor executed AFTER safety watchdog     |
+//+------------------------------------------------------------------+
+void ProcessEACommandsNonBlocking()
+{
+    if(!FileIsExist(EA_COMMAND_FILE, FILE_COMMON))
+        return;
+
+    int handle = FileOpen(EA_COMMAND_FILE, FILE_READ | FILE_TXT | FILE_COMMON | FILE_ANSI | FILE_SHARE_READ);
+    if(handle == INVALID_HANDLE)
+        return;
+
+    string raw = "";
+    while(!FileIsEnding(handle))
+        raw += FileReadString(handle);
+    FileClose(handle);
+    FileDelete(EA_COMMAND_FILE, FILE_COMMON);  // Consume atomically so command never replays
+
+    string cmd = ExtractJsonStringValue(raw, "command");
+    if(cmd == "CAPTURE_SCREENSHOT")
+    {
+        string sym = ExtractJsonStringValue(raw, "symbol");
+        if(StringLen(sym) == 0) sym = _Symbol;
+        int width = ExtractJsonIntValue(raw, "width", 1280);
+        int height = ExtractJsonIntValue(raw, "height", 720);
+        string outPath = ExtractJsonStringValue(raw, "filepath");
+        if(StringLen(outPath) == 0)
+            outPath = "ea_screenshot_" + sym + ".png";
+
+        long targetCid = -1;
+        long scanCid = ChartFirst();
+        while(scanCid >= 0)
+        {
+            if(ChartSymbol(scanCid) == sym)
+            {
+                targetCid = scanCid;
+                break;
+            }
+            scanCid = ChartNext(scanCid);
+        }
+        if(targetCid < 0)
+            targetCid = ChartOpen(sym, _Period);
+
+        bool ok = (targetCid >= 0) ? ChartScreenShot(targetCid, outPath, width, height, ALIGN_RIGHT) : false;
+        string ackJson = "{\n  \"command\": \"CAPTURE_SCREENSHOT\",\n  \"symbol\": \"" + JsonEscape(sym)
+            + "\",\n  \"success\": " + (ok ? "true" : "false")
+            + ",\n  \"filepath\": \"" + JsonEscape(outPath)
+            + "\",\n  \"timestamp\": " + IntegerToString((long)TimeGMT()) + "\n}";
+        AtomicWriteCommonText(EA_ACK_FILE, ackJson);
+    }
+}
+
+//+------------------------------------------------------------------+
+//| Export all open chart graphical objects + indicators (multi-chart)|
 //+------------------------------------------------------------------+
 void ExportActiveChartObjects()
 {
-    string sym = _Symbol;
-    string fileName = "chart_objects_" + sym + ".json";
+    long cid = ChartFirst();
+    if(cid < 0) cid = 0;
 
-    string json = "{\n";
-    json += "  \"symbol\": \"" + JsonEscape(sym) + "\",\n";
-    json += "  \"timeframe\": \"" + EnumToString((ENUM_TIMEFRAMES)_Period) + "\",\n";
-    json += "  \"timestamp\": " + IntegerToString((long)TimeGMT()) + ",\n";
-    json += "  \"objects\": [\n";
-
-    int total = ObjectsTotal(0, -1, -1);
-    bool first = true;
-    for(int i = 0; i < total; i++)
+    while(cid >= 0)
     {
-        string name = ObjectName(0, i, -1, -1);
-        ENUM_OBJECT type = (ENUM_OBJECT)ObjectGetInteger(0, name, OBJPROP_TYPE);
+        string sym = ChartSymbol(cid);
+        if(StringLen(sym) == 0) sym = _Symbol;
+        ENUM_TIMEFRAMES tf = ChartPeriod(cid);
+        int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+        if(digits <= 0) digits = _Digits;
+        string fileName = "chart_objects_" + sym + ".json";
 
-        if(type == OBJ_HLINE || type == OBJ_TREND || type == OBJ_FIBO || type == OBJ_RECTANGLE)
+        string json = "{\n";
+        json += "  \"symbol\": \"" + JsonEscape(sym) + "\",\n";
+        json += "  \"timeframe\": \"" + EnumToString(tf) + "\",\n";
+        json += "  \"timestamp\": " + IntegerToString((long)TimeGMT()) + ",\n";
+        json += "  \"objects\": [\n";
+
+        int total = ObjectsTotal(cid, -1, -1);
+        bool first = true;
+        for(int i = 0; i < total; i++)
         {
-            if(!first) json += ",\n";
-            first = false;
+            string name = ObjectName(cid, i, -1, -1);
+            ENUM_OBJECT type = (ENUM_OBJECT)ObjectGetInteger(cid, name, OBJPROP_TYPE);
 
-            double p1 = ObjectGetDouble(0, name, OBJPROP_PRICE, 0);
-            double p2 = ObjectGetDouble(0, name, OBJPROP_PRICE, 1);
-            datetime t1 = (datetime)ObjectGetInteger(0, name, OBJPROP_TIME, 0);
-            datetime t2 = (datetime)ObjectGetInteger(0, name, OBJPROP_TIME, 1);
-            color clr = (color)ObjectGetInteger(0, name, OBJPROP_COLOR);
+            if(type == OBJ_HLINE || type == OBJ_TREND || type == OBJ_FIBO || type == OBJ_RECTANGLE ||
+               type == OBJ_CHANNEL || type == OBJ_VLINE || type == OBJ_TEXT || type == OBJ_LABEL)
+            {
+                if(!first) json += ",\n";
+                first = false;
 
-            json += "    {\n";
-            json += "      \"name\": \"" + JsonEscape(name) + "\",\n";
-            json += "      \"type\": \"" + EnumToString(type) + "\",\n";
-            json += "      \"price1\": " + DoubleToString(p1, _Digits) + ",\n";
-            json += "      \"price2\": " + DoubleToString(p2, _Digits) + ",\n";
-            json += "      \"time1\": " + IntegerToString((long)t1) + ",\n";
-            json += "      \"time2\": " + IntegerToString((long)t2) + ",\n";
-            json += "      \"color\": \"" + ColorToString(clr, true) + "\"\n";
-            json += "    }";
+                double p1 = ObjectGetDouble(cid, name, OBJPROP_PRICE, 0);
+                double p2 = ObjectGetDouble(cid, name, OBJPROP_PRICE, 1);
+                datetime t1 = (datetime)ObjectGetInteger(cid, name, OBJPROP_TIME, 0);
+                datetime t2 = (datetime)ObjectGetInteger(cid, name, OBJPROP_TIME, 1);
+                color clr = (color)ObjectGetInteger(cid, name, OBJPROP_COLOR);
+
+                json += "    {\n";
+                json += "      \"name\": \"" + JsonEscape(name) + "\",\n";
+                json += "      \"type\": \"" + EnumToString(type) + "\",\n";
+                json += "      \"price1\": " + DoubleToString(p1, digits) + ",\n";
+                json += "      \"price2\": " + DoubleToString(p2, digits) + ",\n";
+                json += "      \"time1\": " + IntegerToString((long)t1) + ",\n";
+                json += "      \"time2\": " + IntegerToString((long)t2) + ",\n";
+                json += "      \"color\": \"" + ColorToString(clr, true) + "\"\n";
+                json += "    }";
+            }
         }
-    }
-    json += "\n  ]\n}";
+        json += "\n  ],\n";
+        json += "  \"indicators\": [\n";
 
-    AtomicWriteCommonText(fileName, json);
+        bool firstInd = true;
+        int winTotal = (int)ChartGetInteger(cid, CHART_WINDOWS_TOTAL);
+        if(winTotal < 1) winTotal = 1;
+        for(int w = 0; w < winTotal; w++)
+        {
+            int indCount = ChartIndicatorsTotal(cid, w);
+            for(int k = 0; k < indCount; k++)
+            {
+                string indName = ChartIndicatorName(cid, w, k);
+                if(!firstInd) json += ",\n";
+                firstInd = false;
+                json += "    {\"window\": " + IntegerToString(w) + ", \"name\": \"" + JsonEscape(indName) + "\"}";
+            }
+        }
+        json += "\n  ]\n}";
+
+        AtomicWriteCommonText(fileName, json);
+        if(cid == 0 && ChartFirst() < 0) break;
+        cid = ChartNext(cid);
+    }
 }

@@ -18,11 +18,13 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("TradingAgent.Execution.SelfHealing")
 
 _AMBIGUOUS_RETCODES = frozenset({-1, 10011, 10012, 10031})
-_AMBIGUOUS_TOKENS = ("timeout", "timed out", "disconnect", "connection", "network")
+_AMBIGUOUS_TOKENS = ("timeout", "timed out", "disconnect", "connection", "network", "ambiguous")
 
 
-def _is_ambiguous_failure(retcode: Any, err_msg: str) -> bool:
+def _is_ambiguous_failure(retcode: Any, err_msg: str, status: str = "") -> bool:
     """Return True when broker outcome may have executed remotely despite error."""
+    if str(status or "").strip().upper().startswith("AMBIGUOUS_"):
+        return True
     lowered = err_msg.lower()
     if any(tok in lowered for tok in _AMBIGUOUS_TOKENS):
         return True
@@ -197,7 +199,8 @@ class MT5SelfHealingExecutor:
                 reconcile_failed = True
                 logger.error("[ExecutionReconcile] Broker orders reconciliation failed for %s: %s", symbol, ord_err)
 
-        if reconcile_failed or _is_ambiguous_failure(retcode, err_msg):
+        status_str = str(mt5_result.get("status", "") or "")
+        if reconcile_failed or _is_ambiguous_failure(retcode, err_msg, status=status_str):
             reason = f"Ambiguous broker failure for {symbol} (retcode={retcode}, error={err_msg})"
             if self.effect_gate is not None and hasattr(self.effect_gate, "require_reconciliation"):
                 self.effect_gate.require_reconciliation(reason)
