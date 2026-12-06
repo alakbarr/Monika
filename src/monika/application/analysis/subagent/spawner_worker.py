@@ -157,8 +157,15 @@ class SubagentWorker:
                 or any(p in low_prov for p in ("ollama", "groq", "vllm", "local", "deepseek"))
                 or "deepseek" in low_mod
             )
-            raw_sys_for_slot = PromptCompiler.ensure_verification_self_check(
+            raw_sys_with_skills = PromptCompiler.append_bound_skills_tier2(
                 raw_sys,
+                task_role=canonical_role or self.spec.task_role,
+                domain_profile=resolved_domain,
+                max_skills=3 if slot_tier == PromptCapacityTier.COMPACT else 6,
+                max_total_chars=4000 if slot_tier == PromptCapacityTier.COMPACT else 12000,
+            )
+            raw_sys_for_slot = PromptCompiler.ensure_verification_self_check(
+                raw_sys_with_skills,
                 task_role=canonical_role,
                 domain_profile=resolved_domain,
                 settings=self.settings,

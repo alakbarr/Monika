@@ -74,7 +74,7 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
         "get_mt5_chart_objects",
         "plot_price_chart",
     ),
-    "skill_lifecycle": ("skills_list", "skill_view", "create_skill", "skill_manage"),
+    "skill_lifecycle": ("skills_list", "skill_view", "create_skill", "skill_manage", "bind_skill_to_agents"),
     "ui_config_control": (
         "update_config_parameter",
         "switch_agent_model",
@@ -297,7 +297,7 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
             ]
         )
     if re.search(r"\b(skill|elliott\s+wave|sambungkan\s+skill|buat\s+skill)\b", q_clean, re.I):
-        anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage"])
+        anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage", "bind_skill_to_agents"])
     if re.search(r"\b(screenshot\s+chart|drawing|indikator\s+di\s+chart|review\s+chart|chart_vision)\b", q_clean, re.I):
         anchors.extend(["ui_bridge", "chart_vision_analyze", "capture_mt5_chart_screenshot", "get_mt5_chart_objects"])
     if ChatToolPolicy.QUOTE_PRICE_PATTERNS.search(q_clean):

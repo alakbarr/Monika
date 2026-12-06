@@ -193,6 +193,7 @@ class DynamicSubagentPool:
         tool_executor: Optional[Any] = None,
         *,
         domain_profile: str = "trading",
+        research_profile: str = "macro",
     ) -> List[SubagentSpec]:
         """
         Dynamically analyzes user research query and decomposes it into a tailored roster
@@ -227,4 +228,5 @@ class DynamicSubagentPool:
             tools_by_name=tools_by_name,
             tool_executor=tool_executor,
             is_agentic=is_agentic,
+            research_profile=research_profile,
         )

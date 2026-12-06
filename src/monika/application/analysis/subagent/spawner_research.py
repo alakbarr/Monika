@@ -17,10 +17,116 @@ def build_trading_research_specs(
     tools_by_name: Dict[str, Dict[str, Any]],
     tool_executor: Optional[Any],
     is_agentic: bool,
+    research_profile: str = "macro",
 ) -> List[SubagentSpec]:
-    """Decompose a trading research query into specialist SubagentSpecs."""
+    """Decompose a trading/knowledge/quant research query into profile-tailored SubagentSpecs."""
     self = pool
     CacheBreakpointManager = get_cache_breakpoint_manager()
+    norm_profile = (research_profile or "macro").strip().lower()
+
+    if norm_profile in {"knowledge_skill", "quant_build"}:
+        # Non-macro profiles stay agile and unburdened by heavy macro trading anchor boilerplate unless provided.
+        prefix = f"{base_system_prompt}\n\n" if base_system_prompt and base_system_prompt.strip() else ""
+
+        def _pick_tools(names: Set[str]) -> List[Dict[str, Any]]:
+            return [tools_by_name[n] for n in names if n in tools_by_name]
+
+        if norm_profile == "knowledge_skill":
+            lit_tools = _pick_tools(
+                {"search_academic", "web_search", "read_url", "skills_list", "skill_view", "search_historical_memories"}
+            )
+            arch_tools = _pick_tools(
+                {"search_academic", "web_search", "read_url", "skills_list", "skill_view", "evaluate_custom_indicator"}
+            )
+            return [
+                SubagentSpec(
+                    worker_id="worker_literature",
+                    role="Literature & Web Knowledge Researcher",
+                    task_role="deep_research",
+                    domain_profile="research",
+                    allow_broker_write=False,
+                    system_prompt=(
+                        f"{prefix}[SPECIALIST ROLE]: You are the Primary Literature & Evergreen Web Researcher. "
+                        "Use `web_search(topic='general', time_range='any')`, `search_academic`, and paginated `read_url` (PDFs) "
+                        "to extract rigorous formal definitions, mathematical rules, edge conditions, and failure modes."
+                    ),
+                    query=(
+                        f"Research authoritative primary sources, scholarly papers, and evergreen documentation for: {query}\n"
+                        "Deliver verified rules, equations, prerequisites, and exact citations."
+                    ),
+                    tools=lit_tools,
+                    timeout_seconds=self.default_timeout,
+                    max_turns=18,
+                    tool_executor=tool_executor,
+                ),
+                SubagentSpec(
+                    worker_id="worker_skill_architect",
+                    role="Playbook & Skill Synthesis Auditor",
+                    task_role="deep_research",
+                    domain_profile="trading",
+                    allow_broker_write=False,
+                    system_prompt=(
+                        f"{prefix}[SPECIALIST ROLE]: You are the Trading Playbook & Skill Synthesis Auditor. "
+                        "Inspect existing skills via `skills_list`/`skill_view`, avoid duplicating existing playbooks, "
+                        "and structure deterministic entry, invalidation, risk, and regime rules ready for skill creation & binding."
+                    ),
+                    query=(
+                        f"Audit existing institutional skills and structure an actionable, fail-closed playbook blueprint for: {query}"
+                    ),
+                    tools=arch_tools,
+                    timeout_seconds=self.default_timeout,
+                    max_turns=16,
+                    tool_executor=tool_executor,
+                ),
+            ]
+
+        quant_lit_tools = _pick_tools(
+            {"search_academic", "web_search", "read_url", "skills_list", "skill_view", "get_price_history"}
+        )
+        quant_eng_tools = _pick_tools(
+            {
+                "run_strategy_backtest",
+                "run_walk_forward_analysis",
+                "evaluate_custom_indicator",
+                "get_technical_indicators",
+                "get_price_history",
+                "execute_analysis_code",
+            }
+        )
+        return [
+            SubagentSpec(
+                worker_id="worker_quant_theory",
+                role="Quantitative Literature & Hypothesis Specialist",
+                task_role="deep_research",
+                domain_profile="trading",
+                allow_broker_write=False,
+                system_prompt=(
+                    f"{prefix}[SPECIALIST ROLE]: You are the Quantitative Literature & Hypothesis Specialist. "
+                    "Design leak-free, point-in-time mathematical signals, turnover/slippage assumptions, and falsifiable hypotheses."
+                ),
+                query=f"Formulate formal quantitative hypotheses, formulas, and statistical validation criteria for: {query}",
+                tools=quant_lit_tools,
+                timeout_seconds=self.default_timeout,
+                max_turns=16,
+                tool_executor=tool_executor,
+            ),
+            SubagentSpec(
+                worker_id="worker_quant_backtest",
+                role="Empirical Backtest & Risk Verification Engineer",
+                task_role="deep_research",
+                domain_profile="trading",
+                allow_broker_write=False,
+                system_prompt=(
+                    f"{prefix}[SPECIALIST ROLE]: You are the Empirical Backtest & Risk Verification Engineer. "
+                    "Validate signals out-of-sample (walk-forward, transaction costs, max drawdown, Sharpe/Sortino) with zero look-ahead bias."
+                ),
+                query=f"Evaluate backtest/walk-forward evidence, edge stability, and failure regimes for: {query}",
+                tools=quant_eng_tools,
+                timeout_seconds=self.default_timeout,
+                max_turns=18,
+                tool_executor=tool_executor,
+            ),
+        ]
 
     # Ensure deep_research base_system_prompt includes CANONICAL_TIER0_ANCHOR to guarantee >4096 tokens
     anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR

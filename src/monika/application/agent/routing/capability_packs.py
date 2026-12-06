@@ -538,6 +538,7 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "skill_view",
             "skill_manage",
             "create_skill",
+            "bind_skill_to_agents",
             "delegate_task",
             "delegate_specialist_analysis",
             "search_files",

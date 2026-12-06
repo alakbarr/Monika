@@ -17,6 +17,69 @@ from monika.application.analysis.tools.tools_definitions import (
 )
 
 
+def resolve_research_profile(message: Any, domain_profile: str = "trading") -> str:
+    """
+    Resolve dynamic deep research profile from user query and domain.
+
+    Returns one of:
+      - ``"macro"``: live macro/catalyst/instrument directional & event probability research
+      - ``"knowledge_skill"``: evergreen knowledge synthesis & persistent skill creation/binding
+      - ``"quant_build"``: strategy prototyping, backtesting, walk-forward & quant validation
+      - ``"general"``: non-trading software/architecture/ops deep research
+    """
+    norm_domain = (domain_profile or "trading").strip().lower()
+    if norm_domain != "trading":
+        return "general"
+
+    q_lower = str(message or "").lower()
+    quant_hits = sum(
+        1
+        for tok in (
+            "backtest",
+            "walk-forward",
+            "walk forward",
+            "monte carlo",
+            "mql5",
+            "expert advisor",
+            "buat strategi",
+            "build strategy",
+            "quant strategy",
+            "algoritma trading",
+            "custom indicator",
+            "indikator python",
+        )
+        if tok in q_lower
+    )
+    knowledge_hits = sum(
+        1
+        for tok in (
+            "buatkan skill",
+            "buat skill",
+            "jadikan skill",
+            "bind skill",
+            "create_skill",
+            "bind_skill",
+            "wyckoff",
+            "elliott wave",
+            "kelly criterion",
+            "arxiv",
+            "openalex",
+            "jurnal",
+            "paper",
+            "literatur",
+            "metodologi",
+            "pelajari teori",
+            "teori ",
+        )
+        if tok in q_lower
+    )
+    if quant_hits > 0:
+        return "quant_build"
+    if knowledge_hits > 0:
+        return "knowledge_skill"
+    return "macro"
+
+
 async def run_tier_deep_research(
     agent: Any,
     system_prompt: Any,
@@ -32,14 +95,16 @@ async def run_tier_deep_research(
 ) -> dict:
     """
     SOTA 2026 Coordinator-Worker Dynamic Deep Research:
-    1. Decomposes query dynamically into domain-specific specialist subagents via DynamicSubagentPool.
-    2. Spawns specialist workers concurrently with isolated context sandboxes & execution timeouts.
-    3. Synthesizes all specialist intelligence reports into an authoritative Executive Brief.
+    1. Classifies research intent into dynamic profile (macro / knowledge_skill / quant_build / general).
+    2. Spawns profile-tailored specialist workers concurrently via DynamicSubagentPool.
+    3. Synthesizes all specialist findings into a grounded brief (and skills/blueprints when requested).
     """
     from monika.application.analysis.subagent_spawner import DynamicSubagentPool
 
-    is_trading_research = (domain_profile or "trading").strip().lower() == "trading"
-    if is_trading_research:
+    research_profile = resolve_research_profile(message, domain_profile=domain_profile)
+    is_trading_research = research_profile != "general"
+    is_macro_profile = research_profile == "macro"
+    if is_macro_profile:
         system_prompt = agent._inject_macro_playbooks(system_prompt, user_query=message)
 
     all_mapped = {t.get("name"): t for t in OPERATOR_INTERACTIVE_TOOLS if t.get("name")}
@@ -105,13 +170,16 @@ async def run_tier_deep_research(
         else (system_prompt[0] if isinstance(system_prompt, tuple) else system_prompt)
     )
 
-    specs = pool.decompose_research_query(
-        query=message,
-        base_system_prompt=prompt_for_subagents,
-        available_tools=all_tools,
-        tool_executor=tool_executor,
-        domain_profile=domain_profile,
-    )
+    decompose_kwargs: dict[str, Any] = {
+        "query": message,
+        "base_system_prompt": prompt_for_subagents,
+        "available_tools": all_tools,
+        "tool_executor": tool_executor,
+        "domain_profile": domain_profile,
+    }
+    if research_profile in ("knowledge_skill", "quant_build"):
+        decompose_kwargs["research_profile"] = research_profile
+    specs = pool.decompose_research_query(**decompose_kwargs)
 
     roles_list = ", ".join(s.role for s in specs)
     logger.info(f"[DeepResearch] DynamicSubagentPool spawned {len(specs)} specialists: {roles_list}")
@@ -171,7 +239,7 @@ async def run_tier_deep_research(
     )
 
     synth_prefix = f"{prompt_for_subagents}\n\n" if str(prompt_for_subagents or "").strip() else ""
-    if is_trading_research:
+    if research_profile == "macro":
         synthesizer_sys = (
             f"{synth_prefix}"
             "[SYNTHESIZER ROLE]: You are the Chief Market Strategist & Synthesizer Agent. "
@@ -193,6 +261,28 @@ async def run_tier_deep_research(
             "do NOT invent or force a technical trading plan with entry/SL/TP levels in this chat response. Focus 100% on the rigorous analytical "
             "and probabilistic reasoning requested. The system will automatically persist your synthesized intelligence in the background to "
             "user_market_intel so that downstream Stage 1 (Macro) and Stage 2 (Per-Asset Trading Plan) cycles in LangGraph can utilize it."
+        )
+    elif research_profile == "knowledge_skill":
+        synthesizer_sys = (
+            f"{synth_prefix}"
+            "[SYNTHESIZER ROLE]: You are the Knowledge & Skill Synthesis Architect. "
+            f"{len(results)} specialist researchers have investigated the user's methodology/literature request. "
+            "Synthesize the findings matching the user's language into:\n"
+            "1. Core Principles, Mathematical / Structural Definitions & Prerequisites\n"
+            "2. Deterministic Decision Rules, Entry/Invalidation Filters & Failure Modes\n"
+            "3. Authoritative Citations (arXiv, OpenAlex, Semantic Scholar, Evergreen Web/PDF)\n"
+            "4. Skill Creation & Role Binding Execution (when requested, synthesize via `create_skill` and wire to target roles via `bind_skill_to_agents`)."
+        )
+    elif research_profile == "quant_build":
+        synthesizer_sys = (
+            f"{synth_prefix}"
+            "[SYNTHESIZER ROLE]: You are the Principal Quantitative Strategist & Systems Architect. "
+            f"{len(results)} quantitative specialists investigated the strategy/indicator/backtest request. "
+            "Synthesize matching the user's language around:\n"
+            "1. Mathematical Hypothesis & Edge Thesis\n"
+            "2. Leak-Free Signal Specification & Position Sizing / Risk-of-Ruin Limits\n"
+            "3. Empirical Backtest & Walk-Forward Out-of-Sample Summary (Sharpe, Sortino, Max DD, Turnover)\n"
+            "4. Implementation Blueprint / Next Validation Steps (with `create_skill` / `bind_skill_to_agents` when playbook persistence is desired)."
         )
     else:
         synthesizer_sys = (
@@ -216,7 +306,7 @@ async def run_tier_deep_research(
         )
 
     synth_client = agent._client_research or agent._client_deep
-    if is_trading_research:
+    if research_profile == "macro":
         synth_tools = [
             t
             for t in (
@@ -227,6 +317,42 @@ async def run_tier_deep_research(
                 all_mapped.get("get_open_positions"),
             )
             if t is not None
+        ]
+    elif research_profile == "knowledge_skill":
+        synth_tools = [
+            all_mapped[n]
+            for n in (
+                "web_search",
+                "read_url",
+                "search_academic",
+                "skills_list",
+                "skill_view",
+                "create_skill",
+                "bind_skill_to_agents",
+                "retrieve_spilled_context",
+                "search_historical_memories",
+            )
+            if n in all_mapped
+        ]
+    elif research_profile == "quant_build":
+        synth_tools = [
+            all_mapped[n]
+            for n in (
+                "search_academic",
+                "web_search",
+                "read_url",
+                "run_strategy_backtest",
+                "run_walk_forward_analysis",
+                "evaluate_custom_indicator",
+                "execute_analysis_code",
+                "save_script",
+                "skills_list",
+                "skill_view",
+                "create_skill",
+                "bind_skill_to_agents",
+                "retrieve_spilled_context",
+            )
+            if n in all_mapped
         ]
     else:
         synth_tools = [
@@ -257,7 +383,7 @@ async def run_tier_deep_research(
     total_out += synth_response.get("output_tokens", 0)
     total_tools += synth_response.get("tool_calls_made", 0)
 
-    if is_trading_research and agent._is_macro_event_query(message):
+    if is_macro_profile and agent._is_macro_event_query(message):
         try:
             clean_title = message.strip().replace("\n", " ")[:120]
             reply_raw = synth_response.get("reply", "")
@@ -279,7 +405,7 @@ async def run_tier_deep_research(
     reply_final = (synth_response.get("reply") or "").strip() or (
         "\n\n".join(sections).strip() if sections else "Riset selesai namun sintesis tidak menghasilkan output."
     )
-    if is_trading_research and agent._is_macro_event_query(message):
+    if is_macro_profile and agent._is_macro_event_query(message):
         reply_final += (
             "\n\n[INFO] _Hasil riset telah disimpan otomatis ke memori sistem (user_market_intel) "
             "sebagai bahan pertimbangan siklus Analisis Makro (Stage 1) dan Pembuatan Trading Plan (Stage 2) berikutnya._"

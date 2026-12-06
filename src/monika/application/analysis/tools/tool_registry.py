@@ -156,8 +156,8 @@ class ProgressiveToolRegistry:
             "run_trade_counterfactual",
             "run_monte_carlo_simulation",
         ],
-        "KNOWLEDGE": ["skills_list", "skill_view", "create_skill", "get_market_chronicle"],
-        "MEMORY": ["skills_list", "skill_view", "create_skill", "get_market_chronicle"],
+        "KNOWLEDGE": ["skills_list", "skill_view", "create_skill", "bind_skill_to_agents", "get_market_chronicle"],
+        "MEMORY": ["skills_list", "skill_view", "create_skill", "bind_skill_to_agents", "get_market_chronicle"],
         "CORE": [
             "search_tools",
             "tool_search",

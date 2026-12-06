@@ -3823,6 +3823,7 @@ Monika/
 │   │   │   │   ├── test_macro_council_infra.py
 │   │   │   │   ├── test_macro_fail_closed.py
 │   │   │   │   ├── test_news_ingestion_upgrade.py
+│   │   │   │   ├── test_p3a_research_reliability.py
 │   │   │   │   ├── test_prediction_market.py
 │   │   │   │   ├── test_rss_base.py
 │   │   │   │   ├── test_rss_bloomberg.py
@@ -4383,4 +4384,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3900
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3901

@@ -198,6 +198,7 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "process_manage",
         "save_script",
         "create_skill",
+        "bind_skill_to_agents",
         "backup_database",
         "manage_cron",
         "schedule_cron_job",
@@ -235,6 +236,7 @@ def classify_extended_hitl_tool(
     if clean in (
         "save_script",
         "create_skill",
+        "bind_skill_to_agents",
         "backup_database",
         "restart_mt5_service",
         "update_config_parameter",

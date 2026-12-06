@@ -567,7 +567,14 @@ class ChatToolDispatcher:
             return r._finalize_selected(selected, intent_domain="trading")
 
         if r.SKILL_PATTERNS.search(q_clean):
-            skill_tool_names = ["skill_view", "skills_list", "create_skill", "skill_manage", "propose_action"]
+            skill_tool_names = [
+                "skill_view",
+                "skills_list",
+                "create_skill",
+                "skill_manage",
+                "bind_skill_to_agents",
+                "propose_action",
+            ]
             for t_name in r.tool_map:
                 if "skill" in t_name.lower() and t_name not in skill_tool_names:
                     skill_tool_names.append(t_name)

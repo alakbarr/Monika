@@ -90,6 +90,7 @@ class SkillWorkspaceService:
     ) -> int:
         rows = await _binding_store().list_all_skill_bindings(tx_opener=session_factory)
         get_skill_consumer_cache().hydrate(rows)
+        get_skill_consumer_cache().persist_runtime_bindings()
         return len(rows)
 
     @classmethod
@@ -284,6 +285,7 @@ class SkillWorkspaceService:
             raise SkillWorkspaceError(msg, status_code=400)
         await _binding_store().delete_skill_bindings(skill_slug=clean_slug, tx_opener=session_factory)
         get_skill_consumer_cache().remove_skill(clean_slug)
+        get_skill_consumer_cache().persist_runtime_bindings()
         invalidate_cache()
         return {"status": "ok", "skill_name": clean_slug, "success": True, "message": msg}
 
@@ -317,6 +319,7 @@ class SkillWorkspaceService:
         )
         bound = sorted(str(r["agent_role"]) for r in rows if r.get("enabled", True))
         get_skill_consumer_cache().set_consumers(clean_slug, bound)
+        get_skill_consumer_cache().persist_runtime_bindings()
         return {
             "status": "ok",
             "slug": clean_slug,

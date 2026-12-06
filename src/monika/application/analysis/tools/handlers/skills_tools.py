@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import register_tool
-from monika.application.skills.loader import _SKILLS_DIR, get_skill_metadata, list_skills, load_skill
+from monika.application.analysis.tools.registry import filter_supported_kwargs, register_tool
+from monika.application.skills.loader import _SKILLS_DIR, get_skill_metadata, invalidate_cache, list_skills, load_skill
 from monika.application.skills.unified_runtime import get_skills_runtime
 from monika.application.skills.usage_tracker import SkillUsageTracker
+from monika.core.paths import get_runtime_skills_dir
 
 logger = logging.getLogger("TradingAgent.Tools.Skills")
 
@@ -182,13 +183,18 @@ async def handle_create_skill(args: Dict[str, Any], **kwargs) -> Dict[str, Any]:
     if problem_or_mistake and solution_procedure:
         from monika.application.skills.skill_manager import SkillManager
 
-        manager = SkillManager(skills_hub=get_skills_runtime().hub)
+        mgr_kwargs = filter_supported_kwargs(
+            SkillManager,
+            {"skills_hub": get_skills_runtime().hub, "base_dir": get_runtime_skills_dir()},
+        )
+        manager = SkillManager(**mgr_kwargs)
         success, message = manager.create_crystallized_skill(
             skill_name=skill_name,
             description=description or skill_name,
             problem_or_mistake=problem_or_mistake,
             solution_procedure=solution_procedure,
         )
+        invalidate_cache()
         return {
             "status": "success" if success else "error",
             "message": message,
@@ -199,23 +205,44 @@ async def handle_create_skill(args: Dict[str, Any], **kwargs) -> Dict[str, Any]:
     if not content:
         return {"status": "error", "message": "Missing 'content' parameter."}
 
-    # Ensure valid frontmatter
+    # Ensure valid frontmatter matching SkillsGuard metadata schema
     if not content.startswith("---"):
+        desc_safe = (description or skill_name).replace('"', "'")[:80]
         frontmatter = (
-            f"---\nname: {skill_name}\ndescription: {description or skill_name}\ncategory: {category}\n---\n\n"
+            f"---\n"
+            f"name: {skill_name}\n"
+            f'description: "{desc_safe}"\n'
+            f"version: 1.0.0\n"
+            f"category: {category}\n"
+            f"symbol: {str(args.get('symbol') or 'ALL').strip()}\n"
+            f"regime: {str(args.get('regime') or 'ANY').strip()}\n"
+            f"timeframe: {str(args.get('timeframe') or 'ANY').strip()}\n"
+            f"min_rr: {args.get('min_rr', 1.5)}\n"
+            f"---\n\n"
         )
         content = frontmatter + content
 
     try:
         from monika.application.skills.skill_manager import SkillManager
 
-        manager = SkillManager(skills_hub=get_skills_runtime().hub)
-        success, message = manager.create_skill(
-            name=skill_name,
-            content=content,
-            category=category,
+        runtime_dir = get_runtime_skills_dir()
+        mgr_kwargs = filter_supported_kwargs(
+            SkillManager,
+            {"skills_hub": get_skills_runtime().hub, "base_dir": runtime_dir},
         )
+        manager = SkillManager(**mgr_kwargs)
+        create_kwargs = filter_supported_kwargs(
+            manager.create_skill,
+            {
+                "name": skill_name,
+                "content": content,
+                "category": category,
+                "target_base": runtime_dir,
+            },
+        )
+        success, message = manager.create_skill(**create_kwargs)
         if success:
+            invalidate_cache()
             return {
                 "status": "success",
                 "message": message,
@@ -244,3 +271,114 @@ class CreateSkillHandler(ToolHandler):
         self, args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
     ) -> Any:
         return await handle_create_skill(args, session=session, executor=executor, **kwargs)
+
+
+def _normalize_roles_input(raw_roles: Any) -> tuple[list[str], list[str]]:
+    from monika.domain.agents.hierarchy import normalize_agent_id
+
+    if isinstance(raw_roles, str):
+        candidates = [r.strip() for r in raw_roles.split(",") if r.strip()]
+    elif isinstance(raw_roles, (list, tuple, set)):
+        candidates = [str(r).strip() for r in raw_roles if str(r).strip()]
+    else:
+        candidates = []
+
+    valid: list[str] = []
+    invalid: list[str] = []
+    for cand in candidates:
+        norm = normalize_agent_id(cand)
+        if norm is None:
+            invalid.append(cand)
+        elif norm not in valid:
+            valid.append(norm)
+    return valid, invalid
+
+
+def _skill_exists(skill_name: str) -> bool:
+    runtime = get_skills_runtime()
+    if runtime.hub.get_skill(skill_name) is not None:
+        return True
+    try:
+        load_skill(skill_name)
+        return True
+    except Exception:
+        return False
+
+
+async def handle_bind_skill_to_agents(args: Dict[str, Any], **kwargs) -> Dict[str, Any]:
+    """Bind a skill slug explicitly to target agent roles for automatic Tier-2 prompt injection."""
+    from monika.application.skills.consumer_cache import get_skill_consumer_cache
+
+    raw_skill = str(args.get("skill_name") or args.get("slug") or "").strip().removesuffix(".md")
+    if not raw_skill:
+        return {"status": "error", "message": "Missing required parameter 'skill_name'."}
+
+    clean_slug = raw_skill.lower().replace(" ", "_")
+    if not _skill_exists(clean_slug):
+        return {
+            "status": "error",
+            "message": f"Skill '{raw_skill}' not found. Create or verify it before binding.",
+            "available_skills": list_skills(),
+        }
+
+    mode = str(args.get("mode") or "add").strip().lower()
+    if mode not in ("add", "replace", "remove"):
+        return {"status": "error", "message": f"Invalid mode '{mode}'. Expected 'add', 'replace', or 'remove'."}
+
+    roles, invalid_roles = _normalize_roles_input(args.get("agent_roles"))
+    if invalid_roles:
+        return {"status": "error", "message": f"Unknown agent role(s): {', '.join(invalid_roles)}"}
+    if not roles and mode != "replace":
+        return {"status": "error", "message": "Missing non-empty 'agent_roles' parameter."}
+
+    cache = get_skill_consumer_cache()
+    canonical_slug = cache._norm_slug(clean_slug)
+    existing_roles = cache.get_consumers(canonical_slug)
+    if mode == "add":
+        target_roles = sorted(set(existing_roles) | set(roles))
+    elif mode == "remove":
+        target_roles = sorted(r for r in existing_roles if r not in set(roles))
+    else:
+        target_roles = sorted(roles)
+
+    db_persisted = False
+    try:
+        from monika.application.services.skill_workspace_service import SkillWorkspaceService
+
+        db_res = await SkillWorkspaceService.update_consumers(
+            slug=canonical_slug,
+            agent_roles=target_roles,
+            updated_by="agent_tool",
+        )
+        bound_roles = list(db_res.get("consumers") or target_roles)
+        db_persisted = True
+    except Exception as exc:
+        logger.debug(f"[BindSkill] Offline/non-DB binding fallback for {canonical_slug}: {exc}")
+        bound_roles = cache.set_consumers(canonical_slug, target_roles)
+        cache.persist_runtime_bindings()
+
+    return {
+        "status": "success",
+        "skill_name": canonical_slug,
+        "mode": mode,
+        "bound_agents": bound_roles,
+        "db_persisted": db_persisted,
+        "runtime_persisted": True,
+    }
+
+
+@register_tool(
+    "bind_skill_to_agents",
+    aliases=["bind_skill", "assign_skill_to_agents", "assign_skill"],
+    category="KNOWLEDGE",
+    parallel_safe=False,
+)
+class BindSkillToAgentsHandler(ToolHandler):
+    name = "bind_skill_to_agents"
+    category = "KNOWLEDGE"
+    parallel_safe = False
+
+    async def execute(
+        self, args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
+    ) -> Any:
+        return await handle_bind_skill_to_agents(args, session=session, executor=executor, **kwargs)

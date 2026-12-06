@@ -74,6 +74,7 @@ def compile_four_block_prompt(
     max_tokens: Optional[int] = None,
     capacity_tier: Optional[PromptCapacityTier] = None,
     include_skills_index: bool = True,
+    include_bound_skills: bool = True,
     include_workspace_instructions: bool = True,
     workspace_cwd: Optional[Path] = None,
     inject_cache_anchor: Optional[bool] = None,
@@ -190,6 +191,22 @@ def compile_four_block_prompt(
         except Exception:
             included_skills = False
 
+    if include_bound_skills and task_role and task_role.strip():
+        try:
+            from monika.application.skills.unified_runtime import get_skills_runtime
+
+            bound_tier2 = get_skills_runtime().get_bound_skills_tier2_prompt(
+                task_role=task_role,
+                domain_profile=profile,
+                max_skills=3 if resolved_tier == PromptCapacityTier.COMPACT else 6,
+                max_total_chars=4000 if resolved_tier == PromptCapacityTier.COMPACT else 12000,
+            )
+            if bound_tier2 and bound_tier2.strip():
+                block2_parts.append(bound_tier2.strip())
+                included_skills = True
+        except Exception:
+            included_skills = bool(included_skills)
+
     stable_memory, volatile_tail = quarantine_volatile_context(
         dynamic_context=dynamic_context,
         core_memory=core_memory,
@@ -304,6 +321,7 @@ class PromptCompiler:
         max_tokens: Optional[int] = None,
         capacity_tier: Optional[PromptCapacityTier] = None,
         include_skills_index: bool = True,
+        include_bound_skills: bool = True,
         include_workspace_instructions: bool = True,
         workspace_cwd: Optional[Path] = None,
         inject_cache_anchor: Optional[bool] = None,
@@ -326,6 +344,7 @@ class PromptCompiler:
             max_tokens=max_tokens,
             capacity_tier=capacity_tier,
             include_skills_index=include_skills_index,
+            include_bound_skills=include_bound_skills,
             include_workspace_instructions=include_workspace_instructions,
             workspace_cwd=workspace_cwd,
             inject_cache_anchor=inject_cache_anchor,
@@ -391,6 +410,35 @@ class PromptCompiler:
         return f"{stripped_prompt}\n\n{check_block}".strip() if stripped_prompt else check_block
 
     @classmethod
+    def append_bound_skills_tier2(
+        cls,
+        prompt: str,
+        *,
+        task_role: str = "",
+        domain_profile: str = "trading",
+        max_skills: int = 4,
+        max_total_chars: int = 12000,
+    ) -> str:
+        """Append explicitly bound Tier-2 full skill instructions for `task_role` when absent."""
+        if not task_role or "### Bound Specialization Skills (Tier 2" in prompt:
+            return prompt
+        try:
+            from monika.application.skills.unified_runtime import get_skills_runtime
+
+            block = get_skills_runtime().get_bound_skills_tier2_prompt(
+                task_role=task_role,
+                domain_profile=domain_profile,
+                max_skills=max_skills,
+                max_total_chars=max_total_chars,
+            )
+            if not block:
+                return prompt
+            base = prompt.rstrip()
+            return f"{base}\n\n{block}" if base else block
+        except Exception:
+            return prompt
+
+    @classmethod
     def compile_role_system_prompt(
         cls,
         base_prompt: str,
@@ -423,8 +471,15 @@ class PromptCompiler:
         )
         if resolved_tier == PromptCapacityTier.COMPACT or is_free or is_non_anchor:
             stripped = strip_cache_anchor_padding(base_prompt)
-            stripped_with_check = cls.ensure_verification_self_check(
+            stripped_with_skills = cls.append_bound_skills_tier2(
                 stripped,
+                task_role=task_role,
+                domain_profile=domain_profile,
+                max_skills=3,
+                max_total_chars=4000,
+            )
+            stripped_with_check = cls.ensure_verification_self_check(
+                stripped_with_skills,
                 task_role=task_role,
                 domain_profile=domain_profile,
                 settings=safe_settings,
@@ -438,17 +493,29 @@ class PromptCompiler:
             )
 
         if fallback_padded_prompt and not model_name and not provider_name and not safe_settings:
-            return fallback_padded_prompt
+            return cls.append_bound_skills_tier2(
+                fallback_padded_prompt,
+                task_role=task_role,
+                domain_profile=domain_profile,
+            )
 
         if force_anchor_for_capable:
             cbm = get_cache_breakpoint_manager()
             if base_prompt.strip().startswith(cbm.CANONICAL_TIER0_ANCHOR.strip()[:60]):
-                return base_prompt
-            prepared_base = cls.ensure_verification_self_check(
-                base_prompt,
+                return cls.append_bound_skills_tier2(
+                    base_prompt,
+                    task_role=task_role,
+                    domain_profile=domain_profile,
+                )
+            prepared_base = cls.append_bound_skills_tier2(
+                cls.ensure_verification_self_check(
+                    base_prompt,
+                    task_role=task_role,
+                    domain_profile=domain_profile,
+                    settings=safe_settings,
+                ),
                 task_role=task_role,
                 domain_profile=domain_profile,
-                settings=safe_settings,
             )
             resolved_domain = _normalize_domain_profile(domain_profile)
             if resolved_domain != "trading":

@@ -154,6 +154,7 @@ RESEARCH_TOOLSET: Set[str] = {
     "skill_view",
     "create_skill",
     "skill_manage",
+    "bind_skill_to_agents",
     "clarify_with_user",
     "retrieve_spilled_context",
     "search_historical_memories",

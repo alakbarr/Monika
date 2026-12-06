@@ -159,6 +159,61 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
 
         return "\n".join(lines)
 
+    def get_bound_skills_tier2_prompt(
+        self,
+        *,
+        task_role: Optional[str],
+        domain_profile: Optional[str] = None,
+        max_skills: int = 4,
+        max_total_chars: int = 12000,
+    ) -> str:
+        """
+        Tier 2 Progressive Disclosure for explicitly bound role skills.
+
+        Loads full instructions of skills explicitly bound to `task_role` via
+        `SkillConsumerCache` so even toolless specialists receive their playbooks.
+        """
+        if not task_role or not task_role.strip():
+            return ""
+        from monika.application.skills.consumer_cache import get_skill_consumer_cache
+
+        bound_slugs = get_skill_consumer_cache().get_bound_skills_for_role(task_role)
+        if not bound_slugs:
+            return ""
+
+        profile = self._normalize_domain_filter(domain_profile)
+        sections: List[str] = []
+        used_chars = 0
+        eff_limit = max(1, int(max_skills))
+        budget = max(256, int(max_total_chars))
+
+        for slug in bound_slugs:
+            if len(sections) >= eff_limit or used_chars >= budget:
+                break
+            meta = self.hub.get_skill(slug)
+            if meta is not None and profile in _NON_TRADING_PROFILES:
+                cat = str(getattr(meta, "category", "") or "").strip().upper()
+                if cat in _TRADING_ONLY_CATEGORIES:
+                    continue
+            content = self.load_skill_content(slug, strip_frontmatter=True, progressive=False)
+            if not content or not content.strip():
+                continue
+            remaining = budget - used_chars
+            header = f"#### Bound Skill: {slug}\n"
+            body = content.strip()
+            if len(header) + len(body) > remaining:
+                avail = max(0, remaining - len(header) - 24)
+                if avail < 64:
+                    break
+                body = body[:avail].rstrip() + "\n... [Truncated]"
+            block = f"{header}{body}"
+            sections.append(block)
+            used_chars += len(block)
+
+        if not sections:
+            return ""
+        return f"### Bound Specialization Skills (Tier 2 — Active for `{task_role}`):\n" + "\n\n".join(sections)
+
     def match_skills_for_prompt(
         self,
         prompt: str,

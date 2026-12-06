@@ -113,6 +113,7 @@ def get_non_admin_blocked_tools() -> frozenset[str]:
             "manage_cron",
             "skill_manage",
             "create_skill",
+            "bind_skill_to_agents",
             "capture_terminal_screenshot",
         }
     )

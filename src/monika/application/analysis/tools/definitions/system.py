@@ -261,7 +261,7 @@ SKILL_VIEW_TOOL = _tool(
 CREATE_SKILL_TOOL = _tool(
     name="create_skill",
     description=(
-        "Create, author, and register a new persistent trading skill or playbook markdown file in the system. "
+        "Create, author, and register a new persistent trading skill or playbook markdown file in the runtime skills directory. "
         "Use when user asks to create a new skill, save an identified edge/pattern into a playbook, or distill learnings into a reusable skill."
     ),
     properties={
@@ -283,6 +283,33 @@ CREATE_SKILL_TOOL = _tool(
         },
     },
     required=["skill_name", "content"],
+)
+
+
+BIND_SKILL_TO_AGENTS_TOOL = _tool(
+    name="bind_skill_to_agents",
+    description=(
+        "Bind an existing or newly created skill/playbook directly to specific agent roles (e.g. 'specialist_technical', "
+        "'specialist_macro', 'risk_officer', 'deep_research', 'monika') so the full Tier-2 skill instructions are injected "
+        "into those agents' prompts automatically."
+    ),
+    properties={
+        "skill_name": {
+            "type": "string",
+            "description": "Slug/name of the skill to bind (without .md extension).",
+        },
+        "agent_roles": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Target agent roles to bind (e.g. ['specialist_technical', 'deep_research']).",
+        },
+        "mode": {
+            "type": "string",
+            "enum": ["add", "replace", "remove"],
+            "description": "Binding update mode: 'add' (default), 'replace', or 'remove'.",
+        },
+    },
+    required=["skill_name", "agent_roles"],
 )
 
 
@@ -496,6 +523,7 @@ __all__ = [
     "SKILLS_LIST_TOOL",
     "SKILL_VIEW_TOOL",
     "CREATE_SKILL_TOOL",
+    "BIND_SKILL_TO_AGENTS_TOOL",
     "MANAGE_CRON",
     "TRIGGER_LEARNING_CYCLE",
     "RUN_SYSTEM_DOCTOR_CHECK",

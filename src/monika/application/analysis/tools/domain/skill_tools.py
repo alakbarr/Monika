@@ -20,9 +20,11 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from monika.application.analysis.tools.registry import filter_supported_kwargs
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.skills.skills_hub import SkillsHub, get_skills_hub as _runtime_get_skills_hub
 from monika.application.skills.unified_runtime import get_skills_runtime
+from monika.core.paths import get_runtime_skills_dir
 
 logger = logging.getLogger("TradingAgent.Tools.SkillTools")
 
@@ -135,7 +137,12 @@ async def handle_skill_manage(
     """Manage domain skills lifecycle: create, edit, delete, inspect info, or hot-reload."""
     from monika.application.skills.skill_manager import SkillManager
 
-    manager = SkillManager(skills_hub=_SKILLS_HUB)
+    runtime_dir = get_runtime_skills_dir()
+    mgr_kwargs = filter_supported_kwargs(
+        SkillManager,
+        {"skills_hub": _SKILLS_HUB, "base_dir": runtime_dir},
+    )
+    manager = SkillManager(**mgr_kwargs)
 
     action = params.action.strip().lower()
 
@@ -154,13 +161,18 @@ async def handle_skill_manage(
     if action == "create":
         if not params.name or not params.content:
             return "Error: 'name' and 'content' are required for action 'create'."
-        success, msg = manager.create_skill(
-            name=params.name,
-            content=params.content,
-            category=params.category or "general",
-            description=params.description,
-            overwrite=params.force,
+        create_kwargs = filter_supported_kwargs(
+            manager.create_skill,
+            {
+                "name": params.name,
+                "content": params.content,
+                "category": params.category or "general",
+                "description": params.description,
+                "overwrite": params.force,
+                "target_base": runtime_dir,
+            },
         )
+        success, msg = manager.create_skill(**create_kwargs)
         return msg
 
     if action == "edit":
@@ -186,3 +198,36 @@ async def handle_skill_manage(
         return msg
 
     return f"Unsupported action: '{params.action}'. Expected 'create', 'edit', 'delete', 'info', or 'hot_reload'."
+
+
+class BindSkillToAgentsInput(BaseModel):
+    """Input parameters for binding a skill to target agent roles for Tier-2 injection."""
+
+    skill_name: str = Field(..., description="Slug/name of the skill to bind.")
+    agent_roles: list[str] = Field(
+        default_factory=list,
+        description="Target agent roles (e.g. ['specialist_technical', 'deep_research']).",
+    )
+    mode: str = Field("add", description="Update mode: 'add' (default), 'replace', or 'remove'.")
+
+
+@unified_tool_registry.register(
+    name="bind_skill_to_agents",
+    category="KNOWLEDGE",
+    input_model=BindSkillToAgentsInput,
+)
+async def handle_bind_skill_to_agents_tool(
+    params: BindSkillToAgentsInput,
+    context: Optional[Any] = None,
+) -> str:
+    """Bind a skill directly to target agent roles for automatic Tier-2 prompt injection."""
+    from monika.application.analysis.tools.handlers.skills_tools import handle_bind_skill_to_agents
+
+    res = await handle_bind_skill_to_agents(
+        {
+            "skill_name": params.skill_name,
+            "agent_roles": params.agent_roles,
+            "mode": params.mode,
+        }
+    )
+    return json.dumps(res, indent=2)

@@ -6663,6 +6663,7 @@
 #### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
 - **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
 - **Top-Level Functions**:
+  - `resolve_research_profile(message: Any, domain_profile: str) -> str`: Resolve dynamic deep research profile from user query and domain.
   - `async run_tier_deep_research(agent: Any, system_prompt: Any, history: Any, ...) -> dict`: SOTA 2026 Coordinator-Worker Dynamic Deep Research:
 
 #### `action_execution.py` - *Trade action execution, order dispatcher, and database mutation execution.*
@@ -8649,6 +8650,7 @@
     - `resolve_params(symbol: str) -> PromptSSoTParameters`
     - `compile() -> FourBlockCompiledPrompt`
     - `ensure_verification_self_check(prompt: str) -> str` - *Append the calibrated epistemic skepticism & stopping rubric for non-zero-thinking roles.*
+    - `append_bound_skills_tier2(prompt: str) -> str` - *Append explicitly bound Tier-2 full skill instructions for `task_role` when absent.*
     - `compile_role_system_prompt(base_prompt: str) -> str` - *Compile a role system prompt adapted to the runtime client's capacity & caching tier.*
 - **Top-Level Functions**:
   - `compile_four_block_prompt() -> FourBlockCompiledPrompt`: Assemble a deterministic 4-block prompt optimized for both Frontier KV-cache reuse
@@ -9449,7 +9451,7 @@
 #### `spawner_research.py` - *Trading deep-research subagent decomposition helper.*
 - **Path**: [`src/monika/application/analysis/subagent/spawner_research.py`](src/monika/application/analysis/subagent/spawner_research.py)
 - **Top-Level Functions**:
-  - `build_trading_research_specs(pool: Any) -> List[SubagentSpec]`: Decompose a trading research query into specialist SubagentSpecs.
+  - `build_trading_research_specs(pool: Any) -> List[SubagentSpec]`: Decompose a trading/knowledge/quant research query into profile-tailored SubagentSpecs.
 
 #### `spawner_worker.py`
 - **Path**: [`src/monika/application/analysis/subagent/spawner_worker.py`](src/monika/application/analysis/subagent/spawner_worker.py)
@@ -10081,11 +10083,13 @@
   - `class SkillsListInput(BaseModel)`: Input parameters for listing available skills.
   - `class SkillViewInput(BaseModel)`: Input parameters for viewing specific skill instructions.
   - `class SkillManageInput(BaseModel)`: Input parameters for managing skill definitions.
+  - `class BindSkillToAgentsInput(BaseModel)`: Input parameters for binding a skill to target agent roles for Tier-2 injection.
 - **Top-Level Functions**:
   - `get_skills_hub() -> SkillsHub`: Return the active SkillsHub singleton (honors test monkeypatches and runtime resets).
   - `async handle_skills_list(params: SkillsListInput, context: Optional[Any]) -> str`: List available skills with categories and concise descriptions.
   - `async handle_skill_view(params: SkillViewInput, context: Optional[Any]) -> str`: Fetch complete instructions and templates for a specific skill.
   - `async handle_skill_manage(params: SkillManageInput, context: Optional[Any]) -> str`: Manage domain skills lifecycle: create, edit, delete, inspect info, or hot-reload.
+  - `async handle_bind_skill_to_agents_tool(params: BindSkillToAgentsInput, context: Optional[Any]) -> str`: Bind a skill directly to target agent roles for automatic Tier-2 prompt injection.
 
 #### `spill_reader_tool.py` - *File: analysis/tools/domain/spill_reader_tool.py*
 - **Path**: [`src/monika/application/analysis/tools/domain/spill_reader_tool.py`](src/monika/application/analysis/tools/domain/spill_reader_tool.py)
@@ -10686,10 +10690,13 @@
     - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
   - `class CreateSkillHandler(ToolHandler)`
     - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
+  - `class BindSkillToAgentsHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Optional[Any], executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_skills_list(args: Optional[Dict[str, Any]]) -> Dict[str, Any]`: Return an index of all available institutional skills, versions, and usage statistics.
   - `async handle_skill_view(args: Dict[str, Any]) -> Dict[str, Any]`: Retrieve the full content of a specific skill or playbook by name.
   - `async handle_create_skill(args: Dict[str, Any]) -> Dict[str, Any]`: Create and persist a new skill markdown file (or crystallized corrective skill) using SkillManager.
+  - `async handle_bind_skill_to_agents(args: Dict[str, Any]) -> Dict[str, Any]`: Bind a skill slug explicitly to target agent roles for automatic Tier-2 prompt injection.
 
 #### `smc_tools.py` - *Smart Money Concepts (SMC) tool handlers and self-registration.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/smc_tools.py`](src/monika/application/analysis/tools/handlers/smc_tools.py)
@@ -14462,10 +14469,12 @@
 - **Classes**:
   - `class SkillConsumerCache`: In-memory read-through cache mapping skill slugs to bound canonical agent roles.
     - `__init__() -> None`
+    - `persist_runtime_bindings() -> None` - *Persist current role bindings into `.runtime/skills/consumer_bindings.json` atomically.*
     - `hydrate(rows: Iterable[dict[str, object]]) -> None` - *Replace cache contents from persisted `skill_consumer_bindings` rows.*
     - `set_consumers(skill_slug: str, agent_roles: Iterable[str]) -> list[str]`
     - `remove_skill(skill_slug: str) -> None`
     - `get_consumers(skill_slug: str) -> list[str]`
+    - `get_bound_skills_for_role(task_role: Optional[str]) -> list[str]` - *Return sorted skill slugs explicitly bound to `task_role`.*
     - `is_allowed_for_role(skill_slug: str, task_role: Optional[str]) -> bool` - *Return True if `skill_slug` is visible to `task_role`.*
     - `snapshot() -> dict[str, list[str]]`
     - `clear() -> None`
@@ -14573,6 +14582,7 @@
     - `reload() -> int`
     - `get_skill_catalog(domain_profile: Optional[str], category: Optional[str], task_role: Optional[str]) -> List[Dict[str, Any]]` - *Return ordered skill metadata filtered by domain_profile, category, and per-role consumer bindings.*
     - `get_compact_prompt_index(max_skills: Optional[int], domain_profile: Optional[str], category: Optional[str], ...) -> str` - *Tier 1 Progressive Disclosure:*
+    - `get_bound_skills_tier2_prompt() -> str` - *Tier 2 Progressive Disclosure for explicitly bound role skills.*
     - `match_skills_for_prompt(prompt: str, domain_profile: Optional[str]) -> List[str]` - *Scans incoming prompt text for matches against skill names, categories, and tags.*
     - `view_skill_with_usage(skill_name: str, file_path: Optional[str], session_id: str, ...) -> Tuple[bool, str]` - *Load full skill instructions with dedup, usage tracking, and variable substitution.*
     - `load_skill_instructions(skill_name: str, context_vars: Optional[Dict[str, str]], file_path: Optional[str], ...) -> str` - *Tier 2 Progressive Disclosure:*

@@ -133,6 +133,7 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "process_manage",
         "create_skill",
         "skill_manage",
+        "bind_skill_to_agents",
         "backup_database",
         "export_trades_to_excel",
         "generate_docx_report",
@@ -241,6 +242,7 @@ _EXTERNAL_MCP_HARD_DENY_EXACT: FrozenSet[str] = frozenset(
         "search_academic_papers",
         "create_skill",
         "skill_manage",
+        "bind_skill_to_agents",
         "update_config_parameter",
         "switch_agent_model",
         "restart_mt5_service",
@@ -349,7 +351,7 @@ def resolve_tool_capability(
     }:
         return ToolCapability.ADMIN_CONTROL
 
-    if clean in {"create_skill", "skill_manage"}:
+    if clean in {"create_skill", "skill_manage", "bind_skill_to_agents"}:
         return ToolCapability.ADMIN_CONTROL
 
     if clean == "computer_use" or ("screenshot" in clean and not clean.startswith("capture_")):
