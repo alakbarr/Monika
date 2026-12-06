@@ -143,18 +143,18 @@ async def test_academic_search_full_coverage(monkeypatch: pytest.MonkeyPatch) ->
             lambda: SimpleNamespace(get_public_session=lambda: _ret(sess)),
         )
 
-        r_503 = await client.search_papers("volatility")
+        r_503 = await client.search_papers("volatility", sources=("arxiv",))
         assert r_503["status"] == 503 and r_503["success"] is False
 
-        r_big = await client.search_papers("volatility")
+        r_big = await client.search_papers("volatility", sources=("arxiv",))
         assert r_big["success"] is False and "exceeded" in r_big["error"]
 
-        r_ok = await client.search_papers("volatility", max_results=2)
+        r_ok = await client.search_papers("volatility", max_results=2, sources=("arxiv",))
         assert r_ok["success"] is True and r_ok["total_results"] == 2
         assert r_ok["papers"][0]["url"] == "https://arxiv.org/pdf/2401.0001.pdf"
         assert r_ok["papers"][1]["title"] == "Untitled"
 
-        r_to = await client.search_papers("volatility")
+        r_to = await client.search_papers("volatility", sources=("arxiv",))
         assert r_to["error"] == "Search timed out"
 
     assert client._parse_atom_feed("<broken-xml") == []
