@@ -148,7 +148,7 @@ async def test_uploads_endpoint_strips_exif_and_enforces_limits(
     bad_res = client.post(
         "/api/v1/uploads",
         headers={"X-API-Key": "ops_upload_key"},
-        files={"file": ("bad.txt", b"not an image", "text/plain")},
+        files={"file": ("bad.bin", b"not an image or supported document", "application/octet-stream")},
     )
     assert bad_res.status_code == 400
 
