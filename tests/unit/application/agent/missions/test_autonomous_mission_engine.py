@@ -888,13 +888,37 @@ async def test_mission_service_default_executor_and_container_singleton() -> Non
     container = get_container()
     store = InMemoryMissionStore()
     container.register("mission_store_port", store)
+    container.register("settings", {"paper_trading": {"enabled": True}})
     try:
-        svc = get_autonomous_mission_service()
-        m, created = await svc.start_mission("Default noop executor test", auto_launch=True)
-        assert created is True
-        await asyncio.sleep(0.02)
-        final = await svc.get_status(m.mission_id)
-        assert final is not None and final.status == MissionStatus.COMPLETED
+        from unittest.mock import patch
+
+        from monika.infrastructure.providers.base_provider import BaseLLMClient, MockBlock, MockResponse
+
+        class _CompletedLlmClient(BaseLLMClient):
+            def __init__(self) -> None:
+                super().__init__(model="dummy-default-exec", max_tokens=2048)
+
+            async def generate(self, prompt: str, system: str = "", temperature=None, max_tokens=None) -> str:
+                return "ok"
+
+            async def classify_json(
+                self, prompt: str, system_prompt=None, schema=None, temperature=None, max_tokens=None
+            ):
+                return {}
+
+            async def run_tool_agent(self, messages: list, tools: list, system_prompt=None) -> object:
+                return MockResponse(content=[MockBlock("text", '{"summary": "Real LLM OK", "completed": true}')])
+
+        with patch(
+            "monika.application.agent.missions.llm_wave_executor.resolve_task_client_or_fallback",
+            return_value=_CompletedLlmClient(),
+        ):
+            svc = get_autonomous_mission_service()
+            m, created = await svc.start_mission("Default real LLM executor test", auto_launch=True)
+            assert created is True
+            await asyncio.sleep(0.05)
+            final = await svc.get_status(m.mission_id)
+            assert final is not None and final.status == MissionStatus.COMPLETED
 
         # Exercise _prune_finished_tasks when a done task remains in _running_tasks
         async def _done_rec() -> MissionRecord:
