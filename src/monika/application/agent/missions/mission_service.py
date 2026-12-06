@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Sequence
 import uuid
 
-from monika.application.agent.missions.llm_wave_executor import LlmMissionWaveExecutor
 from monika.application.agent.missions.mission_runner import (
     EstopCheckFn,
     MissionRunner,
@@ -45,16 +44,19 @@ class AutonomousMissionService:
     ) -> None:
         self._store = resolve_port("mission_store_port", MissionStorePort, explicit=store)
         self._max_concurrent_missions = max(1, max_concurrent_missions)
-        self._runner = (
-            runner
-            if runner is not None
-            else MissionRunner(
+        if runner is not None:
+            self._runner = runner
+        else:
+            if wave_executor is None:
+                from monika.application.agent.missions.llm_wave_executor import LlmMissionWaveExecutor
+
+                wave_executor = LlmMissionWaveExecutor()
+            self._runner = MissionRunner(
                 store=self._store,
-                wave_executor=wave_executor or LlmMissionWaveExecutor(),
+                wave_executor=wave_executor,
                 is_estop_fn=is_estop_fn or is_estop_active,
                 notify_fn=notify_fn if notify_fn is not None else dispatch_mission_notification,
             )
-        )
         self._running_tasks: dict[str, asyncio.Task[MissionRecord]] = {}
 
     def _prune_finished_tasks(self) -> None:

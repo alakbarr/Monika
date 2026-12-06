@@ -453,6 +453,12 @@ async def test_mission_runner_failed_wave_and_default_service_wiring() -> None:
     with pytest.raises(asyncio.CancelledError):
         await cancel_runner.run_mission(m_cancel.mission_id)
 
+    # Unknown package attribute fails cleanly via lazy __getattr__
+    import monika.application.agent.missions as missions_pkg
+
+    with pytest.raises(AttributeError):
+        getattr(missions_pkg, "does_not_exist_attr")
+
     # AutonomousMissionService defaults to real is_estop_active & LlmMissionWaveExecutor
     clear_autonomous_mission_service()
     container = get_container()

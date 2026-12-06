@@ -1,8 +1,9 @@
-"""Autonomous multi-wave mission engine package."""
+"""Autonomous multi-wave mission engine package (lazy LLM executor import for cold-start safety)."""
 
 from __future__ import annotations
 
-from monika.application.agent.missions.llm_wave_executor import ClientResolverFn, LlmMissionWaveExecutor
+from typing import TYPE_CHECKING, Any
+
 from monika.application.agent.missions.mission_acceptance_verifier import (
     VerificationResult,
     verify_deliverable_mission,
@@ -25,6 +26,18 @@ from monika.application.agent.missions.mission_service import (
     get_autonomous_mission_service,
 )
 from monika.application.agent.missions.omnichannel_notifier import dispatch_mission_notification
+
+if TYPE_CHECKING:
+    from monika.application.agent.missions.llm_wave_executor import ClientResolverFn, LlmMissionWaveExecutor
+
+
+def __getattr__(name: str) -> Any:
+    if name in {"ClientResolverFn", "LlmMissionWaveExecutor"}:
+        from monika.application.agent.missions import llm_wave_executor
+
+        return getattr(llm_wave_executor, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "AutonomousMissionService",
