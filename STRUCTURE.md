@@ -27,6 +27,8 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _grounding_anchors.py
 │       │   │   │   ├── _grounding_provenance.py
+│       │   │   │   ├── _remediation_playbook.py
+│       │   │   │   ├── _task_completion_verifier.py
 │       │   │   │   ├── action_reviewer.py
 │       │   │   │   ├── anti_slop_gate.py
 │       │   │   │   ├── context_budget_manager.py
@@ -171,6 +173,7 @@ Monika/
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adjustment_validator.py
+│       │   │   │   ├── analyst_brier_ledger.py
 │       │   │   │   ├── bear_analyst.py
 │       │   │   │   ├── blackboard.py
 │       │   │   │   ├── bull_analyst.py
@@ -701,6 +704,7 @@ Monika/
 │       │   ├── diagnostics/
 │       │   │   ├── __init__.py
 │       │   │   ├── _doctor_db_probes.py
+│       │   │   ├── _doctor_runtime_probes.py
 │       │   │   └── doctor.py
 │       │   ├── evals/
 │       │   │   ├── fixtures/
@@ -1723,6 +1727,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _history_helpers.py
 │       │   │   │   ├── _market_data_ticks_dom.py
+│       │   │   │   ├── _order_reconciliation.py
 │       │   │   │   ├── _pending_ops.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── broker_time.py
@@ -2979,6 +2984,7 @@ Monika/
 │   │   │   │   │   ├── test_loop_fs_terminal_reporting.py
 │   │   │   │   │   ├── test_mandatory_tool_enforcement.py
 │   │   │   │   │   ├── test_message_repair.py
+│   │   │   │   │   ├── test_p5_self_diagnosis_and_doctor.py
 │   │   │   │   │   ├── test_playwright_aria_and_acp_cancel.py
 │   │   │   │   │   ├── test_plugins_acp_telemetry.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
@@ -3097,6 +3103,7 @@ Monika/
 │   │   │   │   │   ├── test_exact_decimal_math.py
 │   │   │   │   │   ├── test_macro_debate.py
 │   │   │   │   │   ├── test_market_aware_judge.py
+│   │   │   │   │   ├── test_p5_brier_ledger_and_judge.py
 │   │   │   │   │   ├── test_prompts_and_debate.py
 │   │   │   │   │   ├── test_risk_cache_invariance.py
 │   │   │   │   │   ├── test_schema_threshold_ssot.py
@@ -3403,6 +3410,7 @@ Monika/
 │   │   │   │   ├── test_calibration_full_coverage.py
 │   │   │   │   ├── test_cds_threshold_calibrator.py
 │   │   │   │   ├── test_confidence_calibrator.py
+│   │   │   │   ├── test_p5_calibration_and_ev_decay.py
 │   │   │   │   └── test_platt_isotonic_calibration.py
 │   │   │   ├── diagnostics/
 │   │   │   │   └── test_diagnostics_full_coverage.py
@@ -3803,7 +3811,8 @@ Monika/
 │   │   │   │   │   ├── test_mt5_market_exec_full_coverage.py
 │   │   │   │   │   ├── test_mt5_ohlcv_sync.py
 │   │   │   │   │   ├── test_mt5_profile_and_commit.py
-│   │   │   │   │   └── test_mt5_tick_poller.py
+│   │   │   │   │   ├── test_mt5_tick_poller.py
+│   │   │   │   │   └── test_p5_mt5_reconciliation_and_ea.py
 │   │   │   │   ├── test_broker_safety_invariants.py
 │   │   │   │   ├── test_brokers_full_coverage.py
 │   │   │   │   ├── test_brokers_rpc_ibkr_full_coverage.py
@@ -4298,6 +4307,7 @@ Monika/
 │   │   ├── multi_asset_quant_profiles.md
 │   │   ├── nextgen_agent_harness_architecture.md
 │   │   ├── opencode_v2_dual_transport_overhaul.md
+│   │   ├── p5_diagnosis_debate_calibration_mt5_fortress.md
 │   │   ├── phase1_core_architecture_hardening.md
 │   │   ├── phase2_domain_fortress_remediation.md
 │   │   ├── polars_adoption_architecture.md
@@ -4409,4 +4419,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3926
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3936

@@ -597,7 +597,7 @@
   - `class CliCommandSpec`: Single Source of Truth metadata for one Monika CLI subcommand.
 - **Top-Level Functions**:
   - `format_quick_operator_commands() -> str`: Format verified Telegram quick-command reference derived strictly from DEFAULT_COMMAND_SPECS.
-  - `catalog_for_operator() -> dict[str, Any]`: Return RBAC-filtered Telegram and CLI command specs derived from the Single Source of Truth.
+  - `catalog_for_operator() -> dict[str, Any]`: Return RBAC-filtered Telegram, CLI, Dashboard, and REST API surface specs from SSOT.
 
 #### `profile_applicator.py` - *Profile Applicator for Monika LLM Task Roles.*
 - **Path**: [`src/monika/core/config/profile_applicator.py`](src/monika/core/config/profile_applicator.py)
@@ -5884,7 +5884,7 @@
     - `async get_asset_analysis_by_id() -> Optional[object]` - *Return an asset analysis record by primary key ID.*
     - `async list_asset_analyses() -> list[object]` - *List asset analysis records with optional symbol and timestamp window filters.*
     - `async list_signal_performance_pairs() -> list[tuple[object, Optional[object]]]` - *Return `(analysis, optional_paper_trade)` pairs matching performance query filters.*
-    - `async create_price_alert_trigger() -> object` - *Create and commit a standalone pending price-level trade trigger.*
+    - `async create_price_alert_trigger() -> object` - *Create and commit a standalone pending alert/event trade trigger.*
     - `async list_active_trade_triggers() -> list[tuple[object, Optional[object]]]` - *List pending trade triggers left-joined with their optional asset analysis.*
     - `async list_recent_conversations() -> list[object]` - *List recent conversation rows ordered by timestamp descending.*
     - `async get_latest_fundamental_brief() -> Optional[object]` - *Return the most recently generated fundamental brief record.*
@@ -6828,6 +6828,24 @@
   - `extract_tool_evidence(messages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]`: Extract compact verified numeric facts from executed non-error tool results.
   - `extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]`: Extract candidate price claims `(value, is_target_level)` while filtering non-price metrics.
   - `audit_grounding_and_coverage() -> GroundingVerdict`: Audit an interactive or cron reply for symbol coverage, zero-tool fabrication, and price provenance.
+
+#### `_remediation_playbook.py` - *10-Class Deterministic Remediation Playbook Matrix & FailoverReason diagnostics bridge.*
+- **Path**: [`src/monika/application/agent/harness/_remediation_playbook.py`](src/monika/application/agent/harness/_remediation_playbook.py)
+- **Classes**:
+  - `class ToolErrorClass(str, Enum)`: Deterministic 10-class taxonomy for closed-loop tool self-diagnosis.
+- **Top-Level Functions**:
+  - `has_embedded_diagnostic(content: str) -> bool`: Return True if a serialized tool result already embeds a TurnFailureDiagnostic block.
+  - `extract_error_message_from_outcome(content: str) -> str`: Extract concise human-readable error text from dict JSON or raw string tool output.
+  - `is_security_denial_outcome(error_code: Optional[str], content: str) -> bool`: Return True strictly for security/RBAC/policy violations rather than routine debugging errors.
+  - `format_unknown_tool_error(tool_name: str, registered_names: Iterable[str]) -> Dict[str, Any]`: Build actionable UnknownToolError payload with top-3 fuzzy suggestions.
+  - `classify_tool_error(tool_name: str, error_msg: str) -> Tuple[ToolErrorClass, str, str]`: Classify runtime tool errors into one of 10 deterministic remediation classes.
+
+#### `_task_completion_verifier.py` - *ThinkingTimeoutGuidance live hook & deterministic post-action completion verifier.*
+- **Path**: [`src/monika/application/agent/harness/_task_completion_verifier.py`](src/monika/application/agent/harness/_task_completion_verifier.py)
+- **Top-Level Functions**:
+  - `enrich_step_error_with_thinking_guidance(harness: Any, exc: Exception) -> Exception`: Attach ThinkingTimeoutGuidance diagnostics to idle-disconnect/timeout LLM exceptions.
+  - `record_turn_outcome_effect(turn_state: Any, tool_name: str, outcome_content: str, ...) -> None`: Track unresolved state-mutation failures across turns inside StopGateContext.
+  - `verify_turn_completion_effects(turn_state: Any, final_text: str) -> Optional[str]`: Block premature completion claims when state-mutating tools failed without verified recovery.
 
 #### `action_reviewer.py` - *Safety action reviewer prompt builder with prompt-injection-resistant history filtering.*
 - **Path**: [`src/monika/application/agent/harness/action_reviewer.py`](src/monika/application/agent/harness/action_reviewer.py)
@@ -8037,6 +8055,14 @@
 - **Path**: [`src/monika/application/analysis/debate/adjustment_validator.py`](src/monika/application/analysis/debate/adjustment_validator.py)
 - **Top-Level Functions**:
   - `async validate_and_apply_judge_adjustments(session: Any, ana: Any, verdict: dict, ...) -> tuple[bool, str]`: Re-validasi SL/TP/entry hasil adjustment Investment Judge terhadap aturan
+
+#### `analyst_brier_ledger.py` - *Rolling empirical Brier ledger & same-model groupthink detector for Debate analysts.*
+- **Path**: [`src/monika/application/analysis/debate/analyst_brier_ledger.py`](src/monika/application/analysis/debate/analyst_brier_ledger.py)
+- **Top-Level Functions**:
+  - `detect_same_model_groupthink(settings: Optional[Mapping[str, Any]]) -> bool`: Return True if bull, bear, and judge roles resolve to an identical primary model.
+  - `score_closed_trades_brier(rows: list[ClosedTradeWithAnalysis]) -> dict[str, Any]`: Compute Laplace-shrunk Brier scores for bull/bear advocates and specialists from trade history.
+  - `async compute_analyst_brier_snapshot(session: Optional[object]) -> dict[str, Any]`: Fetch closed market-outcome trades and compute shrunken Brier scores + groupthink flag.
+  - `inject_brier_context(original_context: Optional[dict[str, Any]], snapshot: Mapping[str, Any]) -> dict[str, Any]`: Non-destructively inject rolling Brier ledger metrics into original_context.
 
 #### `bear_analyst.py`
 - **Path**: [`src/monika/application/analysis/debate/bear_analyst.py`](src/monika/application/analysis/debate/bear_analyst.py)
@@ -11250,7 +11276,7 @@
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_get_recent_system_messages(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Retrieve recent delivered outbound system notifications and command replies scoped by caller RBAC.
-  - `async handle_list_operator_commands(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Return verified Telegram and CLI commands from the operator_commands Single Source of Truth.
+  - `async handle_list_operator_commands(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Return verified Telegram, CLI, Web Dashboard panel, and REST API specs from operator_commands SSOT.
 
 ### Folder: `src/monika/application/analysis/tools/kernel` <a id="folder-srcmonikaapplicationanalysistoolskernel"></a>
 
@@ -12173,6 +12199,11 @@
   - `check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dict]) -> None`: Validate DATABASE_URL formatting and perform offline file/integrity checks.
   - `async check_price_data_integrity(doctor: Any) -> None`: Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.
   - `async check_delivery_dead_letters(doctor: Any) -> None`: Non-blocking diagnostic check for notification delivery dead-letter queue.
+
+#### `_doctor_runtime_probes.py` - *Six offline-safe SystemDoctor diagnostic probes (Contract 3 pure Application).*
+- **Path**: [`src/monika/application/diagnostics/_doctor_runtime_probes.py`](src/monika/application/diagnostics/_doctor_runtime_probes.py)
+- **Top-Level Functions**:
+  - `run_extended_offline_probes(doctor: Any, settings: Optional[Dict[str, Any]]) -> None`: Run all 6 extended offline-safe diagnostic probes for SystemDoctor.
 
 #### `doctor.py` - *Canonical diagnostic and self-healing telemetry engine for Monika.*
 - **Path**: [`src/monika/application/diagnostics/doctor.py`](src/monika/application/diagnostics/doctor.py)
@@ -15545,6 +15576,16 @@
   - `async market_book_get(client: Any, symbol: str) -> Any`: Fetch Level 2 Market Depth (DOM) snapshot for symbol.
   - `async market_book_release(client: Any, symbol: str) -> bool`: Unsubscribe from Level 2 Market Depth (DOM) for symbol.
 
+#### `_order_reconciliation.py` - *Deterministic MT5 pre-submit snapshot, filling negotiation, and post-submit reconciliation.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_order_reconciliation.py`](src/monika/infrastructure/brokers/mt5/_order_reconciliation.py)
+- **Classes**:
+  - `class PreSubmitSnapshot`: Point-in-time ticket set and broker tick clock recorded immediately before order_send.
+- **Top-Level Functions**:
+  - `capture_pre_submit_snapshot(mt5: Any, resolved_symbol: str, tick: Any) -> PreSubmitSnapshot`: Capture open position/order/deal ticket IDs and broker tick timestamp before submission.
+  - `negotiate_filling_mode_order_check(mt5: Any, resolved_symbol: str, request: dict[str, Any], ...) -> Optional[dict[str, Any]]`: Validate request via read-only mt5.order_check().
+  - `reconcile_post_submit_state(mt5: Any, resolved_symbol: str, direction: str, ...) -> dict[str, Any]`: Fail-closed post-submit reconciliation when mt5.order_send returns None:
+  - `async reconcile_async_timeout_submission() -> dict[str, Any]`: Reconcile an async place_order timeout via nonce match or single-match un-nonced fallback.
+
 #### `_pending_ops.py` - *MT5 pending order modification operation (TRADE_ACTION_MODIFY + ORDER_TIME_SPECIFIED).*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_pending_ops.py`](src/monika/infrastructure/brokers/mt5/_pending_ops.py)
 
@@ -17729,6 +17770,7 @@
     - `open_tx() -> AsyncContextManager[object]`
     - `async commit_tx(tx: object) -> None`
     - `async update_trigger_status() -> None`
+    - `async update_trigger_condition() -> None`
     - `async expire_stale_triggers() -> int`
     - `async list_pending_triggers_with_analysis() -> list[object]`
     - `async get_asset_analysis_by_id() -> Optional[object]`
