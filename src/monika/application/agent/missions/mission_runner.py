@@ -40,6 +40,7 @@ class WaveExecutionOutcome:
     deliverable_paths: list[str] = field(default_factory=list)
     approval_record: MissionApprovalRecord | None = None
     transient_rate_limited: bool = False
+    failed: bool = False
 
 
 class MissionCapabilityPack:
@@ -262,6 +263,8 @@ class MissionRunner:
                 try:
                     async with asyncio.timeout(mission.budget.wave_timeout_seconds):
                         outcome = await self._execute_wave_with_retry(mission, prompt_ctx, queue)
+                except asyncio.CancelledError:
+                    raise
                 except TimeoutError:
                     elapsed_s = time.monotonic() - wave_t0
                     await self._store.record_wave(
@@ -282,20 +285,25 @@ class MissionRunner:
                         summary_text=f"Gelombang {next_wave} timed out; lanjut ke gelombang berikutnya.",
                     )
                     continue
+                except Exception as exc:
+                    outcome = WaveExecutionOutcome(
+                        summary=f"Gelombang {next_wave} gagal: {exc}",
+                        failed=True,
+                    )
 
                 if self._is_estop_fn():
                     return await self._halt_by_estop(mission)
 
                 elapsed_s = time.monotonic() - wave_t0
-                improved = outcome.best_score > mission.best_score
-                new_best = max(mission.best_score, outcome.best_score)
+                improved = (not outcome.failed) and (outcome.best_score > mission.best_score)
+                new_best = max(mission.best_score, outcome.best_score) if not outcome.failed else mission.best_score
                 new_no_imp = 0 if improved else mission.no_improvement_waves + 1
 
                 await self._store.record_wave(
                     MissionWaveRecord(
                         mission_id=mission_id,
                         wave_number=next_wave,
-                        status="COMPLETED",
+                        status="FAILED" if outcome.failed else "COMPLETED",
                         summary=outcome.summary,
                         best_score_after=new_best,
                         trials_added=outcome.trials_added,
@@ -306,7 +314,9 @@ class MissionRunner:
                     )
                 )
 
-                if outcome.completed and outcome.approval_record is not None:
+                if outcome.failed:
+                    target_status = MissionStatus.FAILED
+                elif outcome.completed and outcome.approval_record is not None:
                     await self._store.create_approval(outcome.approval_record)
                     target_status = MissionStatus.AWAITING_APPROVAL
                 elif outcome.completed:
@@ -328,6 +338,9 @@ class MissionRunner:
                 )
                 mission = updated if updated is not None else mission
 
+                if target_status == MissionStatus.FAILED:
+                    await self._notify(mission, "failed", outcome.summary, outcome.deliverable_paths)
+                    return mission
                 if target_status == MissionStatus.AWAITING_APPROVAL:
                     await self._notify(mission, "approval", outcome.summary, outcome.deliverable_paths)
                     return mission

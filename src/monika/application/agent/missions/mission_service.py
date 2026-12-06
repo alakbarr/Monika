@@ -6,15 +6,17 @@ import asyncio
 from collections.abc import Sequence
 import uuid
 
+from monika.application.agent.missions.llm_wave_executor import LlmMissionWaveExecutor
 from monika.application.agent.missions.mission_runner import (
     EstopCheckFn,
     MissionRunner,
     NotifyFn,
-    WaveExecutionOutcome,
     WaveExecutorFn,
 )
+from monika.application.agent.missions.omnichannel_notifier import dispatch_mission_notification
 from monika.application.bootstrap import resolve_port
 from monika.core.container import clear_container_singleton, resolve_container_singleton
+from monika.core.security.estop import is_estop_active
 from monika.domain.ports.mission_store_port import (
     MissionAcceptanceCriteria,
     MissionArchetype,
@@ -26,17 +28,6 @@ from monika.domain.ports.mission_store_port import (
 )
 
 _MISSION_SERVICE_KEY = "autonomous_mission_service"
-
-
-async def _default_wave_executor(
-    mission: MissionRecord,
-    _prompt_ctx: str,
-    _steering_queue: asyncio.Queue[str],
-) -> WaveExecutionOutcome:
-    return WaveExecutionOutcome(
-        summary=f"Gelombang {mission.current_wave + 1} selesai (no-op executor).",
-        completed=True,
-    )
 
 
 class AutonomousMissionService:
@@ -59,9 +50,9 @@ class AutonomousMissionService:
             if runner is not None
             else MissionRunner(
                 store=self._store,
-                wave_executor=wave_executor or _default_wave_executor,
-                is_estop_fn=is_estop_fn or (lambda: False),
-                notify_fn=notify_fn,
+                wave_executor=wave_executor or LlmMissionWaveExecutor(),
+                is_estop_fn=is_estop_fn or is_estop_active,
+                notify_fn=notify_fn if notify_fn is not None else dispatch_mission_notification,
             )
         )
         self._running_tasks: dict[str, asyncio.Task[MissionRecord]] = {}
