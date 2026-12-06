@@ -15,6 +15,13 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Optional
 
+from monika.core.config._operator_surfaces import (
+    DASHBOARD_PANEL_SPECS,
+    REST_API_SURFACE_SPECS,
+    DashboardPanelSpec,
+    RestApiSurfaceSpec,
+)
+
 
 class CommandType(Enum):
     DIRECT = "direct"
@@ -504,9 +511,9 @@ def catalog_for_operator(
     surface: str = "all",
     query: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Return RBAC-filtered Telegram and CLI command specs derived from the Single Source of Truth."""
+    """Return RBAC-filtered Telegram, CLI, Dashboard, and REST API surface specs from SSOT."""
     norm_surface = (surface or "all").strip().lower()
-    if norm_surface not in ("all", "telegram", "cli"):
+    if norm_surface not in ("all", "telegram", "cli", "dashboard", "api"):
         norm_surface = "all"
     q_low = str(query or "").strip().lower()
 
@@ -552,14 +559,62 @@ def catalog_for_operator(
                 }
             )
 
+    dashboard_items: list[dict[str, Any]] = []
+    if norm_surface in ("all", "dashboard"):
+        for panel in DASHBOARD_PANEL_SPECS:
+            if panel.admin_only and not is_admin:
+                continue
+            if not _matches((panel.tab_id, panel.workspace_id, panel.workspace_label, panel.label, panel.description)):
+                continue
+            dashboard_items.append(
+                {
+                    "tab_id": panel.tab_id,
+                    "workspace": f"{panel.workspace_roman}. {panel.workspace_label}",
+                    "workspace_id": panel.workspace_id,
+                    "label": panel.label,
+                    "admin_only": panel.admin_only,
+                    "description": panel.description,
+                }
+            )
+
+    api_items: list[dict[str, Any]] = []
+    if norm_surface in ("all", "api"):
+        for api_spec in REST_API_SURFACE_SPECS:
+            if api_spec.admin_only and not is_admin:
+                continue
+            if not _matches(
+                (
+                    api_spec.prefix,
+                    api_spec.surface_name,
+                    api_spec.policy_class,
+                    api_spec.description,
+                    *api_spec.endpoints,
+                )
+            ):
+                continue
+            api_items.append(
+                {
+                    "prefix": api_spec.prefix,
+                    "surface": api_spec.surface_name,
+                    "policy_class": api_spec.policy_class,
+                    "admin_only": api_spec.admin_only,
+                    "endpoints": list(api_spec.endpoints),
+                    "description": api_spec.description,
+                }
+            )
+
     return {
         "status": "success",
         "surface": norm_surface,
         "is_admin": bool(is_admin),
         "telegram_count": len(tg_items),
         "cli_count": len(cli_items),
+        "dashboard_count": len(dashboard_items),
+        "api_count": len(api_items),
         "telegram_commands": tg_items,
         "cli_commands": cli_items,
+        "dashboard_panels": dashboard_items,
+        "api_surfaces": api_items,
     }
 
 
@@ -568,7 +623,11 @@ __all__ = [
     "CliCommandSpec",
     "CommandSpec",
     "CommandType",
+    "DASHBOARD_PANEL_SPECS",
     "DEFAULT_COMMAND_SPECS",
+    "DashboardPanelSpec",
+    "REST_API_SURFACE_SPECS",
+    "RestApiSurfaceSpec",
     "catalog_for_operator",
     "format_quick_operator_commands",
 ]

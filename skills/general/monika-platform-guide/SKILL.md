@@ -1,41 +1,28 @@
 ---
 name: monika-platform-guide
-description: "Monika self-awareness hub: architecture, surfaces, tools, safety, and verification."
-category: GENERAL
-version: 1.0.0
-platforms: [windows, linux, macos]
-tags: [monika, self_awareness, architecture, capabilities, tools, risk_gate, harness, troubleshooting]
+description: Authoritative index and self-diagnosis router for Monika's live runtime config, Clean Architecture, operator surfaces (Telegram, CLI, Web Dashboard, FastAPI), and Mechanical Fortress governance.
 ---
 
-# Monika Platform Self-Awareness & Verification Hub
+# Monika Platform Guide (Modular Self-Awareness Router)
 
-Monika is an institutional algorithmic trading platform and multi-domain AI assistant built on strict **Clean Architecture** (`domain/` -> `application/` -> `infrastructure/` -> `interfaces/`).
+**Never guess** live settings, endpoints, UI tabs, CLI commands, or risk values from memory. Use Monika's live introspection primitives first:
 
-## Scope & Verification Rule (Mandatory)
-This hub is a compact routing map, never an exhaustive feature list. **NEVER answer "Monika cannot do that" from memory.** Before claiming a feature, tool, setting, or command is missing, verify live against the repository and runtime tools below.
+1. **Live Config, Strategy Profiles & Runtime Health**:
+   - Call `inspect_monika_runtime` (`section="all" | "config" | "strategy_profiles" | "providers" | "risk" | "mt5"`) to inspect active effective values, allowed config keys (`validate_config_key`), and provider failover status.
+2. **Operator Surfaces (Telegram, CLI, Web Dashboard & REST API)**:
+   - Call `list_operator_commands(surface="all" | "telegram" | "cli" | "dashboard" | "api", query=...)` to inspect verified commands (e.g. `/macro_weekly`, `/calendar`, `monika doctor`), the 30 Web Dashboard tabs across Workspaces I-VII, and `/api/v1/*` resource surfaces filtered by RBAC.
+   - Call `monika_api(action="discover", search=...)` to query exact live OpenAPI GET/POST endpoints before invoking or recommending REST calls.
+   - Call `search_tools` / `describe_tool` to locate deferred domain tools dynamically instead of guessing unmounted tool names.
+3. **Architecture & Docs Lookup**:
+   - Call `search_system_docs` across `PRD.md`, `AGENTS.md`, `INDEX.md`, `STRUCTURE.md`, and `docs/designs/` before answering deep codebase structure questions.
+4. **Proactive Condition & Event Rules**:
+   - Use `create_price_alert` for price levels, `create_indicator_alert` for built-in or `custom:<slug>` sandboxed indicators (`above`, `below`, `cross_above`, `cross_below`), and `schedule_event_rule` for pre/post-event protections (`block_new_entries`, `tighten_sl_to_be`, `close_exposed`, `propose_reanalysis`).
 
-## Core Surfaces & Entrypoints
-- **Telegram Bot:** Conversational chat, voice memos, photos, multi-format documents (`.pdf`, `.csv`, `.xlsx`, `.docx`, `.txt`, `.md`, `.json`, `.yaml`, `.py`, `.log`), and slash commands (`/status`, `/positions`, `/risk`, `/calendar`, `/macro_weekly`, `/chart`, `/smc`, `/brief`, `/report`, `/tearsheet`, `/research`, `/missions`, `/profile`, `/reset`, `/help`, `/kill`). CLI-only diagnostics like `monika doctor --offline` run in terminal, not Telegram.
-- **CLI & Web Dashboard:** Local interactive CLI (`monika chat`), FastAPI WebSocket dashboard (`http://localhost:8000`), OpenAI-compatible Gateway API (`/v1/chat/completions`), ACP IDE bridge, and headless `UnifiedCronEngine`.
-- **Autonomous Trading Pipeline:** Scheduled LangGraph multi-stage analysis + quantitative strategy council + native Rust acceleration kernels (`src/monika/core/native/monika_core_rs/`).
+## Modular Reference Modules
 
-## Safety & Mechanical Fortress Invariants
-- **AI Proposes, Mechanical Fortress Disposes:** Chat LLMs and delegated subagents NEVER execute broker orders directly. Every capital mutation requires `propose_action` -> operator `PendingAction` confirmation -> deterministic `RiskGate` (`src/monika/domain/risk/risk_gate.py`).
-- **Fail-Closed Grounding:** Missing, stale, NaN, zero, or offline broker data always rejects or discloses unavailability — never fabricates prices or metrics.
-- **Paper Trading Default:** `paper_trading.enabled` defaults to `true`. Emergency kill-switch (`POST /api/v1/kill`) and MQL5 EA watchdog (`AIAgent_EA.mq5`) remain independent and reachable.
-- **HITL Superpower Protection:** Read-only tools run automatically; mutating shell (`terminal`, `terminal_interactive_*`), workspace edits (`write_file`, `patch`), desktop GUI (`computer_use`), mutating MCP tools, and cron mutations require operator confirmation (`PendingAction`).
+Load only the specific reference document under `skills/general/monika-platform-guide/references/` needed for the question:
 
-## Live Verification Routing Table
-
-| Operator Question / Need | Verify Live Using |
-|---|---|
-| "What tools / capabilities do you have?" | `search_tools(query)` + `describe_tool(tool_name)` / `load_tool_category` |
-| "What skills / playbooks exist?" | `<available_skills>` index + `skills_list()` + `skill_view(name)` |
-| "How does subsystem X / RiskGate / harness work?" | `read_file("PRD.md")`, `read_file("STRUCTURE.md")`, `search_files(query)` |
-| "How do I configure models, MCP, or risk?" | `read_file("config/settings.example.yaml")` (NEVER read `.env` or secrets!) |
-| "Why did an order get rejected or MT5 fail?" | `get_rejection_history`, `get_system_health`, `get_mt5_broker_logs`, `get_server_telemetry` |
-| "Remember my rule / find past chat?" | `memory(action=...)` for durable preferences; `session_search(query=...)` for past chats |
-| "Schedule a recurring reminder/brief?" | `manage_cron(action="add"\|"list"\|"remove", ...)` (backed by `UnifiedCronEngine`, supports `launch_mission=True` & WIB timezone) |
-| "Run parallel read-only research?" | `delegate_task(action="spawn", role=..., task=...)` |
-| "Run multi-wave strategy research / long autonomous mission?" | `start_autonomous_mission`, `get_mission_status`, `steer_mission`, `evaluate_strategy_portfolio`, `audit_candidate_on_sealed_holdout`, `create_custom_strategy_profile`, `propose_activate_strategy_profile`, `rollback_strategy_profile` |
-| "Audit MT5 execution, discipline, prop-firm rules, or scan setups?" | `audit_mt5_execution_quality`, `run_behavioral_discipline_audit`, `evaluate_prop_firm_readiness`, `scan_watchlist_setups`, `schedule_pre_news_shield` |
+- **`references/architecture-map.md`**: Clean Architecture layer boundaries (`core -> domain -> application -> infrastructure -> interfaces`), Two-Stage Decision Router & `CapabilityPackRegistry`, `TriggerChecker`, Custom Indicator Fortress, and `LlmMissionWaveExecutor`.
+- **`references/surfaces-and-capabilities.md`**: Web Dashboard Workspaces I-VII (all 30 tabs), FastAPI REST `/api/v1/*` & `/ws/*` groups, Telegram `/` & CLI `monika` command entrypoints, and `monika_api` gateway rules.
+- **`references/troubleshooting-playbooks.md`**: Closed-loop 10-class tool self-diagnosis & remediation matrix, MT5 `10030` fill-mode probing, snapshot-diff order reconciliation, and EA heartbeat checks.
+- **`references/safety-and-governance.md`**: Mechanical Fortress limits (`1.50:1` R:R baseline + calibrated EV exception, `4.0%` daily drawdown pause, `15.0%` max account drawdown kill switch), fail-closed rounding/validation, HITL gates, and OS/AST sandboxes.

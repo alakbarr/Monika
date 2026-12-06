@@ -110,7 +110,7 @@ class GetRecentSystemMessagesHandler(ToolHandler):
 async def handle_list_operator_commands(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
-    """Return verified Telegram and CLI commands from the operator_commands Single Source of Truth."""
+    """Return verified Telegram, CLI, Web Dashboard panel, and REST API specs from operator_commands SSOT."""
     from monika.core.config.operator_commands import catalog_for_operator
 
     is_admin = bool(getattr(executor, "is_admin", False))

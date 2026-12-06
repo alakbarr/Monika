@@ -491,19 +491,19 @@ GET_RECENT_SYSTEM_MESSAGES = _tool(
 LIST_OPERATOR_COMMANDS = _tool(
     name="list_operator_commands",
     description=(
-        "List verified live Telegram slash commands (/...) and Monika CLI subcommands (monika ...) "
-        "directly from the registered Single Source of Truth, filtered by caller RBAC role. "
-        "Always call this before listing or recommending operator commands."
+        "List verified live Telegram slash commands (/...), Monika CLI subcommands (monika ...), "
+        "Web Dashboard Workspaces I-VII tabs, and REST API surfaces directly from the registered "
+        "Single Source of Truth, filtered by caller RBAC role. Always call this before listing surfaces or commands."
     ),
     properties={
         "surface": {
             "type": "string",
-            "enum": ["all", "telegram", "cli"],
-            "description": "Command surface filter: 'all', 'telegram', or 'cli'. Defaults to 'all'.",
+            "enum": ["all", "telegram", "cli", "dashboard", "api"],
+            "description": "Command/surface filter: 'all', 'telegram', 'cli', 'dashboard', or 'api'. Defaults to 'all'.",
         },
         "query": {
             "type": "string",
-            "description": "Optional keyword filter across command names, aliases, and descriptions.",
+            "description": "Optional keyword filter across names, aliases, tabs, API prefixes, and descriptions.",
         },
     },
     required=[],
