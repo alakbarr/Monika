@@ -164,48 +164,73 @@ async def test_rebuttal_node_runs_both_bull_and_bear_rebuttals_on_wait():
 
 
 @pytest.mark.asyncio
-async def test_investment_judge_does_not_override_conflict_wait_verdict_to_avoid_when_opposing_score_is_9():
+async def test_investment_judge_conflict_wait_fatal_flaw_enforces_avoid_unless_rebuttal_verified():
+    """Under P5-B hardened fatal-flaw override, opposing score >= 9 forces avoid unless rebuttal_verified_by_facts."""
     mock_client = MagicMock()
     mock_client.classify_json = AsyncMock(
         return_value={
             "final_decision": "sell",
             "reason": "Bear short setup in premium zone has superior structure",
             "risk_multiplier": 0.80,
+            "rebuttal_verified_by_facts": False,
             "adjusted_entry": 1.0900,
             "adjusted_sl": 1.0950,
             "adjusted_tp": 1.0800,
         }
     )
 
-    verdict_sell = await evaluate_debate(
+    verdict_sell_unverified = await evaluate_debate(
         mock_client,
         symbol="EURUSD",
         original_context={"decision": "wait", "market_regime": "trending"},
         bull_claim={"strength_score": 9, "proposed_entry": 1.0900, "proposed_sl": 1.0850, "proposed_tp": 1.1000},
         bear_dissent={"risk_severity": 8, "proposed_entry": 1.0900, "proposed_sl": 1.0950, "proposed_tp": 1.0800},
     )
-    assert verdict_sell["final_decision"] == "sell"
-    assert verdict_sell["risk_multiplier"] == 0.80
+    assert verdict_sell_unverified["final_decision"] == "avoid"
+    assert verdict_sell_unverified["risk_multiplier"] == 0.0
+
+    mock_client.classify_json = AsyncMock(
+        return_value={
+            "final_decision": "sell",
+            "reason": "Verified bear rebuttal refutes bull resistance claim",
+            "risk_multiplier": 0.80,
+            "rebuttal_verified_by_facts": True,
+            "adjusted_entry": 1.0900,
+            "adjusted_sl": 1.0950,
+            "adjusted_tp": 1.0800,
+        }
+    )
+    verdict_sell_verified = await evaluate_debate(
+        mock_client,
+        symbol="EURUSD",
+        original_context={"decision": "wait", "market_regime": "trending"},
+        bull_claim={"strength_score": 9, "proposed_entry": 1.0900, "proposed_sl": 1.0850, "proposed_tp": 1.1000},
+        bear_dissent={"risk_severity": 8, "proposed_entry": 1.0900, "proposed_sl": 1.0950, "proposed_tp": 1.0800},
+        bull_rebuttal={"bear_rebuttal": {"rebuttal_verified_by_facts": True}},
+    )
+    assert verdict_sell_verified["final_decision"] == "sell"
+    assert verdict_sell_verified["risk_multiplier"] == 0.80
 
     mock_client.classify_json = AsyncMock(
         return_value={
             "final_decision": "buy",
-            "reason": "Bull long setup in discount zone has superior structure",
+            "reason": "Bull long setup in discount zone verified against bear risk",
             "risk_multiplier": 0.75,
+            "rebuttal_verified_by_facts": True,
             "adjusted_entry": 1.0850,
             "adjusted_sl": 1.0800,
             "adjusted_tp": 1.0950,
         }
     )
-    verdict_buy = await evaluate_debate(
+    verdict_buy_verified = await evaluate_debate(
         mock_client,
         symbol="EURUSD",
         original_context={"decision": "wait", "market_regime": "trending"},
         bull_claim={"strength_score": 8, "proposed_entry": 1.0850, "proposed_sl": 1.0800, "proposed_tp": 1.0950},
         bear_dissent={"risk_severity": 9, "proposed_entry": 1.0850, "proposed_sl": 1.0900, "proposed_tp": 1.0750},
     )
-    assert verdict_buy["final_decision"] == "buy"
-    assert verdict_buy["risk_multiplier"] == 0.75
+    assert verdict_buy_verified["final_decision"] == "buy"
+    assert verdict_buy_verified["risk_multiplier"] == 0.75
 
 
 @pytest.mark.asyncio

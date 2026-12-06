@@ -56,33 +56,50 @@ async def test_evaluate_debate_with_strong_bull_rebuttal_mitigates_severity():
     del mock_client.classify_json
     mock_client.max_tokens = 6144
 
-    # Judge approves trade with adjusted risk
-    mock_judge_response = {
+    # Under P5-B fail-closed rule, counter-threat downgrade requires factual verification
+    # (rebuttal_verified_by_facts=True), NEVER unverified rebuttal_strength alone.
+    verified_judge_response = {
         "final_decision": "buy",
-        "reason": "Bull rebuttal proves demand zone buffer is sufficient despite bear overhead resistance.",
+        "reason": "Bull rebuttal verifies demand zone buffer is sufficient despite bear overhead resistance.",
         "risk_multiplier": 0.75,
+        "rebuttal_verified_by_facts": True,
         "adjusted_entry": None,
         "adjusted_sl": None,
         "adjusted_tp": None,
     }
-    mock_client.generate_content = AsyncMock(return_value=json.dumps(mock_judge_response))
+    mock_client.generate_content = AsyncMock(return_value=json.dumps(verified_judge_response))
 
     symbol = "EURUSD"
     original_context = {"decision": "buy"}
     bull_claim = {"strength_score": 7, "evidence_cited": ["H4 trend"]}
-    bear_dissent = {"risk_severity": 9, "evidence_cited": ["High risk level"]}  # Severity 9 usually causes avoid
+    bear_dissent = {"risk_severity": 9, "evidence_cited": ["High risk level"]}
     bull_rebuttal = {
         "rebuttal_strength": 8,
         "rebuttal_evidence": ["Refuted with demand block"],
-    }  # Rebuttal strength 8 downgrades effective severity to 7
+    }
 
     verdict = await evaluate_debate(
         mock_client, symbol, original_context, bull_claim, bear_dissent, bull_rebuttal=bull_rebuttal
     )
-
-    # Should not be forced to avoid because rebuttal mitigated severity
     assert verdict["final_decision"] == "buy"
     assert verdict["risk_multiplier"] == 0.75
+
+    # Without factual verification, high self-reported rebuttal_strength must NOT downgrade severity 9
+    unverified_judge_response = {
+        "final_decision": "buy",
+        "reason": "Accepting unverified rebuttal claim.",
+        "risk_multiplier": 0.75,
+        "rebuttal_verified_by_facts": False,
+        "adjusted_entry": None,
+        "adjusted_sl": None,
+        "adjusted_tp": None,
+    }
+    mock_client.generate_content = AsyncMock(return_value=json.dumps(unverified_judge_response))
+    verdict_unverified = await evaluate_debate(
+        mock_client, symbol, original_context, bull_claim, bear_dissent, bull_rebuttal=bull_rebuttal
+    )
+    assert verdict_unverified["final_decision"] == "avoid"
+    assert verdict_unverified["risk_multiplier"] == 0.0
 
 
 @pytest.mark.asyncio

@@ -272,23 +272,25 @@ async def test_f1_3_multi_regime_partitioned_calibration():
 
     mock_session = create_mock_async_session()
 
-    # Generate 30 trending and 30 ranging closed records
+    # Generate 30 trending (80% WR) and 30 ranging (50% WR) interleaved stationary records
     mock_records = []
     for i in range(30):
-        # Trending: 80% win rate
+        # Trending: 80% win rate (interleaved so chronological 60/40 OOS split stays stationary)
         r_trend = MagicMock()
-        r_trend.exit_reason = "tp_hit" if i < 24 else "sl_hit"
+        r_trend.exit_reason = "tp_hit" if (i % 5 != 4) else "sl_hit"
         a_trend = MagicMock()
         a_trend.confidence = 0.75
+        a_trend.market_regime_at_analysis = "strong_trend"
         a_trend.market_regime = "strong_trend"
         mock_records.append((r_trend, a_trend))
 
     for i in range(30):
         # Ranging: 50% win rate
         r_range = MagicMock()
-        r_range.exit_reason = "tp_hit" if i < 15 else "sl_hit"
+        r_range.exit_reason = "tp_hit" if (i % 2 == 0) else "sl_hit"
         a_range = MagicMock()
         a_range.confidence = 0.75
+        a_range.market_regime_at_analysis = "ranging"
         a_range.market_regime = "ranging"
         mock_records.append((r_range, a_range))
 
